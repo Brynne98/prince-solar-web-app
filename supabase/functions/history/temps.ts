@@ -2,7 +2,8 @@
 // H12): each inverter's day so far once in ten minutes, on its own minute, through the login that
 // reads the plant now; and today's grid Hz once an hour (it only ran in recover before).
 import { rpc } from "../_shared/db.ts";
-import { type Account, brandOf, type InverterInfo, saveAllCalls } from "../_shared/brands/index.ts";
+import { type Account, brandOf, faultOf, type InverterInfo, saveAllCalls } from "../_shared/brands/index.ts";
+import { accountFailed } from "../_shared/poller.ts";
 import { pollJobs } from "../_shared/plants.ts";
 import { dayClock, localDate } from "../_shared/localtime.ts";
 import { noteError } from "../_shared/errors.ts";
@@ -24,6 +25,7 @@ const bank = async (inv: InverterInfo, version: number | null, rows: Record<stri
 export async function runTemps(ts: number) {
   const out = { inverters: 0, rows: 0, gridHz: 0, failed: 0 };
   const minute = Math.floor(ts / 60);
+  const dead = new Set<string>();   // a refused login is marked once a run, however many inverters fail (SOLAR-701)
   try {
     const jobs = await pollJobs(0, 1);
     const jobOf = new Map(jobs.map((j) => [j.plantId, j]));
@@ -56,7 +58,9 @@ export async function runTemps(ts: number) {
         }
       } catch (e) {
         out.failed++;
-        noteError("temps_failed", e, { plant: inv.plantId!, hourly: true });
+        // the brand refused the login's sign-in: Reconnect for the owner, as the reader does
+        if (faultOf(e) === "relink") { if (!dead.has(acc.id)) { dead.add(acc.id); await accountFailed(acc, [], e); } }
+        else noteError("temps_failed", e, { plant: inv.plantId!, hourly: true });
       }
     });
   } finally {
