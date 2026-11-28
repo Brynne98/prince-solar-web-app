@@ -66,13 +66,16 @@ begin
     end if;
 
   elsif old.status = 'needs_reconnect' and new.status = 'ok' then
-    -- each plant's latest dead-login row with no "back" yet
+    -- each plant's dead-login row of this outage with no "back" yet: one queued since the last
+    -- good reading, never an older outage's (a "since" of 5 Nov for a 27 Nov outage, SOLAR-701 R28).
+    -- The outage runs from that last good reading (old.last_ok_at, as the "stopped" email has it).
     for r in
-      select d.plant_id, d.key, d.status, coalesce((d.data->>'since')::bigint, extract(epoch from d.created_at)::bigint) since
+      select d.plant_id, d.key, d.status, since_s since
         from plants.user_plants pu
         cross join lateral (select q.* from public.email_queue q
                              where q.user_id = new.user_id and q.plant_id = pu.plant_id and q.kind = 'needs_relink'
                                and q.data->>'account' = new.id::text
+                               and q.created_at >= coalesce(old.last_ok_at, '-infinity')
                              order by q.id desc limit 1) d
        where pu.account_id = new.id and pu.user_id = new.user_id
          and not exists (select 1 from public.email_queue b where b.user_id = new.user_id and b.pair_key = d.key)

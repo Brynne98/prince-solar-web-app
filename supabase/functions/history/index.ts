@@ -26,7 +26,18 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 // every minute from pg_cron: stop well inside the minute so runs do not pile up
 const QUEUE_BUDGET_MS = 45_000;
 // no new step after this: a step (4 inverters, retries, the feed) ends before the next minute's call
-const TAKE_UNTIL_MS = 30_000;
+const TAKE_UNTIL_MS = 40_000;   // with stepWait: steps run 20-40 s past the minute (R29)
+// R29: history's brand calls stay out of the reader's seconds. The reader's groups start 0-4 s past
+// the minute and are done by about 15 s; a step starts from 20 s and none after 40 s, so its calls on a
+// login never meet that login's live read (a 429 there would cost the minute, SOLAR-701).
+export const STEP_FROM_S = 20, STEP_UNTIL_S = 40;
+export const secondOf = (ms: number) => Math.floor(ms / 1000) % 60;
+/** ms to wait before a step may start at this moment, or null when this minute's window has passed. */
+export function stepWait(nowMs: number): number | null {
+  const s = (nowMs % 60_000) / 1000;
+  if (s < STEP_FROM_S) return (STEP_FROM_S - s) * 1000;
+  return s <= STEP_UNTIL_S ? 0 : null;
+}
 const RENEW_MS = 30_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -68,6 +79,9 @@ async function runQueue(shard: number, shards: number, started: number) {
   const out = { steps: 0, calls: 0, results: {} as Record<string, number> };
   for (;;) {
     if (Date.now() - started > TAKE_UNTIL_MS) break;
+    const wait = stepWait(Date.now());
+    if (wait == null) break;            // past this minute's window: the next call takes it
+    if (wait > 0) await sleep(wait);
     const steps = ((await jobs<Step[]>("take", { shard, shards })) ?? []).filter(Boolean);
     if (!steps.length) {
       // a paced import's next day may be seconds away: wait for it inside the minute (H4), else

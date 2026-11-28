@@ -288,6 +288,28 @@ Each rule has the check that proves it. The step is done when every check passes
   *Check:* F20 count for the zone is 0 outside market data; a test plant in `Europe/London` on
   a South African account gets its own local day, today and peak, in app and mail.
 
+Added after the 27 Nov release (SOLAR-701: 495944 went unread for 24 h with its login still "ok").
+Signed by Brynne 2026-11-28.
+
+- **R27. A sign-in the brand refuses shows Reconnect within one minute**, in whichever job meets
+  it first: the reader, plant sync or today's temperatures. A sign-in that only timed out is a
+  missing reading, not a dead login.
+  *Check:* `dead_login_test.ts`: a refused refresh ends `needs_reconnect` through the reader,
+  plant-jobs and history temps (once a run per login); a refusal behind an answered input is
+  still caught; one failed call on a working login stays a missing reading.
+- **R28. The reconnect email reaches each owner holding an open seat on the plant**, although
+  the plant can no longer be read. The "back" email gives the outage from the last good reading.
+  *Check:* `reconnect-journey-tests.sql` J1-J11, J16-J17: one `needs_relink` per owner, taken
+  once; another alert for the unread plant and an unchosen plant's email still held back; the
+  "back" pairs with this outage's email, never an older one, and its since is the last good
+  reading.
+- **R29. After a reconnect, the gap starts filling within 2 minutes and fills one day of the gap
+  per minute, never in the reader's seconds.** The first save after the reconnect queues the gap
+  (`history.gap_queue`), the history job takes one day per login a minute through the same steps
+  as any refill, and its steps start 20-40 s past the minute, after the reader's groups.
+  *Check:* `reconnect-journey-tests.sql` J12-J15 (queued at once, one claim per login, the gap
+  closed day by day); `history/window_test.ts` (no step before 20 s or after 40 s past the minute).
+
 ## Order of work
 
 Each step ships on its own, on today's poller.
@@ -318,7 +340,7 @@ Large. About 3-4 weeks. The worker is not in this step. About 60 SQL functions a
 
 ## Needs Brynne
 
-- Signed 2026-11-26 (rules R1-R26). Reader: today's, proven at 500 logins (choice D).
+- Signed 2026-11-26 (rules R1-R26); R27-R29 signed 2026-11-28. Reader: today's, proven at 500 logins (choice D).
   Plant ids: the 23 old ids kept, new ones from 1e12 (choice A).
 - Each production release stays on his say-so.
 
