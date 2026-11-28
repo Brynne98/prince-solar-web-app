@@ -27,6 +27,33 @@ begin
   perform pg_temp.ok('G1 no invoker function a user runs calls one they may not', gaps is null, gaps);
 end $$;
 
+-- The same for the server (SOLAR-702): every invoker function service_role starts through the API
+-- (public), and every invoker function those call in turn, reads only what service_role may read.
+-- 0283's q_missing_minutes read plants.settings as service_role and stopped every refill.
+do $$
+declare gaps text;
+begin
+  with recursive fns as (
+    select p.oid, p.proname, n.nspname, p.prosrc, p.prosecdef, has_function_privilege('service_role', p.oid, 'execute') x
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'plants', 'billing', 'history', 'msg', 'private') and p.prokind = 'f'
+  ), walk as (
+    select f.oid, f.nspname || '.' || f.proname path, f.prosrc, 1 depth from fns f
+     where f.nspname = 'public' and not f.prosecdef and f.x
+    union
+    select g.oid, w.path || ' > ' || g.nspname || '.' || g.proname, g.prosrc, w.depth + 1
+      from walk w join fns g on w.prosrc ~* ('\m' || g.nspname || '\.' || g.proname || '\s*\(') and not g.prosecdef
+     where w.depth < 6
+  ), rels as (
+    select n.nspname || '.' || c.relname r from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where c.relkind in ('r', 'v', 'p', 'm') and n.nspname in ('public', 'plants', 'billing', 'history', 'private', 'msg')
+       and not has_table_privilege('service_role', c.oid, 'select')
+  )
+  select string_agg(distinct w.path || ' reads ' || r.r, '; ') into gaps
+    from walk w join rels r on w.prosrc ~* ('\m' || replace(r.r, '.', '\.') || '\M');
+  perform pg_temp.ok('G4 no invoker chain the server starts reads what service_role may not', gaps is null, gaps);
+end $$;
+
 -- The browser's past-day path, run as a signed-in user (the outcome is kept in a setting: the
 -- results table is not theirs to write)
 set local role authenticated;

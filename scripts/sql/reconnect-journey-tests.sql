@@ -123,30 +123,46 @@ begin
   perform pg_temp.ok('J11 its since is the last good reading, not the older outage''s',
     (rl.data->>'since')::bigint = pg_temp.ep(last_good), rl.data::text);
 
-  -- R29: the first save after the reconnect queues the gap, at once
+  -- R29: the first save after the reconnect queues the gap, at once. From here every call is the
+  -- server's own, as service_role (a refill that worked as postgres and failed as the server is
+  -- how 0283's q_missing_minutes stopped every refill, SOLAR-702).
   v := (select version from plants.plants where id = p);
-  perform public.poll_commit_v2(jsonb_build_object(p::text, v), l, pg_temp.ep(now()) / 60 * 60, '[]', '[]',
+  n := extract(epoch from now())::bigint / 60 * 60;
+  set local role service_role;
+  perform public.poll_commit_v2(jsonb_build_object(p::text, v), l, n, '[]', '[]',
     jsonb_build_array(jsonb_build_object('plant_id', p, 'pv_w', 0, 'load_w', 100)), '[]', '[]', null, null);
+  reset role;
   n := (select count(*) from history.days d where d.plant = p and d.kind = 'minutes' and d.status = 'queued' and d.due_at <= now());
   perform pg_temp.ok('J12 the gap is queued, due now, one row per local day', n >= 2, n::text);
 
   -- one day per login a minute: one claim for the login, none more while it is held
-  steps := history.take(0, 1, now());
+  set local role service_role;
+  steps := public.history_jobs('take', '{"shard": 0, "shards": 1}');
+  s := public.history_jobs('take', '{"shard": 0, "shards": 1}');
+  reset role;
   n := (select count(*) from jsonb_array_elements(steps) x where (x->>'plant')::bigint = p);
   perform pg_temp.ok('J13 the first take claims one day of the gap', n = 1, steps::text);
   perform pg_temp.ok('J14 a second take in the minute claims none for that login',
-    (select count(*) from jsonb_array_elements(history.take(0, 1, now())) x where (x->>'plant')::bigint = p) = 0);
-  -- each day done, the next is taken, until the gap is closed
+    (select count(*) from jsonb_array_elements(s) x where (x->>'plant')::bigint = p) = 0, s::text);
+  -- each day: its missing minutes asked for and the step done, as the history job does; the next
+  -- day is taken, until the gap is closed
   for i in 1 .. 10 loop
     select x into s from jsonb_array_elements(steps) x where (x->>'plant')::bigint = p limit 1;
     exit when s is null;
-    perform history.step_done(s->>'step', (s->>'id')::bigint, (s->>'claim')::uuid, 'ok', null, now() + i * interval '1 minute', 12);
-    steps := history.take(0, 1, now() + i * interval '1 minute');
+    set local role service_role;
+    perform public.history_jobs('missing', jsonb_build_object('id', s->'id'));
+    perform public.history_jobs('done', jsonb_build_object('step', s->'step', 'id', s->'id', 'claim', s->'claim',
+                                                           'result', 'ok', 'calls', 12));
+    reset role;
+    -- the next minute: take's own clock is now(), fixed in this transaction, so the done day frees the lane
+    set local role service_role;
+    steps := public.history_jobs('take', '{"shard": 0, "shards": 1}');
+    reset role;
   end loop;
-  perform pg_temp.ok('J15 the gap is closed: no day of it left queued',
-    not exists (select 1 from history.days d where d.plant = p and d.kind = 'minutes' and d.status = 'queued'),
-    (select string_agg(d.day || ' ' || d.status || ' ' || coalesce(d.due_at::text, '') || ' ' || coalesce(d.why, ''), '; ' order by d.day)
-       from history.days d where d.plant = p and d.kind = 'minutes'));
+  perform pg_temp.ok('J15 the gap is closed: every day of it done (none queued, claimed or given up)',
+    not exists (select 1 from history.days d where d.plant = p and d.kind = 'minutes' and d.status <> 'done')
+    and exists (select 1 from history.days d where d.plant = p and d.kind = 'minutes'),
+    (select string_agg(d.day || ' ' || d.status, '; ' order by d.day) from history.days d where d.plant = p and d.kind = 'minutes'));
 end $$;
 
 -- an unchosen plant still gets no "stopped" email (the seat check stays)
@@ -161,6 +177,44 @@ begin
     exists (select 1 from public.email_queue where user_id = u and kind = 'needs_relink' and plant_id = pg_temp.pid(990070011)));
   perform pg_temp.ok('J17 the unchosen plant gets none',
     not exists (select 1 from public.email_queue where user_id = u and kind = 'needs_relink' and plant_id = pg_temp.pid(990070012)));
+end $$;
+
+
+-- the login's one "stopped" email is not used up by an unchosen plant linked first
+do $$
+declare
+  u uuid := pg_temp.owner('journey3', array[990070021, 990070022]);
+  l uuid := (select id from plants.logins where user_id = u);
+begin
+  perform billing.set_chosen_plants(pg_temp.acc(u), pg_temp.pids(array[990070022]::text), now());
+  perform public.account_mark(l, 'needs_reconnect', 'refused');
+  perform pg_temp.ok('J18 the first linked plant unchosen: the email goes on the chosen one, queued',
+    exists (select 1 from public.email_queue where user_id = u and kind = 'needs_relink'
+             and plant_id = pg_temp.pid(990070022) and status <> 'skipped'));
+end $$;
+
+-- a copy of the login (the same brand user on another account) dies and comes back with it: its
+-- "back" runs from the death's last good reading, not the copy's own stale one
+do $$
+declare
+  ua uuid := pg_temp.owner('journey4a', array[990070031]);
+  ub uuid := pg_temp.owner('journey4b', array[990070032]);
+  la uuid := (select id from plants.logins where user_id = ua);
+  lb uuid := (select id from plants.logins where user_id = ub);
+  good timestamptz := now() - interval '5 hours';
+  rl record;
+begin
+  update plants.logins set username = 'journey4a' where id = lb;   -- the same brand user
+  perform private.refresh_store(la, 'rt-journey4');
+  perform private.refresh_store(lb, 'rt-journey4');
+  update plants.logins set last_ok_at = good where id = la;
+  update plants.logins set last_ok_at = now() - interval '30 days' where id = lb;
+  perform public.account_mark(la, 'needs_reconnect', 'refused');
+  perform pg_temp.ok('J19 the copy dies with the login', (select status from plants.logins where id = lb) = 'needs_reconnect');
+  perform public.account_access_set(la, 'at-new', (extract(epoch from now()) * 1000)::bigint + 3600000);
+  select * into rl from public.email_queue where user_id = ub and kind = 'relinked';
+  perform pg_temp.ok('J20 the copy''s "back" runs from the death''s last good reading',
+    (rl.data->>'since')::bigint = pg_temp.ep(good), coalesce(rl.data::text, 'none'));
 end $$;
 
 -- ---------------------------------------------------------------------------

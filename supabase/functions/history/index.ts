@@ -82,6 +82,7 @@ async function runQueue(shard: number, shards: number, started: number) {
     const wait = stepWait(Date.now());
     if (wait == null) break;            // past this minute's window: the next call takes it
     if (wait > 0) await sleep(wait);
+    if (stepWait(Date.now()) == null) break;   // a late wake-up starts nothing past 40 s
     const steps = ((await jobs<Step[]>("take", { shard, shards })) ?? []).filter(Boolean);
     if (!steps.length) {
       // a paced import's next day may be seconds away: wait for it inside the minute (H4), else

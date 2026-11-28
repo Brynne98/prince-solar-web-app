@@ -10,6 +10,10 @@ declare
   names jsonb;
   r record;
   n int := 0;
+  kept int;
+  got boolean := false;
+  died_at timestamptz;
+  back_since bigint;
 begin
   -- 0177: the share login. Each owner of a claimed shared plant gets one email when it
   -- stops and one when it is back. No sign-in wording: owners can't act on it. The
@@ -51,11 +55,15 @@ begin
     for r in select pu.plant_id from plants.user_plants pu
               where pu.account_id = new.id and pu.user_id = new.user_id order by pu.linked_at loop  -- 0232
       n := n + 1;
+      -- the one email goes on the first plant the seat gate keeps (an unchosen plant's row is
+      -- dropped there and must not use up the login's email, SOLAR-701)
       insert into public.email_queue (user_id, plant_id, kind, key, data, priority, status, last_error)
       values (new.user_id, r.plant_id, 'needs_relink', 'needs_relink:' || new.id || ':' || r.plant_id || ':' || now_s,
               jsonb_build_object('account', new.id, 'since', since_s, 'plants', names), 0,
-              case when n = 1 then 'queued' else 'skipped' end, case when n > 1 then 'one email per login' end)
+              case when got then 'skipped' else 'queued' end, case when got then 'one email per login' end)
       on conflict do nothing;
+      get diagnostics kept = row_count;
+      if kept > 0 then got := true; end if;
     end loop;
     -- a login with no plant still gets its email, as before
     if n = 0 then
@@ -66,16 +74,22 @@ begin
     end if;
 
   elsif old.status = 'needs_reconnect' and new.status = 'ok' then
-    -- each plant's dead-login row of this outage with no "back" yet: one queued since the last
-    -- good reading, never an older outage's (a "since" of 5 Nov for a 27 Nov outage, SOLAR-701 R28).
-    -- The outage runs from that last good reading (old.last_ok_at, as the "stopped" email has it).
+    -- This outage: the newest death of this login or a copy of it (account_mark writes the event
+    -- for the login the reader held; a copy dies with it and has none of its own). The "back" runs
+    -- from that death's last good reading and pairs only with a "stopped" queued by that death,
+    -- never an older outage's (a "since" of 5 Nov for a 27 Nov outage, SOLAR-701 R28).
+    select e.at, extract(epoch from e.last_ok_at)::bigint into died_at, back_since
+      from plants.login_events e
+     where e.event = 'died' and e.account_id in (select new.id union select private.login_copies(new.id))
+     order by e.at desc limit 1;
+    back_since := coalesce(back_since, since_s);
     for r in
-      select d.plant_id, d.key, d.status, since_s since
+      select d.plant_id, d.key, d.status, back_since since
         from plants.user_plants pu
         cross join lateral (select q.* from public.email_queue q
                              where q.user_id = new.user_id and q.plant_id = pu.plant_id and q.kind = 'needs_relink'
                                and q.data->>'account' = new.id::text
-                               and q.created_at >= coalesce(old.last_ok_at, '-infinity')
+                               and q.created_at >= coalesce(died_at, old.last_ok_at, '-infinity')
                              order by q.id desc limit 1) d
        where pu.account_id = new.id and pu.user_id = new.user_id
          and not exists (select 1 from public.email_queue b where b.user_id = new.user_id and b.pair_key = d.key)
