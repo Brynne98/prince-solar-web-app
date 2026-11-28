@@ -78,10 +78,7 @@ begin
     -- for the login the reader held; a copy dies with it and has none of its own). The "back" runs
     -- from that death's last good reading and pairs only with a "stopped" queued by that death,
     -- never an older outage's (a "since" of 5 Nov for a 27 Nov outage, SOLAR-701 R28).
-    select e.at, extract(epoch from e.last_ok_at)::bigint into died_at, back_since
-      from plants.login_events e
-     where e.event = 'died' and e.account_id in (select new.id union select private.login_copies(new.id))
-     order by e.at desc limit 1;
+    select d.died_at, extract(epoch from d.last_ok_at)::bigint into died_at, back_since from plants.last_death(new.id) d;
     back_since := coalesce(back_since, since_s);
     for r in
       select d.plant_id, d.key, d.status, back_since since

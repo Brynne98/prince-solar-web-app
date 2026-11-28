@@ -11,6 +11,19 @@
 -- 3. The one "stopped" email per login went on the first linked plant even when the seat gate
 --    then dropped it (an unchosen plant): the owner got none. It now goes on the first plant kept.
 
+CREATE OR REPLACE FUNCTION plants.last_death(p_login uuid, OUT died_at timestamp with time zone, OUT last_ok_at timestamp with time zone)
+ RETURNS record
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select e.at, e.last_ok_at
+    from plants.login_events e
+   where e.event = 'died' and e.account_id in (select p_login union select private.login_copies(p_login))
+   order by e.at desc limit 1
+$function$;
+revoke all on function plants.last_death(uuid) from public, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION private.email_skip_unchosen()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -116,10 +129,7 @@ begin
     -- for the login the reader held; a copy dies with it and has none of its own). The "back" runs
     -- from that death's last good reading and pairs only with a "stopped" queued by that death,
     -- never an older outage's (a "since" of 5 Nov for a 27 Nov outage, SOLAR-701 R28).
-    select e.at, extract(epoch from e.last_ok_at)::bigint into died_at, back_since
-      from plants.login_events e
-     where e.event = 'died' and e.account_id in (select new.id union select private.login_copies(new.id))
-     order by e.at desc limit 1;
+    select d.died_at, extract(epoch from d.last_ok_at)::bigint into died_at, back_since from plants.last_death(new.id) d;
     back_since := coalesce(back_since, since_s);
     for r in
       select d.plant_id, d.key, d.status, back_since since

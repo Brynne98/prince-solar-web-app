@@ -86,6 +86,7 @@ begin
   -- a plant whose first history load is long done: only this outage's gap is queued below
   delete from history.days where plant = p;
   delete from history.imports where plant = p;
+  delete from history.totals where plant = p;
   -- an older outage's "stopped" email, never paired: it must not be this outage's
   old_ev := pg_temp.ev(u, p, 'needs_relink', 'needs_relink:' || l || ':' || p || ':1', null, now() - interval '20 days');
   update public.email_queue set data = data || jsonb_build_object('account', l) where id = old_ev;
@@ -115,8 +116,13 @@ begin
     not exists (select 1 from public.email_queue where user_id = u and kind = 'logger_stale'));
 
   -- reconnect: the "back" pairs with this outage's "stopped" and measures from the last good reading
+  -- a save that lands after the mark (tokens_saved, account_access_set) moves last_ok_at on: the
+  -- "back" must still pair with this outage and date it from the death
+  update plants.logins set last_ok_at = now() - interval '1 minute' where id = l;
+  -- as the live link does: a fresh token, so last_ok_at moves to now in the same update
   perform plants.link_login(pg_temp.acc(u), 'sunsynk', 'journey1',
-    jsonb_build_array(jsonb_build_object('id', '990070001', 'name', 'Plant 990070001')), now(), 'owner', l);
+    jsonb_build_array(jsonb_build_object('id', '990070001', 'name', 'Plant 990070001')), now(), 'owner', l,
+    'at-journey1', (extract(epoch from now()) * 1000)::bigint + 3600000);
   perform pg_temp.ok('J9 the login is ok again', (select status from plants.logins where id = l) = 'ok');
   select * into rl from public.email_queue where user_id = u and kind = 'relinked';
   perform pg_temp.ok('J10 one relinked, paired with this outage''s stopped', rl.pair_key = nr.key, coalesce(rl::text, 'none'));
@@ -141,7 +147,9 @@ begin
   s := public.history_jobs('take', '{"shard": 0, "shards": 1}');
   reset role;
   n := (select count(*) from jsonb_array_elements(steps) x where (x->>'plant')::bigint = p);
-  perform pg_temp.ok('J13 the first take claims one day of the gap', n = 1, steps::text);
+  perform pg_temp.ok('J13 the first take claims one day of the gap, a minutes step queued as a gap',
+    n = 1 and (select bool_and(x->>'kind' = 'minutes' and x->>'why' = 'gap') from jsonb_array_elements(steps) x
+                where (x->>'plant')::bigint = p), steps::text);
   perform pg_temp.ok('J14 a second take in the minute claims none for that login',
     (select count(*) from jsonb_array_elements(s) x where (x->>'plant')::bigint = p) = 0, s::text);
   -- each day: its missing minutes asked for and the step done, as the history job does; the next

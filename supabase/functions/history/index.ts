@@ -31,7 +31,6 @@ const TAKE_UNTIL_MS = 40_000;   // with stepWait: steps run 20-40 s past the min
 // the minute and are done by about 15 s; a step starts from 20 s and none after 40 s, so its calls on a
 // login never meet that login's live read (a 429 there would cost the minute, SOLAR-701).
 export const STEP_FROM_S = 20, STEP_UNTIL_S = 40;
-export const secondOf = (ms: number) => Math.floor(ms / 1000) % 60;
 /** ms to wait before a step may start at this moment, or null when this minute's window has passed. */
 export function stepWait(nowMs: number): number | null {
   const s = (nowMs % 60_000) / 1000;
@@ -80,7 +79,9 @@ async function runQueue(shard: number, shards: number, started: number) {
   for (;;) {
     if (Date.now() - started > TAKE_UNTIL_MS) break;
     const wait = stepWait(Date.now());
-    if (wait == null) break;            // past this minute's window: the next call takes it
+    // past this minute's window, or a wait that would run past this call's own budget (a call that
+    // started late would sleep into the next minute's): the next call takes it
+    if (wait == null || Date.now() - started + wait > TAKE_UNTIL_MS) break;
     if (wait > 0) await sleep(wait);
     if (stepWait(Date.now()) == null) break;   // a late wake-up starts nothing past 40 s
     const steps = ((await jobs<Step[]>("take", { shard, shards })) ?? []).filter(Boolean);
@@ -90,7 +91,7 @@ async function runQueue(shard: number, shards: number, started: number) {
       const next = await jobs<number | null>("next");
       if (next == null) break;   // nothing queued anywhere
       const wait = Math.max(5, Number(next)) * 1000;   // at most one idle look every 5 s
-      if (Date.now() - started + wait > TAKE_UNTIL_MS) break;
+      if (Date.now() - started + wait > TAKE_UNTIL_MS || stepWait(Date.now() + wait) == null) break;
       await sleep(wait);
       continue;
     }
