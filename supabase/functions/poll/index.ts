@@ -125,6 +125,11 @@ serve("poll", async (req) => {
     times = { scheduled: ts * 1000 + spec.delayMs, started: 0, plants: 0 };
     if (spec.delayMs > 0) await sleep(spec.delayMs);
     times.started = Date.now();
+    // the group's start, for reader_watch: a group not started by 8 s is called again (SOLAR-690)
+    if (!spec.account) {
+      await rpc("poll_run_started", { p_ts: ts, p_shard: spec.shard })
+        .catch((e) => noteError("run_start_failed", e, { hourly: true }));
+    }
 
     let jobs = await pollJobs(spec.shard, spec.shards, spec.account);
     if (!jobs.length) {

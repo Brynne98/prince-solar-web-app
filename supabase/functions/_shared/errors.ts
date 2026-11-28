@@ -10,8 +10,10 @@
 import { isFakePlant, isTestUser } from "./gate.ts";
 
 const POSTHOG_KEY = "phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v";
-// POSTHOG_URL is set only by local test runs, so their events stay off the real project.
-const POSTHOG_URL = Deno.env.get("POSTHOG_URL") ?? "https://eu.i.posthog.com/i/v0/e/";
+// Fail closed (SOLAR-704): errors and events go to the real project only where POSTHOG_SEND=1, a
+// secret production alone holds; a test run names its own POSTHOG_URL. Anywhere else nothing is sent.
+const POSTHOG_URL = Deno.env.get("POSTHOG_URL")
+  ?? (Deno.env.get("POSTHOG_SEND") === "1" ? "https://eu.i.posthog.com/i/v0/e/" : null);
 // The release on every error and event: the web app version these functions were last
 // deployed with. npm test fails when it is not public/config.js's APP_VERSION.
 export const APP_VERSION = "v0.66.1";
@@ -45,6 +47,7 @@ export async function userOf(req: Request): Promise<string | null> {
 
 function send(fn: string, e: unknown, userId: string | null, handled: boolean, props: Record<string, unknown> = {}, type?: string) {
   const err = e instanceof Error ? e : new Error(String(e));
+  if (!POSTHOG_URL) return Promise.resolve(false);
   return fetch(POSTHOG_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -158,6 +161,7 @@ export async function track(event: string, userId: string, once: string, at: str
   const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${event}:${once}`)))]
     .slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
   const uuid = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  if (!POSTHOG_URL) return;
   try {
     await fetch(POSTHOG_URL, {
       method: "POST",

@@ -859,6 +859,9 @@ export type Database = {
 "poll_run_log":
 { Args: { "p": Json }; Returns: undefined
                            },
+"poll_run_started":
+{ Args: { "p_shard": number,"p_ts": number }; Returns: undefined
+                           },
 "q_by_hour":
 { Args: { "p_days"?: number,"p_plant": number }; Returns: {
               "baseline_load_w": number,"batt_load_w": number,"grid_load_w": number,"grid_w": number,"hour": number,"load_w": number,"pv_w": number,"samples": number,"soc": number,"solar_w": number,"spare_w": number,"surplus_w": number

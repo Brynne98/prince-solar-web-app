@@ -397,6 +397,13 @@
     "supabase/schemas/functions/public/poll_run_log.sql"
    ]
   },
+  "private.reader_starts": {
+   "part": "reading",
+   "writers": [
+    "supabase/schemas/functions/private/reader_watch.sql",
+    "supabase/schemas/functions/public/poll_run_started.sql"
+   ]
+  },
   "private.recover_kicks": {
    "part": "history",
    "writers": []

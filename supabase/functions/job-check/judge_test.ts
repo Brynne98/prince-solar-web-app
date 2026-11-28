@@ -76,3 +76,10 @@ Deno.test("message outbox, email lane (0262): its own check under notify-email, 
   eq(pick(v, "msg:email:urgent")?.detail.refused_429_last_hour, 3, "429s");
   eq(pick(v, "msg:push:urgent")?.failing, false, "the push lane apart");
 });
+
+Deno.test("reader-watch: more than RECALLS_PER_HOUR re-calls in an hour fail; none or few pass (SOLAR-690)", () => {
+  eq(pick(judge({ ...base, reader_recalls: 0 }), "reader-watch")?.failing, false, "none");
+  eq(pick(judge({ ...base, reader_recalls: 5 }), "reader-watch")?.failing, false, "five");
+  eq(pick(judge({ ...base, reader_recalls: 6 }), "reader-watch")?.failing, true, "six");
+  eq(pick(judge(base), "reader-watch"), undefined, "not read");
+});

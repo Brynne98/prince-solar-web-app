@@ -76,6 +76,11 @@ Better Stack (free plan) pages Brynne's phone (SOLAR-679 F12). The 30-minute Git
 Each heartbeat URL is a function secret, `HEARTBEAT_URL_READER`, `HEARTBEAT_URL_JOB_CHECK`,
 `HEARTBEAT_URL_BILLING_RUN` (`supabase secrets set`, pasted by Brynne). Unset, nothing is sent.
 
+Server errors and events reach PostHog only where the function secret `POSTHOG_SEND=1` is set
+(SOLAR-704): production holds it (`supabase secrets set POSTHOG_SEND=1 --project-ref <ref>`), a local
+stack or staging never does, so their errors and events stay off the real project. Not a secret
+value, but kept in the production secrets only.
+
 ## Database changes
 
 **What goes where in a database change** (SOLAR-679 F5–F9). Numbered migrations in

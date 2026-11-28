@@ -27,7 +27,11 @@ type Inputs = {
   msg?: MsgLane[] | null;
   /** history.stuck() (SOLAR-686 H10): the History queue stopped; null when not read */
   history?: { waiting: number; last_step_at: string | null; stuck: boolean } | null;
+  /** reader groups reader_watch called again in the last hour (SOLAR-690) */
+  reader_recalls?: number;
 };
+// more re-calls than this in an hour: the cause of the late starts is back (SOLAR-690)
+export const RECALLS_PER_HOUR = 5;
 type MsgLane = { channel: string; lane: string; queued: number; oldest: string | null; expired: number; n429: number };
 // An outbox row queued longer than this, or any that expired in the last hour, fails its lane.
 export const MSG_STUCK_MS = 5 * 60_000;
@@ -170,6 +174,8 @@ export function judge(i: Inputs): Verdict[] {
                detail: { days_covered: p.days, needed: PARTITION_MIN_DAYS } });
   }
   // History's queue (SOLAR-686 H10): work due for 30 minutes and no step ended in 30 minutes.
+  if (i.reader_recalls != null) out.push({ name: "reader-watch", job: "poll", failing: i.reader_recalls > RECALLS_PER_HOUR,
+                                          detail: { recalls_last_hour: i.reader_recalls } });
   if (i.history) out.push({ name: "history-queue", job: "history", failing: i.history.stuck,
                             detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
   // A failing check whose shard or job is gone (fewer shards, job unscheduled) clears.

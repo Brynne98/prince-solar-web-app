@@ -57,6 +57,8 @@ begin
       'since', m.at),
     'email', (select jsonb_build_object('waiting', count(*), 'oldest_due', min(due_at))
                 from public.email_queue where status = 'queued' and due_at <= now() - interval '10 minutes'),
+    -- reader groups called again by reader_watch in the last hour (SOLAR-690)
+    'reader_recalls', (select count(*) from private.reader_starts r where r.recalled_at > now() - interval '1 hour'),
     'checks', (select coalesce(jsonb_object_agg(name, jsonb_build_object('failing', failing, 'since', since)), '{}')
                  from private.job_checks));
 end $function$;

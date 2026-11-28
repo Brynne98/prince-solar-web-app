@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// Release gate (SOLAR-703): every pg_cron job's work, once, on a local seed of 500 fake plants,
+// under production's time limits: a job's own SQL as postgres with 120 s (the server default), and
+// each database call its edge function makes as service_role with 8 s (authenticator's limit, the
+// one billing_alerts ran into on production every hour from 27 Nov). The jobs are read from
+// private.schedule_jobs(), so a new job with no entry here fails the gate rather than passing it.
+// Exit 0: every job ran in time. Exit 1: any did not, or a job has no entry.
+//   STATE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<port>/postgres node scripts/cron-gate.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import { REPO, psql } from './local-db.mjs';
+import { fleet } from '../load-test/v3/fleet.mjs';
+
+const run = (sql, flags = []) => psql(sql, ['-At', ...flags]);
+const must = (r, what) => {
+  if (r.status !== 0) { console.error(`${what}: ${r.stderr.trim()}`); process.exit(1); }
+  return r.stdout;
+};
+
+// the seed: 500 logins of one plant and two inverters (lt3), with history: 400 plants hold a day of
+// minutes and 30 days of energy, 100 hold none; 100 seats closed two hours ago (half of each), so the
+// paths over closed seats and over plants with and without history all run
+must(run(fs.readFileSync(path.join(REPO, 'load-test/v3/fleet.sql'), 'utf8')), 'fleet.sql');
+must(run('select lt3.clear()'), 'clear');
+must(run(`select lt3.load($j$${JSON.stringify(fleet('500'))}$j$::jsonb)`), 'load');
+must(run(`
+  -- production keeps 5 weeks of day partitions: a plant's "any history?" probe crosses all of them.
+  -- The ones made here are listed and dropped at the end, so the schema is as it was.
+  create table if not exists lt3.made (name text primary key);
+  do $$ declare d date; t text; begin
+    for d in select generate_series(current_date - 35, current_date - 1, interval '1 day')::date loop
+      foreach t in array array['readings', 'strings'] loop
+        if to_regclass(format('public.%s_d%s', t, to_char(d, 'YYYYMMDD'))) is null then
+          begin
+            execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
+              t || '_d' || to_char(d, 'YYYYMMDD'), t, extract(epoch from d::timestamp)::bigint, extract(epoch from d::timestamp)::bigint + 86400);
+            insert into lt3.made values (t || '_d' || to_char(d, 'YYYYMMDD'));
+          exception when invalid_object_definition then null;   -- a month partition holds that day already
+          end;
+        end if;
+      end loop;
+    end loop;
+  end $$;
+  set session_replication_role = replica;
+  insert into public.readings (ts, sn, plant_id, pv_w)
+  select m, i.sn, i.plant_id, 1000 from private.inverters i,
+         generate_series(extract(epoch from date_trunc('day', now()) - interval '1 day')::bigint,
+                         extract(epoch from date_trunc('day', now()))::bigint - 300, 300) m
+   where i.plant_id between 980000001 and 980000400 on conflict do nothing;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w)
+  select p.id, m, 1000, 800 from plants.plants p,
+         generate_series(extract(epoch from date_trunc('day', now()) - interval '1 day')::bigint,
+                         extract(epoch from date_trunc('day', now()))::bigint - 60, 60) m
+   where p.id between 980000001 and 980000400 on conflict do nothing;
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh)
+  select p.id, 'day', d::date, 20, 18 from plants.plants p,
+         generate_series(current_date - 30, current_date - 1, interval '1 day') d
+   where p.id between 980000001 and 980000400 on conflict do nothing;
+  update billing.seats set closed_at = now() - interval '2 hours', close_reason = 'switched'
+   where plant between 980000351 and 980000450 and closed_at is null;
+  analyze;`), 'history');
+
+const shards = must(run('select count(*) from private.poll_shards()'), 'shards').trim();
+const svc = (sql) => ({ role: 'service_role', timeout: '8s', sql });
+// each edge function's database calls, as it makes them (rolled back where they claim work)
+const EDGE = {
+  poll: [svc(`select count(*) from generate_series(0, ${shards} - 1) s, public.poll_jobs_v2(s, ${shards})`)],
+  'plant-jobs:sync': [svc('select count(*) from public.sync_logins()')],
+  'history:temps': [svc('select count(*) from public.poll_jobs_v2(0, 1)'),
+                    svc(`select count(*) from public.inverters_cached_many(array(select id from plants.logins where status = 'ok'))`)],
+  'history:queue': [svc(`begin; select public.history_jobs('take', '{"shard": 0, "shards": 1}'); rollback;`),
+                    svc(`select public.history_jobs('next', '{}')`)],
+  'history:check': [svc(`begin; select public.history_jobs('check', '{}'); rollback;`)],
+  'history:trim': [svc(`select public.history_jobs('trim_plants', '{}')`)],
+  'job-check': [svc('begin; select public.job_check_inputs(); rollback;'),
+                svc(`select public.billing_jobs('alerts', '{}')`), svc('select public.job_check_partitions()'),
+                svc('select public.job_check_push()'), svc('select public.job_check_msg()'),
+                svc(`select public.history_jobs('stuck', '{}')`)],
+  'notify-email': [svc('begin; select count(*) from public.msg_email_take(100); rollback;')],
+  'notify-push': [svc('begin; select count(*) from public.msg_push_take(100); rollback;')],
+  'billing/run': [svc(`begin; select public.billing_v2('run', '{}'); rollback;`)],
+};
+
+const def = must(run(`select pg_get_functiondef('private.schedule_jobs'::regproc)`), 'schedule_jobs');
+const jobs = [...def.matchAll(/\('([a-z0-9-]+)',\s*'([^']+)',\s*\$c\$(.*?)\$c\$\)/g)].map((m) => ({ name: m[1], cmd: m[3] }));
+if (jobs.length < 10) { console.error(`read ${jobs.length} jobs from private.schedule_jobs(): too few`); process.exit(1); }
+
+// a job's own SQL that calls an edge function (reader_watch) runs with the call kept, not sent: a local
+// stack has no function URL to call, and the call itself is the edge function's step above
+const stubCalls = (sql) => /call_fn|reader_watch/.test(sql)
+  ? `begin; create or replace function private.call_fn(p_path text, p_body jsonb default '{}', p_timeout_ms int default 55000)
+       returns bigint language sql as $f$ select 1::bigint $f$; ${sql}; rollback;`
+  : sql;
+const hasCron = must(run(`select to_regclass('cron.job_run_details') is not null`), 'cron').trim() === 't';
+let failed = 0;
+for (const j of jobs) {
+  const fn = [...j.cmd.matchAll(/call_fn\('([^']+)', (?:'(\{[^']*\})'|jsonb_build_object\((?:'task', '([a-z]+)')?)/g)];
+  // pg_cron's own log and pg_net live in production only; a local stack has neither
+  if (!fn.length && /\b(cron|net)\./.test(j.cmd) && !hasCron) { console.log(`skip  ${j.name}: pg_cron's own table, not on a local stack`); continue; }
+  const steps = fn.length
+    ? fn.flatMap((m) => {
+        const task = m[3] ?? (m[2] ? JSON.parse(m[2]).task : undefined);
+        const key = task ? `${m[1]}:${task}` : m[1];
+        return EDGE[key] ?? [{ missing: key }];
+      })
+    : [{ role: 'postgres', timeout: '120s', sql: stubCalls(j.cmd.replace(/select pg_sleep\(\d+\);\s*/, '')) }];
+  for (const s of steps) {
+    if (s.missing) { failed++; console.log(`FAIL  ${j.name}: no gate entry for ${s.missing}`); continue; }
+    const t0 = Date.now();
+    const r = run(`set statement_timeout = '${s.timeout}'; set role ${s.role}; ${s.sql}`);
+    const ms = Date.now() - t0;
+    if (r.status === 0) console.log(`ok    ${j.name} (${s.role}, ${s.timeout}): ${ms} ms`);
+    else { failed++; console.log(`FAIL  ${j.name} (${s.role}, ${s.timeout}): ${ms} ms: ${r.stderr.trim().split('\n')[0]}`); }
+  }
+}
+must(run('select lt3.clear()'), 'clear');
+must(run(`do $$ declare n text; begin
+  for n in select name from lt3.made loop execute format('drop table if exists public.%I', n); end loop;
+  drop table lt3.made;
+end $$;`), 'drop the day partitions made');
+console.log(`${jobs.length} cron jobs on 500 plants (${shards} reader groups): ${failed ? failed + ' failed' : 'all in time'}`);
+process.exit(failed ? 1 : 0);
