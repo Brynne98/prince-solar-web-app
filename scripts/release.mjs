@@ -64,7 +64,7 @@ const pending = fs.readdirSync(path.join(REPO, 'supabase/migrations')).filter((f
 console.log(`pending migrations: ${pending.join(', ') || 'none'}`);
 // functions a pending migration writes may differ from their files until it lands
 const changing = new Set(pending.flatMap((f) => [...fs.readFileSync(path.join(REPO, 'supabase/migrations', f), 'utf8')
-  .matchAll(/function\s+(?:if\s+exists\s+)?"?(\w+)"?\."?(\w+)"?\s*\(/gi)].map((m) => `${m[1].toLowerCase()}/${m[2].toLowerCase()}.sql`)));
+  .matchAll(/(?:function|procedure)\s+(?:if\s+exists\s+)?"?(\w+)"?\."?(\w+)"?\s*\(/gi)].map((m) => `${m[1].toLowerCase()}/${m[2].toLowerCase()}.sql`)));
 run('node', ['scripts/db-files.mjs', '--live', ...[...changing].flatMap((f) => ['--except', f])], { env: { ...process.env, SUPABASE_PROJECT_REF: ref } });
 if (pending.length) run('supabase', ['db', 'push', `--remote=${ref}`, '--yes']);
 
