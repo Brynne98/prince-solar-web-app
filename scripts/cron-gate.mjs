@@ -64,7 +64,14 @@ const shards = must(run('select count(*) from private.poll_shards()'), 'shards')
 const svc = (sql) => ({ role: 'service_role', timeout: '8s', sql });
 // each edge function's database calls, as it makes them (rolled back where they claim work)
 const EDGE = {
-  poll: [svc(`select count(*) from generate_series(0, ${shards} - 1) s, public.poll_jobs_v2(s, ${shards})`)],
+  // each reader group is its own call with its own 8 s: one step per group, its start mark and one
+  // login's save with it (rolled back)
+  poll: Array.from({ length: Number(shards) }, (_, g) => svc(`begin;
+      select public.poll_run_started(extract(epoch from date_trunc('minute', now()))::bigint, ${g}, ${shards});
+      select count(*) from public.poll_jobs_v2(${g}, ${shards});
+      select public.poll_commit_v2('{}'::jsonb, (select id from plants.logins where status = 'ok' order by id limit 1),
+        extract(epoch from date_trunc('minute', now()))::bigint, '[]', '[]', '[]', '[]', '[]', null, null);
+      rollback;`)),
   'plant-jobs:sync': [svc('select count(*) from public.sync_logins()')],
   'history:temps': [svc('select count(*) from public.poll_jobs_v2(0, 1)'),
                     svc(`select count(*) from public.inverters_cached_many(array(select id from plants.logins where status = 'ok'))`)],
@@ -82,28 +89,41 @@ const EDGE = {
 };
 
 const def = must(run(`select pg_get_functiondef('private.schedule_jobs'::regproc)`), 'schedule_jobs');
-const jobs = [...def.matchAll(/\('([a-z0-9-]+)',\s*'([^']+)',\s*\$c\$(.*?)\$c\$\)/g)].map((m) => ({ name: m[1], cmd: m[3] }));
-if (jobs.length < 10) { console.error(`read ${jobs.length} jobs from private.schedule_jobs(): too few`); process.exit(1); }
+const jobs = [...def.matchAll(/\('([a-z0-9-]+)',\s*'([^']+)',\s*\$c\$([\s\S]*?)\$c\$\)/g)].map((m) => ({ name: m[1], cmd: m[3] }));
+// every job pg_cron is given, read: a definition this pattern misses fails the gate, not passes it
+const given = (def.match(/\$c\$/g) ?? []).length / 2;
+if (jobs.length < 10 || jobs.length !== given) {
+  console.error(`read ${jobs.length} of ${given} jobs from private.schedule_jobs()`); process.exit(1);
+}
 
 // a job's own SQL that calls an edge function (reader_watch) runs with the call kept, not sent: a local
 // stack has no function URL to call, and the call itself is the edge function's step above
 const stubCalls = (sql) => /call_fn|reader_watch/.test(sql)
-  ? `begin; create or replace function private.call_fn(p_path text, p_body jsonb default '{}', p_timeout_ms int default 55000)
-       returns bigint language sql as $f$ select 1::bigint $f$; ${sql}; rollback;`
+  ? `create or replace function private.call_fn(p_path text, p_body jsonb default '{}', p_timeout_ms int default 55000)
+       returns bigint language sql as $f$ select 1::bigint $f$; ${sql}`
   : sql;
+// a job whose own SQL waits for its second: its work at that second (the minute loop's looks are reader_watch)
+const OWN = {
+  'reader-watch': `select private.reader_watch(date_trunc('minute', now()) + interval '9 seconds')`,
+};
+const later = [];
 const hasCron = must(run(`select to_regclass('cron.job_run_details') is not null`), 'cron').trim() === 't';
 let failed = 0;
 for (const j of jobs) {
   const fn = [...j.cmd.matchAll(/call_fn\('([^']+)', (?:'(\{[^']*\})'|jsonb_build_object\((?:'task', '([a-z]+)')?)/g)];
   // pg_cron's own log and pg_net live in production only; a local stack has neither
   if (!fn.length && /\b(cron|net)\./.test(j.cmd) && !hasCron) { console.log(`skip  ${j.name}: pg_cron's own table, not on a local stack`); continue; }
-  const steps = fn.length
-    ? fn.flatMap((m) => {
-        const task = m[3] ?? (m[2] ? JSON.parse(m[2]).task : undefined);
-        const key = task ? `${m[1]}:${task}` : m[1];
-        return EDGE[key] ?? [{ missing: key }];
-      })
-    : [{ role: 'postgres', timeout: '120s', sql: stubCalls(j.cmd.replace(/select pg_sleep\(\d+\);\s*/, '')) }];
+  // the job's own SQL first (with a call to an edge function kept, not sent), then that function's calls.
+  // Rolled back, so one job does not change what the next measures (billing-delete purging the plants
+  // the alerts then had no need to check); a procedure that commits runs as itself, after the rest.
+  const sql = OWN[j.name] ?? j.cmd.replace(/select pg_sleep\(\d+\);\s*/, '');
+  if (/^\s*call\b/i.test(sql)) { later.push({ name: j.name, sql }); continue; }
+  const own = { role: 'postgres', timeout: '120s', sql: `begin; ${stubCalls(sql)}; rollback;` };
+  const steps = [own, ...fn.flatMap((m) => {
+    const task = m[3] ?? (m[2] ? JSON.parse(m[2]).task : undefined);
+    const key = task ? `${m[1]}:${task}` : m[1];
+    return EDGE[key] ?? [{ missing: key }];
+  })];
   for (const s of steps) {
     if (s.missing) { failed++; console.log(`FAIL  ${j.name}: no gate entry for ${s.missing}`); continue; }
     const t0 = Date.now();
@@ -112,6 +132,13 @@ for (const j of jobs) {
     if (r.status === 0) console.log(`ok    ${j.name} (${s.role}, ${s.timeout}): ${ms} ms`);
     else { failed++; console.log(`FAIL  ${j.name} (${s.role}, ${s.timeout}): ${ms} ms: ${r.stderr.trim().split('\n')[0]}`); }
   }
+}
+for (const l of later) {
+  const t0 = Date.now();
+  const r = run(`set statement_timeout = '120s'; ${l.sql}`);
+  const ms = Date.now() - t0;
+  if (r.status === 0) console.log(`ok    ${l.name} (postgres, 120s, commits): ${ms} ms`);
+  else { failed++; console.log(`FAIL  ${l.name} (postgres, 120s, commits): ${ms} ms: ${r.stderr.trim().split('\n')[0]}`); }
 }
 must(run('select lt3.clear()'), 'clear');
 must(run(`do $$ declare n text; begin

@@ -2,13 +2,15 @@
 -- A day of production showed 4 reader groups starting 62-160 s late and most :x2/:x7 minutes
 -- starting about 10 s late, beside job-check's call.
 -- 1. The reader marks each group's start (poll_run_started, private.reader_starts).
--- 2. private.reader_watch(), every 5 s: a group not started by 8 s past the minute is called once
---    more; each re-call is kept, and job-check fails at more than 5 an hour.
+-- 2. private.reader_watch(), every 5 s from 8 s past the minute (reader_watch_minute, one cron run a
+--    minute): a group not started by 8 s is called once more; each re-call is kept, and job-check
+--    fails at more than 5 an hour.
 -- 3. job-check's call moves to 30 s past its minute.
 
 create table private.reader_starts (
   minute      timestamptz not null,
   shard       int not null,
+  shards      int,
   started_at  timestamptz,
   recalled_at timestamptz,
   primary key (minute, shard)
@@ -16,17 +18,24 @@ create table private.reader_starts (
 alter table private.reader_starts enable row level security;
 create index reader_starts_recalled on private.reader_starts (recalled_at) where recalled_at is not null;
 
-CREATE OR REPLACE FUNCTION public.poll_run_started(p_ts bigint, p_shard integer)
- RETURNS void
- LANGUAGE sql
+CREATE OR REPLACE FUNCTION public.poll_run_started(p_ts bigint, p_shard integer, p_shards integer DEFAULT NULL::integer, p_recall boolean DEFAULT false)
+ RETURNS boolean
+ LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  insert into private.reader_starts (minute, shard, started_at) values (to_timestamp(p_ts), p_shard, now())
-  on conflict (minute, shard) do update set started_at = coalesce(private.reader_starts.started_at, excluded.started_at)
-$function$;
-revoke all on function public.poll_run_started(bigint, integer) from public, anon, authenticated;
-grant execute on function public.poll_run_started(bigint, integer) to service_role;
+declare r private.reader_starts;
+begin
+  -- false: reader_watch has called this group again for the minute, so the late original stops
+  -- (two runs would both write the logins' outcomes, SOLAR-690 review)
+  insert into private.reader_starts as x (minute, shard, shards, started_at)
+  values (to_timestamp(p_ts), p_shard, p_shards, now())
+  on conflict (minute, shard) do update set started_at = coalesce(x.started_at, excluded.started_at)
+  returning * into r;
+  return p_recall or r.recalled_at is null;
+end $function$;
+revoke all on function public.poll_run_started(bigint, integer, integer, boolean) from public, anon, authenticated;
+grant execute on function public.poll_run_started(bigint, integer, integer, boolean) to service_role;
 
 CREATE OR REPLACE FUNCTION private.reader_watch(p_at timestamp with time zone DEFAULT now())
  RETURNS integer
@@ -36,21 +45,25 @@ CREATE OR REPLACE FUNCTION private.reader_watch(p_at timestamp with time zone DE
 AS $function$
 declare
   m timestamptz := date_trunc('minute', p_at);
-  s record;
+  n_shards int;
+  s int;
   n int := 0;
 begin
   -- a group the reader has not started by 8 s past the minute is called once more, so its plants
   -- are saved by about 15 s, before any page's second ask (12-42 s, again 5 s later; R22). The
-  -- save is safe twice: readings last-write-wins, agg_minute first-write-wins (SOLAR-690).
+  -- late original, if it comes, stops (poll_run_started); the re-call carries its minute.
   if p_at < m + interval '8 seconds' or p_at >= m + interval '45 seconds' then return 0; end if;
-  for s in select * from private.poll_shards() loop
-    insert into private.reader_starts as r (minute, shard, recalled_at)
-    select m, s.shard, p_at
-     where not exists (select 1 from private.reader_starts x where x.minute = m and x.shard = s.shard)
+  -- the groups as this minute's runs numbered them, so a count that changed since names the same groups
+  n_shards := coalesce((select max(x.shards) from private.reader_starts x where x.minute = m),
+                       (select max(ps.shards) from private.poll_shards() ps), 0);
+  for s in select generate_series(0, n_shards - 1) loop
+    insert into private.reader_starts as r (minute, shard, shards, recalled_at)
+    select m, s, n_shards, p_at
+     where not exists (select 1 from private.reader_starts x where x.minute = m and x.shard = s)
     on conflict (minute, shard) do nothing;
     if found then
-      perform private.call_fn('poll', jsonb_build_object('shard', s.shard, 'shards', s.shards, 'delay_ms', 0,
-                                                         'recall', true), 55000);
+      perform private.call_fn('poll', jsonb_build_object('shard', s, 'shards', n_shards, 'delay_ms', 0,
+                                                         'recall', true, 'ts', extract(epoch from m)::bigint), 55000);
       n := n + 1;
     end if;
   end loop;
@@ -60,6 +73,23 @@ begin
   return n;
 end $function$;
 revoke all on function private.reader_watch(timestamptz) from public, anon, authenticated;
+
+CREATE OR REPLACE PROCEDURE private.reader_watch_minute()
+ LANGUAGE plpgsql
+AS $procedure$
+declare m timestamptz := date_trunc('minute', clock_timestamp()); s int;
+begin
+  -- one pg_cron run a minute, a look every 5 s from 8 s to 43 s; each look commits, so a re-call's
+  -- request goes out at once (pg_net sends committed rows). A '5 seconds' job would write 17,280
+  -- cron log rows a day into the table job-check reads (SOLAR-690 review). No SET clause: a procedure
+  -- with one cannot commit; every name here is schema-qualified.
+  for s in select generate_series(8, 43, 5) loop
+    perform pg_sleep(greatest(0, extract(epoch from m + make_interval(secs => s) - clock_timestamp())));
+    perform private.reader_watch(clock_timestamp());
+    commit;
+  end loop;
+end $procedure$;
+revoke all on procedure private.reader_watch_minute() from public, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.job_check_inputs()
  RETURNS jsonb
@@ -155,7 +185,7 @@ begin
     ('history-delete-slow',  '*/15 * * * *',       $c$call private.history_delete_check()$c$),
     -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
     ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
-    ('reader-watch',         '5 seconds',          $c$select private.reader_watch()$c$),
+    ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
     ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
     ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000)$c$),
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),

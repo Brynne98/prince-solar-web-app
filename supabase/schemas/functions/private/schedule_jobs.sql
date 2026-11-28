@@ -27,7 +27,7 @@ begin
     ('history-delete-slow',  '*/15 * * * *',       $c$call private.history_delete_check()$c$),
     -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
     ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
-    ('reader-watch',         '5 seconds',          $c$select private.reader_watch()$c$),
+    ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
     ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
     ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000)$c$),
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),

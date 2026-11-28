@@ -55,25 +55,26 @@ begin
   perform pg_temp.ok('W1 before 8 s past the minute: nothing', private.reader_watch(m + interval '7 seconds') = 0);
   n := private.reader_watch(m + interval '9 seconds');
   perform pg_temp.ok('W2 at 9 s every group not started is called once more', n = shards
-    and (select count(*) from t_calls where path = 'poll' and (body->>'delay_ms')::int = 0 and (body->>'recall')::boolean) = shards,
+    and (select count(*) from t_calls where path = 'poll' and (body->>'delay_ms')::int = 0 and (body->>'recall')::boolean
+           and (body->>'ts')::bigint = extract(epoch from m)::bigint) = shards,
     n || ' ' || (select string_agg(body::text, ', ') from t_calls));
   perform pg_temp.ok('W3 never twice in a minute', private.reader_watch(m + interval '14 seconds') = 0
     and (select count(*) from t_calls) = shards);
   perform pg_temp.ok('W4 the re-call is kept', (select count(*) from private.reader_starts where minute = m and recalled_at is not null) = shards);
   -- the next minute: the groups start on time, so nothing is called
   for n in select s.shard from private.poll_shards() s loop
-    perform public.poll_run_started(extract(epoch from m + interval '1 minute')::bigint, n);
+    perform public.poll_run_started(extract(epoch from m + interval '1 minute')::bigint, n, shards);
   end loop;
   perform pg_temp.ok('W5 started groups are left alone', private.reader_watch(m + interval '1 minute 9 seconds') = 0
     and (select count(*) from t_calls) = shards);
   perform pg_temp.ok('W6 after 45 s nothing is called (the next minute is near)', private.reader_watch(m + interval '2 minutes 46 seconds') = 0);
-  -- a late start after the re-call keeps its own time; the re-call stays counted
-  perform public.poll_run_started(extract(epoch from m)::bigint, 0);
-  perform pg_temp.ok('W7 a late start after the re-call is kept with it',
-    (select started_at is not null and recalled_at is not null from private.reader_starts where minute = m and shard = 0));
+  -- the re-call runs; the late original that comes after it stops (one run writes the minute)
+  perform pg_temp.ok('W7 the re-call may run', public.poll_run_started(extract(epoch from m)::bigint, 0, shards, true));
+  perform pg_temp.ok('W9 the late original after a re-call stops', not public.poll_run_started(extract(epoch from m)::bigint, 0, shards));
+  perform pg_temp.ok('W10 an original on time runs', public.poll_run_started(extract(epoch from m + interval '3 minutes')::bigint, 0, shards));
   perform pg_temp.ok('W8 the server may mark a start; the browser may not',
-    has_function_privilege('service_role', 'public.poll_run_started(bigint, integer)', 'execute')
-    and not has_function_privilege('authenticated', 'public.poll_run_started(bigint, integer)', 'execute'));
+    has_function_privilege('service_role', 'public.poll_run_started(bigint, integer, integer, boolean)', 'execute')
+    and not has_function_privilege('authenticated', 'public.poll_run_started(bigint, integer, integer, boolean)', 'execute'));
 end $$;
 
 -- ---------------------------------------------------------------------------

@@ -52,7 +52,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------------------
 // account: poll only this account, now. Linking a plant sends it (plant_bootstrap_kick,
 // 0094) so the first live reading lands at once instead of at the next minute.
-type ShardSpec = { shard: number; shards: number; delayMs: number; account?: string };
+type ShardSpec = { shard: number; shards: number; delayMs: number; account?: string; recall?: number };
 
 const MAX_DELAY_MS = 30_000; // never eat more of the minute than the cron job planned for
 
@@ -61,7 +61,9 @@ function shardSpec(body: Record<string, unknown>): ShardSpec {
   const shard = Math.min(shards - 1, Math.max(0, Math.floor(Number(body.shard) || 0)));
   const delayMs = Math.min(MAX_DELAY_MS, Math.max(0, Math.floor(Number(body.delay_ms) || 0)));
   const account = typeof body.account === "string" ? body.account : undefined;
-  return { shard, shards, delayMs, account };
+  // reader_watch's re-call of a group (SOLAR-690): the minute it is for
+  const recall = body.recall === true && Number.isSafeInteger(Number(body.ts)) ? Number(body.ts) : undefined;
+  return { shard, shards, delayMs, account, recall };
 }
 
 // SOLAR-468: this run's the brand calls into the daily tally, one write. A shard run also
@@ -118,18 +120,26 @@ serve("poll", async (req) => {
     spec = shardSpec(body);
     // The minute this invocation is logging — fixed before the stagger delay so
     // a shard that waits 20 s still stamps the minute the cron tick was for.
-    ts = nowMinuteEpoch();
+    ts = spec.recall ?? nowMinuteEpoch();
+    // a re-call that arrives in a later minute reads nothing: that minute has its own run
+    if (spec.recall != null && Date.now() / 1000 - spec.recall > 50) {
+      return json({ ok: true, ts, ...spec, note: "re-call too late for its minute" });
+    }
 
     // Wait first, then read the jobs, so tokens and plant versions are as they are when
     // the shard starts, not 20 s old (SOLAR-650).
     times = { scheduled: ts * 1000 + spec.delayMs, started: 0, plants: 0 };
+    // the group's arrival, for reader_watch: a group not here by 8 s is called again (SOLAR-690).
+    // Marked before the stagger wait, so the wait does not count against it.
+    if (!spec.account) {
+      const go = await rpc<boolean>("poll_run_started",
+        { p_ts: ts, p_shard: spec.shard, p_shards: spec.shards, p_recall: spec.recall != null })
+        .catch((e) => { noteError("run_start_failed", e, { hourly: true }); return true; });
+      // reader_watch called this group again for the minute: that run reads it, this late one stops
+      if (go === false) return json({ ok: true, ts, ...spec, note: "the group was called again; this run stopped" });
+    }
     if (spec.delayMs > 0) await sleep(spec.delayMs);
     times.started = Date.now();
-    // the group's start, for reader_watch: a group not started by 8 s is called again (SOLAR-690)
-    if (!spec.account) {
-      await rpc("poll_run_started", { p_ts: ts, p_shard: spec.shard })
-        .catch((e) => noteError("run_start_failed", e, { hourly: true }));
-    }
 
     let jobs = await pollJobs(spec.shard, spec.shards, spec.account);
     if (!jobs.length) {
