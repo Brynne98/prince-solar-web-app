@@ -1,7 +1,6 @@
 // ============================================================================
 // app.jsx — shell + live data owner: header, tab bar, fetch/refresh, persistence
-// Fetches /api/overview (live snapshot) on a 60s tick, /api/history
-// (today's chart) every 5 min, and lazily loads /api/energy per period on demand.
+// The plant's answers come from one store with one clock (plant-store.mjs, SOLAR-707).
 // ============================================================================
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -10,7 +9,7 @@ import { BusyButton, Segmented, Skeleton, Tip, dayText, fmtTime, moneySymbol, pl
 import { READ_FRESH_MS, dayFor, fetchDay, fetchEnergy, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
-import { minuteMissing, RETRY_MS } from './live-retry.mjs';
+import { browser, createPlantStore, pageClock } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
 
 export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" /></svg>;
@@ -213,18 +212,21 @@ export function PickMenu({ id, label, value, options, onPick }) {
   );
 }
 
-// One menu row's state: the plant's stored answer, worded as the header words it (SOLAR-705).
-// The plant on screen also takes the header's failed refresh (SOLAR-625), from currentLive,
-// which App sets each render.
-let currentLive = null;
-export function MenuState({ st, id, now }) {
-  const cur = currentLive;
-  const mine = !!cur && String(cur.plantId) === String(id);
-  if (!st || !st.state) return null;
-  const a = st.state;
+// A plant's status in a word, as the header words it (SOLAR-697): the plant menu's rows and
+// Settings > Plants. The plant on screen reads its snapshot, with the header's failed refresh
+// (SOLAR-625); the others the store's plant states, asked on coming back, every 5th minute and
+// when the menu opens.
+export function StatusPill({ id }) {
+  const ds = usePlantStore();
+  const row = ds.states?.[id];
+  const mine = !!ds.snap && String(ds.plant) === String(id);
+  // a plant before its first reading has no state yet, but may be fetching its history
+  const a = mine ? ds.snap.state : row && (row.state || {});
+  if (!a) return null;
+  const now = mine ? ds.snap.updated.getTime() : ds.states.at;
   const s = plantStatus({ state: a, lastReading: a.lastTs ? new Date(a.lastTs * 1000) : null, updated: new Date(now),
-    fetchFailed: mine && cur.fetchFailed }, now);
-  const p = syncProgress(st.sync);
+    fetchFailed: mine && !!ds.err }, now);
+  const p = syncProgress(mine ? ds.snap.sync : row?.sync);
   return (
     <span className={'pm-state status-' + s.tone}>
       {p != null && <span className="sync-arc" aria-hidden="true" />}{s.word}
@@ -236,24 +238,16 @@ export function MenuState({ st, id, now }) {
 }
 
 // The plant on screen, left in the header; a menu once there is more than one. Each row
-// says how its plant is doing, asked when the menu opens (SOLAR-182).
+// says how its plant is doing (StatusPill), asked again when the menu opens (SOLAR-182).
 // Grouped by SunSynk login (SOLAR-251): each login's email, then its plants. A locked
 // plant (SOLAR-537) has no readings to open; it reads Locked and opens Plants, where it is
 // added or the plan upgraded.
-function PlantMenu({ me, plantId, onPlant, fallback, currentSync, accounts, onStopped, deleting = [] }) {
+function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, deleting = [] }) {
   const plants = me?.plants || [];
   const current = plants.find(p => p.id === plantId);
   const name = current ? plantLabel(current) : (fallback || '');
   const [open, setOpen, ref] = usePopover();
-  const [states, setStates] = useState({});
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    fetchPlantStates().then(rows => {
-      if (alive) setStates({ at: Date.now(), ...Object.fromEntries(rows.map(r => [r.id, r])) });
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [open]);
+  useEffect(() => { if (open) store.request('states'); }, [open]);
   // Each plant once, under the first login that brings it.
   const seen = new Set();
   const groups = (accounts || []).filter(a => a.status !== 'disabled').map(a => ({
@@ -284,13 +278,11 @@ function PlantMenu({ me, plantId, onPlant, fallback, currentSync, accounts, onSt
                     </button>
                   );
                 }
-                // the plant on screen takes the header's progress, so the two % always match
-                const st = states[p.id] && { ...states[p.id], sync: p.id === plantId && currentSync ? currentSync : states[p.id].sync };
                 return (
                   <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === plantId}
                           onClick={() => { setOpen(false); if (p.id !== plantId) onPlant(p.id); }}>
                     <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}</span>
-                    <MenuState st={st} id={p.id} now={states.at || Date.now()} />
+                    <StatusPill id={p.id} />
                   </button>
                 );
               })}
@@ -1426,41 +1418,64 @@ function dayTurned(s) {
     inverters: s.inverters.map(i => ({ ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null })) };
 }
 
+// The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
+const store = createPlantStore({
+  snapshot: fetchSnapshot, day: () => fetchDay(), energy: fetchEnergy, notifs: fetchNotifications, states: fetchPlantStates,
+  isStale, freshMs: READ_FRESH_MS,
+  // Week to Lifetime are finished days plus today, and the pages add today from the live reading,
+  // so the rows change only when the plant's date turns and when the 04:15 sync swaps the
+  // finished day in (0058): asked again then, or on a manual refresh (SOLAR-140).
+  stamp: (s) => plantNow.day + (plantHour(s.snap?.config?.timezone, new Date()) >= 5 ? 'b' : 'a'),
+  // today has no line yet (under two readings, or the day just turned), or the plant is still
+  // on its first load: its series is asked each minute until it draws (SOLAR-181, SOLAR-648).
+  // A quiet plant adds nothing to ask for each minute: its chart waits for the 5th minute.
+  thin: ({ snap, today }) => {
+    const sending = !!snap?.lastReading && Date.now() - snap.lastReading.getTime() < READ_FRESH_MS;
+    return (sending && (realPoints(today) < 2 || !!today.approx || !dayFor(today, plantNow.day))) || syncProgress(snap?.sync) != null;
+  },
+  // the day after the answer's, set once: fetchSnapshot may already have moved it (D1)
+  turnDay: (day) => { plantNow.day = shiftDate(day, 1); return { date: plantNow.day, points: [], totals: {}, approx: false, peak: null }; },
+  // for the offline page (offline.js, SOLAR-592)
+  saved: (s) => { if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null })); } catch (e) {} },
+  ...browser,
+}, pageClock);
+const usePlantStore = () => React.useSyncExternalStore(store.subscribe, store.get);
+// signed out from any page (Setup too): nothing of this user is kept
+sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') store.stop(); });
+export const requestStates = () => store.request('states');
+// A page with answers of its own asks again after the store's updates: fn(what it asked for).
+export function useUpdates(fn) {
+  const f = useRef(fn);
+  f.current = fn;
+  useEffect(() => store.onUpdate(w => f.current(w)), []);
+}
+
 function App({ links }) {
   // plan, preferences (the last plant viewed) and plants for the signed-in user (api_me)
   const [me, setMe] = useState(null);
-  const [plantId, setPlantId] = useState(null);
-  const shownPlant = useRef(null);
-  shownPlant.current = plantId;
+  const ds = usePlantStore();
+  const { plant: plantId, snap: rawSnap, today, energy, busy, turned, notifs, rk: refreshKey } = ds;
+  // api_me failed: no plant to ask for
+  const [meErr, setMeErr] = useState(null);
+  const err = ds.err || meErr;
   const [tab, setTab] = useState(() => savedTab(t => pageOk(TABS, t)));
-  const auto = true; // refresh runs on its own; the header button forces one now
-  const [rawSnap, setSnap] = useState(null);
   // the working logins a plant is read through
   const loginsFor = (id) => links.accounts.filter(a => a.status !== 'disabled' && (a.plants || []).some(p => String(p.plant_id) === String(id)));
   // every login of the plant refused: the server's reason (SOLAR-705 R3). Nothing is fetched,
   // so its history load is not "in progress" (SOLAR-373).
   const loginCut = rawSnap?.state?.reason === 'login_refused';
-  const [err, setErr] = useState(null);
-  // the plant's midnight passed and its answer is still yesterday's: a dash at once (D2)
-  const [turned, setTurned] = useState(null);
-  // a failed refresh rides on the snapshot, so every status line reads it (SOLAR-603)
+  // the plant's midnight passed and its answer is still yesterday's: a dash at once (D2); a
+  // failed refresh rides on the snapshot, so every status line reads it (SOLAR-603)
   const snap = React.useMemo(() => {
     if (!rawSnap) return rawSnap;
     const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap) : rawSnap;
     return loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
   }, [rawSnap, loginCut, err, turned]);
-  // the menu and Settings > Plants read the plant on screen's failed refresh from here
-  currentLive = { plantId, fetchFailed: !!err };
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).
   const readingLive = !!rawSnap && plantStatus(rawSnap, Date.now()).status === 'live';
   useEffect(() => { if (rawSnap) links.refresh(); }, [readingLive]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [today, setToday] = useState(null);
-  const [energy, setEnergy] = useState({});
-  // > 0 while a snapshot fetch is in flight; the Refresh icon spins on it. Held to a
-  // whole number of 800 ms turns so it never stops mid-rotation.
-  const [busy, setBusy] = useState(0);
   const [flashSection, setFlashSection] = useState(null); // a Settings section to flash once on arrival
   // The day an alert opens Grid or Solar on: {date}, a new object per tap so a second tap
   // on the same day still moves the chart. A pop-up's tap brings it as ?day= (sw.js).
@@ -1468,7 +1483,6 @@ function App({ links }) {
     const d = new URLSearchParams(location.search).get('day');
     return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? { date: d } : null;
   });
-  const [notifs, setNotifs] = useState(null);
   // The account's state: the notices on Live and in the bell come from it (SOLAR-641).
   const acct = useAccount();
   // "Set your rate", "Set pack size", Reconnect: open the page that holds that section
@@ -1487,20 +1501,12 @@ function App({ links }) {
   // meanwhile bumps switchBlocked, and the save bar says why nothing happened.
   const settingsDirty = useRef(false);
   const [switchBlocked, setSwitchBlocked] = useState(0);
-  const [refreshKey, setRefreshKey] = useState(0); // bumped on manual refresh so the chart re-fetches its current day
-
-  const energyRef = useRef({});
-  const inflight = useRef({});
-  useEffect(() => { energyRef.current = energy; }, [energy]);
 
   useEffect(() => { window.track('screen_viewed', { stage: 'dashboard', screen: tab }); }, [tab]);
   // Back from Paystack's card page without paying, on a page outside Settings (which checks it itself).
   useEffect(() => { if (!isSettings(tab)) billingReturn(); }, []);
 
-  // notifsTried: the first answer (or failure) is in. Live draws nothing below the header until
-  // then, so its cards are there on the first frame and don't push the page down (SOLAR-577).
-  const [notifsTried, setNotifsTried] = useState(false);
-  const loadNotifs = useCallback(() => { fetchNotifications().then(setNotifs).catch(() => {}).finally(() => setNotifsTried(true)); }, []);
+  const loadNotifs = () => store.request('notifs');
   // ?day= and ?opened= (a pop-up's tap) are read once, then leave the address, as ?section= does.
   useEffect(() => {
     const url = new URL(location.href);
@@ -1519,96 +1525,14 @@ function App({ links }) {
   usePageHistory(tab, plantId, (t) => { if (pageOk(TABS, t)) { setTab(t); setOpenDay(null); toTop(); } });
   usePageTitle(tab);
 
-  // spin = false on the 60 s auto tick, so the icon only turns for something the
-  // person asked for (a click, first load, a plant switch).
-  // A tablet waking from sleep often fails its first check while wifi reconnects, so an
-  // automatic check only raises the banner on the second failure in a row, and a failure
-  // is retried in 10 s (three times) rather than waiting for the next minute's tick.
-  const liveFails = useRef(0);
-  const liveRetry = useRef(null);
-  const dayRetries = useRef(0);
-  const loadLive = useCallback(async (spin = true, minuteAsk = false) => {
-    const t0 = Date.now();
-    if (spin) setBusy(b => b + 1);
-    clearTimeout(liveRetry.current);
-    try {
-      const s = await fetchSnapshot();
-      setSnap(s); setErr(null); liveFails.current = 0;
-      // Just past the plant's midnight the minute's reading can land after this ask, which then
-      // has none for today: ask again shortly, a few times, while the plant is still sending.
-      // A plant quiet since yesterday keeps its dash (SOLAR-348, SOLAR-648). The day is the
-      // server's (D1): no figures for today yet on a plant that reports.
-      const last = s.lastReading, at = s.updated, st = s.state || {};
-      const behind = st.today == null && (st.status === 'live' || st.status === 'delayed');
-      if (!behind) dayRetries.current = 0;
-      else if (dayRetries.current < 3) {
-        dayRetries.current += 1;
-        liveRetry.current = setTimeout(() => { if (document.visibilityState === 'visible') loadLive(false); }, 8000);
-      }
-      // the minute's ask found the minute before: once more 5 s later, then the next minute (R22)
-      if (minuteAsk && !behind && minuteMissing(last, at, READ_FRESH_MS)) {
-        liveRetry.current = setTimeout(() => { if (document.visibilityState === 'visible') loadLive(false); }, RETRY_MS);
-      }
-      // for the offline page (offline.js, SOLAR-592)
-      if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null })); } catch (e) {}
-    }
-    catch (e) {
-      if (isStale(e)) return;
-      liveFails.current += 1;
-      if (spin || liveFails.current >= 2) setErr(e.message);
-      if (liveFails.current <= 3) liveRetry.current = setTimeout(() => { if (document.visibilityState === 'visible') loadLive(false); }, 10000);
-    }
-    finally { if (spin) setTimeout(() => setBusy(b => b - 1), Math.ceil((Date.now() - t0) / 800) * 800 - (Date.now() - t0)); }
-  }, []);
-  const loadToday = useCallback(async () => {
-    try { setToday(await fetchDay()); } catch (e) { /* chart shows its own placeholder */ }
-  }, []);
-  // today has no line yet (under two readings, or the day just turned), or the plant is still
-  // on its first load (SOLAR-181, SOLAR-648)
-  const todayThin = useRef(true);
-  // A quiet plant adds nothing to ask for each minute: its chart waits for the 5th minute.
-  const sending = !!snap?.lastReading && Date.now() - snap.lastReading.getTime() < READ_FRESH_MS;
-  todayThin.current = (sending && (realPoints(today) < 2 || !!today.approx
-    || !dayFor(today, plantNow.day))) || syncProgress(snap?.sync) != null;
-  // Week to Lifetime are finished days plus today, and the pages add today from the live
-  // reading, so the rows change only when the plant's date turns and when the 04:15 sync
-  // swaps the finished day in (0058). Asked again then, or on a manual refresh (SOLAR-140).
-  const snapRef = useRef(null);
-  useEffect(() => { snapRef.current = snap; }, [snap]);
-  const energyStampRef = useRef(null);
-  const energyStamp = () => {
-    const tz = snapRef.current?.config?.timezone;
-    return plantNow.day + (plantHour(tz, new Date()) >= 5 ? 'b' : 'a');
-  };
-  const onNeedEnergy = useCallback((period) => {
-    if (energyRef.current[period] || inflight.current[period]) return;
-    if (energyStampRef.current == null) energyStampRef.current = energyStamp();
-    // a switch clears the flags; a reply for the last plant must not clear the new plant's
-    const mine = {};
-    inflight.current[period] = mine;
-    fetchEnergy(period)
-      .then(rows => setEnergy(e => ({ ...e, [period]: rows })))
-      .catch(() => {})
-      .finally(() => { if (inflight.current[period] === mine) delete inflight.current[period]; });
-  }, []);
-  // Refetch every already-loaded period together so their totals stay current AND
-  // mutually consistent (e.g. Year and Lifetime share today's growing total rather
-  // than each being frozen at whenever it was first opened). Updates in place — no flicker.
-  const refreshEnergy = useCallback((force) => {
-    const stamp = energyStamp();
-    if (!force && stamp === energyStampRef.current) return;
-    energyStampRef.current = stamp;
-    Object.keys(energyRef.current).forEach((period) => {
-      fetchEnergy(period).then(rows => setEnergy(e => ({ ...e, [period]: rows }))).catch(() => {});
-    });
-  }, []);
-
   const loadMe = useCallback(async () => {
     try {
       const m = await fetchMe();
       // The free week or the plan ended with the app open: SignedIn reads the account again and
       // shows the pay screen.
       const a = await reloadAccount().catch(() => null);
+      // signed out meanwhile: App is gone
+      if (!mounted.current) return;
       if (a && a.state === 'ended') { location.reload(); return; }
       setMe(m);
       const ids = (m.plants || []).map(p => p.id);
@@ -1631,12 +1555,9 @@ function App({ links }) {
         : m.prefs && ids.includes(Number(m.prefs.lastPlant)) ? Number(m.prefs.lastPlant) : (ids[0] ?? null);
       const cfg = (m.plants || []).find(p => p.id === wanted)?.config;
       // The plant on screen stopped (SOLAR-251): clear its readings, as a switch does.
-      if (shownPlant.current != null && wanted !== shownPlant.current) clearPlant();
-      setCurrentPlant(wanted, cfg?.currency, cfg?.timezone);
-      setPlantId(wanted);
-      // how much history this plant has — drives the "collecting your first day" copy
-      fetchPlantDays().then(d => { plantNow.days = d; }).catch(() => {});
-    } catch (e) { setErr(e.message); }
+      toPlant(wanted, cfg);
+      setMeErr(null);
+    } catch (e) { setMeErr(e.message); }
   }, []);
   // Name of the plant just switched to, shown in the status pill until the new
   // snapshot has been on screen for a moment; null the rest of the time.
@@ -1649,24 +1570,22 @@ function App({ links }) {
     const t = setTimeout(() => setNotice(null), 2500);
     return () => clearTimeout(t);
   }, [notice, snap, err]);
-  // Off with the last plant's readings, before the next plant's load.
-  const clearPlant = () => {
-    setEnergy({}); energyRef.current = {}; inflight.current = {}; setSnap(null); setToday(null);
-    plantNow.days = null; plantNow.sync = null; syncDaysRef.current = null;
+  // The plant on screen; a new one starts empty (the store) with its own empty-state facts.
+  const toPlant = (id, cfg) => {
+    setCurrentPlant(id, cfg?.currency, cfg?.timezone);
+    if (id !== store.get().plant) { plantNow.days = null; plantNow.sync = null; syncDaysRef.current = null; }
+    store.setPlant(id);
+    // how much history this plant has: the empty-state copy reads it
+    fetchPlantDays().then(d => { plantNow.days = d; }).catch(() => {});
   };
   const switchPlant = (id) => {
     if (tab === 'system' && settingsDirty.current) { setSwitchBlocked(n => n + 1); return; }
     const plant = (me?.plants || []).find(p => p.id === Number(id));
-    const cfg = plant?.config;
-    setCurrentPlant(id, cfg?.currency, cfg?.timezone);
     window.track('plant_switched');
-    setPlantId(Number(id));
     setNotice(plantLabel(plant || { id }));
     savePrefs({ lastPlant: Number(id) }).catch(() => {});
-    clearPlant();
-    // how much history THIS plant has — the empty-state copy reads it
-    fetchPlantDays().then(d => { plantNow.days = d; }).catch(() => {});
-    loadLive(); loadToday(); setRefreshKey(k => k + 1);
+    toPlant(Number(id), plant?.config);
+    store.request('switch');
   };
   // Fresh-link sync state (0048) rides on every snapshot; the empty-state copy reads
   // it from plantNow.sync during render, so it is assigned here in the render path,
@@ -1696,62 +1615,19 @@ function App({ links }) {
     return loadMe().then(() => {
       if (added) { switchPlant(added); go('live'); return; }
       // a saved setting can change the shared trend and 30-day answers too, so they are asked again
-      setRefreshKey(k => k + 1);
-      loadLive();
+      store.request('config');
     });
   };
 
-  // initial load: who am I and which plant, then the data
-  useEffect(() => { loadMe().then(() => { loadLive(); loadToday(); loadNotifs(); pushResync().catch(() => {}); }); }, []);
-  // auto refresh: live every minute (matches SunSynk's cadence), today and energy every
-  // 5th minute. On the clock, not from page load, so devices side by side show the same
-  // numbers (SOLAR-33). The second past the minute is the plant's own, 12–42 s, so every
-  // device on one plant still asks together, while different plants ask at different
-  // moments instead of all in one second (SOLAR-70). Readings land 12–27 s past the minute
-  // (Nov 2026), so an early second can find the minute before: it asks once more 5 s later
-  // (live-retry.mjs, SOLAR-681 R22); at midnight that minute is yesterday's and loadLive asks
-  // again (SOLAR-648).
+  // initial load: who am I and which plant, then the data; signed out, nothing is kept. A
+  // failed first api_me is asked again on the page's clock (each minute, on coming back).
+  const mounted = useRef(true);
   useEffect(() => {
-    if (!auto) return;
-    let a;
-    const off = 12000 + ((Number(plantId) || 0) * 7919 % 31) * 1000;
-    const next = () => { const ms = 60000 - (Date.now() - off) % 60000; a = setTimeout(tick, ms < 1000 ? ms + 60000 : ms); };
-    // Nothing is asked for while the page is off screen (another tab, minimised, phone on
-    // another app); wake below catches up the moment it is back (SOLAR-140).
-    const tick = () => {
-      if (document.visibilityState === 'visible') {
-        loadLive(false, true);
-        if (new Date().getMinutes() % 5 === 0) { loadToday(); refreshEnergy(); loadNotifs(); }
-        // a plant just added: today's series is asked each minute until it draws (SOLAR-181)
-        else if (todayThin.current) loadToday();
-      }
-      next();
-    };
-    next();
-    // timers sleep with a tablet's screen; catch up the moment it is back or online again
-    const wake = () => { if (document.visibilityState === 'visible') { loadLive(false); loadToday(); refreshEnergy(); loadNotifs(); } };
-    document.addEventListener('visibilitychange', wake);
-    window.addEventListener('online', wake);
-    return () => {
-      clearTimeout(a); clearTimeout(liveRetry.current);
-      document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake);
-    };
-  }, [auto, plantId]);
-
-  // D2: at the plant's midnight (the server's, D1) today's figures turn to a dash and the day
-  // graph to an empty 00:00 to 24:00 day at once; the first new-day reading fills them in.
-  const midnight = rawSnap?.state?.nextMidnight, ansDay = rawSnap?.state?.day;
-  useEffect(() => {
-    if (!midnight || !ansDay) return;
-    const t = setTimeout(() => {
-      setTurned(midnight);
-      // the day after the answer's, set once: fetchSnapshot may already have moved it (D1)
-      plantNow.day = shiftDate(ansDay, 1);
-      setToday({ date: plantNow.day, points: [], totals: {}, approx: false, peak: null });
-      loadLive(false);
-    }, Math.max(0, midnight * 1000 - Date.now()) + 50);
-    return () => clearTimeout(t);
-  }, [midnight, ansDay]); // eslint-disable-line react-hooks/exhaustive-deps
+    store.start();
+    loadMe().then(() => { store.request('first'); pushResync().catch(() => {}); });
+    const off = pageClock.on(() => { if (store.get().plant == null) loadMe().then(() => store.request('first')); });
+    return () => { mounted.current = false; off(); store.stop(); };
+  }, []);
 
   // A login removed on another device takes its plants with it, and that device's re-read of
   // the logins (each minute, or on coming back) is the only word this one gets. The plant on
@@ -1764,7 +1640,7 @@ function App({ links }) {
     const was = listedBefore.current;
     listedBefore.current = listedIds;
     if (plantId != null && was.includes(plantId) && !listedIds.includes(plantId)) {
-      loadMe().then(() => { setRefreshKey(k => k + 1); loadLive(); loadToday(); });
+      loadMe().then(() => store.request('reload'));
     }
   }, [listedIds.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1772,14 +1648,14 @@ function App({ links }) {
   // every login refused (snap.loginCut, the server's reason): cut off at once (SOLAR-385)
   const plantCutOff = !!snap?.loginCut;
 
-  const refresh = () => { if (busy) return; loadLive(); loadToday(); refreshEnergy(true); setRefreshKey(k => k + 1); };
+  const refresh = () => { if (!busy) store.request('manual'); };
 
   const go = (id) => { setTab(id); setOpenDay(null); toTop(); if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
   // Alerts seen in a list (the bell's as it closes): read, then
   // the count again. null: every one.
   const readNotifs = (ids) => {
-    if (!ids) setNotifs(n => n && ({ ...n, unread: 0, items: n.items.map(x => ({ ...x, read: true })),
-      pinned: n.pinned.map(x => ({ ...x, read: true })) }));
+    const n = notifs;
+    if (!ids && n) store.edit({ notifs: { ...n, unread: 0, items: n.items.map(x => ({ ...x, read: true })), pinned: n.pinned.map(x => ({ ...x, read: true })) } });
     readNotifications(ids).then(loadNotifs).catch(() => {});
   };
   // Account notices (SOLAR-641): what each one's button opens.
@@ -1803,7 +1679,7 @@ function App({ links }) {
                          onSettings={() => openSettings('notifications')} />;
   const loginDead = links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   const account = { user, plantCount: me ? (me.plants || []).length : null, alert: AT.accountAlert(acct, loginDead), onSettings: () => go('prefs'), active: isSettings(tab) };
-  const plantMenu = <PlantMenu me={me} plantId={plantId} onPlant={switchPlant} fallback={snap?.plant?.name} currentSync={snap?.sync}
+  const plantMenu = <PlantMenu me={me} plantId={plantId} onPlant={switchPlant} fallback={snap?.plant?.name}
                                accounts={links.accounts} onStopped={() => openSettings('connection')}
                                deleting={(acct?.plants || []).filter(p => p.deleting).map(p => p.plant)} />;
   // A page's section, from Billing's Reconnect: openSettings; otherwise the page itself
@@ -1823,38 +1699,24 @@ function App({ links }) {
   // The whole frame with skeletons where the data will go. Pages stay live while loading:
   // there is no reason to trap someone on Live because the first snapshot hasn't landed.
   const dataPage = !isSettings(tab) && tab !== 'system';
-  if (!snap || (tab === 'live' && !notifsTried)) {
-    return (
-      <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy steps={steps}
-        head={<>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
-          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
-        <BillCards notices={cards} tab={tab} />
-        {/* The Settings area never touches the snapshot: it draws for real. It sits in
-            the same slot as in the loaded page below, so the first reading doesn't remount
-            it (the Plan section flashed back to its outline). */}
-        <div className="page">
-          {!dataPage && settingsPage}
-          {dataPage && (tab !== 'live' || notifsTried) && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
-        </div>
-      </Frame>
-    );
-  }
-
-  // the page greys when today's figures are not now: nothing reporting, or the login stopped (SOLAR-343)
-  const old = dataPage && plantStatus(snap, Date.now()).faded;
+  // The account (its cards) is in before App mounts, so the skeleton stays up from the first
+  // frame until the plant's first update, which brings everything at once (SOLAR-577, SOLAR-707).
+  // The Settings area never touches the snapshot: it draws for real, in the same slot loading or
+  // loaded, so the first reading doesn't remount it (the Plan section flashed back to its outline).
+  // The page greys when today's figures are not now: nothing reporting, or the login stopped (SOLAR-343).
+  const old = !!snap && dataPage && plantStatus(snap, Date.now()).faded;
+  const Page = snap && { live: pages.LiveTab, solar: pages.SolarTab, home: pages.HomeTab, grid: pages.GridTab, inverters: pages.InvertersTab }[tab];
   return (
-    <Frame tabs={TABS} tab={tab} onTab={go} account={account} steps={steps}
-      head={<>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} onReconnect={() => openSettings('connection')} />{bell}</>}>
+    <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
+      head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} onReconnect={() => openSettings('connection')} />{bell}</>
+        : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
+          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
       <BillCards notices={cards} tab={tab} />
-      {tab === 'live' && <GridAskCard snap={snap} plantId={plantId} onDone={() => { loadMe(); loadLive(false); }} />}
+      {snap && tab === 'live' && <GridAskCard snap={snap} plantId={plantId} onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} />}
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
-        {tab === 'live' && <pages.LiveTab snap={snap} today={today} energy={energy} onNeedEnergy={onNeedEnergy} refreshKey={refreshKey}
-          onOpenSettings={openSettings} />}
-        {tab === 'solar' && <pages.SolarTab alertDay={openDay} snap={snap} energy={energy} onNeedEnergy={onNeedEnergy} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
-        {tab === 'home' && <pages.HomeTab snap={snap} energy={energy} onNeedEnergy={onNeedEnergy} today={today} refreshKey={refreshKey} />}
-        {tab === 'grid' && <pages.GridTab alertDay={openDay} snap={snap} energy={energy} onNeedEnergy={onNeedEnergy} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
-        {tab === 'inverters' && <pages.InvertersTab snap={snap} today={today} refreshKey={refreshKey} />}
+        {dataPage && !snap && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
+        {Page && <Page snap={snap} today={today} energy={energy} onNeedEnergy={store.need} refreshKey={refreshKey} onOpenSettings={openSettings} alertDay={openDay} />}
       </div>
     </Frame>
   );
