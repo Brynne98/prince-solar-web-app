@@ -85,6 +85,7 @@ const EDGE = {
                 svc(`select public.history_jobs('stuck', '{}')`)],
   'notify-email': [svc('begin; select count(*) from public.msg_email_take(100); rollback;')],
   'notify-push': [svc('begin; select count(*) from public.msg_push_take(100); rollback;')],
+  'error-alert': [svc('begin; select public.error_mail_take(); rollback;')],
   'billing/run': [svc(`begin; select public.billing_v2('run', '{}'); rollback;`)],
 };
 

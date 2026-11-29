@@ -59,29 +59,25 @@ begin
   perform pg_temp.ok('E3 not handed out again', not exists (select 1 from public.msg_email_take(1000, 'bulk') t where t.event_id = qg));
 end $$;
 
--- B: billing outbox emails
--- Each kind's own guard (billing-state-tests) is stubbed to pass inside this rolled-back
+-- B: billing emails, in the one queue since SOLAR-682
+-- Each kind's own check (billing-state-tests) is stubbed to pass inside this rolled-back
 -- transaction, so the check here is the address alone.
-create or replace function billing.outbox_guard(o billing.outbox, p_at timestamptz) returns text
+create or replace function billing.mail_check(q public.email_queue, p_at timestamptz) returns text
 language sql stable as $$ select null::text $$;
 do $$
 declare gone uuid := pg_temp.user('complained@mailblock.test'); fine uuid := pg_temp.user('paid@mailblock.test');
-        ag uuid; af uuid; og bigint; ofine bigint; w jsonb; r billing.outbox;
+        ag uuid; af uuid; taken text[]; r msg.outbox;
 begin
   perform public.mail_block(array['complained@mailblock.test'], 'complained', null);
   insert into billing.accounts (user_id, market, created_at) values (gone, 'ZA', now()) returning id into ag;
   insert into billing.accounts (user_id, market, created_at) values (fine, 'ZA', now()) returning id into af;
-  insert into billing.outbox (account, key, dedupe_key, not_before, expires_at, created_at)
-  values (ag, 'receipt', 'mb:o1', now(), now() + interval '1 day', now()) returning id into og;
-  insert into billing.outbox (account, key, dedupe_key, not_before, expires_at, created_at)
-  values (af, 'receipt', 'mb:o2', now(), now() + interval '1 day', now()) returning id into ofine;
-  w := billing.outbox_take(5000, now());
-  select * into r from billing.outbox where id = og;
+  perform billing.outbox_put(ag, 'receipt', null, null, 'mb:o1', now(), now() + interval '1 day', now());
+  perform billing.outbox_put(af, 'receipt', null, null, 'mb:o2', now(), now() + interval '1 day', now());
+  taken := array(select t.key from public.msg_email_take(5000, 'urgent') t where t.key like 'mb:o%');
+  select o.* into r from msg.outbox o join public.email_queue q on q.id = o.event_id where q.key = 'mb:o1';
   perform pg_temp.ok('B1 blocked address: not handed out, dropped "address blocked", no try counted',
-    not exists (select 1 from jsonb_array_elements(w) x where (x->>'id')::bigint = og)
-    and r.status = 'dropped' and r.drop_reason = 'address blocked' and r.tries = 0, row_to_json(r)::text);
-  perform pg_temp.ok('B2 another address: handed out',
-    exists (select 1 from jsonb_array_elements(w) x where (x->>'id')::bigint = ofine));
+    not 'mb:o1' = any(taken) and r.status = 'dropped' and r.drop_reason = 'address blocked' and r.tries = 0, row_to_json(r)::text);
+  perform pg_temp.ok('B2 another address: handed out', 'mb:o2' = any(taken), taken::text);
 end $$;
 
 -- G: who may call

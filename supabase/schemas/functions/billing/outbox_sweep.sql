@@ -50,6 +50,8 @@ begin
       end if;
     end if;
   end loop;
-  select count(*) into n from billing.outbox where status = 'queued';
+  -- billing's emails wait in the one queue (SOLAR-682)
+  select count(*) into n from msg.outbox o where o.channel = 'email' and o.status = 'queued'
+     and o.kind in (select k.key from billing.outbox_kinds k);
   return jsonb_build_object('queued', n);
 end $function$;

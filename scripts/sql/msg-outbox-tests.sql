@@ -458,7 +458,8 @@ begin
     not has_schema_privilege('anon', 'msg', 'usage') and not has_schema_privilege('authenticated', 'msg', 'usage'));
   perform pg_temp.ok('S3 every alert kind routes pop-ups and emails (0262) to the outbox; share_down/back emails too (0265)',
     (select count(*) from t_routes where channel = 'push' and route = 'outbox') = 14
-    and (select count(*) from t_routes where channel = 'email' and route = 'outbox' and lane = 'urgent') = 16
+    -- and the 16 billing kinds, urgent lane, since SOLAR-682
+    and (select count(*) from t_routes where channel = 'email' and route = 'outbox' and lane = 'urgent') = 32
     and (select count(*) from t_routes where route <> 'outbox') = 0);
 end $$;
 

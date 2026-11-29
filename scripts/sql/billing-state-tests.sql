@@ -115,6 +115,45 @@ begin
 end $$;
 -- Lookups return '<no plant>' / '<no key>' instead of null when the row or key is
 -- missing, so a check that wants null proves the value is really null.
+-- Billing's emails live in the one message queue since SOLAR-682. These read them the way the
+-- old billing.outbox read, at a test's own clock: bo is one row per billing email, take hands
+-- out what the queue would send at p_at (billing's check, the address checks, the facts), done
+-- marks one sent at p_at.
+create temp view bo as
+select q.id, (q.data->>'account')::uuid account, q.kind as key, (q.data->>'invoice')::uuid invoice, q.data->>'ref' ref,
+       q.key dedupe_key, q.due_at not_before, (q.data->>'expires_at')::timestamptz expires_at, q.created_at,
+       (q.data->>'ended_at')::timestamptz ended_at,
+       coalesce(o.status, case q.status when 'skipped' then 'dropped' else q.status end) status, q.sent_at, o.drop_reason
+  from public.email_queue q left join msg.outbox o on o.event_id = q.id and o.channel = 'email'
+ where q.kind in (select k.key from billing.outbox_kinds k);
+create function pg_temp.mail(p_id bigint) returns billing.mail language sql as $$
+  select billing.mail_of(q) from public.email_queue q where q.id = p_id
+$$;
+create function pg_temp.take(p_limit int, p_at timestamptz) returns jsonb language plpgsql as $$
+declare q public.email_queue; why text; em text; out jsonb := '[]';
+begin
+  for q in select e.* from public.email_queue e join msg.outbox o on o.event_id = e.id and o.channel = 'email'
+            where o.status = 'queued' and o.not_before <= p_at and e.kind in (select k.key from billing.outbox_kinds k)
+            order by o.not_before, e.id limit p_limit loop
+    why := billing.mail_check(q, p_at);
+    if why = 'wait' then continue; end if;
+    em := (select u.email::text from auth.users u where u.id = q.user_id);
+    if why is null and em is null then why := 'no address'; end if;
+    if why is null and private.mail_blocked(em) then why := 'address blocked'; end if;
+    if why is not null then
+      update msg.outbox set status = 'dropped', drop_reason = why, done_at = p_at where event_id = q.id and channel = 'email';
+      continue;
+    end if;
+    out := out || jsonb_build_array(jsonb_build_object('id', q.id, 'key', q.kind, 'user', q.user_id, 'email', em,
+             'unsub_token', case when (select k.reminder from billing.outbox_kinds k where k.key = q.kind)
+                                 then public.email_unsub_token(q.user_id) end) || billing.mail_facts(q, p_at));
+  end loop;
+  return out;
+end $$;
+create function pg_temp.done(p_id bigint, p_at timestamptz) returns void language sql as $$
+  update msg.outbox set status = 'sent', done_at = p_at where event_id = p_id and channel = 'email';
+  update public.email_queue set sent_at = p_at where id = p_id;
+$$;
 create function pg_temp.key(p_obj jsonb, p_key text) returns text language sql as $$
   select case when p_obj is null then '<no plant>' when not p_obj ? p_key then '<no key>' else p_obj->>p_key end
 $$;
@@ -1619,7 +1658,7 @@ declare a uuid := pg_temp.acct('f11'); pe timestamptz; r text;
 begin
   pe := pg_temp.member(a, 'f11', 990021101);
   r := pg_temp.job(a, pe, 'hard');
-  perform pg_temp.ok('F11 update-card email queued for that bill', (select count(*) = 1 from billing.outbox o
+  perform pg_temp.ok('F11 update-card email queued for that bill', (select count(*) = 1 from pg_temp.bo o
     join billing.payment_attempts pa on pa.invoice = o.invoice where pa.reference = r and o.key = 'card_update'));
 end $$;
 
@@ -1809,7 +1848,8 @@ begin
   perform pg_temp.ok('R0 the switch row is there (0252)', exists (select 1 from billing.switch_over));
   update billing.switch_over set switched_at = pg_temp.t(0);
   -- earlier blocks queued billing emails and fetches with no stored login behind them: start clean
-  update billing.outbox set status = 'dropped', drop_reason = 'test reset' where status = 'queued';
+  update msg.outbox o set status = 'dropped', drop_reason = 'test reset', done_at = now()
+   where o.status = 'queued' and o.kind in (select k.key from billing.outbox_kinds k);
   update history.days set status = 'dropped', closed_at = pg_temp.t(0) where status = 'queued';
   update history.imports set status = 'stopped', stop_reason = 'test reset', finished_at = pg_temp.t(0) where status = 'open';
   delete from history.totals;
@@ -2092,12 +2132,14 @@ begin
 
   insert into billing.refunds (reference, reason, status, tries, last_error, created_at, updated_at)
   values ('R6-REF', 'stale', 'failed', 3, 'boom', pg_temp.t(1), pg_temp.t(1));
-  w := pg_temp.waiting('billing_outbox', pg_temp.t(2));
-  insert into billing.outbox (account, key, dedupe_key, not_before, created_at)
-  values (g, 'receipt', 'r6-late', pg_temp.t(0), pg_temp.t(0));
+  w := pg_temp.waiting('msg_email', pg_temp.t(2));
+  perform billing.outbox_put(g, 'receipt', null, null, 'r6-late', pg_temp.t(0), null, pg_temp.t(0));
   perform pg_temp.ok('R6 failed refund: alert', pg_temp.alert('refund_failed', 'R6-REF', pg_temp.t(2)));
-  perform pg_temp.eq('R6 a billing email waiting over an hour: one more in the alert',
-    pg_temp.waiting('billing_outbox', pg_temp.t(2))::text, (w + 1)::text);
+  perform pg_temp.eq('R6 a billing email waiting over an hour: one more in the one queue''s alert (SOLAR-682)',
+    pg_temp.waiting('msg_email', pg_temp.t(2))::text, (w + 1)::text);
+  perform pg_temp.ok('R6 no billing outbox alert of its own', not pg_temp.alert('outbox_backlog', 'billing_outbox', pg_temp.t(2)));
+  update msg.outbox o set status = 'dropped', drop_reason = 'test reset', done_at = now()
+    from public.email_queue q where q.id = o.event_id and q.key = 'r6-late';
   -- emails wait in msg.outbox (0272): a "down" an hour late counts, its "back" waits for it
   u := (select user_id from billing.accounts where id = g);
   w := pg_temp.waiting('msg_email', pg_temp.t(2));
@@ -2338,16 +2380,16 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- O emails (0247): each kind is queued by its cause and checked again when sent
 -- ---------------------------------------------------------------------------
-create function pg_temp.ob(p_acc uuid, p_key text) returns billing.outbox language sql as $$
-  select * from billing.outbox where account = p_acc and key = p_key order by id desc limit 1
+create function pg_temp.ob(p_acc uuid, p_key text) returns pg_temp.bo language sql as $$
+  select * from pg_temp.bo where account = p_acc and key = p_key order by id desc limit 1
 $$;
 create function pg_temp.guard(p_acc uuid, p_key text, p_at timestamptz) returns text language sql as $$
-  select coalesce(billing.outbox_guard(pg_temp.ob(p_acc, p_key), p_at), 'send')
+  select coalesce(billing.outbox_guard(pg_temp.mail((pg_temp.ob(p_acc, p_key)).id), p_at), 'send')
 $$;
 
 -- O1 receipt: queued when the bill is paid, reads the frozen bill
 do $$
-declare a uuid := pg_temp.acct('o1'); o billing.outbox; w jsonb; b jsonb;
+declare a uuid := pg_temp.acct('o1'); o pg_temp.bo; w jsonb; b jsonb;
 begin
   perform pg_temp.link(a, 'o1', '{990040101}', pg_temp.t(0));
   perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990040101}'), pg_temp.t(0));
@@ -2355,16 +2397,16 @@ begin
   perform pg_temp.ok('O1 receipt queued for the paid bill', o.id is not null and o.invoice is not null);
   perform pg_temp.eq('O1 receipt sends', pg_temp.guard(a, 'receipt', pg_temp.t(0.01)), 'send');
   update billing.prices set amount_minor = 12345 where plan = 'home' and interval = 'month' and offer = 'launch';
-  w := billing.outbox_take(500, pg_temp.t(0.01));
+  w := pg_temp.take(500, pg_temp.t(0.01));
   select x into b from jsonb_array_elements(w) x where (x->>'id')::bigint = o.id;
   perform pg_temp.eq('O1 receipt amount from the frozen bill', b->'bill'->>'amount_minor', '4900');
   perform pg_temp.eq('O1 receipt names the plan', b->'bill'->>'plan_name', 'Home');
   perform pg_temp.ok('O1 receipt carries the reference and card', b->'bill'->>'reference' like 'psh\_%' and b->'bill'->>'last4' = 'main');
   perform pg_temp.eq('O1 state read at send time', b->'state'->>'state', 'active');
   update billing.prices set amount_minor = 4900 where plan = 'home' and interval = 'month' and offer = 'launch';
-  perform billing.outbox_done(o.id, true, null, null, pg_temp.t(0.02));
-  perform pg_temp.eq('O1 sent once', (select status from billing.outbox where id = o.id), 'sent');
-  perform pg_temp.ok('O1 not handed out again', not exists (select 1 from jsonb_array_elements(billing.outbox_take(500, pg_temp.t(0.03))) x
+  perform pg_temp.done(o.id, pg_temp.t(0.02));
+  perform pg_temp.eq('O1 sent once', (select status from pg_temp.bo where id = o.id), 'sent');
+  perform pg_temp.ok('O1 not handed out again', not exists (select 1 from jsonb_array_elements(pg_temp.take(500, pg_temp.t(0.03))) x
     where (x->>'id')::bigint = o.id));
 end $$;
 
@@ -2388,11 +2430,11 @@ begin
   perform pg_temp.eq('O3 cancel email waits 2 minutes', (pg_temp.ob(a, 'change_booked')).not_before::text,
     (pg_temp.t(2) + interval '2 minutes')::text);
   perform billing.undo_cancel(a, pg_temp.t(2) + interval '1 minute');
-  perform pg_temp.eq('O3 the cancel email dropped', coalesce(billing.outbox_guard(pg_temp.ob(a, 'change_booked'), pg_temp.t(2.01)), 'send'), 'changed again');
+  perform pg_temp.eq('O3 the cancel email dropped', coalesce(billing.outbox_guard(pg_temp.mail((pg_temp.ob(a, 'change_booked')).id), pg_temp.t(2.01)), 'send'), 'changed again');
   perform pg_temp.eq('O3 the undo email goes', pg_temp.guard(a, 'change_undone', pg_temp.t(2.01)), 'send');
   perform billing.downgrade(a, 'home', 0, '{}', pg_temp.t(3));
   perform pg_temp.eq('O3 same plan again is an undo',
-    (select count(*)::text from billing.outbox where account = a and key = 'change_undone'), '2');
+    (select count(*)::text from pg_temp.bo where account = a and key = 'change_undone'), '2');
 end $$;
 
 -- O4 the free week: ends-soon queued 2 days before, dropped when paid; ended queued after
@@ -2406,7 +2448,7 @@ begin
   perform billing.outbox_sweep(pg_temp.t(5.1));
   perform pg_temp.eq('O4 ends-soon queued on day 5', pg_temp.guard(a, 'trial_ends_soon', pg_temp.t(5.1)), 'send');
   perform billing.outbox_sweep(pg_temp.t(5.2));
-  perform pg_temp.eq('O4 queued once', (select count(*)::text from billing.outbox where account = a and key = 'trial_ends_soon'), '1');
+  perform pg_temp.eq('O4 queued once', (select count(*)::text from pg_temp.bo where account = a and key = 'trial_ends_soon'), '1');
   perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990040401}'), pg_temp.t(5.3));
   perform pg_temp.eq('O4 paid: ends-soon dropped', pg_temp.guard(a, 'trial_ends_soon', pg_temp.t(5.4)), 'week over or paid');
   -- b: the week runs out unpaid
@@ -2505,13 +2547,13 @@ end $$;
 do $$
 declare w jsonb;
 begin
-  w := billing.outbox_take(1000, pg_temp.t(60));
+  w := pg_temp.take(1000, pg_temp.t(60));
   perform pg_temp.ok('O8 a batch is handed out', jsonb_typeof(w) = 'array');
-  perform pg_temp.ok('O8 dropped rows carry a reason', not exists (select 1 from billing.outbox where status = 'dropped' and drop_reason is null));
+  perform pg_temp.ok('O8 dropped rows carry a reason', not exists (select 1 from pg_temp.bo where status = 'dropped' and drop_reason is null));
   perform pg_temp.ok('O8 every handed-out row has an email and state', not exists (select 1 from jsonb_array_elements(w) x
     where x->>'email' is null or x->'state' is null));
   perform pg_temp.ok('O8 not callable by signed-in users',
-    not has_function_privilege('authenticated', 'billing.outbox_take(int, timestamptz)', 'execute')
+    not has_function_privilege('authenticated', 'billing.mail_facts(public.email_queue, timestamptz)', 'execute')
     and has_function_privilege('authenticated', 'public.api_account_state()', 'execute')
     and not has_function_privilege('anon', 'public.api_account_state()', 'execute')
     and not has_function_privilege('authenticated', 'public.billing_links(text, jsonb)', 'execute'));
@@ -2527,7 +2569,7 @@ create function pg_temp.taken(p_at timestamptz) returns bigint[] language plpgsq
 declare ids bigint[];
 begin
   begin
-    ids := array(select (x->>'id')::bigint from jsonb_array_elements(billing.outbox_take(1000, p_at)) x);
+    ids := array(select (x->>'id')::bigint from jsonb_array_elements(pg_temp.take(1000, p_at)) x);
     raise exception 'undo the take';
   exception when raise_exception then null;
   end;
@@ -2627,7 +2669,7 @@ begin
   pref := billing.begin_attempt(pg_temp.due(a), 'card_page', pe + interval '2 hours', a)->>'reference';
   perform pg_temp.answer(pref, 'fail', pe + interval '2 hours');
   perform pg_temp.ok('U3 a failed card page queues no email',
-    not exists (select 1 from billing.outbox o join billing.payment_attempts pa on pa.id::text = o.ref where pa.reference = pref));
+    not exists (select 1 from pg_temp.bo o join billing.payment_attempts pa on pa.id::text = o.ref where pa.reference = pref));
   perform pg_temp.eq('U3 the failed-card email still goes', pg_temp.guard(a, 'payment_failed', pe + interval '3 hours'), 'send');
 exception when others then perform pg_temp.ok('U3 runs', false, sqlerrm);
 end $$;
@@ -2670,7 +2712,7 @@ end $$;
 -- U5 an abandoned card page at the cutoff: readings stop at the cutoff (not in flight), the job
 --    waits for the page's verify, then ends the plan on the cutoff and says it wasn't paid
 do $$
-declare a uuid := pg_temp.acct('u5a'); pe timestamptz; c timestamptz; ref text; o billing.outbox;
+declare a uuid := pg_temp.acct('u5a'); pe timestamptz; c timestamptz; ref text; o pg_temp.bo;
 begin
   pe := pg_temp.member(a, 'u5a', 990160501);
   c := pg_temp.cut(pe);
@@ -2686,8 +2728,8 @@ begin
   perform pg_temp.eq('U5 answered: the next run ends it on the cutoff', (pg_temp.sub(a)).status || '/' || ((pg_temp.sub(a)).ended_at = c)::text, 'ended/true');
   o := pg_temp.ob(a, 'plan_ended');
   perform pg_temp.ok('U5 ... and the email is handed out', o.id = any (pg_temp.taken(c + interval '6 hours 3 minutes')));
-  perform pg_temp.eq('U5 it says why: unpaid', billing.plan_ended_facts(o)->>'reason', 'unpaid');
-  perform pg_temp.eq('U5 ... and the payment is known not made', billing.plan_ended_facts(o)->>'paid_unknown', 'false');
+  perform pg_temp.eq('U5 it says why: unpaid', billing.plan_ended_facts(pg_temp.mail(o.id))->>'reason', 'unpaid');
+  perform pg_temp.eq('U5 ... and the payment is known not made', billing.plan_ended_facts(pg_temp.mail(o.id))->>'paid_unknown', 'false');
 exception when others then perform pg_temp.ok('U5 runs', false, sqlerrm);
 end $$;
 
@@ -2695,7 +2737,7 @@ end $$;
 --    cutoff + 24 hours readings stop, the page fails, the plan ends on the cutoff, and the email
 --    leaves out "It wasn't paid"
 do $$
-declare a uuid := pg_temp.acct('u6a'); pe timestamptz; c timestamptz; pref text; r jsonb; o billing.outbox;
+declare a uuid := pg_temp.acct('u6a'); pe timestamptz; c timestamptz; pref text; r jsonb; o pg_temp.bo;
 begin
   pe := pg_temp.member(a, 'u6a', 990160601);
   c := pg_temp.cut(pe);
@@ -2719,12 +2761,12 @@ begin
   perform pg_temp.eq('U6 still no answer after 24 hours: the page fails', billing.verify_unanswered(pref, c + interval '25 hours')->>'action', 'failed');
   perform pg_temp.ok('U6 ... marked as a timeout', (select status = 'failed' and gateway_response like 'timeout: %' and not hard_decline
     from billing.payment_attempts where reference = pref));
-  perform pg_temp.ok('U6 ... with no email', not exists (select 1 from billing.outbox o2 join billing.payment_attempts pa on pa.id::text = o2.ref
+  perform pg_temp.ok('U6 ... with no email', not exists (select 1 from pg_temp.bo o2 join billing.payment_attempts pa on pa.id::text = o2.ref
     where pa.reference = pref));
   perform pg_temp.job(a, c + interval '25 hours');
   perform pg_temp.eq('U6 the job ends it on the cutoff', (pg_temp.sub(a)).status || '/' || ((pg_temp.sub(a)).ended_at = c)::text, 'ended/true');
   o := pg_temp.ob(a, 'plan_ended');
-  perform pg_temp.eq('U6 the ended email does not say it wasn''t paid', billing.plan_ended_facts(o)->>'paid_unknown', 'true');
+  perform pg_temp.eq('U6 the ended email does not say it wasn''t paid', billing.plan_ended_facts(pg_temp.mail(o.id))->>'paid_unknown', 'true');
   perform pg_temp.ok('U6 a restart goes ahead', billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990160601}'), c + interval '25 hours') ? 'invoice');
 exception when others then perform pg_temp.ok('U6 runs', false, sqlerrm);
 end $$;
@@ -2877,16 +2919,15 @@ begin
   inv := (billing.upgrade(a, 'family', 0, pg_temp.pids('{990070801,990070802,990070803}'), pg_temp.t(5))->>'invoice')::uuid;
   ref := billing.begin_attempt(inv, 'saved_card', pg_temp.t(5))->>'reference';
   perform pg_temp.answer(ref, 'hard', pg_temp.t(5));
-  perform pg_temp.ok('P4-8 a hard decline on an upgrade: no card email', not exists (select 1 from billing.outbox where account = a and key = 'card_update'));
-  insert into billing.outbox (account, key, invoice, dedupe_key, not_before, created_at)
-  values (a, 'card_update', inv, 'card_update:p408', pg_temp.t(5), pg_temp.t(5));
+  perform pg_temp.ok('P4-8 a hard decline on an upgrade: no card email', not exists (select 1 from pg_temp.bo where account = a and key = 'card_update'));
+  perform billing.outbox_put(a, 'card_update', inv, null, 'card_update:p408', pg_temp.t(5), null, pg_temp.t(5));
   perform pg_temp.eq('P4-8 the card email waits for an unpaid renewal', pg_temp.guard(a, 'card_update', pg_temp.t(5.01)), 'not past due');
 exception when others then perform pg_temp.ok('P4-8 runs', false, sqlerrm);
 end $$;
 
 -- 9: a refund written as processed is emailed, naming the card the payment came from
 do $$
-declare a uuid := pg_temp.acct('p409'); inv uuid; ref text; att uuid; rid uuid; o billing.outbox; b jsonb;
+declare a uuid := pg_temp.acct('p409'); inv uuid; ref text; att uuid; rid uuid; o pg_temp.bo; b jsonb;
 begin
   perform pg_temp.member(a, 'p409', 990070901);
   att := (select pa.id from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
@@ -2898,21 +2939,21 @@ begin
   values (att, 'RREF_p409', a, 1000, 'ZAR', 'manual', 'processed', pg_temp.t(3), pg_temp.t(3)) returning id into rid;
   o := pg_temp.ob(a, 'refund');
   perform pg_temp.eq('P4-9 a refund written processed: emailed', o.ref, rid::text);
-  select x into b from jsonb_array_elements(billing.outbox_take(500, pg_temp.t(3.01))) x where (x->>'id')::bigint = o.id;
+  select x into b from jsonb_array_elements(pg_temp.take(500, pg_temp.t(3.01))) x where (x->>'id')::bigint = o.id;
   perform pg_temp.eq('P4-9 ... naming the paid card, not the new one', b->'refund'->>'last4', 'p409');
 exception when others then perform pg_temp.ok('P4-9 runs', false, sqlerrm);
 end $$;
 
 -- 11: a bill keeps the plan's name it was made with
 do $$
-declare a uuid := pg_temp.acct('p411'); o billing.outbox; b jsonb;
+declare a uuid := pg_temp.acct('p411'); o pg_temp.bo; b jsonb;
 begin
   perform pg_temp.link(a, 'p411', '{990071101}', pg_temp.t(0));
   perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990071101}'), pg_temp.t(0));
   update billing.plans set name = 'Home Plus' where code = 'home';
   perform pg_temp.eq('P4-11 Payments: the name the bill was made with', billing.screen_state(a, pg_temp.t(1))->'bills'->0->>'plan_name', 'Home');
   o := pg_temp.ob(a, 'receipt');
-  select x into b from jsonb_array_elements(billing.outbox_take(500, pg_temp.t(0.01))) x where (x->>'id')::bigint = o.id;
+  select x into b from jsonb_array_elements(pg_temp.take(500, pg_temp.t(0.01))) x where (x->>'id')::bigint = o.id;
   perform pg_temp.eq('P4-11 the receipt too', b->'bill'->>'plan_name', 'Home');
   update billing.plans set name = 'Home' where code = 'home';
 exception when others then perform pg_temp.ok('P4-11 runs', false, sqlerrm);
@@ -3229,9 +3270,9 @@ begin
   select id::text into c1 from billing.payment_methods where auth_ref = 'AUTH_fr11';
   select id::text into c2 from billing.payment_methods where auth_ref = 'AUTH_fr11b';
   perform pg_temp.ok('FR11 the old card again: emailed from its activation',
-    exists (select 1 from billing.outbox where account = a and key = 'card_changed' and ref = c1
+    exists (select 1 from pg_temp.bo where account = a and key = 'card_changed' and ref = c1
                and not_before = pg_temp.t(10) and expires_at = pg_temp.t(12)));
-  perform pg_temp.eq('FR11 one email per activation', (select count(*)::text from billing.outbox
+  perform pg_temp.eq('FR11 one email per activation', (select count(*)::text from pg_temp.bo
     where account = a and key = 'card_changed' and ref = c2), '2');
 exception when others then perform pg_temp.ok('FR11 runs', false, sqlerrm);
 end $$;
@@ -3323,17 +3364,17 @@ end $$;
 
 -- V17 cards switched back and forth within the hour: one email, for the card active now (fix 17)
 do $$
-declare a uuid := pg_temp.acct('v17'); c2 text; o1 billing.outbox; o2 billing.outbox;
+declare a uuid := pg_temp.acct('v17'); c2 text; o1 pg_temp.bo; o2 pg_temp.bo;
 begin
   perform pg_temp.member(a, 'v17', 990101701);                            -- AUTH_v17 on day 0
   perform billing.save_method(a, pg_temp.tx_ok('x', 'AUTH_v17b'), pg_temp.t(3));
   perform billing.save_method(a, pg_temp.tx_ok('x', 'AUTH_v17'), pg_temp.t(3) + interval '1 hour');
   perform billing.save_method(a, pg_temp.tx_ok('x', 'AUTH_v17b'), pg_temp.t(3) + interval '2 hours');
   select id::text into c2 from billing.payment_methods where auth_ref = 'AUTH_v17b';
-  select * into o1 from billing.outbox where account = a and key = 'card_changed' and ref = c2 and not_before = pg_temp.t(3);
-  select * into o2 from billing.outbox where account = a and key = 'card_changed' and ref = c2 and not_before = pg_temp.t(3) + interval '2 hours';
-  perform pg_temp.eq('V17 the card active again later: its first email dropped', billing.outbox_guard(o1, pg_temp.t(3) + interval '3 hours'), 'card replaced');
-  perform pg_temp.eq('V17 ... its latest one sent', coalesce(billing.outbox_guard(o2, pg_temp.t(3) + interval '3 hours'), 'send'), 'send');
+  select * into o1 from pg_temp.bo where account = a and key = 'card_changed' and ref = c2 and not_before = pg_temp.t(3);
+  select * into o2 from pg_temp.bo where account = a and key = 'card_changed' and ref = c2 and not_before = pg_temp.t(3) + interval '2 hours';
+  perform pg_temp.eq('V17 the card active again later: its first email dropped', billing.outbox_guard(pg_temp.mail(o1.id), pg_temp.t(3) + interval '3 hours'), 'card replaced');
+  perform pg_temp.eq('V17 ... its latest one sent', coalesce(billing.outbox_guard(pg_temp.mail(o2.id), pg_temp.t(3) + interval '3 hours'), 'send'), 'send');
 exception when others then perform pg_temp.ok('V17 runs', false, sqlerrm);
 end $$;
 
@@ -3404,9 +3445,9 @@ begin
   perform billing.switch_interval(a, 'year', pg_temp.t(2));
   perform billing.switch_interval(a, 'month', pg_temp.t(2) + interval '1 minute');
   select id into e2 from billing.account_events where account = a and kind = 'switch_interval' order by at desc, id desc limit 1;
-  perform pg_temp.eq('W11 the switch: booked', (select key from billing.outbox where account = a and ref <> e2::text
+  perform pg_temp.eq('W11 the switch: booked', (select key from pg_temp.bo where account = a and ref <> e2::text
     and key in ('change_booked', 'change_undone')), 'change_booked');
-  perform pg_temp.eq('W11 its undo: undone', (select key from billing.outbox where account = a and ref = e2::text), 'change_undone');
+  perform pg_temp.eq('W11 its undo: undone', (select key from pg_temp.bo where account = a and ref = e2::text), 'change_undone');
 exception when others then perform pg_temp.ok('W11 runs', false, sqlerrm);
 end $$;
 
@@ -3539,10 +3580,10 @@ begin
   perform pg_temp.ok('X8 nothing changed: no event, no version bump',
     not exists (select 1 from billing.account_events where account = a and kind = 'switch_interval')
     and (select version from billing.accounts where id = a) = v);
-  perform pg_temp.eq('X8 nothing changed: no email', (select string_agg(key, ',') from billing.outbox where account = a
+  perform pg_temp.eq('X8 nothing changed: no email', (select string_agg(key, ',') from pg_temp.bo where account = a
     and key like 'change%'), null);
   perform billing.switch_interval(a, 'year', pg_temp.t(2));
-  select a2.version, (pg_temp.sub(a)).version, (select count(*) from billing.outbox o where o.account = a)
+  select a2.version, (pg_temp.sub(a)).version, (select count(*) from pg_temp.bo o where o.account = a)
     into v, sv, n from billing.accounts a2 where a2.id = a;
   perform billing.switch_interval(a, 'year', pg_temp.t(2) + interval '1 minute');
   perform pg_temp.ok('X8 repeat click: no version bump, one event',
@@ -3550,9 +3591,9 @@ begin
     and (select count(*) from billing.account_events where account = a and kind = 'switch_interval') = 1,
     format('versions %s/%s', (select version from billing.accounts where id = a), v));
   perform pg_temp.ok('X8 repeat click: the first email stays',
-    (select count(*) from billing.outbox o where o.account = a) = n and n > 0
-    and exists (select 1 from billing.outbox o where o.account = a and o.key = 'change_booked' and o.status = 'queued'),
-    (select string_agg(key, ',') from billing.outbox where account = a));
+    (select count(*) from pg_temp.bo o where o.account = a) = n and n > 0
+    and exists (select 1 from pg_temp.bo o where o.account = a and o.key = 'change_booked' and o.status = 'queued'),
+    (select string_agg(key, ',') from pg_temp.bo where account = a));
 exception when others then perform pg_temp.ok('X8 runs', false, sqlerrm);
 end $$;
 
@@ -3739,7 +3780,7 @@ begin
   perform pg_temp.choose(a, pg_temp.pids('{990140101}'), pg_temp.t(0));
   delete from public.email_prefs where user_id = (select user_id from billing.accounts where id = a);
   perform billing.outbox_sweep(pg_temp.t(7.1));
-  select e into x from jsonb_array_elements(billing.outbox_take(5000, pg_temp.t(7.1))) e
+  select e into x from jsonb_array_elements(pg_temp.take(5000, pg_temp.t(7.1))) e
    where e->>'key' = 'trial_ended' and e->>'user' = (select user_id::text from billing.accounts where id = a);
   perform pg_temp.ok('Z9 reminder handed out', x is not null, 'none');
   perform pg_temp.ok('Z9 ... with an unsubscribe token', x->>'unsub_token' is not null, coalesce(x::text, 'none'));
@@ -3808,12 +3849,12 @@ create function pg_temp.rem(p_acc uuid, p_at timestamptz) returns text language 
   select coalesce(c.stop, c.wait, 'go') from billing.payment_reminder_check(p_acc, pg_temp.due(p_acc), p_at) c
 $$;
 create function pg_temp.sent(p_acc uuid, p_key text, p_at timestamptz) returns void language sql as $$
-  update billing.outbox set status = 'sent', sent_at = p_at where account = p_acc and key = p_key
+  select pg_temp.done(b.id, p_at) from pg_temp.bo b where b.account = p_acc and b.key = p_key
 $$;
 
 -- R1 refused card: queued once from 08:00 local, held while a card page is open, dropped once paid
 do $$
-declare a uuid := pg_temp.acct('r1a'); pe timestamptz; w timestamptz; o billing.outbox; pref text;
+declare a uuid := pg_temp.acct('r1a'); pe timestamptz; w timestamptz; o pg_temp.bo; pref text;
 begin
   pe := pg_temp.member(a, 'r1a', 990170101);
   perform pg_temp.job(a, pe, 'hard');
@@ -3830,7 +3871,7 @@ begin
   perform pg_temp.eq('R1 ... dropped once past the cutoff', pg_temp.guard(a, 'payment_reminder', pg_temp.cut(pe)), 'not past due');
   perform pg_temp.ok('R1 ... always sent (not a reminders-setting email)', not (select reminder from billing.outbox_kinds where key = 'payment_reminder'));
   perform billing.outbox_sweep(w + interval '1 hour');
-  perform pg_temp.eq('R1 queued once per bill', (select count(*)::text from billing.outbox where account = a and key = 'payment_reminder'), '1');
+  perform pg_temp.eq('R1 queued once per bill', (select count(*)::text from pg_temp.bo where account = a and key = 'payment_reminder'), '1');
   perform pg_temp.eq('R1 sends', pg_temp.guard(a, 'payment_reminder', w), 'send');
   perform pg_temp.ok('R1 taken', o.id = any (pg_temp.taken(w)));
   pref := billing.begin_attempt(pg_temp.due(a), 'card_page', w + interval '10 minutes', a)->>'reference';
@@ -3858,7 +3899,7 @@ begin
   perform pg_temp.eq('R2 the due email still queued: waits', pg_temp.rem(a, w), 'payment email waiting');
   perform billing.outbox_sweep(w);
   perform pg_temp.ok('R2 ... nothing queued', pg_temp.ob(a, 'payment_reminder') is null);
-  update billing.outbox set status = 'failed' where account = a and key = 'payment_due';
+  update msg.outbox set status = 'failed', done_at = now() where channel = 'email' and event_id in (select id from pg_temp.bo where account = a and key = 'payment_due');
   perform billing.outbox_sweep(w + interval '1 minute');
   perform pg_temp.ok('R2 the due email failed: queued', (pg_temp.ob(a, 'payment_reminder')).status = 'queued');
 
@@ -3886,7 +3927,7 @@ begin
   perform pg_temp.ok('R3 ... nothing queued', pg_temp.ob(a, 'payment_reminder') is null);
   last := billing.next_run_at(pe + interval '14 days');
   perform pg_temp.job(a, last, 'fail');
-  update billing.outbox set status = 'failed' where account = a and key = 'payment_failed';
+  update msg.outbox set status = 'failed', done_at = now() where channel = 'email' and event_id in (select id from pg_temp.bo where account = a and key = 'payment_failed');
   perform pg_temp.eq('R3 last try failed, card kept, its email failed: waits out the billing run',
     pg_temp.rem(a, ((last at time zone 'UTC')::date + time '06:02') at time zone 'UTC'), 'billing run');
   perform pg_temp.eq('R3 ... then goes', pg_temp.rem(a, ((last at time zone 'UTC')::date + time '06:06') at time zone 'UTC'), 'go');
@@ -3951,7 +3992,7 @@ begin
   r := billing.upgrade(a, 'family', 0, pg_temp.pids('{990141101,990141102,990141103}'), pg_temp.t(10), p_interval => 'year');
   ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
   perform pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_z11');
-  select e into x from jsonb_array_elements(billing.outbox_take(5000, pg_temp.t(10.01))) e
+  select e into x from jsonb_array_elements(pg_temp.take(5000, pg_temp.t(10.01))) e
    where e->>'key' = 'receipt' and e->'bill'->>'kind' = 'upgrade' and e->>'user' = (select user_id::text from billing.accounts where id = a);
   perform pg_temp.ok('Z11 monthly to yearly receipt: a new year, R990 next', (x->'bill'->>'starts_now')::boolean
     and (x->'bill'->>'next_amount_minor')::int = 99000 and (x->'bill'->>'period_start')::timestamptz = pg_temp.t(10),
@@ -3961,7 +4002,7 @@ begin
   r := billing.upgrade(b, 'family', 0, pg_temp.pids('{990141111,990141112,990141113}'), pg_temp.t(100), p_interval => 'month');
   ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(100))->>'reference';
   perform pg_temp.answer(ref, 'ok', pg_temp.t(100), 'AUTH_z11b');
-  select e into x from jsonb_array_elements(billing.outbox_take(5000, pg_temp.t(100.01))) e
+  select e into x from jsonb_array_elements(pg_temp.take(5000, pg_temp.t(100.01))) e
    where e->>'key' = 'receipt' and e->'bill'->>'kind' = 'upgrade' and e->>'user' = (select user_id::text from billing.accounts where id = b);
   perform pg_temp.ok('Z11 yearly to monthly receipt: the days left, R99 next', not (x->'bill'->>'starts_now')::boolean
     and (x->'bill'->>'next_amount_minor')::int = 9900, coalesce(x->>'bill', 'none'));
