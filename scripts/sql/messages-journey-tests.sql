@@ -335,6 +335,34 @@ begin
   perform pg_temp.ok('1A-11 ... never a second', (select count(*) from pg_temp.relinked(u)) = 1);
 end $$;
 
+-- an old no-plant "stopped" never answered: not a second "reconnected" now the login has a plant;
+-- and the newest "stopped" dropped at send: the one the owner got is answered
+do $$
+declare a uuid := pg_temp.owner('jr5', '{990068291}'); u uuid; l uuid; p bigint := pg_temp.pid(990068291); q public.email_queue; got bigint;
+begin
+  u := pg_temp.uid(a); l := pg_temp.login(a);
+  insert into public.email_queue (user_id, kind, key, data, priority, created_at)
+  values (u, 'needs_relink', 'jr5:old-noplant', jsonb_build_object('account', l, 'since', pg_temp.ep(now() - interval '30 days')), 0, now() - interval '30 days');
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  select id into got from public.email_queue where user_id = u and kind = 'needs_relink' and plant_id = p;
+  update msg.outbox set status = 'sent', done_at = now() where event_id = got and channel = 'email';
+  -- it fails again; that "stopped" is dropped at send
+  insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+  values (u, p, 'needs_relink', 'jr5:needs2', jsonb_build_object('account', l, 'since', pg_temp.ep(now()), 'plants', '["Plant 990068291"]'::jsonb), 0);
+  update msg.outbox x set status = 'dropped', drop_reason = 'test', done_at = now() from public.email_queue e
+   where e.id = x.event_id and e.key = 'jr5:needs2';
+  update plants.logins set status = 'ok' where id = l;
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-12 an old no-plant "stopped", the login now with a plant: nothing before a reading',
+    not exists (select 1 from pg_temp.relinked(u)));
+  perform pg_temp.read(p, pg_temp.ep(now()) + 60);
+  perform public.email_sweep();
+  select * into q from pg_temp.relinked(u);
+  perform pg_temp.ok('1A-13 ... then one "reconnected", answering the "stopped" the owner got',
+    (select count(*) from pg_temp.relinked(u)) = 1 and q.status = 'outbox' and q.pair_key = (select key from public.email_queue where id = got)
+    and msg.email_guard(pg_temp.out(q.key, 'email')) is null, coalesce(row_to_json(q)::text, 'none'));
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- 3A shared plant stopped / back: a pop-up too
 -- ---------------------------------------------------------------------------

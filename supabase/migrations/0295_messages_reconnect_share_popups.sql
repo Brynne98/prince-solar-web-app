@@ -275,24 +275,33 @@ begin
          case when d.status = 'skipped' then 'skipped' else 'queued' end,
          case when d.status = 'skipped' then 'one email per login' end
     from plants.logins_back(now() - interval '7 days') l
-    cross join lateral (select distinct on (q.plant_id) q.* from public.email_queue q
-                         where q.user_id = l.user_id and q.kind = 'needs_relink' and q.data->>'account' = l.login::text
-                           and (q.plant_id is null or exists (select 1 from plants.user_plants pu
-                                                               where pu.user_id = l.user_id and pu.plant_id = q.plant_id and pu.account_id = l.login))
-                         order by q.plant_id, q.id desc) d
+    cross join lateral (
+      select z.* from (
+        select distinct on (q.plant_id) q.* from public.email_queue q
+         where q.user_id = l.user_id and q.kind = 'needs_relink' and q.data->>'account' = l.login::text
+           -- a plant still on the login; the no-plant "stopped" only while the login has none
+           and case when q.plant_id is null
+                    then not exists (select 1 from plants.user_plants pu where pu.user_id = l.user_id and pu.account_id = l.login)
+                    else exists (select 1 from plants.user_plants pu
+                                  where pu.user_id = l.user_id and pu.plant_id = q.plant_id and pu.account_id = l.login) end
+           -- one the owner got or still may get: never one dropped at send
+           and not exists (select 1 from msg.outbox o where o.event_id = q.id and o.channel = 'email' and o.status in ('dropped', 'failed'))
+         order by q.plant_id, q.id desc) z
+       where not exists (select 1 from public.email_queue x where x.user_id = l.user_id and x.pair_key = z.key)) d
     left join lateral (select a.ts, coalesce(pu.plant_name, 'Plant ' || pu.plant_id) name
                          from plants.user_plants pu
                          join public.agg_minute a on a.plant_id = pu.plant_id and a.ts >= extract(epoch from l.reconnected_at)::bigint
                                                  and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
                         where pu.account_id = l.login and pu.user_id = l.user_id
                         order by a.ts limit 1) rd on true
-    left join lateral (select max(a.ts) ts
+    left join lateral (select max(m.ts) ts
                          from plants.user_plants pu
-                         join public.agg_minute a on a.plant_id = pu.plant_id and a.ts < extract(epoch from l.reconnected_at)::bigint
-                                                 and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
+                         cross join lateral (select a.ts from public.agg_minute a
+                                              where a.plant_id = pu.plant_id and a.ts < extract(epoch from l.reconnected_at)::bigint
+                                                and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
+                                              order by a.ts desc limit 1) m
                         where pu.account_id = l.login and pu.user_id = l.user_id) lr on true
    where (rd.ts is not null or d.plant_id is null)
-     and not exists (select 1 from public.email_queue x where x.user_id = l.user_id and x.pair_key = d.key)
   on conflict do nothing;
 
   -- No readings: 30 min since the brand's newest reading for the plant, while poll
