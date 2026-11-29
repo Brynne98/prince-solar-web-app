@@ -255,7 +255,8 @@ begin
   perform pg_temp.ok('1A-3 the first plant reads: one "reconnected", naming the login and that plant',
     q.id is not null and q.data->>'login' = 'jr1' and q.data->>'plant' = 'Plant 990068242'
     and (q.data->>'at')::bigint = pg_temp.ep(now()) + 60
-    and (q.data->>'since')::bigint = pg_temp.ep(now() - interval '2 hours')
+    -- since: the last reader minute before the reconnect (1A-2's, an hour ago), not the last good poll
+    and (q.data->>'since')::bigint = pg_temp.ep(now() - interval '1 hour')
     and (select count(*) from pg_temp.relinked(u) where status = 'outbox') = 1, row_to_json(q)::text);
   perform pg_temp.ok('1A-4 ... paired with its "stopped", with a pop-up', q.pair_key = (select d.key from public.email_queue d
       where d.user_id = u and d.kind = 'needs_relink' and d.plant_id = q.plant_id)
@@ -288,6 +289,50 @@ begin
   perform public.email_sweep();
   perform pg_temp.ok('1A-7 a login with no plant: "reconnected" at once',
     (select count(*) from pg_temp.relinked(u) where status = 'outbox' and plant_id is null) = 1);
+end $$;
+
+-- a later death of a copy of the login (its own token) must not hide this outage's "reconnected"
+do $$
+declare a uuid := pg_temp.owner('jr3', '{990068271}'); u uuid; l uuid; p bigint := pg_temp.pid(990068271); q public.email_queue;
+begin
+  u := pg_temp.uid(a); l := pg_temp.login(a);
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  -- the newest death on the login and its copies comes after this outage's "stopped"
+  insert into plants.login_events (account_id, at, event, last_ok_at) values (l, now() + interval '10 minutes', 'died', now() + interval '9 minutes');
+  update plants.logins set status = 'ok' where id = l;
+  perform pg_temp.read(p, pg_temp.ep(now()) + 60);
+  perform public.email_sweep();
+  select * into q from pg_temp.relinked(u) where status = 'outbox';
+  perform pg_temp.ok('1A-8 a copy''s later death: this outage''s "reconnected" still goes, paired',
+    q.id is not null and q.pair_key = (select d.key from public.email_queue d where d.user_id = u and d.kind = 'needs_relink'),
+    coalesce(row_to_json(q)::text, 'none'));
+end $$;
+
+-- the login fails again before any plant read: one "reconnected" for the whole gap
+do $$
+declare a uuid := pg_temp.owner('jr4', '{990068281}'); u uuid; l uuid; p bigint := pg_temp.pid(990068281); q public.email_queue;
+        last_read bigint := pg_temp.ep(now() - interval '3 hours');
+begin
+  u := pg_temp.uid(a); l := pg_temp.login(a);
+  perform pg_temp.read(p, last_read);
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  update plants.logins set status = 'ok' where id = l;
+  -- fails again a moment later, before a reading (its "stopped" by hand: one now() per transaction)
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+  values (u, p, 'needs_relink', 'jr4:needs2', jsonb_build_object('account', l, 'since', pg_temp.ep(now()), 'plants', '["Plant 990068281"]'::jsonb), 0);
+  update plants.logins set status = 'ok' where id = l;
+  update plants.logins set reconnected_at = now() + interval '2 minutes' where id = l;
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-9 failed again before a reading: nothing yet', not exists (select 1 from pg_temp.relinked(u)));
+  perform pg_temp.read(p, pg_temp.ep(now()) + 180);
+  perform public.email_sweep();
+  select * into q from pg_temp.relinked(u) where status = 'outbox';
+  perform pg_temp.ok('1A-10 ... then reads: one "reconnected", for the newest "stopped", since the last reading',
+    (select count(*) from pg_temp.relinked(u) where status = 'outbox') = 1 and q.pair_key = 'jr4:needs2'
+    and (q.data->>'since')::bigint = last_read, coalesce(row_to_json(q)::text, 'none'));
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-11 ... never a second', (select count(*) from pg_temp.relinked(u)) = 1);
 end $$;
 
 -- ---------------------------------------------------------------------------

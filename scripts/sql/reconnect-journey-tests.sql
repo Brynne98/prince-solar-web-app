@@ -131,7 +131,8 @@ begin
   select * into rl from public.email_queue where user_id = u and kind = 'relinked';
   perform pg_temp.ok('J10 one relinked, paired with this outage''s stopped', rl.pair_key = nr.key, coalesce(rl::text, 'none'));
   perform pg_temp.ok('J11 its since is the last good reading, not the older outage''s',
-    (rl.data->>'since')::bigint = pg_temp.ep(last_good), rl.data::text);
+    -- 1A (SOLAR-682): its reader minute, the last before the reconnect
+    (rl.data->>'since')::bigint = pg_temp.ep(last_good) / 60 * 60, rl.data::text);
 
   -- R29: the first save after the reconnect queues the gap, at once. From here every call is the
   -- server's own, as service_role (a refill that worked as postgres and failed as the server is

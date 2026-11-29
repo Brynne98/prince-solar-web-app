@@ -158,15 +158,32 @@ end $function$;
 
 -- plants.logins_back: the plants part reads its own logins for the sweep (owners.json)
 CREATE OR REPLACE FUNCTION plants.logins_back(p_since timestamp with time zone)
- RETURNS TABLE(login uuid, user_id uuid, username text, reconnected_at timestamp with time zone, died_at timestamp with time zone, last_ok_at timestamp with time zone)
+ RETURNS TABLE(login uuid, user_id uuid, username text, reconnected_at timestamp with time zone)
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- 1A (SOLAR-682): owner logins accepted again since p_since, with their newest death (R28)
-  select l.id, l.user_id, l.username, l.reconnected_at, d.died_at, d.last_ok_at
-    from plants.logins l cross join lateral plants.last_death(l.id) d
+  -- 1A (SOLAR-682): owner logins accepted again since p_since
+  select l.id, l.user_id, l.username, l.reconnected_at
+    from plants.logins l
    where l.kind = 'login' and l.status = 'ok' and l.reconnected_at > p_since
+$function$;
+
+-- the death that queued a given "stopped" (1A), not only the newest
+drop function plants.last_death(uuid);
+CREATE OR REPLACE FUNCTION plants.last_death(p_login uuid, p_before timestamp with time zone DEFAULT 'infinity'::timestamp with time zone, OUT died_at timestamp with time zone, OUT last_ok_at timestamp with time zone)
+ RETURNS record
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- the newest death of the login or a copy of it, at or before p_before (1A: the one that
+  -- queued a "stopped")
+  select e.at, e.last_ok_at
+    from plants.login_events e
+   where e.event = 'died' and e.account_id in (select p_login union select private.login_copies(p_login))
+     and e.at <= p_before
+   order by e.at desc limit 1
 $function$;
 
 CREATE OR REPLACE FUNCTION public.email_sweep()
@@ -243,21 +260,23 @@ begin
 
   -- 1A (SOLAR-682): "reconnected" once the first plant on the login reads again: its first
   -- reader minute at or after the reconnect, when the app's "Reconnected" ends (plants.login_word).
-  -- It names the login and that plant; a login with no plant sends it at once. It pairs with
-  -- this outage's "stopped" (queued since the login's newest death, R28) on the same plant, and
-  -- is one per login as that was ('one email per login'). "since": the death's last good reading.
+  -- It names the login and that plant; a login with no plant sends it at once. Everyone told
+  -- "stopped" hears it once: it pairs with each plant's newest "stopped" not yet answered, however
+  -- many deaths came between (a quick fail again, a copy's own death), and is one per login as that
+  -- was ('one email per login'). "since": the login's last reader minute before the reconnect, else
+  -- that "stopped"'s death's last good reading (R28).
   insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, status, last_error)
   select l.user_id, d.plant_id, 'relinked',
          'relinked:' || l.login || ':' || coalesce(d.plant_id::text, '-') || ':' || extract(epoch from l.reconnected_at)::bigint, d.key,
          jsonb_build_object('account', l.login, 'login', l.username, 'plant', rd.name,
-                            'since', coalesce(extract(epoch from l.last_ok_at)::bigint, (d.data->>'since')::bigint),
+                            'since', coalesce(lr.ts, extract(epoch from (plants.last_death(l.login, d.created_at)).last_ok_at)::bigint,
+                                              (d.data->>'since')::bigint),
                             'at', coalesce(rd.ts, extract(epoch from l.reconnected_at)::bigint), 'plants', d.data->'plants'), 0,
          case when d.status = 'skipped' then 'skipped' else 'queued' end,
          case when d.status = 'skipped' then 'one email per login' end
     from plants.logins_back(now() - interval '7 days') l
     cross join lateral (select distinct on (q.plant_id) q.* from public.email_queue q
                          where q.user_id = l.user_id and q.kind = 'needs_relink' and q.data->>'account' = l.login::text
-                           and q.created_at >= coalesce(l.died_at, '-infinity')
                            and (q.plant_id is null or exists (select 1 from plants.user_plants pu
                                                                where pu.user_id = l.user_id and pu.plant_id = q.plant_id and pu.account_id = l.login))
                          order by q.plant_id, q.id desc) d
@@ -267,6 +286,11 @@ begin
                                                  and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
                         where pu.account_id = l.login and pu.user_id = l.user_id
                         order by a.ts limit 1) rd on true
+    left join lateral (select max(a.ts) ts
+                         from plants.user_plants pu
+                         join public.agg_minute a on a.plant_id = pu.plant_id and a.ts < extract(epoch from l.reconnected_at)::bigint
+                                                 and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
+                        where pu.account_id = l.login and pu.user_id = l.user_id) lr on true
    where (rd.ts is not null or d.plant_id is null)
      and not exists (select 1 from public.email_queue x where x.user_id = l.user_id and x.pair_key = d.key)
   on conflict do nothing;
@@ -344,5 +368,6 @@ begin
 end $function$;
 
 revoke all on function plants.logins_back(timestamptz) from public, anon, authenticated;
+revoke all on function plants.last_death(uuid, timestamptz) from public, anon, authenticated;
 
 commit;
