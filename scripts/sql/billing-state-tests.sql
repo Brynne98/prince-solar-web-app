@@ -4152,6 +4152,32 @@ begin
 exception when others then perform pg_temp.ok('review fixes run', false, sqlerrm);
 end $$;
 
+-- 0289: an idle worker looks again only for work it can hand out (a plant nobody reads waits)
+do $$
+declare a uuid := pg_temp.acct('hidle'); l uuid; p bigint;
+begin
+  l := pg_temp.link(a, 'hidle', '{990068991}', pg_temp.t(80)); perform pg_temp.stored(l);
+  p := pg_temp.pid(990068991);
+  delete from history.days where status = 'queued';
+  delete from history.totals;
+  update history.imports set status = 'stopped', finished_at = pg_temp.t(80) where status = 'open';
+  -- due work on a plant nobody reads (linked, no seat): nothing to look again for
+  insert into history.days (plant, day, kind, why, due_at) values (p, '2030-01-01', 'extras', 'check', pg_temp.t(80));
+  perform pg_temp.ok('0289 due work on an unread plant: no next look', history.next_due(pg_temp.t(80)) is null,
+    format('next %s; read %s; imports %s; days %s; totals %s', history.next_due(pg_temp.t(80)),
+      exists (select 1 from billing.reading_routes(pg_temp.t(80)) r where r.plant = p),
+      (select count(*) from history.imports i where i.status = 'open' and i.started_at is not null),
+      (select count(*) from history.days d where d.status = 'queued' and d.import is null),
+      (select count(*) from history.totals)));
+  perform pg_temp.choose(a, array[p], pg_temp.t(80));    -- the free week: read now
+  perform pg_temp.ok('0289 ... once it is read: due now', history.next_due(pg_temp.t(80) + interval '1 second') = 0);
+  delete from history.days where status = 'queued';
+  delete from history.totals;
+  update history.imports set status = 'stopped', finished_at = pg_temp.t(80) where status = 'open';
+  perform pg_temp.ok('0289 nothing due: null, not 0 (0 kept the worker looking)', history.next_due(pg_temp.t(80)) is null);
+exception when others then perform pg_temp.ok('0289 runs', false, sqlerrm);
+end $$;
+
 -- H11, H20: a hole over midnight fills both days; the missing minutes of a day the clocks change
 do $$
 declare p bigint := plants.plant_for('mock', 'h20-london'); m int; lo bigint; d1 date; id1 bigint;
