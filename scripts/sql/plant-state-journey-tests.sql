@@ -74,7 +74,10 @@ create function pg_temp.am(p bigint, ts bigint, pv double precision, load double
 returns void language sql as $$
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   values (p, ts, pv, load, batt, grid, soc, src) on conflict do nothing $$;
+-- a build at the test's moment; the triggers' own builds ran at the real clock, later than noon,
+-- and a build never overwrites a later one, so theirs are set back first
 create function pg_temp.st(p bigint, at bigint default null) returns jsonb language sql as $$
+  update plants.now set built_at = '-infinity' where plant = p;
   select plants.now_save(p, pg_temp.at(coalesce(at, pg_temp.noon()))) $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -389,7 +392,7 @@ begin
   perform pg_temp.am(p, d0 + 60, 0, 0, 0);
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D3 independence shown only once home is above 0', s->'today'->'independence' = 'null', s->>'today');
-  perform pg_temp.am(p, d0 + 120, 0, 600, 900);
+  perform pg_temp.am(p, t - 60, 0, 600, 900);
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D3 independence kept between 0 and 100%', (s->'today'->>'independence')::numeric = 0, s->>'today');
 end $$;
@@ -442,6 +445,66 @@ begin
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D5 the refill over: no longer fetching', not (s->>'fetching')::boolean, s::text);
   perform pg_temp.ok('D5 SunSynk no longer has them: lost for good', s->'gaps'->0->>'state' = 'lost', s->>'gaps');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- Review fixes (Sol, 29 Nov)
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705021'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- G1: a 09:51 upload stored at 10:00 is not "now" at 10:09
+  perform pg_temp.inv(p, 'F1');
+  perform pg_temp.rd(p, 'F1', t, t - 540, 230);
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('G1 the evidence''s own time, not the minute it was stored, decides Not known', s->'grid'->>'now' = 'unknown', s->>'grid');
+  -- R1: one frozen device time across the half hour is not reporting, though rows keep coming
+  perform pg_temp.inv(p, 'F2');
+  for i in 0 .. 40 loop perform pg_temp.rd(p, 'F2', t - 2400 + i * 60, t - 2460); end loop;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R1 a device time frozen for over 30 min: not reporting', s->'inverters'->'F2'->>'state' = 'not_reporting', s->>'inverters');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705022'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- G3: every Off minute since the last build counts, not only the newest
+  perform pg_temp.inv(p, 'C1');
+  perform pg_temp.rd(p, 'C1', t - 600, t - 605, 230);
+  perform pg_temp.st(p, t - 600);
+  for i in 1 .. 9 loop perform pg_temp.rd(p, 'C1', t - 600 + i * 60, t - 605 + i * 60, 0); end loop;
+  perform pg_temp.st(p, t);
+  perform pg_temp.ok('G3 nine Off minutes since the last build count nine', (select grid_off_n from plants.now where plant = p) = 9);
+  -- B2: a carried reading is not fresh: no time to empty from it
+  update public.plant_config set battery_kwh = 10, battery_reserve_pct = 20 where plant_id = p;
+  perform pg_temp.am(p, t, 0, 500, 0, -2000, 60);
+  update public.readings set carried = true where plant_id = p and ts > t - 300;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('B2 no time to empty from a carried reading', s->'battery'->'toEmpty' = 'null', s->>'battery');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705023'); t bigint := pg_temp.noon(); s jsonb; l uuid;
+begin
+  -- R3: a removed route's OK login does not hide the remaining route's refusal
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'X1');
+  perform pg_temp.rd(p, 'X1', t - 3600, t - 3600);
+  insert into plants.logins (id, account, user_id, brand, kind, username, status, linked_at, last_try, last_try_at, last_ok_at)
+  select gen_random_uuid(), x.account, x.user_id, x.brand, 'login', 'gone-route', 'ok', now(), 'ok', pg_temp.at(t), pg_temp.at(t)
+    from plants.logins x where x.id = l;
+  insert into plants.login_plants (login, plant, last_seen_at, linked_at, gone_at)
+  select id, p, now(), now(), now() from plants.logins where username = 'gone-route';
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R3 a removed route''s login says nothing: Login refused', s->>'reason' = 'login_refused', s->>'reason');
+  -- the owner's setting: a visitor can't change it
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  begin
+    update public.plant_config set has_grid = false where plant_id = p;
+    perform pg_temp.ok('G3 only the owner sets Uses the grid', false);
+  exception when insufficient_privilege then
+    perform pg_temp.ok('G3 only the owner sets Uses the grid', true);
+  end;
+  perform set_config('request.jwt.claims', '', true);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

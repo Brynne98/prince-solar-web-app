@@ -31,7 +31,7 @@ window.CURRENT_PLANT = window.CURRENT_PLANT ?? null;
 // The plant on screen, for every module. tz: the plant's timezone: every clock time on screen
 // is the plant's, as alerts and emails are (SOLAR-445). lastReadDay: the newest reading's day.
 // sync: the 60-day fetch's progress, from the snapshot. days: the plant's days with data.
-export const plantNow = { currency: 'ZAR', tz: null, day: null, dayStart: null, nextMidnight: null, gaps: [], lastReadDay: null, sync: null, days: null };
+export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, nextMidnight: null, gaps: [], lastReadDay: null, sync: null, days: null };
 // plantTurn counts plant changes. An answer asked for in an earlier turn is refused, even when
 // the plant is the same again (A, B, A): a late reply would overwrite the newer one (SOLAR-646).
 let plantTurn = 0;
@@ -41,6 +41,8 @@ export const setCurrentPlant = (id, currency, tz) => {
   window.CURRENT_PLANT = next;
   if (currency) plantNow.currency = currency;
   plantNow.tz = tz || null;
+  // the last plant's day and holes are not this one's (D1, D5)
+  if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, nextMidnight: null, gaps: [] });
 };
 
 const ROUTES = {

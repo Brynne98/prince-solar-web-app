@@ -13,7 +13,7 @@ begin
     order by 1 limit p_limit
   loop
     begin
-      perform plants.now_save(p);
+      perform plants.now_save(p, clock_timestamp());   -- this plant's moment, not the job's start
       k := k + 1;
     exception when others then
       failed := failed + 1;

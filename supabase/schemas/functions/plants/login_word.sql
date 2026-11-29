@@ -13,7 +13,8 @@ AS $function$
     when l.last_try = 'ours' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '3 minutes' then 'couldnt_refresh'
     when l.reconnected_at is not null
      and not exists (select 1 from plants.login_plants lp join public.agg_minute a
-                        on a.plant_id = lp.plant and a.ts >= extract(epoch from l.reconnected_at)::bigint and a.source is null
+                        on a.plant_id = lp.plant and a.ts >= extract(epoch from l.reconnected_at)::bigint
+                       and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
                       where lp.login = l.id) then 'reconnected'
     else 'ok' end
     from plants.logins l where l.id = p_login

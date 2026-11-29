@@ -59,9 +59,10 @@ const STATUS_TONE = { live: 'live', delayed: 'delayed', offline: 'offline', sett
 function plantStatus(snap, now) {
   const st = snap.state || {};
   const code = st.status || 'no_reading';
-  const none = !snap.lastReading;
-  const last = snap.lastReading || snap.updated;
   const cut = st.reason === 'login_refused';
+  // no reading yet; a stopped login still has its last answer's time (SOLAR-385)
+  const none = !snap.lastReading && !cut;
+  const last = snap.lastReading || snap.updated;
   const waiting = st.reason === 'reconnected';
   // the last ask failed: said on every status line, the header's and fullscreen's (SOLAR-603)
   const failed = !!snap.fetchFailed && !cut && !waiting;
@@ -667,6 +668,10 @@ function NotifRows({ items, multi, onOpen, from = null }) {
   ));
 }
 
+// G3, open (29 Nov): with "Uses the grid" off and grid voltage seen, a "Grid on" tag in the header
+// as well as Power flow's grid card. Off: the card alone, as before. Brynne decides.
+const GRID_ON_TAG = false;
+
 // Status word right of the plant, coloured; the age only once it is worth reading. It also
 // says what the strips under the header used to (SOLAR-384): no connection, couldn't
 // refresh, reconnected and waiting, login stopped with Reconnect in Refresh's place, and
@@ -714,6 +719,7 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err, onReconnect }) {
       </Tip>
       {/* stale readings can still say the grid is off, so it is a tag beside the status (SOLAR-374) */}
       {gridOff && <span className="grid-tag" role="status">Grid off</span>}
+      {GRID_ON_TAG && st.grid?.uses === false && st.grid?.now === 'on' && <span className="grid-tag on" role="status">Grid on</span>}
       {/* a dead login: Refresh can't help, Reconnect can (SOLAR-385) */}
       {snap.loginCut
         ? <button type="button" className="save-btn head-act" onClick={onReconnect}>Reconnect</button>
@@ -1734,17 +1740,18 @@ function App({ links }) {
 
   // D2: at the plant's midnight (the server's, D1) today's figures turn to a dash and the day
   // graph to an empty 00:00 to 24:00 day at once; the first new-day reading fills them in.
-  const midnight = rawSnap?.state?.nextMidnight;
+  const midnight = rawSnap?.state?.nextMidnight, ansDay = rawSnap?.state?.day;
   useEffect(() => {
-    if (!midnight) return;
+    if (!midnight || !ansDay) return;
     const t = setTimeout(() => {
       setTurned(midnight);
-      plantNow.day = shiftDate(plantNow.day, 1);
+      // the day after the answer's, set once: fetchSnapshot may already have moved it (D1)
+      plantNow.day = shiftDate(ansDay, 1);
       setToday({ date: plantNow.day, points: [], totals: {}, approx: false, peak: null });
       loadLive(false);
     }, Math.max(0, midnight * 1000 - Date.now()) + 50);
     return () => clearTimeout(t);
-  }, [midnight]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [midnight, ansDay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A login removed on another device takes its plants with it, and that device's re-read of
   // the logins (each minute, or on coming back) is the only word this one gets. The plant on

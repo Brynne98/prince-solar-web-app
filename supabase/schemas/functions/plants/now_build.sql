@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now())
+CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true)
  RETURNS plants.now
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -22,8 +22,9 @@ declare
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
   g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; since bigint;
-  b record; batt jsonb; to_empty int; to_full int;
-  t record; today jsonb;
+  b record; batt jsonb; to_empty int; to_full int; fresh bigint;
+  t record; today jsonb; base jsonb; cut bigint;
+  m record;
   fetching boolean; gaps jsonb;
 begin
   select * into c from public.plant_config x where x.plant_id = p_plant;
@@ -55,8 +56,12 @@ begin
     n_inv := n_inv + 1;
     -- the learned rhythm: about 60 s for a master, 300 s for a slave; 300 until learned
     rh := case when inv.k >= 2 then least(600, greatest(60, ((inv.seen - inv.first) / (inv.k - 1))::int)) else 300 end;
+    -- one device time across the whole half hour: that upload is older than the window
+    if inv.k = 1 and inv.first <= now_s - 1740 then inv.seen := null; end if;
     age := now_s - inv.seen;
-    st := case when inv.seen is null or age > 900 then 'not_reporting' when age > 2 * rh then 'late' else 'on_time' end;
+    -- an upload already over 15 min old by its own clock when first seen is old news (R1)
+    st := case when inv.seen is null or age > 900 or inv.seen - inv.dev > 900 then 'not_reporting'
+               when age > 2 * rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
     if st = 'on_time' then due := least(due, inv.seen + 2 * rh + 1);
     elsif st = 'late' then due := least(due, inv.seen + 901); end if;
@@ -84,21 +89,23 @@ begin
   end if;
 
   -- R3, R4: the logins that can read the plant, worded once
-  select array_agg(plants.login_word(l.id, p_at) order by l.id), count(*), coalesce(bool_and(lp.gone_at is not null), false),
-         max(l.last_try_at)
+  -- only the links that still reach the plant: a removed route's login says nothing (R3)
+  select array_agg(plants.login_word(l.id, p_at) order by l.id) filter (where lp.gone_at is null),
+         count(*), coalesce(bool_and(lp.gone_at is not null), false),
+         max(l.last_try_at) filter (where lp.gone_at is null)
     into words, n_links, all_gone, last_try
     from plants.login_plants lp join plants.logins l on l.id = lp.login
    where lp.plant = p_plant and l.status <> 'disabled';
-  login := case when n_links = 0 then null
+  login := case when n_links = 0 or words is null then null
                 when 'ok' = any (words) then 'ok'
                 when 'reconnected' = any (words) then 'reconnected'
-                when 'couldnt_refresh' = any (words) then 'couldnt_refresh'
                 when 'not_answering' = any (words) then 'not_answering'
+                when 'couldnt_refresh' = any (words) then 'couldnt_refresh'
                 else 'needs_reconnect' end;
   if status in ('delayed', 'offline', 'no_reading') then
     reason := case
-      when n_links > 0 and login = 'needs_reconnect' then 'login_refused'
       when n_links = 0 or all_gone then 'plant_gone'
+      when login = 'needs_reconnect' then 'login_refused'
       when login = 'reconnected' then 'reconnected'
       when login = 'not_answering' then 'brand_down'
       when login = 'couldnt_refresh' or last_try < p_at - interval '3 minutes' then 'our_side'
@@ -107,42 +114,64 @@ begin
     due := least(due, now_s + 60);
   end if;
 
-  -- G1: the newest minute of the one grid rule, if under 10 min old
-  select g.ts, g.present into g_ts, g_on
-    from private.grid_minutes(p_plant, now_s - 600, now_s + 60) g order by g.ts desc limit 1;
+  -- G1: the newest minute of the one grid rule whose evidence is under 10 min old
+  select g.ts, g.present, g.at into m
+    from private.grid_minutes(p_plant, now_s - 1200, now_s + 60) g
+   where g.at >= now_s - 600 order by g.ts desc limit 1;
+  g_ts := m.ts; g_on := m.present;
   g_now := case when g_ts is null then 'unknown' when g_on then 'on' else 'off' end;
-  if g_ts is not null then due := least(due, g_ts + 601); end if;
+  if g_ts is not null then due := least(due, m.at + 601); end if;
 
-  -- G3
+  -- G3: every known minute since the last build is counted once: On ends the Off run, Off adds to it
   n.grid_on_at := coalesce(o.grid_on_at,
     (select coalesce(max(g.ts), 0) from private.grid_minutes(p_plant, now_s - 2 * 86400, now_s) g where g.present));
-  n.grid_off_n := coalesce(o.grid_off_n, 0);
-  n.grid_seen_ts := o.grid_seen_ts;
+  -- the first build counts the Off minutes since the last On of the 2 days before, and keeps a plant
+  -- the old detection had as off-grid off-grid, so no plant reads as an outage after the release
+  n.grid_off_n := coalesce(o.grid_off_n,
+    greatest(case when c.features_source = 'detected' and c.has_grid = false then 1440 else 0 end,
+             (select count(*) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s - 600) g where not g.present)));
+  n.grid_seen_ts := coalesce(o.grid_seen_ts, now_s - 600);
   n.grid_on_from := o.grid_on_from;
+  select max(g.ts) filter (where g.present) as on_ts, max(g.ts) as last_ts,
+         count(*) filter (where not g.present) as off_all
+    into m
+    from private.grid_minutes(p_plant, greatest(coalesce(o.grid_seen_ts, now_s - 600), now_s - 86400) + 1, now_s + 60) g;
+  if m.last_ts is not null then
+    if m.on_ts is not null then
+      n.grid_off_n := (select count(*) from private.grid_minutes(p_plant, m.on_ts + 1, now_s + 60) g where not g.present);
+      n.grid_on_at := greatest(n.grid_on_at, m.on_ts);
+    else
+      n.grid_off_n := n.grid_off_n + m.off_all;
+    end if;
+    n.grid_seen_ts := m.last_ts;
+  end if;
+  -- the 7-day run: On now, with no gap of over 10 min in its On minutes
   if g_now = 'on' then
+    n.grid_on_from := case when o.grid_on_from is null or coalesce(o.grid_on_at, 0) < g_ts - 600 - 60 then g_ts else o.grid_on_from end;
     n.grid_on_at := greatest(n.grid_on_at, g_ts);
-    n.grid_on_from := coalesce(o.grid_on_from, g_ts);
     n.grid_off_n := 0;
   elsif g_now = 'off' then
     n.grid_on_from := null;
-    if g_ts > coalesce(o.grid_seen_ts, 0) then n.grid_off_n := n.grid_off_n + 1; end if;
   end if;
-  if g_ts is not null then n.grid_seen_ts := greatest(coalesce(o.grid_seen_ts, 0), g_ts); end if;
   uses := case when c.features_source = 'user' then c.has_grid end;
   kind := case when g_now = 'on' then 'grid'
                when uses is false then 'off_grid'
                when uses is null and n.grid_off_n >= 1440 then 'off_grid'
                when g_now = 'off' then 'outage'
                else 'grid' end;
-  since := case when kind = 'outage' then greatest(n.grid_on_at + 60, coalesce(n.grid_seen_ts - 60 * (n.grid_off_n - 1), 0)) end;
-  ask := uses is false and n.grid_on_from is not null and now_s - n.grid_on_from >= 7 * 86400
+  -- the outage's start: the first Off minute after the last On (G2)
+  since := case when kind = 'outage' then (select min(g.ts) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s + 60) g where not g.present) end;
+  ask := uses is false and g_now = 'on' and n.grid_on_from is not null and now_s - n.grid_on_from >= 7 * 86400
          and (c.grid_ask_at is null or c.grid_ask_at < to_timestamp(n.grid_on_from));
 
   -- B1, B2: the newest minute's battery, by the brand's sign (+ = charging), no threshold
   if coalesce(c.has_battery, true) then
     select a.ts, a.batt_w, a.soc into b from public.agg_minute a
      where a.plant_id = p_plant and a.ts = last_ts and a.ts > now_s - 900;
-    if b.ts is not null and b.batt_w is not null and b.ts > now_s - 180
+    -- fresh: a reading read this time, not carried from an older upload, in the last 3 min
+    select max(r.ts) into fresh from public.readings r
+     where r.plant_id = p_plant and r.ts > now_s - 180 and r.ts <= now_s and not r.carried;
+    if b.ts is not null and b.batt_w is not null and fresh is not null
        and abs(b.batt_w) >= 200 and c.battery_kwh > 0 and c.battery_reserve_pct is not null and b.soc is not null then
       if b.batt_w < 0 then
         to_empty := round(greatest(b.soc - c.battery_reserve_pct, 0) / 100.0 * c.battery_kwh / (abs(b.batt_w) / 1000.0) * 60);
@@ -154,13 +183,34 @@ begin
       'dir', case when b.batt_w is null then 'unknown' when b.batt_w > 0 then 'charging' when b.batt_w < 0 then 'discharging' else 'idle' end,
       'w', round(b.batt_w), 'soc', round(b.soc), 'toEmpty', to_empty, 'toFull', to_full);
     if b.ts is not null then due := least(due, b.ts + 901); end if;
+    if to_empty is not null or to_full is not null then due := least(due, fresh + 181); end if;
   end if;
 
   -- D1, D2, D3: today from the minute data, from minute 1; none before the day's first reading
-  select count(*) as k, sum(a.pv_w) / 60000.0 as pv, sum(a.load_w) / 60000.0 as load,
-         sum(greatest(a.grid_w, 0)) / 60000.0 as imp, sum(greatest(-a.grid_w, 0)) / 60000.0 as exp,
-         sum(greatest(a.batt_w, 0)) / 60000.0 as chg, sum(greatest(-a.batt_w, 0)) / 60000.0 as dischg
-    into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= lo and a.ts < nxt;
+  -- The sums up to 10 min ago are kept (n.sums) and grow by the minutes since; the last 10 min are
+  -- summed each time, as a minute can still change there. A refill (p_full) or a new day sums
+  -- the whole day again.
+  cut := greatest(lo, (now_s / 60) * 60 - 600);
+  base := case when not p_full and o.sums->>'day' = d::text and (o.sums->>'upto')::bigint <= cut then o.sums end;
+  select jsonb_build_object('day', d, 'upto', cut,
+           'k', coalesce((base->>'k')::bigint, 0) + count(*),
+           'pv', coalesce((base->>'pv')::float8, 0) + coalesce(sum(a.pv_w), 0),
+           'load', coalesce((base->>'load')::float8, 0) + coalesce(sum(a.load_w), 0),
+           'imp', coalesce((base->>'imp')::float8, 0) + coalesce(sum(greatest(a.grid_w, 0)), 0),
+           'exp', coalesce((base->>'exp')::float8, 0) + coalesce(sum(greatest(-a.grid_w, 0)), 0),
+           'chg', coalesce((base->>'chg')::float8, 0) + coalesce(sum(greatest(a.batt_w, 0)), 0),
+           'dischg', coalesce((base->>'dischg')::float8, 0) + coalesce(sum(greatest(-a.batt_w, 0)), 0))
+    into n.sums
+    from public.agg_minute a
+   where a.plant_id = p_plant and a.ts >= coalesce((base->>'upto')::bigint, lo) and a.ts < cut;
+  select (n.sums->>'k')::bigint + count(*) as k,
+         ((n.sums->>'pv')::float8 + coalesce(sum(a.pv_w), 0)) / 60000.0 as pv,
+         ((n.sums->>'load')::float8 + coalesce(sum(a.load_w), 0)) / 60000.0 as load,
+         ((n.sums->>'imp')::float8 + coalesce(sum(greatest(a.grid_w, 0)), 0)) / 60000.0 as imp,
+         ((n.sums->>'exp')::float8 + coalesce(sum(greatest(-a.grid_w, 0)), 0)) / 60000.0 as exp,
+         ((n.sums->>'chg')::float8 + coalesce(sum(greatest(a.batt_w, 0)), 0)) / 60000.0 as chg,
+         ((n.sums->>'dischg')::float8 + coalesce(sum(greatest(-a.batt_w, 0)), 0)) / 60000.0 as dischg
+    into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
   if t.k > 0 then
     today := jsonb_build_object(
       'pv', round(coalesce(t.pv, 0)::numeric, 2), 'load', round(coalesce(t.load, 0)::numeric, 2),
@@ -171,9 +221,9 @@ begin
       'independence', case when t.load > 0 then round(least(100, greatest(0, 100 * (1 - coalesce(t.imp, 0) / t.load)))::numeric, 1) end);
   end if;
 
-  -- D4: every 5 min, and at once on a new day
-  if o.trends_at is null or o.trends_at <= p_at - interval '5 minutes'
-     or (o.trends_at at time zone tz)::date <> d then
+  -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)
+  if (p_trends or o.trends_at is null)
+     and (o.trends_at is null or o.trends_at <= p_at - interval '5 minutes' or (o.trends_at at time zone tz)::date <> d) then
     n.trends := plants.now_trends(p_plant, p_at);
     n.trends_at := p_at;
   else
@@ -188,9 +238,12 @@ begin
     into gaps
     from private.gaps g
     cross join lateral (
+      -- lost: the day's refill is over and the hole is still empty, so the brand had nothing for it
       select case when exists (select 1 from history.days x where x.plant = p_plant and x.day = d and x.kind = 'minutes' and x.status = 'queued') then 'fetching'
-                  when (select x.status from history.days x where x.plant = p_plant and x.day = d and x.kind = 'minutes'
-                         order by x.created_at desc limit 1) = 'given_up' then 'lost' end as state) s
+                  when exists (select 1 from history.days x where x.plant = p_plant and x.day = d and x.kind = 'minutes' and x.why = 'gap'
+                                  and x.status in ('done', 'given_up'))
+                   and not exists (select 1 from public.agg_minute a where a.plant_id = p_plant and a.ts > g.from_ts and a.ts < g.to_ts)
+                  then 'lost' end as state) s
    where g.plant_id = p_plant and g.to_ts > lo and g.from_ts < nxt and s.state is not null;
   if fetching then due := least(due, now_s + 60); end if;
 

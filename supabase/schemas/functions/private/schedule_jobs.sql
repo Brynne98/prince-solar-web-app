@@ -13,7 +13,7 @@ begin
     ('agg-minute-rollup',    '40 4 * * *',         $c$select private.agg_minute_rollup(31)$c$),
     ('alerts',               '* * * * *',          $c$select private.alerts_minute()$c$),
     ('plant-check',          '* * * * *',          $c$select private.plant_checks()$c$),
-    ('plant-now',            '* * * * *',          $c$select plants.now_due()$c$),
+    ('plant-now',            '* * * * *',          $c$call plants.now_due_run()$c$),
     ('plant-sync',           '* * * * *',          $c$select private.call_fn('plant-jobs', '{"task":"sync"}', 55000)$c$),
     ('temps',                '* * * * *',          $c$select private.call_fn('history', '{"task":"temps"}', 55000)$c$),
     ('billing-delete',       '*/5 * * * *',        $c$select billing.delete_due()$c$),

@@ -206,7 +206,7 @@ begin
                          or exists (select 1 from jsonb_array_elements(b.agg) e where (e->>'plant_id')::bigint = bp.plant)));
 
   -- 9. each plant's answer, built from what was just saved (SOLAR-705)
-  perform plants.now_save(x.plant) from (select distinct g.plant from _bag g) x order by x.plant;
+  perform plants.now_save(x.plant, now(), false, false) from (select distinct g.plant from _bag g) x order by x.plant;
 
   return query
   select b.i, b.account, jsonb_build_object(

@@ -1,5 +1,5 @@
 CREATE OR REPLACE FUNCTION private.grid_minutes(p_plant bigint, p_from bigint, p_to bigint)
- RETURNS TABLE(ts bigint, present boolean)
+ RETURNS TABLE(ts bigint, present boolean, at bigint)
  LANGUAGE sql
  STABLE
  SET search_path TO 'public', 'pg_temp'
@@ -17,14 +17,16 @@ AS $function$
        and (r.grid_volt_v <> 0 or r.device_time is not null)
   ),
   newest as (
-    select v.ts, max(v.device_time) as dt from voters v group by v.ts
+    select v.ts, max(v.device_time) as dt,
+           case when max(v.device_time) ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                then extract(epoch from (max(v.device_time)::timestamp at time zone plants.tz(p_plant)))::bigint end as at
+      from voters v group by v.ts
   ),
   ours as (
-    select v.ts, bool_or(public.grid_live(v.grid_volt_v)) as present
+    select v.ts, bool_or(public.grid_live(v.grid_volt_v)) as present, coalesce(min(n.at), v.ts) as at
       from voters v join newest n on n.ts = v.ts
      where v.device_time is not distinct from n.dt
-       and (n.dt is null or n.dt !~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-            or extract(epoch from (n.dt::timestamp at time zone plants.tz(p_plant)))::bigint >= v.ts - 600)
+       and (n.at is null or n.at >= v.ts - 600)
      group by v.ts
   ),
   hist as (
@@ -38,7 +40,7 @@ AS $function$
                            from plants.settings c where c.plant_id = p_plant), false)
      group by 1
   )
-  select o.ts, o.present from ours o
+  select o.ts, o.present, o.at from ours o
   union all
-  select h.ts, h.present from hist h where not exists (select 1 from voters v where v.ts = h.ts)
+  select h.ts, h.present, h.ts from hist h where not exists (select 1 from voters v where v.ts = h.ts)
 $function$;

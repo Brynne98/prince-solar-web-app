@@ -5,10 +5,11 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
+import { independence, saved } from '../supabase/functions/_shared/figures.ts';
 import { Icon, MenuList, TrashIcon, MenuState, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, lastSlot, niceScale, outageAt, liveOffFrom, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, battShown, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker } from './chart.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchPlantStates, fetchPushPrefs, fetchStringHealth, fetchTrendDaily, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress } from './data.jsx';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
@@ -321,7 +322,7 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   // the Solar, Home and Grid tabs' totals: the days before today plus today's live figure
   const heavy = React.useMemo(() => {
     if (!isAgg || pending) return null;
-    const plantToday = plantDateStr(tz);
+    const plantToday = plantNow.day || plantDateStr(tz);
     // a day with a missing figure totals NaN there; here it reads as "—", like no data
     const tot = (key, now) => { const v = periodTotals(key, now, energy, plantToday)[period]; return Number.isFinite(v) ? v : null; };
     return { pv: tot('pv', a.pvToday), load: tot('load', a.loadToday), imp: tot('imp', a.gridFromToday), exp: tot('exp', a.gridToToday) };
@@ -341,9 +342,9 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   // imported) x rate, no export income (D3). Today's are the server's; a longer period's
   // totals use the same formula.
   const isToday = period === 'today';
-  const pSuff = isToday ? (a.independenceToday != null ? Math.round(a.independenceToday) : null)
-    : (pLoad != null && pLoad > 0 && pImp != null) ? Math.max(0, Math.min(100, Math.round(((pLoad - pImp) / pLoad) * 100))) : null;
-  const pSaved = isToday ? a.savedToday : (rate > 0 && pLoad != null && pImp != null) ? Math.max(0, pLoad - pImp) * rate : null;
+  const suffNow = isToday ? a.independenceToday : (pLoad != null && pImp != null) ? independence(pLoad, pImp) : null;
+  const pSuff = suffNow != null ? Math.round(suffNow) : null;
+  const pSaved = isToday ? a.savedToday : (rate > 0 && pLoad != null && pImp != null) ? saved(pLoad, pImp, rate) : null;
   // Show an Exported tile when this plant sells (a feed-in rate is set, or it has exported)
   // Only plants paid for export get an Exported tile. Every grid-tied inverter leaks a
   // few Wh of backflow, so a non-zero counter alone is not a sign the site sells.
@@ -974,8 +975,10 @@ function useShownDay(pick, today, refreshKey) {
 function dayProblem(view, day, points, silent) {
   if (!day) return null;
   if (day.failed) return 'Couldn’t load this day.';
-  // today's line needs two readings; one alone draws nothing (SOLAR-648)
-  if (day.approx || !points.length || (view.isToday && realPoints(day) < 2)) return view.isToday && !silent ? 'Collecting today’s first readings.' : view.isToday ? 'No readings today.' : 'No readings for this day.';
+  // today draws its empty day until its line has two readings (SOLAR-648, SOLAR-705 D2); a
+  // silent plant has none today
+  if (view.isToday) return silent && realPoints(day) < 2 ? 'No readings today.' : null;
+  if (day.approx || !points.length) return 'No readings for this day.';
   return null;
 }
 
@@ -1066,7 +1069,7 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   const cfg = snap.config || {};
   const feat = snap.features || {};
   const tz = cfg.timezone;
-  const plantToday = plantDateStr(tz);
+  const plantToday = plantNow.day || plantDateStr(tz);   // the server's (D1)
   const hasGrid = feat.hasGrid !== false;
   const hasBatt = feat.hasBattery !== false;
   React.useEffect(() => { ['week', 'month', 'year', 'lifetime'].forEach(p => { if (!energy[p]) onNeedEnergy(p); }); }, [energy]);
@@ -1197,7 +1200,7 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
   const a = snap.aggregate;
   const cfg = snap.config || {};
   const feat = snap.features || {};
-  const plantToday = plantDateStr(cfg.timezone);
+  const plantToday = plantNow.day || plantDateStr(cfg.timezone);   // the server's (D1)
   const hasGrid = feat.hasGrid !== false;
   const hasBatt = feat.hasBattery !== false;
   React.useEffect(() => { ['week', 'month', 'year', 'lifetime'].forEach(p => { if (!energy[p]) onNeedEnergy(p); }); }, [energy]);
@@ -1326,7 +1329,7 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   const a = snap.aggregate;
   const cfg = snap.config || {};
   const tz = cfg.timezone;
-  const plantToday = plantDateStr(tz);
+  const plantToday = plantNow.day || plantDateStr(tz);   // the server's (D1)
   const sells = (cfg.tariffExport ?? 0) > 0; // same rule as the Overview tile: only plants paid for export
   const hasBatt = (snap.features || {}).hasBattery !== false;
   React.useEffect(() => { ['week', 'month', 'year', 'lifetime'].forEach(p => { if (!energy[p]) onNeedEnergy(p); }); }, [energy]);
@@ -1368,13 +1371,11 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
     fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [] }); });
     return () => { alive = false; };
   }, [pick.date, pick.isToday, refreshKey]);
-  // today the band grows from the server's outage start while the grid is off (SOLAR-421)
-  const nowIdx = pick.isToday ? lastSlot(points, 'grid') : null;
+  // the band is the server's minutes only: unknown minutes are never drawn off (G2)
   const gb = gridDay && gridDay.buckets;
-  const liveFrom = pick.isToday ? liveOffFrom(snap.state, nowIdx) : null;
   // drawn once the answer is in, so a reload never shows part of the band first
   const offPending = !gb;
-  const outages = offPending ? [] : gridOffRuns(gb, liveFrom, nowIdx);
+  const outages = offPending ? [] : gridOffRuns(gb);
   // the label counts minutes, as the notices do; the band keeps 5-minute steps (SOLAR-430)
   const outageMin = offPending ? 0 : gridOffMinutes(gridDay) || 0;
   // The chart on screen with its own band. While a newly picked day and its grid-off answers
@@ -1713,9 +1714,8 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   const liveInv = st.invs.filter(i => !st.quiet.includes(i));
   const volt = liveInv.map(i => i.gridVolt).find(v => v > 50) || null;
   const gb = (gridDay && gridDay.buckets) || [];
-  // the band grows while the grid is off, as on the Grid tab (SOLAR-421)
-  const nowIdx = lastSlot(pts, 'grid');
-  const outages = gridOffRuns(gb, liveOffFrom(st.state, nowIdx), nowIdx);
+  // the band is the server's minutes, as on the Grid tab (SOLAR-421, G2)
+  const outages = gridOffRuns(gb);
   const offMin = gridOffMinutes(gridDay) || 0;
   const gridState = st.allQuiet ? QUIET : a.gridPresent == null ? ['stale', 'Not known']
     : a.gridPresent ? ['ok', 'On'] : ['warn', 'Off'];
@@ -2615,7 +2615,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
           : silent ? <span className="pm-state status-delayed">No readings yet</span>
           : fetching != null ? <span className="pm-state status-loading"><span className="sync-arc" aria-hidden="true" />Fetching history<span className="mono pm-pct">{Math.round(100 * fetching)}%</span></span>
           /* nothing read yet and nothing being fetched: it waits for its first reading */
-          : st?.lastTs == null ? <span className="pm-state status-loading"><span className="sync-arc" aria-hidden="true" />Waiting for readings</span>
+          : st?.state?.lastTs == null ? <span className="pm-state status-loading"><span className="sync-arc" aria-hidden="true" />Waiting for readings</span>
           : <MenuState st={st} id={p.plant_id} now={states.at || Date.now()} />}
       </PlantLine>
     );

@@ -37,13 +37,13 @@ begin
     a_cut := a_lo + cut_s;
     w := (cut_s / 60)::int + 1;
 
-    -- coverage of the matching day: every known inverter's minutes plus the refilled ones
+    -- coverage of the matching day: every known inverter's minutes plus the brand's refilled ones
     select coalesce(bool_and(n.n + rec.n >= 0.9 * w), false) into ok
       from plants.inverter_info i
       cross join lateral (select count(*) as n from public.readings r
                            where r.sn = i.sn and r.plant_id = p_plant and r.ts >= a_lo and r.ts <= a_cut) n
       cross join lateral (select count(*) as n from public.agg_minute a
-                           where a.plant_id = p_plant and a.ts >= a_lo and a.ts <= a_cut and a.source is not null) rec
+                           where a.plant_id = p_plant and a.ts >= a_lo and a.ts <= a_cut and a.source in ('plantfeed', 'invhistory')) rec
      where i.plant_id = p_plant;
     -- the finished days before it need figures too
     if ok and pa > ps then

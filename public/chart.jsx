@@ -14,7 +14,7 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, battShown, dayText, fmtDuration, fmtPower, plantDateStr, shiftDate } from './components.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtPower, plantDateStr, shiftDate } from './components.jsx';
 import { dayFor, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
@@ -271,23 +271,13 @@ export function outageRuns(invs, fKey, lastIdx) {
 export const outageMinutes = runs => runs.reduce((n, r) => n + (r[1] - r[0] + 1) * 5, 0);
 // A day's off minutes from api_grid_today: the server's minutes (SOLAR-430, SOLAR-705 G2).
 export const gridOffMinutes = (gd) => (gd && gd.offMinutes != null ? Number(gd.offMinutes) : null);
-// A day's grid-off runs from the server's minutes (`buckets` from api_grid_today, {i, off}) and,
-// while the grid is off now, every slot from `liveFrom` to `nowIdx`: the band grows until it is
-// back (SOLAR-421).
-export function gridOffRuns(buckets, liveFrom, nowIdx) {
-  const off = new Set();
-  (buckets || []).forEach(b => { if (b.off) off.add(b.i); });
-  if (liveFrom != null && nowIdx != null) for (let i = liveFrom; i <= nowIdx; i++) off.add(i);
+// A day's grid-off runs from the server's minutes (`buckets` from api_grid_today, {i, off}); a
+// minute the server does not know is never drawn off (SOLAR-421, SOLAR-705 G2).
+export function gridOffRuns(buckets) {
   const out = [];
-  [...off].sort((x, y) => x - y).forEach(i => { const r = out[out.length - 1]; if (r && r[1] === i - 1) r[1] = i; else out.push([i, i]); });
+  (buckets || []).filter(b => b.off).map(b => b.i).sort((x, y) => x - y)
+    .forEach(i => { const r = out[out.length - 1]; if (r && r[1] === i - 1) r[1] = i; else out.push([i, i]); });
   return out;
-}
-// The 5-minute slot today's outage began in: the server's start (the plant's answer, G2), or
-// null while there is none
-export function liveOffFrom(st, nowIdx) {
-  const g = st && st.grid;
-  if (!g || g.kind !== 'outage' || !g.since || nowIdx == null || !st.dayStart) return null;
-  return Math.max(0, Math.min(nowIdx, Math.floor((g.since - st.dayStart) / 300)));
 }
 // The last 5-minute slot of `points` with a value in `field`: where today's line ends.
 export const lastSlot = (points, field) => { for (let i = points.length - 1; i >= 0; i--) if (points[i][field] != null) return Math.round(points[i].t / 5); return null; };
@@ -614,9 +604,9 @@ function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGri
 
   const dayData = isToday ? dayFor(today, todayStr) : pastDay;
   const raw = (dayData && dayData.points) || [];
-  // The battery series is + = the house is using it, − = charging; idle reads 0. Gaps stay null.
-  const pts = React.useMemo(() => raw.map(p => (p.batt == null ? p : { ...p, batt: battShown(p.batt) })),
-    [dayData]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The battery series is + = the house is using it, − = charging, as the brand sends it, with no
+  // threshold (B1). Gaps stay null.
+  const pts = raw;
   const real = pts.filter(p => p.pv != null); // anything with data (est = cloud-sourced, drawn dotted)
   // today draws its whole 00:00 to 24:00 day from its first moment, empty until the first
   // points arrive: no skeleton, no "collecting" (SOLAR-705 D2)

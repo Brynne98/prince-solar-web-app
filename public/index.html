@@ -349,6 +349,8 @@
      login's Reconnect in Refresh's place, the same height */
   .grid-tag { display: inline-flex; align-items: center; height: 26px; padding: 0 var(--sp-md); flex: none; white-space: nowrap; border-radius: var(--r-pill);
     font-size: var(--fs-sm); font-weight: 600; color: var(--bad); border: 1px solid rgba(var(--bad-rgb),0.45); background: rgba(var(--bad-rgb),0.07); }
+  /* the grid on at a plant whose owner said it has none (GRID_ON_TAG, SOLAR-705 G3): news, not a fault */
+  .grid-tag.on { color: var(--muted); border-color: rgba(var(--ink-rgb),0.2); background: none; }
   .head-act { height: 38px; flex: none; white-space: nowrap; }
   /* phone: the red dot and Reconnect say a dead login, the time gives way to the plant name; beside Grid off the time gives way too */
   @media (max-width: 599px) {

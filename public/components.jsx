@@ -31,12 +31,6 @@ function fmtPower(w) {
   const [v, u] = fmtPowerParts(w);
   return u ? v + ' ' + u : v;
 }
-// Battery power as shown everywhere: + = the house is using the battery, − = charging.
-// There is no setting for it (SOLAR-71). Within ±5 W it is idle and shows 0, never −0.00.
-function battShown(w) {
-  if (w == null || isNaN(w)) return w;
-  return Math.abs(w) <= 5 ? 0 : w;
-}
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
 // plant in another country, must see "typical at this hour" for the plant's hour.
 function plantHour(tz, d = new Date()) {
@@ -330,4 +324,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, battShown, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };
