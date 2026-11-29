@@ -100,9 +100,11 @@ function best(rows: DayRow[], k: keyof DayRow, label: (d: string) => string) {
 }
 
 async function plantCfg(plant: number) {
-  const { data: rows } = await db.rpc("plant_cfg", { p_plant: plant });
+  const [{ data: rows }, { data: now }] = await Promise.all([
+    db.rpc("plant_cfg", { p_plant: plant }), db.rpc("plant_now_get", { p_plant: plant })]);
   const data = (rows as any[] | null)?.[0];
-  return { tariff: Number(data?.tariff_import) || 0, hasGrid: data?.has_grid !== false };
+  // off-grid is the plant's answer (plants.now, SOLAR-705 G3), the one the screens show
+  return { tariff: Number(data?.tariff_import) || 0, hasGrid: (now as any)?.grid?.kind !== "off_grid" };
 }
 
 /** Up to the 60 days SunSynk lets us backfill, ending yesterday, from the first day

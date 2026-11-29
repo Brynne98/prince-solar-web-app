@@ -5,11 +5,11 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, MenuState, PickMenu, STEPS, SUM_MODES, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, MenuState, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, lastSlot, niceScale, outageAt, outageMinutes, outageRuns, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, useLiveOffFrom } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, battShown, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime, localDateStr, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchCompare, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchPlantStates, fetchPushPrefs, fetchStringHealth, fetchTrendDaily, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress } from './data.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, lastSlot, niceScale, outageAt, liveOffFrom, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker } from './chart.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, battShown, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchPlantStates, fetchPushPrefs, fetchStringHealth, fetchTrendDaily, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress } from './data.jsx';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -169,8 +169,6 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   const RESERVE = snap.config?.reserve ?? 20;
   // null until the owner sets the pack size in Settings; no guessing another plant's pack
   const cap = snap.config?.battCapacity ?? null;
-  const availKwh = cap && a.battSoc != null ? Math.max(0, (a.battSoc - RESERVE) / 100 * cap) : null;
-  const headroomKwh = cap && a.battSoc != null ? Math.max(0, (100 - a.battSoc) / 100 * cap) : null;
   // over a day, hours and minutes stop reading as a time: "about 5 days" (SOLAR-630)
   const fmtDur = (hrs) => hrs >= 24 ? (Math.round(hrs / 24) > 1 ? 'about ' + Math.round(hrs / 24) + ' days' : 'about a day') : fmtDuration(Math.round(hrs * 60));
   const approx = (hrs) => hrs >= 24 ? '' : '≈ ';
@@ -188,13 +186,13 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   let battEta = null, battInfo = null;
   if (!hasBatt || silent || ps.faded || ps.none) { /* nothing to estimate */ }
   else if (!cap) { battInfo = 'Add battery size to see this'; } // a link on the flow's battery node
-  // Under 200 W the battery is only trickling and a time would read in days, so it gives none.
-  else if (a.battState === 'discharging' && a.battPower >= 200) {
-    const hrs = availKwh / (a.battPower / 1000);
+  // The time is the server's (B2): only at 200 W or more, on a fresh reading, size and reserve set.
+  else if (a.battToEmpty != null) {
+    const hrs = a.battToEmpty / 60;
     battEta = <span className="batt-eta"><span className="bel">{approx(hrs)}<b>{fmtDur(hrs)}</b> until {RESERVE}% reserve</span><span className="bel sub">~{fmtEta(hrs)}</span></span>;
     battInfo = `${fmtDur(hrs)} to empty`;
-  } else if (a.battState === 'charging' && a.battPower >= 200) {
-    const hrs = headroomKwh / (a.battPower / 1000);
+  } else if (a.battToFull != null) {
+    const hrs = a.battToFull / 60;
     battEta = <span className="batt-eta"><span className="bel">{approx(hrs)}<b>{fmtDur(hrs)}</b> to full</span><span className="bel sub">~{fmtEta(hrs)}</span></span>;
     battInfo = `${fmtDur(hrs)} to full`;
   }
@@ -313,9 +311,6 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
     return cleanup;
   }, []);
 
-  // ---- period-over-period trend arrows on the Overview cards ----
-  const cmp = useCompare(refreshKey, snap);
-
   // ---- period overview: Today / Week / Month / Year / Lifetime ----
   const [period, setPeriod] = React.useState('today');
   const isAgg = period === 'week' || period === 'month' || period === 'year' || period === 'lifetime';
@@ -336,91 +331,46 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   // remembered for the skeleton, which draws before the plant's settings arrive
   React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 || rateExp > 0 ? '1' : '0'); } catch (e) {} }, [rate, rateExp]);
   let pPv, pLoad, pImp, pExp;
+  // today's figures are the server's (D3); null before the day's first reading, a dash (D2)
   if (period === 'today') { pPv = a.pvToday; pLoad = a.loadToday; pImp = hasGrid ? a.gridFromToday : 0; pExp = hasGrid ? a.gridToToday : 0; }
   // stored import even when the grid is off now: a year or lifetime still holds the
   // months it was on (SOLAR-418)
   else if (heavy) { pPv = heavy.pv; pLoad = heavy.load; pImp = heavy.imp; pExp = hasGrid ? heavy.exp : 0; }
   else { pPv = pLoad = pImp = pExp = null; } // aggregate period still loading
-  // clamp to 0–100: import can exceed load when the grid charges the battery,
-  // which would otherwise drive this negative (and break the bar).
-  const pSuff = (pLoad != null && pLoad > 0 && pImp != null) ? Math.max(0, Math.min(100, Math.round(((pLoad - pImp) / pLoad) * 100))) : null;
-  // avoided purchases at the import rate, plus anything sold at the feed-in rate
-  const pSaved = (pLoad != null && pImp != null) ? Math.max(0, pLoad - pImp) * rate + (pExp || 0) * rateExp : null;
+  // Independence = 1 - imported / home, 0 to 100%, once home is above 0; Saved = (home -
+  // imported) x rate, no export income (D3). Today's are the server's; a longer period's
+  // totals use the same formula.
+  const isToday = period === 'today';
+  const pSuff = isToday ? (a.independenceToday != null ? Math.round(a.independenceToday) : null)
+    : (pLoad != null && pLoad > 0 && pImp != null) ? Math.max(0, Math.min(100, Math.round(((pLoad - pImp) / pLoad) * 100))) : null;
+  const pSaved = isToday ? a.savedToday : (rate > 0 && pLoad != null && pImp != null) ? Math.max(0, pLoad - pImp) * rate : null;
   // Show an Exported tile when this plant sells (a feed-in rate is set, or it has exported)
   // Only plants paid for export get an Exported tile. Every grid-tied inverter leaks a
   // few Wh of backflow, so a non-zero counter alone is not a sign the site sells.
   const showExport = hasGrid && rateExp > 0;
   // grid off now, but a period that imported still shows how much (SOLAR-420)
   const showImp = hasGrid || pImp > 0;
-  // trend vs the same elapsed slice of the previous period. Today's is yesterday up to
-  // the same time (0077), so it is fair from the first minute and shows all day.
-  // "current" = the live value shown in the tile (pPv/pLoad/…) so the arrow stays
-  // consistent with the number AND moves on every refresh; "previous" comes from
-  // the compare endpoint (same elapsed slice of the prior period).
-  // Week/Month/Year: the paired sums with today as one more pair (pairToday), the same
-  // row the Solar, Home and Grid tabs' arrows use (SOLAR-675)
-  const invOff = (snap.inverters || []).some(i => i.status !== 'online');
-  const cmpRow = pairToday(cmp, period, snap);
-  const cmpDays = cmpRow ? (cmpRow.days || 0) : 0;
-  // one compared day is enough: the arrow should always show (Brynne, 2026-10-06)
-  const useLive = period === 'today';
-  const prev = (cmpRow && cmpDays >= 1 && !(useLive && invOff)) ? cmpRow.prev : null;
-  const cPv = useLive ? pPv : (cmpRow ? cmpRow.cur.pv : null);
-  const cLoad = useLive ? pLoad : (cmpRow ? cmpRow.cur.load : null);
-  const cImp = useLive ? pImp : (cmpRow ? cmpRow.cur.imp : null);
-  const suff = (load, imp) => Math.max(0, Math.min(100, ((load - imp) / load) * 100));
-  // unrounded on both sides; the tile's pSuff is rounded for display
-  const cSuff = useLive ? ((pLoad != null && pLoad > 0) ? suff(pLoad, pImp) : null) : ((cmpRow && cmpRow.cur.load > 0) ? suff(cmpRow.cur.load, cmpRow.cur.imp) : null);
-  // A zero baseline is not the same as "nothing to compare". Zero then zero is a real
-  // result — no change — and dropping the badge made a steady 0.0 kWh import look like
-  // missing data. Zero then something has no meaningful percentage, so hand the badge
-  // Infinity and let it fall back to the absolute kWh change it already knows how to show.
-  // Did the previous period log anything at all? If it recorded generation or
-  // consumption then a zero import is a REAL zero, not a gap — which is the common
-  // case here, since plenty of days import nothing. Without this test both look
-  // identical and the badge has to stay silent.
-  const prevHasData = !!prev && ((prev.pv || 0) > 0 || (prev.load || 0) > 0);
-  const pct = (c, p) => {
-    // nothing logged on the other side: no arrow at all, not even a "0%"
-    if (c == null || p == null || !prevHasData) return null;
-    return changePct(c, p);
-  };
-  const tGen = prev ? pct(cPv, prev.pv) : null;
-  const tCon = prev ? pct(cLoad, prev.load) : null;
-  const tImp = prev ? pct(cImp, prev.imp) : null;
-  // absolute kWh change, the hybrid fallback when a % would explode off a tiny baseline
-  const dGen = prev ? (cPv - prev.pv) : null;
-  const dCon = prev ? (cLoad - prev.load) : null;
-  const dImp = prev ? (cImp - prev.imp) : null;
-  const prevSuff = (prev && prev.load > 0) ? suff(prev.load, prev.imp) : null;
-  const tSuff = (cSuff != null && prevSuff != null) ? (cSuff - prevSuff) : null;
+  // The trend against the same slice of the period before, up to the same plant minute: the
+  // server's, sent with the figures (D4). { none } when the day it compares with lacks 90%
+  // of its minutes: "No data for yesterday".
+  const tr = snap.state?.trends?.[period] || null;
+  const pick = (k) => (!tr ? null : tr.none ? NO_TREND : tr[k] || null);
+  const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = rate > 0 ? pick('saved') : null;
   const cmpFrom = { today: 'yesterday at this time', week: 'last week', month: 'last month', year: 'last year' }[period];
-  // nothing logged on the other side: no arrows, and no note about them either
-  const partial = !!(cmpFrom && cmpRow && !useLive && prevHasData && cmpDays < (cmpRow.span || 0));
-  // "from last year, over the 40 of 120 days with readings in both": the arrow's tip and the
-  // (?) say the same sentence, with Change or No change in front (MiniStat)
   const cmpVs = { today: 'vs yesterday', week: 'vs last week', month: 'vs last month', year: 'vs last year' }[period];
-  const cmpPhrase = cmpFrom && ('from ' + cmpFrom + (partial ? ', over the ' + cmpDays + ' of ' + cmpRow.span + ' days with readings in both' : ''));
-  // Est. saved trend: avoided import at today's rate, both sides from the paired
-  // compare rows (they carry no export). A plant paid for export gets no arrow, since
-  // the tile's figure includes feed-in and the arrow could not.
-  const avoided = (load, imp) => Math.max(0, load - imp) * rate;
-  const cSaved = useLive ? (pLoad != null ? avoided(pLoad, pImp) : null) : (cmpRow ? avoided(cmpRow.cur.load, cmpRow.cur.imp) : null);
-  const prevSaved = prev ? avoided(prev.load, prev.imp) : null;
-  const moneyTrend = rate > 0 && !(rateExp > 0);
-  const tSaved = moneyTrend ? pct(cSaved, prevSaved) : null;
-  const dSaved = (moneyTrend && prev && cSaved != null) ? cSaved - prevSaved : null;
+  const cmpPhrase = cmpFrom && 'from ' + cmpFrom;
+  const noData = period === 'today' ? undefined : 'No data for ' + cmpFrom;
 
   // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309)
   const strip = (
     <div className="today-strip" data-today={period === 'today' || undefined}>
-      <MiniStat loading={pending} label="Made" value={fmtEnergyParts(pPv)} color={CC.pv} trend={tGen} trendDelta={dGen} trendFrom={cmpPhrase} trendVs={cmpVs}
+      <MiniStat loading={pending} label="Made" value={fmtEnergyParts(pPv)} color={CC.pv} trend={tGen} trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
         info={OV_INFO.made} />
-      <MiniStat loading={pending} label="Home" value={fmtEnergyParts(pLoad)} color={CC.load} trend={tCon} trendDelta={dCon} trendInvert trendFrom={cmpPhrase} trendVs={cmpVs}
+      <MiniStat loading={pending} label="Home" value={fmtEnergyParts(pLoad)} color={CC.load} trend={tCon} trendInvert trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
         info={OV_INFO.home} />
-      <MiniStat loading={pending} label="Independence" value={pSuff != null ? [pSuff, '%'] : '—'} color={CC.soc} trend={tSuff} trendFrom={cmpPhrase} trendVs={cmpVs}
+      <MiniStat loading={pending} label="Independence" value={pSuff != null ? [pSuff, '%'] : '—'} color={CC.soc} trend={tSuff} trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
         info={OV_INFO.suff} />
-      {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp)} color={CC.grid} trend={tImp} trendDelta={dImp} trendInvert trendFrom={cmpPhrase} trendVs={cmpVs}
+      {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp)} color={CC.grid} trend={tImp} trendInvert trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
         info={OV_INFO.imp} />}
       {!showImp && <MiniStat loading={pending} label="Grid" value="Off" color={CC.grid}
         info={OV_INFO.grid} />}
@@ -428,11 +378,11 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
       {showExport && <MiniStat loading={pending} label="Exported" value={fmtEnergyParts(pExp)} color={CC.grid}
         info={OV_INFO.exp} />}
       <MiniStat loading={pending} label="Saved" color="var(--money)"
-        value={(rate > 0 || rateExp > 0) && pSaved != null ? fmtRandSmart(pSaved) : '—'}
-        trend={tSaved} trendDelta={dSaved} trendDeltaFmt={fmtRandSmart} trendFrom={cmpPhrase} trendVs={cmpVs}
+        value={rate > 0 && pSaved != null ? fmtRandSmart(pSaved) : '—'}
+        trend={tSaved} trendDeltaFmt={fmtRandSmart} trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
         // no rate yet: the line under the dash opens Settings on Tariff
-        sub={!(rate > 0 || rateExp > 0) ? <button type="button" className="mini-link" onClick={() => onOpenSettings('tariff')}>{RATE_ASK}</button> : undefined}
-        info={rateExp > 0 ? OV_INFO.saved.slice(0, -1) + ', plus what you exported at your feed-in rate.' : OV_INFO.saved} />
+        sub={!(rate > 0) ? <button type="button" className="mini-link" onClick={() => onOpenSettings('tariff')}>{RATE_ASK}</button> : undefined}
+        info={OV_INFO.saved} />
     </div>
   );
 
@@ -482,34 +432,32 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   );
 }
 
-// tip: the whole sentence for the hover, when the caller has one (Overview's cards)
-function TrendBadge({ pct, unit = '%', invert, title, tip, delta, deltaFmt }) {
-  if (pct == null) return null;                       // only hide when there is no prior period
-  const usable = Number.isFinite(delta);
-  if (!Number.isFinite(pct) && !usable) return null;  // grew from zero and no kWh figure to show
-  const mag = Math.abs(pct);
-  if (mag < 0.05) return <Tip className="trend-badge flat" text={tip || (title || 'vs previous period') + ' — no change'}>0{unit}</Tip>; // dead flat: neutral, no arrow
-  const up = pct >= 0;
+// A trend too thin to show: the day it compares with has under 90% of its minutes (D4)
+const NO_TREND = { none: true };
+// t: the server's trend (D4): { as: 'pct' | 'delta', pct, delta }, or { none }. tip: the whole
+// sentence for the hover, when the caller has one (Overview's cards)
+function TrendBadge({ t, unit = '%', invert, title, tip, deltaFmt, noData = 'No data for yesterday' }) {
+  if (!t) return null;
+  if (t.none) return <span className="trend-badge flat">{noData}</span>;
+  const v = t.as === 'delta' ? t.delta : t.pct;
+  if (v == null) return null;
+  const mag = Math.abs(v);
+  if (t.as === 'pct' && mag < 0.05) return <Tip className="trend-badge flat" text={tip || (title || 'vs previous period') + ' — no change'}>0{unit}</Tip>; // dead flat: neutral, no arrow
+  const up = v >= 0;
   const good = invert ? !up : up;
-  // Hybrid: show the % normally, but when it explodes off a near-zero baseline
-  // (0.1 → 4.9 kWh would read +4800%), fall back to the absolute kWh change, which
-  // is always meaningful. Threshold ≥200% (a 3×+ jump).
-  let label;
-  if ((mag >= 200 || !Number.isFinite(mag)) && usable) {
-    const d = Math.abs(delta);
-    label = deltaFmt ? deltaFmt(d) : (d < 10 ? d.toFixed(1) : String(Math.round(d))) + ' kWh';
-  } else {
-    label = (mag < 1 ? mag.toFixed(1) : String(Math.round(mag))) + unit; // decimal under 1% so a tiny change isn't shown as "0%"
-  }
+  // 200% or more (or from nothing): the server sends the kWh (or money) change instead
+  const label = t.as === 'delta'
+    ? (deltaFmt ? deltaFmt(mag) : (mag < 10 ? mag.toFixed(1) : String(Math.round(mag))) + ' kWh')
+    : (mag < 1 ? mag.toFixed(1) : String(Math.round(mag))) + unit; // decimal under 1% so a tiny change isn't shown as "0%"
   return <Tip className={'trend-badge ' + (good ? 'good' : 'bad')} text={tip || title || 'vs previous period'}>{up ? '▲' : '▼'} {label}</Tip>;
 }
 // value: text, or [number, unit] (fmtEnergyParts) for the number, then a smaller unit, so the figure reads first
 const unitSplit = (v) => (Array.isArray(v) && v[1] ? <>{v[0]}<span className={'mv-unit' + (v[1] === '%' ? ' pct' : '')}>{v[1]}</span></> : Array.isArray(v) ? v[0] : v);
 // trendVs: the short words after the trend, "vs yesterday"
-function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInvert, trendFrom, trendVs, trendDelta, trendDeltaFmt, loading }) {
+function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInvert, trendFrom, trendVs, trendDeltaFmt, trendNoData, loading }) {
   // the note joins the (?) only while TrendBadge draws a badge, and is its hover text too
-  const arrow = !loading && trend != null && (Number.isFinite(trend) || Number.isFinite(trendDelta));
-  const flat = Number.isFinite(trend) && Math.abs(trend) < 0.05;   // TrendBadge's "0%"
+  const arrow = !loading && trend != null && !trend.none;
+  const flat = !!trend && trend.as === 'pct' && Math.abs(trend.pct) < 0.05;   // TrendBadge's "0%"
   const trendNote = trendFrom && (flat ? 'No change ' : 'Change ') + trendFrom + '.';
   return (
     <Card className="mini-stat">
@@ -526,7 +474,8 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
         : <div className="mini-value mono" style={{ color }}><span className="mv-num">{unitSplit(value)}</span></div>}
       {/* the trend line always keeps its height, empty while loading or with nothing to
           compare (Year, Lifetime), so switching period doesn't make the row jump (SOLAR-429) */}
-      <div className="mini-trend">{arrow ? <><TrendBadge pct={trend} unit={trendUnit} invert={trendInvert} tip={trendNote} delta={trendDelta} deltaFmt={trendDeltaFmt} />{trendVs}</> : NBSP}</div>
+      <div className="mini-trend">{arrow ? <><TrendBadge t={trend} unit={trendUnit} invert={trendInvert} tip={trendNote} deltaFmt={trendDeltaFmt} />{trendVs}</>
+        : !loading && trend?.none ? <TrendBadge t={trend} noData={trendNoData} /> : NBSP}</div>
       {sub && <div className="mini-sub">{sub}</div>}
     </Card>
   );
@@ -705,9 +654,8 @@ export function panelsVerdict(h, snap, now) {
   const night = (hour >= 18 || hour < 6) && !(snap.aggregate.pvNow > 20);
   const bySn = Object.fromEntries((h.inverters || []).map(i => [i.sn, i]));
   const used = (h.inverters || []).reduce((n, i) => n + i.strings.length, 0);
-  // a silent inverter: offline, or its last reading 20 minutes old while the sun is up
-  const silent = snap.inverters.filter(inv => inv.status === 'offline'
-    || (!night && inv.readAt && now - inv.readAt > 20 * 60000));
+  // a silent inverter: not reporting, the server's word (SOLAR-705 R1)
+  const silent = snap.inverters.filter(inv => inv.status === 'offline');
   const alerts = [];
   let compared = 0, skipped = 0;
   const broken = {};
@@ -1053,27 +1001,6 @@ function toDayTotal(parts, total) {
   return out;
 }
 
-// Period-over-period totals for the trend arrows. "Yesterday up to now" moves with the
-// clock, so it is asked again with each new snapshot, not only on refreshKey; the shared
-// 5-minute cache keeps that to one request per 5 minutes (SOLAR-148).
-function useCompare(refreshKey, snap) {
-  const [cmp, setCmp] = React.useState(null);
-  // An answer belongs to the plant's day and to whether today had a reading yet: one asked at
-  // 23:58, or at 00:00 before the first new-day reading, is not used after (SOLAR-648)
-  const tz = snap?.config?.timezone, today = plantDateStr(tz), last = snap?.lastReading;
-  const day = today + (last && plantDateStr(tz, last) === today ? '' : ':none');
-  // just past midnight with the plant still sending, today's first reading is seconds away:
-  // ask once it is in, not twice (SOLAR-648)
-  const due = day.endsWith(':none') && !!last && Date.now() - last.getTime() < READ_FRESH_MS;
-  React.useEffect(() => {
-    if (due) return;
-    let alive = true;
-    fetchCompare(refreshKey, day).then(c => { if (alive) setCmp({ day, c }); }).catch(() => {});
-    return () => { alive = false; };
-  }, [refreshKey, snap, day, due]);
-  return cmp && cmp.day === day ? cmp.c : null;
-}
-
 // The last 30 days of plant totals, for a tab's bars: null loading, false failed.
 function useDaily(refreshKey) {
   const [daily, setDaily] = React.useState(null);
@@ -1092,54 +1019,18 @@ function scrollToDay(id) {
   card && card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
 }
 
-// Change as a percentage. Zero then zero is no change; zero then something has no meaningful
-// percentage, so it is Infinity and the badge falls back to the absolute kWh change.
-const changePct = (c, p) => (p === 0 ? (c === 0 ? 0 : Infinity) : ((c - p) / p) * 100);
-
 const titled = (title, word) => <>{title} · <span style={{ color: 'var(--text)' }}>{word}</span></>;
 
-// A period's compare row as Live's overview and the Solar, Home and Grid tabs all use it
-// (SOLAR-675; the tabs compared finished days only and their arrows disagreed with Live's).
-// The compare endpoint pairs each finished day of the current slice with its counterpart in
-// the previous period and sums only the pairs where both days have a record (0037). So the
-// current side is that paired sum too, not the tile total, or a plant logging since mid-year
-// would compare a full slice against a few matched days. Today joins that sum as one more
-// pair when its counterpart has a reading at the same time (`now`, 0078): today's live
-// figures on this side, the counterpart up to the same time on the other. An inverter
-// offline: today's figures miss its share while the other day has it, so today is not
-// compared at all; the finished days stay (SOLAR-561). Today's own row passes as it is.
-function pairToday(cmp, period, snap) {
-  const raw = (cmp && cmp[period]) || null;
-  if (!raw || period === 'today') return raw;
-  const a = snap.aggregate;
-  const grid = (snap.features || {}).hasGrid !== false;
-  const live = { pv: a.pvToday || 0, load: a.loadToday || 0, imp: grid ? (a.gridFromToday || 0) : 0 };
-  const off = (snap.inverters || []).some(i => i.status !== 'online');
-  const now = off ? null : raw.now;
-  const plus = (x, y) => ({ pv: x.pv + y.pv, load: x.load + y.load, imp: x.imp + y.imp });
-  // today is in the slice either way; it counts as compared only with a counterpart
-  return {
-    cur: now ? plus(raw.cur, live) : raw.cur,
-    prev: now ? plus(raw.prev, now) : raw.prev,
-    days: (raw.days || 0) + (now ? 1 : 0),
-    span: (raw.span || 0) + 1,
-  };
-}
-
-// A week or month tile's trend, from the same paired row as Live's (pairToday): one compared
-// day is enough, as on Live. Solar needs something last period to compare with. Grid import
-// (invert: less is better) often really is zero, so a zero last period counts whenever that
-// period logged anything at all; a rise from zero shows as kWh.
-function periodTrend(r, key, word, invert) {
-  if (!r || !(r.days > 0) || r.cur[key] == null || r.prev[key] == null) return null;
-  const c = r.cur[key], p = r.prev[key];
-  const logged = (r.prev.pv || 0) > 0 || (r.prev.load || 0) > 0;
-  if (!(p > 0) && !(invert && logged)) return null;
-  const pct = changePct(c, p);
-  // "▲ 12% vs last month"; a jump the badge shows as kWh reads "▲ 14 kWh more than last month"
-  const asKwh = !Number.isFinite(pct) || Math.abs(pct) >= 200;
-  const words = asKwh ? (c > p ? ' more than ' : ' less than ') + word : ' vs ' + word;
-  return <><TrendBadge pct={pct} delta={c - p} invert={invert} title={'vs ' + word + ', ' + r.days + ' matched days'} />{words}</>;
+// A tab's week, month or year trend for one figure: the server's (D4), as on Live's overview.
+// "▲ 12% vs last month"; a jump the server sends as kWh reads "▲ 14 kWh more than last month".
+function periodTrend(snap, period, key, word, invert) {
+  const r = snap.state?.trends?.[period];
+  if (!r) return null;
+  if (r.none) return <TrendBadge t={NO_TREND} noData={'No data for ' + word} />;
+  const t = r[key];
+  if (!t) return null;
+  const words = t.as === 'delta' ? (t.delta >= 0 ? ' more than ' : ' less than ') + word : ' vs ' + word;
+  return <><TrendBadge t={t} invert={invert} title={'vs ' + word} />{words}</>;
 }
 
 // Six tiles, the day's chart, the month's bars and the pair of cards under them. PANELS is
@@ -1181,14 +1072,13 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   React.useEffect(() => { ['week', 'month', 'year', 'lifetime'].forEach(p => { if (!energy[p]) onNeedEnergy(p); }); }, [energy]);
 
   // ---- totals ----
-  const cmp = useCompare(refreshKey, snap);
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
   const tot = periodTotals('pv', a.pvToday, energy, plantToday);
   // Every tile keeps its second line, empty or not: the trends and the since-date land after
   // the totals, and a row whose tiles had none yet was 29px short until they did.
   const tile = totalTile(CC.pv);
-  const trend = (k, word) => periodTrend(pairToday(cmp, k, snap), 'pv', word);
+  const trend = (k, word) => periodTrend(snap, k, 'pv', word);
   const kwp = cfg.systemKwp;
   React.useEffect(() => { try { localStorage.setItem('synsynk.kwpSet', kwp > 0 ? '1' : '0'); } catch (e) {} }, [kwp]);
   const [nowN, nowU] = fmtPowerParts(a.pvNow);
@@ -1313,13 +1203,12 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
   React.useEffect(() => { ['week', 'month', 'year', 'lifetime'].forEach(p => { if (!energy[p]) onNeedEnergy(p); }); }, [energy]);
 
   // ---- totals ----
-  const cmp = useCompare(refreshKey, snap);
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
   const tot = periodTotals('load', a.loadToday, energy, plantToday);
   const tile = totalTile(CC.load);
   // less used is better, as on Grid
-  const trend = (k, word) => periodTrend(pairToday(cmp, k, snap), 'load', word, true);
+  const trend = (k, word) => periodTrend(snap, k, 'load', word, true);
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
   const ps = plantStatus(snap, Date.now());
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
@@ -1441,7 +1330,6 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   const sells = (cfg.tariffExport ?? 0) > 0; // same rule as the Overview tile: only plants paid for export
   const hasBatt = (snap.features || {}).hasBattery !== false;
   React.useEffect(() => { ['week', 'month', 'year', 'lifetime'].forEach(p => { if (!energy[p]) onNeedEnergy(p); }); }, [energy]);
-  const cmp = useCompare(refreshKey, snap);
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
 
@@ -1450,7 +1338,7 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   // two-inverter plant reads nothing, so the inverters' own counters undercount.
   const tot = periodTotals('imp', a.gridFromToday, energy, plantToday);
   const tile = totalTile(CC.grid);
-  const trend = (k, word) => periodTrend(pairToday(cmp, k, snap), 'imp', word, true);
+  const trend = (k, word) => periodTrend(snap, k, 'imp', word, true);
   // Any power out is exporting, as Live's Grid box says (no deadband, 2026-11-07; SOLAR-628)
   const exporting = a.gridPower < 0;
   // signed as the chart is: + bought, − exported
@@ -1471,27 +1359,24 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   const { view, dim, day, points, dayWord } = useShownDay(pick, today, refreshKey);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = importPeak(day);
-  // grid-down runs for the day, from the same history Equipment's supply chart shades
-  const [histRuns, setHistRuns] = React.useState(null); // null until the history answers
-  const [gridDay, setGridDay] = React.useState(null); // the day's minute readings, as Equipment's Grid tile
+  // grid-down runs for the day: the server's minutes (api_grid_today, SOLAR-705 G2), as
+  // Equipment's Grid tile and supply chart shade them
+  const [gridDay, setGridDay] = React.useState(null);
   React.useEffect(() => {
     let alive = true;
-    setHistRuns(null); setGridDay(null);
-    fetchInverterHistory(pick.date, refreshKey)
-      .then(r => { if (alive) setHistRuns(outageRuns(r || [], ['gmin', 'gmax'], DAY_LAST)); })
-      .catch(() => { if (alive) setHistRuns([]); });
+    setGridDay(null);
     fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [] }); });
     return () => { alive = false; };
   }, [pick.date, pick.isToday, refreshKey]);
-  // today the history lags up to 6 h: our readings fill it in, and the band grows while the grid is off (SOLAR-421)
+  // today the band grows from the server's outage start while the grid is off (SOLAR-421)
   const nowIdx = pick.isToday ? lastSlot(points, 'grid') : null;
   const gb = gridDay && gridDay.buckets;
-  const liveFrom = useLiveOffFrom(pick.isToday && a.gridPresent === false, gb, nowIdx);
-  // drawn once both answers are in, so a reload never shows part of the band first
-  const offPending = !histRuns || !gb;
-  const outages = offPending ? [] : !pick.isToday ? histRuns : gridOffRuns(histRuns, gb, liveFrom, nowIdx);
+  const liveFrom = pick.isToday ? liveOffFrom(snap.state, nowIdx) : null;
+  // drawn once the answer is in, so a reload never shows part of the band first
+  const offPending = !gb;
+  const outages = offPending ? [] : gridOffRuns(gb, liveFrom, nowIdx);
   // the label counts minutes, as the notices do; the band keeps 5-minute steps (SOLAR-430)
-  const outageMin = offPending ? 0 : gridOffMinutes(gridDay, pick.isToday && a.gridPresent === false) ?? outageMinutes(outages);
+  const outageMin = offPending ? 0 : gridOffMinutes(gridDay) || 0;
   // The chart on screen with its own band. While a newly picked day and its grid-off answers
   // load, the last whole day stays, faded as Solar's does, so no 0 W line shows where its
   // band was (SOLAR-432). A refresh of the same day doesn't fade.
@@ -1651,14 +1536,22 @@ function invTemps(rows) {
   return out;
 }
 
+// A login's state in Settings (R4): the word and its tone; OK shows nothing
+const LOGIN_WORD = {
+  needs_reconnect: ['Needs reconnecting', 'bad'], not_answering: ['Not answering', 'warn'],
+  couldnt_refresh: ['Couldn’t refresh', 'warn'], reconnected: ['Reconnected', 'warn'],
+};
+// The battery's direction in words: the server's, by the brand's sign, no threshold (B1)
+const BATT_WORD = { discharging: 'Powering the house', charging: 'Charging', idle: 'Resting' };
+
 export function equipmentState(snap, health, now, invT = {}) {
   const feat = snap.features || {};
   const a = snap.aggregate;
   const tz = (snap.config || {}).timezone;
   const hasBatt = feat.hasBattery !== false, hasGrid = feat.hasGrid !== false;
   const invs = snap.inverters;
-  // an inverter offline, or quiet for 30 minutes (one here uploads every 5)
-  const quiet = invs.filter(inv => inv.status === 'offline' || (inv.readAt && now - inv.readAt > 30 * 60000));
+  // an inverter not reporting: no upload for 15 min, the server's word (SOLAR-705 R1)
+  const quiet = invs.filter(inv => inv.status === 'offline');
   const allQuiet = quiet.length > 0 && quiet.length === invs.length;
   // the plant's last reading is the header's, so every screen gives one time (SOLAR-600)
   const ps = plantStatus(snap, now);
@@ -1713,12 +1606,13 @@ export function equipmentState(snap, health, now, invT = {}) {
   if (badSensor) issues.push({ title: 'A battery temperature sensor isn’t reading', todo: 'Mention it at the battery’s next service.' });
   if (hot) issues.push({ title: 'The battery is hot, ' + Math.round(battTemp) + ' °C', todo: 'Make sure air can move around it.' });
 
-  // Today's solar: as of the last reading when the plant is quiet, none when that was another day.
-  const oldDay = allQuiet && (!lastAt || plantDateStr(tz, new Date(lastAt)) !== plantDateStr(tz, new Date(now)));
+  // Today's solar: as of the last reading when the plant is quiet, none when that was another
+  // day (the server sends none for today then, D2).
+  const oldDay = allQuiet && a.pvToday == null;
   const pvParts = oldDay ? ['—', ''] : fmtEnergyParts(a.pvToday);
   const pvSub = oldDay ? 'No readings today' : allQuiet ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
 
-  return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT,
+  return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub };
 }
 
@@ -1795,8 +1689,8 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // ---- battery ----
   const battState = st.ps.none ? NONE : st.allQuiet ? QUIET : st.battStale ? ['stale', last(st.battAt)]
     : st.hot || st.badSensor ? ['warn', 'Needs a look']
-    : ['ok', a.battOut > 5 ? 'Powering the house' : a.battOut < -5 ? 'Charging' : 'Resting'];
-  const battSub = st.battStale ? null : [a.battOut > 5 ? fmtPower(a.battOut) + ' out' : a.battOut < -5 ? fmtPower(-a.battOut) + ' in' : null,
+    : ['ok', BATT_WORD[a.battState] || 'Not known'];
+  const battSub = st.battStale ? null : [a.battState === 'discharging' ? fmtPower(a.battPower) + ' out' : a.battState === 'charging' ? fmtPower(a.battPower) + ' in' : null,
     st.battTemp != null ? Math.round(st.battTemp) + ' °C' : null].filter(Boolean).join(' · ');
   // ---- inverters: the warmest one now, and the warmest of them through the day ----
   const n = st.invs.length, live = n - st.quiet.length;
@@ -1821,9 +1715,8 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   const gb = (gridDay && gridDay.buckets) || [];
   // the band grows while the grid is off, as on the Grid tab (SOLAR-421)
   const nowIdx = lastSlot(pts, 'grid');
-  const liveFrom = useLiveOffFrom(a.gridPresent === false, gridDay && gridDay.buckets, nowIdx);
-  const outages = gridOffRuns(null, gb, liveFrom, nowIdx);
-  const offMin = gridOffMinutes(gridDay, a.gridPresent === false) || 0;
+  const outages = gridOffRuns(gb, liveOffFrom(st.state, nowIdx), nowIdx);
+  const offMin = gridOffMinutes(gridDay) || 0;
   const gridState = st.allQuiet ? QUIET : a.gridPresent == null ? ['stale', 'Not known']
     : a.gridPresent ? ['ok', 'On'] : ['warn', 'Off'];
   const vVals = gb.map(b => [b.i * 5, b.v]);
@@ -1956,7 +1849,7 @@ function EqBatteryCard({ st, snap, now }) {
   const rows = [];
   if (st.battStale) rows.push(['Last reading', st.battAt ? readAgo(st.battAt, now) : '—']);
   else {
-    rows.push(['Now', a.battOut > 5 ? 'Powering the house at ' + fmtPower(a.battOut) : a.battOut < -5 ? 'Charging at ' + fmtPower(-a.battOut) : 'Resting']);
+    rows.push(['Now', a.battState === 'discharging' ? 'Powering the house at ' + fmtPower(a.battPower) : a.battState === 'charging' ? 'Charging at ' + fmtPower(a.battPower) : BATT_WORD[a.battState] || 'Not known']);
     if (cap > 0 && a.battSoc != null) rows.push(['Stored', fmtEnergyParts(a.battSoc * cap / 100)[0] + ' of ' + fmtKwh(cap)]);
     if (a.battVoltage > 0) rows.push(['Voltage · current', a.battVoltage.toFixed(1) + ' V · ' + Math.abs(a.battCurrent || 0).toFixed(1) + ' A']);
     if (st.badSensor) rows.push(['Temperature', 'Sensor not reading', true]);
@@ -2106,7 +1999,7 @@ function InvertersTab({ snap, today, refreshKey }) {
   const [gridDay, setGridDay] = React.useState(null); // today's grid from our own readings (SOLAR-398)
   React.useEffect(() => {
     let alive = true;
-    fetchInverterHistory(localDateStr(), refreshKey).then(r => { if (alive) setHist(r); }).catch(() => {});
+    fetchInverterHistory(plantNow.day, refreshKey).then(r => { if (alive) setHist(r); }).catch(() => {});
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
   }, [refreshKey]);
@@ -2707,20 +2600,19 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
     const st = states[p.plant_id];
     // the first 60 days still arriving: its real progress, also before the first reading lands
     const fetching = st ? syncProgress(st.sync) : null;
-    // no reading at all 30 minutes after it started, when the No readings email goes too (0174)
-    const since = Math.max((p.started_at || 0) * 1000, Date.parse(p.linked_at) || 0);
-    const silent = st?.lastTs == null && (states.at || 0) - since > 30 * 60000;
+    // no reading yet and no history loading: the server's No reading yet (R2)
+    const silent = st?.state?.status === 'no_reading';
     return (
       <PlantLine key={p.plant_id} name={<><Icon id="panel" />{name}</>} off={!ps?.read_now}>
         {/* gone from SunSynk: the owner removed the share (SOLAR-310), or the login no longer lists it */}
         {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : 'Not in SunSynk'}</span>
-          : kept ? <span className="pm-state status-stale">{kept}</span>
+          : kept ? <span className="pm-state status-delayed">{kept}</span>
           : tag === 'Locked' || tag === 'Free week used' ? <span className="pm-state"><LockIcon />{tag}</span>
           : tag ? <span className="pm-state">{tag}</span>
           /* a login that stopped says so once, on its own line above */
           : (!ok && !shared) || !states.at ? null
           /* its first 60 days are still arriving, or no reading yet: the header's words and % (SOLAR-176) */
-          : silent ? <span className="pm-state status-stale">No readings yet</span>
+          : silent ? <span className="pm-state status-delayed">No readings yet</span>
           : fetching != null ? <span className="pm-state status-loading"><span className="sync-arc" aria-hidden="true" />Fetching history<span className="mono pm-pct">{Math.round(100 * fetching)}%</span></span>
           /* nothing read yet and nothing being fetched: it waits for its first reading */
           : st?.lastTs == null ? <span className="pm-state status-loading"><span className="sync-arc" aria-hidden="true" />Waiting for readings</span>
@@ -2760,16 +2652,18 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
             const shared = acc.kind === 'share';
             const who = shared ? 'Shared plants' : acc.username;
             const at = shared ? 0 : who.indexOf('@') + 1; // 0 when there is no @
-            // Amber at the age the header pill calls offline (15 minutes without a reading). A login
-            // with no plant on is never read, so its age means nothing (SOLAR-285, SOLAR-483).
-            const stale = ok && !noPlan && plants.some(p => stateOf(p.plant_id)?.read_now) && acc.last_ok_at && (Date.now() - new Date(acc.last_ok_at).getTime()) > 900_000;
+            // The login's word is the server's (SOLAR-705 R4), the one its plants' reason is made
+            // from. A login with no plant on is never read, so only a refusal is news there
+            // (SOLAR-285, SOLAR-483).
+            const read = !noPlan && plants.some(p => stateOf(p.plant_id)?.read_now);
+            const word = LOGIN_WORD[acc.word] && (acc.word === 'needs_reconnect' || read) ? LOGIN_WORD[acc.word] : null;
             return (
               <div key={acc.account_id} className={'login-grp plant-logins' +(leaving === acc.account_id ? ' leaving' : '')}>
                 <div className="login-line">
                   <div className="login-who">
                     {/* a narrow card breaks a long email after the @, not mid-word */}
                     <span className="login-email">{at ? <>{who.slice(0, at)}<wbr />{who.slice(at)}</> : who}</span>
-                    {(!ok || stale) && <Tip className={'login-state ' + (ok && !shared ? 'warn' : 'bad')} text={acc.last_ok_at ? 'Last reading ' + ago(acc.last_ok_at) : null}>{!ok && !shared ? 'Login stopped' : 'Not updating'}</Tip>}
+                    {word && <Tip className={'login-state ' + word[1]} text={acc.last_ok_at ? 'Last reading ' + ago(acc.last_ok_at) : null}>{word[0]}</Tip>}
                   </div>
                   {!ok && !shared && mode !== acc.account_id && <button type="button" className="ghost-btn login-fix" onClick={() => setMode(acc.account_id)}>Reconnect</button>}
                   <LoginMenu email={who} busy={busy === acc.account_id} removeLabel={shared ? 'Remove plants' : undefined}
@@ -2810,7 +2704,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   // else on Total.
   const fromCfg = (c) => {
     const t = cfgFields(c);
-    return { rate: t.rate, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
+    return { rate: t.rate, grid: usesGrid(c || {}), res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
       pMode: t.groups ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
   };
   const [f, setF] = useState(() => fromCfg(cfg));
@@ -2836,13 +2730,15 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     battery_reserve_pct: f.res === '' ? (cfg.battery_reserve_pct ?? 20) : n(f.res),
     ...sumPatch('size', batt, f.bMode),
     ...sumPatch('panels', pan, f.pMode),
+    // only a change is the owner's answer; untouched, the 24 h rule keeps deciding (G3)
+    ...(f.grid !== usesGrid(cfg) ? { has_grid: f.grid } : {}),
   };
   const bad = { rate: !rateOk, res: !resOk, batt: !batt.ok, pan: !pan.ok };
   // Numbers are compared as numbers, not as typed: 12.60 over a stored 12.6 is not a change.
   // Switching Total and By size alone is not a change unless what would be saved differs.
   const groupsOf = (g) => JSON.stringify(Array.isArray(g) && g.length ? g.map(x => ({ count: Number(x.count), each: Number(x.watts ?? x.kwh) })) : null);
   const battMoved = patch.battery_kwh !== (cfg.battery_kwh ?? null) || groupsOf(patch.battery_groups) !== groupsOf(cfg.battery_groups);
-  const dirty = Object.values(bad).some(Boolean)
+  const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch
     || patch.tariff_import !== (cfg.tariff_import ?? 0) || battMoved
     || patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) || patch.system_kwp !== (cfg.system_kwp ?? null)
     || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups);
@@ -2869,6 +2765,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     const num = (x) => String(+x.toFixed(2));
     const said = [];
     if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate R' + patch.tariff_import.toFixed(2) + ' a unit');
+    if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
     if (battMoved) said.push(patch.battery_kwh == null ? 'no battery size' : 'battery ' + num(patch.battery_kwh) + ' kWh');
     if (patch.system_kwp !== (cfg.system_kwp ?? null) || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups))
@@ -2901,7 +2798,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     );
     return (
       <SettingsSection id="system" title="Your system">
-        {['rate', 'size', 'reserve', 'panels'].map(k => <React.Fragment key={k}>{row(STEPS[k].title, STEPS[k].how, k === 'size' || k === 'panels')}</React.Fragment>)}
+        {['rate', 'grid', 'size', 'reserve', 'panels'].map(k => <React.Fragment key={k}>{row(STEPS[k].title, STEPS[k].how, k === 'size' || k === 'panels')}</React.Fragment>)}
       </SettingsSection>
     );
   }
@@ -2918,6 +2815,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
             <StepField value={f.rate} onChange={set('rate')} label="Electricity rate" pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} invalid={tried && bad.rate} />
             {err(bad.rate, 'Enter a price, like 3.40.')}
           </>} />
+        <SettingRow className="sset-row" label={STEPS.grid.title} note={STEPS.grid.how} actionClass="conn-actions sset-one"
+          action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />
         <SettingRow className="sset-row" label={STEPS.size.title} note={STEPS.size.how} actionClass="sset-sum"
           action={<>
             <SumBox kind="size" mode={f.bMode} onMode={set('bMode')} tot={f.bTot} onTot={set('bTot')} rows={f.bRows} onRows={set('bRows')} label="Battery size" />
@@ -3055,8 +2954,8 @@ function DayField({ id, value, todayStr, earliest, latest, bad, onPick }) {
 // On Account, so it picks its own plant, starting on the one on screen; one plant, no picker.
 function DownloadSection({ plants, plantId, ready }) {
   const { useState } = React;
-  const today = localDateStr(new Date());
-  const weekAgo = localDateStr(new Date(Date.now() - 6 * 86400000));
+  const today = plantNow.day || plantDateStr(plantNow.tz);   // the plant's day, the server's (D1)
+  const weekAgo = shiftDate(today, -6);
   // The plant on screen until one is picked; it's still loading when a reload opens Account.
   const [picked, setPlant] = useState(null);
   const plant = plants.some(p => p.id === picked) ? picked : plants.some(p => p.id === plantId) ? plantId : plants[0].id;
@@ -3081,7 +2980,7 @@ function DownloadSection({ plants, plantId, ready }) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       // agg_minute holds the last 31 days; older days come from agg_5m.
-      const minuteFrom = localDateStr(new Date(Date.now() - 30 * 86400000));
+      const minuteFrom = shiftDate(today, -30);
       const resolution = from >= minuteFrom ? 'minute' : to < minuteFrom ? '5min' : 'mixed';
       window.track('data_download_done', { days: days(from, to) + 1, resolution });
     } catch (ex) {

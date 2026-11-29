@@ -39,7 +39,7 @@ Look and feel (sizes, colours, radii) is in `DESIGN.md`. This file is about code
 | `SkelLine` | A one-line text skeleton: `w`, `h`, `max`. |
 | `LockIcon` | The lock beside a locked plant's name. |
 
-Formatting and dates (also `components.jsx`):
+Formatting and dates (also `components.jsx`). The plant's today is `plantNow.day`, the server's; never the viewer's clock:
 
 | Name | Gives |
 |---|---|
@@ -48,7 +48,6 @@ Formatting and dates (also `components.jsx`):
 | `fmtMoney`, `fmtMoneySmart`, `moneySymbol` | Money in the user's currency. |
 | `fmtTime`, `fmtPlantTime`, `plantHour` | Times, in the plant's time zone where it matters. |
 | `fmtDuration(mins)` | "2h 5m", "12 min". |
-| `localDateStr(d)` | Today, or `d`, as `YYYY-MM-DD` in local time. |
 | `plantDateStr(tz, d)` | Today, or `d`, as `YYYY-MM-DD` at the plant (`tz`, e.g. `plantNow.tz`); local time when `tz` is unknown. Every day picker opens on it. |
 | `shiftDate(s, days)` | A `YYYY-MM-DD` moved by whole days. |
 | `dayText(s, opts)` | A `YYYY-MM-DD` as "Mon 3 Nov", or with your own `Intl` options. |
@@ -149,7 +148,8 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `Sheet` | A phone bottom sheet. |
 | `StatusBits` | The word of a status pill; no dot (SOLAR-556). |
 | `fmtAgo`, `readAgo`, `useNow` | "5 min ago", "Read 2 h ago", a ticking clock. |
-| `plantStatus` | A plant's status word and tone from its last reading. |
+| `plantStatus` | A plant's status word, tone and reason, worded from the server's answer (`snap.state`, plants.now, SOLAR-705). Never work a state out in the browser: read the answer. |
+| `usesGrid(cfg)`, `YES_NO` | "Uses the grid" as the owner set it, else the server's off-grid or not; the Yes/No options (First steps and Settings). |
 | `StepField` | A number box with a unit, as in First steps. |
 | `stepNum`, `wholeNum`, `cfgFields`, `sumPatch` | Reading, checking and saving system config (size, panels, reserve, rate). |
 | `savedTab`, `writeTab`, `TAB_KEY` | The last tab and plant, kept across visits. `writeTab` adds a history entry for a new page; pass `replace` for a change the app made itself. |
@@ -159,7 +159,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `openFeedback(report)` | The feedback box; `report` = { text, id } makes it "Report a problem" with the error attached. |
 | `NotifRows` | Alert cards under day headings in the bell list, laid out as the phone pop-up: kind icon, the plant's name on its own top line (2+ plants), title and time, then the numbers; a tap opens the alert's page (SOLAR-598). Billing notices (`NoticeRows`) lead the Today group, same card with a button (SOLAR-353). The full Notifications page went in SOLAR-598. |
 | `acctNotices`, `BillCards` | The account's notices (`AccountText.notices`: failed payment, plants to choose, the free week, a cancel's last days) with their actions; the cards at the top of Live only, and the bell's Today (SOLAR-641). On a phone each card shows `short` and `bodyShort` (SOLAR-384). |
-| `NoticeCard` | A notice to act on: Overview-card height, 2 columns of the Overview grid, tone bad/warn/info, one quiet button, optional ×. Billing and the grid-off prompt. Wrap in `.notice-cards`. Plant problems go in `HeaderStatus` instead (SOLAR-384). |
+| `NoticeCard` | A notice to act on: Overview-card height, 2 columns of the Overview grid, tone bad/warn/info, one quiet button, optional ×. Billing, and `GridAskCard` (grid on 7 days with Uses the grid off, G3). Wrap in `.notice-cards`. Plant problems go in `HeaderStatus` instead (SOLAR-384). |
 
 ## Charts (`chart.jsx`)
 
@@ -171,7 +171,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `dayFace(s)` | "Today", "Yesterday" or the date. |
 | `seriesPath`, `seriesArea` | An SVG line or filled area from a series. |
 | `ChartPlaceholder` | A chart-sized box while loading or with nothing to show. |
-| `gridOffRuns`, `useLiveOffFrom`, `lastSlot` | Today's grid-off band: SunSynk history runs joined with our readings' off buckets, grown to now while the grid is off (SOLAR-421). |
+| `gridOffRuns`, `liveOffFrom`, `lastSlot`, `gridOffMinutes` | A day's grid-off band and minutes from the server's minutes (api_grid_today), grown to now from the server's outage start while the grid is off (SOLAR-421, SOLAR-705 G2). |
 
 ## Tabs and Settings (`tabs.jsx`)
 

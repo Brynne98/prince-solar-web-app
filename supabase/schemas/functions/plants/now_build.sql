@@ -31,14 +31,15 @@ begin
   n.built_at := p_at;
   select max(a.ts) into last_ts from public.agg_minute a where a.plant_id = p_plant;
 
-  -- R1: each known inverter by its own uploads: when we first saw each new device time
+  -- R1: each known inverter by its own uploads: when we first saw each new device time. One
+  -- with no row in 2 days is a ghost (replaced, removed) and not listed (SOLAR-555).
   for inv in
     select i.sn, x.dev, x.batt_w, u.seen, u.k, u.first
       from plants.inverter_info i
       left join lateral (
         select case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
                     then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev,
-               case when r.ts > now_s - 900 then r.batt_w end as batt_w
+               case when r.ts > now_s - 900 then r.batt_w end as batt_w, r.ts
           from public.readings r
          where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
          order by r.ts desc limit 1) x on true
@@ -48,7 +49,7 @@ begin
                  where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 1800 and r.ts <= now_s
                    and r.device_time is not null
                  group by r.device_time) q) u
-     where i.plant_id = p_plant
+     where i.plant_id = p_plant and x.ts is not null
      order by i.sn
   loop
     n_inv := n_inv + 1;
@@ -60,7 +61,7 @@ begin
     if st = 'on_time' then due := least(due, inv.seen + 2 * rh + 1);
     elsif st = 'late' then due := least(due, inv.seen + 901); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
-      -- B1 per inverter: SunSynk's sign, no threshold; none without a reading in 15 min
+      -- B1 per inverter: the brand's sign, no threshold; none without a reading in 15 min
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
                    when inv.batt_w < 0 then 'discharging' else 'idle' end));
   end loop;
@@ -137,7 +138,7 @@ begin
   ask := uses is false and n.grid_on_from is not null and now_s - n.grid_on_from >= 7 * 86400
          and (c.grid_ask_at is null or c.grid_ask_at < to_timestamp(n.grid_on_from));
 
-  -- B1, B2: the newest minute's battery, by SunSynk's sign (+ = charging), no threshold
+  -- B1, B2: the newest minute's battery, by the brand's sign (+ = charging), no threshold
   if coalesce(c.has_battery, true) then
     select a.ts, a.batt_w, a.soc into b from public.agg_minute a
      where a.plant_id = p_plant and a.ts = last_ts and a.ts > now_s - 900;
@@ -195,7 +196,7 @@ begin
 
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   n.answer := jsonb_build_object(
-    'at', now_s, 'day', d, 'nextMidnight', nxt, 'tz', tz,
+    'at', now_s, 'day', d, 'dayStart', lo, 'nextMidnight', nxt, 'tz', tz,
     'status', status, 'reason', reason, 'login', login,
     'brand', (select b2.display_name from plants.brands b2 where b2.code = plants.brand_of(p_plant)),
     'lastTs', last_ts,

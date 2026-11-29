@@ -86,10 +86,10 @@ select p, sn, ts, false, to_char(to_timestamp(ts) at time zone 'Africa/Johannesb
 do $$
 declare
   p bigint := (select p from fx); t bigint := (select t from fx);
-  ov jsonb; ps jsonb; tc jsonb; m jsonb; s jsonb;
+  ov jsonb; ps jsonb; m jsonb; s jsonb;
 begin
+  perform plants.now_save(p, to_timestamp(t));
   ov := public.api_overview(p);
-  perform pg_temp.eq('overview: todayPv is both inverters'' last day totals', (ov->'totals'->>'todayPv')::numeric, 43.90);
   perform pg_temp.eq('overview: 2 inverters listed', jsonb_array_length(ov->'inverters'), 2);
   m := (select i from jsonb_array_elements(ov->'inverters') i where i->>'sn' = 'M555');
   s := (select i from jsonb_array_elements(ov->'inverters') i where i->>'sn' = 'S555');
@@ -102,30 +102,27 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', (select u from fx), 'role', 'authenticated')::text, true);
   ps := (select e from jsonb_array_elements(public.api_plant_states()) e where (e->>'id')::bigint = p);
   perform set_config('request.jwt.claims', '', true);
-  perform pg_temp.eq('plant states: 2 inverters', (ps->>'inverters')::int, 2::int);
-  perform pg_temp.eq('plant states: 1 online', (ps->>'online')::int, 1);
-  perform pg_temp.eq('plant states: lastTs is the newest minute', (ps->>'lastTs')::bigint, t);
-
-  tc := public.api_trends_compare(p);
-  perform pg_temp.eq('trend compare: yesterday same time counts both inverters', (tc->'today'->'prev'->>'pv')::numeric, 35.0);
+  perform pg_temp.eq('plant states: 2 inverters, the ghost left out', (ps->'state'->>'total')::int, 2::int);
+  perform pg_temp.eq('plant states: the master 12 min silent is late (SOLAR-705 R1)', (ps->'state'->>'late')::int, 1);
+  perform pg_temp.eq('plant states: so the plant is Delayed', ps->'state'->>'status', 'delayed');
 
   -- silent since yesterday 23:00: listed and offline, adds nothing to today
   p := (select fy.p from fy);
+  perform plants.now_save(p, to_timestamp(t));
   ov := public.api_overview(p);
   m := (select i from jsonb_array_elements(ov->'inverters') i where i->>'sn' = 'Y555');
   perform pg_temp.eq('since yesterday: 2 inverters listed', jsonb_array_length(ov->'inverters'), 2);
   perform pg_temp.eq('since yesterday: readAt is yesterday 23:00', (m->>'readAt')::bigint, (select y from fy));
   perform pg_temp.eq('since yesterday: reads offline (over 15 min old)', (m->>'readAt')::bigint < t - 900, true);
-  perform pg_temp.eq('since yesterday: Made today excludes its yesterday total', (ov->'totals'->>'todayPv')::numeric, 12.00);
-  perform pg_temp.eq('since yesterday: its card made today is 0', (m->'pv'->>'today')::numeric, 0::numeric);
-  perform pg_temp.eq('since yesterday: its card used today is 0', (m->'load'->>'today')::numeric, 0::numeric);
-  perform pg_temp.eq('since yesterday: its card charged today is 0', (m->'battery'->>'todayCharged')::numeric, 0::numeric);
+  perform pg_temp.eq('since yesterday: its card made today is none, not yesterday''s (D1)', m->'pv'->>'today', null::text);
+  perform pg_temp.eq('since yesterday: its card used today is none', m->'load'->>'today', null::text);
+  perform pg_temp.eq('since yesterday: its card charged today is none', m->'battery'->>'todayCharged', null::text);
   perform pg_temp.eq('since yesterday: live solar is the live inverter alone', (ov->'totals'->>'pv')::numeric, 2000::numeric);
   perform set_config('request.jwt.claims', json_build_object('sub', (select u from fy), 'role', 'authenticated')::text, true);
   ps := (select e from jsonb_array_elements(public.api_plant_states()) e where (e->>'id')::bigint = p);
   perform set_config('request.jwt.claims', '', true);
-  perform pg_temp.eq('since yesterday: plant states 2 inverters', (ps->>'inverters')::int, 2::int);
-  perform pg_temp.eq('since yesterday: plant states 1 online', (ps->>'online')::int, 1);
+  perform pg_temp.eq('since yesterday: plant states 2 inverters', (ps->'state'->>'total')::int, 2::int);
+  perform pg_temp.eq('since yesterday: one not reporting', (ps->'state'->>'notReporting')::int, 1);
 end $$;
 
 -- the window lookup for an inverter silent since yesterday, timed: under 5 ms is the aim,

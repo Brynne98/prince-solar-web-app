@@ -51,20 +51,16 @@ function fmtPlantTime(d, tz) {
 }
 // Local YYYY-MM-DD (matches the server's localDate(); the dashboard runs on one
 // machine, so browser-local and server-local agree).
-function localDateStr(d = new Date()) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-// YYYY-MM-DD at the plant, not on the viewer's device; the device's when no zone is known
+// YYYY-MM-DD at the plant, not on the viewer's device; the device's when no zone is known.
+// The plant's today is the server's (plantNow.day, SOLAR-705 D1); this formats other instants.
 function plantDateStr(tz, d = new Date()) {
   try { if (tz) return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) {}
-  return localDateStr(d);
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
+// a whole number of days on a YYYY-MM-DD, by the calendar alone (UTC), not any clock
 function shiftDate(s, days) {
   const [y, m, d] = s.split('-').map(Number);
-  return localDateStr(new Date(y, m - 1, d + days));
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 // A YYYY-MM-DD as words, "Fri 2 Oct" by default; opts for others ("2 October 2026").
 // Read as UTC so the day never shifts with the device's zone.
@@ -334,4 +330,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, battShown, localDateStr, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, battShown, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };

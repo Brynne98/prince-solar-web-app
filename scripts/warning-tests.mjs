@@ -18,61 +18,77 @@ let answer = null;
 globalThis.sbStub = { rpc: async () => ({ data: answer, error: null }) };
 const ctx = await loadApp();
 
+// The plant's answer as the server stores it (plants.now, SOLAR-705), for a recorded overview
+// that came before it: every inverter on time, the grid and battery as the recording read them.
+// A case changes it as it changes the rest.
+function stateOf(api) {
+  const t = api.totals || {}, gp = t.gridPresent;
+  return {
+    status: 'live', reason: null, login: 'ok', lastTs: api.lastTs, total: api.inverters.length, late: 0, notReporting: 0,
+    inverters: Object.fromEntries(api.inverters.map(i => [i.sn, { state: 'on_time', readAt: i.readAt,
+      batt: i.battery.signedPower == null ? 'unknown' : i.battery.signedPower > 0 ? 'charging' : i.battery.signedPower < 0 ? 'discharging' : 'idle' }])),
+    grid: { now: gp === true ? 'on' : gp === false ? 'off' : 'unknown', kind: (api.config || {}).hasGrid === false ? 'off_grid' : gp === false ? 'outage' : 'grid' },
+    battery: { dir: t.batteryDirection || 'unknown', toEmpty: null, toFull: null },
+    today: { pv: t.todayPv, load: null, imp: t.todayGridImport, exp: t.todayGridExport },
+  };
+}
 // One recorded answer, changed by `edit`, through the page's own snapshot code.
 async function snap(name, edit = () => {}) {
   const api = fixture(name);
-  edit(api, Object.fromEntries(api.inverters.map(i => [i.sn, i])));
+  api.state = stateOf(api);
+  edit(api, Object.fromEntries(api.inverters.map(i => [i.sn, i])), api.state);
   answer = api;
   return ctx.fetchSnapshot();
 }
 const at = s => new Date(s.updated).getTime(); // judge as of the recorded answer
 const issues = st => st.issues.map(i => i.title);
-const ago = (api, s) => Math.floor(Date.parse(api.generatedAt) / 1000) - s; // readAt s seconds old
 
 const cases = [];
 const test = (name, fn, opts = {}) => cases.push({ name, fn, ...opts });
 const eq = (got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error('got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); };
+// an inverter the server calls not reporting
+const quiet = (st, sn) => { st.inverters[sn].state = 'not_reporting'; st.notReporting += 1; };
 
-// ---- Inverter online or offline ---------------------------------------------------------
-test('slave with SunSynk status 0, reading 94 s old, is online (SOLAR-226)', async () => {
+// ---- Inverter online or offline: the server's word (R1), shown as it is ------------------
+test('an inverter the server has on time is online, whatever SunSynk\'s flag', async () => {
   const s = await snap('overview-three-shared-offgrid');
   eq(s.inverters.find(i => i.sn === 'S1').status, 'online');
 });
-test('slave reading 10 min old (worst seen in 7 days) is online', async () => {
-  const s = await snap('overview-two-shared-grid', (a, i) => { i.S1.readAt = ago(a, 600); });
-  eq(s.inverters.find(i => i.sn === 'S1').status, 'online');
+test('late is still online on screen, marked late', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { st.inverters.S1.state = 'late'; });
+  eq([s.inverters.find(i => i.sn === 'S1').status, s.inverters.find(i => i.sn === 'S1').late], ['online', true]);
 });
-test('reading 16 min old with SunSynk status 1 is offline', async () => {
-  const s = await snap('overview-two-shared-grid', (a, i) => { i.S1.readAt = ago(a, 960); });
+test('not reporting is offline', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => quiet(st, 'S1'));
   eq(s.inverters.find(i => i.sn === 'S1').status, 'offline');
 });
-test('no reading time: SunSynk status 0 is offline, 1 is online', async () => {
-  const s = await snap('overview-two-shared-grid', (a, i) => { i.S1.readAt = null; i.S1.status = 0; i.M1.readAt = null; });
-  eq(s.inverters.map(i => [i.sn, i.status]), [['S1', 'offline'], ['M1', 'online']]);
+test('an inverter the answer does not list is offline', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { delete st.inverters.M1; });
+  eq(s.inverters.map(i => [i.sn, i.status]), [['S1', 'online'], ['M1', 'offline']]);
 });
 
-// ---- Header: Live, Stale, Offline -------------------------------------------------------
+// ---- Header: Live, Delayed, Offline (R2), with the reason (R3) ---------------------------
 test('normal minute reads Live', async () => {
   const s = await snap('overview-three-shared-offgrid');
   eq(ctx.plantStatus(s, at(s)).status, 'live');
 });
-test('one inverter 16 min quiet reads Stale, 1 of 3 offline', async () => {
-  const s = await snap('overview-three-shared-offgrid', (a, i) => { i.S2.readAt = ago(a, 960); });
+test('Delayed with one not reporting: 1 of 3 not reporting', async () => {
+  const s = await snap('overview-three-shared-offgrid', (a, i, st) => { quiet(st, 'S2'); st.status = 'delayed'; });
   const p = ctx.plantStatus(s, at(s));
-  eq([p.status, p.detail], ['stale', '1 of 3 inverters offline']);
+  eq([p.status, p.word, p.detail], ['delayed', 'Delayed', '1 of 3 inverters not reporting']);
 });
-test('poller 4 min behind reads Stale', async () => {
-  const s = await snap('overview-two-shared-grid', a => { a.lastTs -= 240; });
-  eq(ctx.plantStatus(s, at(s)).status, 'stale');
-});
-test('poller 16 min behind reads Offline', async () => {
-  const s = await snap('overview-two-shared-grid', a => { a.lastTs -= 960; });
-  eq(ctx.plantStatus(s, at(s)).status, 'offline');
-});
-test('poller on time, every inverter 16 min quiet, reads Offline', async () => {
-  const s = await snap('overview-two-shared-grid', (a, i) => { i.S1.readAt = ago(a, 1000); i.M1.readAt = ago(a, 980); });
+test('Offline reads Offline, greyed', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { quiet(st, 'S1'); quiet(st, 'M1'); st.status = 'offline'; st.reason = 'not_uploading'; });
   const p = ctx.plantStatus(s, at(s));
-  eq([p.status, p.detail], ['offline', '2 of 2 inverters offline']);
+  eq([p.status, p.word, p.faded], ['offline', 'Offline', true]);
+});
+test('the reason takes the word when it says more: the login stopped', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'offline'; st.reason = 'login_refused'; });
+  eq(ctx.plantStatus(s, at(s)).word, 'Login stopped');
+});
+test('the brand not answering names the brand', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'delayed'; st.reason = 'brand_down'; st.brand = 'SunSynk'; });
+  eq(ctx.plantStatus(s, at(s)).word, 'SunSynk not answering');
 });
 
 // ---- Equipment --------------------------------------------------------------------------
@@ -97,9 +113,9 @@ test('battery 46 °C is hot, 45 °C is not', async () => {
   const hot = async t => { const s = await snap('overview-two-shared-grid', (a, i) => { i.M1.battery.temperature = t; }); return ctx.equipmentState(s, null, at(s)).hot; };
   eq([await hot(46), await hot(45)], [true, false]);
 });
-test('inverter 16 min quiet: header and Equipment both name it', async () => {
-  const s = await snap('overview-three-shared-offgrid', (a, i) => { i.S2.readAt = ago(a, 960); });
-  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters offline', ['Inverter S2 isn’t reporting']]);
+test('inverter not reporting: header and Equipment both name it', async () => {
+  const s = await snap('overview-three-shared-offgrid', (a, i, st) => { quiet(st, 'S2'); st.status = 'delayed'; });
+  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters not reporting', ['Inverter S2 isn’t reporting']]);
 });
 // Recorded 2026-10-29 05:17 on 538820: a battery answer came back empty (0 V, 0 %, 0 °C)
 // between normal minutes at 76 % and 25.8 °C. The poller now stores its live fields as

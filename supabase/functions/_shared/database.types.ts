@@ -609,9 +609,6 @@ export type Database = {
 "api_trends_by_hour":
 { Args: { "p_days"?: number,"p_plant"?: number }; Returns: Json
                            },
-"api_trends_compare":
-{ Args: { "p_plant"?: number }; Returns: Json
-                           },
 "api_trends_daily":
 { Args: { "p_days"?: number,"p_plant"?: number }; Returns: Json
                            },

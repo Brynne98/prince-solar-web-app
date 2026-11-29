@@ -10,7 +10,7 @@
 // width: upright is stacked, sideways is wide (SOLAR-550).
 import React from 'react';
 import { useChartSize } from './chart.jsx';
-import { COLORS, COLORS_TEXT, Tip, battShown, fmtEnergyParts, fmtPower, fmtPowerParts } from './components.jsx';
+import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts } from './components.jsx';
 export function useFlowMobile(wall) {
   const q = wall ? '(orientation:portrait)' : '(max-width:900px)';
   const [mobile, setMobile] = React.useState(
@@ -64,9 +64,9 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
     // "Set pack size" stands alone, a link to Settings (SOLAR-23)
     // with no link (fullscreen) it is plain words, not a value: a value never wraps (SOLAR-550)
     if (battInfo) return onBattInfo ? { k: '', v: battInfo, on: onBattInfo } : { k: battInfo, v: '' };
-    // under 200 W there is no time (tabs.jsx), but the power is still moving (SOLAR-44)
-    // a 0 W battery can still report "discharging"; it reads as Resting, like the flow line
-    return { k: charging ? 'Charging slowly' : agg.battState === 'discharging' && agg.battPower > 5 ? 'Discharging' : 'Resting', v: '' };
+    // under 200 W there is no time (the server's, B2), but the power is still moving (SOLAR-44).
+    // The direction is the server's, by the brand's sign with no threshold; no reading: Not known (B1)
+    return { k: { charging: 'Charging slowly', discharging: 'Discharging', idle: 'Resting' }[agg.battState] || 'Not known', v: '' };
   })();
   const battState = battRow.on
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
@@ -74,7 +74,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
 
   // Where the home's power is coming from right now: the battery only while discharging,
   // the grid only while importing, solar whatever is left (never more than it is making).
-  const battIn = hasBatt && !charging && agg.battPower > 5 ? agg.battPower : 0;
+  const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
   const gridIn = hasGrid ? gridImport : 0;
   const solarIn = Math.max(0, Math.min(agg.pvNow, agg.loadNow - battIn - gridIn));
   // and where solar is going: home, battery and grid in proportion to their watts. When the
@@ -94,7 +94,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
       today: today(['Made', agg.pvToday]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
-    bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: Math.abs(battShown(agg.battOut)),
+    bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: agg.battPower,
       icon: 'battery', soc: agg.battSoc, reverse: charging, state: battState, charge: agg.battSoc,
       today: today(['Charged', agg.battChgToday], ['Discharged', agg.battDischgToday]) },
     // flows both ways: an export runs the animation back towards the grid and prints
