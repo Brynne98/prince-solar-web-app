@@ -76,6 +76,13 @@ Better Stack (free plan) pages Brynne's phone (SOLAR-679 F12). The 30-minute Git
 Each heartbeat URL is a function secret, `HEARTBEAT_URL_READER`, `HEARTBEAT_URL_JOB_CHECK`,
 `HEARTBEAT_URL_BILLING_RUN` (`supabase secrets set`, pasted by Brynne). Unset, nothing is sent.
 
+Every pg_cron call to an edge function goes through `private.call_fn`: it asks the function to answer at
+once (`x-run-background`, handled by `serve()` in `_shared/errors.ts`) and waits at most 5 s, so no call
+holds pg_net's queue and the reader's calls behind it (SOLAR-690, 29 Nov). `npm run test:state`
+(scripts/cron-gate.mjs) fails if that changes. Before a release that touches a cron job, the live check:
+`node load-test/v3/hold-check.mjs <api> <service key> <db url>` on the local stack with the 500-plant seed
+and history queued (every call answered in under 5 s, the reader's groups started on time).
+
 Server errors and events reach PostHog only where the function secret `POSTHOG_SEND=1` is set
 (SOLAR-704): production holds it (`supabase secrets set POSTHOG_SEND=1 --project-ref <ref>`), a local
 stack or staging never does, so their errors and events stay off the real project. Not a secret

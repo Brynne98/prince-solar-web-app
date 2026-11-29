@@ -177,13 +177,31 @@ export async function track(event: string, userId: string, once: string, at: str
 export function serve(fn: string, handler: (req: Request) => Response | Promise<Response>) {
   served = fn;
   return Deno.serve(async (req) => {
+    // A cron call (private.call_fn sends x-run-background) is answered at once and the work runs on
+    // in the background: a call that held its connection held pg_net's queue, and the reader's calls
+    // behind it (SOLAR-690). What the run returns is no longer read by anyone, so a failed run is
+    // noted here; its own errors are reported as before.
+    if (req.headers.get("x-run-background") === "1") {
+      const copy = new Request(req.url, { method: req.method, headers: req.headers, body: await req.arrayBuffer() });
+      const work = run(fn, handler, copy).then((res) => {
+        if (res.status >= 500) noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
+      }).catch(() => {}).finally(() => flushErrors(fn));
+      (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work);
+      return new Response(JSON.stringify({ accepted: true }), { status: 202, headers: { "Content-Type": "application/json" } });
+    }
     try {
-      return await handler(req);
-    } catch (e) {
-      await reportError(fn, e, await userOf(req));
-      throw e;
+      return await run(fn, handler, req);
     } finally {
       await flushErrors(fn);
     }
   });
+}
+
+async function run(fn: string, handler: (req: Request) => Response | Promise<Response>, req: Request): Promise<Response> {
+  try {
+    return await handler(req);
+  } catch (e) {
+    await reportError(fn, e, await userOf(req));
+    throw e;
+  }
 }

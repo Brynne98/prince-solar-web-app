@@ -107,6 +107,16 @@ const OWN = {
   'reader-watch': `select private.reader_watch(date_trunc('minute', now()) + interval '9 seconds')`,
 };
 const later = [];
+// No cron call may hold pg_net's queue (SOLAR-690): every job reaches its edge function through
+// private.call_fn, which asks for an answer at once and waits at most 5 s. A job that posts any other way,
+// or a call_fn that no longer does both, fails the gate. (load-test/v3/hold-check.mjs measures it live.)
+const callFn = must(run(`select pg_get_functiondef('private.call_fn'::regproc)`), 'call_fn');
+const HOLD_S = 5;
+if (!/least\(p_timeout_ms, (\d+)\)/.test(callFn) || Number(callFn.match(/least\(p_timeout_ms, (\d+)\)/)[1]) > HOLD_S * 1000
+    || !/'x-run-background', '1'/.test(callFn)) {
+  console.log(`FAIL  private.call_fn: must ask for an answer at once and wait at most ${HOLD_S} s`); process.exitCode = 1;
+}
+for (const j of jobs) if (/net\.http_(post|get)/.test(j.cmd)) { console.log(`FAIL  ${j.name}: calls pg_net directly, not through call_fn`); process.exitCode = 1; }
 const hasCron = must(run(`select to_regclass('cron.job_run_details') is not null`), 'cron').trim() === 't';
 let failed = 0;
 for (const j of jobs) {
@@ -146,4 +156,4 @@ must(run(`do $$ declare n text; begin
   drop table lt3.made;
 end $$;`), 'drop the day partitions made');
 console.log(`${jobs.length} cron jobs on 500 plants (${shards} reader groups): ${failed ? failed + ' failed' : 'all in time'}`);
-process.exit(failed ? 1 : 0);
+process.exit(failed || process.exitCode ? 1 : 0);
