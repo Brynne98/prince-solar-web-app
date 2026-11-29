@@ -25,7 +25,12 @@ for (let i = 0; i < 3; i++) {
 }
 await sleep(first + 3 * 60000 + 30000 - Date.now());
 const from = new Date(first).toISOString();
+const starts = psql(`select count(started_at) from private.reader_starts where minute >= '${from}' and started_at < minute + interval '8 seconds'`);
+const groups = JSON.parse(shards).length;
+if (Number(starts) < groups * 3) { console.log(`only ${starts} of ${groups * 3} reader group starts inside 8 s`); over++; }
 console.log('reader starts (s past the minute):', psql(`select json_agg(x order by x.m) from (select to_char(minute, 'HH24:MI') m, round(extract(epoch from max(started_at) - minute)::numeric, 1) latest, count(started_at) groups, count(recalled_at) recalls from private.reader_starts where minute >= '${from}' group by minute) x`));
-console.log('history days done in the 3 minutes:', Number(psql(`select count(*) from history.days where plant between 980000001 and 980000150 and status = 'done'`)) - Number(done0));
+const daysDone = Number(psql(`select count(*) from history.days where plant between 980000001 and 980000150 and status = 'done'`)) - Number(done0);
+console.log('history days done in the 3 minutes:', daysDone);
+if (daysDone < 1) { console.log('the history queue did no work'); over++; }
 console.log(`${n} calls, slowest answer ${worst} ms, ${over} over 5 s or not 202`);
 process.exit(over ? 1 : 0);

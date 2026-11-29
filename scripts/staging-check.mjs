@@ -38,7 +38,9 @@ check(/^http:\/\/supabase_kong_[\w-]+:8000\/functions\/v1$/.test(sql('select pri
 let ok = '0';
 for (let i = 0; i < 40 && ok === '0'; i++) {
   await wait(5000);
-  ok = sql(`select count(*) from private.fn_calls c join net._http_response r using (id) where c.fn = 'poll' and r.status_code = 200`);
+  // a cron call is answered 202 at once and the run goes on (SOLAR-690): the run's own log says it ran
+  ok = sql(`select count(*) from private.fn_calls c join net._http_response r using (id) join private.poll_runs p on p.minute = date_trunc('minute', c.at)
+             where c.fn = 'poll' and r.status_code = 202`);
 }
-check(ok !== '0', 'cron called the local poll function and it answered 200');
+check(ok !== '0', 'cron called the local poll function: answered 202 and the run logged');
 process.exit(failed ? 1 : 0);

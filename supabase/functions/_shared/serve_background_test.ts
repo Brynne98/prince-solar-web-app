@@ -4,6 +4,11 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { serve } from "./errors.ts";
 
+// the key the run already has (npm run test:deno sets one for every file), else one for this file
+const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "test-service-key";
+Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", KEY);
+const fromServer = { "x-run-background": "1", Authorization: `Bearer ${KEY}` };
+
 Deno.test({ name: "a cron call is answered within 1 s while its 3 s of work runs on and ends", sanitizeOps: false, sanitizeResources: false, fn: async () => {
   let done = false, body = "";
   const server = serve("bg_test", async (req) => {
@@ -15,7 +20,7 @@ Deno.test({ name: "a cron call is answered within 1 s while its 3 s of work runs
   const url = `http://127.0.0.1:${server.addr.port}/`;
   try {
     const t0 = Date.now();
-    const r = await fetch(url, { method: "POST", headers: { "x-run-background": "1" }, body: '{"task":"queue"}' });
+    const r = await fetch(url, { method: "POST", headers: fromServer, body: '{"task":"queue"}' });
     const ms = Date.now() - t0;
     assertEquals(r.status, 202);
     await r.body?.cancel();
@@ -30,6 +35,18 @@ Deno.test({ name: "a cron call is answered within 1 s while its 3 s of work runs
     await p.body?.cancel();
     assert(Date.now() - t1 >= 2900, "a plain call waits for the work");
     assertEquals(p.status, 200);
+
+    // the header from anyone but the server is ignored: the call waits as a plain one
+    const t2 = Date.now();
+    const o = await fetch(url, { method: "POST", headers: { "x-run-background": "1", Authorization: "Bearer someone" }, body: "{}" });
+    await o.body?.cancel();
+    assertEquals(o.status, 200);
+    assert(Date.now() - t2 >= 2900, "an outside caller cannot make it a background run");
+
+    // a GET from the server, flagged, is answered too (no body to copy)
+    const g = await fetch(url, { headers: fromServer });
+    await g.body?.cancel();
+    assertEquals(g.status, 202);
   } finally {
     await server.shutdown();
   }

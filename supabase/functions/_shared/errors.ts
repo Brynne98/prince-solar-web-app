@@ -181,11 +181,20 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
     // in the background: a call that held its connection held pg_net's queue, and the reader's calls
     // behind it (SOLAR-690). What the run returns is no longer read by anyone, so a failed run is
     // noted here; its own errors are reported as before.
-    if (req.headers.get("x-run-background") === "1") {
-      const copy = new Request(req.url, { method: req.method, headers: req.headers, body: await req.arrayBuffer() });
+    // only for the server's own calls: a caller from outside cannot turn a public function into a
+    // background run
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (req.headers.get("x-run-background") === "1" && key && req.headers.get("Authorization") === `Bearer ${key}`) {
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      const copy = new Request(req.url, { method: req.method, headers: req.headers, body });
       const work = run(fn, handler, copy).then((res) => {
-        if (res.status >= 500) noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
-      }).catch(() => {}).finally(() => flushErrors(fn));
+        if (res.status >= 400) {
+          console.error(`${fn}: answered ${res.status} in the background`);
+          noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
+        }
+      }).catch((e) => console.error(`${fn}: background run threw:`, e instanceof Error ? e.message : e))   // reported in run()
+        .finally(() => flushErrors(fn));
+      // on Supabase the runtime keeps the worker for it; under plain Deno (tests) the server keeps running
       (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work);
       return new Response(JSON.stringify({ accepted: true }), { status: 202, headers: { "Content-Type": "application/json" } });
     }
