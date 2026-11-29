@@ -85,4 +85,7 @@ Deno.test("reconnected email: names the login, and the plant reading again when 
     [["Login", "me@x.co"], ["Plants", "A"]]);
   assertEquals(rows({ kind: "relinked", plants: ["A", "B"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "B" }),
     [["Login", "me@x.co"], ["Plants", "A and B"], ["Reading again", "B"]]);
+  // the login's only plant changed during the outage: the one reading again is named
+  assertEquals(rows({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "C" }),
+    [["Login", "me@x.co"], ["Plants", "A"], ["Reading again", "C"]]);
 });

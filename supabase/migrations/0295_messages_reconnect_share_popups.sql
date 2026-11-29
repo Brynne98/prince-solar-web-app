@@ -67,6 +67,9 @@ end $function$;
 -- 3A: the pop-up rows (the email rows exist)
 insert into msg.kinds (kind, channel) values ('share_down', 'push'), ('share_back', 'push')
 on conflict (kind, channel) do nothing;
+-- share rows from before this had no pop-up: not a pop-up backlog for job_check_push
+update public.email_queue set pushed_at = created_at, push_skip = 'before 0295'
+ where kind in ('share_down', 'share_back') and pushed_at is null;
 
 -- the alert list's index names every alert kind (api_alerts reads through private.is_alert)
 drop index public.email_queue_alerts_idx;

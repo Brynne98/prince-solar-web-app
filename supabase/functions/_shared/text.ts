@@ -779,7 +779,7 @@ export function alertLine(r: AlertRow): AlertLine | null {
       title = "SunSynk reconnected";
       // 1A (SOLAR-682): sent once a plant reads again, named when the login has more than one
       body = d.plant != null && num("at") != null
-        ? (plants.length >= 2 ? `Readings from ${jtext(d.plant)} are back since ${clock(num("at")!, tz)}.` : `Readings are back since ${clock(num("at")!, tz)}.`)
+        ? (plants.length >= 2 || plants[0] !== jtext(d.plant) ? `Readings from ${jtext(d.plant)} are back since ${clock(num("at")!, tz)}.` : `Readings are back since ${clock(num("at")!, tz)}.`)
         : plants.length >= 2 ? cat(names(plants), " were signed out for ", took, ".") : cat("Signed out for ", took, ".");
       break;
     // 3A (SOLAR-682): the shared plant's pop-up and list line, as its own readings alert
@@ -969,7 +969,8 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
     { box: { hero: { label: "No readings for", value: e.lasted, sub: e.since ? `${e.since} to ${e.at} ${on}` : `until ${e.at} ${on}` },
       // 1A (SOLAR-682): the login, and which plant reads again when it has more than one
       rows: [...(e.kind === "relinked" && e.login ? [["Login", e.login] as [string, string]] : []), ["Plants", plants],
-             ...(e.kind === "relinked" && e.plant && e.plants.length > 1 ? [["Reading again", e.plant] as [string, string]] : [])] } },
+             ...(e.kind === "relinked" && e.plant && (e.plants.length > 1 || e.plants[0] !== e.plant)
+               ? [["Reading again", e.plant] as [string, string]] : [])] } },
     { note: GAP },
     openPage("live")]);
 }
