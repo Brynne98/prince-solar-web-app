@@ -35,19 +35,20 @@ const join = (a, b) => {
 };
 
 // The page's one minute timer, at the plant's second, and its one listener for coming back on
-// screen or online. A beat is { kind: 'tick' | 'wake', fifth }; a tick and a wake close together
-// (a sleeping timer firing as the tablet wakes) are one beat. A hidden page gets none: its wake
+// screen or online. A beat is { kind: 'tick' | 'wake', fifth, tick }; a tick and a wake close
+// together (a sleeping timer firing as the tablet wakes) are one beat, `tick` true. A hidden page gets none: its wake
 // catches up (SOLAR-140).
 export function createClock(env) {
   const subs = new Set();
-  let second = plantSecond(0), timer = null, merge = null, kind = null, offs = [];
+  let second = plantSecond(0), timer = null, merge = null, kind = null, ticked = false, offs = [];
   const fire = (k) => {
     kind = kind === 'wake' || k === 'wake' ? 'wake' : 'tick';
+    ticked = ticked || k === 'tick';
     if (merge) return;
     merge = env.setTimeout(() => {
       merge = null;
-      const beat = { kind, fifth: new Date(env.now()).getMinutes() % 5 === 0 };
-      kind = null;
+      const beat = { kind, fifth: new Date(env.now()).getMinutes() % 5 === 0, tick: ticked };
+      kind = null; ticked = false;
       if (env.visible()) subs.forEach(f => f(beat));
     }, MERGE_MS);
   };
@@ -94,7 +95,8 @@ export function createPlantStore(io, clock) {
   let s = { plant: null, ...fresh(), notifs: null, states: null, busy: 0, rk: 0 };
   const subs = new Set(), updates = new Set(), loading = new Set();
   let want = null, merge = null, running = false, retry = null, midnight = null, midKey = null, offClock = null;
-  let gen = 0, fails = 0, dayTries = 0, stamp = null;
+  // gen: plant changes (a late answer is refused); life: sign-outs; turns: plant midnights
+  let gen = 0, life = 0, turns = 0, fails = 0, dayTries = 0, stamp = null;
   const set = (patch) => { s = { ...s, ...patch }; subs.forEach(f => f()); };
 
   function request(reason, extra) {
@@ -116,7 +118,7 @@ export function createPlantStore(io, clock) {
     // no plant on screen (setup pages): only the account's answers
     if (s.plant == null) Object.assign(w, { live: 0, day: 0, energy: 0, periods: [], spin: 0 });
     running = true;
-    const my = gen, t0 = io.now();
+    const my = gen, mine = life, turn = turns, t0 = io.now();
     if (w.spin) set({ busy: s.busy + 1 });
     if (w.live) io.clearTimeout(retry);
     // the periods a page asked for, and every loaded one when the day or 05:00 turned (0058)
@@ -129,19 +131,18 @@ export function createPlantStore(io, clock) {
     periods.forEach(p => loading.add(p));
     const [live, day, notifs, states, ...rows] = await Promise.all([ask(w.live, io.snapshot), ask(w.day, io.day),
       ask(w.notifs, io.notifs), ask(w.states, io.states), ...periods.map(p => ask(true, () => io.energy(p)))]);
+    if (w.spin) { const el = io.now() - t0; io.setTimeout(() => { if (mine === life) set({ busy: s.busy - 1 }); }, Math.ceil(el / 800) * 800 - el); }
+    // the plant changed while it ran: none of it is this plant's, and the new plant's updates
+    // did not wait for it
+    if (my !== gen) return;
     running = false;
-    const end = () => {
-      if (w.spin) { const el = io.now() - t0; io.setTimeout(() => set({ busy: s.busy - 1 }), Math.ceil(el / 800) * 800 - el); }
-      if (want && !merge) merge = io.setTimeout(run, 0);
-    };
-    // the plant changed while it ran: none of it is this plant's
-    if (my !== gen) { end(); return; }
     periods.forEach(p => loading.delete(p));
     const patch = {};
     const failed = live?.e && !io.isStale(live.e);
     if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; io.saved(live.v); }
     else if (failed) { fails += 1; if (w.spin || fails >= 2) patch.err = live.e.message || 'failed'; }
-    if (day?.v) patch.today = day.v;
+    // a series asked for before the plant's midnight is yesterday's
+    if (day?.v && turn === turns) patch.today = day.v;
     if (notifs?.v) patch.notifs = notifs.v;
     if (states?.v) patch.states = { at: io.now(), ...Object.fromEntries(states.v.map(r => [r.id, r])) };
     rows.forEach((r, i) => { if (r.v) (patch.energy ||= { ...s.energy })[periods[i]] = r.v; });
@@ -160,7 +161,7 @@ export function createPlantStore(io, clock) {
       armMidnight();
     } else if (failed && fails <= 3) later(10000); // a tablet waking: wifi may still be on its way
     updates.forEach(f => f(w));
-    end();
+    if (want && !merge) merge = io.setTimeout(run, 0);
   }
 
   // D2: at the plant's midnight (the server's, D1) today's figures turn to a dash and the day
@@ -170,11 +171,11 @@ export function createPlantStore(io, clock) {
     if (!at || !day || midKey === at + day) return;
     midKey = at + day;
     io.clearTimeout(midnight);
-    midnight = io.setTimeout(() => { set({ turned: at, today: io.turnDay(day) }); request('retry', { now: 1 }); },
+    midnight = io.setTimeout(() => { turns += 1; set({ turned: at, today: io.turnDay(day) }); request('retry', { now: 1 }); },
       Math.max(0, at * 1000 - io.now()) + 50);
   }
   const forget = () => {
-    gen += 1; want = null; fails = 0; dayTries = 0; stamp = null; midKey = null; loading.clear();
+    gen += 1; want = null; running = false; fails = 0; dayTries = 0; stamp = null; midKey = null; loading.clear();
     [merge, retry, midnight].forEach(t => io.clearTimeout(t)); merge = null;
   };
 
@@ -200,7 +201,7 @@ export function createPlantStore(io, clock) {
       offClock = clock.on(b => {
         if (s.plant == null) return;
         // the clock merged its beat already
-        if (b.kind === 'wake') request('wake', { now: 1 });
+        if (b.kind === 'wake') request('wake', { now: 1, minute: b.tick ? 1 : 0 });
         else request(b.fifth ? 'fifth' : 'tick', { now: 1, day: b.fifth || io.thin(s) ? 1 : 0 });
       });
     },
@@ -208,6 +209,7 @@ export function createPlantStore(io, clock) {
     stop() {
       offClock?.(); offClock = null;
       forget();
+      life += 1;
       s = { plant: null, ...fresh(), notifs: null, states: null, busy: 0, rk: s.rk };
       subs.forEach(f => f());
     },

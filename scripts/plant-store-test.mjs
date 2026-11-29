@@ -3,6 +3,7 @@
 // Run by `npm test`; exit 1 on a failure.
 import assert from 'node:assert/strict';
 import { createClock, createPlantStore, plantSecond, MERGE_MS } from '../public/plant-store.mjs';
+import { RETRY_MS } from '../public/live-retry.mjs';
 
 // a fake clock: timers run when the test moves time on
 function fakeTime(start) {
@@ -191,6 +192,57 @@ await test('signed out: the clock stops and nothing is kept', async () => {
   t.store.stop();
   assert.equal(t.store.get().snap, null);
   assert.equal(t.env.handlers.visibilitychange, undefined);
+});
+
+await test('a switch does not wait for the last plant\'s slow answer', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  const day = t.io.day;
+  t.io.day = () => new Promise(() => {}); // never answers
+  t.store.request('first'); await t.env.advance(10);
+  t.io.day = day;
+  t.setPlantAsked(2); t.store.setPlant(2); t.store.request('switch');
+  await t.env.advance(10);
+  assert.equal(t.store.get().snap?.plant, 2);
+});
+
+await test('signed out mid-spin: busy never goes below zero', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('manual'); await t.env.advance(0);
+  t.store.stop();
+  await t.env.advance(2000);
+  assert.equal(t.store.get().busy, 0);
+});
+
+await test('a series asked before midnight that lands after it is dropped', async () => {
+  const start = Date.UTC(2026, 10, 29, 21, 59, 59);
+  const t = setup(start);
+  const mid = Math.floor(start / 1000) + 1;
+  const snap = t.io.snapshot;
+  t.io.snapshot = async () => ({ ...(await snap()), state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: mid } });
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  let answer;
+  t.io.day = () => new Promise(r => { answer = r; });
+  t.store.request('manual'); await t.env.advance(0);
+  await t.env.advance(1200); // midnight passes
+  answer({ points: [1], old: true }); await t.env.advance(10);
+  assert.equal(t.store.get().today.old, undefined, 'the new day stays empty');
+});
+
+await test('a wake that swallows the minute tick keeps its 5 s retry', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 3, 0));
+  // the reading is from the minute before the answer's
+  t.io.snapshot = async () => (t.asks.snapshot++, { state: { status: 'live', today: { pv: 1 } }, lastReading: new Date(t.env.now() - 60000), updated: new Date(t.env.now()) });
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  await t.env.advance(plantSecond(1) - 100);
+  t.env.handlers.visibilitychange();
+  await t.env.advance(400);
+  const a = t.asks.snapshot;
+  await t.env.advance(RETRY_MS + MERGE_MS + 300);
+  assert.ok(t.asks.snapshot > a, 'asked again 5 s later');
 });
 
 console.log('plant store: ' + n + ' checks passed');

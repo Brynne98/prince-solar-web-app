@@ -221,7 +221,7 @@ export function StatusPill({ id }) {
   const row = ds.states?.[id];
   const mine = !!ds.snap && String(ds.plant) === String(id);
   const a = mine ? ds.snap.state : row?.state;
-  if (!a || !ds.states) return null;
+  if (!a) return null;
   const now = mine ? ds.snap.updated.getTime() : ds.states.at;
   const s = plantStatus({ state: a, lastReading: a.lastTs ? new Date(a.lastTs * 1000) : null, updated: new Date(now),
     fetchFailed: mine && !!ds.err }, now);
@@ -1529,6 +1529,8 @@ function App({ links }) {
       // The free week or the plan ended with the app open: SignedIn reads the account again and
       // shows the pay screen.
       const a = await reloadAccount().catch(() => null);
+      // signed out meanwhile: App is gone
+      if (!mounted.current) return;
       if (a && a.state === 'ended') { location.reload(); return; }
       setMe(m);
       const ids = (m.plants || []).map(p => p.id);
@@ -1615,11 +1617,14 @@ function App({ links }) {
     });
   };
 
-  // initial load: who am I and which plant, then the data; signed out, nothing is kept
+  // initial load: who am I and which plant, then the data; signed out, nothing is kept. A
+  // failed first api_me is asked again on the page's clock (each minute, on coming back).
+  const mounted = useRef(true);
   useEffect(() => {
     store.start();
     loadMe().then(() => { store.request('first'); pushResync().catch(() => {}); });
-    return () => store.stop();
+    const off = pageClock.on(() => { if (store.get().plant == null) loadMe().then(() => store.request('first')); });
+    return () => { mounted.current = false; off(); store.stop(); };
   }, []);
 
   // A login removed on another device takes its plants with it, and that device's re-read of
