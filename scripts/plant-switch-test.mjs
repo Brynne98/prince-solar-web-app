@@ -72,6 +72,9 @@ await test('a day still loading leaves the shown day its own total', async () =>
     // today held while a past day loads: today's live figure
     ref.current = { isToday: true, date: '2026-11-30', data: { points: [], totals: {} } };
     eq(ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-11-30', isToday: false }, null, 0).total(daily, 'pv', 3), 3);
+    // and past the plant's midnight it is named by its date, as its figures are that day's
+    const late = ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-12-01', isToday: false }, null, 0);
+    eq([late.dayWord === 'today', late.total(daily, 'pv', 3)], [false, 1]);
   } finally { delete globalThis.reactStub; }
 });
 

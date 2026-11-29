@@ -963,7 +963,8 @@ function useShownDay(pick, today, refreshKey) {
   // a picked day loads, the old day's split stays, and the new day's total put wrong figures
   // in Where it went for a moment (SOLAR-710).
   const total = (daily, field, live) => (withLiveToday(daily, pick.todayStr, field, live).find(r => r.date === view.date) || {})[field];
-  return { view, dim, day, total, points: (day && day.points) || [], dayWord: view.isToday ? 'today' : dayText(view.date) };
+  // a today held past the plant's midnight, while a picked day loads, is yesterday by name
+  return { view, dim, day, total, points: (day && day.points) || [], dayWord: view.isToday && view.date === pick.todayStr ? 'today' : dayText(view.date) };
 }
 
 // A day with nothing to draw, in words, or null. `approx` means no 5-minute readings (before
