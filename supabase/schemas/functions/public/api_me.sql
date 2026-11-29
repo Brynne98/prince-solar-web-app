@@ -10,9 +10,7 @@ AS $function$
     'plants', coalesce((
       select jsonb_agg(jsonb_build_object(
                'id', pu.plant_id, 'name', pu.plant_name, 'linkedAt', pu.linked_at,
-               'config', (to_jsonb(c) - 'plant_id' - 'updated_by') || jsonb_build_object('timezone', plants.tz(pu.plant_id),
-                 -- what "Uses the grid" opens on before the owner answers: the server's off-grid or not (SOLAR-705 G3)
-                 'gridKind', (select n.answer->'grid'->>'kind' from plants.now n where n.plant = pu.plant_id)))
+               'config', (to_jsonb(c) - 'plant_id' - 'updated_by') || jsonb_build_object('timezone', plants.tz(pu.plant_id)))
              order by pu.linked_at, pu.plant_id)
         from plants.user_plants pu
         left join plants.settings c on c.plant_id = pu.plant_id

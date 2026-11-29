@@ -148,14 +148,14 @@ export type Database = {
                   ]
                 },"plant_config": {
                   Row: {
-                    "batt_positive_means": string | null,"batt_sign_source": string,"batt_sign_updated_at": string | null,"battery_banks": string,"battery_groups": Json | null,"battery_kwh": number | null,"battery_reserve_confirmed": boolean,"battery_reserve_pct": number,"currency": string,"features_checked_at": string | null,"features_source": string,"features_updated_at": string | null,"geometry_source": string,"grid_ask_at": string | null,"has_battery": boolean | null,"has_grid": boolean | null,"lat": number | null,"lon": number | null,"panel_azimuth": number,"panel_groups": Json | null,"panel_tilt": number,"plant_id": number,"system_kwp": number | null,"tariff_export": number,"tariff_import": number,"updated_at": string,"updated_by": string | null
+                    "batt_positive_means": string | null,"batt_sign_source": string,"batt_sign_updated_at": string | null,"battery_banks": string,"battery_groups": Json | null,"battery_kwh": number | null,"battery_reserve_confirmed": boolean,"battery_reserve_pct": number,"currency": string,"features_checked_at": string | null,"features_source": string,"features_updated_at": string | null,"geometry_source": string,"has_battery": boolean | null,"has_grid": boolean | null,"lat": number | null,"lon": number | null,"panel_azimuth": number,"panel_groups": Json | null,"panel_tilt": number,"plant_id": number,"system_kwp": number | null,"tariff_export": number,"tariff_import": number,"updated_at": string,"updated_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "batt_positive_means"?: string | null,"batt_sign_source"?: string,"batt_sign_updated_at"?: string | null,"battery_banks"?: string,"battery_groups"?: Json | null,"battery_kwh"?: number | null,"battery_reserve_confirmed"?: boolean,"battery_reserve_pct"?: number,"currency"?: string,"features_checked_at"?: string | null,"features_source"?: string,"features_updated_at"?: string | null,"geometry_source"?: string,"grid_ask_at"?: string | null,"has_battery"?: boolean | null,"has_grid"?: boolean | null,"lat"?: number | null,"lon"?: number | null,"panel_azimuth"?: number,"panel_groups"?: Json | null,"panel_tilt"?: number,"plant_id": number,"system_kwp"?: number | null,"tariff_export"?: number,"tariff_import"?: number,"updated_at"?: string,"updated_by"?: string | null
+                    "batt_positive_means"?: string | null,"batt_sign_source"?: string,"batt_sign_updated_at"?: string | null,"battery_banks"?: string,"battery_groups"?: Json | null,"battery_kwh"?: number | null,"battery_reserve_confirmed"?: boolean,"battery_reserve_pct"?: number,"currency"?: string,"features_checked_at"?: string | null,"features_source"?: string,"features_updated_at"?: string | null,"geometry_source"?: string,"has_battery"?: boolean | null,"has_grid"?: boolean | null,"lat"?: number | null,"lon"?: number | null,"panel_azimuth"?: number,"panel_groups"?: Json | null,"panel_tilt"?: number,"plant_id": number,"system_kwp"?: number | null,"tariff_export"?: number,"tariff_import"?: number,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Update: {
-                    "batt_positive_means"?: string | null,"batt_sign_source"?: string,"batt_sign_updated_at"?: string | null,"battery_banks"?: string,"battery_groups"?: Json | null,"battery_kwh"?: number | null,"battery_reserve_confirmed"?: boolean,"battery_reserve_pct"?: number,"currency"?: string,"features_checked_at"?: string | null,"features_source"?: string,"features_updated_at"?: string | null,"geometry_source"?: string,"grid_ask_at"?: string | null,"has_battery"?: boolean | null,"has_grid"?: boolean | null,"lat"?: number | null,"lon"?: number | null,"panel_azimuth"?: number,"panel_groups"?: Json | null,"panel_tilt"?: number,"plant_id"?: number,"system_kwp"?: number | null,"tariff_export"?: number,"tariff_import"?: number,"updated_at"?: string,"updated_by"?: string | null
+                    "batt_positive_means"?: string | null,"batt_sign_source"?: string,"batt_sign_updated_at"?: string | null,"battery_banks"?: string,"battery_groups"?: Json | null,"battery_kwh"?: number | null,"battery_reserve_confirmed"?: boolean,"battery_reserve_pct"?: number,"currency"?: string,"features_checked_at"?: string | null,"features_source"?: string,"features_updated_at"?: string | null,"geometry_source"?: string,"has_battery"?: boolean | null,"has_grid"?: boolean | null,"lat"?: number | null,"lon"?: number | null,"panel_azimuth"?: number,"panel_groups"?: Json | null,"panel_tilt"?: number,"plant_id"?: number,"system_kwp"?: number | null,"tariff_export"?: number,"tariff_import"?: number,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     
@@ -561,7 +561,7 @@ export type Database = {
                            },
 "api_logins":
 { Args: Record<PropertyKey, never>; Returns: {
-              "account_id": string,"kind": string,"last_ok_at": string,"linked_at": string,"plants": Json,"status": string,"username": string,"word": string
+              "account_id": string,"kind": string,"last_ok_at": string,"linked_at": string,"plants": Json,"status": string,"username": string
             }[]
                            },
 "api_me":
@@ -608,6 +608,9 @@ export type Database = {
                            },
 "api_trends_by_hour":
 { Args: { "p_days"?: number,"p_plant"?: number }; Returns: Json
+                           },
+"api_trends_compare":
+{ Args: { "p_plant"?: number }; Returns: Json
                            },
 "api_trends_daily":
 { Args: { "p_days"?: number,"p_plant"?: number }; Returns: Json
@@ -665,6 +668,11 @@ export type Database = {
                            },
 "email_hot_days":
 { Args: { "p_plant": number }; Returns: number
+                           },
+"email_plant_events":
+{ Args: { "p_plant": number }; Returns: {
+              "data": Json,"key": string,"kind": string
+            }[]
                            },
 "email_plant_inverters":
 { Args: { "p_plant": number }; Returns: {
@@ -837,9 +845,6 @@ export type Database = {
 "plant_link":
 { Args: { "p_plant": number,"p_user": string }; Returns: Json
                            },
-"plant_now_get":
-{ Args: { "p_plant": number }; Returns: Json
-                           },
 "plant_tz":
 { Args: { "p_plant": number }; Returns: string
                            },
@@ -903,6 +908,9 @@ export type Database = {
                            },
 "q_grid_feed_scale":
 { Args: { "p_plant": number }; Returns: number
+                           },
+"q_grid_present":
+{ Args: { "p_plant": number,"p_ts": number }; Returns: boolean
                            },
 "q_insert_inverter_history":
 { Args: { "p_plant": number,"p_rows": Json,"p_sn": string }; Returns: number

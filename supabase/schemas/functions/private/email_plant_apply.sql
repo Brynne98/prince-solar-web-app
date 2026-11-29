@@ -30,18 +30,14 @@ begin
       if s.grid_on is null then
         null;                                       -- first state seen: taken silently
       elsif not s.grid_run_on then
-        -- G4 (SOLAR-705): never for an off-grid plant, or one with "Uses the grid" off
-        if not exists (select 1 from plants.now n where n.plant = p_plant
-                        and (n.answer->'grid'->>'kind' = 'off_grid' or n.answer->'grid'->>'uses' = 'false')) then
-          k := 'grid_down:' || p_plant || ':' || s.grid_run_start;
-          off := private.grid_off_start(p_plant, s.grid_run_start);                    -- 0164
-          perform private.email_enqueue_plant(p_plant, 'grid_down', k, off || jsonb_build_object(   -- 0164
-            'chargePct', (select round(a.soc)::int from public.agg_minute a
-                           where a.plant_id = p_plant and a.ts between p_ts - 600 and p_ts and a.soc is not null
-                           order by a.ts desc limit 1)));
-          s.grid_off_key := k;
-          s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
-        end if;
+        k := 'grid_down:' || p_plant || ':' || s.grid_run_start;
+        off := private.grid_off_start(p_plant, s.grid_run_start);                    -- 0164
+        perform private.email_enqueue_plant(p_plant, 'grid_down', k, off || jsonb_build_object(   -- 0164
+          'chargePct', (select round(a.soc)::int from public.agg_minute a
+                         where a.plant_id = p_plant and a.ts between p_ts - 600 and p_ts and a.soc is not null
+                         order by a.ts desc limit 1)));
+        s.grid_off_key := k;
+        s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
       elsif s.grid_off_key is not null then
         perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || s.grid_since,
           jsonb_build_object('since', s.grid_since, 'at', s.grid_run_start), s.grid_off_key);

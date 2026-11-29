@@ -77,7 +77,7 @@ const rules = [
   [/<input[^>]*type=["']checkbox["']/, 'a checkbox: use Switch or Toggle (components.jsx)'],
   [/<[a-z][\w-]*\s[^>]*\stitle=["{]/, 'a title= tooltip on an element: use Tip (components.jsx)'],
   [/className=["']skel["']/, 'a raw .skel: use Skeleton (components.jsx)'],
-  [/toLocaleDateString\(['"]en-CA['"]\)/, 'a hand-made YYYY-MM-DD: use plantDateStr or shiftDate (components.jsx)', 'components.jsx'],
+  [/toLocaleDateString\(['"]en-CA['"]\)/, 'a hand-made YYYY-MM-DD: use localDateStr or shiftDate (components.jsx)', 'components.jsx'],
   [/window\.confirm\(|[^.\w]confirm\(['"`]/, 'the browser confirm(): use ConfirmCard (tabs.jsx)'],
   [/window\.alert\(|[^.\w]alert\(['"`]/, 'the browser alert(): use toast (app.jsx)'],
   [/className=["']tip-row["']/, 'a hand-made tooltip row: use TipRow (components.jsx)', 'components.jsx'],

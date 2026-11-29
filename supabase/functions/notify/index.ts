@@ -23,7 +23,6 @@ import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
 import { msgKey, type Post, sendOutboxOne } from "../_shared/outbox.ts";
 import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
-import { enoughToCompare, saved } from "../_shared/figures.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
 export const LIVE = Deno.env.get("NOTIFY_LIVE") === "1";
@@ -101,11 +100,9 @@ function best(rows: DayRow[], k: keyof DayRow, label: (d: string) => string) {
 }
 
 async function plantCfg(plant: number) {
-  const [{ data: rows }, { data: now }] = await Promise.all([
-    db.rpc("plant_cfg", { p_plant: plant }), db.rpc("plant_now_get", { p_plant: plant })]);
+  const { data: rows } = await db.rpc("plant_cfg", { p_plant: plant });
   const data = (rows as any[] | null)?.[0];
-  // off-grid is the plant's answer (plants.now, SOLAR-705 G3), the one the screens show
-  return { tariff: Number(data?.tariff_import) || 0, hasGrid: (now as any)?.grid?.kind !== "off_grid" };
+  return { tariff: Number(data?.tariff_import) || 0, hasGrid: data?.has_grid !== false };
 }
 
 /** Up to the 60 days SunSynk lets us backfill, ending yesterday, from the first day
@@ -159,6 +156,7 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
   const pfig = prev.length ? await spanFigures(p.id, pFrom, pTo) : { made_kwh: 0, home_kwh: 0, import_kwh: 0, independence_pct: 0 };
   const made = fig.made_kwh, home = fig.home_kwh, imp = fig.import_kwh;
   const pMade = pfig.made_kwh, pHome = pfig.home_kwh, pImp = pfig.import_kwh;
+  const saved = (h: number, i: number) => Math.max(0, h - i) * tariff;
   const dayLabel = (d: string) => fmtDay(d, period === "week" ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short" });
   const days = perDay(cur, from, to, "pv_kwh");
   let daily: Report["daily"];
@@ -173,22 +171,21 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
       titles: dates.map((d, i) => `${dayLabel(d)}: ${days[i] == null ? "no data" : days[i] + " kWh"}`),
     };
   }
-  // the period before counts only with readings on 90% of its days, as the app's trends (D4)
-  const hasPrev = enoughToCompare(prev.length, Math.round((Date.parse(pTo) - Date.parse(pFrom)) / 86400e3) + 1);
+  const hasPrev = prev.length > 0;
   // History that starts after the period starts gets a note (SOLAR-273).
   const first = cur.reduce((d, r) => (r.period < d ? r.period : d), to);
   return {
     ...(first > from ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }), partialWhy: start > from ? "added" as const : "history" as const } : {}),
     plantId: p.id, period, label, prevLabel, plant: p.name,
     madeKwh: made, homeKwh: home, importKwh: hasGrid ? imp : null, exportKwh: null,
-    independencePct: fig.independence_pct, savedRand: tariff > 0 ? saved(home, imp, tariff) : null,
+    independencePct: fig.independence_pct, savedRand: tariff > 0 ? saved(home, imp) : null,
     change: hasPrev ? {
       made: pct(made, pMade), home: pct(home, pHome), import: pct(imp, pImp),
       independence: pct(fig.independence_pct, pfig.independence_pct),
-      ...(tariff > 0 ? { saved: pct(saved(home, imp, tariff), saved(pHome, pImp, tariff)) } : {}),
+      ...(tariff > 0 ? { saved: pct(saved(home, imp), saved(pHome, pImp)) } : {}),
     } : {},
     ...(hasPrev ? { was: { made: pMade, home: pHome, import: pImp, independence: pfig.independence_pct,
-                           ...(tariff > 0 ? { saved: saved(pHome, pImp, tariff) } : {}) } } : {}),
+                           ...(tariff > 0 ? { saved: saved(pHome, pImp) } : {}) } } : {}),
     bestDay: best(cur, "pv_kwh", dayLabel), highestUse: best(cur, "load_kwh", dayLabel), daily,
   };
 }
