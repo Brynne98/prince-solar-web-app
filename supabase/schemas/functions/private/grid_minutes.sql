@@ -4,6 +4,10 @@ CREATE OR REPLACE FUNCTION private.grid_minutes(p_plant bigint, p_from bigint, p
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+  -- G1/G2 (SOLAR-705), per minute: only the rows with the newest device time vote; L1 over 100 V
+  -- is On, a dated 0 V or a low voltage is Off, an undated 0 V does not vote, and a minute whose
+  -- newest vote is over 10 min old says nothing. A minute with no stored voltage takes the
+  -- brand's history: 40 Hz or more is On.
   with voters as (
     select r.ts, r.grid_volt_v, r.device_time
       from public.readings r
@@ -19,19 +23,22 @@ AS $function$
     select v.ts, bool_or(public.grid_live(v.grid_volt_v)) as present
       from voters v join newest n on n.ts = v.ts
      where v.device_time is not distinct from n.dt
+       and (n.dt is null or n.dt !~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+            or extract(epoch from (n.dt::timestamp at time zone plants.tz(p_plant)))::bigint >= v.ts - 600)
      group by v.ts
   ),
-  -- 0167: the brand's history for the minutes we have no reading for
   hist as (
     select (h.ts / 60) * 60 as ts, bool_or(h.grid_fac_hz >= 40) as present
       from public.inverter_history h
      where h.plant_id = p_plant
        and h.ts >= p_from and h.ts < p_to
        and h.grid_fac_hz is not null
-       and coalesce((select c.has_grid from plants.settings c where c.plant_id = p_plant), true)
+       -- an owner who said "no grid": the brand's frequency is the inverter's own (G3)
+       and not coalesce((select c.features_source = 'user' and c.has_grid = false
+                           from plants.settings c where c.plant_id = p_plant), false)
      group by 1
   )
   select o.ts, o.present from ours o
   union all
-  select h.ts, h.present from hist h where not exists (select 1 from ours o where o.ts = h.ts)
+  select h.ts, h.present from hist h where not exists (select 1 from voters v where v.ts = h.ts)
 $function$;

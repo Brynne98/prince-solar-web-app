@@ -10,7 +10,7 @@
 -- See migration 0015_grid_presence.sql.
 --
 -- Any minute where grid_present is false is an outage minute. This calls the
--- deployed q_grid_present rather than re-deriving it, so it agrees with the Live
+-- deployed grid rule (private.grid_minutes, SOLAR-705) rather than re-deriving it, so it agrees with the Live
 -- chip and the alerts. Since 0055 that function answers from the rows carrying the
 -- newest device_time, because a datalogger that has not uploaded must not out-vote
 -- one that has -- a frozen 240.1 V hid the first two minutes of the 18 Sep outage.
@@ -28,7 +28,7 @@ select plant_id,
        string_agg(distinct coalesce(grid_relay_status, '-'), '/') as relay,
        round(sum(grid_w)::numeric, 0)                           as grid_w,
        max(grid_freq_hz)                                        as hz,
-       public.q_grid_present(plant_id, ts)                      as grid_present
+       (select g.present from private.grid_minutes(plant_id, ts, ts + 60) g) as grid_present
   from public.readings
  where ts >= extract(epoch from now())::bigint - 10800   -- last 3 hours
  group by plant_id, ts

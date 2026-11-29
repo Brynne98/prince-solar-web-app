@@ -21,11 +21,11 @@
 
 
 -- ── 1. Presence, minute by minute, with the phases ──────────────────────────
--- The plain "was it off, and when" read. q_grid_present is the deployed function, so
+-- The plain "was it off, and when" read. private.grid_minutes is the deployed rule, so
 -- this agrees with the Live chip and the alerts rather than re-deriving them. Any
 -- minute where present is false is an outage minute.
 select to_char(to_timestamp(r.ts) at time zone 'Africa/Johannesburg','MM-DD HH24:MI') as sast,
-       public.q_grid_present(538820, r.ts)                       as present,
+       (select g.present from private.grid_minutes(538820, r.ts, r.ts + 60) g) as present,
        max(r.grid_relay_status)                                  as relay,
        round(max(r.grid_volt_v)::numeric, 1)                     as l1,
        round(max(r.grid_volt_l2_v)::numeric, 1)                  as l2,      -- null unless three-phase
