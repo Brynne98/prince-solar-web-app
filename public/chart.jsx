@@ -66,14 +66,7 @@ const DAY_FLOOR_DAYS = 60; // what SunSynk's per-inverter history keeps
  *  plant's own date; left out, it is read from the current plant's zone (SOLAR-446). `want` ({date}) moves
  *  it to a day from outside: an alert opened from Notifications (SOLAR-244). */
 export function useDayPicker(earliest, today, want) {
-  // back on screen, look at the clock again: the day may have turned while it was away
-  const [, bump] = React.useReducer(n => n + 1, 0);
-  React.useEffect(() => {
-    const back = () => { if (document.visibilityState === 'visible') bump(); };
-    document.addEventListener('visibilitychange', back);
-    return () => document.removeEventListener('visibilitychange', back);
-  }, []);
-  // the plant's today: the server's (SOLAR-705 D1)
+  // the plant's today: the server's (SOLAR-705 D1); the store's update on coming back re-renders it
   const todayStr = today || plantNow.day || plantDateStr(plantNow.tz);
   const [date, setDate] = React.useState(want?.date && want.date <= todayStr ? want.date : todayStr);
   React.useEffect(() => { if (want?.date && want.date <= todayStr) setDate(want.date); }, [want]);
@@ -318,6 +311,31 @@ function seriesArea(from, to, x, yAt, base) {
 function ChartPlaceholder({ height, loading, text }) {
   return loading ? <Skeleton h={height} r={12} /> : <div className="chart-empty" style={{ height }}>{text}</div>;
 }
+// A chart's legend: a chip per series ({ key, color, label, value, active, onClick }). While the
+// series are on their way an unseen chip holds the row's height (SOLAR-221).
+export function Legend({ chips = [], hold = false }) {
+  return (
+    <div className="legend-row" aria-hidden={!chips.length || undefined}>
+      {!chips.length && hold && <span className="legend-chip" style={{ visibility: 'hidden' }}>{'\u00a0'}</span>}
+      {chips.map(c => <LegendChip key={c.key} color={c.color} label={c.label} value={c.value} active={c.active ?? true} onClick={c.onClick} />)}
+    </div>
+  );
+}
+// One day chart's frame (SOLAR-707): the date bar, the legend and the plot area. A chart brings
+// its `plot` (null while it has nothing to draw: the placeholder holds the shape, a skeleton
+// while `loading`, else `empty` in words) and its hover cards as children.
+function ChartShell({ today, bar, chips, plotRef, height, plot, loading, empty, children }) {
+  return (
+    <div className="hv-root" data-today={today || undefined}>
+      {bar}
+      <Legend chips={chips} hold={loading} />
+      <div className="chart-area" ref={plotRef} style={{ position: 'relative', height }}>
+        {plot || <ChartPlaceholder height={height} loading={loading} text={empty} />}
+        {children}
+      </div>
+    </div>
+  );
+}
 // The hover card's row for a bucket inside a run, in the band's red.
 export function OutageTipRow({ span, what }) {
   return span ? <TipRow sq color="var(--bad)" label={what + ' off'}>{span}</TipRow> : null;
@@ -461,32 +479,25 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
       : date < earliest ? 'Older than 60 days, so not available.'
       : 'No readings for this day.';
 
+  const notes = <>
+    {lagNote && <Tip className="hv-lag mono" text="From SunSynk's history, fetched every six hours; the live numbers above run ahead of it">{lagNote}</Tip>}
+    <OutagePill mins={outageMin} what={offWord} />
+  </>;
+  const bar = dayPick
+    ? (lagNote || outageMin > 0) && <div className="hv-datebar">{notes}</div>
+    : <DateBar pick={pick} earliest={earliest}>{notes}</DateBar>;
+  const chips = [
+    ...shown.map((inv, k) => ({ key: inv.sn, color: color(k), label: nInv > 1 ? name(inv) : (isTemp ? 'AC side' : 'Voltage'),
+      value: isTemp ? fmtC(valAt(inv, 'ac')) : fmtV(valAt(inv, 'v')) })),
+    ...(isTemp ? shown.filter(i => !i.dcFlat).map(inv => ({ key: inv.sn + 'dc', color: color(shown.indexOf(inv)),
+      label: (nInv > 1 ? name(inv) + ', ' : '') + 'DC side', value: fmtC(valAt(inv, 'dc')) })) : []),
+    ...(!isTemp && fInv ? [{ key: 'f', color: fColor, label: freqLabel, value: fmtHz(fVal) }] : []),
+  ];
+  // today before the first six-hourly fetch: a short note, not a chart-high empty box (SOLAR-411)
+  const h = nInv === 0 && invs != null && isToday ? 120 : height;
   return (
-    <div className="hv-root" data-today={isToday || undefined}>
-      {(() => {
-        const notes = <>
-          {lagNote && <Tip className="hv-lag mono" text="From SunSynk's history, fetched every six hours; the live numbers above run ahead of it">{lagNote}</Tip>}
-          <OutagePill mins={outageMin} what={offWord} />
-        </>;
-        return dayPick
-          ? (lagNote || outageMin > 0) && <div className="hv-datebar">{notes}</div>
-          : <DateBar pick={pick} earliest={earliest}>{notes}</DateBar>;
-      })()}
-      <div className="legend-row">
-        {/* an unseen chip holds the row's height until the inverters land (SOLAR-221) */}
-        {invs == null && <span className="legend-chip" style={{ visibility: 'hidden' }} aria-hidden="true">{' '}</span>}
-        {shown.map((inv, k) => (
-          <LegendChip key={inv.sn} color={color(k)} label={nInv > 1 ? name(inv) : (isTemp ? 'AC side' : 'Voltage')}
-            value={isTemp ? fmtC(valAt(inv, 'ac')) : fmtV(valAt(inv, 'v'))} active />
-        ))}
-        {isTemp && shown.filter(i => !i.dcFlat).map((inv, k) => (
-          <LegendChip key={inv.sn + 'dc'} color={color(shown.indexOf(inv))} label={(nInv > 1 ? name(inv) + ', ' : '') + 'DC side'} value={fmtC(valAt(inv, 'dc'))} active />
-        ))}
-        {!isTemp && fInv && <LegendChip color={fColor} label={freqLabel} value={fmtHz(fVal)} active />}
-      </div>
-      {/* today before the first six-hourly fetch: a short note, not a chart-high empty box (SOLAR-411) */}
-      <div className="chart-area" ref={ref} style={{ position: 'relative', height: nInv === 0 && invs != null && isToday ? 120 : height }}>
-        {nInv === 0 ? <ChartPlaceholder height={invs != null && isToday ? 120 : height} loading={invs == null} text={emptyMsg} /> : (
+    <ChartShell today={isToday} bar={bar} chips={chips} plotRef={ref} height={h} loading={invs == null} empty={emptyMsg}
+      plot={nInv > 0 && (
           <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
             onMouseMove={onMove} onMouseLeave={() => setHover(null)}
             onTouchStart={e => e.touches[0] && setHover(idxFromPointer(e.touches[0].clientX, e.currentTarget, m, innerW, lastIdx))}
@@ -541,10 +552,9 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
             ))}
             {hp != null && <line x1={x(hp)} x2={x(hp)} y1={m.t - 8} y2={m.t + innerH} stroke="rgba(var(--ink-rgb),0.25)" />}
           </svg>
-        )}
-        {tooltip()}
-      </div>
-    </div>
+      )}>
+      {tooltip()}
+    </ChartShell>
   );
 }
 export { InverterHistoryChart };
@@ -839,24 +849,15 @@ function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGri
     : isToday && silent ? 'No readings today.'
     : isToday ? emptyText(plantNow.days, 'Loading today’s data…') : pastMsg;
 
+  // No count of missing minutes: most are single minutes inside a five-minute bucket the graph
+  // cannot show, and a hole long enough to matter already breaks the lines.
   return (
-    <div className="hv-root" data-today={isToday || undefined}>
-      <DateBar pick={pick} earliest={earliest} locked={locked} />
-      {/* No count of missing minutes: most are single minutes inside a five-minute bucket
-          the graph cannot show, and a hole long enough to matter already breaks the lines. */}
-
-      <div className="legend-row">
-        {legend.map(([k, l, c]) => <LegendChip key={k} color={c} label={l} value={chipVal(k)} active={vis[k]} onClick={() => toggle(k)} />)}
-      </div>
-
-      <div className="chart-area" ref={ref} style={{ position: 'relative', height: height }}>
-        {hasData ? renderDay()
-          // still fetching: hold the chart's shape rather than printing "Loading…"
-          : <ChartPlaceholder height={height} loading={loading || (isToday && !dayData)} text={emptyMsg} />}
-        {tooltip()}
-        {rangeSummary()}
-      </div>
-    </div>
+    <ChartShell today={isToday} bar={<DateBar pick={pick} earliest={earliest} locked={locked} />} plotRef={ref} height={height}
+      chips={legend.map(([k, l, c]) => ({ key: k, color: c, label: l, value: chipVal(k), active: vis[k], onClick: () => toggle(k) }))}
+      plot={hasData && renderDay()} loading={loading || (isToday && !dayData)} empty={emptyMsg}>
+      {tooltip()}
+      {rangeSummary()}
+    </ChartShell>
   );
 }
 
