@@ -622,16 +622,6 @@ export async function trackSent(row: Row, send = track) {
   if (!row.user_id) return;
   const id = String(row.id), at = new Date().toISOString();
   if (row.data.billing) await send("account_email_sent_done", row.user_id, `msg:${id}`, at, { kind: row.kind });
-  if (row.kind === "winback") await send("winback_email_sent_done", row.user_id, id, at, { plan: row.data.from });
-  // SOLAR-243: a paid plan ended. Each email goes once per end: a cancel that ran
-  // out (winback, 0144) or a failed payment that ended it (bill_free).
-  if (row.kind === "winback" || row.kind === "bill_free") {
-    await send("plan_cancelled", row.user_id, id, at, { plan: row.data.from, reason: row.kind === "winback" ? "cancelled" : "unpaid" });
-  }
-  // SOLAR-475
-  if (row.kind === "report_week" && row.data.freeWeekEnds === true) await send("free_week_ended_email_sent_done", row.user_id, id, at, {});
-  // SOLAR-552, SOLAR-559
-  if (row.kind.startsWith("unpaid_")) await send(`${row.kind}_email_sent_done`, row.user_id, id, at, {});
   // SOLAR-319
   if (row.kind === "need_a_hand") await send("need_a_hand_email_sent_done", row.user_id, id, at, { choose: row.data?.choose === true });
   // SOLAR-474
