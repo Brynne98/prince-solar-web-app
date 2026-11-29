@@ -40,6 +40,7 @@ Web (`public/*.jsx`):
 | Event | Sent when |
 |---|---|
 | `screen_viewed` | A screen or tab opens (`screen`: the page id; Settings is `prefs`, `account`, `notifications`, `plants`, `billing`, `plans` since SOLAR-513) |
+| `app_reloaded_for_update` | An app left open across a release reloaded itself into the new one (`from`, `to`: versions; `ok`: false when the page still loaded the old one). Sent after the reload (SOLAR-709) |
 | `sign_up_done` | First sign-in of a new account (`method`) |
 | `sign_in_done` | Signed in (`method`: `password`, `google`) |
 | `sign_out_done` | Signed out |

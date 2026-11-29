@@ -9,7 +9,7 @@ import { BusyButton, Segmented, Skeleton, Tip, dayText, fmtTime, moneySymbol, pl
 import { READ_FRESH_MS, dayFor, fetchDay, fetchEnergy, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
-import { browser, createPlantStore, pageClock } from './plant-store.mjs';
+import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
 
 export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" /></svg>;
@@ -1439,6 +1439,31 @@ const store = createPlantStore({
   saved: (s) => { if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null })); } catch (e) {} },
   ...browser,
 }, pageClock);
+// An app left open (the home-screen app most of all) keeps running the code it opened with
+// after a release (SOLAR-709). config.js is the file the release checks for its version.
+const UPDATE_KEY = 'ps.update';
+watchRelease(pageClock, {
+  version: window.APP_VERSION,
+  live: () => fetch('/config.js', { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).then(t => t.match(/APP_VERSION = '([^']+)'/)?.[1]),
+  quiet: () => !document.querySelector('dialog[open], [role="dialog"], .save-bar.dirty')
+    && !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'),
+  // once per new version in a tab, so a page that still loads the old one doesn't reload again
+  reload: (to) => {
+    try {
+      if (JSON.parse(sessionStorage.getItem(UPDATE_KEY) || '{}').to === to) return;
+      sessionStorage.setItem(UPDATE_KEY, JSON.stringify({ from: window.APP_VERSION, to }));
+    } catch (e) { return; }
+    location.reload();
+  },
+});
+// after that reload: the event, once (ok: false when the page still runs the old version)
+try {
+  const u = JSON.parse(sessionStorage.getItem(UPDATE_KEY) || 'null');
+  if (u && !u.sent) {
+    window.track?.('app_reloaded_for_update', { from: u.from, to: u.to, ok: window.APP_VERSION === u.to });
+    sessionStorage.setItem(UPDATE_KEY, JSON.stringify({ ...u, sent: true }));
+  }
+} catch (e) {}
 const usePlantStore = () => React.useSyncExternalStore(store.subscribe, store.get);
 // signed out from any page (Setup too): nothing of this user is kept
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') store.stop(); });

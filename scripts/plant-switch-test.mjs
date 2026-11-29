@@ -60,4 +60,6 @@ await test('a shared answer from before A, B, A is not handed to the second A', 
   eq([(await a1).stale, (await a2).ok], [true, []]);
 });
 
-if (failed) { console.log(failed + ' failed'); process.exit(1); }
+if (failed) console.log(failed + ' failed');
+// the app's page clock (pageClock, SOLAR-709) keeps a timer armed, as on a page
+process.exit(failed ? 1 : 0);

@@ -2,7 +2,7 @@
 // SOLAR-707: the screens' one clock and one store (public/plant-store.mjs), on a fake clock.
 // Run by `npm test`; exit 1 on a failure.
 import assert from 'node:assert/strict';
-import { createClock, createPlantStore, plantSecond, MERGE_MS } from '../public/plant-store.mjs';
+import { createClock, createPlantStore, newer, plantSecond, watchRelease, MERGE_MS } from '../public/plant-store.mjs';
 import { RETRY_MS } from '../public/live-retry.mjs';
 
 // a fake clock: timers run when the test moves time on
@@ -243,6 +243,38 @@ await test('a wake that swallows the minute tick keeps its 5 s retry', async () 
   const a = t.asks.snapshot;
   await t.env.advance(RETRY_MS + MERGE_MS + 300);
   assert.ok(t.asks.snapshot > a, 'asked again 5 s later');
+});
+
+await test('SOLAR-709: newer() compares releases', async () => {
+  assert.equal(newer('v0.69.0', 'v0.68.0'), true);
+  assert.equal(newer('v0.68.10', 'v0.68.9'), true);
+  assert.equal(newer('v1.0.0', 'v0.99.99'), true);
+  assert.equal(newer('v0.68.0', 'v0.68.0'), false);
+  assert.equal(newer('v0.67.9', 'v0.68.0'), false, 'an older one (a rollback) does not reload');
+  assert.equal(newer(undefined, 'v0.68.0'), false);
+  assert.equal(newer('<html>', 'v0.68.0'), false);
+});
+
+await test('SOLAR-709: a newer release reloads on coming back and on the 5th minute, only when quiet', async () => {
+  const env = fakeTime(Date.UTC(2026, 10, 29, 10, 3, 0));
+  const clock = createClock(env);
+  clock.setSecond(plantSecond(1));
+  let live = 'v0.68.0', quiet = true, checks = 0;
+  const reloads = [];
+  watchRelease(clock, { version: 'v0.68.0', live: async () => (checks++, live), quiet: () => quiet, reload: (v) => reloads.push(v) });
+  env.handlers.visibilitychange(); await env.advance(MERGE_MS + 10);
+  assert.equal(checks, 1, 'checked on coming back, with no plant store running');
+  assert.equal(reloads.length, 0, 'same version: no reload');
+  live = 'v0.69.0'; quiet = false;
+  env.handlers.online(); await env.advance(MERGE_MS + 10);
+  assert.equal(reloads.length, 0, 'a pop-up or form is open: no reload');
+  await env.advance(plantSecond(1) + 100);
+  await env.advance(60000);
+  assert.equal(checks, 2, 'plain minutes (10:03, 10:04) do not check');
+  quiet = true;
+  await env.advance(60000);
+  assert.equal(checks, 3, 'the 5th minute checks');
+  assert.deepEqual(reloads, ['v0.69.0'], 'reloads into the new version');
 });
 
 console.log('plant store: ' + n + ' checks passed');

@@ -138,6 +138,8 @@ that should ask again after each update, `requestStates()` for the plant states,
 for anything outside the store that follows the minute and coming back (the logins' re-read).
 Asks within 300 ms are one update, committed at once. No screen adds its own interval or
 `visibilitychange` listener for readings (`npm test` refuses one). Tested in `scripts/plant-store-test.mjs`.
+`watchRelease(clock, io)` reloads a page left open across a release (SOLAR-709), signed in or not: on coming back
+and each 5th minute of `pageClock` it reads the live `config.js` version; `newer(live, mine)` past this page's reloads it once nothing is open.
 Errors go to PostHog through `config.js`: `window.reportClientError(err, props)` for a
 crash, `window.reportServerError(name, error, status)` for a failed Supabase call (`must()`
 and the sign-in screens already call it; it drops refusals and offline).

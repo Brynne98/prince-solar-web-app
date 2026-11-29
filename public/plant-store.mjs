@@ -82,6 +82,25 @@ export const pageClock = createClock({ ...browser, listen: (ev, fn) => {
   return () => at.removeEventListener(ev, fn);
 } });
 
+// SOLAR-709: true when the live version (`v1.2.3`) is past this page's. Anything unreadable is not.
+export function newer(live, mine) {
+  const parts = (v) => /^v?\d+\.\d+\.\d+$/.test(v || '') ? v.replace(/^v/, '').split('.').map(Number) : null;
+  const a = parts(live), b = parts(mine);
+  if (!a || !b) return false;
+  const i = a.findIndex((x, k) => x !== b[k]);
+  return i >= 0 && a[i] > b[i];
+}
+
+// An app left open across a release keeps the old code (SOLAR-709). On coming back and every
+// 5th minute (a wall display never goes away) on the page's clock, signed in or not: a newer
+// release reloads the page when nothing is open, else the next beat tries again.
+// io: version (this page's), live() (the one served now), quiet() (nothing open to lose), reload(live).
+export function watchRelease(clock, io) {
+  return clock.on(b => {
+    if (b.kind === 'wake' || b.fifth) io.live().then(v => { if (newer(v, io.version) && io.quiet()) io.reload(v); }, () => {});
+  });
+}
+
 // io: snapshot(), day(), energy(period), notifs(), states() (promises); isStale(e); freshMs;
 // stamp(state) (when the periods are worth asking again); thin(state) (today has no line yet:
 // ask its series each minute); turnDay(day) (the new day's empty series, at the plant's
