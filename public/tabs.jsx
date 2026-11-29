@@ -961,8 +961,14 @@ function useShownDay(pick, today, refreshKey) {
   // The day's total as its 30-day bar has it: the inverter's own counter, or the live figure
   // today; undefined outside the 30. The total of the day on screen, not the day picked: while
   // a picked day loads, the old day's split stays, and the new day's total put wrong figures
-  // in Where it went for a moment (SOLAR-710).
-  const total = (daily, field, live) => (withLiveToday(daily, pick.todayStr, field, live).find(r => r.date === view.date) || {})[field];
+  // in Where it went for a moment (SOLAR-710). While a Refresh or a saved setting loads the
+  // 30 days again (null), the last ones stay: without them the split showed its unscaled
+  // 5-minute sums and Grid dropped its Sent out line until they came back.
+  const lastDaily = React.useRef(null);
+  const total = (daily, field, live) => {
+    if (daily) lastDaily.current = daily; else if (daily === null) daily = lastDaily.current;
+    return (withLiveToday(daily, pick.todayStr, field, live).find(r => r.date === view.date) || {})[field];
+  };
   // a today held past the plant's midnight, while a picked day loads, is yesterday by name
   return { view, dim, day, total, points: (day && day.points) || [], dayWord: view.isToday && view.date === pick.todayStr ? 'today' : dayText(view.date) };
 }

@@ -63,8 +63,10 @@ await test('a shared answer from before A, B, A is not handed to the second A', 
 // SOLAR-710: while a picked day loads, the day on screen stays, and Where it went must scale
 // its split to that day's total, not the picked day's
 await test('a day still loading leaves the shown day its own total', async () => {
-  const ref = { current: { isToday: false, date: '2026-11-28', data: { points: [], totals: {} } } };
-  globalThis.reactStub = { useState: (v) => [v, () => {}], useEffect() {}, useRef: () => ref };
+  // the hook's refs in its order: the day on screen, then the last 30 days' totals
+  const ref = { current: { isToday: false, date: '2026-11-28', data: { points: [], totals: {} } } }, last = { current: null };
+  let n = 0;
+  globalThis.reactStub = { useState: (v) => [v, () => {}], useEffect() {}, useRef: () => (n++ % 2 ? last : ref) };
   try {
     const daily = [{ date: '2026-11-27', pv: 25.8 }, { date: '2026-11-28', pv: 25.0 }, { date: '2026-11-30', pv: 1 }];
     const s = ctx.useShownDay({ date: '2026-11-27', todayStr: '2026-11-30', isToday: false }, null, 0);
@@ -75,6 +77,8 @@ await test('a day still loading leaves the shown day its own total', async () =>
     // and past the plant's midnight it is named by its date, as its figures are that day's
     const late = ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-12-01', isToday: false }, null, 0);
     eq([late.dayWord === 'today', late.total(daily, 'pv', 3)], [false, 1]);
+    // a Refresh clears the 30 days while they load again: the last ones stay; a failed load doesn't
+    eq([late.total(null, 'pv', 3), late.total(false, 'pv', 3)], [1, undefined]);
   } finally { delete globalThis.reactStub; }
 });
 
