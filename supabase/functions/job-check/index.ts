@@ -14,15 +14,15 @@ type Inputs = {
   jobs: Job[];
   calls?: Call[];
   vendor: { calls: number; failed: number; since: string | null };
-  email: { waiting: number; oldest_due: string | null };
+  /** kinds with rows no msg.kinds row routes (SOLAR-672): email still queued, pop-up never handled;
+   *  absent before 0296 (function deployed first), which keeps the state */
+  unset_kinds?: { channel: string; kind: string; waiting: number; oldest: string }[];
   checks: Record<string, { failing: boolean; since: string }>;
   signin?: Record<string, number> | null;
   /** billing.alerts() (0246); null when it could not be read */
   billing?: BillingAlert[] | null;
   /** job_check_partitions() (0249): whole UTC days from today each table covers; null when not read */
   partitions?: { table: string; days: number }[] | null;
-  /** job_check_push() (0257): pop-ups due over 5 minutes and not sent; null when not read */
-  push?: { waiting: number; oldest: string | null } | null;
   /** job_check_msg() (0261): per outbox channel and lane in use; null when not read */
   msg?: MsgLane[] | null;
   /** history.stuck() (SOLAR-686 H10): the History queue stopped; null when not read */
@@ -146,13 +146,9 @@ export function judge(i: Inputs): Verdict[] {
     out.push({ name: "signin-email", job: "signin-email", failing: failed > 0,
                detail: { failed_last_hour: failed, sent_last_hour: sent, statuses: i.signin } });
   }
-  out.push({ name: "email-queue", job: "notify-email", failing: i.email.waiting > 0,
-             detail: { waiting: i.email.waiting, oldest_due: i.email.oldest_due } });
-  // notify-push answering but sending nothing (SOLAR-645). Not read (null) keeps the state.
-  if (i.push) {
-    out.push({ name: "push-queue", job: "notify-push", failing: i.push.waiting > 0,
-               detail: { waiting: i.push.waiting, oldest: i.push.oldest } });
-  }
+  // A kind with no msg.kinds row for a channel: nothing sends it (SOLAR-672). Stuck sends are msg:*.
+  if (i.unset_kinds) out.push({ name: "kind-not-set-up", job: "msg-kinds", failing: i.unset_kinds.length > 0,
+                                detail: { kinds: i.unset_kinds } });
   // Message outbox (SOLAR-645): one check per channel and lane. Not read (null) keeps the state.
   for (const m of i.msg ?? []) {
     const stuck = m.oldest != null && Date.parse(i.now) - Date.parse(m.oldest) > MSG_STUCK_MS;
@@ -180,7 +176,7 @@ export function judge(i: Inputs): Verdict[] {
                             detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
   // A failing check whose shard or job is gone (fewer shards, job unscheduled) clears.
   for (const [name, c] of Object.entries(i.checks)) {
-    if (c.failing && name !== "signin-email" && name !== "push-queue" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !name.startsWith("billing:") && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
+    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !name.startsWith("billing:") && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
       const job = name.startsWith("poll:") ? "poll" : name.startsWith("msg:push:") ? "notify-push"
         : name.startsWith("msg:") ? "notify-email" : name.replace(/^(cron|call):/, "");
       out.push({ name, job, failing: false, detail: { gone: true } });
@@ -208,10 +204,6 @@ if (import.meta.main) serve("job-check", async (req) => {
     noteError("job_check_partitions", e, { hourly: true });
     return null;
   }) as Inputs["partitions"];
-  i.push = await rpc("job_check_push").catch((e) => {
-    noteError("job_check_push", e, { hourly: true });
-    return null;
-  }) as Inputs["push"];
   i.history = await rpc("history_jobs", { p_cmd: "stuck" }).catch((e) => {
     noteError("job_check_history", e, { hourly: true });
     return null;

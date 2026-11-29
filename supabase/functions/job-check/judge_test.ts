@@ -2,7 +2,7 @@
 import { judge } from "./index.ts";
 
 const base = { now: "2026-11-10T21:00:00Z", shards: [], jobs: [], vendor: { calls: 0, failed: 0, since: null },
-               email: { waiting: 0, oldest_due: null }, checks: {} };
+               unset_kinds: [], checks: {} };
 const pick = (v: ReturnType<typeof judge>, n: string) => v.find((x) => x.name === n);
 const eq = (a: unknown, b: unknown, what: string) => { if (a !== b) throw new Error(`${what}: ${a} !== ${b}`); };
 
@@ -38,19 +38,24 @@ Deno.test("partitions: under 6 days covered fails, 6 passes, not read keeps the 
   eq(pick(kept, "partitions:readings"), undefined, "kept");
 });
 
-Deno.test("notify workers (0257): both calls watched; push backlog fails, clears, not read keeps", () => {
+Deno.test("notify workers (0257): both calls watched", () => {
   const v = judge({ ...base, calls: [
     { fn: "notify-email", failing: false, result: null, error: null, last_call: base.now, failed_1h: 0 },
     { fn: "notify-push", failing: true, result: "timeout", error: null, last_call: base.now, failed_1h: 1 },
-  ], push: { waiting: 3, oldest: base.now } });
+  ] });
   eq(pick(v, "call:notify-email")?.failing, false, "email call");
   eq(pick(v, "call:notify-push")?.failing, true, "push call");
-  eq(pick(v, "push-queue")?.failing, true, "push backlog");
-  eq(pick(v, "push-queue")?.job, "notify-push", "push job");
-  eq(pick(v, "email-queue")?.job, "notify-email", "email job");
-  eq(pick(judge({ ...base, push: { waiting: 0, oldest: null } }), "push-queue")?.failing, false, "clear");
-  const kept = judge({ ...base, push: null, checks: { "push-queue": { failing: true, since: base.now } } });
-  eq(pick(kept, "push-queue"), undefined, "kept");
+});
+
+Deno.test("kind not set up (SOLAR-672): a kind's unsent rows fail it, none clears; the old checks clear", () => {
+  const v = judge({ ...base, unset_kinds: [{ channel: "push", kind: "grid_down", waiting: 2, oldest: base.now }] });
+  eq(pick(v, "kind-not-set-up")?.failing, true, "unset");
+  eq(pick(v, "kind-not-set-up")?.job, "msg-kinds", "job");
+  eq(pick(judge(base), "kind-not-set-up")?.failing, false, "clear");
+  eq(pick(judge({ ...base, unset_kinds: undefined }), "kind-not-set-up"), undefined, "not read keeps");
+  const old = judge({ ...base, checks: { "push-queue": { failing: true, since: base.now }, "email-queue": { failing: true, since: base.now } } });
+  eq(pick(old, "push-queue")?.failing, false, "push-queue gone");
+  eq(pick(old, "email-queue")?.failing, false, "email-queue gone");
 });
 
 Deno.test("message outbox (0261): a lane stuck over 5 min or with expired rows fails; not read keeps", () => {
