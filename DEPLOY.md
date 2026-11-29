@@ -30,9 +30,17 @@ functions stay backward-compatible with the frontend still live.
 (`window.APP_VERSION`) and in `supabase/functions/_shared/errors.ts` (`APP_VERSION`); `npm test`
 fails while they differ. Commit, push to main, wait for the checks.
 
-**Backup**, before any release with a migration: Supabase keeps daily backups (Pro). Also dump
-to this Mac, outside the repo (it is public): `supabase db dump --remote=<ref> -f <dir>/schema.sql`
-and `supabase db dump --remote=<ref> --data-only -f <dir>/data.sql`.
+**Backup** (rule since 29 Nov, SOLAR-705). Supabase's automatic daily backup is the base: Pro keeps
+7 days (`supabase backups list --remote=<ref>` shows them; PITR is off). A dump to this Mac is taken
+only when a migration deletes or rewrites existing rows, or drops a table or column. Then dump only
+the tables that migration touches, plus the ones that can't be refilled: `billing.*`, `auth.users`,
+`public.plant_config`, `plants.plants`, `plants.logins`, `plants.login_plants`. Never the reading
+tables (readings, strings, agg_*, inverter_history, plant_energy): they refill from the brand or sit
+in the daily backup. Outside the repo (it is public):
+`supabase db dump --remote=<ref> --data-only -s <schemas of those tables> -x <reading tables, comma separated> -f ~/Backups/prince-solar/<date>-pre-<nnnn>/data.sql`
+(the CLI picks schemas with `-s` and leaves tables out with `-x`; it has no flag to pick one table).
+A migration that only creates tables, adds columns or replaces functions needs no dump.
+`npm run release` takes no backup itself.
 
 ## Running it
 
