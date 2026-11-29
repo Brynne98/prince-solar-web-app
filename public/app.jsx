@@ -9,7 +9,7 @@ import { BusyButton, Segmented, Skeleton, Tip, dayText, fmtTime, moneySymbol, pl
 import { READ_FRESH_MS, dayFor, fetchDay, fetchEnergy, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
-import { createPlantStore, pageClock } from './plant-store.mjs';
+import { browser, createPlantStore, pageClock } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
 
 export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" /></svg>;
@@ -1437,8 +1437,7 @@ const store = createPlantStore({
   turnDay: (day) => { plantNow.day = shiftDate(day, 1); return { date: plantNow.day, points: [], totals: {}, approx: false, peak: null }; },
   // for the offline page (offline.js, SOLAR-592)
   saved: (s) => { if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null })); } catch (e) {} },
-  now: () => Date.now(), setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t),
-  visible: () => document.visibilityState === 'visible',
+  ...browser,
 }, pageClock);
 const usePlantStore = () => React.useSyncExternalStore(store.subscribe, store.get);
 // signed out from any page (Setup too): nothing of this user is kept
@@ -1702,38 +1701,22 @@ function App({ links }) {
   const dataPage = !isSettings(tab) && tab !== 'system';
   // The account (its cards) is in before App mounts, so the skeleton stays up from the first
   // frame until the plant's first update, which brings everything at once (SOLAR-577, SOLAR-707).
-  if (!snap) {
-    return (
-      <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy steps={steps}
-        head={<>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
-          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
-        <BillCards notices={cards} tab={tab} />
-        {/* The Settings area never touches the snapshot: it draws for real. It sits in
-            the same slot as in the loaded page below, so the first reading doesn't remount
-            it (the Plan section flashed back to its outline). */}
-        <div className="page">
-          {!dataPage && settingsPage}
-          {dataPage && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
-        </div>
-      </Frame>
-    );
-  }
-
-  // the page greys when today's figures are not now: nothing reporting, or the login stopped (SOLAR-343)
-  const old = dataPage && plantStatus(snap, Date.now()).faded;
+  // The Settings area never touches the snapshot: it draws for real, in the same slot loading or
+  // loaded, so the first reading doesn't remount it (the Plan section flashed back to its outline).
+  // The page greys when today's figures are not now: nothing reporting, or the login stopped (SOLAR-343).
+  const old = !!snap && dataPage && plantStatus(snap, Date.now()).faded;
+  const Page = snap && { live: pages.LiveTab, solar: pages.SolarTab, home: pages.HomeTab, grid: pages.GridTab, inverters: pages.InvertersTab }[tab];
   return (
-    <Frame tabs={TABS} tab={tab} onTab={go} account={account} steps={steps}
-      head={<>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} onReconnect={() => openSettings('connection')} />{bell}</>}>
+    <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
+      head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} onReconnect={() => openSettings('connection')} />{bell}</>
+        : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
+          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
       <BillCards notices={cards} tab={tab} />
-      {tab === 'live' && <GridAskCard snap={snap} plantId={plantId} onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} />}
+      {snap && tab === 'live' && <GridAskCard snap={snap} plantId={plantId} onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} />}
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
-        {tab === 'live' && <pages.LiveTab snap={snap} today={today} energy={energy} onNeedEnergy={store.need} refreshKey={refreshKey}
-          onOpenSettings={openSettings} />}
-        {tab === 'solar' && <pages.SolarTab alertDay={openDay} snap={snap} energy={energy} onNeedEnergy={store.need} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
-        {tab === 'home' && <pages.HomeTab snap={snap} energy={energy} onNeedEnergy={store.need} today={today} refreshKey={refreshKey} />}
-        {tab === 'grid' && <pages.GridTab alertDay={openDay} snap={snap} energy={energy} onNeedEnergy={store.need} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
-        {tab === 'inverters' && <pages.InvertersTab snap={snap} today={today} refreshKey={refreshKey} />}
+        {dataPage && !snap && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
+        {Page && <Page snap={snap} today={today} energy={energy} onNeedEnergy={store.need} refreshKey={refreshKey} onOpenSettings={openSettings} alertDay={openDay} />}
       </div>
     </Frame>
   );

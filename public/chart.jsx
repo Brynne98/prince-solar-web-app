@@ -307,10 +307,6 @@ function seriesArea(from, to, x, yAt, base) {
   const b = base.toFixed(1);
   return runs.map(r => 'M' + r.join(' L') + ` L${r[r.length - 1].split(' ')[0]} ${b} L${r[0].split(' ')[0]} ${b} Z`).join(' ');
 }
-// A day chart with nothing to draw: a shimmer at its height while it loads, else why it's empty.
-function ChartPlaceholder({ height, loading, text }) {
-  return loading ? <Skeleton h={height} r={12} /> : <div className="chart-empty" style={{ height }}>{text}</div>;
-}
 // A chart's legend: a chip per series ({ key, color, label, value, active, onClick }). While the
 // series are on their way an unseen chip holds the row's height (SOLAR-221).
 export function Legend({ chips = [], hold = false }) {
@@ -322,15 +318,15 @@ export function Legend({ chips = [], hold = false }) {
   );
 }
 // One day chart's frame (SOLAR-707): the date bar, the legend and the plot area. A chart brings
-// its `plot` (null while it has nothing to draw: the placeholder holds the shape, a skeleton
-// while `loading`, else `empty` in words) and its hover cards as children.
+// its `plot` (null while it has nothing to draw: a shimmer at its height while `loading`, else
+// `empty` in words) and its hover cards as children.
 function ChartShell({ today, bar, chips, plotRef, height, plot, loading, empty, children }) {
   return (
     <div className="hv-root" data-today={today || undefined}>
       {bar}
       <Legend chips={chips} hold={loading} />
       <div className="chart-area" ref={plotRef} style={{ position: 'relative', height }}>
-        {plot || <ChartPlaceholder height={height} loading={loading} text={empty} />}
+        {plot || (loading ? <Skeleton h={height} r={12} /> : <div className="chart-empty" style={{ height }}>{empty}</div>)}
         {children}
       </div>
     </div>

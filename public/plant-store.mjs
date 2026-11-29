@@ -73,18 +73,14 @@ export function createClock(env) {
   };
 }
 
-// The browser's clock, shared by the store and the logins' re-read (link.jsx).
-export const pageClock = createClock({
-  now: () => Date.now(),
-  setTimeout: (f, ms) => setTimeout(f, ms),
-  clearTimeout: (t) => clearTimeout(t),
-  visible: () => document.visibilityState === 'visible',
-  listen: (ev, fn) => {
-    const at = ev === 'online' ? window : document;
-    at.addEventListener(ev, fn);
-    return () => at.removeEventListener(ev, fn);
-  },
-});
+// The browser's time and timers, and its clock, shared by the store and the logins' re-read (link.jsx).
+export const browser = { now: () => Date.now(), setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t),
+  visible: () => document.visibilityState === 'visible' };
+export const pageClock = createClock({ ...browser, listen: (ev, fn) => {
+  const at = ev === 'online' ? window : document;
+  at.addEventListener(ev, fn);
+  return () => at.removeEventListener(ev, fn);
+} });
 
 // io: snapshot(), day(), energy(period), notifs(), states() (promises); isStale(e); freshMs;
 // stamp(state) (when the periods are worth asking again); thin(state) (today has no line yet:

@@ -82,14 +82,6 @@ function WiwBodySkeleton() {
     </div>
   );
 }
-function WiwSkeleton({ title, info }) {
-  return (
-    <Card className="wiw">
-      <SectionTitle>{titled(title, 'today')}<InfoDot text={info} /></SectionTitle>
-      <WiwBodySkeleton />
-    </Card>
-  );
-}
 
 // A readout whose number hasn't arrived. The label is static and draws for real.
 function skelVal(w) {
@@ -1036,27 +1028,32 @@ function periodTrend(snap, period, key, word, invert) {
   return <><TrendBadge t={t} invert={invert} title={'vs ' + word} />{words}</>;
 }
 
-// Six tiles, the day's chart, the month's bars and the pair of cards under them. PANELS is
-// left out: a plant may report no strings at all, and the card sits below the fold anyway.
-function SolarSkeleton() {
-  // Without a panel size the line is "Set panel capacity", one line: the tab remembers which.
-  const noKwp = (() => { try { return localStorage.getItem('synsynk.kwpSet') === '0'; } catch (e) { return false; } })();
+// Solar, Home and Grid while their first answer is on its way: six tiles, the day's chart, the
+// last 30 days' bars and where the day went. Solar's PANELS is left out: a plant may report no
+// strings at all, and the card sits below the fold anyway. The first tile holds two lines where
+// the live one runs to two on a phone ("30% of your 15.9 kW of panels", "40% from solar right
+// now"); Solar without a panel size says "Set panel capacity", one line: the tab remembers which.
+const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
+function EnergySkeleton({ tab }) {
+  const word = tab.toUpperCase(), grid = tab === 'grid';
+  const two = tab === 'home' || (tab === 'solar' && (() => { try { return localStorage.getItem('synsynk.kwpSet') !== '0'; } catch (e) { return true; } })());
   return (
     <div className="stack solar-tab">
       <div className="solar-stats">
-        {/* "30% of your 15.9 kW of panels" runs to two lines on a phone, so Solar now
-            holds two there; the rest hold one. */}
-        {['SOLAR NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map(l => <StatTile key={l} label={l} loading sub={l === 'SOLAR NOW' && !noKwp ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
+        {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
+          .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
       </div>
-      <Card>
-        <SectionTitle>{titled('SOLAR', 'today')}</SectionTitle>
+      <Card className={grid ? 'grid-day' : undefined}>
+        <SectionTitle right={grid ? NBSP : undefined}>{titled(word, 'today')}{grid && <InfoDot text={GRID_DAY_INFO} />}</SectionTitle>
         <DayChartSkeleton />
       </Card>
       <div className="solar-row">
-        <WiwSkeleton title="WHERE IT WENT" info={WIW_INFO.solar} />
+        <Card className="wiw">
+          <SectionTitle>{titled(tab === 'home' ? 'WHERE IT CAME FROM' : 'WHERE IT WENT', 'today')}<InfoDot text={WIW_INFO[tab]} /></SectionTitle>
+          <WiwBodySkeleton />
+        </Card>
         <Card>
-          <SectionTitle right={RIGHT_HOLD}>{titled('SOLAR', 'last 30 days')}</SectionTitle>
+          <SectionTitle right={RIGHT_HOLD}>{titled(word, 'last 30 days')}</SectionTitle>
           <PlotSkeleton heights={[170, 220]} r={10} />
         </Card>
       </div>
@@ -1173,29 +1170,6 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
 // Built like Solar, for what the house used (SOLAR-151): now, today, week, month, year,
 // lifetime, the day's home power, the last 30 days, and where the day's use came from.
 
-function HomeSkeleton() {
-  return (
-    <div className="stack solar-tab">
-      <div className="solar-stats">
-        {/* "40% from solar right now" runs to two lines on a phone, as Solar's first tile does */}
-        {['HOME NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map(l => <StatTile key={l} label={l} loading sub={l === 'HOME NOW' ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
-      </div>
-      <Card>
-        <SectionTitle>{titled('HOME', 'today')}</SectionTitle>
-        <DayChartSkeleton />
-      </Card>
-      <div className="solar-row">
-        <WiwSkeleton title="WHERE IT CAME FROM" info={WIW_INFO.home} />
-        <Card>
-          <SectionTitle right={RIGHT_HOLD}>{titled('HOME', 'last 30 days')}</SectionTitle>
-          <PlotSkeleton heights={[170, 220]} r={10} />
-        </Card>
-      </div>
-    </div>
-  );
-}
-
 function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
   const a = snap.aggregate;
   const cfg = snap.config || {};
@@ -1281,28 +1255,6 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
 // Built like Solar: what was bought (now, today, week, month, year, lifetime), the day's grid
 // power both ways, and the last 30 days. The supply's voltage and frequency moved to
 // Equipment (SOLAR-71).
-
-// A connected plant is assumed until the snapshot says otherwise.
-function GridSkeleton() {
-  return (
-    <div className="stack solar-tab">
-      <div className="solar-stats">
-        {['GRID NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME'].map(l => <StatTile key={l} label={l} loading sub={NBSP} />)}
-      </div>
-      <Card className="grid-day">
-        <SectionTitle right={NBSP}>{titled('GRID', 'today')}<InfoDot text={'Above the line is power imported from the grid; below it is power exported.'} /></SectionTitle>
-        <DayChartSkeleton />
-      </Card>
-      <div className="solar-row">
-        <WiwSkeleton title="WHERE IT WENT" info={WIW_INFO.grid} />
-        <Card>
-          <SectionTitle right={RIGHT_HOLD}>{titled('GRID', 'last 30 days')}</SectionTitle>
-          <PlotSkeleton heights={[170, 220]} r={10} />
-        </Card>
-      </div>
-    </div>
-  );
-}
 
 function GridTab(props) {
   const a = props.snap.aggregate;
@@ -1419,7 +1371,7 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
         {/* the right line is always there (blank today) so the date bar under it never shifts on a phone */}
         <SectionTitle right={day && !noReadings && !view.isToday && peak ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
           {titled('GRID', chart ? chart.word : dayWord)}
-          <InfoDot text={'Above the line is power imported from the grid; below it is power exported.'} />
+          <InfoDot text={GRID_DAY_INFO} />
         </SectionTitle>
         <DateBar pick={pick} earliest={earliest}>
           <OutagePill mins={outageMin} what="Grid" />
@@ -2046,9 +1998,7 @@ function InvertersTab({ snap, today, refreshKey }) {
 // The shape to hold while the first snapshot is on its way. Trends and Settings never wait
 // on one — App draws those for real — so they have no skeleton here.
 function TabSkeleton({ tab, cfg }) {
-  return tab === 'solar' ? <SolarSkeleton />
-    : tab === 'home' ? <HomeSkeleton />
-    : tab === 'grid' ? <GridSkeleton />
+  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} />
     : tab === 'inverters' ? <InvertersSkeleton />
     : <LiveSkeleton cfg={cfg} />;
 }
