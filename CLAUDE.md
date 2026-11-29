@@ -30,7 +30,8 @@ npm run release
 ```
 
 It ships the database, then the functions, then the frontend, and stops at the first failure.
-A push to main publishes nothing (Cloudflare's build on push is off). Runbook: `DEPLOY.md`.
+A push to main publishes nothing (Cloudflare's build on push is off). `npm run release -- --frontend-only`
+ships the frontend alone (no function deploy; stops if a migration is pending). Runbook: `DEPLOY.md`.
 
 Nothing here is permission to run it. Push to main and release only on Brynne's explicit
 say-so, every time.
