@@ -268,7 +268,7 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
       }).catch(() => { pending = false; });
     };
     ask();
-    document.addEventListener('visibilitychange', ask);
+    document.addEventListener('visibilitychange', ask); // reuse-check: allow (the screen wake lock, not readings)
     return () => { gone = true; document.removeEventListener('visibilitychange', ask); if (lock) lock.release().catch(() => {}); };
   }, [wall]);
   // Both layouts are HTML at screen sizes, so on a wall the diagram is zoomed to fill the

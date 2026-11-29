@@ -177,7 +177,7 @@ export function useAccountWatch(acct) {
   const deleting = !!acct?.plants?.some(p => p.deleting);
   React.useEffect(() => {
     if (!fast && !held && !pastDue) return;
-    document.addEventListener('visibilitychange', readNow);
+    document.addEventListener('visibilitychange', readNow); // reuse-check: allow (billing's own watch, SOLAR-644)
     const t = fast && setInterval(readNow, 15000);
     return () => { document.removeEventListener('visibilitychange', readNow); clearInterval(t); };
   }, [fast, !!held, pastDue]);
@@ -986,8 +986,8 @@ export function LinkGate({ children, fallback = null }) {
       busy = true; refresh().finally(() => { busy = false; });
     };
     const timer = setInterval(again, 15000);
-    window.addEventListener('online', again);
-    document.addEventListener('visibilitychange', again);
+    window.addEventListener('online', again); // reuse-check: allow (signed out: no store yet)
+    document.addEventListener('visibilitychange', again); // reuse-check: allow (signed out: no store yet)
     return () => { clearInterval(timer); window.removeEventListener('online', again); document.removeEventListener('visibilitychange', again); };
   }, [stuck, refresh]);
 

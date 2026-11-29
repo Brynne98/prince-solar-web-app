@@ -131,6 +131,13 @@ a row of on/off settings (email and push preferences); `saveFlag` sends its own 
 `dayFor(day, date)` is a `fetchDay` series only when it is that day's (just past midnight today's can
 still be yesterday's, SOLAR-648); `realPoints(day)` counts its buckets with a reading (a line needs two).
 `dayPeak(day, 'pv' | 'load' | 'grid')` is the day's top minute and its time (SOLAR-676); never scan the 5-minute points for a peak.
+The plant on screen's readings, today's series, periods, alerts and plant states come from one
+store with one clock (`plant-store.mjs`, SOLAR-707): `store.request(reason)` (app.jsx) for every
+ask, `store.need(period)` for a period's rows, `useUpdates(fn)` for a page with answers of its own
+that should ask again after each update, `requestStates()` for the plant states, `pageClock.on(fn)`
+for anything outside the store that follows the minute and coming back (the logins' re-read).
+Asks within 300 ms are one update, committed at once. No screen adds its own interval or
+`visibilitychange` listener for readings (`npm test` refuses one). Tested in `scripts/plant-store-test.mjs`.
 Errors go to PostHog through `config.js`: `window.reportClientError(err, props)` for a
 crash, `window.reportServerError(name, error, status)` for a failed Supabase call (`must()`
 and the sign-in screens already call it; it drops refusals and offline).
@@ -149,6 +156,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `StatusBits` | The word of a status pill; no dot (SOLAR-556). |
 | `fmtAgo`, `readAgo`, `useNow` | "5 min ago", "Read 2 h ago", a ticking clock. |
 | `plantStatus` | A plant's status word, tone and reason, worded from the server's answer (`snap.state`, plants.now, SOLAR-705). Never work a state out in the browser: read the answer. |
+| `StatusPill` | A plant's status in a word by its `id`: the plant menu's rows and Settings > Plants. The plant on screen reads its snapshot, the others the store's plant states (SOLAR-697). |
 | `usesGrid(cfg)`, `YES_NO` | "Uses the grid" as the owner set it, else the server's off-grid or not; the Yes/No options (First steps and Settings). |
 | `StepField` | A number box with a unit, as in First steps. |
 | `stepNum`, `wholeNum`, `cfgFields`, `sumPatch` | Reading, checking and saving system config (size, panels, reserve, rate). |
@@ -171,6 +179,8 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `dayFace(s)` | "Today", "Yesterday" or the date. |
 | `seriesPath`, `seriesArea` | An SVG line or filled area from a series. |
 | `ChartPlaceholder` | A chart-sized box while loading or with nothing to show. |
+| `ChartShell` | A day chart's frame: date bar, legend, plot area; the chart brings `plot` (null while there is nothing to draw), `chips` and its hover cards (SOLAR-707). |
+| `Legend` | A chart's legend from `chips` ({ key, color, label, value, active, onClick }); `hold` keeps its height while the series load. |
 | `gridOffRuns`, `liveOffFrom`, `lastSlot`, `gridOffMinutes` | A day's grid-off band and minutes from the server's minutes (api_grid_today), grown to now from the server's outage start while the grid is off (SOLAR-421, SOLAR-705 G2). |
 
 ## Tabs and Settings (`tabs.jsx`)
