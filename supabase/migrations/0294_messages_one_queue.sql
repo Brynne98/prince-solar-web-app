@@ -17,6 +17,12 @@
 -- ---------------------------------------------------------------------------
 -- 1. Billing mail into the one queue
 -- ---------------------------------------------------------------------------
+-- One transaction: no billing email is written, taken or marked while its rows move. The old
+-- sender waits here, then finds its functions gone (its row stays in email_queue, sent by the
+-- new path).
+begin;
+lock table billing.outbox in exclusive mode;
+
 create type billing.mail as (
   account uuid, key text, invoice uuid, ref text, dedupe_key text, not_before timestamptz,
   expires_at timestamptz, ended_at timestamptz, created_at timestamptz);
@@ -31,7 +37,7 @@ drop function billing.outbox_guard(billing.outbox, timestamptz);
 drop function billing.plan_ended_facts(billing.outbox);
 drop function billing.outbox_put(uuid, text, uuid, text, text, timestamptz, timestamptz, timestamptz);
 
-CREATE OR REPLACE FUNCTION billing.mail_of(q public.email_queue)
+CREATE OR REPLACE FUNCTION billing.mail_of(q email_queue)
  RETURNS billing.mail
  LANGUAGE sql
  IMMUTABLE
@@ -167,7 +173,7 @@ begin
 end $function$;
 ;
 
-CREATE OR REPLACE FUNCTION billing.mail_check(q public.email_queue, p_at timestamp with time zone)
+CREATE OR REPLACE FUNCTION billing.mail_check(q email_queue, p_at timestamp with time zone)
  RETURNS text
  LANGUAGE plpgsql
  STABLE
@@ -187,7 +193,7 @@ begin
 end $function$;
 ;
 
-CREATE OR REPLACE FUNCTION billing.mail_facts(q public.email_queue, p_at timestamp with time zone)
+CREATE OR REPLACE FUNCTION billing.mail_facts(q email_queue, p_at timestamp with time zone)
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -562,68 +568,63 @@ begin
 end $function$;
 ;
 
-CREATE OR REPLACE FUNCTION billing.alerts(p_at timestamp with time zone DEFAULT now())
+CREATE OR REPLACE FUNCTION billing.outbox_sweep(p_at timestamp with time zone DEFAULT now())
  RETURNS jsonb
- LANGUAGE sql
- STABLE SECURITY DEFINER
+ LANGUAGE plpgsql
+ SECURITY DEFINER
  SET search_path TO 'billing', 'pg_temp'
 AS $function$
-  select coalesce(jsonb_agg(a order by a->>'kind', a->>'ref'), '[]'::jsonb) from (
-    select jsonb_build_object('kind', 'attempt_pending', 'ref', pa.reference, 'since', pa.created_at, 'status', pa.status) a
-      from billing.payment_attempts pa
-     where pa.status in ('created', 'pending', 'unknown') and pa.created_at <= p_at - interval '1 hour'
-    union all
-    select jsonb_build_object('kind', 'refund_failed', 'ref', r.reference, 'tries', r.tries, 'error', r.last_error)
-      from billing.refunds r where r.status = 'failed'
-    union all
-    -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry
-    -- moves not_before on, so a row that keeps failing would never look an hour late. A "back"
-    -- held for its "down" is not stuck; a stuck "down" counts on its own. Leased rows count.
-    select jsonb_build_object('kind', 'outbox_backlog', 'ref', 'msg_email', 'waiting', count(*), 'oldest_due', min(q.due_at))
-      from msg.outbox o join public.email_queue q on q.id = o.event_id
-     where o.channel = 'email' and o.status = 'queued' and q.due_at <= p_at - interval '1 hour'
-       and (q.pair_key is null or msg.email_down_state(q.user_id, q.pair_key) is distinct from 'wait')
-    having count(*) > 0
-    union all
-    -- the history checks run on the few plants the cheap tests leave (materialized: pushed down into
-    -- the plant scan they ran on every plant, 3 s of a pass with an 8 s limit, SOLAR-703)
-    select jsonb_build_object('kind', 'history_unprotected', 'ref', c.id::text, 'delete_at', c.delete_at)
-      from (select p.id, ps->'delete_at' delete_at
-              from plants.plant_info p cross join lateral billing.plant_state(p.id, p_at) ps
-              left join billing.plant_facts f on f.plant = p.id
-             where f.history_purged_at is null and ps->>'delete_at' is not null
-               and (ps->>'delete_at')::timestamptz <= p_at - interval '1 hour'
-             offset 0) c
-     where not billing.payment_hold(c.id, p_at) and billing.has_history(c.id)
-    union all
-    -- history no seat holds, the last seat closed over an hour ago: the delete job missed it
-    select jsonb_build_object('kind', 'history_unprotected', 'ref', c.id::text, 'closed_at', c.closed_at)
-      from (select p.id, max(se.closed_at) closed_at
-              from plants.plant_info p join billing.seats se on se.plant = p.id
-              left join billing.plant_facts f on f.plant = p.id
-             where f.history_purged_at is null
-               and not exists (select 1 from billing.seats o where o.plant = p.id and o.closed_at is null)
-             group by p.id
-            having max(se.closed_at) <= p_at - interval '1 hour'
-            offset 0) c
-     where not billing.payment_hold(c.id, p_at) and billing.has_history(c.id)
-    union all
-    select jsonb_build_object('kind', 'many_switches', 'ref', e.account::text, 'switches', count(*))
-      from billing.account_events e
-     where e.kind = 'set_chosen_plants' and e.at > p_at - interval '7 days' and e.at <= p_at
-       and e.before->'plants' is distinct from e.after->'plants'
-     group by e.account having count(*) > 6
-    union all
-    select jsonb_build_object('kind', 'job_quiet', 'ref', j.job, 'last_run_at', h.last_run_at)
-      from billing.switch_over so
-     cross join (values ('delete', interval '30 minutes'), ('history', interval '10 minutes'),
-                        ('billing-run', interval '26 hours')) j (job, quiet)
-      left join billing.job_heartbeats h on h.job = j.job
-     -- the delete job counts only once started (billing.start_delete_job, DEPLOY.md step 7)
-     where (j.job <> 'delete' or h.job is not null)
-       and coalesce(h.last_run_at, so.switched_at) <= p_at - j.quiet
-  ) x
-$function$;
+declare
+  a record;
+  st billing.status;
+  s jsonb;
+  n int := 0;
+  kept timestamptz;
+  d int;
+begin
+  if not billing.is_live() then return jsonb_build_object('live', false); end if;
+  for a in select id from billing.accounts loop
+    st := billing.account_status(a.id, p_at);
+    if st.state = 'trialing' and st.trial_ends_at - p_at <= interval '2 days' then
+      perform billing.outbox_put(a.id, 'trial_ends_soon', null, extract(epoch from st.trial_ends_at)::bigint::text,
+        'trial_ends_soon:' || a.id || ':' || extract(epoch from st.trial_ends_at)::bigint, p_at, st.trial_ends_at, p_at);
+    elsif st.state = 'ended' and st.access_ended_at is not null then
+      if st.access_ended_at = st.trial_ends_at and p_at < st.trial_ends_at + interval '2 days'
+         and not exists (select 1 from billing.subscriptions x where x.account = a.id) then
+        perform billing.outbox_put(a.id, 'trial_ended', null, extract(epoch from st.trial_ends_at)::bigint::text,
+          'trial_ended:' || a.id || ':' || extract(epoch from st.trial_ends_at)::bigint, p_at, p_at + interval '2 days', p_at);
+      end if;
+      foreach d in array array[14, 27] loop
+        if p_at >= st.access_ended_at + make_interval(days => d) and p_at < st.access_ended_at + make_interval(days => d + 2) then
+          s := billing.account_state(a.id, p_at);
+          kept := (select min((p->>'delete_at')::timestamptz) from jsonb_array_elements(s->'plants') p
+                    where (p->>'chosen')::boolean and (p->>'delete_at')::timestamptz > p_at);
+          if kept is not null then
+            perform billing.outbox_put(a.id, 'history_delete_soon', null, extract(epoch from kept)::bigint::text,
+              'history_delete_soon:' || d || ':' || a.id || ':' || extract(epoch from st.access_ended_at)::bigint,
+              p_at, kept, p_at);
+          end if;
+        end if;
+      end loop;
+    elsif st.state = 'past_due' then
+      perform billing.payment_reminder_put(a.id, st, p_at);                                    -- 0276
+    elsif st.state = 'active' and st.sub is not null and st.cancel_at is null then
+      if st.interval = 'year' and st.period_end - p_at <= interval '7 days' and st.period_end > p_at then
+        perform billing.outbox_put(a.id, 'renewal_soon', null, st.sub::text,
+          'renewal_soon:' || st.sub || ':' || extract(epoch from st.period_end)::bigint, p_at, st.period_end, p_at);
+      end if;
+      if st.period_end - p_at <= interval '30 days' and (billing.money_state(a.id, p_at, st.state)->>'card_expires_first')::boolean then
+        perform billing.outbox_put(a.id, 'card_expiring', null, (billing.active_method(a.id)).id::text,
+          'card_expiring:' || (billing.active_method(a.id)).id || ':' || extract(epoch from st.period_end)::bigint,
+          p_at, st.period_end, p_at);
+      end if;
+    end if;
+  end loop;
+  -- billing's emails wait in the one queue (SOLAR-682)
+  select count(*) into n from msg.outbox o where o.channel = 'email' and o.status = 'queued'
+     and o.kind in (select k.key from billing.outbox_kinds k);
+  return jsonb_build_object('queued', n);
+end $function$;
 ;
 
 CREATE OR REPLACE FUNCTION public.billing_jobs(p_cmd text, p_args jsonb DEFAULT '{}'::jsonb)
@@ -667,26 +668,42 @@ begin
 end $function$;
 ;
 
-CREATE OR REPLACE FUNCTION msg.folded(q email_queue, p_channel text)
+CREATE OR REPLACE FUNCTION private.readings_said_elsewhere(p_plant bigint)
  RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  -- A6 (SOLAR-682): "readings stopped" is not sent while the plant's stored reason (SOLAR-705 R3)
+  -- is one with its own message (plant gone, login refused, reconnected, brand down) or ours to fix
+  select exists (select 1 from plants.now n where n.plant = p_plant
+                  and n.answer->>'reason' in ('plant_gone', 'login_refused', 'reconnected', 'brand_down', 'our_side'))
+$function$;
+;
+
+CREATE OR REPLACE FUNCTION msg.folded(q email_queue, p_channel text)
+ RETURNS text
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
   -- A6 (SOLAR-682): a "readings back" is not sent when a "reconnected", "shared plant back" or
   -- "brand back" went to the same person on the same channel in the 30 min before the readings
-  -- returned (data.at), for the same gap. That other "back" already said it.
-  select q.kind = 'logger_back' and q.user_id is not null and exists (
-    select 1 from public.email_queue b join msg.outbox o on o.event_id = b.id and o.channel = p_channel
+  -- returned (data.at), for the same gap. That other "back" already said it. 'wait' while such a
+  -- "back" is still queued: both can clear in the same minute. null: send.
+  select case when q.kind = 'logger_back' and q.user_id is not null then (
+    select case when bool_or(o.status = 'sent' and o.done_at >= to_timestamp((q.data->>'at')::bigint) - interval '30 minutes')
+                  then 'said by another back'
+                when bool_or(o.status = 'queued') then 'wait' end
+      from public.email_queue b join msg.outbox o on o.event_id = b.id and o.channel = p_channel
      where b.user_id = q.user_id and b.pair_key is not null
        and (b.kind in ('relinked', 'share_back') or b.data ? 'brand')
-       -- the brand's "back" (data.brand) is one per person; a login's covers every plant on that login
-       and (b.data ? 'brand'
+       -- the brand's "back" (data.brand) is one per person, for that brand's plants; a login's
+       -- covers every plant on that login
+       and (b.data->>'brand' = plants.brand_of(q.plant_id)
             or exists (select 1 from plants.user_plants pu where pu.user_id = q.user_id and pu.plant_id = q.plant_id
                           and pu.account_id::text = b.data->>'account'))
-       and b.created_at >= to_timestamp((q.data->>'since')::bigint)
-       and o.status = 'sent'
-       and o.done_at >= to_timestamp((q.data->>'at')::bigint) - interval '30 minutes')
+       and b.created_at >= to_timestamp((q.data->>'since')::bigint)) end
 $function$;
 ;
 
@@ -701,7 +718,9 @@ AS $function$
            when q.id is null then 'event gone'
            -- billing's own holds and send-time check (SOLAR-682): 'wait' holds the row
            when b.why is not null then b.why
-           when msg.folded(q, 'email') then 'said by another back'
+           when msg.folded(q, 'email') is not null then msg.folded(q, 'email')
+           -- A6: the reason may have turned since it was queued (plants.now)
+           when q.kind = 'logger_stale' and private.readings_said_elsewhere(q.plant_id) then 'said by another message'
            -- kept in the app's bell, no email (notify build, SOLAR-415)
            when q.kind in ('batt_hot_back', 'bank_drift_back') then 'no email for this kind'
            when q.user_id is not null and private.email_switch_of(q.kind, q.data) is not null
@@ -756,7 +775,9 @@ AS $function$
   select case
            when p_o.expires_at <= now() then 'too old'
            when q.id is null then 'event gone'
-           when msg.folded(q, 'push') then 'said by another back'
+           when msg.folded(q, 'push') is not null then msg.folded(q, 'push')
+           -- A6: the reason may have turned since it was queued (plants.now)
+           when q.kind = 'logger_stale' and private.readings_said_elsewhere(q.plant_id) then 'said by another message'
            when q.plant_id is not null
                 and not exists (select 1 from plants.user_plants pu where pu.user_id = q.user_id and pu.plant_id = q.plant_id)
              then 'plant removed'
@@ -775,6 +796,71 @@ AS $function$
          end
     from (select 1) one
     left join public.email_queue q on q.id = p_o.event_id
+$function$;
+;
+
+CREATE OR REPLACE FUNCTION billing.alerts(p_at timestamp with time zone DEFAULT now())
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+  select coalesce(jsonb_agg(a order by a->>'kind', a->>'ref'), '[]'::jsonb) from (
+    select jsonb_build_object('kind', 'attempt_pending', 'ref', pa.reference, 'since', pa.created_at, 'status', pa.status) a
+      from billing.payment_attempts pa
+     where pa.status in ('created', 'pending', 'unknown') and pa.created_at <= p_at - interval '1 hour'
+    union all
+    select jsonb_build_object('kind', 'refund_failed', 'ref', r.reference, 'tries', r.tries, 'error', r.last_error)
+      from billing.refunds r where r.status = 'failed'
+    union all
+    -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry
+    -- moves not_before on, so a row that keeps failing would never look an hour late. A "back"
+    -- held for its "down", or held by billing (SOLAR-682), is not stuck; a stuck "down" counts on
+    -- its own. Leased rows count.
+    select jsonb_build_object('kind', 'outbox_backlog', 'ref', 'msg_email', 'waiting', count(*), 'oldest_due', min(q.due_at))
+      from msg.outbox o join public.email_queue q on q.id = o.event_id
+     where o.channel = 'email' and o.status = 'queued' and q.due_at <= p_at - interval '1 hour'
+       and msg.email_guard(o) is distinct from 'wait'
+    having count(*) > 0
+    union all
+    -- the history checks run on the few plants the cheap tests leave (materialized: pushed down into
+    -- the plant scan they ran on every plant, 3 s of a pass with an 8 s limit, SOLAR-703)
+    select jsonb_build_object('kind', 'history_unprotected', 'ref', c.id::text, 'delete_at', c.delete_at)
+      from (select p.id, ps->'delete_at' delete_at
+              from plants.plant_info p cross join lateral billing.plant_state(p.id, p_at) ps
+              left join billing.plant_facts f on f.plant = p.id
+             where f.history_purged_at is null and ps->>'delete_at' is not null
+               and (ps->>'delete_at')::timestamptz <= p_at - interval '1 hour'
+             offset 0) c
+     where not billing.payment_hold(c.id, p_at) and billing.has_history(c.id)
+    union all
+    -- history no seat holds, the last seat closed over an hour ago: the delete job missed it
+    select jsonb_build_object('kind', 'history_unprotected', 'ref', c.id::text, 'closed_at', c.closed_at)
+      from (select p.id, max(se.closed_at) closed_at
+              from plants.plant_info p join billing.seats se on se.plant = p.id
+              left join billing.plant_facts f on f.plant = p.id
+             where f.history_purged_at is null
+               and not exists (select 1 from billing.seats o where o.plant = p.id and o.closed_at is null)
+             group by p.id
+            having max(se.closed_at) <= p_at - interval '1 hour'
+            offset 0) c
+     where not billing.payment_hold(c.id, p_at) and billing.has_history(c.id)
+    union all
+    select jsonb_build_object('kind', 'many_switches', 'ref', e.account::text, 'switches', count(*))
+      from billing.account_events e
+     where e.kind = 'set_chosen_plants' and e.at > p_at - interval '7 days' and e.at <= p_at
+       and e.before->'plants' is distinct from e.after->'plants'
+     group by e.account having count(*) > 6
+    union all
+    select jsonb_build_object('kind', 'job_quiet', 'ref', j.job, 'last_run_at', h.last_run_at)
+      from billing.switch_over so
+     cross join (values ('delete', interval '30 minutes'), ('history', interval '10 minutes'),
+                        ('billing-run', interval '26 hours')) j (job, quiet)
+      left join billing.job_heartbeats h on h.job = j.job
+     -- the delete job counts only once started (billing.start_delete_job, DEPLOY.md step 7)
+     where (j.job <> 'delete' or h.job is not null)
+       and coalesce(h.last_run_at, so.switched_at) <= p_at - j.quiet
+  ) x
 $function$;
 ;
 
@@ -878,65 +964,6 @@ begin
 end $function$;
 ;
 
-CREATE OR REPLACE FUNCTION billing.outbox_sweep(p_at timestamp with time zone DEFAULT now())
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'billing', 'pg_temp'
-AS $function$
-declare
-  a record;
-  st billing.status;
-  s jsonb;
-  n int := 0;
-  kept timestamptz;
-  d int;
-begin
-  if not billing.is_live() then return jsonb_build_object('live', false); end if;
-  for a in select id from billing.accounts loop
-    st := billing.account_status(a.id, p_at);
-    if st.state = 'trialing' and st.trial_ends_at - p_at <= interval '2 days' then
-      perform billing.outbox_put(a.id, 'trial_ends_soon', null, extract(epoch from st.trial_ends_at)::bigint::text,
-        'trial_ends_soon:' || a.id || ':' || extract(epoch from st.trial_ends_at)::bigint, p_at, st.trial_ends_at, p_at);
-    elsif st.state = 'ended' and st.access_ended_at is not null then
-      if st.access_ended_at = st.trial_ends_at and p_at < st.trial_ends_at + interval '2 days'
-         and not exists (select 1 from billing.subscriptions x where x.account = a.id) then
-        perform billing.outbox_put(a.id, 'trial_ended', null, extract(epoch from st.trial_ends_at)::bigint::text,
-          'trial_ended:' || a.id || ':' || extract(epoch from st.trial_ends_at)::bigint, p_at, p_at + interval '2 days', p_at);
-      end if;
-      foreach d in array array[14, 27] loop
-        if p_at >= st.access_ended_at + make_interval(days => d) and p_at < st.access_ended_at + make_interval(days => d + 2) then
-          s := billing.account_state(a.id, p_at);
-          kept := (select min((p->>'delete_at')::timestamptz) from jsonb_array_elements(s->'plants') p
-                    where (p->>'chosen')::boolean and (p->>'delete_at')::timestamptz > p_at);
-          if kept is not null then
-            perform billing.outbox_put(a.id, 'history_delete_soon', null, extract(epoch from kept)::bigint::text,
-              'history_delete_soon:' || d || ':' || a.id || ':' || extract(epoch from st.access_ended_at)::bigint,
-              p_at, kept, p_at);
-          end if;
-        end if;
-      end loop;
-    elsif st.state = 'past_due' then
-      perform billing.payment_reminder_put(a.id, st, p_at);                                    -- 0276
-    elsif st.state = 'active' and st.sub is not null and st.cancel_at is null then
-      if st.interval = 'year' and st.period_end - p_at <= interval '7 days' and st.period_end > p_at then
-        perform billing.outbox_put(a.id, 'renewal_soon', null, st.sub::text,
-          'renewal_soon:' || st.sub || ':' || extract(epoch from st.period_end)::bigint, p_at, st.period_end, p_at);
-      end if;
-      if st.period_end - p_at <= interval '30 days' and (billing.money_state(a.id, p_at, st.state)->>'card_expires_first')::boolean then
-        perform billing.outbox_put(a.id, 'card_expiring', null, (billing.active_method(a.id)).id::text,
-          'card_expiring:' || (billing.active_method(a.id)).id || ':' || extract(epoch from st.period_end)::bigint,
-          p_at, st.period_end, p_at);
-      end if;
-    end if;
-  end loop;
-  -- billing's emails wait in the one queue (SOLAR-682)
-  select count(*) into n from msg.outbox o where o.channel = 'email' and o.status = 'queued'
-     and o.kind in (select k.key from billing.outbox_kinds k);
-  return jsonb_build_object('queued', n);
-end $function$;
-;
-
 revoke all on function billing.mail_facts(public.email_queue, timestamptz) from public, anon, authenticated;
 revoke all on function msg.folded(public.email_queue, text) from public, anon, authenticated;
 
@@ -952,25 +979,18 @@ select a.user_id, o.key, o.dedupe_key,
  where a.user_id is not null
  order by o.id
 on conflict do nothing;
+-- a queued row already tried went to Resend under ob-<id>, maybe accepted with the answer lost:
+-- it goes again alone under that key, so Resend answers from the first send (notify sendGroup)
+update msg.outbox m set batch_key = 'ob-' || o.id
+  from billing.outbox o join billing.accounts a on a.id = o.account
+  join public.email_queue q on q.user_id = a.user_id and q.key = o.dedupe_key
+ where o.status = 'queued' and o.tries > 0 and m.event_id = q.id and m.channel = 'email' and m.status = 'queued';
 
 drop table billing.outbox;
 
 -- ---------------------------------------------------------------------------
 -- 2. One outage, one message
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION private.readings_said_elsewhere(p_plant bigint)
- RETURNS boolean
- LANGUAGE sql
- STABLE
- SET search_path TO ''
-AS $function$
-  -- A6 (SOLAR-682): "readings stopped" is not sent while the plant's stored reason (SOLAR-705 R3)
-  -- is one with its own message (plant gone, login refused, reconnected, brand down) or ours to fix
-  select exists (select 1 from plants.now n where n.plant = p_plant
-                  and n.answer->>'reason' in ('plant_gone', 'login_refused', 'reconnected', 'brand_down', 'our_side'))
-$function$;
-;
-
 CREATE OR REPLACE FUNCTION public.email_sweep()
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -1126,14 +1146,15 @@ create table private.error_notes (
   kind    text not null,
   n       int not null default 1,
   crashed boolean not null default false,   -- an uncaught failure or a new web-app error: mailed at once (E1)
-  sample  text                              -- the message, emails masked (errors.ts scrub)
+  sample  text,                             -- the message, emails masked (errors.ts scrub)
+  ref     text unique                       -- the caller's id for it (PostHog's event id): counted once
 );
 create index error_notes_at_idx on private.error_notes (at);
 create table private.error_mailed (fn text, kind text, mailed_at timestamptz not null, primary key (fn, kind));
 create table private.error_mail_state (
   id           boolean primary key default true check (id),
   window_start timestamptz,                 -- E4: the first due error of a burst
-  summary_day  date,                        -- E6: the last summary's day (SAST)
+  summary_day  date,                        -- E6: the last summary's day, on the company's clock
   pending_key  text,                        -- the email taken and not yet sent: again under this key
   pending      jsonb
 );
@@ -1150,7 +1171,7 @@ AS $function$
   -- E2 (SOLAR-682): an outside service's fault: a brand's call (<brand>_<result>:<data>, the only
   -- kinds with a colon), a login the brand failed, the email service (mail_service_<status>), or
   -- history the brand no longer has
-  select p_kind ~ '^[a-z0-9]+_[a-z_]+:' or p_kind ~ '^mail_service_' or p_kind = 'account_failed_vendor' or p_kind ~ '_given_up$'
+  select p_kind ~ '^[a-z0-9]+_[a-z0-9_]+:' or p_kind ~ '^mail_service_' or p_kind = 'account_failed_vendor' or p_kind ~ '_given_up$'
 $function$;
 ;
 
@@ -1161,10 +1182,12 @@ CREATE OR REPLACE FUNCTION public.error_notes_add(p_notes jsonb)
  SET search_path TO ''
 AS $function$
   -- every error the functions noted, counted before PostHog's hourly cap (SOLAR-682 E5)
-  insert into private.error_notes (fn, kind, n, crashed, sample)
+  -- ref: the caller's own id for the note (PostHog's event id): a retried call counts once
+  insert into private.error_notes (fn, kind, n, crashed, sample, ref)
   select left(coalesce(e->>'fn', '?'), 60), left(coalesce(e->>'kind', '?'), 200), greatest(coalesce((e->>'n')::int, 1), 1),
-         coalesce((e->>'crashed')::boolean, false), left(e->>'sample', 300)
+         coalesce((e->>'crashed')::boolean, false), left(e->>'sample', 300), left(e->>'ref', 100)
     from jsonb_array_elements(coalesce(p_notes, '[]')) e
+  on conflict do nothing
 $function$;
 ;
 
@@ -1193,13 +1216,16 @@ begin
     into due
     from (select e.fn, e.kind, sum(e.n)::int n, bool_or(e.crashed) crashed, min(e.at) first, max(e.at) last, max(e.sample) sample
             from private.error_notes e
-           where e.at > p_at - interval '1 hour' and e.at <= p_at and not private.error_outside(e.kind)
+           -- an open burst keeps the hour before it opened, so what opened it stays due
+           where e.at > coalesce(s.window_start, p_at) - interval '1 hour' and e.at <= p_at and not private.error_outside(e.kind)
              and not exists (select 1 from private.error_mailed m where m.fn = e.fn and m.kind = e.kind
                                and m.mailed_at > p_at - interval '24 hours')
            group by e.fn, e.kind
           having sum(e.n) >= 3 or bool_or(e.crashed)) x;
 
-  if due is not null then
+  if due is null and s.window_start is not null then
+    update private.error_mail_state set window_start = null where id;
+  elsif due is not null then
     -- E4: the first due error opens a 10-minute window; one email for all of it at its end
     if s.window_start is null then
       update private.error_mail_state set window_start = p_at where id;
@@ -1306,3 +1332,4 @@ do $$ begin
 end $$;
 
 notify pgrst, 'reload schema';
+commit;

@@ -9,7 +9,7 @@ AS $function$
            when q.id is null then 'event gone'
            -- billing's own holds and send-time check (SOLAR-682): 'wait' holds the row
            when b.why is not null then b.why
-           when msg.folded(q, 'email') then 'said by another back'
+           when msg.folded(q, 'email') is not null then msg.folded(q, 'email')
            -- A6: the reason may have turned since it was queued (plants.now)
            when q.kind = 'logger_stale' and private.readings_said_elsewhere(q.plant_id) then 'said by another message'
            -- kept in the app's bell, no email (notify build, SOLAR-415)

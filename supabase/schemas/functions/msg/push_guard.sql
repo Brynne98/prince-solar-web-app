@@ -7,7 +7,7 @@ AS $function$
   select case
            when p_o.expires_at <= now() then 'too old'
            when q.id is null then 'event gone'
-           when msg.folded(q, 'push') then 'said by another back'
+           when msg.folded(q, 'push') is not null then msg.folded(q, 'push')
            -- A6: the reason may have turned since it was queued (plants.now)
            when q.kind = 'logger_stale' and private.readings_said_elsewhere(q.plant_id) then 'said by another message'
            when q.plant_id is not null

@@ -14,11 +14,12 @@ AS $function$
     union all
     -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry
     -- moves not_before on, so a row that keeps failing would never look an hour late. A "back"
-    -- held for its "down" is not stuck; a stuck "down" counts on its own. Leased rows count.
+    -- held for its "down", or held by billing (SOLAR-682), is not stuck; a stuck "down" counts on
+    -- its own. Leased rows count.
     select jsonb_build_object('kind', 'outbox_backlog', 'ref', 'msg_email', 'waiting', count(*), 'oldest_due', min(q.due_at))
       from msg.outbox o join public.email_queue q on q.id = o.event_id
      where o.channel = 'email' and o.status = 'queued' and q.due_at <= p_at - interval '1 hour'
-       and (q.pair_key is null or msg.email_down_state(q.user_id, q.pair_key) is distinct from 'wait')
+       and msg.email_guard(o) is distinct from 'wait'
     having count(*) > 0
     union all
     -- the history checks run on the few plants the cheap tests leave (materialized: pushed down into

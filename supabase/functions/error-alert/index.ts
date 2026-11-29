@@ -8,7 +8,7 @@
 //   own errors. Nothing is sent unless NOTIFY_LIVE is "1" and RESEND_API_KEY is set.
 import { timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
-import { serve } from "../_shared/errors.ts";
+import { noteError, serve } from "../_shared/errors.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
 import { errorMail, type ErrorItem, FROM_ALERTS } from "../_shared/email.ts";
@@ -44,7 +44,9 @@ serve("error-alert", async (req) => {
     if (String(b!.function ?? "")) return reply(200, { ok: true, counted: false });   // counted by errors.ts
     const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
     await rpc("error_notes_add", { p_notes: [{ fn: "web", kind: str(b!.name, 200) || "Unnamed error", n: 1,
-      crashed: trigger === "created", sample: str(b!.description, 300) || null }] });
+      crashed: trigger === "created", sample: str(b!.description, 300) || null,
+      // PostHog sends a failed call again: its event id makes the second one count nothing
+      ref: b!.id ? `posthog:${str(b!.id, 90)}` : null }] });
     return reply(200, { ok: true, counted: true });
   }
   const denied = denyUnlessServer(req);
@@ -55,8 +57,14 @@ serve("error-alert", async (req) => {
   const mail = errorMail(due);
   const res = await sendOutboxOne(sendEmail, EMAIL_URL,
     { id: 0, payload: { from: FROM_ALERTS, to: [TO], subject: mail.subject, html: mail.html, text: mail.text } }, due.key);
-  // not sent: it stays pending and goes again next minute under the same key
-  if (res.error) throw new Error(res.error);
+  // refused for good (400, 422): given up, so it never blocks the next one. Anything else: it
+  // stays pending and goes again next minute under the same key; an outside fault, not a crash.
+  const refused = res.status === 400 || res.status === 422;
+  if (res.error && !refused) {
+    noteError(`mail_service_${res.status || "network"}`, new Error(res.error), { hourly: true });
+    return reply(200, { live: true, sent: null, again: due.key });
+  }
+  if (refused) console.error(`error-alert: ${due.key} refused: ${res.error}`);
   await rpc("error_mail_done", { p_key: due.key });
-  return reply(200, { live: true, sent: due.key });
+  return reply(200, { live: true, sent: refused ? null : due.key, ...(refused ? { refused: due.key } : {}) });
 });

@@ -196,6 +196,31 @@ begin
   returning id into b2;
   perform pg_temp.ok('A6-6 readings back long after the reconnect: it goes',
     msg.email_guard(pg_temp.out('ja4:back2', 'email')) is null, msg.email_guard(pg_temp.out('ja4:back2', 'email')));
+  -- the reconnected still queued (both cleared in the same minute): the readings back waits for it
+  update msg.outbox set status = 'queued', done_at = null where event_id = rel;
+  perform pg_temp.ok('A6-7 the other back still queued: it waits',
+    msg.folded((select q from public.email_queue q where q.key = 'ja4:back2'), 'email') = 'wait');
+  -- another brand's "back" says nothing about this plant
+  update msg.outbox set status = 'dropped', done_at = now() where event_id = rel;
+  insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, created_at)
+  values (u, p, 'sunsynk_back', 'ja4:brand', 'ja4:brand-down', jsonb_build_object('since', since, 'at', pg_temp.ep(now()), 'brand', 'mock'), 0, now());
+  update msg.outbox x set status = 'sent', done_at = now() from public.email_queue q where q.id = x.event_id and q.key = 'ja4:brand';
+  perform pg_temp.ok('A6-8 another brand''s back: the readings back goes',
+    msg.email_guard(pg_temp.out('ja4:back2', 'email')) is null, msg.email_guard(pg_temp.out('ja4:back2', 'email')));
+  update public.email_queue set data = data || '{"brand": "sunsynk"}' where key = 'ja4:brand';
+  perform pg_temp.ok('A6-9 its own brand''s back: said', msg.email_guard(pg_temp.out('ja4:back2', 'email')) = 'said by another back');
+end $$;
+
+-- a "readings stopped" queued just before the reason turned: not sent
+do $$
+declare a uuid := pg_temp.owner('ja5', '{990068231}'); u uuid; p bigint := pg_temp.pid(990068231);
+begin
+  u := pg_temp.uid(a);
+  insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+  values (u, p, 'logger_stale', 'ja5:stale', jsonb_build_object('since', pg_temp.ep(now() - interval '40 minutes')), 0);
+  perform pg_temp.reason(p, 'login_refused');
+  perform pg_temp.ok('A6-10 the reason turned after it was queued: no email', msg.email_guard(pg_temp.out('ja5:stale', 'email')) = 'said by another message');
+  perform pg_temp.ok('A6-11 ... and no pop-up', msg.push_guard(pg_temp.out('ja5:stale', 'push')) = 'said by another message');
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -215,7 +240,8 @@ begin
   perform pg_temp.ok('E1 a one-off of ours: no email', public.error_mail_take(t0) is null);
   perform pg_temp.ok('E2 outside services, however many: no email', public.error_mail_take(t0 + interval '11 minutes') is null);
   perform pg_temp.ok('E2 ... the brand, Resend, a vendor login, lost history count as outside',
-    private.error_outside('sunsynk_vendor_down:x') and private.error_outside('mail_service_500') and private.error_outside('account_failed_vendor')
+    private.error_outside('sunsynk_vendor_down:x') and private.error_outside('sunsynk_5xx:realtime')
+    and private.error_outside('sunsynk_403_throttle:list') and private.error_outside('mail_service_500') and private.error_outside('account_failed_vendor')
     and private.error_outside('history_day_given_up') and not private.error_outside('account_failed_ours') and not private.error_outside('email_failed'));
   -- the same of ours 3 times in an hour: a burst opens, one email at its end with everything due
   insert into private.error_notes (at, fn, kind, n) values (t0, 'poll', 'login_outcomes_failed', 2);
@@ -253,6 +279,22 @@ begin
     and not has_function_privilege('authenticated', 'public.error_mail_done(text)', 'execute'));
   perform public.error_notes_add('[{"fn":"poll","kind":"x","n":4,"sample":"boom"}]');
   perform pg_temp.ok('E5 a note added with its count', (select n from private.error_notes where kind = 'x') = 4);
+  perform public.error_notes_add('[{"fn":"web","kind":"y","ref":"posthog:1"}]');
+  perform public.error_notes_add('[{"fn":"web","kind":"y","ref":"posthog:1"}]');
+  perform pg_temp.ok('E5 a webhook PostHog sent twice counts once', (select count(*) from private.error_notes where kind = 'y') = 1);
+  -- E4: what opened a burst stays due when its oldest note passes the hour; nothing due closes it
+  delete from private.error_notes; delete from private.error_mailed;
+  update private.error_mail_state set window_start = null, pending = null, summary_day = (t0 at time zone 'Africa/Johannesburg')::date;
+  insert into private.error_notes (at, fn, kind, n) values (t0 - interval '55 minutes', 'poll', 'z', 2), (t0, 'poll', 'z', 1);
+  m := public.error_mail_take(t0);
+  m := public.error_mail_take(t0 + interval '10 minutes');
+  perform pg_temp.ok('E4 the burst''s oldest note past the hour: still in its email', m->>'what' = 'alert'
+    and (m->'items'->0->>'n')::int = 3, coalesce(m::text, 'none'));
+  perform public.error_mail_done(m->>'key');
+  update private.error_mail_state set window_start = t0 where id;
+  delete from private.error_notes;
+  m := public.error_mail_take(t0 + interval '30 minutes');
+  perform pg_temp.ok('E4 nothing due: the burst closes', m is null and (select window_start from private.error_mail_state) is null);
 end $$;
 
 -- ---------------------------------------------------------------------------

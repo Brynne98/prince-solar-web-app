@@ -113,6 +113,9 @@ PostHog keeps every error with its trace and still calls `error-alert` for web-a
   twice, and its bounce webhook differs. It is one file plus a dedupe when wanted. For the
   control thread to confirm.
 - **Billing mail moves into the one queue**, with its holds, its send-time check, its facts and
-  its unsubscribe kept in Billing. A billing email with no end date gets 7 days.
+  its unsubscribe kept in Billing. A billing email with no end date gets 7 days. It is tried
+  again until then, as every other email is, not 5 times; a refused address fails at once.
+  An email already tried under the old billing key goes again under that key, so it is never
+  sent twice.
 - **A3 then A2:** an inverter stopped and then the whole plant: both are sent, as today; they are
   different facts.
