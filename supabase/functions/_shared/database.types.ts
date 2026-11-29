@@ -797,7 +797,7 @@ export type Database = {
 { Args: { "p_rows": Json }; Returns: undefined
                            },
 "msg_email_bind":
-{ Args: { "p_claim": string,"p_ids": (number)[],"p_key": string }; Returns: boolean
+{ Args: { "p_claim": string,"p_from"?: string,"p_ids": (number)[],"p_key": string }; Returns: boolean
                            },
 "msg_email_done":
 { Args: { "p_claim": string,"p_results": Json }; Returns: undefined

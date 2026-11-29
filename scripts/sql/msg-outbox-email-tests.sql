@@ -463,8 +463,8 @@ do $$
 begin
   perform pg_temp.ok('S1 take, bind, done: service role only',
     has_function_privilege('service_role', 'public.msg_email_take(int, text)', 'execute')
-    and has_function_privilege('service_role', 'public.msg_email_bind(uuid, text, bigint[])', 'execute')
-    and not has_function_privilege('authenticated', 'public.msg_email_bind(uuid, text, bigint[])', 'execute')
+    and has_function_privilege('service_role', 'public.msg_email_bind(uuid, text, bigint[], text)', 'execute')
+    and not has_function_privilege('authenticated', 'public.msg_email_bind(uuid, text, bigint[], text)', 'execute')
     and has_function_privilege('service_role', 'public.msg_email_done(uuid, jsonb)', 'execute')
     and not has_function_privilege('anon', 'public.msg_email_take(int, text)', 'execute')
     and not has_function_privilege('authenticated', 'public.msg_email_done(uuid, jsonb)', 'execute'));

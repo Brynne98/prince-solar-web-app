@@ -497,11 +497,12 @@ async function sendOne(ctx: Ctx, b: Built, key: string, keep: boolean): Promise<
   return answer(ctx, [b.m.id], out, keep, `${b.m.kind} outbox ${b.m.id}`, b.m.user_id)[0];
 }
 
-/** A new row alone, under ms-<id>, saved on the row first (SOLAR-682): a retry after a lost
- *  answer goes alone under it again, never in a batch under another key. */
-async function sendAlone(ctx: Ctx, b: Built): Promise<MsgResult> {
+/** A row alone, under ms-<id>, saved on the row first (SOLAR-682): a retry after a lost
+ *  answer goes alone under it again, never in a batch under another key. from: the batch key
+ *  it held, when that batch was refused and so none of it went. */
+async function sendAlone(ctx: Ctx, b: Built, from: string | null = null): Promise<MsgResult> {
   try {
-    await ctx.call("msg_email_bind", { p_claim: b.m.claim, p_key: msgKey(b.m.id), p_ids: [b.m.id] });
+    await ctx.call("msg_email_bind", { p_claim: b.m.claim, p_key: msgKey(b.m.id), p_ids: [b.m.id], ...(from ? { p_from: from } : {}) });
   } catch (e) {
     noteError("msg_email_bind_failed", e, { hourly: true });
     return { id: b.m.id, untried: true };
@@ -566,7 +567,7 @@ async function sendGroup(ctx: Ctx, g: MsgEmail[], key: string | null): Promise<M
   // Refused: Resend sent none of them. Each alone, so a bad address fails only itself.
   if (refused(out.status)) {
     const one: MsgResult[] = [];
-    for (const b of built) one.push(await sendOne(ctx, b, msgKey(b.m.id), false));
+    for (const b of built) one.push(await sendAlone(ctx, b, k));
     return [...res, ...one];
   }
   return [...res, ...answer(ctx, ids, out, true, `batch ${k}`)];

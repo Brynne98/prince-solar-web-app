@@ -49,9 +49,10 @@ then inverters not uploading.
 
 - "Readings stopped" (A2, A3) is not sent while the plant's reason is any of the first five.
   Each of those has its own message, or is ours to fix.
-- A "readings back" is not sent when a "reconnected", "shared plant back" or "brand back" went to
-  the same person in the 30 min before the readings returned. That other "back" already said it.
-  When readings return later than that, the "readings back" is news and goes.
+- A "readings back" is not sent when a "reconnected", "shared plant back" or "brand back" for the
+  same gap went to the same person from 30 min before the readings returned, or is still queued.
+  That other "back" already says it. When readings return later than that, the "readings back"
+  is news and goes.
 - "Reconnect your login" always goes, even when "readings stopped" went first: the owner must act.
 
 A brand's name in the words comes from the brand list, not the template ("SunSynk isn't

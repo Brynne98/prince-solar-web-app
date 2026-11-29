@@ -67,11 +67,12 @@ Deno.test("an old billing email tried under ob-<id>: again alone under that key 
   assertEquals(f.done[0], [{ id: 30, code: 503, error: "resend 503", keep: true }]);
 });
 
-Deno.test("batch refused (422): each row alone, so only the bad one fails; keys cleared", loose, async () => {
+Deno.test("batch refused (422): each row alone under its own key, so only the bad one fails", loose, async () => {
   const f = fake([row(4), row(5)], { "mb-t1": { status: 422, error: "resend 422: bad" }, "ms-4": { status: 422, error: "resend 422: bad" } });
   const c = await f.run();
-  assertEquals(f.log, ["bind mb-t1 4,5", "batch mb-t1 o4@x.test,o5@x.test", "one ms-4 o4@x.test", "one ms-5 o5@x.test"]);
-  assertEquals(f.done[0], [{ id: 4, code: 422, error: "resend 422: bad" }, { id: 5, code: 200 }]);
+  // each rebound from the refused batch's key to its own first (SOLAR-682), so a lost answer can't batch it again
+  assertEquals(f.log, ["bind mb-t1 4,5", "batch mb-t1 o4@x.test,o5@x.test", "bind ms-4 4", "one ms-4 o4@x.test", "bind ms-5 5", "one ms-5 o5@x.test"]);
+  assertEquals(f.done[0], [{ id: 4, code: 422, error: "resend 422: bad", keep: true }, { id: 5, code: 200 }]);
   assertEquals([c.failed, c.sent], [1, 1]);
 });
 
