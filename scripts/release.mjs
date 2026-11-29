@@ -12,6 +12,8 @@
 // Logins are this Mac's own: the Supabase CLI (keychain) and wrangler. No key is read from a file.
 // The frontend is built in a plain copy of the commit (git archive), so this checkout is untouched.
 // The PostHog key: security add-generic-password -s prince-solar-posthog-cli -a admin -w
+// --frontend-only (`npm run release -- --frontend-only`): stages 1, 2 (checks only) and 4; stops if
+// a migration is pending and deploys no function, so the live functions keep the old version.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,6 +35,7 @@ const run = (cmd, args, opts = {}) => {
 };
 function fail(why) { console.error(`\nRELEASE STOPPED: ${why}`); process.exit(1); }
 const stage = (n, what) => console.log(`\n=== ${n}. ${what} ===`);
+const FRONTEND_ONLY = process.argv.includes('--frontend-only');
 
 // ---- 1. checks ----
 stage(1, 'checks');
@@ -66,12 +69,16 @@ console.log(`pending migrations: ${pending.join(', ') || 'none'}`);
 const changing = new Set(pending.flatMap((f) => [...fs.readFileSync(path.join(REPO, 'supabase/migrations', f), 'utf8')
   .matchAll(/(?:function|procedure)\s+(?:if\s+exists\s+)?"?(\w+)"?\."?(\w+)"?\s*\(/gi)].map((m) => `${m[1].toLowerCase()}/${m[2].toLowerCase()}.sql`)));
 run('node', ['scripts/db-files.mjs', '--live', ...[...changing].flatMap((f) => ['--except', f])], { env: { ...process.env, SUPABASE_PROJECT_REF: ref } });
+if (pending.length && FRONTEND_ONLY) fail('--frontend-only with pending migrations: release in full');
 if (pending.length) run('supabase', ['db', 'push', `--remote=${ref}`, '--yes']);
 
 // ---- 3. functions ----
 stage(3, 'functions');
-run('supabase', ['functions', 'deploy', `--remote=${ref}`, '--use-api', '--jobs', '4', '--yes']);
-run('node', ['scripts/db-files.mjs', '--live'], { env: { ...process.env, SUPABASE_PROJECT_REF: ref } });
+if (FRONTEND_ONLY) console.log('skipped: --frontend-only');
+else {
+  run('supabase', ['functions', 'deploy', `--remote=${ref}`, '--use-api', '--jobs', '4', '--yes']);
+  run('node', ['scripts/db-files.mjs', '--live'], { env: { ...process.env, SUPABASE_PROJECT_REF: ref } });
+}
 
 // ---- 4. frontend ----
 stage(4, 'frontend');
@@ -113,4 +120,4 @@ for (const f of built) {
   const s = (await fetch(`${APP}/build/${f}.map`)).status;
   if (s !== 404) fail(`build/${f}.map answers ${s}`);
 }
-console.log(`\nRELEASED ${version} (${sha.slice(0, 7)}): database, functions, frontend; ${built.length} scripts, no public map`);
+console.log(`\nRELEASED ${version} (${sha.slice(0, 7)}): ${FRONTEND_ONLY ? 'frontend only' : 'database, functions, frontend'}; ${built.length} scripts, no public map`);

@@ -48,6 +48,10 @@ A migration that only creates tables, adds columns or replaces functions needs n
 npm run release
 ```
 
+`npm run release -- --frontend-only` ships the front end alone: the checks, no migration (it stops
+if one is pending), no function deploy, then stage 4. The version bump still changes
+`_shared/errors.ts`, so the live functions keep reporting the old version until the next full release.
+
 Logins it uses, all on this Mac, none in a file:
 
 - Supabase CLI: its stored login (keychain).
