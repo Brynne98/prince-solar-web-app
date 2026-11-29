@@ -17,7 +17,7 @@ declare
   k text;
   cs date; ps date; pa date;
   a_lo bigint; a_cut bigint; w int;
-  cur record; prv record; ok boolean;
+  cur record; prv record; tdy record; mat record; ok boolean;
   out jsonb := '{}'::jsonb;
   fig jsonb;
 begin
@@ -37,32 +37,24 @@ begin
     a_cut := a_lo + cut_s;
     w := (cut_s / 60)::int + 1;
 
-    -- coverage of the matching day: every known inverter's minutes plus the brand's refilled ones
-    select coalesce(bool_and(n.n + rec.n >= 0.9 * w), false) into ok
-      from plants.inverter_info i
-      cross join lateral (select count(*) as n from public.readings r
-                           where r.sn = i.sn and r.plant_id = p_plant and r.ts >= a_lo and r.ts <= a_cut) n
-      cross join lateral (select count(*) as n from public.agg_minute a
-                           where a.plant_id = p_plant and a.ts >= a_lo and a.ts <= a_cut and a.source in ('plantfeed', 'invhistory')) rec
-     where i.plant_id = p_plant;
+    -- coverage of the matching day: every known inverter's minutes plus the brand's refilled ones,
+    -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708)
+    select coalesce(bool_and(c.n >= 0.9 * w), false) into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
     -- the finished days before it need figures too
     if ok and pa > ps then
       ok := (select count(*) from public._plant_day_energy(p_plant, ps, pa - 1) e where e.pv_kwh is not null) >= pa - ps;
     end if;
     if not ok then out := out || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
 
-    select coalesce(sum(e.pv_kwh), 0) as pv, coalesce(sum(e.load_kwh), 0) as load, coalesce(sum(e.imp_kwh), 0) as imp
-      into cur from (
-        select e.pv_kwh, e.load_kwh, e.imp_kwh from public._plant_day_energy(p_plant, cs, d - 1) e where cs < d
-        union all
-        select sum(a.pv_w) / 60000.0, sum(a.load_w) / 60000.0, sum(greatest(a.grid_w, 0)) / 60000.0
-          from public.agg_minute a where a.plant_id = p_plant and a.ts >= lo and a.ts <= now_s) e;
-    select coalesce(sum(e.pv_kwh), 0) as pv, coalesce(sum(e.load_kwh), 0) as load, coalesce(sum(e.imp_kwh), 0) as imp
-      into prv from (
-        select e.pv_kwh, e.load_kwh, e.imp_kwh from public._plant_day_energy(p_plant, ps, pa - 1) e where ps < pa
-        union all
-        select sum(a.pv_w) / 60000.0, sum(a.load_w) / 60000.0, sum(greatest(a.grid_w, 0)) / 60000.0
-          from public.agg_minute a where a.plant_id = p_plant and a.ts >= a_lo and a.ts <= a_cut) e;
+    -- today so far and the matching day's slice, each from the rows that are kept
+    select * into tdy from plants.slice_energy(p_plant, lo, now_s);
+    select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
+    select coalesce(sum(e.pv_kwh), 0) + tdy.pv as pv, coalesce(sum(e.load_kwh), 0) + tdy.load as load,
+           coalesce(sum(e.imp_kwh), 0) + tdy.imp as imp
+      into cur from public._plant_day_energy(p_plant, cs, d - 1) e where cs < d;
+    select coalesce(sum(e.pv_kwh), 0) + mat.pv as pv, coalesce(sum(e.load_kwh), 0) + mat.load as load,
+           coalesce(sum(e.imp_kwh), 0) + mat.imp as imp
+      into prv from public._plant_day_energy(p_plant, ps, pa - 1) e where ps < pa;
 
     fig := jsonb_build_object(
       'pv', plants.now_change(cur.pv, prv.pv),
