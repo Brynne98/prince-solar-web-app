@@ -14,7 +14,7 @@ export const plantSecond = (id) => 12000 + ((Number(id) || 0) * 7919 % 31) * 100
 // What each reason asks for. now: no wait to merge (someone asked).
 const WHAT = {
   first: { live: 1, day: 1, notifs: 1, states: 1, spin: 1, now: 1 },
-  switch: { live: 1, day: 1, states: 1, spin: 1, rk: 1, now: 1 },
+  switch: { live: 1, day: 1, notifs: 1, states: 1, spin: 1, rk: 1, now: 1 },
   manual: { live: 1, day: 1, energy: 1, force: 1, spin: 1, rk: 1, now: 1 },
   // a saved setting or a login change: the readings and every page's own answers again
   reload: { live: 1, day: 1, rk: 1, now: 1 },

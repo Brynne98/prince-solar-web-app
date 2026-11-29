@@ -220,7 +220,8 @@ export function StatusPill({ id }) {
   const ds = usePlantStore();
   const row = ds.states?.[id];
   const mine = !!ds.snap && String(ds.plant) === String(id);
-  const a = mine ? ds.snap.state : row?.state;
+  // a plant before its first reading has no state yet, but may be fetching its history
+  const a = mine ? ds.snap.state : row && (row.state || {});
   if (!a) return null;
   const now = mine ? ds.snap.updated.getTime() : ds.states.at;
   const s = plantStatus({ state: a, lastReading: a.lastTs ? new Date(a.lastTs * 1000) : null, updated: new Date(now),
@@ -1440,6 +1441,8 @@ const store = createPlantStore({
   visible: () => document.visibilityState === 'visible',
 }, pageClock);
 const usePlantStore = () => React.useSyncExternalStore(store.subscribe, store.get);
+// signed out from any page (Setup too): nothing of this user is kept
+sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') store.stop(); });
 export const requestStates = () => store.request('states');
 // A page with answers of its own asks again after the store's updates: fn(what it asked for).
 export function useUpdates(fn) {
