@@ -378,9 +378,10 @@ A project still before 0285 (a new staging project, say) needs 0285's pre-step f
 refuses to run while the old engines run. Back up `public.plant_config`, `billing.history_fetches`,
 `billing.history_lanes`, `private.refill_queue`, `private.recover_kicks`, `public.app_config`; then
 `select cron.unschedule(jobname) from cron.job where jobname in ('recover', 'billing-history',
-'first-load-continue', 'plant-energy')`, wait 3 minutes, release. After it, ask History for any
-link that ran across: `select history.start(plant_id, null, 'link') from public.plant_config where
-backfill_next is not null` (before 0291 drops the column).
+'first-load-continue', 'plant-energy')`, wait 3 minutes, then push 0285 alone
+(`supabase db push --remote` with only migrations up to 0285 in place, or a release from the
+commit before 0291). Ask History for any link that ran across: `select history.start(plant_id,
+null, 'link') from public.plant_config where backfill_next is not null`. Then release 0291.
 
 0291 makes the plants.settings view again in the quiet part of a minute (45-52 s past), so the
 release may wait up to a minute there.

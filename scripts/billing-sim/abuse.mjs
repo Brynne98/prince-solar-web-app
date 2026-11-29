@@ -243,10 +243,10 @@ await attack("G2a", "REST writes on plant_users, billing fields, other users' ro
 await attack("G2b", "plant_config of a plant I do not collect (not mine, or stopped)", async () => {
   const a = await user("g2b"); const bad = [];
   const tariff = sql("select tariff_import from public.plant_config where plant_id=6004");
-  const r1 = await rest(a, "PATCH", "plant_config?plant_id=eq.6004", { tariff_import: tariff || null });   // not linked
+  const r1 = await rest(a, "PATCH", "plant_config?plant_id=eq.6004", { tariff_import: Number(tariff || 0) });   // not linked
   if (rows(r1) > 0) bad.push("unlinked plant");
   await link(a, "installer@mock"); lock(a, 6004);        // 6004 runs with the login's other plants (0203): lock it
-  const r2 = await rest(a, "PATCH", "plant_config?plant_id=eq.6004", { tariff_import: tariff || null });
+  const r2 = await rest(a, "PATCH", "plant_config?plant_id=eq.6004", { tariff_import: Number(tariff || 0) });
   if (rows(r2) > 0) bad.push("own paused plant");
   const r3 = await rest(a, "GET", "plant_config?plant_id=eq.6004");
   if (rows(r3) > 0) bad.push("read paused plant config");
@@ -255,7 +255,7 @@ await attack("G2b", "plant_config of a plant I do not collect (not mine, or stop
 await attack("G2c", "co-owner edits shared plant settings (same value written)", async () => {
   const a = await user("g2c"); await link(a, "solo@mock");           // 6003, shared with nobatt@local.test
   const cur = sql("select tariff_import from public.plant_config where plant_id=6003");
-  const r = await rest(a, "PATCH", "plant_config?plant_id=eq.6003", { tariff_import: cur || null });
+  const r = await rest(a, "PATCH", "plant_config?plant_id=eq.6003", { tariff_import: Number(cur || 0) });
   return { hit: rows(r) > 0, note: "any user linked to a plant can write its settings (history bookmarks are History's own tables since SOLAR-686)" };
 }, { design: true });
 

@@ -84,14 +84,24 @@ begin
   perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
 end $function$;
 
+-- the old tables (nothing reads them since 0285) and the old engines' round-robin cursors
+drop table billing.history_fetches;
+drop table billing.history_lanes;
+drop table private.refill_queue;
+drop table private.recover_kicks;
+delete from public.app_config where key in ('RECOVER_CURSOR', 'SYNC_CURSOR');
+
 commit;
 
 -- The view is select * from plant_config, so it is made again without the columns. A reader call
 -- that waits on the view while it is swapped would fail, so the swap starts in the quiet part of
 -- a minute: the reader's groups read their job list (poll_jobs_v2, through plants.settings) in
 -- its first seconds, the page asks from 12 s. Its own transaction, a few milliseconds long.
+-- A hosted project only: a local stack built from migrations has no reader running.
 do $$ begin
-  while extract(second from clock_timestamp()) not between 45 and 52 loop perform pg_sleep(0.5); end loop;
+  if coalesce((select v.decrypted_secret from vault.decrypted_secrets v where v.name = 'functions_url'), '') like '%.supabase.co%' then
+    while extract(second from clock_timestamp()) not between 45 and 52 loop perform pg_sleep(0.5); end loop;
+  end if;
 end $$;
 begin;
 set local lock_timeout = '5s';
@@ -102,11 +112,5 @@ alter table public.plant_config
 create view plants.settings as select * from public.plant_config;
 revoke all on plants.settings from public, anon, authenticated;
 
-drop table billing.history_fetches;
-drop table billing.history_lanes;
-drop table private.refill_queue;
-drop table private.recover_kicks;
--- the old engines' round-robin cursors
-delete from public.app_config where key in ('RECOVER_CURSOR', 'SYNC_CURSOR');
-
 commit;
+notify pgrst, 'reload schema';
