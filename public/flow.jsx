@@ -86,9 +86,8 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   const sunScale = sunOut > agg.pvNow ? agg.pvNow / sunOut : 1;
 
   // Today's figures, in a column of their own on desktop and under a rule on a phone. Every
-  // row stays, so no box changes shape: none yet today (just past midnight) is 0, and a dash
-  // only while nothing is known now (no reading yet, or silent) (SOLAR-707 R2, R3).
-  const today = (...rows) => rows.map(([k, v]) => [k, v ?? (blank ? null : 0)]);
+  // row always shows, 0 until the day's figures arrive, so no box changes shape (SOLAR-707 R2, R3).
+  const today = (...rows) => rows.map(([k, v]) => [k, v ?? 0]);
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow, icon: 'sun',
@@ -237,7 +236,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
         </div>
         <div className="fbox-today">
           <div className="fbox-today-h">Today</div>
-          {n.today.map(([k, kwh]) => { const [v, u] = kwh == null ? ['—', ''] : fmtEnergyParts(Number(kwh));
+          {n.today.map(([k, kwh]) => { const [v, u] = fmtEnergyParts(Number(kwh));
             return <div key={k}><span>{k}</span><b>{v}<span className="u">{u}</span></b></div>; })}
         </div>
       </div>
