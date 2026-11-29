@@ -85,8 +85,10 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   const sunOut = sunToHome + sunToBatt + gridExport;
   const sunScale = sunOut > agg.pvNow ? agg.pvNow / sunOut : 1;
 
-  // Today's figures, in a column of their own on desktop and under a rule on a phone.
-  const today = (...rows) => rows.filter(r => r[1] != null);
+  // Today's figures, in a column of their own on desktop and under a rule on a phone. Every
+  // row stays, so no box changes shape: none yet today (just past midnight) is 0, and a dash
+  // only while nothing is known now (no reading yet, or silent) (SOLAR-707 R2, R3).
+  const today = (...rows) => rows.map(([k, v]) => [k, v ?? (blank ? null : 0)]);
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow, icon: 'sun',
@@ -107,7 +109,6 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
       // since the grid may be off (SOLAR-417)
       state: gridOff ? null : gridExport > 0 ? 'Exporting' : gridImport > 0 ? 'Importing' : gridKnown ? 'On, not in use' : 'Not known yet',
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
-      // today's counters not known (none since midnight) drop, as the other boxes' do (SOLAR-648)
       today: today(['Imported', agg.gridFromToday], ['Exported', agg.gridToToday]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow, icon: 'home',
       split: [['Solar', C.pv, solarIn, T.pv], ['Battery', C.batt, battIn, T.batt], ['Grid', C.grid, gridIn, T.grid]],
@@ -234,12 +235,11 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
           {/* mains there or gone: a status, never green-tinted like solar's power */}
           {n.known && !n.idle && <div className={'fbox-foot fbox-grid' + (n.off ? ' off' : '')}><i />{n.off ? 'Grid off' : 'Grid on'}</div>}
         </div>
-        {n.today.length > 0 && (
-          <div className="fbox-today">
-            <div className="fbox-today-h">Today</div>
-            {n.today.map(([k, kwh]) => <div key={k}><span>{k}</span><b>{fmtEnergyParts(Number(kwh))[0]}<span className="u">{fmtEnergyParts(Number(kwh))[1]}</span></b></div>)}
-          </div>
-        )}
+        <div className="fbox-today">
+          <div className="fbox-today-h">Today</div>
+          {n.today.map(([k, kwh]) => { const [v, u] = kwh == null ? ['—', ''] : fmtEnergyParts(Number(kwh));
+            return <div key={k}><span>{k}</span><b>{v}<span className="u">{u}</span></b></div>; })}
+        </div>
       </div>
     );
   };
@@ -260,9 +260,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   // lines are drawn one unit per pixel. Under 1000 wide the lane and the inverter shrink.
   function renderDesktop() {
     const narrow = !wall && wrapW < 1000;
-    // A silent plant with no Today figures holds a name and a dash, so its boxes sit low rather than tall and empty (SOLAR-411)
-    const short = blank && !Object.values(nodes).some(n => n && n.today.length);
-    const LW = narrow ? 200 : 240, R = narrow ? 40 : 47, BH = short ? 104 : 176, GAP = 22, H = 2 * BH + GAP;
+    const LW = narrow ? 200 : 240, R = narrow ? 40 : 47, BH = 176, GAP = 22, H = 2 * BH + GAP;
     const cx = LW / 2, cy = H / 2, row1 = BH / 2, row2 = BH + GAP + BH / 2;
     // a plant without a battery or grid centres the one box left on that side
     const solarY = nodes.bat ? row1 : cy, homeY = nodes.grid ? row2 : cy;

@@ -82,6 +82,14 @@ test('Offline reads Offline, greyed', async () => {
   const p = ctx.plantStatus(s, at(s));
   eq([p.status, p.word, p.faded], ['offline', 'Offline', true]);
 });
+test('Offline dates from the last upload the server counts, not the newest row (SOLAR-707 R3)', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => {
+    st.status = 'offline'; st.reason = 'not_uploading';
+    Object.values(st.inverters).forEach((v, k) => Object.assign(v, { state: 'not_reporting', readAt: a.lastTs - 7200 - k * 60 }));
+  });
+  const p = ctx.plantStatus(s, at(s));
+  eq([p.old, p.last.getTime()], [true, (s.state.lastTs - 7200) * 1000]);
+});
 test('the reason takes the word when it says more: the login stopped', async () => {
   const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'offline'; st.reason = 'login_refused'; });
   eq(ctx.plantStatus(s, at(s)).word, 'Login stopped');

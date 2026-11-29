@@ -61,7 +61,11 @@ function plantStatus(snap, now) {
   const cut = st.reason === 'login_refused';
   // no reading yet; a stopped login still has its last answer's time (SOLAR-385)
   const none = !snap.lastReading && !cut;
-  const last = snap.lastReading || snap.updated;
+  // Offline: the age is the newest upload the server still counts (each inverter's own time),
+  // not the poller's newest row, which moves every minute while an old upload is read again;
+  // so the header no longer says Offline beside "just now" (SOLAR-707 R3)
+  const up = code === 'offline' ? Math.max(0, ...Object.values(st.inverters || {}).map(i => i.readAt ?? i.seenAt ?? 0)) : 0;
+  const last = up ? new Date(up * 1000) : snap.lastReading || snap.updated;
   const waiting = st.reason === 'reconnected';
   // the last ask failed: said on every status line, the header's and fullscreen's (SOLAR-603)
   const failed = !!snap.fetchFailed && !cut && !waiting;
