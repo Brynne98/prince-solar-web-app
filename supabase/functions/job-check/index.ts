@@ -14,9 +14,8 @@ type Inputs = {
   jobs: Job[];
   calls?: Call[];
   vendor: { calls: number; failed: number; since: string | null };
-  /** kinds with rows no msg.kinds row routes (SOLAR-672): email still queued, pop-up never handled;
-   *  absent before 0296 (function deployed first), which keeps the state */
-  unset_kinds?: { channel: string; kind: string; waiting: number; oldest: string }[];
+  /** kinds with rows no msg.kinds row routes (SOLAR-672): email still queued, pop-up never handled */
+  unset_kinds: { channel: string; kind: string; waiting: number; oldest: string }[];
   checks: Record<string, { failing: boolean; since: string }>;
   signin?: Record<string, number> | null;
   /** billing.alerts() (0246); null when it could not be read */
@@ -147,8 +146,10 @@ export function judge(i: Inputs): Verdict[] {
                detail: { failed_last_hour: failed, sent_last_hour: sent, statuses: i.signin } });
   }
   // A kind with no msg.kinds row for a channel: nothing sends it (SOLAR-672). Stuck sends are msg:*.
-  if (i.unset_kinds) out.push({ name: "kind-not-set-up", job: "msg-kinds", failing: i.unset_kinds.length > 0,
-                                detail: { kinds: i.unset_kinds } });
+  for (const ch of ["email", "push"]) {
+    const kinds = i.unset_kinds.filter((k) => k.channel === ch);
+    out.push({ name: `kind-not-set-up:${ch}`, job: `notify-${ch}`, failing: kinds.length > 0, detail: { kinds } });
+  }
   // Message outbox (SOLAR-645): one check per channel and lane. Not read (null) keeps the state.
   for (const m of i.msg ?? []) {
     const stuck = m.oldest != null && Date.parse(i.now) - Date.parse(m.oldest) > MSG_STUCK_MS;

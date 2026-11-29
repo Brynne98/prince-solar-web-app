@@ -21,17 +21,23 @@ begin
   delete from msg.kinds where kind = 'grid_down' and channel = 'push';   -- an alert with no pop-up row
   insert into public.email_queue (user_id, kind, key, priority, due_at, created_at) values
     (u, 'zz_unset',  'k:due',   1, now() - interval '11 minutes', now() - interval '11 minutes'),  -- counts (email)
+    (u, 'zz_unset',  'k:due2',  1, now() - interval '20 hours',   now() - interval '20 hours'),    -- counts, the oldest
+    (u, 'zz_unset',  'k:stale', 1, now() - interval '25 hours',   now() - interval '25 hours'),    -- over a day: dropped out
     (u, 'zz_unset',  'k:fresh', 1, now() - interval '2 minutes',  now() - interval '2 minutes'),   -- under 10 min
     (u, 'welcome',   'k:set',   1, now() - interval '11 minutes', now() - interval '11 minutes');  -- routed
   insert into public.email_queue (user_id, kind, key, priority, status, created_at) values
     (u, 'grid_down', 'k:p',     0, 'sent', now() - interval '6 minutes'),   -- counts (push)
+    (u, 'grid_down', 'k:p2',    0, 'sent', now() - interval '50 minutes'),  -- counts, the oldest
     (u, 'grid_down', 'k:pnew',  0, 'sent', now() - interval '2 minutes'),   -- under 5 min
     (u, 'grid_down', 'k:pold',  0, 'sent', now() - interval '2 hours'),     -- past the pop-up's hour
     (u, 'grid_back', 'k:pset',  0, 'sent', now() - interval '6 minutes');   -- has its pop-up row
   k := public.job_check_inputs()->'unset_kinds';
-  perform pg_temp.ok('K1 job_check_inputs lists only the kinds not set up, each once with its due rows',
+  perform pg_temp.ok('K1 job_check_inputs lists only the kinds not set up, each once with its due rows and the oldest',
     (select jsonb_agg(e - 'oldest' order by e->>'channel') from jsonb_array_elements(k) e)
-      = '[{"channel": "email", "kind": "zz_unset", "waiting": 1}, {"channel": "push", "kind": "grid_down", "waiting": 1}]'::jsonb,
+      = '[{"channel": "email", "kind": "zz_unset", "waiting": 2}, {"channel": "push", "kind": "grid_down", "waiting": 2}]'::jsonb
+    and (select bool_and((e->>'oldest')::timestamptz = case e->>'channel' when 'email' then now() - interval '20 hours'
+                                                                          else now() - interval '50 minutes' end)
+           from jsonb_array_elements(k) e),
     k::text);
 end $$;
 

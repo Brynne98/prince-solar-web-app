@@ -56,12 +56,14 @@ begin
       'failed', case when m.day = d then f - m.failed else f end,
       'since', m.at),
     -- kinds with no msg.kinds row for a channel (SOLAR-672): msg.route_event leaves their email
-    -- 'queued' and an alert's pop-up unhandled (pushed_at null), and nothing sends them
+    -- 'queued' and an alert's pop-up unhandled (pushed_at null), and nothing sends them. Rows
+    -- over a day (email) or an hour (pop-up) old drop out, so a kind set up again clears.
     'unset_kinds', (select coalesce(jsonb_agg(jsonb_build_object('channel', u.channel, 'kind', u.kind,
                       'waiting', u.waiting, 'oldest', u.oldest) order by u.channel, u.kind), '[]')
                       from (select 'email' as channel, q.kind, count(*) as waiting, min(q.due_at) as oldest
                               from public.email_queue q
                              where q.status = 'queued' and q.due_at <= now() - interval '10 minutes'
+                               and q.due_at > now() - interval '1 day'
                              group by q.kind
                             union all
                             select 'push', q.kind, count(*), min(q.created_at)
@@ -69,6 +71,8 @@ begin
                              where q.pushed_at is null and q.user_id is not null and private.is_alert(q.kind)
                                and q.created_at > now() - interval '1 hour' and q.created_at <= now() - interval '5 minutes'
                              group by q.kind) u),
+    -- read by the job-check deployed before 0296, until it is redeployed (it throws without it)
+    'email', jsonb_build_object('waiting', 0),
     -- reader groups called again by reader_watch in the last hour (SOLAR-690)
     'reader_recalls', (select count(*) from private.reader_starts r where r.recalled_at > now() - interval '1 hour'),
     'checks', (select coalesce(jsonb_object_agg(name, jsonb_build_object('failing', failing, 'since', since)), '{}')

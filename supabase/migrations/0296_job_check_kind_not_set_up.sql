@@ -1,9 +1,10 @@
 -- SOLAR-672: job-check's email-queue and push-queue checks watched rows msg.route_event routes
 -- at insert, so they failed only for a kind with no msg.kinds row. Stuck sends are job_check_msg's
--- (per channel and lane). Both become one check, "kind-not-set-up", read in job_check_inputs:
---   email: email_queue rows still 'queued' 10 minutes after due (a routed row is 'outbox' at once)
+-- (per channel and lane). Both become "kind-not-set-up:<channel>", read in job_check_inputs:
+--   email: email_queue rows still 'queued' 10 minutes to a day after due (a routed row is 'outbox' at once)
 --   push:  alert rows 5 min to 1 h old with no pop-up handled (pushed_at null)
--- job_check_push goes. Function bodies are the files in supabase/schemas/functions.
+-- job_check_push goes. 'email' stays as a constant for the job-check still live while the
+-- release deploys the functions after this; drop it in the next migration that touches this. Function bodies are the files in supabase/schemas/functions.
 
 begin;
 
@@ -65,12 +66,14 @@ begin
       'failed', case when m.day = d then f - m.failed else f end,
       'since', m.at),
     -- kinds with no msg.kinds row for a channel (SOLAR-672): msg.route_event leaves their email
-    -- 'queued' and an alert's pop-up unhandled (pushed_at null), and nothing sends them
+    -- 'queued' and an alert's pop-up unhandled (pushed_at null), and nothing sends them. Rows
+    -- over a day (email) or an hour (pop-up) old drop out, so a kind set up again clears.
     'unset_kinds', (select coalesce(jsonb_agg(jsonb_build_object('channel', u.channel, 'kind', u.kind,
                       'waiting', u.waiting, 'oldest', u.oldest) order by u.channel, u.kind), '[]')
                       from (select 'email' as channel, q.kind, count(*) as waiting, min(q.due_at) as oldest
                               from public.email_queue q
                              where q.status = 'queued' and q.due_at <= now() - interval '10 minutes'
+                               and q.due_at > now() - interval '1 day'
                              group by q.kind
                             union all
                             select 'push', q.kind, count(*), min(q.created_at)
@@ -78,6 +81,8 @@ begin
                              where q.pushed_at is null and q.user_id is not null and private.is_alert(q.kind)
                                and q.created_at > now() - interval '1 hour' and q.created_at <= now() - interval '5 minutes'
                              group by q.kind) u),
+    -- read by the job-check deployed before 0296, until it is redeployed (it throws without it)
+    'email', jsonb_build_object('waiting', 0),
     -- reader groups called again by reader_watch in the last hour (SOLAR-690)
     'reader_recalls', (select count(*) from private.reader_starts r where r.recalled_at > now() - interval '1 hour'),
     'checks', (select coalesce(jsonb_object_agg(name, jsonb_build_object('failing', failing, 'since', since)), '{}')

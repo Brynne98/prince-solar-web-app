@@ -47,12 +47,13 @@ Deno.test("notify workers (0257): both calls watched", () => {
   eq(pick(v, "call:notify-push")?.failing, true, "push call");
 });
 
-Deno.test("kind not set up (SOLAR-672): a kind's unsent rows fail it, none clears; the old checks clear", () => {
+Deno.test("kind not set up (SOLAR-672): one check per channel; unsent rows fail it, none clears; the old checks clear", () => {
   const v = judge({ ...base, unset_kinds: [{ channel: "push", kind: "grid_down", waiting: 2, oldest: base.now }] });
-  eq(pick(v, "kind-not-set-up")?.failing, true, "unset");
-  eq(pick(v, "kind-not-set-up")?.job, "msg-kinds", "job");
-  eq(pick(judge(base), "kind-not-set-up")?.failing, false, "clear");
-  eq(pick(judge({ ...base, unset_kinds: undefined }), "kind-not-set-up"), undefined, "not read keeps");
+  eq(pick(v, "kind-not-set-up:push")?.failing, true, "push unset");
+  eq(pick(v, "kind-not-set-up:push")?.job, "notify-push", "push job");
+  eq(pick(v, "kind-not-set-up:email")?.failing, false, "email set up");
+  eq(pick(v, "kind-not-set-up:email")?.job, "notify-email", "email job");
+  eq(pick(judge(base), "kind-not-set-up:push")?.failing, false, "clear");
   const old = judge({ ...base, checks: { "push-queue": { failing: true, since: base.now }, "email-queue": { failing: true, since: base.now } } });
   eq(pick(old, "push-queue")?.failing, false, "push-queue gone");
   eq(pick(old, "email-queue")?.failing, false, "email-queue gone");
