@@ -9,11 +9,11 @@ const eq = (a: unknown, b: unknown, what: string) => { if (a !== b) throw new Er
 Deno.test("a failed timed call flags call:<fn>; no outcome keeps the state", () => {
   const v = judge({ ...base, calls: [
     { fn: "notify", failing: true, result: "timeout", error: null, last_call: base.now, failed_1h: 1 },
-    { fn: "recover", failing: null, result: null, error: null, last_call: null, failed_1h: 0 },
+    { fn: "history:queue", failing: null, result: null, error: null, last_call: null, failed_1h: 0 },
   ] });
   eq(pick(v, "call:notify")?.failing, true, "notify");
   eq(pick(v, "call:notify")?.job, "notify", "job");
-  eq(pick(v, "call:recover")?.failing, null, "recover");
+  eq(pick(v, "call:history:queue")?.failing, null, "history:queue");
 });
 
 Deno.test("a call check of a function no longer called clears", () => {

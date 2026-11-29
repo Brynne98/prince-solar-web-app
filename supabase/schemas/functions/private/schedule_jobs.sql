@@ -38,7 +38,4 @@ begin
   end loop;
   -- the names before SOLAR-681 R16: gone, so no job runs twice
   perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
-  -- the two old history engines (SOLAR-686 H1, H23): by name
-  perform cron.unschedule(jobname) from cron.job
-   where jobname in ('recover', 'billing-history', 'first-load-continue', 'plant-energy');
 end $function$;

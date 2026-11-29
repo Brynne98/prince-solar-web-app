@@ -24,7 +24,7 @@ Deno.test("a test-plant note is not sent; a real-plant note is", async () => {
   noteError("mixed", new Error("x"), { plant: 2345678 });
   noteError("tester_no_plant", new Error("x"), { user: "tester-1" });
   noteError("user_no_plant", new Error("x"), { user: "someone-else" });
-  await flushErrors("recover");
+  await flushErrors("history");
   console.warn = quiet;
   eq(sent.sort(), ["mixed", "real_only", "user_no_plant"]);
 });

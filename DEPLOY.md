@@ -367,31 +367,20 @@ frontend second, in this order:
    It keeps `api_offer`, now read from the billing tables, so the website keeps its prices. It
    checks that nothing left reads or calls them, or it stops.
 
-## History engine (SOLAR-686, 0285)
+## History engine (SOLAR-686, 0285; SOLAR-693, 0291)
 
-One release moves every past-day fetch to schema `history` and the `history` edge function. The
-migration refuses to run on the live project until the old engines have stopped.
+Every past-day fetch is schema `history` and the `history` edge function (released 2026-11-28,
+v0.67.0). 0291 drops what the two old engines left: the `plant_config` bookmark columns,
+`billing.history_fetches`, `billing.history_lanes`, `private.refill_queue`,
+`private.recover_kicks`. There is no way back past 0291; restore from the backup taken before it.
 
-1. Backup: `pg_dump` of `public.plant_config`, `billing.history_fetches`, `billing.history_lanes`,
-   `private.refill_queue`, `private.recover_kicks`, `public.app_config`; check the Supabase daily
-   backup is from today.
-2. Stop the old engines: `supabase db query --remote --yes "select cron.unschedule(jobname) from
-   cron.job where jobname in ('recover', 'billing-history', 'first-load-continue', 'plant-energy')"`.
-   Wait 3 minutes (their last calls end; 0285 checks `cron.job_run_details` and `recover_kicks`).
-3. `npm run release`. 0285 copies the old bookmarks, compares (raises on any difference), switches
-   the callers and schedules `history`, `history-check`, `history-totals`, `history-trim` and the
-   new `temps`. Until the functions stage deploys `history` (a minute or two) its cron calls fail
-   and write nothing.
-4. Check: `select status, count(*) from history.days group by 1`; the `history` heartbeat in
-   `billing.job_heartbeats` moves each minute; `job-check` shows `history-queue` not failing.
-   A link that ran across the release can set an old bookmark after the copy; ask History for
-   those: `select history.start(plant_id, null, 'link') from public.plant_config where
-   backfill_next is not null` (none is the usual answer).
-5. Way back, if needed: `bash scripts/history-way-back.sh <commit before 0285> > way-back.sql`,
-   run it, then deploy `recover` and `sync-plant-energy` from that commit. Rehearsed on a full
-   production copy: `scripts/rehearse-history.sh` (deletes nothing in production; delete its dump
-   after).
-6. One release later: SOLAR-693 drops the old columns, tables and the two old functions.
+At the 0291 release, after `npm run release`, delete the two old edge functions:
+`supabase functions delete recover --project-ref <ref>` and the same for `sync-plant-energy`.
+Nothing calls them since 0285.
+
+Check after a release: `select status, count(*) from history.days group by 1`; the `history`
+heartbeat in `billing.job_heartbeats` moves each minute; `job-check` shows `history-queue` not
+failing.
 
 ## Changing the domain
 

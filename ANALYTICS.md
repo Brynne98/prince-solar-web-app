@@ -111,8 +111,8 @@ Job checks (SOLAR-428, `job-check`, every 5 min from pg_cron, 0180), no person:
 `edge:<job>` (`edge:poll`, `edge:notify`, `edge:sunsynk`, `edge:<cron job name>`), with
 `check` (`poll:s<n>`, `cron:<job>`, `sunsynk`, `email-queue`) and its numbers; a cron
 failure carries the first 200 characters of pg_cron's message, emails masked.
-`call:<fn>` (SOLAR-472): the last answered timed call to poll, notify, billing, recover,
-sync-plant-energy or job-check was not 2xx, timed out, or had no answer 2 min past its
+`call:<fn>` (SOLAR-472): the last answered timed call to poll, notify, billing, history
+or job-check was not 2xx, timed out, or had no answer 2 min past its
 timeout. The cron jobs call through `private.call_fn` (0181), which keeps each pg_net
 request id in `private.fn_calls`, joined to `net._http_response`. `signin-email`
 (SOLAR-469): a sign-in email sent in the last hour was UNDELIVERABLE, REJECTED or EXPIRED
@@ -157,9 +157,9 @@ Not sent on purpose: menu opens, hovers, day arrows after the first, chart serie
   hour, kept in `app_config`; billing kinds go every time. Covered: billing (refunds,
   wrong currency or amount, payment not applied, disputes, webhook, daily run, pay),
   claim-share and link-sunsynk 502s (not a wrong password), poll, notify (retryable Resend
-  errors as `resend_<status>`, emails given up as `email_failed`, push), recover, SunSynk
+  errors as `resend_<status>`, emails given up as `email_failed`, push), history, SunSynk
   calls. A kind about one day also sends `days` (`"<plant id>:<YYYY-MM-DD>"`, up to 50)
-  (SOLAR-525): recover's `history_day_given_up` (a first-load day that failed 3 tries) and
+  (SOLAR-525): history's `history_day_given_up` (a day that failed 3 tries) and
   `gap_day_given_up` (the 14-day window's oldest day, still missing minutes because
   SunSynk history did not answer), sent every time, not hourly.
 - Alerts: a new or reopened issue calls `error-alert` (PostHog webhook with the

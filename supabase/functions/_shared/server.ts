@@ -1,5 +1,5 @@
 // The gateway's verify_jwt lets through the publishable key and any user's
-// session, so poll / recover / sync-plant-energy check the caller themselves.
+// session, so poll / history check the caller themselves.
 // pg_cron and plant_bootstrap_kick send the vault service_role_key, an
 // sb_secret_ key; the platform injects every secret key as SUPABASE_SECRET_KEYS
 // (JSON, by name). The legacy service role JWT is accepted too (local stack).

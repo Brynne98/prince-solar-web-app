@@ -21,7 +21,7 @@ const BATT_MAX_KW = 5.0; // charge/discharge ceiling per inverter (display only)
 // unchanged from the Express version.
 //
 // The five plant-level endpoints (energy, daily, monthly, compare, earliest) read a
-// Postgres cache that sync-plant-energy refreshes daily, rather than calling SunSynk
+// Postgres cache that History refreshes nightly (history.totals), rather than calling SunSynk
 // per request. Same shapes; the browser just never touches the vendor API.
 //
 // Multi-plant: every RPC takes p_plant. null means "my only/first plant" server-side;
