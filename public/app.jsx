@@ -1452,7 +1452,7 @@ function App({ links }) {
   // plan, preferences (the last plant viewed) and plants for the signed-in user (api_me)
   const [me, setMe] = useState(null);
   const ds = usePlantStore();
-  const { plant: plantId, snap: rawSnap, today, energy, busy, turned, notifs, notifsTried, rk: refreshKey } = ds;
+  const { plant: plantId, snap: rawSnap, today, energy, busy, turned, notifs, rk: refreshKey } = ds;
   // api_me failed: no plant to ask for
   const [meErr, setMeErr] = useState(null);
   const err = ds.err || meErr;
@@ -1504,8 +1504,6 @@ function App({ links }) {
   // Back from Paystack's card page without paying, on a page outside Settings (which checks it itself).
   useEffect(() => { if (!isSettings(tab)) billingReturn(); }, []);
 
-  // notifsTried: the first answer (or failure) is in. Live draws nothing below the header until
-  // then, so its cards are there on the first frame and don't push the page down (SOLAR-577).
   const loadNotifs = () => store.request('notifs');
   // ?day= and ?opened= (a pop-up's tap) are read once, then leave the address, as ?section= does.
   useEffect(() => {
@@ -1694,7 +1692,9 @@ function App({ links }) {
   // The whole frame with skeletons where the data will go. Pages stay live while loading:
   // there is no reason to trap someone on Live because the first snapshot hasn't landed.
   const dataPage = !isSettings(tab) && tab !== 'system';
-  if (!snap || (tab === 'live' && !notifsTried)) {
+  // The account (its cards) is in before App mounts, so the skeleton stays up from the first
+  // frame until the plant's first update, which brings everything at once (SOLAR-577, SOLAR-707).
+  if (!snap) {
     return (
       <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy steps={steps}
         head={<>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
@@ -1705,7 +1705,7 @@ function App({ links }) {
             it (the Plan section flashed back to its outline). */}
         <div className="page">
           {!dataPage && settingsPage}
-          {dataPage && (tab !== 'live' || notifsTried) && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
+          {dataPage && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
         </div>
       </Frame>
     );

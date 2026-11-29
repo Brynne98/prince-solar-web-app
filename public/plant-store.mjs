@@ -91,7 +91,7 @@ export const pageClock = createClock({
 // midnight, D2); saved(snap); now, setTimeout, clearTimeout, visible.
 export function createPlantStore(io, clock) {
   const fresh = () => ({ snap: null, today: null, energy: {}, err: null, turned: null });
-  let s = { plant: null, ...fresh(), notifs: null, notifsTried: false, states: null, busy: 0, rk: 0 };
+  let s = { plant: null, ...fresh(), notifs: null, states: null, busy: 0, rk: 0 };
   const subs = new Set(), updates = new Set(), loading = new Set();
   let want = null, merge = null, running = false, retry = null, midnight = null, midKey = null, offClock = null;
   let gen = 0, fails = 0, dayTries = 0, stamp = null;
@@ -142,7 +142,7 @@ export function createPlantStore(io, clock) {
     if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; io.saved(live.v); }
     else if (failed) { fails += 1; if (w.spin || fails >= 2) patch.err = live.e.message || 'failed'; }
     if (day?.v) patch.today = day.v;
-    if (notifs) { if (notifs.v) patch.notifs = notifs.v; patch.notifsTried = true; }
+    if (notifs?.v) patch.notifs = notifs.v;
     if (states?.v) patch.states = { at: io.now(), ...Object.fromEntries(states.v.map(r => [r.id, r])) };
     rows.forEach((r, i) => { if (r.v) (patch.energy ||= { ...s.energy })[periods[i]] = r.v; });
     if (w.rk) patch.rk = s.rk + 1;
@@ -208,7 +208,7 @@ export function createPlantStore(io, clock) {
     stop() {
       offClock?.(); offClock = null;
       forget();
-      s = { plant: null, ...fresh(), notifs: null, notifsTried: false, states: null, busy: 0, rk: s.rk };
+      s = { plant: null, ...fresh(), notifs: null, states: null, busy: 0, rk: s.rk };
       subs.forEach(f => f());
     },
   };

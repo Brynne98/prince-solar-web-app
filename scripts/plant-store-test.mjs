@@ -72,7 +72,7 @@ await test('first load: one update with everything, committed once', async () =>
   await t.env.advance(10);
   assert.deepEqual([t.asks.snapshot, t.asks.day, t.asks.notifs, t.asks.states], [1, 1, 1, 1]);
   const s = t.store.get();
-  assert.ok(s.snap && s.today && s.notifsTried && s.states, 'all in');
+  assert.ok(s.snap && s.today && s.notifs && s.states, 'all in');
   // busy up, the answers, busy down: the answers in one commit
   assert.equal(t.commits() - before, 3);
   assert.equal(t.seen().filter(x => x.snap && x.today).length > 0 && t.seen().filter(x => !!x.snap !== !!x.today).length, 0, 'snap and today together');
