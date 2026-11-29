@@ -667,7 +667,7 @@ begin
 end $function$;
 ;
 
-CREATE OR REPLACE FUNCTION msg.folded(q public.email_queue, p_channel text)
+CREATE OR REPLACE FUNCTION msg.folded(q email_queue, p_channel text)
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
@@ -678,9 +678,10 @@ AS $function$
   -- returned (data.at), for the same gap. That other "back" already said it.
   select q.kind = 'logger_back' and q.user_id is not null and exists (
     select 1 from public.email_queue b join msg.outbox o on o.event_id = b.id and o.channel = p_channel
-     where b.user_id = q.user_id and b.kind in ('relinked', 'share_back', 'sunsynk_back')
-       -- the brand's "back" is one per person; a login's covers every plant on that login
-       and (b.kind = 'sunsynk_back'
+     where b.user_id = q.user_id and b.pair_key is not null
+       and (b.kind in ('relinked', 'share_back') or b.data ? 'brand')
+       -- the brand's "back" (data.brand) is one per person; a login's covers every plant on that login
+       and (b.data ? 'brand'
             or exists (select 1 from plants.user_plants pu where pu.user_id = q.user_id and pu.plant_id = q.plant_id
                           and pu.account_id::text = b.data->>'account'))
        and b.created_at >= to_timestamp((q.data->>'since')::bigint)
@@ -1017,7 +1018,7 @@ begin
         -- Back: everyone told it was down hears it is back.
         insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority)
         select q.user_id, q.plant_id, 'sunsynk_back', 'sunsynk_back:' || b.outage_id, q.key,
-               jsonb_build_object('since', b.down_since, 'at', extract(epoch from b.clear_since)::bigint), 0
+               jsonb_build_object('since', b.down_since, 'at', extract(epoch from b.clear_since)::bigint, 'brand', b.brand), 0
           from public.email_queue q
          where q.key = 'sunsynk_down:' || b.outage_id
         on conflict do nothing;
@@ -1029,7 +1030,7 @@ begin
       -- Run every minute of the outage, so a login that fails later is told too.
       insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
       select distinct on (pu.user_id) pu.user_id, pu.plant_id, 'sunsynk_down', 'sunsynk_down:' || b.outage_id,
-             jsonb_build_object('since', b.down_since), 0
+             jsonb_build_object('since', b.down_since, 'brand', b.brand), 0
         from plants.login_info a join plants.user_plants pu on pu.account_id = a.id
        where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor' and a.last_try_at > now() - interval '3 minutes'
          and coalesce(a.last_ok_at, a.linked_at) < now() - interval '10 minutes'
@@ -1146,9 +1147,10 @@ CREATE OR REPLACE FUNCTION private.error_outside(p_kind text)
  IMMUTABLE
  SET search_path TO ''
 AS $function$
-  -- E2 (SOLAR-682): an outside service's fault: a brand's call (<brand>_<result>:<data>), a login
-  -- the brand failed, Resend, or history the brand no longer has
-  select p_kind ~ '^(sunsynk|deye|solarman|resend)_' or p_kind = 'account_failed_vendor' or p_kind ~ '_given_up$'
+  -- E2 (SOLAR-682): an outside service's fault: a brand's call (<brand>_<result>:<data>, the only
+  -- kinds with a colon), a login the brand failed, the email service (mail_service_<status>), or
+  -- history the brand no longer has
+  select p_kind ~ '^[a-z0-9]+_[a-z_]+:' or p_kind ~ '^mail_service_' or p_kind = 'account_failed_vendor' or p_kind ~ '_given_up$'
 $function$;
 ;
 
@@ -1175,7 +1177,8 @@ AS $function$
 declare
   s private.error_mail_state;
   due jsonb;
-  day date := (p_at at time zone 'Africa/Johannesburg')::date;
+  tz text := plants.market_tz();          -- the company's own clock (SAST today)
+  day date := (p_at at time zone plants.market_tz())::date;
 begin
   -- The error email due now, if any (SOLAR-682 E1-E6). It stays pending under its key until
   -- error_mail_done, so a failed send goes again next minute under the same key.
@@ -1207,14 +1210,14 @@ begin
       update private.error_mail_state
          set window_start = null, pending_key = 'err-alert-' || extract(epoch from s.window_start)::bigint,
              pending = jsonb_build_object('key', 'err-alert-' || extract(epoch from s.window_start)::bigint,
-                                          'what', 'alert', 'from', s.window_start, 'items', due)
+                                          'what', 'alert', 'from', s.window_start, 'tz', tz, 'items', due)
        where id returning pending into s.pending;
       return s.pending;
     end if;
   end if;
 
-  -- E6: the daily summary from 07:00 SAST, only when there is something in it
-  if (p_at at time zone 'Africa/Johannesburg')::time >= time '07:00' and s.summary_day is distinct from day then
+  -- E6: the daily summary from 07:00 on the company's clock, only when there is something in it
+  if (p_at at time zone tz)::time >= time '07:00' and s.summary_day is distinct from day then
     select jsonb_agg(jsonb_build_object('fn', x.fn, 'kind', x.kind, 'n', x.n, 'outside', private.error_outside(x.kind),
                                         'first', x.first, 'last', x.last) order by private.error_outside(x.kind), x.n desc)
       into due
@@ -1224,7 +1227,7 @@ begin
     update private.error_mail_state
        set summary_day = day,
            pending_key = case when due is not null then 'err-day-' || day end,
-           pending = case when due is not null then jsonb_build_object('key', 'err-day-' || day, 'what', 'summary',
+           pending = case when due is not null then jsonb_build_object('key', 'err-day-' || day, 'what', 'summary', 'tz', tz,
                                                                          'day', day, 'items', due) end
      where id returning pending into s.pending;
     return s.pending;

@@ -45,7 +45,7 @@ begin
         -- Back: everyone told it was down hears it is back.
         insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority)
         select q.user_id, q.plant_id, 'sunsynk_back', 'sunsynk_back:' || b.outage_id, q.key,
-               jsonb_build_object('since', b.down_since, 'at', extract(epoch from b.clear_since)::bigint), 0
+               jsonb_build_object('since', b.down_since, 'at', extract(epoch from b.clear_since)::bigint, 'brand', b.brand), 0
           from public.email_queue q
          where q.key = 'sunsynk_down:' || b.outage_id
         on conflict do nothing;
@@ -57,7 +57,7 @@ begin
       -- Run every minute of the outage, so a login that fails later is told too.
       insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
       select distinct on (pu.user_id) pu.user_id, pu.plant_id, 'sunsynk_down', 'sunsynk_down:' || b.outage_id,
-             jsonb_build_object('since', b.down_since), 0
+             jsonb_build_object('since', b.down_since, 'brand', b.brand), 0
         from plants.login_info a join plants.user_plants pu on pu.account_id = a.id
        where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor' and a.last_try_at > now() - interval '3 minutes'
          and coalesce(a.last_ok_at, a.linked_at) < now() - interval '10 minutes'

@@ -615,17 +615,20 @@ export const plantEvent = (plant: string, plantId: number, e: PlantEvent, day = 
 export const loginEvent = (e: LoginEvent, plantId: number, day = "today") => alertEmail(alertMail(e, "", day), plantId);
 
 // To admin@ (SOLAR-682, rules E1-E6): errors that need a look, or the daily summary. Each line:
-// where, what, how many times, first and last time (SAST), and one sample message.
+// where, what, how many times, first and last time, and one sample message.
 export type ErrorItem = { fn: string; kind: string; n: number; crashed?: boolean; outside?: boolean; first: string; last: string; sample?: string | null };
-const sast = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Africa/Johannesburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-const errorRows = (items: ErrorItem[]): [string, string][] => items.map((e) => [esc(`${e.fn} · ${e.kind}`),
-  esc(`${e.n}×${e.crashed ? ", failed" : ""}, ${sast(e.first)}${e.n > 1 ? ` to ${sast(e.last)}` : ""}`) + (e.sample ? `<br>${esc(e.sample)}` : "")]);
-export function errorMail(m: { what: "alert" | "summary"; items: ErrorItem[]; day?: string }): Email {
+// tz: the company's own clock, from the database (plants.market_tz)
+const errorRows = (items: ErrorItem[], tz: string): [string, string][] => {
+  const at = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return items.map((e) => [esc(`${e.fn} · ${e.kind}`),
+    esc(`${e.n}×${e.crashed ? ", failed" : ""}, ${at(e.first)}${e.n > 1 ? ` to ${at(e.last)}` : ""}`) + (e.sample ? `<br>${esc(e.sample)}` : "")]);
+};
+export function errorMail(m: { what: "alert" | "summary"; items: ErrorItem[]; day?: string; tz: string }): Email {
   if (m.what === "alert") {
     const first = m.items[0];
     return make(`Server error: ${first.fn} ${first.kind}${m.items.length > 1 ? ` and ${m.items.length - 1} more` : ""}`.slice(0, 120), {
       title: m.items.length > 1 ? `${m.items.length} errors need a look` : "An error needs a look",
-      parts: [{ box: { rows: errorRows(m.items) } }], footer: [],
+      parts: [{ box: { rows: errorRows(m.items, m.tz) } }], footer: [],
     });
   }
   const ours = m.items.filter((e) => !e.outside), outside = m.items.filter((e) => e.outside);
@@ -633,8 +636,8 @@ export function errorMail(m: { what: "alert" | "summary"; items: ErrorItem[]; da
   return make(`Errors, 24 h to ${m.day}: ${total}`, {
     title: "Errors in the last 24 hours",
     parts: [
-      ...(ours.length ? [{ heading: "Ours" }, { box: { rows: errorRows(ours) } }] as Part[] : []),
-      ...(outside.length ? [{ heading: "Outside services" }, { box: { rows: errorRows(outside) } }] as Part[] : []),
+      ...(ours.length ? [{ heading: "Ours" }, { box: { rows: errorRows(ours, m.tz) } }] as Part[] : []),
+      ...(outside.length ? [{ heading: "Outside services" }, { box: { rows: errorRows(outside, m.tz) } }] as Part[] : []),
     ],
     footer: [],
   });

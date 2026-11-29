@@ -20,8 +20,8 @@ import {
   REPLY_TO, report, type Report, senderFor, sunsynkBack, sunsynkDown, welcome, needAHand, addPlantReminder, feedback, APP,
 } from "../_shared/email.ts";
 import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
-import { msgKey, type Post, RESEND_KEY, RESEND_URL, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
-export { RESEND_KEY };
+import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
+export { EMAIL_READY };
 import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
 import { enoughToCompare, saved } from "../_shared/figures.ts";
@@ -481,9 +481,9 @@ export const bulkHold: Hold = async (row) => {
 function answer(ctx: Ctx, ids: number[], out: Awaited<ReturnType<Post>>, keep: boolean, what: string,
                 user: string | null = null): MsgResult[] {
   if (!out.error) return ids.map((id) => ({ id, code: out.status }));
-  if (out.status === 429) noteError("resend_429", new Error(out.error), { hourly: true });
+  if (out.status === 429) noteError("mail_service_429", new Error(out.error), { hourly: true });
   else if (refused(out.status)) noteError("email_failed", new Error(`${what}: ${out.error}`), { user, hourly: true });
-  else noteError(`resend_${out.status || "network"}`, new Error(out.error), { hourly: true });
+  else noteError(`mail_service_${out.status || "network"}`, new Error(out.error), { hourly: true });
   if (!refused(out.status) && out.status !== 409) ctx.stop = true;
   const retry_s = out.retryAfter ? Math.ceil(retryAfterMs(out.retryAfter, Date.now()) / 1000) : undefined;
   return ids.map((id) => ({ id, code: out.status, error: out.error, ...(retry_s !== undefined ? { retry_s } : {}),
@@ -701,7 +701,7 @@ if (import.meta.main) serve("notify", async (req) => {
   try {
     if (url.searchParams.get("render") === "all") return json(await renderAll(Number(url.searchParams.get("plant")), url.searchParams.get("today") ?? undefined));
     const dryParam = url.searchParams.get("dry") === "1";
-    const dry = !LIVE || !RESEND_KEY || dryParam;
+    const dry = !LIVE || !EMAIL_READY || dryParam;
     return json(await run(dry, !!VAPID_KEYS && LIVE && !dryParam));
   } catch (e) {
     await reportError("notify", e);

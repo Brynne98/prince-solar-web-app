@@ -321,7 +321,7 @@ for (const f of jsx) {
   const OWN = { sunsynk: ['supabase/functions/_shared/brands/sunsynk/', 'supabase/functions/_shared/brands/index.ts',
     'supabase/functions/_shared/mock-sunsynk.mjs', 'supabase/functions/_shared/mock-fetch.mts',
     'supabase/functions/mock-sunsynk/index.ts', 'supabase/functions/link-sunsynk/index.ts'],
-    resend: ['supabase/functions/resend-webhook/index.ts'] };
+    resend: ['supabase/functions/resend-webhook/index.ts', 'supabase/functions/_shared/resend.ts'] };
   const walk = (d) => fs.existsSync(path.join(ROOT, d)) ? fs.readdirSync(path.join(ROOT, d), { recursive: true }).map(f => path.join(d, String(f))) : [];
   const files = [
     ...fs.readdirSync(PUB).filter(f => /\.(jsx|js)$/.test(f)).map(f => `public/${f}`),

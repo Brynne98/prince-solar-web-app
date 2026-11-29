@@ -12,7 +12,7 @@ import { serve } from "../_shared/errors.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
 import { errorMail, type ErrorItem, FROM_ALERTS } from "../_shared/email.ts";
-import { RESEND_KEY, RESEND_URL, sendEmail, sendOutboxOne } from "../_shared/outbox.ts";
+import { EMAIL_READY, EMAIL_URL, sendEmail, sendOutboxOne } from "../_shared/outbox.ts";
 
 const KEY = Deno.env.get("ERROR_ALERT_KEY") ?? "";
 const LIVE = Deno.env.get("NOTIFY_LIVE") === "1";
@@ -30,7 +30,7 @@ const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => 
   return data as T;
 };
 
-type Due = { key: string; what: "alert" | "summary"; day?: string; items: ErrorItem[] };
+type Due = { key: string; what: "alert" | "summary"; day?: string; tz: string; items: ErrorItem[] };
 
 serve("error-alert", async (req) => {
   if (req.method !== "POST") return reply(405, { error: "method not allowed" });
@@ -49,11 +49,11 @@ serve("error-alert", async (req) => {
   }
   const denied = denyUnlessServer(req);
   if (denied) return denied;
-  if (!LIVE || !RESEND_KEY) return reply(200, { live: false });
+  if (!LIVE || !EMAIL_READY) return reply(200, { live: false });
   const due = await rpc<Due | null>("error_mail_take", {});
   if (!due) return reply(200, { live: true, sent: null });
   const mail = errorMail(due);
-  const res = await sendOutboxOne(sendEmail, RESEND_URL,
+  const res = await sendOutboxOne(sendEmail, EMAIL_URL,
     { id: 0, payload: { from: FROM_ALERTS, to: [TO], subject: mail.subject, html: mail.html, text: mail.text } }, due.key);
   // not sent: it stays pending and goes again next minute under the same key
   if (res.error) throw new Error(res.error);

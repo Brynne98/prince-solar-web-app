@@ -279,6 +279,8 @@ frontend second, in this order:
    - Alerts reach admin@: in PostHog (the admin@ Chrome), the alert on `job_check_failed` is on
      and emails admin@, and the error-tracking destination (`error-alert`) is on. A repeated
      `billing_command_failed`, `run_charge_failed` or `webhook_failed` then arrives as an email.
+     Since SOLAR-682 `error-alert` counts what PostHog sends and mails by the rules in
+     reports/rework-step-4-messages.md (E1-E6), from its own cron job `error-mail`.
    - One person watches from step 6 until the first billing run after it (04:00 to 06:00 the
      next morning) has a heartbeat: `select * from billing.job_heartbeats where job = 'billing-run'`.
    - Agreed: going back (below) is allowed until step 7 or the first new payment, whichever

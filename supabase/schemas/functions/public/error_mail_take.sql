@@ -7,7 +7,8 @@ AS $function$
 declare
   s private.error_mail_state;
   due jsonb;
-  day date := (p_at at time zone 'Africa/Johannesburg')::date;
+  tz text := plants.market_tz();          -- the company's own clock (SAST today)
+  day date := (p_at at time zone plants.market_tz())::date;
 begin
   -- The error email due now, if any (SOLAR-682 E1-E6). It stays pending under its key until
   -- error_mail_done, so a failed send goes again next minute under the same key.
@@ -39,14 +40,14 @@ begin
       update private.error_mail_state
          set window_start = null, pending_key = 'err-alert-' || extract(epoch from s.window_start)::bigint,
              pending = jsonb_build_object('key', 'err-alert-' || extract(epoch from s.window_start)::bigint,
-                                          'what', 'alert', 'from', s.window_start, 'items', due)
+                                          'what', 'alert', 'from', s.window_start, 'tz', tz, 'items', due)
        where id returning pending into s.pending;
       return s.pending;
     end if;
   end if;
 
-  -- E6: the daily summary from 07:00 SAST, only when there is something in it
-  if (p_at at time zone 'Africa/Johannesburg')::time >= time '07:00' and s.summary_day is distinct from day then
+  -- E6: the daily summary from 07:00 on the company's clock, only when there is something in it
+  if (p_at at time zone tz)::time >= time '07:00' and s.summary_day is distinct from day then
     select jsonb_agg(jsonb_build_object('fn', x.fn, 'kind', x.kind, 'n', x.n, 'outside', private.error_outside(x.kind),
                                         'first', x.first, 'last', x.last) order by private.error_outside(x.kind), x.n desc)
       into due
@@ -56,7 +57,7 @@ begin
     update private.error_mail_state
        set summary_day = day,
            pending_key = case when due is not null then 'err-day-' || day end,
-           pending = case when due is not null then jsonb_build_object('key', 'err-day-' || day, 'what', 'summary',
+           pending = case when due is not null then jsonb_build_object('key', 'err-day-' || day, 'what', 'summary', 'tz', tz,
                                                                          'day', day, 'items', due) end
      where id returning pending into s.pending;
     return s.pending;

@@ -8,7 +8,7 @@
   "infobip": 1
  },
  "public/chart.jsx": {
-  "sunsynk": 4
+  "sunsynk": 3
  },
  "public/components.jsx": {
   "ZAR": 3
@@ -72,20 +72,20 @@
   "paystack": 47
  },
  "supabase/functions/error-alert/index.ts": {
-  "resend": 11
+  "resend": 1
  },
  "supabase/functions/job-check/index.ts": {
   "infobip": 8
  },
  "supabase/functions/notify-email/index.ts": {
-  "resend": 5
+  "resend": 2
  },
  "supabase/functions/notify-push/index.ts": {
   "resend": 1
  },
  "supabase/functions/notify/index.ts": {
   "sunsynk": 14,
-  "resend": 26
+  "resend": 14
  },
  "supabase/schemas/functions/billing/apply_payment.sql": {
   "paystack": 11

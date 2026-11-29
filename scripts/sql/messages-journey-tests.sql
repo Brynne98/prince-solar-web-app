@@ -174,8 +174,8 @@ begin
   insert into public.push_subs (user_id, platform, endpoint, p256dh, auth) values (u, 'web', 'https://fcm.googleapis.com/fcm/send/journey-ja4', 'k', 'a');
   insert into public.email_queue (user_id, plant_id, kind, key, data, priority, status, sent_at, created_at)
   values (u, p, 'logger_stale', 'ja4:stale', jsonb_build_object('since', since), 0, 'sent', now() - interval '150 minutes', now() - interval '150 minutes');
-  insert into public.email_queue (user_id, plant_id, kind, key, data, priority, created_at)
-  values (u, p, 'relinked', 'ja4:rel', jsonb_build_object('account', l, 'since', since, 'at', pg_temp.ep(now() - interval '20 minutes')), 0,
+  insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, created_at)
+  values (u, p, 'relinked', 'ja4:rel', 'ja4:needs', jsonb_build_object('account', l, 'since', since, 'at', pg_temp.ep(now() - interval '20 minutes')), 0,
           now() - interval '20 minutes') returning id into rel;
   update msg.outbox set status = 'sent', done_at = now() - interval '20 minutes' where event_id = rel;
   insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority)
@@ -211,11 +211,11 @@ begin
   -- a one-off of ours and an outside-service storm: no email
   insert into private.error_notes (at, fn, kind, n) values (t0 - interval '5 minutes', 'poll', 'login_outcomes_failed', 1),
                                                            (t0 - interval '5 minutes', 'poll', 'sunsynk_timeout:realtime', 40),
-                                                           (t0 - interval '5 minutes', 'notify', 'resend_429', 9);
+                                                           (t0 - interval '5 minutes', 'notify', 'mail_service_429', 9);
   perform pg_temp.ok('E1 a one-off of ours: no email', public.error_mail_take(t0) is null);
   perform pg_temp.ok('E2 outside services, however many: no email', public.error_mail_take(t0 + interval '11 minutes') is null);
   perform pg_temp.ok('E2 ... the brand, Resend, a vendor login, lost history count as outside',
-    private.error_outside('sunsynk_vendor_down:x') and private.error_outside('resend_500') and private.error_outside('account_failed_vendor')
+    private.error_outside('sunsynk_vendor_down:x') and private.error_outside('mail_service_500') and private.error_outside('account_failed_vendor')
     and private.error_outside('history_day_given_up') and not private.error_outside('account_failed_ours') and not private.error_outside('email_failed'));
   -- the same of ours 3 times in an hour: a burst opens, one email at its end with everything due
   insert into private.error_notes (at, fn, kind, n) values (t0, 'poll', 'login_outcomes_failed', 2);

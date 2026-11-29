@@ -8,7 +8,7 @@
 // ?dry=1, nothing is written.
 import { denyUnlessServer } from "../_shared/server.ts";
 import { noteError, reportError, serve } from "../_shared/errors.ts";
-import { json, LIVE, msgBulkPass, msgEmailPass, RESEND_KEY, sweep } from "../notify/index.ts";
+import { EMAIL_READY, json, LIVE, msgBulkPass, msgEmailPass, sweep } from "../notify/index.ts";
 
 // The cron call times out at 55 s. Takes stop at these marks from the start; whatever
 // is taken and not sent by DEADLINE_MS goes back untouched.
@@ -39,7 +39,7 @@ export async function drain(p: Passes, started: number, dry: boolean) {
 if (import.meta.main) serve("notify-email", async (req) => {
   const denied = denyUnlessServer(req);
   if (denied) return denied;
-  const dry = !LIVE || !RESEND_KEY || new URL(req.url).searchParams.get("dry") === "1";
+  const dry = !LIVE || !EMAIL_READY || new URL(req.url).searchParams.get("dry") === "1";
   try {
     return json(await drain({
       sweep,

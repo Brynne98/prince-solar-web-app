@@ -198,9 +198,12 @@ and the sign-in screens already call it; it drops refusals and offline).
 
 | Name | Use it for |
 |---|---|
-| `Pacer`, `retryAfterMs`, `readRate` (`pace.ts`) | The one Resend pace in a run: `slot(deadline)` before each call, `learn(readRate(headers))` after every reply (calls left in the window go at once, none left waits for the reset; SOLAR-679 F14), `hold(retryAfter)` on a 429. notify's `paced()` does all three; notify-email's three lanes share one (SOLAR-645). |
-| `mail_block`, `private.mail_blocked` (0281) | Addresses that bounced for good, complained or are on Resend's block list (`resend-webhook`, SOLAR-679 F13). `msg.email_guard` and `billing.outbox_take` drop mail to them as "address blocked". A new Resend sender checks `private.mail_blocked(address)` too. |
-| `sendOutboxOne` (`outbox.ts`) | One outbox email under its row's own key (`ob-<id>`; `msgKey` gives `ms-<id>` for `msg.outbox` emails). |
+| `Pacer`, `retryAfterMs`, `readRate` (`pace.ts`) | The one Resend pace in a run: `slot(deadline)` before each call, `learn(readRate(headers))` after every reply (calls left in the window go at once, none left waits for the reset; SOLAR-679 F14), `hold(retryAfter)` on a 429. notify's `paced()` does all three; notify-email's two lanes share one (SOLAR-645, SOLAR-682). |
+| `mail_block`, `private.mail_blocked` (0281) | Addresses that bounced for good, complained or are on Resend's block list (`resend-webhook`, SOLAR-679 F13). `msg.email_guard` drops mail to them as "address blocked" (billing's too, since SOLAR-682). A new sender checks `private.mail_blocked(address)` too. |
+| `sendEmail`, `EMAIL_URL`, `EMAIL_READY` (`outbox.ts`) | The one email sender (SOLAR-682): every email goes through it. The service behind it is `_shared/resend.ts`; a second service is a second file of that shape. |
+| `sendOutboxOne` (`outbox.ts`) | One email call under its rows' own key (`msgKey` gives `ms-<id>` for `msg.outbox` emails); a 409 for a key already sent counts as sent. |
+| `billing.outbox_put` | Billing says "send this" (SOLAR-682): an `email_queue` event, sent by the one queue. `billing.mail_check` holds or drops it at send, `billing.mail_facts` gives what it says. A new billing email kind is a row in `billing.outbox_kinds` and `msg.kinds`. |
+| `errorMail` (`email.ts`), `error_notes_add`, `error_mail_take` | Error emails to admin@ by the 28 Nov rules (SOLAR-682 E1-E6): errors.ts counts every note, `error_mail_take` says which email is due, `error-alert` sends it. A new outside-service error kind follows `private.error_outside`'s names. |
 
 ## CSS
 
