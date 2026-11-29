@@ -86,6 +86,9 @@ const rules = [
   [/Promise\.race\(/, 'a hand-made timeout: use withTimeout (link.jsx)', 'link.jsx'],
   // SOLAR-676: the 5-minute points are averages; their top is not the day's peak
   [/\(!pk \|\| p\.\w+ > pk\.\w+\)/, 'a peak taken from the 5-minute points: use dayPeak (data.jsx)', 'data.jsx'],
+  // SOLAR-707: readings refresh on one clock and one store; a chart's legend is Legend
+  [/addEventListener\(['"](visibilitychange|online)['"]/, 'a refresh of its own on coming back: use pageClock (plant-store.mjs) or useUpdates (app.jsx)'],
+  [/className=["']legend-row["']/, 'a hand-made legend row: use Legend (chart.jsx)', 'chart.jsx'],
   [/getItem\(['"]synsynk\.tab/, 'reading the saved tab by hand: use savedTab (app.jsx)', 'app.jsx'],
   // SOLAR-641: account, plan, price and history lines come from the text catalog, filled from
   // api_account_state; the old billing reads worked them out on each screen

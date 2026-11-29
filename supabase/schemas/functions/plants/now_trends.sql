@@ -34,8 +34,9 @@ begin
                  when 'month' then (cs - interval '1 month')::date else (cs - interval '1 year')::date end;
     if pa is null then out := out || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
     a_lo := public.day_start_epoch_tz(pa, tz);
-    a_cut := a_lo + cut_s;
-    w := (cut_s / 60)::int + 1;
+    -- never past the matching day's end (a day 23 h long at a clock change)
+    a_cut := least(a_lo + cut_s, public.day_start_epoch_tz(pa + 1, tz) - 1);
+    w := ((a_cut - a_lo) / 60)::int + 1;
 
     -- coverage of the matching day: every known inverter's minutes plus the brand's refilled ones,
     -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708)

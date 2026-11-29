@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+// SOLAR-707: the screens' one clock and one store (public/plant-store.mjs), on a fake clock.
+// Run by `npm test`; exit 1 on a failure.
+import assert from 'node:assert/strict';
+import { createClock, createPlantStore, plantSecond, MERGE_MS } from '../public/plant-store.mjs';
+import { RETRY_MS } from '../public/live-retry.mjs';
+
+// a fake clock: timers run when the test moves time on
+function fakeTime(start) {
+  let now = start, id = 0;
+  const timers = new Map();
+  const env = {
+    now: () => now,
+    setTimeout: (f, ms) => { timers.set(++id, { f, at: now + Math.max(0, ms || 0) }); return id; },
+    clearTimeout: (t) => timers.delete(t),
+    visible: () => env.shown,
+    shown: true,
+    handlers: {},
+    listen: (ev, fn) => { env.handlers[ev] = fn; return () => delete env.handlers[ev]; },
+  };
+  const flush = () => new Promise(r => setImmediate(r));
+  env.advance = async (ms) => {
+    const end = now + ms;
+    for (;;) {
+      await flush();
+      const next = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next || next[1].at > end) break;
+      timers.delete(next[0]); now = Math.max(now, next[1].at); next[1].f();
+    }
+    now = end; await flush();
+  };
+  return env;
+}
+
+// a store whose answers count each ask and say which plant they were for
+function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
+  const env = fakeTime(start);
+  const asks = { snapshot: 0, day: 0, notifs: 0, states: 0, energy: 0 };
+  let plantAsked = null;
+  const reading = (t) => ({ state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: null },
+    lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
+  const io = {
+    snapshot: async () => { asks.snapshot++; const p = plantAsked; await null; return { ...reading(env.now()), plant: p }; },
+    day: async () => { asks.day++; return { points: [] }; },
+    energy: async (p) => { asks.energy++; return [{ p }]; },
+    notifs: async () => { asks.notifs++; return { unread: 0, items: [] }; },
+    states: async () => { asks.states++; return [{ id: 1, state: { status: 'live' } }]; },
+    isStale: (e) => !!e?.stale, freshMs: 15 * 60000,
+    stamp: () => 'd', thin: () => false, turnDay: (d) => ({ date: d + '+1', points: [] }), saved() {},
+    now: env.now, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, visible: env.visible,
+  };
+  const clock = createClock(env);
+  const store = createPlantStore(io, clock);
+  let commits = 0;
+  const seen = [];
+  store.subscribe(() => { commits++; seen.push(store.get()); });
+  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; } };
+}
+
+let n = 0;
+const test = async (name, fn) => { await fn(); n++; console.log('ok   ' + name); };
+
+await test('the plant second stays 12-42 s', () => {
+  for (let id = 0; id < 200; id++) { const s = plantSecond(id); assert.ok(s >= 12000 && s <= 42000, String(id)); }
+  assert.equal(plantSecond(538820), 12000 + (538820 * 7919 % 31) * 1000);
+});
+
+await test('first load: one update with everything, committed once', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  const before = t.commits();
+  t.store.request('first');
+  await t.env.advance(10);
+  assert.deepEqual([t.asks.snapshot, t.asks.day, t.asks.notifs, t.asks.states], [1, 1, 1, 1]);
+  const s = t.store.get();
+  assert.ok(s.snap && s.today && s.notifs && s.states, 'all in');
+  // busy up, the answers, busy down: the answers in one commit
+  assert.equal(t.commits() - before, 3);
+  assert.equal(t.seen().filter(x => x.snap && x.today).length > 0 && t.seen().filter(x => !!x.snap !== !!x.today).length, 0, 'snap and today together');
+});
+
+await test('coming back: visibilitychange, online and the woken timer are one update', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  await t.env.advance(5000);
+  const a = { ...t.asks }, c = t.commits();
+  t.env.handlers.visibilitychange(); t.env.handlers.online();
+  await t.env.advance(MERGE_MS + 50);
+  assert.equal(t.asks.snapshot - a.snapshot, 1, 'one snapshot');
+  assert.equal(t.asks.day - a.day, 1, 'one day');
+  assert.equal(t.commits() - c, 1, 'one commit');
+  assert.equal(t.store.get().busy, 0, 'no spin for a wake');
+});
+
+await test('the minute tick lands at the plant second, and a wake beside it merges', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 3, 0));
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  const a = t.asks.snapshot;
+  // just before the plant's second, then the page comes back right on it
+  await t.env.advance(plantSecond(1) - 200);
+  t.env.handlers.visibilitychange();
+  await t.env.advance(MERGE_MS + 400);
+  assert.equal(t.asks.snapshot - a, 1);
+});
+
+await test('a hidden page asks nothing on the tick', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  t.env.shown = false;
+  const a = t.asks.snapshot;
+  await t.env.advance(5 * 60000);
+  assert.equal(t.asks.snapshot, a);
+});
+
+await test('every 5th minute: series, periods and alerts too', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 4, 0));
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  const a = { ...t.asks };
+  await t.env.advance(60000 + 50000);
+  assert.equal(t.asks.day - a.day, 1);
+  assert.equal(t.asks.notifs - a.notifs, 1);
+});
+
+await test('a plant switch drops the last plant\'s late answer', async () => {
+  const t = setup();
+  t.setPlantAsked(1); t.store.setPlant(1); t.store.start();
+  t.store.request('first');
+  await t.env.advance(0); // the ask is on its way
+  t.setPlantAsked(2); t.store.setPlant(2); t.store.request('switch');
+  await t.env.advance(10);
+  assert.equal(t.store.get().snap.plant, 2);
+});
+
+await test('a page asking a period during an update goes in the next one; asked once', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(0);
+  t.store.need('week'); t.store.need('week');
+  await t.env.advance(10);
+  assert.equal(t.asks.energy, 1);
+  assert.deepEqual(t.store.get().energy.week, [{ p: 'week' }]);
+  t.store.need('week'); await t.env.advance(10);
+  assert.equal(t.asks.energy, 1, 'loaded: not again');
+});
+
+await test('Refresh asks every loaded period again and bumps the pages\' key', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); t.store.need('week'); t.store.need('month');
+  await t.env.advance(10);
+  const e = t.asks.energy, rk = t.store.get().rk;
+  t.store.request('manual'); await t.env.advance(10);
+  assert.equal(t.asks.energy - e, 2);
+  assert.equal(t.store.get().rk, rk + 1);
+});
+
+await test('two failures in a row raise the error; one does not', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  t.io.snapshot = async () => { throw new Error('down'); };
+  t.store.request('retry'); await t.env.advance(MERGE_MS + 10);
+  assert.equal(t.store.get().err, null, 'one failure is quiet');
+  await t.env.advance(10000 + MERGE_MS + 10); // its retry
+  assert.equal(t.store.get().err, 'down');
+});
+
+await test('midnight: today empties at once, then the snapshot is asked', async () => {
+  const start = Date.UTC(2026, 10, 29, 21, 59, 50); // 23:59:50 SAST
+  const t = setup(start);
+  const mid = Math.floor(start / 1000) + 10;
+  const snap = t.io.snapshot;
+  t.io.snapshot = async () => ({ ...(await snap()), state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: mid } });
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  const a = t.asks.snapshot;
+  await t.env.advance(10000 + 100);
+  assert.equal(t.store.get().turned, mid);
+  assert.equal(t.store.get().today.date, '2026-11-29+1');
+  await t.env.advance(50);
+  assert.equal(t.asks.snapshot - a, 1);
+});
+
+await test('signed out: the clock stops and nothing is kept', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  t.store.stop();
+  assert.equal(t.store.get().snap, null);
+  assert.equal(t.env.handlers.visibilitychange, undefined);
+});
+
+await test('a switch does not wait for the last plant\'s slow answer', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  const day = t.io.day;
+  t.io.day = () => new Promise(() => {}); // never answers
+  t.store.request('first'); await t.env.advance(10);
+  t.io.day = day;
+  t.setPlantAsked(2); t.store.setPlant(2); t.store.request('switch');
+  await t.env.advance(10);
+  assert.equal(t.store.get().snap?.plant, 2);
+});
+
+await test('signed out mid-spin: busy never goes below zero', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('manual'); await t.env.advance(0);
+  t.store.stop();
+  await t.env.advance(2000);
+  assert.equal(t.store.get().busy, 0);
+});
+
+await test('a series asked before midnight that lands after it is dropped', async () => {
+  const start = Date.UTC(2026, 10, 29, 21, 59, 59);
+  const t = setup(start);
+  const mid = Math.floor(start / 1000) + 1;
+  const snap = t.io.snapshot;
+  t.io.snapshot = async () => ({ ...(await snap()), state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: mid } });
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  let answer;
+  t.io.day = () => new Promise(r => { answer = r; });
+  t.store.request('manual'); await t.env.advance(0);
+  await t.env.advance(1200); // midnight passes
+  answer({ points: [1], old: true }); await t.env.advance(10);
+  assert.equal(t.store.get().today.old, undefined, 'the new day stays empty');
+});
+
+await test('a wake that swallows the minute tick keeps its 5 s retry', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 3, 0));
+  // the reading is from the minute before the answer's
+  t.io.snapshot = async () => (t.asks.snapshot++, { state: { status: 'live', today: { pv: 1 } }, lastReading: new Date(t.env.now() - 60000), updated: new Date(t.env.now()) });
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  await t.env.advance(plantSecond(1) - 100);
+  t.env.handlers.visibilitychange();
+  await t.env.advance(400);
+  const a = t.asks.snapshot;
+  await t.env.advance(RETRY_MS + MERGE_MS + 300);
+  assert.ok(t.asks.snapshot > a, 'asked again 5 s later');
+});
+
+console.log('plant store: ' + n + ' checks passed');

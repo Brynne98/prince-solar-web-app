@@ -6,11 +6,11 @@
 // ============================================================================
 import React from 'react';
 import { independence, saved } from '../supabase/functions/_shared/figures.ts';
-import { Icon, MenuList, TrashIcon, MenuState, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker } from './chart.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchPlantStates, fetchPushPrefs, fetchStringHealth, fetchTrendDaily, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress } from './data.jsx';
+import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchPushPrefs, fetchStringHealth, fetchTrendDaily, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress } from './data.jsx';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -48,7 +48,7 @@ function DayChartSkeleton({ legend }) {
   return (
     <>
       <DateBar pick={pick} earliest={null} locked />
-      {legend && <div className="legend-row" aria-hidden="true"><span className="legend-chip" style={{ visibility: 'hidden' }}>{NBSP}</span></div>}
+      {legend && <Legend hold />}
       <PlotSkeleton heights={[220, 300]} />
     </>
   );
@@ -80,14 +80,6 @@ function WiwBodySkeleton() {
         {[0, 1].map(i => <div key={i}><span>{NBSP}</span><b><Skeleton w="4.5em" h="1em" r={6} style={{ display: 'inline-block', verticalAlign: 'top' }} /></b></div>)}
       </div>
     </div>
-  );
-}
-function WiwSkeleton({ title, info }) {
-  return (
-    <Card className="wiw">
-      <SectionTitle>{titled(title, 'today')}<InfoDot text={info} /></SectionTitle>
-      <WiwBodySkeleton />
-    </Card>
   );
 }
 
@@ -268,7 +260,7 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
       }).catch(() => { pending = false; });
     };
     ask();
-    document.addEventListener('visibilitychange', ask);
+    document.addEventListener('visibilitychange', ask); // reuse-check: allow (the screen wake lock, not readings)
     return () => { gone = true; document.removeEventListener('visibilitychange', ask); if (lock) lock.release().catch(() => {}); };
   }, [wall]);
   // Both layouts are HTML at screen sizes, so on a wall the diagram is zoomed to fill the
@@ -1036,27 +1028,32 @@ function periodTrend(snap, period, key, word, invert) {
   return <><TrendBadge t={t} invert={invert} title={'vs ' + word} />{words}</>;
 }
 
-// Six tiles, the day's chart, the month's bars and the pair of cards under them. PANELS is
-// left out: a plant may report no strings at all, and the card sits below the fold anyway.
-function SolarSkeleton() {
-  // Without a panel size the line is "Set panel capacity", one line: the tab remembers which.
-  const noKwp = (() => { try { return localStorage.getItem('synsynk.kwpSet') === '0'; } catch (e) { return false; } })();
+// Solar, Home and Grid while their first answer is on its way: six tiles, the day's chart, the
+// last 30 days' bars and where the day went. Solar's PANELS is left out: a plant may report no
+// strings at all, and the card sits below the fold anyway. The first tile holds two lines where
+// the live one runs to two on a phone ("30% of your 15.9 kW of panels", "40% from solar right
+// now"); Solar without a panel size says "Set panel capacity", one line: the tab remembers which.
+const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
+function EnergySkeleton({ tab }) {
+  const word = tab.toUpperCase(), grid = tab === 'grid';
+  const two = tab === 'home' || (tab === 'solar' && (() => { try { return localStorage.getItem('synsynk.kwpSet') !== '0'; } catch (e) { return true; } })());
   return (
     <div className="stack solar-tab">
       <div className="solar-stats">
-        {/* "30% of your 15.9 kW of panels" runs to two lines on a phone, so Solar now
-            holds two there; the rest hold one. */}
-        {['SOLAR NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map(l => <StatTile key={l} label={l} loading sub={l === 'SOLAR NOW' && !noKwp ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
+        {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
+          .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
       </div>
-      <Card>
-        <SectionTitle>{titled('SOLAR', 'today')}</SectionTitle>
+      <Card className={grid ? 'grid-day' : undefined}>
+        <SectionTitle right={grid ? NBSP : undefined}>{titled(word, 'today')}{grid && <InfoDot text={GRID_DAY_INFO} />}</SectionTitle>
         <DayChartSkeleton />
       </Card>
       <div className="solar-row">
-        <WiwSkeleton title="WHERE IT WENT" info={WIW_INFO.solar} />
+        <Card className="wiw">
+          <SectionTitle>{titled(tab === 'home' ? 'WHERE IT CAME FROM' : 'WHERE IT WENT', 'today')}<InfoDot text={WIW_INFO[tab]} /></SectionTitle>
+          <WiwBodySkeleton />
+        </Card>
         <Card>
-          <SectionTitle right={RIGHT_HOLD}>{titled('SOLAR', 'last 30 days')}</SectionTitle>
+          <SectionTitle right={RIGHT_HOLD}>{titled(word, 'last 30 days')}</SectionTitle>
           <PlotSkeleton heights={[170, 220]} r={10} />
         </Card>
       </div>
@@ -1173,29 +1170,6 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
 // Built like Solar, for what the house used (SOLAR-151): now, today, week, month, year,
 // lifetime, the day's home power, the last 30 days, and where the day's use came from.
 
-function HomeSkeleton() {
-  return (
-    <div className="stack solar-tab">
-      <div className="solar-stats">
-        {/* "40% from solar right now" runs to two lines on a phone, as Solar's first tile does */}
-        {['HOME NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map(l => <StatTile key={l} label={l} loading sub={l === 'HOME NOW' ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
-      </div>
-      <Card>
-        <SectionTitle>{titled('HOME', 'today')}</SectionTitle>
-        <DayChartSkeleton />
-      </Card>
-      <div className="solar-row">
-        <WiwSkeleton title="WHERE IT CAME FROM" info={WIW_INFO.home} />
-        <Card>
-          <SectionTitle right={RIGHT_HOLD}>{titled('HOME', 'last 30 days')}</SectionTitle>
-          <PlotSkeleton heights={[170, 220]} r={10} />
-        </Card>
-      </div>
-    </div>
-  );
-}
-
 function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
   const a = snap.aggregate;
   const cfg = snap.config || {};
@@ -1281,28 +1255,6 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
 // Built like Solar: what was bought (now, today, week, month, year, lifetime), the day's grid
 // power both ways, and the last 30 days. The supply's voltage and frequency moved to
 // Equipment (SOLAR-71).
-
-// A connected plant is assumed until the snapshot says otherwise.
-function GridSkeleton() {
-  return (
-    <div className="stack solar-tab">
-      <div className="solar-stats">
-        {['GRID NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME'].map(l => <StatTile key={l} label={l} loading sub={NBSP} />)}
-      </div>
-      <Card className="grid-day">
-        <SectionTitle right={NBSP}>{titled('GRID', 'today')}<InfoDot text={'Above the line is power imported from the grid; below it is power exported.'} /></SectionTitle>
-        <DayChartSkeleton />
-      </Card>
-      <div className="solar-row">
-        <WiwSkeleton title="WHERE IT WENT" info={WIW_INFO.grid} />
-        <Card>
-          <SectionTitle right={RIGHT_HOLD}>{titled('GRID', 'last 30 days')}</SectionTitle>
-          <PlotSkeleton heights={[170, 220]} r={10} />
-        </Card>
-      </div>
-    </div>
-  );
-}
 
 function GridTab(props) {
   const a = props.snap.aggregate;
@@ -1419,7 +1371,7 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
         {/* the right line is always there (blank today) so the date bar under it never shifts on a phone */}
         <SectionTitle right={day && !noReadings && !view.isToday && peak ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
           {titled('GRID', chart ? chart.word : dayWord)}
-          <InfoDot text={'Above the line is power imported from the grid; below it is power exported.'} />
+          <InfoDot text={GRID_DAY_INFO} />
         </SectionTitle>
         <DateBar pick={pick} earliest={earliest}>
           <OutagePill mins={outageMin} what="Grid" />
@@ -1983,17 +1935,12 @@ function EquipmentDetailed({ st, snap, health, now, refreshKey }) {
 function InvertersTab({ snap, today, refreshKey }) {
   const now = useNow(15000);
   // Panels: today's share of each string against its usual share by this time (0076). Asked on
-  // open, on refresh and every 10 minutes; the shares move slowly.
+  // open, on refresh, on coming back and with the store's update every 10 minutes; the shares move slowly.
   const [health, setHealth] = React.useState(null);
-  React.useEffect(() => {
-    const load = () => fetchStringHealth().then(setHealth).catch((e) => isStale(e) || setHealth(false));
-    load();
-    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 600000);
-    // off screen it skips; back on screen it catches up
-    const back = () => { if (document.visibilityState === 'visible') load(); };
-    document.addEventListener('visibilitychange', back);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
-  }, [refreshKey]);
+  const healthAt = React.useRef(0);
+  const loadHealth = () => { healthAt.current = Date.now(); fetchStringHealth().then(setHealth).catch((e) => isStale(e) || setHealth(false)); };
+  React.useEffect(loadHealth, [refreshKey]);
+  useUpdates((w) => { if (w.wake || Date.now() - healthAt.current >= 600000) loadHealth(); });
   // Today's temperatures: the same answer the Temperature chart asks for, shared, so no extra call
   const [hist, setHist] = React.useState(null);
   const [gridDay, setGridDay] = React.useState(null); // today's grid from our own readings (SOLAR-398)
@@ -2013,7 +1960,7 @@ function InvertersTab({ snap, today, refreshKey }) {
   const issues = simple ? simpleIssues(st.issues) : st.issues;
   const n = issues.length;
   // no problem found, but the plant isn't live: say what the header says, not that all is well (SOLAR-601)
-  const late = n === 0 && (st.ps.status === 'stale' || st.ps.status === 'offline');
+  const late = n === 0 && (st.ps.status === 'delayed' || st.ps.status === 'offline');
   const head = st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnected' : late ? 'No new reading yet'
     : n === 0 ? 'Everything is working' : n === 1 ? '1 thing needs a look' : n + ' things need a look';
 
@@ -2051,9 +1998,7 @@ function InvertersTab({ snap, today, refreshKey }) {
 // The shape to hold while the first snapshot is on its way. Trends and Settings never wait
 // on one — App draws those for real — so they have no skeleton here.
 function TabSkeleton({ tab, cfg }) {
-  return tab === 'solar' ? <SolarSkeleton />
-    : tab === 'home' ? <HomeSkeleton />
-    : tab === 'grid' ? <GridSkeleton />
+  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} />
     : tab === 'inverters' ? <InvertersSkeleton />
     : <LiveSkeleton cfg={cfg} />;
 }
@@ -2584,24 +2529,14 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const allPlants = [...new Map(live.flatMap(a => a.plants || []).map(p => [p.plant_id, p])).values()];
   const stateOf = (id) => acct?.plants.find(x => x.plant === Number(id));
   const [choosing, setChoosing] = useState(false);
-  // How each running plant is doing, as the header's plant menu says it (api_plant_states).
-  const [states, setStates] = useState({});
-  React.useEffect(() => {
-    let alive = true;
-    fetchPlantStates().then(rows => { if (alive) setStates({ at: Date.now(), ...Object.fromEntries(rows.map(r => [r.id, r])) }); }).catch(() => {});
-    return () => { alive = false; };
-  }, [accounts]);
-  // A plant: a panel, its name, then its state in a word. Running: Live, Fetching history,
-  // No readings yet or what is wrong. Locked: a lock and the word. Up for deletion on a date: that, and Keep.
+  // How each running plant is doing, in the plant menu's words (StatusPill), asked again as the logins change
+  React.useEffect(() => { requestStates(); }, [accounts]);
+  // A plant: a panel, its name, then its state in a word (StatusPill). Locked: a lock and the
+  // word. Up for deletion on a date: that, and Keep.
   const plantRow = (p, shared, ok) => {
     const ps = stateOf(p.plant_id);
     const tag = acct && ps ? AT.plantTag(acct, ps) : null, kept = acct && ps ? AT.plantKept(acct, ps) : null;
     const name = plantLabel(p);
-    const st = states[p.plant_id];
-    // the first 60 days still arriving: its real progress, also before the first reading lands
-    const fetching = st ? syncProgress(st.sync) : null;
-    // no reading yet and no history loading: the server's No reading yet (R2)
-    const silent = st?.state?.status === 'no_reading';
     return (
       <PlantLine key={p.plant_id} name={<><Icon id="panel" />{name}</>} off={!ps?.read_now}>
         {/* gone from SunSynk: the owner removed the share (SOLAR-310), or the login no longer lists it */}
@@ -2610,13 +2545,8 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
           : tag === 'Locked' || tag === 'Free week used' ? <span className="pm-state"><LockIcon />{tag}</span>
           : tag ? <span className="pm-state">{tag}</span>
           /* a login that stopped says so once, on its own line above */
-          : (!ok && !shared) || !states.at ? null
-          /* its first 60 days are still arriving, or no reading yet: the header's words and % (SOLAR-176) */
-          : silent ? <span className="pm-state status-delayed">No readings yet</span>
-          : fetching != null ? <span className="pm-state status-loading"><span className="sync-arc" aria-hidden="true" />Fetching history<span className="mono pm-pct">{Math.round(100 * fetching)}%</span></span>
-          /* nothing read yet and nothing being fetched: it waits for its first reading */
-          : st?.state?.lastTs == null ? <span className="pm-state status-loading"><span className="sync-arc" aria-hidden="true" />Waiting for readings</span>
-          : <MenuState st={st} id={p.plant_id} now={states.at || Date.now()} />}
+          : !ok && !shared ? null
+          : <StatusPill id={p.plant_id} />}
       </PlantLine>
     );
   };

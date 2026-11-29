@@ -732,7 +732,7 @@ function checkSession() {
   })().catch(() => {}).finally(() => { checking = null; });
   return checking;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); }); // reuse-check: allow (the session, not readings)
 
 // That still waits on a server round trip before the screen changes, so the button says
 // it is working. It is never reset: the session ends either way, and that unmounts it.

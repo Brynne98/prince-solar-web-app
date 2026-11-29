@@ -458,6 +458,9 @@ begin
     begin
       execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
                      lt || '_t708a', lt, utc0 - 86400, utc0);
+    exception when invalid_object_definition or duplicate_table then null;
+    end;
+    begin
       execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
                      lt || '_t708b', lt, utc0, utc0 + 86400);
     exception when invalid_object_definition or duplicate_table then null;
@@ -562,6 +565,43 @@ begin
   yf := plants.now_trends(pf, pg_temp.at(t))->'year';
   perform pg_temp.ok('D4 SOLAR-708 year back, five-minute rows only: a year figure', not coalesce((yf->>'none')::boolean, false), yf::text);
   perform pg_temp.ok('D4 SOLAR-708 ... the same as with every minute kept', yf = ym, jsonb_build_object('minutes', ym, 'five', yf)::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- D4, SOLAR-708 review (Sol, 29 Nov): five-minute rows of a day 40 days back
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare zn text := (select tz.z from tz); lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 40, (select tz.z from tz));
+        pp bigint := pg_temp.plant('990708021', 'Part'); pr bigint := pg_temp.plant('990708022', 'Refill');
+        pe bigint := pg_temp.plant('990708023', 'Edge'); c jsonb;
+begin
+  -- one of two inverters read every minute, the other none: partial rows, n_poller 0
+  perform pg_temp.inv(pp, 'PA'); perform pg_temp.inv(pp, 'PB');
+  insert into public.readings_5m (plant_id, sn, ts, n) select pp, 'PA', b, 5 from generate_series(lo, lo + 3300, 300) b;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pp, b, 5, 0, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(pp, lo, lo + 3540) x;
+  perform pg_temp.ok('D4 SOLAR-708 five-minute rows: the inverter that read nothing has no minutes', (c->>'PB')::float8 = 0, c::text);
+  perform pg_temp.ok('D4 SOLAR-708 ... the one that read every minute has all 60', (c->>'PA')::float8 = 60, c::text);
+  -- the brand's refill of the whole plant (no inverter's own rows) still counts for every inverter
+  perform pg_temp.inv(pr, 'RA'); perform pg_temp.inv(pr, 'RB');
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pr, b, 5, 0, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(pr, lo, lo + 3540) x;
+  perform pg_temp.ok('D4 SOLAR-708 five-minute refill rows count for every inverter', (c->>'RA')::float8 = 60 and (c->>'RB')::float8 = 60, c::text);
+  -- the slice ends 59 s into a five-minute row: one minute of it, as the minute rows give
+  perform pg_temp.inv(pe, 'EA');
+  insert into public.readings_5m (plant_id, sn, ts, n) values (pe, 'EA', lo, 5);
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  values (pe, lo, 5, 5, 1200, 600, 0, 0);
+  perform pg_temp.ok('D4 SOLAR-708 a slice ending at :59 counts one minute of the five-minute row',
+    abs((select pv from plants.slice_energy(pe, lo, lo + 59)) - 1200 / 60000.0) < 1e-9);
+  perform pg_temp.ok('D4 SOLAR-708 ... and one minute of coverage',
+    (select x.n from plants.slice_coverage(pe, lo, lo + 59) x) = 1);
+  -- a refill landing beside the five-minute row does not hide its other minutes
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source) values (pe, lo + 240, 1200, 600, 0, 'invhistory');
+  perform pg_temp.ok('D4 SOLAR-708 one late minute row beside a five-minute row: all five minutes',
+    abs((select pv from plants.slice_energy(pe, lo, lo + 299)) - 5 * 1200 / 60000.0) < 1e-9);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
