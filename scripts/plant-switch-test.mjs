@@ -78,7 +78,8 @@ await test('a day still loading leaves the shown day its own total', async () =>
     const late = ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-12-01', isToday: false }, null, 0);
     eq([late.dayWord === 'today', late.total(daily, 'pv', 3)], [false, 1]);
     // a Refresh clears the 30 days while they load again: the last ones stay; a failed load doesn't
-    eq([late.total(null, 'pv', 3), late.total(false, 'pv', 3)], [1, undefined]);
+    const next = ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-12-01', isToday: false }, null, 1); // the next render
+    eq([next.total(null, 'pv', 3), next.total(false, 'pv', 3)], [1, undefined]);
   } finally { delete globalThis.reactStub; }
 });
 
