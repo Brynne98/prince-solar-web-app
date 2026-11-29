@@ -777,8 +777,14 @@ export function alertLine(r: AlertRow): AlertLine | null {
       break;
     case "relinked":
       title = "SunSynk reconnected";
-      body = plants.length >= 2 ? cat(names(plants), " were signed out for ", took, ".") : cat("Signed out for ", took, ".");
+      // 1A (SOLAR-682): sent once a plant reads again, named when the login has more than one
+      body = d.plant != null && num("at") != null
+        ? (plants.length >= 2 ? `Readings from ${jtext(d.plant)} are back since ${clock(num("at")!, tz)}.` : `Readings are back since ${clock(num("at")!, tz)}.`)
+        : plants.length >= 2 ? cat(names(plants), " were signed out for ", took, ".") : cat("Signed out for ", took, ".");
       break;
+    // 3A (SOLAR-682): the shared plant's pop-up and list line, as its own readings alert
+    case "share_down": title = "No readings"; body = `Since ${hm}.`; break;
+    case "share_back": title = "Readings back"; body = cat("No readings for ", took, "."); break;
     default: return null;
   }
   const tab = r.kind.startsWith("grid_") ? "grid"
@@ -822,7 +828,7 @@ export type PlantEvent =
 // when it stopped (relinked).
 export type LoginEvent =
   | { kind: "needs_relink"; plants: string[]; at?: string }
-  | { kind: "relinked"; plants: string[]; since?: string; at: string; lasted: string }
+  | { kind: "relinked"; plants: string[]; since?: string; at: string; lasted: string; login?: string; plant?: string }
   // the owner removed the plant's share to our login (SOLAR-310, 0172)
   | { kind: "share_removed"; plants: string[] }
   // SunSynk no longer lists the plant on its password login (SOLAR-537, 0197): shown, not read
@@ -961,7 +967,9 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
   const back = e.kind === "share_back" ? ["Readings back at", "Readings back"] : ["SunSynk reconnected for", "SunSynk reconnected"];
   return note(`${back[0]} ${plants}`, back[1], [
     { box: { hero: { label: "No readings for", value: e.lasted, sub: e.since ? `${e.since} to ${e.at} ${on}` : `until ${e.at} ${on}` },
-      rows: [["Plants", plants]] } },
+      // 1A (SOLAR-682): the login, and which plant reads again when it has more than one
+      rows: [...(e.kind === "relinked" && e.login ? [["Login", e.login] as [string, string]] : []), ["Plants", plants],
+             ...(e.kind === "relinked" && e.plant && e.plants.length > 1 ? [["Reading again", e.plant] as [string, string]] : [])] } },
     { note: GAP },
     openPage("live")]);
 }

@@ -82,12 +82,13 @@ begin
     (select status from public.email_queue where id = q) = 'outbox'
     and o.channel = 'email' and o.lane = 'urgent' and o.status = 'queued' and o.expires_at = now() + interval '1 hour'
     and o.to_email = 'r1@msge.test', row_to_json(o)::text);
-  -- 0265: the shared plant's login emails, the last kinds on the old path
+  -- 0265: the shared plant's login emails, the last kinds on the old path; a pop-up too (3A, 0295)
   w := pg_temp.ev(u, pg_temp.pid(990066901), 'share_down', 'r1:share');
-  perform pg_temp.ok('R2 share_down: event "outbox", one email row, urgent, 1 h expiry, no pop-up',
-    (select status = 'outbox' and pushed_at is null from public.email_queue where id = w)
+  perform pg_temp.ok('R2 share_down: event "outbox", one email row, urgent, 1 h expiry, and a pop-up',
+    (select status = 'outbox' and push_skip = 'outbox' from public.email_queue where id = w)
     and (pg_temp.ob(w)).lane = 'urgent' and (pg_temp.ob(w)).expires_at = now() + interval '1 hour'
-    and (select count(*) from msg.outbox where event_id = w) = 1);
+    and (select count(*) from msg.outbox where event_id = w and channel = 'email') = 1
+    and (select count(*) from msg.outbox where event_id = w and channel = 'push') = 1);
 end $$;
 
 -- ---------------------------------------------------------------------------

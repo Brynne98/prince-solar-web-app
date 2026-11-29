@@ -12,8 +12,6 @@ declare
   n int := 0;
   kept int;
   got boolean := false;
-  died_at timestamptz;
-  back_since bigint;
 begin
   -- 0177: the share login. Each owner of a claimed shared plant gets one email when it
   -- stops and one when it is back. No sign-in wording: owners can't act on it. The
@@ -73,33 +71,7 @@ begin
       on conflict do nothing;
     end if;
 
-  elsif old.status = 'needs_reconnect' and new.status = 'ok' then
-    -- This outage: the newest death of this login or a copy of it (account_mark writes the event
-    -- for the login the reader held; a copy dies with it and has none of its own). The "back" runs
-    -- from that death's last good reading and pairs only with a "stopped" queued by that death,
-    -- never an older outage's (a "since" of 5 Nov for a 27 Nov outage, SOLAR-701 R28).
-    select d.died_at, extract(epoch from d.last_ok_at)::bigint into died_at, back_since from plants.last_death(new.id) d;
-    back_since := coalesce(back_since, since_s);
-    for r in
-      select d.plant_id, d.key, d.status, back_since since
-        from plants.user_plants pu
-        cross join lateral (select q.* from public.email_queue q
-                             where q.user_id = new.user_id and q.plant_id = pu.plant_id and q.kind = 'needs_relink'
-                               and q.data->>'account' = new.id::text
-                               and q.created_at >= coalesce(died_at, old.last_ok_at, '-infinity')
-                             order by q.id desc limit 1) d
-       where pu.account_id = new.id and pu.user_id = new.user_id
-         and not exists (select 1 from public.email_queue b where b.user_id = new.user_id and b.pair_key = d.key)
-       order by pu.linked_at
-    loop
-      -- the email goes on the plant whose "down" emailed, so email_claim pairs them
-      insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, status, last_error)
-      values (new.user_id, r.plant_id, 'relinked', 'relinked:' || new.id || ':' || r.plant_id || ':' || now_s, r.key,
-              jsonb_build_object('account', new.id, 'since', r.since, 'at', now_s, 'plants', names), 0,
-              case when r.status <> 'skipped' then 'queued' else 'skipped' end,
-              case when r.status = 'skipped' then 'one email per login' end)
-      on conflict do nothing;
-    end loop;
+  -- the login's "reconnected" goes from email_sweep once a plant on it reads again (1A)
   end if;
   return null;
 end $function$;

@@ -1,4 +1,7 @@
-# Message rules (SOLAR-682), for Brynne to sign
+# Message rules (SOLAR-682)
+
+**Signed by Brynne, 2026-11-29: 1A, 2A, 3A, and Resend stays (Q4).** (Q2 corrected by Brynne the same day, from 2B to 2A.) The answers are under
+"Signed answers" below; the questions as put stay after them.
 
 Draft 29 Nov, checked by Sol and Neon the same day and changed after their findings. The
 questions for Brynne are at the end, labelled 1 to 3. Everything else is usual practice, a rule
@@ -37,8 +40,8 @@ the row says otherwise. A "down" and its "back" carry the time of the last good 
 | A2 | Readings stopped / back | No reading from the plant for 30 min, while a login on it was tried in the last 3 min. Not during the brand's outage, nor 15 min after it. | 15 min of readings with no gap over 10 min |
 | A3 | One inverter stopped / back | One inverter quiet 30 min while another reported in the last 15 min | As A2, for that inverter |
 | A4 | Brand down / back | Over half the brand's logins failing for 10 min, at least 3 of them (or all, when fewer than 3 were tried). One per owner per outage. | Not down for 15 min |
-| A5 | Reconnect your login / reconnected | The brand refuses the login. To the login's owner only, one email listing every plant on it. | See **Q1** |
-| A7 | Shared plant stopped / back | The share login is refused. To each owner of the shared plant; the company login's own account gets nothing. Email only; see **Q3**. | The share login is accepted again |
+| A5 | Reconnect your login / reconnected | The brand refuses the login. To the login's owner only, one email listing every plant on it. | The first plant on the login reads again (1A) |
+| A7 | Shared plant stopped / back | The share login is refused. To each owner of the shared plant; the company login's own account gets nothing. Email and pop-up, on the same switch as "Reconnect your login" (3A). | The share login is accepted again |
 | A8 | Panels stopped / back | A string under 1.5 V and 5 W for 12 samples, while another string makes over 200 W, and only once the string itself has made over 200 W. One message per inverter when all its strings stop together. | 15 min with voltage, sent on a minute with voltage |
 | A9 | Battery hot | Over 45 °C for 3 minutes | 15 min at 43 °C or below. The "back" is a pop-up and a bell line, no email. |
 | A10 | Batteries uneven | 10 points or more apart for 1 h; not for shared banks | 15 min under 8 points. Pop-up and bell, no email. |
@@ -90,7 +93,17 @@ Chosen 28 Nov ("email only what needs action"). Sent directly, not through the o
 PostHog keeps every error with its trace and still calls `error-alert` for web-app errors;
 `error-alert` now counts them instead of mailing each one.
 
-## Questions for Brynne
+## Signed answers (2026-11-29)
+
+1. **1A.** "Reconnected" goes when the first plant on that login reads again, naming the login
+   and that plant ("Reconnected. Readings are back since 21:34"). One email per gap, never a
+   second. A login with no plant sends it at once.
+2. **2A. No quiet hours.** Alerts go at any hour, email and pop-up; none is held.
+3. **3A.** Shared plant stopped / back also sends a pop-up, on the same switch as "Reconnect your
+   login".
+4. **Q4.** Resend stays behind the send interface.
+
+## Questions for Brynne (as put, 29 Nov)
 
 1. **When does "reconnected" go?** Today it goes the moment the login is accepted. A second
    "readings back" can follow (the 28 Nov double email).

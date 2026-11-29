@@ -70,6 +70,36 @@ begin
      where brand = b.brand;
   end loop;
 
+  -- 1A (SOLAR-682): "reconnected" once the first plant on the login reads again: its first
+  -- reader minute at or after the reconnect, when the app's "Reconnected" ends (plants.login_word).
+  -- It names the login and that plant; a login with no plant sends it at once. It pairs with
+  -- this outage's "stopped" (queued since the login's newest death, R28) on the same plant, and
+  -- is one per login as that was ('one email per login'). "since": the death's last good reading.
+  insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, status, last_error)
+  select l.user_id, d.plant_id, 'relinked',
+         'relinked:' || l.login || ':' || coalesce(d.plant_id::text, '-') || ':' || extract(epoch from l.reconnected_at)::bigint, d.key,
+         jsonb_build_object('account', l.login, 'login', l.username, 'plant', rd.name,
+                            'since', coalesce(extract(epoch from l.last_ok_at)::bigint, (d.data->>'since')::bigint),
+                            'at', coalesce(rd.ts, extract(epoch from l.reconnected_at)::bigint), 'plants', d.data->'plants'), 0,
+         case when d.status = 'skipped' then 'skipped' else 'queued' end,
+         case when d.status = 'skipped' then 'one email per login' end
+    from plants.logins_back(now() - interval '7 days') l
+    cross join lateral (select distinct on (q.plant_id) q.* from public.email_queue q
+                         where q.user_id = l.user_id and q.kind = 'needs_relink' and q.data->>'account' = l.login::text
+                           and q.created_at >= coalesce(l.died_at, '-infinity')
+                           and (q.plant_id is null or exists (select 1 from plants.user_plants pu
+                                                               where pu.user_id = l.user_id and pu.plant_id = q.plant_id and pu.account_id = l.login))
+                         order by q.plant_id, q.id desc) d
+    left join lateral (select a.ts, coalesce(pu.plant_name, 'Plant ' || pu.plant_id) name
+                         from plants.user_plants pu
+                         join public.agg_minute a on a.plant_id = pu.plant_id and a.ts >= extract(epoch from l.reconnected_at)::bigint
+                                                 and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
+                        where pu.account_id = l.login and pu.user_id = l.user_id
+                        order by a.ts limit 1) rd on true
+   where (rd.ts is not null or d.plant_id is null)
+     and not exists (select 1 from public.email_queue x where x.user_id = l.user_id and x.pair_key = d.key)
+  on conflict do nothing;
+
   -- No readings: 30 min since the brand's newest reading for the plant, while poll
   -- still tries a login on it (ours not running is not the inverter going quiet),
   -- and not during an outage of the plant's brand (that has its own email) nor in the

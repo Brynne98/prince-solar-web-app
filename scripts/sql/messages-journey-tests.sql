@@ -44,13 +44,13 @@ $$;
 -- ---------------------------------------------------------------------------
 do $$
 declare
-  alerts text[] := '{grid_down,grid_back,logger_stale,logger_back,sunsynk_down,sunsynk_back,needs_relink,relinked,string_dead,string_back,batt_hot,batt_hot_back,bank_drift,bank_drift_back}';
-  email_only text[] := '{share_down,share_back,welcome,need_a_hand,add_plant_reminder,history,report_week,report_month,report_year,share_removed,plant_off_login,account_deleted,feedback}';
+  alerts text[] := '{grid_down,grid_back,logger_stale,logger_back,sunsynk_down,sunsynk_back,needs_relink,relinked,string_dead,string_back,batt_hot,batt_hot_back,bank_drift,bank_drift_back,share_down,share_back}';
+  email_only text[] := '{welcome,need_a_hand,add_plant_reminder,history,report_week,report_month,report_year,share_removed,plant_off_login,account_deleted,feedback}';
   billing text[] := '{receipt,payment_failed,payment_due,payment_reminder,card_update,card_expiring,card_changed,refund,change_booked,change_undone,renewal_soon,plan_ended,trial_ends_soon,trial_ended,history_delete_soon,history_deleted}';
 begin
-  perform pg_temp.ok('K1 every alert: email and pop-up (A1-A10)',
-    (select count(*) from msg.kinds where kind = any (alerts) and route = 'outbox') = 28);
-  perform pg_temp.ok('K2 shared plant, account emails: email only (A7, B1-B8)',
+  perform pg_temp.ok('K1 every alert: email and pop-up (A1-A10), the shared plant''s too (3A)',
+    (select count(*) from msg.kinds where kind = any (alerts) and route = 'outbox') = 32);
+  perform pg_temp.ok('K2 account emails: email only (B1-B8)',
     (select count(*) from msg.kinds where kind = any (email_only) and channel = 'email') = cardinality(email_only)
     and not exists (select 1 from msg.kinds where kind = any (email_only) and channel = 'push'));
   perform pg_temp.ok('K3 the 16 billing kinds: email, urgent lane, in the one queue (B9)',
@@ -221,6 +221,104 @@ begin
   perform pg_temp.reason(p, 'login_refused');
   perform pg_temp.ok('A6-10 the reason turned after it was queued: no email', msg.email_guard(pg_temp.out('ja5:stale', 'email')) = 'said by another message');
   perform pg_temp.ok('A6-11 ... and no pop-up', msg.push_guard(pg_temp.out('ja5:stale', 'push')) = 'said by another message');
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 1A "reconnected" once the first plant on the login reads again
+-- ---------------------------------------------------------------------------
+create function pg_temp.read(p_plant bigint, p_ts bigint, p_source text default 'poller') returns void language sql as $$
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p_plant, p_ts, 100, 100, 0, 0, 50, p_source)
+$$;
+create function pg_temp.relinked(p_user uuid) returns setof public.email_queue language sql as $$
+  select * from public.email_queue where user_id = p_user and kind = 'relinked' order by id
+$$;
+do $$
+declare a uuid := pg_temp.owner('jr1', '{990068241,990068242}'); u uuid; l uuid;
+        p1 bigint := pg_temp.pid(990068241); p2 bigint := pg_temp.pid(990068242); q public.email_queue; n int;
+begin
+  u := pg_temp.uid(a); l := pg_temp.login(a);
+  update plants.logins set last_ok_at = now() - interval '2 hours' where id = l;
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  perform pg_temp.ok('1A-0 the login stops: one "reconnect your login" to send',
+    (select count(*) from public.email_queue where user_id = u and kind = 'needs_relink' and status = 'outbox') = 1);
+  update plants.logins set status = 'ok' where id = l;
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-1 accepted again, no plant read yet: nothing sent', not exists (select 1 from pg_temp.relinked(u)));
+  -- a minute older than the reconnect, or one the reader did not write, does not count
+  perform pg_temp.read(p1, pg_temp.ep(now() - interval '1 hour'));
+  perform pg_temp.read(p1, pg_temp.ep(now()) + 5, 'history');
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-2 refilled history is not "reads again"', not exists (select 1 from pg_temp.relinked(u)));
+  perform pg_temp.read(p2, pg_temp.ep(now()) + 60);
+  perform public.email_sweep();
+  select * into q from pg_temp.relinked(u) where status = 'outbox';
+  perform pg_temp.ok('1A-3 the first plant reads: one "reconnected", naming the login and that plant',
+    q.id is not null and q.data->>'login' = 'jr1' and q.data->>'plant' = 'Plant 990068242'
+    and (q.data->>'at')::bigint = pg_temp.ep(now()) + 60
+    and (q.data->>'since')::bigint = pg_temp.ep(now() - interval '2 hours')
+    and (select count(*) from pg_temp.relinked(u) where status = 'outbox') = 1, row_to_json(q)::text);
+  perform pg_temp.ok('1A-4 ... paired with its "stopped", with a pop-up', q.pair_key = (select d.key from public.email_queue d
+      where d.user_id = u and d.kind = 'needs_relink' and d.plant_id = q.plant_id)
+    and (pg_temp.out(q.key, 'push')).id is not null);
+  select count(*) into n from pg_temp.relinked(u);
+  perform pg_temp.read(p1, pg_temp.ep(now()) + 120);
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-5 the second plant reads, the sweep runs again: never a second', (select count(*) from pg_temp.relinked(u)) = n
+    and (select count(*) from pg_temp.relinked(u) where status = 'outbox') = 1);
+  -- the next outage of the same login gets its own (its "stopped" written by hand: one
+  -- transaction has one now(), so the trigger's key would repeat)
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+  values (u, p1, 'needs_relink', 'jr1:needs2', jsonb_build_object('account', l, 'since', pg_temp.ep(now()), 'plants', '["Plant 990068241"]'::jsonb), 0);
+  update plants.logins set status = 'ok' where id = l;
+  update plants.logins set reconnected_at = now() + interval '5 minutes' where id = l;
+  perform pg_temp.read(p1, pg_temp.ep(now()) + 600);
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-6 the next outage: its own "reconnected"', (select count(*) from pg_temp.relinked(u) where status = 'outbox') = 2);
+end $$;
+
+-- a login with no plant: at once
+do $$
+declare a uuid := pg_temp.owner('jr2', '{990068251}'); u uuid; l uuid;
+begin
+  u := pg_temp.uid(a); l := pg_temp.login(a);
+  delete from plants.login_plants where login = l;
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  update plants.logins set status = 'ok' where id = l;
+  perform public.email_sweep();
+  perform pg_temp.ok('1A-7 a login with no plant: "reconnected" at once',
+    (select count(*) from pg_temp.relinked(u) where status = 'outbox' and plant_id is null) = 1);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 3A shared plant stopped / back: a pop-up too
+-- ---------------------------------------------------------------------------
+do $$
+declare a uuid := pg_temp.owner('js1', '{990068261}'); u uuid; p bigint := pg_temp.pid(990068261); dn bigint;
+begin
+  u := pg_temp.uid(a);
+  insert into public.push_subs (user_id, platform, endpoint, p256dh, auth) values (u, 'web', 'https://fcm.googleapis.com/fcm/send/journey-js1', 'k', 'a');
+  insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+  values (u, p, 'share_down', 'js1:down', jsonb_build_object('since', pg_temp.ep(now() - interval '20 minutes'), 'plants', '["Home"]'::jsonb), 0)
+  returning id into dn;
+  perform pg_temp.ok('3A-1 shared plant stopped: email and pop-up',
+    (pg_temp.out('js1:down', 'email')).id is not null and (pg_temp.out('js1:down', 'push')).id is not null);
+  -- the "reconnect your login" switch: none; readings and brand switches off change nothing
+  insert into public.push_prefs (user_id, readings, sunsynk) values (u, false, false)
+  on conflict (user_id) do update set readings = false, sunsynk = false;
+  perform pg_temp.ok('3A-2 on the "reconnect your login" switch: the pop-up passes its send check',
+    private.email_switch('share_down') is null and private.email_switch('needs_relink') is null
+    and msg.push_guard(pg_temp.out('js1:down', 'push')) is null, msg.push_guard(pg_temp.out('js1:down', 'push')));
+  perform public.msg_push_take(100);
+  update msg.push_sends s set status = 'sent' from msg.outbox o where o.id = s.outbox_id and o.dedupe_key = dn || ':push';
+  perform msg.push_settle(array(select id from msg.outbox where dedupe_key = dn || ':push'));
+  insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority)
+  values (u, p, 'share_back', 'js1:back', 'js1:down', jsonb_build_object('since', pg_temp.ep(now() - interval '20 minutes'), 'at', pg_temp.ep(now()), 'plants', '["Home"]'::jsonb), 0);
+  perform pg_temp.ok('3A-3 shared plant back: a pop-up, paired with the one that went',
+    (pg_temp.out('js1:back', 'push')).id is not null and msg.push_guard(pg_temp.out('js1:back', 'push')) is null,
+    coalesce(msg.push_guard(pg_temp.out('js1:back', 'push')), row_to_json(pg_temp.out('js1:down', 'push'))::text));
+  perform pg_temp.ok('3A-4 ... and a line in the app''s alert list', private.is_alert('share_down') and private.is_alert('share_back')
+    and private.alert_back_kind('share_down') = 'share_back');
 end $$;
 
 -- ---------------------------------------------------------------------------

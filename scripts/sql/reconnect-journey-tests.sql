@@ -124,6 +124,10 @@ begin
     jsonb_build_array(jsonb_build_object('id', '990070001', 'name', 'Plant 990070001')), now(), 'owner', l,
     'at-journey1', (extract(epoch from now()) * 1000)::bigint + 3600000);
   perform pg_temp.ok('J9 the login is ok again', (select status from plants.logins where id = l) = 'ok');
+  -- 1A (SOLAR-682): the "back" goes once the plant reads again (a reader minute, taken away after)
+  insert into public.agg_minute (plant_id, ts, source) values (p, pg_temp.ep(now()) + 60, 'poller');
+  perform public.email_sweep();
+  delete from public.agg_minute where plant_id = p and ts = pg_temp.ep(now()) + 60;
   select * into rl from public.email_queue where user_id = u and kind = 'relinked';
   perform pg_temp.ok('J10 one relinked, paired with this outage''s stopped', rl.pair_key = nr.key, coalesce(rl::text, 'none'));
   perform pg_temp.ok('J11 its since is the last good reading, not the older outage''s',
@@ -220,6 +224,8 @@ begin
   perform public.account_mark(la, 'needs_reconnect', 'refused');
   perform pg_temp.ok('J19 the copy dies with the login', (select status from plants.logins where id = lb) = 'needs_reconnect');
   perform public.account_access_set(la, 'at-new', (extract(epoch from now()) * 1000)::bigint + 3600000);
+  insert into public.agg_minute (plant_id, ts, source) values (pg_temp.pid(990070032), pg_temp.ep(now()) + 60, 'poller');
+  perform public.email_sweep();
   select * into rl from public.email_queue where user_id = ub and kind = 'relinked';
   perform pg_temp.ok('J20 the copy''s "back" runs from the death''s last good reading',
     (rl.data->>'since')::bigint = pg_temp.ep(good), coalesce(rl.data::text, 'none'));

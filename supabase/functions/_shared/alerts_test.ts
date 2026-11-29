@@ -25,6 +25,12 @@ const ROWS: [string, Record<string, unknown>, string, string, string, string, [s
   ["needs_relink", {"since": 1764000000, "plants": ["Home"]}, "Sign in to SunSynk again", "Login stopped working at 18:00.", "18:00", "account", ["SunSynk", "Sign in to SunSynk again. Login stopped working at 18:00."]],
   ["needs_relink", {"since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "Sign in to SunSynk again", "Login for Home, Gran and Shop stopped working at 18:00.", "18:00", "account", ["SunSynk", "Sign in to SunSynk again. Login for Home, Gran and Shop stopped working at 18:00."]],
   ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "SunSynk reconnected", "Home and Gran were signed out for 2h.", "18:00", "account", ["SunSynk", "SunSynk reconnected. Home and Gran were signed out for 2h."]],
+  // 1A (SOLAR-682): sent once a plant reads again, naming it when the login has more than one
+  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "SunSynk reconnected", "Readings are back since 18:00.", "18:00", "account", ["SunSynk", "SunSynk reconnected. Readings are back since 18:00."]],
+  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "SunSynk reconnected", "Readings from Gran are back since 18:00.", "18:00", "account", ["SunSynk", "SunSynk reconnected. Readings from Gran are back since 18:00."]],
+  // 3A (SOLAR-682): the shared plant's pop-up
+  ["share_down", {"since": 1764000000, "plants": ["Home"]}, "No readings", "Since 18:00.", "18:00", "live", ["Prince Home", "No readings since 18:00."]],
+  ["share_back", {"at": 1764000000, "since": 1763993580, "plants": ["Home"]}, "Readings back", "No readings for 1h 47m.", "18:00", "live", ["Prince Home", "Readings back. No readings for 1h 47m."]],
 ];
 
 Deno.test("alert list and pop-up: the words SQL wrote, per kind", () => {
@@ -35,7 +41,7 @@ Deno.test("alert list and pop-up: the words SQL wrote, per kind", () => {
     assertEquals(alertPush(kind, t, "Prince Home", 2), { title: push[0], body: push[1] }, kind);
   }
   // every alert kind is covered
-  assertEquals(new Set(ROWS.map((r) => r[0])).size, 14);
+  assertEquals(new Set(ROWS.map((r) => r[0])).size, 16);
 });
 
 Deno.test("alert list: a time over 12 hours before the row reads as the row's time", () => {
@@ -70,4 +76,13 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
     const m = alertMail(e, p);
     assertEquals([m.subject, m.footer], [subject, what && `You get ${what} alerts for Prince Home. Turn them off in notification settings.`], e.kind);
   }
+});
+
+Deno.test("reconnected email: names the login, and the plant reading again when there are more (1A)", () => {
+  const rows = (e: Parameters<typeof alertMail>[0]) =>
+    alertMail(e, "").parts.flatMap((x) => "box" in x ? x.box.rows ?? [] : []);
+  assertEquals(rows({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "A" }),
+    [["Login", "me@x.co"], ["Plants", "A"]]);
+  assertEquals(rows({ kind: "relinked", plants: ["A", "B"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "B" }),
+    [["Login", "me@x.co"], ["Plants", "A and B"], ["Reading again", "B"]]);
 });

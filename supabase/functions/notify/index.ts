@@ -281,7 +281,7 @@ async function build(r: Row): Promise<Email | null> {
     case "needs_relink": return loginEvent({ kind: "needs_relink", plants: d.plants ?? (r.plant_name ? [r.plant_name] : []),
       at: d.since == null ? undefined : hhmm(d.since, tz) }, p.id, d.since == null ? "today" : dayOf(d.since, tz));
     case "relinked": return loginEvent({ kind: "relinked", plants: d.plants ?? [], since: d.since == null ? undefined : hhmm(d.since, tz), at: hhmm(d.at, tz),
-      lasted: lasted(d.since, d.at) }, p.id, dayOf(d.at, tz));
+      lasted: lasted(d.since, d.at), login: d.login ?? undefined, plant: d.plant ?? undefined }, p.id, dayOf(d.at, tz));
     case "share_removed": return loginEvent({ kind: "share_removed", plants: d.plants ?? [] }, p.id);
     case "plant_off_login": return loginEvent({ kind: "plant_off_login", plants: d.plants ?? [], login: d.login ?? undefined }, p.id);
     case "share_down": return loginEvent({ kind: "share_down", plants: d.plants ?? [], at: hhmm(d.since, tz) }, p.id, dayOf(d.since, tz));
@@ -695,7 +695,7 @@ async function renderAll(plantId: number, today?: string) {
   ];
   for (const [name, e] of ev) out[name] = plantEvent(p.name, p.id, e);
   out["reconnect"] = loginEvent({ kind: "needs_relink", plants: [p.name, "Second plant"], at: hhmm(now - 1500, p.tz) }, p.id);
-  out["reconnected"] = loginEvent({ kind: "relinked", plants: [p.name, "Second plant"], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now) }, p.id);
+  out["reconnected"] = loginEvent({ kind: "relinked", plants: [p.name, "Second plant"], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now), login: "you@example.com", plant: p.name }, p.id);
   out["sharing-stopped"] = loginEvent({ kind: "share_removed", plants: [p.name] }, p.id);
   out["plant-off-login"] = loginEvent({ kind: "plant_off_login", plants: [p.name], login: "you@example.com" }, p.id);
   out["share-no-readings"] = loginEvent({ kind: "share_down", plants: [p.name], at: hhmm(now - 1500, p.tz) }, p.id);
