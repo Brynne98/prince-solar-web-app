@@ -10,6 +10,8 @@ AS $function$
            -- billing's own holds and send-time check (SOLAR-682): 'wait' holds the row
            when b.why is not null then b.why
            when msg.folded(q, 'email') then 'said by another back'
+           -- A6: the reason may have turned since it was queued (plants.now)
+           when q.kind = 'logger_stale' and private.readings_said_elsewhere(q.plant_id) then 'said by another message'
            -- kept in the app's bell, no email (notify build, SOLAR-415)
            when q.kind in ('batt_hot_back', 'bank_drift_back') then 'no email for this kind'
            when q.user_id is not null and private.email_switch_of(q.kind, q.data) is not null

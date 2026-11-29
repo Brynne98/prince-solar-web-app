@@ -490,11 +490,23 @@ function answer(ctx: Ctx, ids: number[], out: Awaited<ReturnType<Post>>, keep: b
                             ...(keep ? { keep: true } : {}) }));
 }
 
-/** A row alone, under ms-<id>. */
+/** One email call for one row under `key`. keep: the row stays bound to its key. */
+async function sendOne(ctx: Ctx, b: Built, key: string, keep: boolean): Promise<MsgResult> {
+  if (ctx.stop || !await pacer.slot(ctx.deadline)) { ctx.stop = true; return { id: b.m.id, untried: true, ...(keep ? { keep: true } : {}) }; }
+  const out = await paced(ctx.postFn, RESEND_URL, { id: b.m.id, payload: payload(b) }, key);
+  return answer(ctx, [b.m.id], out, keep, `${b.m.kind} outbox ${b.m.id}`, b.m.user_id)[0];
+}
+
+/** A new row alone, under ms-<id>, saved on the row first (SOLAR-682): a retry after a lost
+ *  answer goes alone under it again, never in a batch under another key. */
 async function sendAlone(ctx: Ctx, b: Built): Promise<MsgResult> {
-  if (ctx.stop || !await pacer.slot(ctx.deadline)) { ctx.stop = true; return { id: b.m.id, untried: true }; }
-  const out = await paced(ctx.postFn, RESEND_URL, { id: b.m.id, payload: payload(b) }, msgKey(b.m.id));
-  return answer(ctx, [b.m.id], out, false, `${b.m.kind} outbox ${b.m.id}`, b.m.user_id)[0];
+  try {
+    await ctx.call("msg_email_bind", { p_claim: b.m.claim, p_key: msgKey(b.m.id), p_ids: [b.m.id] });
+  } catch (e) {
+    noteError("msg_email_bind_failed", e, { hourly: true });
+    return { id: b.m.id, untried: true };
+  }
+  return sendOne(ctx, b, msgKey(b.m.id), true);
 }
 
 /** One group: new rows (key null), or rows bound to `key` by an earlier call. A bound row
@@ -531,7 +543,13 @@ async function sendGroup(ctx: Ctx, g: MsgEmail[], key: string | null): Promise<M
   }
   if (!built.length) return res;
   if (Date.now() > ctx.deadline) return [...res, ...back(built.map((b) => b.m))];
-  // a bound row alone still goes in a batch call under its key, never under ms-<id>
+  // a row bound to its own key (ms-<id>, or ob-<id> from the old billing outbox) goes alone under
+  // it; a batch's rows go again in a batch call under the batch's key, never under ms-<id>
+  if (bound && !key!.startsWith("mb-")) {
+    const one: MsgResult[] = [];
+    for (const b of built) one.push(await sendOne(ctx, b, key!, true));
+    return [...res, ...one];
+  }
   if (!bound && built.length === 1) return [...res, await sendAlone(ctx, built[0])];
   if (!await pacer.slot(ctx.deadline)) { ctx.stop = true; return [...res, ...back(built.map((b) => b.m))]; }
   const ids = built.map((b) => b.m.id);
@@ -548,7 +566,7 @@ async function sendGroup(ctx: Ctx, g: MsgEmail[], key: string | null): Promise<M
   // Refused: Resend sent none of them. Each alone, so a bad address fails only itself.
   if (refused(out.status)) {
     const one: MsgResult[] = [];
-    for (const b of built) one.push(await sendAlone(ctx, b));
+    for (const b of built) one.push(await sendOne(ctx, b, msgKey(b.m.id), false));
     return [...res, ...one];
   }
   return [...res, ...answer(ctx, ids, out, true, `batch ${k}`)];

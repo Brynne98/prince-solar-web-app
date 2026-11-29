@@ -47,11 +47,24 @@ Deno.test("new rows: one batch call, its key saved on the rows before the call",
   assertEquals(c.sent, 2);
 });
 
-Deno.test("a row alone: its own call under ms-<id>, nothing saved", loose, async () => {
+Deno.test("a row alone: its own call under ms-<id>, the key saved first (SOLAR-682)", loose, async () => {
   const f = fake([row(3)]);
   await f.run();
-  assertEquals(f.log, ["one ms-3 o3@x.test"]);
+  assertEquals(f.log, ["bind ms-3 3", "one ms-3 o3@x.test"]);
   assertEquals(f.done[0], [{ id: 3, code: 200 }]);
+});
+
+Deno.test("a row alone whose answer was lost: again alone under its own key, never in a batch (SOLAR-682)", loose, async () => {
+  const f = fake([row(28, { batch_key: "ms-28" }), row(29)]);
+  await f.run();
+  assertEquals(f.log, ["one ms-28 o28@x.test", "bind ms-29 29", "one ms-29 o29@x.test"]);
+});
+
+Deno.test("an old billing email tried under ob-<id>: again alone under that key (SOLAR-682)", loose, async () => {
+  const f = fake([row(30, { batch_key: "ob-7" })], { "ob-7": { status: 503, error: "resend 503" } });
+  await f.run();
+  assertEquals(f.log, ["one ob-7 o30@x.test"]);
+  assertEquals(f.done[0], [{ id: 30, code: 503, error: "resend 503", keep: true }]);
 });
 
 Deno.test("batch refused (422): each row alone, so only the bad one fails; keys cleared", loose, async () => {
@@ -86,7 +99,7 @@ Deno.test("409: already sent with other words counts as sent; still in progress:
 Deno.test("a group bound by an earlier call: sent again whole under its own key, no new bind", loose, async () => {
   const f = fake([row(10, { batch_key: "mb-old" }), row(11, { batch_key: "mb-old" }), row(12)]);
   await f.run();
-  assertEquals(f.log, ["batch mb-old o10@x.test,o11@x.test", "one ms-12 o12@x.test"]);
+  assertEquals(f.log, ["batch mb-old o10@x.test,o11@x.test", "bind ms-12 12", "one ms-12 o12@x.test"]);
 });
 
 Deno.test("a bound group with one email that can't be built: the rest go under the key, that one waits with it", loose, async () => {
@@ -107,7 +120,7 @@ Deno.test("new rows: nothing to say is dropped, a build error tried again, the r
   const f = fake([row(15, { kind: "batt_hot_back" }), row(16), row(17)], {},
     (r) => r.kind === "batt_hot_back" ? Promise.resolve(null) : r.id === 116 ? Promise.reject(new Error("no plant")) : Promise.resolve(mail));
   const c = await f.run();
-  assertEquals(f.log, ["one ms-17 o17@x.test"]);
+  assertEquals(f.log, ["bind ms-17 17", "one ms-17 o17@x.test"]);
   assertEquals(f.done[0], [{ id: 15, skip: "nothing to say" }, { id: 16, code: 0, error: "build: no plant" }, { id: 17, code: 200 }]);
   assertEquals([c.dropped, c.again, c.sent], [1, 1, 1]);
 });

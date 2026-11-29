@@ -12,7 +12,7 @@ AS $function$
      where b.user_id = q.user_id and b.pair_key is not null
        and (b.kind in ('relinked', 'share_back') or b.data ? 'brand')
        -- the brand's "back" (data.brand) is one per person; a login's covers every plant on that login
-       and (b.data ? 'brand'
+       and (b.data->>'brand' = plants.brand_of(q.plant_id)
             or exists (select 1 from plants.user_plants pu where pu.user_id = q.user_id and pu.plant_id = q.plant_id
                           and pu.account_id::text = b.data->>'account'))
        and b.created_at >= to_timestamp((q.data->>'since')::bigint)

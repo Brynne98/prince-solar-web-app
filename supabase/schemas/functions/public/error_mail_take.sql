@@ -23,13 +23,16 @@ begin
     into due
     from (select e.fn, e.kind, sum(e.n)::int n, bool_or(e.crashed) crashed, min(e.at) first, max(e.at) last, max(e.sample) sample
             from private.error_notes e
-           where e.at > p_at - interval '1 hour' and e.at <= p_at and not private.error_outside(e.kind)
+           -- an open burst keeps the hour before it opened, so what opened it stays due
+           where e.at > coalesce(s.window_start, p_at) - interval '1 hour' and e.at <= p_at and not private.error_outside(e.kind)
              and not exists (select 1 from private.error_mailed m where m.fn = e.fn and m.kind = e.kind
                                and m.mailed_at > p_at - interval '24 hours')
            group by e.fn, e.kind
           having sum(e.n) >= 3 or bool_or(e.crashed)) x;
 
-  if due is not null then
+  if due is null and s.window_start is not null then
+    update private.error_mail_state set window_start = null where id;
+  elsif due is not null then
     -- E4: the first due error opens a 10-minute window; one email for all of it at its end
     if s.window_start is null then
       update private.error_mail_state set window_start = p_at where id;
