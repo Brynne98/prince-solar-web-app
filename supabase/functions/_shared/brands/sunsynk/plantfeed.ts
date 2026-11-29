@@ -1,8 +1,8 @@
 // SunSynk plant-level feed helpers, ported from server.js.
 //
-// Two consumers: `recover` (per-day 5-min feed, to backfill logger-offline minutes)
-// and `sync-plant-energy` (daily/monthly kWh totals, which reach back to the plant's
-// commission date and so cannot be derived from our own history).
+// Two consumers, both History's (EF/history): a minutes day (per-day 5-min feed, to fill
+// logger-offline minutes) and a totals step (daily/monthly kWh totals, which reach back to
+// the plant's commission date and so cannot be derived from our own history).
 import { type Account, apiGet } from "./api.ts";
 import type { VendorPlantId } from "../types.ts";
 import { num } from "./extract.ts";

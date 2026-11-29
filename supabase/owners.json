@@ -27,14 +27,6 @@
    "part": "billing",
    "writers": []
   },
-  "billing.history_fetches": {
-   "part": "history",
-   "writers": []
-  },
-  "billing.history_lanes": {
-   "part": "history",
-   "writers": []
-  },
   "billing.invoices": {
    "part": "billing",
    "writers": [
@@ -403,14 +395,6 @@
     "supabase/schemas/functions/private/reader_watch.sql",
     "supabase/schemas/functions/public/poll_run_started.sql"
    ]
-  },
-  "private.recover_kicks": {
-   "part": "history",
-   "writers": []
-  },
-  "private.refill_queue": {
-   "part": "history",
-   "writers": []
   },
   "private.rollup_progress": {
    "part": "history",
