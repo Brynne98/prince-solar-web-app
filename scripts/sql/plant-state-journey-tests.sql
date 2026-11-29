@@ -431,6 +431,88 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- D4, SOLAR-708: the month trend's matching day 31 days back, after the rollups. The same data
+-- kept three ways: every minute row (M), only the five-minute rows (F: agg_minute and readings
+-- both rolled up, as on a plant with no readings that day), and readings from 00:00 UTC with
+-- agg_minute from 06:40 local, five-minute rows before (H: today's production case). The month
+-- figure is the same for all three, and not "none".
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
+        d date := public.today_tz((select tz.z from tz)); pa date; ps date; cs date; a_lo bigint;
+        pm bigint := pg_temp.plant('990708001', 'MonthM'); pf bigint := pg_temp.plant('990708002', 'MonthF');
+        ph bigint := pg_temp.plant('990708003', 'MonthH'); p bigint; lt text; r jsonb; got jsonb := '{}';
+        utc0 bigint; agg0 bigint;
+begin
+  pa := (d - interval '1 month')::date;
+  if extract(day from pa) <> extract(day from d) then
+    perform pg_temp.ok('D4 SOLAR-708 (skipped: no matching day this month)', true);
+    return;
+  end if;
+  ps := date_trunc('month', pa)::date; cs := date_trunc('month', d)::date;
+  a_lo := public.day_start_epoch_tz(pa, zn);
+  utc0 := extract(epoch from pa::timestamp)::bigint;          -- 00:00 UTC on the matching day
+  agg0 := a_lo + 400 * 60;                                     -- 06:40 local
+  -- the matching day's UTC partitions (readings), as production had them
+  for lt in select unnest(array['readings']) loop
+    begin
+      execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
+                     lt || '_t708a', lt, utc0 - 86400, utc0);
+      execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
+                     lt || '_t708b', lt, utc0, utc0 + 86400);
+    exception when invalid_object_definition or duplicate_table then null;
+    end;
+  end loop;
+  foreach p in array array[pm, pf, ph] loop
+    perform pg_temp.inv(p, 'T' || p);
+    -- finished days of both periods: day totals
+    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(ps, pa - 1, interval '1 day') g
+    union all
+    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(cs, d - 1, interval '1 day') g;
+    -- today to noon
+    insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+    select p, m, 1500, 500, 100 from generate_series(d0, t, 60) m;
+  end loop;
+  -- the matching day to noon, 1000 W solar, 500 W home, 200 W from the grid, every minute
+  -- M: all minute rows
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select pm, 'T' || pm, m, pg_temp.dt(m), 1 from generate_series(a_lo, a_lo + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select pm, m, 1000, 500, 200 from generate_series(a_lo, a_lo + 43200, 60) m;
+  -- F: only five-minute rows
+  insert into public.readings_5m (plant_id, sn, ts, n) select pf, 'T' || pf, b, 5 from generate_series(a_lo, a_lo + 43200, 300) b;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
+  -- H: readings from 00:00 UTC, five-minute rows before; agg_minute from 06:40 local, five-minute rows before
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select ph, 'T' || ph, m, pg_temp.dt(m), 1 from generate_series(utc0, a_lo + 43200, 60) m;
+  insert into public.readings_5m (plant_id, sn, ts, n) select ph, 'T' || ph, b, 5 from generate_series(a_lo, utc0 - 300, 300) b;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select ph, m, 1000, 500, 200 from generate_series(agg0, a_lo + 43200, 60) m;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select ph, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, agg0 - 300, 300) b;
+
+  foreach p in array array[pm, pf, ph] loop
+    r := plants.now_trends(p, pg_temp.at(t))->'month';
+    got := got || jsonb_build_object(p::text, r);
+  end loop;
+  perform pg_temp.ok('D4 SOLAR-708 every minute kept: a month figure', not coalesce((got->(pm::text)->>'none')::boolean, false), got::text);
+  perform pg_temp.ok('D4 SOLAR-708 only five-minute rows (no readings that day): the same figure',
+    got->(pf::text) = got->(pm::text), got::text);
+  perform pg_temp.ok('D4 SOLAR-708 readings from 00:00 UTC, totals from 06:40: the same figure',
+    got->(ph::text) = got->(pm::text), got::text);
+  perform pg_temp.ok('D4 SOLAR-708 the slice from five-minute rows sums like the minutes',
+    abs((select pv from plants.slice_energy(pf, a_lo, a_lo + 43200)) - (select pv from plants.slice_energy(pm, a_lo, a_lo + 43200))) < 0.001);
+  -- under 90% of the slice in five-minute rows: still "none" (the same rule on whatever table)
+  delete from public.readings_5m where plant_id = pf and ts >= a_lo + 21600;
+  perform pg_temp.ok('D4 SOLAR-708 five-minute rows under 90%: No data, as for minutes',
+    (plants.now_trends(pf, pg_temp.at(t))->'month'->>'none')::boolean);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 -- D5: missing readings
 -- ---------------------------------------------------------------------------------------------
 do $$
