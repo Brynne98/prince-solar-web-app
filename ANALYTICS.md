@@ -158,10 +158,9 @@ Not sent on purpose: menu opens, hovers, day arrows after the first, chart serie
   wrong currency or amount, payment not applied, disputes, webhook, daily run, pay),
   claim-share and link-sunsynk 502s (not a wrong password), poll, notify (retryable Resend
   errors as `resend_<status>`, emails given up as `email_failed`, push), history, SunSynk
-  calls. A kind about one day also sends `days` (`"<plant id>:<YYYY-MM-DD>"`, up to 50)
-  (SOLAR-525): history's `history_day_given_up` (a day that failed 3 tries) and
-  `gap_day_given_up` (the 14-day window's oldest day, still missing minutes because
-  SunSynk history did not answer), sent every time, not hourly.
+  calls. History's give-ups (SOLAR-525) are once an hour and carry no `days`:
+  `history_day_given_up` (a day that failed 3 tries; its plant) and `gap_day_given_up` (hole days
+  that left the 14-day window unfilled; their count).
 - Alerts: a new or reopened issue calls `error-alert` (PostHog webhook with the
   `x-alert-key` secret header, `ERROR_ALERT_KEY`), which emails admin@theronprince.co.za.
   The insight alerts above and "Web app errors jumped" email admin@ from PostHog.

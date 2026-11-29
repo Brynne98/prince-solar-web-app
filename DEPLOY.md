@@ -374,6 +374,17 @@ v0.67.0). 0291 drops what the two old engines left: the `plant_config` bookmark 
 `billing.history_fetches`, `billing.history_lanes`, `private.refill_queue`,
 `private.recover_kicks`. There is no way back past 0291; restore from the backup taken before it.
 
+A project still before 0285 (a new staging project, say) needs 0285's pre-step first: 0285
+refuses to run while the old engines run. Back up `public.plant_config`, `billing.history_fetches`,
+`billing.history_lanes`, `private.refill_queue`, `private.recover_kicks`, `public.app_config`; then
+`select cron.unschedule(jobname) from cron.job where jobname in ('recover', 'billing-history',
+'first-load-continue', 'plant-energy')`, wait 3 minutes, release. After it, ask History for any
+link that ran across: `select history.start(plant_id, null, 'link') from public.plant_config where
+backfill_next is not null` (before 0291 drops the column).
+
+0291 makes the plants.settings view again in the quiet part of a minute (45-52 s past), so the
+release may wait up to a minute there.
+
 At the 0291 release, after `npm run release`, delete the two old edge functions:
 `supabase functions delete recover --project-ref <ref>` and the same for `sync-plant-energy`.
 Nothing calls them since 0285.

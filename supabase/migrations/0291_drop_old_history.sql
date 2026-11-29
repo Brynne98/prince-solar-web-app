@@ -2,7 +2,8 @@
 -- reads or writes them since 0285: the bookmarks are history.*, the queue is history.days.
 --   plant_config.backfill_next, backfill_until, backfill_tries, temp_next, temp_tries
 --   billing.history_fetches, billing.history_lanes, private.refill_queue, private.recover_kicks
--- poll_jobs_v2 stops returning the bookmark columns (the reader never read them since 0285).
+-- poll_jobs_v2 stops returning the bookmark columns (the reader never read them since 0285); it
+-- and schedule_jobs change in a first transaction, the drops in a second (see below).
 -- The edge functions recover and sync-plant-energy are deleted at this release (DEPLOY.md).
 begin;
 set local lock_timeout = '5s';
@@ -83,7 +84,17 @@ begin
   perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
 end $function$;
 
--- the view is select * from plant_config: made again without the columns
+commit;
+
+-- The view is select * from plant_config, so it is made again without the columns. A reader call
+-- that waits on the view while it is swapped would fail, so the swap starts in the quiet part of
+-- a minute: the reader's groups read their job list (poll_jobs_v2, through plants.settings) in
+-- its first seconds, the page asks from 12 s. Its own transaction, a few milliseconds long.
+do $$ begin
+  while extract(second from clock_timestamp()) not between 45 and 52 loop perform pg_sleep(0.5); end loop;
+end $$;
+begin;
+set local lock_timeout = '5s';
 drop view plants.settings;
 alter table public.plant_config
   drop column backfill_next, drop column backfill_until, drop column backfill_tries,
@@ -95,5 +106,7 @@ drop table billing.history_fetches;
 drop table billing.history_lanes;
 drop table private.refill_queue;
 drop table private.recover_kicks;
+-- the old engines' round-robin cursors
+delete from public.app_config where key in ('RECOVER_CURSOR', 'SYNC_CURSOR');
 
 commit;
