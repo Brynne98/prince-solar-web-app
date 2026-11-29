@@ -163,20 +163,15 @@ begin
     end if;
   end loop;
 
-  -- Everything else from one read of the minute's readings. Grid present is
-  -- q_grid_present's rule (0055): over 100 V among the rows with the newest
-  -- device_time; null when nobody reported a voltage.
+  -- Everything else from one read of the minute's readings. Grid present is the one
+  -- grid rule's minute (private.grid_minutes, SOLAR-705 G2); null when it says nothing.
   for r in
     with rd as (
       select x.plant_id, x.sn, x.device_time, x.grid_volt_v, x.batt_temp_c, x.batt_soc
         from public.readings x where x.plant_id = any (todo) and x.ts = p_ts
-    ), newest as (
-      select plant_id, max(device_time) as dt from rd where grid_volt_v is not null group by plant_id
     )
     select c.plant_id, jsonb_build_object(
-             'present', case when count(rd.grid_volt_v) = 0 then null
-                             else coalesce(bool_or(public.grid_live(rd.grid_volt_v)) filter (
-                                    where rd.grid_volt_v is not null and rd.device_time is not distinct from n.dt), false) end,
+             'present', (select g.present from private.grid_minutes(c.plant_id, p_ts, p_ts + 60) g where g.ts = p_ts),
              'dev', max(case when rd.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
                              then extract(epoch from (rd.device_time::timestamp at time zone plants.tz(c.plant_id)))::bigint end),
              'temp', max(rd.batt_temp_c) filter (where rd.batt_temp_c > 0 and rd.batt_temp_c < 80),
@@ -187,7 +182,6 @@ begin
              'shared', coalesce(c.battery_banks = 'shared', false)) as f
       from plants.settings c
       join rd on rd.plant_id = c.plant_id
-      left join newest n on n.plant_id = c.plant_id
      where c.plant_id = any (todo)
      group by c.plant_id, c.has_battery, c.battery_banks
   loop

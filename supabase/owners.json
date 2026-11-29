@@ -163,6 +163,65 @@
    "part": "billing",
    "writers": []
   },
+  "history.calls": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/spent.sql",
+    "supabase/schemas/functions/history/take.sql"
+   ]
+  },
+  "history.days": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/check_queue.sql",
+    "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/gap_queue.sql",
+    "supabase/schemas/functions/history/renew.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/step_done.sql",
+    "supabase/schemas/functions/history/stop.sql",
+    "supabase/schemas/functions/history/stop_import.sql",
+    "supabase/schemas/functions/history/take.sql"
+   ]
+  },
+  "history.import_accounts": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/leave.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/tidy.sql"
+   ]
+  },
+  "history.imports": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/step_done.sql",
+    "supabase/schemas/functions/history/stop_import.sql",
+    "supabase/schemas/functions/history/take.sql"
+   ]
+  },
+  "history.lanes": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/back_off.sql",
+    "supabase/schemas/functions/history/lane_ok.sql"
+   ]
+  },
+  "history.totals": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/renew.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/step_done.sql",
+    "supabase/schemas/functions/history/stop.sql",
+    "supabase/schemas/functions/history/take.sql",
+    "supabase/schemas/functions/history/totals_now.sql",
+    "supabase/schemas/functions/history/totals_queue.sql"
+   ]
+  },
   "msg.kinds": {
    "part": "messages",
    "writers": []
@@ -241,6 +300,12 @@
     "supabase/schemas/functions/public/login_outcomes.sql",
     "supabase/schemas/functions/public/login_throttled.sql",
     "supabase/schemas/functions/public/share_account_set.sql"
+   ]
+  },
+  "plants.now": {
+   "part": "state",
+   "writers": [
+    "supabase/schemas/functions/plants/now_save.sql"
    ]
   },
   "plants.plants": {
@@ -571,65 +636,6 @@
     "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/private/rollup_partition.sql"
    ]
-  },
-  "history.imports": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/history/clean.sql",
-    "supabase/schemas/functions/history/start.sql",
-    "supabase/schemas/functions/history/step_done.sql",
-    "supabase/schemas/functions/history/stop_import.sql",
-    "supabase/schemas/functions/history/take.sql"
-   ]
-  },
-  "history.import_accounts": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/history/leave.sql",
-    "supabase/schemas/functions/history/start.sql",
-    "supabase/schemas/functions/history/tidy.sql"
-   ]
-  },
-  "history.days": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/history/check_queue.sql",
-    "supabase/schemas/functions/history/clean.sql",
-    "supabase/schemas/functions/history/gap_queue.sql",
-    "supabase/schemas/functions/history/renew.sql",
-    "supabase/schemas/functions/history/start.sql",
-    "supabase/schemas/functions/history/step_done.sql",
-    "supabase/schemas/functions/history/stop.sql",
-    "supabase/schemas/functions/history/stop_import.sql",
-    "supabase/schemas/functions/history/take.sql"
-   ]
-  },
-  "history.totals": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/history/renew.sql",
-    "supabase/schemas/functions/history/start.sql",
-    "supabase/schemas/functions/history/step_done.sql",
-    "supabase/schemas/functions/history/stop.sql",
-    "supabase/schemas/functions/history/take.sql",
-    "supabase/schemas/functions/history/totals_now.sql",
-    "supabase/schemas/functions/history/totals_queue.sql"
-   ]
-  },
-  "history.lanes": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/history/back_off.sql",
-    "supabase/schemas/functions/history/lane_ok.sql"
-   ]
-  },
-  "history.calls": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/history/clean.sql",
-    "supabase/schemas/functions/history/spent.sql",
-    "supabase/schemas/functions/history/take.sql"
-   ]
   }
  },
  "parts": {
@@ -716,6 +722,18 @@
   },
   "system": {
    "files": []
+  },
+  "state": {
+   "files": [
+    "supabase/schemas/functions/plants/now_build.sql",
+    "supabase/schemas/functions/plants/now_save.sql",
+    "supabase/schemas/functions/plants/now_due.sql",
+    "supabase/schemas/functions/plants/now_trends.sql",
+    "supabase/schemas/functions/plants/now_change.sql",
+    "supabase/schemas/functions/plants/now_on_config.sql",
+    "supabase/schemas/functions/plants/now_on_login.sql",
+    "supabase/schemas/functions/plants/login_word.sql"
+   ]
   }
  }
 }

@@ -14,7 +14,7 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, battShown, dayText, fmtDuration, fmtPower, plantDateStr, shiftDate } from './components.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtPower, plantDateStr, shiftDate } from './components.jsx';
 import { dayFor, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
@@ -73,7 +73,8 @@ export function useDayPicker(earliest, today, want) {
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
   }, []);
-  const todayStr = today || plantDateStr(plantNow.tz);
+  // the plant's today: the server's (SOLAR-705 D1)
+  const todayStr = today || plantNow.day || plantDateStr(plantNow.tz);
   const [date, setDate] = React.useState(want?.date && want.date <= todayStr ? want.date : todayStr);
   React.useEffect(() => { if (want?.date && want.date <= todayStr) setDate(want.date); }, [want]);
   // The day turned while today was on screen: follow it to the new today. A day picked by
@@ -255,8 +256,9 @@ const INV_COLORS = ['var(--text)', 'var(--muted)', 'rgba(var(--ink-rgb),0.42)', 
 // A temperature line shades with heat (SOLAR-396): its inverter's grey until 20 °C under the
 // hot limit, this warm orange halfway, the warning red at the limit and above.
 export const HEAT_WARM = '#f0884a'; // temperature only; reuse-check: allow
-// Outage: runs of 5-minute buckets, [first, last], where any inverter's grid (or output) read
-// 0 Hz, or its terminal 0 V. The Grid tab's day chart shades the same runs (SOLAR-125).
+// Output off (an off-grid plant's inverter output): runs of 5-minute buckets, [first, last],
+// where any inverter's output read 0 Hz, or its terminal 0 V. The grid's own runs are the
+// server's minutes (gridOffRuns, SOLAR-705 G2).
 export function outageRuns(invs, fKey, lastIdx) {
   const runs = [];
   let run = null;
@@ -267,33 +269,15 @@ export function outageRuns(invs, fKey, lastIdx) {
   return runs;
 }
 export const outageMinutes = runs => runs.reduce((n, r) => n + (r[1] - r[0] + 1) * 5, 0);
-// A day's off minutes from api_grid_today, still counting while the grid is off now (SOLAR-430).
-export const gridOffMinutes = (gd, offNow) => gd && gd.offMinutes != null
-  ? Number(gd.offMinutes) + (offNow && gd.asOf ? Math.max(0, Math.floor((Date.now() / 1000 - gd.asOf) / 60)) : 0) : null;
-// Today's grid-off runs (SOLAR-421). SunSynk's history (`runs`) lands every 6 hours, so it is
-// joined with our own minute readings (`buckets` from api_grid_today, {i, off}) and, while
-// the grid is off now, every slot from `liveFrom` to `nowIdx`: the band grows until it is back.
-export function gridOffRuns(runs, buckets, liveFrom, nowIdx) {
-  const off = new Set();
-  (runs || []).forEach(([a, b]) => { for (let i = a; i <= b; i++) off.add(i); });
-  (buckets || []).forEach(b => { if (b.off) off.add(b.i); });
-  if (liveFrom != null && nowIdx != null) for (let i = liveFrom; i <= nowIdx; i++) off.add(i);
+// A day's off minutes from api_grid_today: the server's minutes (SOLAR-430, SOLAR-705 G2).
+export const gridOffMinutes = (gd) => (gd && gd.offMinutes != null ? Number(gd.offMinutes) : null);
+// A day's grid-off runs from the server's minutes (`buckets` from api_grid_today, {i, off}); a
+// minute the server does not know is never drawn off (SOLAR-421, SOLAR-705 G2).
+export function gridOffRuns(buckets) {
   const out = [];
-  [...off].sort((x, y) => x - y).forEach(i => { const r = out[out.length - 1]; if (r && r[1] === i - 1) r[1] = i; else out.push([i, i]); });
+  (buckets || []).filter(b => b.off).map(b => b.i).sort((x, y) => x - y)
+    .forEach(i => { const r = out[out.length - 1]; if (r && r[1] === i - 1) r[1] = i; else out.push([i, i]); });
   return out;
-}
-// The slot the grid has been off since, as this page knows it: the last of our readings'
-// buckets when they already end off, else the first slot the live check said off. null while on.
-export function useLiveOffFrom(offNow, buckets, nowIdx) {
-  const ref = React.useRef(null);
-  const plant = window.CURRENT_PLANT;
-  if (!offNow || nowIdx == null) { ref.current = null; return null; }
-  if (!buckets) return null; // our readings not in yet: no sliver drawn ahead of the band
-  if (!ref.current || ref.current.plant !== plant) {
-    const last = buckets && buckets[buckets.length - 1];
-    ref.current = { plant, from: last && last.off ? Math.min(last.i, nowIdx) : nowIdx };
-  }
-  return ref.current.from;
 }
 // The last 5-minute slot of `points` with a value in `field`: where today's line ends.
 export const lastSlot = (points, field) => { for (let i = points.length - 1; i >= 0; i--) if (points[i][field] != null) return Math.round(points[i].t / 5); return null; };
@@ -340,7 +324,7 @@ export function OutageTipRow({ span, what }) {
 }
 function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const C = COLORS;
-  const earliest = shiftDate(plantDateStr(plantNow.tz), -DAY_FLOOR_DAYS);
+  const earliest = shiftDate(plantNow.day || plantDateStr(plantNow.tz), -DAY_FLOOR_DAYS);
   const ownPick = useDayPicker(earliest);
   const pick = dayPick || ownPick;
   const { date, isToday } = pick;
@@ -358,13 +342,13 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
       .catch(() => { if (alive) setInvs([]); });
     return () => { alive = false; };
   }, [date, refreshKey]);
-  // the Grid off label in minutes, as the Grid tab and the notices count it (SOLAR-430)
-  const [gridMin, setGridMin] = React.useState(null);
+  // the grid's off runs and minutes: the server's, as the Grid tab and the notices (SOLAR-430, G2)
+  const [gridDay, setGridDay] = React.useState(null);
   React.useEffect(() => {
     let alive = true;
-    setGridMin(null);
+    setGridDay(null);
     if (kind === 'ac') fetchGridToday(refreshKey, isToday ? null : date)
-      .then(r => { if (alive && r && r.offMinutes != null) setGridMin(Number(r.offMinutes)); }).catch(() => {});
+      .then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
   }, [kind, date, isToday, refreshKey]);
 
@@ -417,8 +401,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
     });
     return segs.map(sg => 'M' + sg.map(q => q[0].toFixed(1) + ' ' + q[2].toFixed(1)).join(' L') + ' L' + [...sg].reverse().map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' L') + ' Z').join(' ');
   };
-  const outages = isTemp ? [] : outageRuns(shown, fKey, lastIdx);
-  const outageMin = gridMin != null ? gridMin : outageMinutes(outages);
+  const outages = isTemp ? [] : kind === 'ac' ? gridOffRuns(gridDay && gridDay.buckets) : outageRuns(shown, fKey, lastIdx);
+  const outageMin = kind === 'ac' ? gridOffMinutes(gridDay) || 0 : outageMinutes(outages);
   const offWord = kind === 'output' ? 'Output' : 'Grid';
 
   // legend value: hovered bucket, else the latest reading; never a reading from another time
@@ -620,11 +604,13 @@ function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGri
 
   const dayData = isToday ? dayFor(today, todayStr) : pastDay;
   const raw = (dayData && dayData.points) || [];
-  // The battery series is + = the house is using it, − = charging; idle reads 0. Gaps stay null.
-  const pts = React.useMemo(() => raw.map(p => (p.batt == null ? p : { ...p, batt: battShown(p.batt) })),
-    [dayData]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The battery series is + = the house is using it, − = charging, as the brand sends it, with no
+  // threshold (B1). Gaps stay null.
+  const pts = raw;
   const real = pts.filter(p => p.pv != null); // anything with data (est = cloud-sourced, drawn dotted)
-  const hasData = real.length > 1;
+  // today draws its whole 00:00 to 24:00 day from its first moment, empty until the first
+  // points arrive: no skeleton, no "collecting" (SOLAR-705 D2)
+  const hasData = real.length > 1 || (isToday && !!dayData && !silent && !loading);
 
   // value shown inside each legend pill: the hovered point, else the latest reading. A
   // silent plant's today shows its last reading too, greyed by the page, as a past day
@@ -673,15 +659,18 @@ function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGri
     const socD = vis.soc ? seriesPath(0, pts.length - 1, x, at('soc', ysoc)) : '';
 
     const gaps = gapRuns(0, lastIdx, i => pts[i].pv == null);
+    // today's holes a refill is fetching, or that the brand no longer has (the server's, D5)
+    const held = isToday ? (plantNow.gaps || []).map(g => [Math.max(0, Math.floor((g.from - plantNow.dayStart) / 300)),
+      Math.min(DAY_LAST, Math.ceil((g.to - plantNow.dayStart) / 300)), g.state]).filter(g => g[1] > g[0]) : [];
 
     // axes
     const xticks = xTicksFor(mobile);
 
     const hp = hover != null ? pts[hover] : null;
-    const idxFromX = (clientX, el) => idxFromPointer(clientX, el, m, innerW, lastIdx);
+    const idxFromX = (clientX, el) => (lastIdx < 0 ? null : idxFromPointer(clientX, el, m, innerW, lastIdx));
     // drag-to-range is a mouse interaction; on touch layouts the synthetic mouse
     // events from taps would pop the range panel over the plot, so skip it
-    const onDown = e => { if (mobile) { setHover(idxFromX(e.clientX, e.currentTarget)); return; } const i = idxFromX(e.clientX, e.currentTarget); dragRef.current = { i0: i, i1: i }; setSel(null); setHover(null); setDrag({ i0: i, i1: i }); };
+    const onDown = e => { if (lastIdx < 0) return; if (mobile) { setHover(idxFromX(e.clientX, e.currentTarget)); return; } const i = idxFromX(e.clientX, e.currentTarget); dragRef.current = { i0: i, i1: i }; setSel(null); setHover(null); setDrag({ i0: i, i1: i }); };
     const onMove = e => { const i = idxFromX(e.clientX, e.currentTarget); if (dragRef.current) { dragRef.current = { ...dragRef.current, i1: i }; setDrag({ ...dragRef.current }); } else setHover(i); };
     const onUp = () => { const d = dragRef.current; if (d) { dragRef.current = null; const a = Math.min(d.i0, d.i1), b = Math.max(d.i0, d.i1); setDrag(null); setSel(b - a >= 1 ? [a, b] : null); } };
     const band = drag ? [Math.min(drag.i0, drag.i1), Math.max(drag.i0, drag.i1)] : sel;
@@ -698,6 +687,12 @@ function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGri
           <GapHatch />
         </defs>
         {gaps.map(([a, b]) => <rect key={'gap' + a} x={x(a)} y={m.t} width={x(b) - x(a)} height={innerH} fill="url(#gaphatch)" />)}
+        {held.map(([a, b, st]) => (
+          <g key={'held' + a}>
+            <rect x={x(a)} y={m.t} width={x(b) - x(a)} height={innerH} fill="url(#gaphatch)" />
+            <text x={(x(a) + x(b)) / 2} y={m.t + 12} textAnchor="middle" className="ax">{st === 'lost' ? 'Lost' : 'Fetching'}</text>
+          </g>
+        ))}
         {/* left axis: power (kW) */}
         {yticks.map((v, i) => (
           <g key={'gy' + i}>
@@ -842,7 +837,6 @@ function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGri
     : 'No readings for this day.';
   const emptyMsg = loading ? 'Loading…'
     : isToday && silent ? 'No readings today.'
-    : isToday && (dayData?.approx || real.length === 1) ? 'Collecting today’s first readings.'
     : isToday ? emptyText(plantNow.days, 'Loading today’s data…') : pastMsg;
 
   return (

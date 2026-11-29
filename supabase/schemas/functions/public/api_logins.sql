@@ -1,5 +1,5 @@
 CREATE OR REPLACE FUNCTION public.api_logins()
- RETURNS TABLE(account_id uuid, username text, status text, linked_at timestamp with time zone, last_ok_at timestamp with time zone, plants jsonb, kind text)
+ RETURNS TABLE(account_id uuid, username text, status text, linked_at timestamp with time zone, last_ok_at timestamp with time zone, plants jsonb, kind text, word text)
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'private', 'pg_temp'
@@ -18,7 +18,8 @@ AS $function$
                      'started_at', (select s.started_at from private.plant_alert_state s where s.plant_id = pu.plant_id))
                    order by pu.linked_at, pu.plant_id)
                      from plants.user_plants pu where pu.account_id = a.id and pu.user_id = me.u), '[]'::jsonb),
-         a.kind
+         a.kind,
+         plants.login_word(a.id)
     from plants.logins a cross join me
    where a.user_id = me.u
       or (a.kind = 'share' and exists (select 1 from plants.user_plants x where x.account_id = a.id and x.user_id = me.u))

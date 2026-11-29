@@ -165,10 +165,10 @@ const ALLOW_AUTH = new Set(`_energy_row _erow _hm _plant_day_energy admin_overvi
 api_billing_extras api_billing_keep api_billing_keep_set api_billing_quote api_billing_start_keep api_billing_status billing_room api_data_days api_db_stats api_energy api_export api_grid_today api_health
 api_history api_history_earliest api_inverter_history api_link_disconnect api_link_remove api_link_status api_me api_notifications
 api_notifications_read api_notices_read api_offer api_overview api_plant_days api_plant_pick api_plant_picks api_plant_states api_prefs_set api_push_sub
-api_push_unsub api_send_feedback api_string_health api_trends_by_hour api_trends_compare api_trends_daily calibration_plant cfg client_errors_cap
+api_push_unsub api_send_feedback api_string_health api_trends_by_hour api_trends_daily calibration_plant cfg client_errors_cap
 battery_groups_kwh day_start_epoch day_start_epoch_tz email_prefs_touch handle_new_user local_day local_day_tz local_hour local_hour_tz local_minute
 local_minute_tz local_ts local_ts_tz my_plant my_plant_ids panel_kwp plant_cfg plant_config_batt_sign_guard plant_config_features_guard
-plant_config_touch plant_tz profiles_guard q_by_hour q_day_agg q_day_gap_minutes q_grid_present q_recovered_minutes q_stats today_tz`.split(/\s+/));
+plant_config_touch plant_tz profiles_guard q_by_hour q_day_agg q_day_gap_minutes q_recovered_minutes q_stats today_tz`.split(/\s+/));
 // api_offer: the website reads prices and the offer before sign-in (0145).
 const ALLOW_ANON = new Set("api_health api_offer client_errors_cap email_prefs_touch handle_new_user local_day local_hour my_plant_ids panel_kwp plant_config_batt_sign_guard plant_config_features_guard plant_config_touch profiles_guard".split(" "));
 const SERVICE_ONLY = ["billing_charge_open", "billing_charge_paid", "billing_charge_failed", "billing_charge_refunded", "billing_run", "billing_renew",
@@ -699,11 +699,11 @@ await attack("G7e", "account delete while past due is refused, so the debt stays
 // =================================================================== G8 data exposure
 const ARGS = { api_energy: { p_period: "week" }, api_export: { p_from: "2026-10-01", p_to: "2026-10-30" }, api_history: { p_date: "2026-10-29" },
   api_inverter_history: { p_date: "2026-10-29" }, api_trends_by_hour: { p_days: 7 }, api_trends_daily: { p_days: 7 }, q_by_hour: { p_days: 7 },
-  q_day_agg: { p_day: "2026-10-29" }, q_day_gap_minutes: { p_day: "2026-10-29" }, q_grid_present: { p_ts: Math.floor(Date.now() / 1000) - 600 },
+  q_day_agg: { p_day: "2026-10-29" }, q_day_gap_minutes: { p_day: "2026-10-29" },
   q_recovered_minutes: { p_day: "2026-10-29" }, _plant_day_energy: { p_from: "2026-10-01", p_to: "2026-10-30" } };
 const PLANT_FNS = ["api_balance", "api_data_days", "api_db_stats", "api_energy", "api_export", "api_health", "api_history", "api_history_earliest",
-  "api_inverter_history", "api_overview", "api_plant_days", "api_string_health", "api_trends_by_hour", "api_trends_compare", "api_trends_daily",
-  "plant_cfg", "plant_tz", "q_by_hour", "q_day_agg", "q_day_gap_minutes", "q_grid_present", "q_recovered_minutes", "q_stats", "_plant_day_energy"];
+  "api_inverter_history", "api_overview", "api_plant_days", "api_string_health", "api_trends_by_hour", "api_trends_daily",
+  "plant_cfg", "plant_tz", "q_by_hour", "q_day_agg", "q_day_gap_minutes", "q_recovered_minutes", "q_stats", "_plant_day_energy"];
 async function readLeaks(u, plant) {
   const bad = [];
   for (const f of PLANT_FNS) {

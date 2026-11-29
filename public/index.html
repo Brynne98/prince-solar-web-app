@@ -298,7 +298,7 @@
   /* each plant's state on the right; a turning ring while it sets up (SOLAR-182) */
   .pm-state { display: inline-flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
   .pm-pct { font-weight: 500; }
-  .pm-state.status-live { color: var(--ok); } .pm-state.status-stale { color: var(--warn); }
+  .pm-state.status-live { color: var(--ok); } .pm-state.status-delayed { color: var(--warn); }
   .pm-state.status-offline { color: var(--bad); } .pm-state.status-loading { color: var(--muted); }
   /* the picked row and a long name, in every menu that picks one (plants, Your data's plant) */
   .menu button[aria-checked="true"] { background: rgba(var(--ink-rgb),0.075); font-weight: 600; }
@@ -328,7 +328,7 @@
   .status-word { font-size: var(--fs-md); font-weight: 600; }
   /* each state in its own colour, the word only: no dot (SOLAR-556) */
   .status-live .status-word { color: var(--ok); }
-  .status-stale .status-word, .status-stale .status-age { color: var(--warn); }
+  .status-delayed .status-word, .status-delayed .status-age { color: var(--warn); }
   .status-offline .status-word, .status-offline .status-age { color: var(--bad); }
   .status-idle .status-word { color: var(--muted); }
   .status-loading .status-word { color: var(--muted); }
@@ -343,12 +343,14 @@
   .refresh:disabled, .bell-btn:disabled { opacity: .55; }
   .refresh { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-sm); font-size: var(--fs-md); font-weight: 500; }
   .refresh:disabled { cursor: progress; }
-  .refresh-stale { color: var(--warn); border-color: rgba(var(--warn-rgb),0.45); }
+  .refresh-delayed { color: var(--warn); border-color: rgba(var(--warn-rgb),0.45); }
   .refresh-offline { color: var(--bad); border-color: rgba(var(--bad-rgb),0.5); }
   /* the header's own notices (SOLAR-384): Grid off as a tag beside the status; a dead
      login's Reconnect in Refresh's place, the same height */
   .grid-tag { display: inline-flex; align-items: center; height: 26px; padding: 0 var(--sp-md); flex: none; white-space: nowrap; border-radius: var(--r-pill);
     font-size: var(--fs-sm); font-weight: 600; color: var(--bad); border: 1px solid rgba(var(--bad-rgb),0.45); background: rgba(var(--bad-rgb),0.07); }
+  /* the grid on at a plant whose owner said it has none (GRID_ON_TAG, SOLAR-705 G3): news, not a fault */
+  .grid-tag.on { color: var(--muted); border-color: rgba(var(--ink-rgb),0.2); background: none; }
   .head-act { height: 38px; flex: none; white-space: nowrap; }
   /* phone: the red dot and Reconnect say a dead login, the time gives way to the plant name; beside Grid off the time gives way too */
   @media (max-width: 599px) {

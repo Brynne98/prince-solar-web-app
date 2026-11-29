@@ -35,6 +35,10 @@ begin
    where history_purged_at is not null and plant = any (ok)
      and plant in (select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_readings, '[]'::jsonb)) e
                 union select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) e);
+  -- each plant's answer, built from what was just saved (SOLAR-705), the trends left to the job
+  perform plants.now_save(x.plant, now(), false, false)
+     from (select distinct (e->>'plant_id')::bigint as plant
+             from jsonb_array_elements(coalesce(billing.only_plants(p_agg, ok), '[]'::jsonb)) e) x order by x.plant;
   return out || jsonb_build_object('refused', to_jsonb(array(
     select k::bigint from jsonb_object_keys(coalesce(p_versions, '{}')) k where k::bigint <> all (ok) order by 1)));
 end $function$;

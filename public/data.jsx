@@ -31,7 +31,7 @@ window.CURRENT_PLANT = window.CURRENT_PLANT ?? null;
 // The plant on screen, for every module. tz: the plant's timezone: every clock time on screen
 // is the plant's, as alerts and emails are (SOLAR-445). lastReadDay: the newest reading's day.
 // sync: the 60-day fetch's progress, from the snapshot. days: the plant's days with data.
-export const plantNow = { currency: 'ZAR', tz: null, lastReadDay: null, sync: null, days: null };
+export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, nextMidnight: null, gaps: [], lastReadDay: null, sync: null, days: null };
 // plantTurn counts plant changes. An answer asked for in an earlier turn is refused, even when
 // the plant is the same again (A, B, A): a late reply would overwrite the newer one (SOLAR-646).
 let plantTurn = 0;
@@ -41,6 +41,8 @@ export const setCurrentPlant = (id, currency, tz) => {
   window.CURRENT_PLANT = next;
   if (currency) plantNow.currency = currency;
   plantNow.tz = tz || null;
+  // the last plant's day and holes are not this one's (D1, D5)
+  if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, nextMidnight: null, gaps: [] });
 };
 
 const ROUTES = {
@@ -55,7 +57,6 @@ const ROUTES = {
   '/api/plant/days':       () => ['api_plant_days', {}],
   '/api/trends/by-hour':   (q) => ['api_trends_by_hour', { p_days: Number(q.days) || 14 }],
   '/api/trends/daily':     (q) => ['api_trends_daily', { p_days: Number(q.days) || 30 }],
-  '/api/trends/compare':   () => ['api_trends_compare', {}],
   '/api/health':           () => ['api_health', {}],
 };
 
@@ -114,20 +115,19 @@ sb.auth.onAuthStateChange((event) => {
 });
 const MIN5 = 5 * 60000;
 
-const isOnline = (s) => s === 1 || s === '1' || s === 'online' || s === true;
-
-// SunSynk's flag can read 0 for hours while the inverter still uploads (SOLAR-226), so
-// a reading newer than this counts as online. A slave uploads every 5 min; 15 allows
-// two missed uploads. The flag decides only when there is no reading time.
+// A slave uploads every 5 min; a reading older than this is not worth asking again for each
+// minute (App's timers). Whether an inverter reports is the server's (plants.now, SOLAR-705 R1).
 export const READ_FRESH_MS = 15 * 60000;
 
 // ---- /api/overview -> snapshot ---------------------------------------------
-function mapInverter(s, asOf) {
+// st: the inverter's part of the plant's answer (on_time, late, not_reporting; battery by sign)
+function mapInverter(s, st) {
   const out = {
     sn: s.sn,
     alias: s.alias || s.sn,
     model: s.model || '—',
-    status: (s.readAt ? asOf - s.readAt * 1000 <= READ_FRESH_MS : isOnline(s.status)) ? 'online' : 'offline',
+    status: st && st.state !== 'not_reporting' ? 'online' : 'offline',
+    late: !!st && st.state === 'late',
     soft: s.soft || '—',
     hmi: s.hmi || '—',
     gsn: s.gsn || '—',
@@ -138,9 +138,8 @@ function mapInverter(s, asOf) {
     pvTotal: s.pv.total,
     output: s.output.power,
     battPower: s.battery.power,
-    // signed, + = powering the house (stored readings are + = charging)
-    battOut: s.battery.signedPower == null ? null : -s.battery.signedPower,
-    battState: s.battery.status,
+    // the server's word, from SunSynk's sign (B1)
+    battState: st ? st.batt : 'unknown',
     battSoc: s.battery.soc,
     battVolt: s.battery.voltage,
     battCurrent: s.battery.current,
@@ -179,7 +178,10 @@ function mapInverter(s, asOf) {
   return out;
 }
 
-function aggregate(invs, totals) {
+// today: the plant's figures from the server (D3), null before the day's first reading (D2)
+function aggregate(invs, totals, st) {
+  const today = st.today || {};
+  const day = (k) => (st.today ? today[k] : null);
   const n = invs.length || 1;
   const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
   const temps = invs.map((x) => x.battTemp).filter((t) => t != null && t > -50 && t <= 120);
@@ -187,35 +189,37 @@ function aggregate(invs, totals) {
   const r1 = (v) => Math.round(v * 10) / 10; // 1-decimal (kills float-sum artifacts like 18.29999)
   return {
     pvNow: totals.pv != null ? totals.pv : sum((x) => x.pvNow),
-    pvToday: r1(totals.todayPv != null ? totals.todayPv : sum((x) => x.pvToday)),
+    pvToday: day('pv'),
     pvTotal: r1(sum((x) => x.pvTotal)),
     // null when no inverter's battery answered this minute (stored as unknown, SOLAR-231)
     battSoc: totals.soc != null ? totals.soc
       : invs.some((x) => x.battSoc != null) ? Math.round(sum((x) => x.battSoc) / invs.filter((x) => x.battSoc != null).length) : null,
-    battPower: totals.batteryPower != null ? totals.batteryPower : sum((x) => x.battPower),
-    // signed, + = powering the house; nets a charging inverter against a discharging one
-    battOut: totals.batteryPower != null ? (totals.batteryDirection === 'charging' ? -totals.batteryPower : totals.batteryPower) : sum((x) => x.battOut),
-    battState: totals.batteryDirection || 'idle',
+    battPower: totals.batteryPower != null ? Math.abs(totals.batteryPower) : null,
+    // charging, discharging, idle or unknown, and time to empty or full: the server's (B1, B2)
+    battState: st.battery ? st.battery.dir : 'unknown',
+    battToEmpty: st.battery ? st.battery.toEmpty : null,
+    battToFull: st.battery ? st.battery.toFull : null,
     battVoltage: r1(sum((x) => x.battVolt) / n),
     battCurrent: r1(sum((x) => x.battCurrent)),
     battTemp: temps.length ? r1(temps.reduce((a, b) => a + b, 0) / temps.length) : (invs[0] ? invs[0].battTemp : 0),
-    battChgToday: r1(sum((x) => x.chgToday)),
-    battDischgToday: r1(sum((x) => x.dischgToday)),
+    battChgToday: day('chg'),
+    battDischgToday: day('dischg'),
     battChgTotal: r1(sum((x) => x.chgTotal)),
     battDischgTotal: r1(sum((x) => x.dischgTotal)),
     gridPower: totals.grid != null ? totals.grid : sum((x) => x.grid),
-    // true = mains seen, false = supply down, null/undefined = this firmware doesn't
-    // report grid voltage, so the UI says nothing rather than guessing (migration 0015)
-    gridPresent: totals.gridPresent,
-    gridFromToday: r1(totals.todayGridImport != null ? totals.todayGridImport : sum((x) => x.gridFromToday)),
+    // the server's grid now (G1): true On, false Off, null not known
+    gridPresent: st.grid ? { on: true, off: false }[st.grid.now] ?? null : null,
+    gridFromToday: day('imp'),
     gridFromTotal: r1(sum((x) => x.gridFromTotal)),
-    gridToToday: r1(totals.todayGridExport != null ? totals.todayGridExport : sum((x) => x.gridToToday)),
+    gridToToday: day('exp'),
     gridToTotal: r1(sum((x) => x.gridToTotal)),
-    phaseDown: !!totals.phaseDown,
+    // today's saved and independence: one formula, the server's (D3)
+    savedToday: day('saved'),
+    independenceToday: day('independence'),
     gridFreq: gf ? gf.gridFreq : (invs[0] ? invs[0].gridFreq : 0),
     gridPf: invs[0] ? invs[0].gridPf : 0,
     loadNow: totals.load != null ? totals.load : sum((x) => x.load),
-    loadToday: r1(sum((x) => x.loadToday)),
+    loadToday: day('load'),
     loadTotal: r1(sum((x) => x.loadTotal)),
   };
 }
@@ -225,26 +229,28 @@ async function fetchSnapshot() {
   // api_health); generatedAt only stamps the answer. The header shows the former so a
   // stalled poller is visible.
   const api = await getJSON('/api/overview');
-  const asOf = api.generatedAt ? new Date(api.generatedAt).getTime() : Date.now();
-  const inverters = (api.inverters || []).map(s => mapInverter(s, asOf));
+  // the plant's one answer (plants.now, SOLAR-705): every state word, the day, today's figures
+  const st = api.state || {};
+  const inverters = (api.inverters || []).map(s => mapInverter(s, (st.inverters || {})[s.sn]));
   // Battery capacity and reserve are not derived here (SunSynk under-reports Ah/V) —
   // they come from app_config via api_overview, which is also what the phone alerts
   // read. Pass them straight through; null until the first snapshot lands.
   if (api.config && api.config.currency) plantNow.currency = api.config.currency;
   const cfg = api.config || {};
-  const agg = aggregate(inverters, api.totals || {});
-  // Today's counters are the last reading's. A plant silent since before the plant's
-  // midnight has none for today, not yesterday's (SOLAR-348).
-  const day = (d) => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone || undefined }).format(d); } catch (e) { return null; } };
-  // the newest reading's plant date, for the date bar's list of days (SOLAR-648)
-  plantNow.lastReadDay = api.lastTs ? day(new Date(api.lastTs * 1000)) : null;
-  // No reading yet: no today at all, a dash and not 0.0 kWh (SOLAR-623)
-  // Each inverter's too: Equipment showed yesterday's per inverter (SOLAR-648).
-  if (!api.lastTs || day(new Date(api.lastTs * 1000)) !== day(new Date())) {
-    ['pvToday', 'loadToday', 'gridFromToday', 'gridToToday', 'battChgToday', 'battDischgToday'].forEach(k => { agg[k] = null; });
-    inverters.forEach(inv => ['pvToday', 'loadToday', 'gridFromToday', 'gridToToday', 'chgToday', 'dischgToday'].forEach(k => { inv[k] = null; }));
-  }
+  const agg = aggregate(inverters, api.totals || {}, st);
+  // the plant's day and its next midnight, from the server (D1); a reading's day joins the
+  // date bar's list of days (SOLAR-648)
+  // past the plant's midnight with an answer built before it (the minute's job runs at 00:00):
+  // already the new day, as App's midnight timer has it (D2)
+  const turned = st.nextMidnight && Date.now() >= st.nextMidnight * 1000;
+  plantNow.day = !st.day ? null : turned ? new Date(Date.parse(st.day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : st.day;
+  plantNow.nextMidnight = st.nextMidnight ? st.nextMidnight * 1000 : null;
+  plantNow.dayStart = st.dayStart || null;
+  // today's holes being fetched or lost for good, for the day graph (D5)
+  plantNow.gaps = st.gaps || [];
+  plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.today ? st.day : plantNow.lastReadDay;
   return {
+    state: st,
     updated: new Date(api.generatedAt || Date.now()),
     lastReading: api.lastTs ? new Date(api.lastTs * 1000) : null,
     plant: api.plant || { id: null, name: 'My plant' },
@@ -258,9 +264,8 @@ async function fetchSnapshot() {
     features: {
       // no reading yet: not known, so the battery box stays (SOLAR-623)
       hasBattery: cfg.hasBattery === true || (cfg.hasBattery == null && (!api.lastTs ? null : agg.battSoc > 0)),
-      // Mains live right now beats the off-grid flag, which the poller only re-decides
-      // every 10 min; until then a grid switched back on would still read Off-grid (SOLAR-7).
-      hasGrid: cfg.hasGrid !== false || (api.totals || {}).gridPresent === true,
+      // off-grid is the server's (G3): the owner's setting, or 24 h of no grid
+      hasGrid: !st.grid || st.grid.kind !== 'off_grid',
       decided: cfg.featuresSource != null && cfg.featuresSource !== 'default',
       banks: cfg.batteryBanks || 'per-inverter',
     },
@@ -408,11 +413,6 @@ async function fetchPlantDays() {
 async function fetchTrendDaily(days, rk) {
   const api = await sharedAsk('daily:' + days, MIN5, rk, () => getJSON('/api/trends/daily?days=' + days));
   return api.rows || [];
-}
-// period-over-period totals for the Overview trend arrows ({today,week,month}:{cur,prev}).
-// day: the plant's date and whether today has a reading (useCompare); a new one asks again.
-async function fetchCompare(rk, day) {
-  return sharedAsk('compare:' + (day || ''), MIN5, rk, () => getJSON('/api/trends/compare')).catch(() => ({}));
 }
 // each used string's kWh today and its usual share by this time of day (0076, SOLAR-51)
 async function fetchStringHealth() {
@@ -579,4 +579,4 @@ function emptyText(days, fallback) {
   return fallback || 'No data for this range yet.';
 }
 
-export { fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchEnergy, fetchHourly, fetchPlantDays, fetchPlantStates, fetchTrendDaily, fetchCompare, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
+export { fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchEnergy, fetchHourly, fetchPlantDays, fetchPlantStates, fetchTrendDaily, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
