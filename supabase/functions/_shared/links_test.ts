@@ -1,7 +1,7 @@
 // deno test -A --node-modules-dir=none _shared/links_test.ts (SOLAR-641 phase 4 fixes 5, 6, 10)
 import { assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { claimAny, loginName, Refused, type Rpc, saveLogin, saveLoginLive } from "./links.ts";
-import { outboxKey, sendOutboxOne } from "./outbox.ts";
+import { msgKey, sendOutboxOne } from "./outbox.ts";
 
 const failing = (message: string): { rpc: Rpc; calls: string[] } => {
   const calls: string[] = [];
@@ -51,19 +51,19 @@ Deno.test("live: a link_login failure is an error (fix 6)", async () => {
 Deno.test("outbox: the key is the row's own, so a retry in another batch keeps it (fix 10)", async () => {
   const keys: string[] = [];
   const post = (_u: string, _b: unknown, key: string) => { keys.push(key); return Promise.resolve({ status: 200 }); };
-  await sendOutboxOne(post, "u", { id: 7, payload: {} });
-  await sendOutboxOne(post, "u", { id: 8, payload: {} });
-  await sendOutboxOne(post, "u", { id: 7, payload: { changed: true } });
-  assertEquals(keys, [outboxKey(7), outboxKey(8), outboxKey(7)]);
+  await sendOutboxOne(post, "u", { id: 7, payload: {} }, msgKey(7));
+  await sendOutboxOne(post, "u", { id: 8, payload: {} }, msgKey(8));
+  await sendOutboxOne(post, "u", { id: 7, payload: { changed: true } }, msgKey(7));
+  assertEquals(keys, ["ms-7", "ms-8", "ms-7"]);
 });
 Deno.test("outbox: 409, the key already sent it with other words: sent (final fix 12)", async () => {
   const post = () => Promise.resolve({ status: 409, error: 'resend 409: {"statusCode":409,"name":"invalid_idempotent_request"}' });
-  assertEquals(await sendOutboxOne(post, "u", { id: 7, payload: {} }), { status: 200 });
+  assertEquals(await sendOutboxOne(post, "u", { id: 7, payload: {} }, msgKey(7)), { status: 200 });
 });
 Deno.test("outbox: 409 while the first call is in progress, or unnamed: retried, not sent (final fix 12)", async () => {
   for (const error of ['resend 409: {"name":"concurrent_idempotent_requests"}', "resend 409: conflict"]) {
     const post = () => Promise.resolve({ status: 409, error });
-    assertEquals((await sendOutboxOne(post, "u", { id: 7, payload: {} })).status, 409);
+    assertEquals((await sendOutboxOne(post, "u", { id: 7, payload: {} }, msgKey(7))).status, 409);
   }
 });
 

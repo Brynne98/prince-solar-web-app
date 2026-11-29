@@ -614,17 +614,31 @@ export const plantEvent = (plant: string, plantId: number, e: PlantEvent, day = 
 // One email per login: it names every plant on it (0158).
 export const loginEvent = (e: LoginEvent, plantId: number, day = "today") => alertEmail(alertMail(e, "", day), plantId);
 
-// To admin@: a PostHog error tracking alert (SOLAR-336). PostHog calls error-alert with
-// the issue; this says what happened and links to it.
-export const errorAlert = (a: { trigger: "created" | "reopened"; name: string; description: string; fn: string; url: string }) =>
-  make(`${a.trigger === "created" ? "New server error" : "Server error back"}: ${a.name.slice(0, 80)}`, {
-    title: a.trigger === "created" ? "A new error" : "A fixed error came back",
+// To admin@ (SOLAR-682, rules E1-E6): errors that need a look, or the daily summary. Each line:
+// where, what, how many times, first and last time (SAST), and one sample message.
+export type ErrorItem = { fn: string; kind: string; n: number; crashed?: boolean; outside?: boolean; first: string; last: string; sample?: string | null };
+const sast = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Africa/Johannesburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const errorRows = (items: ErrorItem[]): [string, string][] => items.map((e) => [esc(`${e.fn} · ${e.kind}`),
+  esc(`${e.n}×${e.crashed ? ", failed" : ""}, ${sast(e.first)}${e.n > 1 ? ` to ${sast(e.last)}` : ""}`) + (e.sample ? `<br>${esc(e.sample)}` : "")]);
+export function errorMail(m: { what: "alert" | "summary"; items: ErrorItem[]; day?: string }): Email {
+  if (m.what === "alert") {
+    const first = m.items[0];
+    return make(`Server error: ${first.fn} ${first.kind}${m.items.length > 1 ? ` and ${m.items.length - 1} more` : ""}`.slice(0, 120), {
+      title: m.items.length > 1 ? `${m.items.length} errors need a look` : "An error needs a look",
+      parts: [{ box: { rows: errorRows(m.items) } }], footer: [],
+    });
+  }
+  const ours = m.items.filter((e) => !e.outside), outside = m.items.filter((e) => e.outside);
+  const total = m.items.reduce((n, e) => n + e.n, 0);
+  return make(`Errors, 24 h to ${m.day}: ${total}`, {
+    title: "Errors in the last 24 hours",
     parts: [
-      { lead: esc(a.description || a.name).replace(/\n/g, "<br>\n") },
-      { box: { rows: [["Error", esc(a.name)], ["Function", esc(a.fn || "web app")], ["Issue", `<a href="${esc(a.url)}">${esc(a.url)}</a>`]] } },
+      ...(ours.length ? [{ heading: "Ours" }, { box: { rows: errorRows(ours) } }] as Part[] : []),
+      ...(outside.length ? [{ heading: "Outside services" }, { box: { rows: errorRows(outside) } }] as Part[] : []),
     ],
     footer: [],
   });
+}
 
 // To hello@: a user's "Send feedback" (SOLAR-428). Reply-to is the sender (notify sets it),
 // so Reply answers them. The screenshot, if any, comes as an attachment.

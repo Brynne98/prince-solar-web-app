@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION billing.outbox_guard(o billing.outbox, p_at timestamp with time zone)
+CREATE OR REPLACE FUNCTION billing.outbox_guard(o billing.mail, p_at timestamp with time zone)
  RETURNS text
  LANGUAGE plpgsql
  STABLE

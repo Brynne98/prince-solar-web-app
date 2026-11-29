@@ -21,10 +21,6 @@ AS $function$
        and (q.pair_key is null or msg.email_down_state(q.user_id, q.pair_key) is distinct from 'wait')
     having count(*) > 0
     union all
-    select jsonb_build_object('kind', 'outbox_backlog', 'ref', 'billing_outbox', 'waiting', count(*), 'oldest_due', min(o.not_before))
-      from billing.outbox o where o.status = 'queued' and o.not_before <= p_at - interval '1 hour'
-    having count(*) > 0
-    union all
     -- the history checks run on the few plants the cheap tests leave (materialized: pushed down into
     -- the plant scan they ran on every plant, 3 s of a pass with an 8 s limit, SOLAR-703)
     select jsonb_build_object('kind', 'history_unprotected', 'ref', c.id::text, 'delete_at', c.delete_at)

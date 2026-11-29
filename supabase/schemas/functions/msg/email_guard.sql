@@ -7,6 +7,9 @@ AS $function$
   select case
            when p_o.expires_at <= now() then 'too old'
            when q.id is null then 'event gone'
+           -- billing's own holds and send-time check (SOLAR-682): 'wait' holds the row
+           when b.why is not null then b.why
+           when msg.folded(q, 'email') then 'said by another back'
            -- kept in the app's bell, no email (notify build, SOLAR-415)
            when q.kind in ('batt_hot_back', 'bank_drift_back') then 'no email for this kind'
            when q.user_id is not null and private.email_switch_of(q.kind, q.data) is not null
@@ -47,4 +50,6 @@ AS $function$
          end
     from (select 1) one
     left join public.email_queue q on q.id = p_o.event_id
+    left join lateral (select billing.mail_check(q, now()) why
+                        where exists (select 1 from billing.outbox_kinds k where k.key = q.kind)) b on true
 $function$;

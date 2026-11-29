@@ -7,6 +7,7 @@ AS $function$
   select case
            when p_o.expires_at <= now() then 'too old'
            when q.id is null then 'event gone'
+           when msg.folded(q, 'push') then 'said by another back'
            when q.plant_id is not null
                 and not exists (select 1 from plants.user_plants pu where pu.user_id = q.user_id and pu.plant_id = q.plant_id)
              then 'plant removed'

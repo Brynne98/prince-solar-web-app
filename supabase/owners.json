@@ -61,16 +61,6 @@
    "part": "billing",
    "writers": []
   },
-  "billing.outbox": {
-   "part": "billing",
-   "writers": [
-    "supabase/schemas/functions/billing/apply_payment.sql",
-    "supabase/schemas/functions/billing/outbox_done.sql",
-    "supabase/schemas/functions/billing/outbox_on_sub.sql",
-    "supabase/schemas/functions/billing/outbox_put.sql",
-    "supabase/schemas/functions/billing/outbox_take.sql"
-   ]
-  },
   "billing.outbox_kinds": {
    "part": "billing",
    "writers": []
@@ -320,6 +310,26 @@
    "part": "accounts",
    "writers": []
   },
+  "private.error_mail_state": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/error_mail_done.sql",
+    "supabase/schemas/functions/public/error_mail_take.sql"
+   ]
+  },
+  "private.error_mailed": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/error_mail_take.sql"
+   ]
+  },
+  "private.error_notes": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/error_mail_take.sql",
+    "supabase/schemas/functions/public/error_notes_add.sql"
+   ]
+  },
   "private.feedback": {
    "part": "accounts",
    "writers": [
@@ -530,6 +540,7 @@
   "public.email_queue": {
    "part": "messages",
    "writers": [
+    "supabase/schemas/functions/billing/outbox_put.sql",
     "supabase/schemas/functions/history/import_done.sql",
     "supabase/schemas/functions/msg/email_settled.sql",
     "supabase/schemas/functions/plants/list_seen.sql",

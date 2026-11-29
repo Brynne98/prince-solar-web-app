@@ -83,14 +83,16 @@ begin
          case when q.kind = 'need_a_hand' and exists (select 1 from plants.login_info a where a.user_id = q.user_id)
                 then coalesce(q.data, '{}'::jsonb) || '{"choose": true}'::jsonb
               when q.kind like 'report\_%' then q.data - 'freeWeekEnds'
+              when bk.key is not null then q.data || billing.mail_facts(q, now())
               else q.data end,
          -- a kind with a switch gets the user's unsubscribe token, as email_claim
-         case when q.user_id is not null and private.email_switch_of(q.kind, q.data) is not null
+         case when q.user_id is not null and (private.email_switch_of(q.kind, q.data) is not null or bk.reminder)
               then public.email_unsub_token(q.user_id) end
     from msg.outbox o
     join public.email_queue q on q.id = o.event_id
     left join auth.users u on u.id = q.user_id
     left join plants.user_plants pu on pu.user_id = q.user_id and pu.plant_id = q.plant_id
+    left join billing.outbox_kinds bk on bk.key = q.kind
    where o.claim = v_claim and o.status = 'queued'
    order by o.batch_key nulls last, o.id;
 end $function$;

@@ -184,9 +184,7 @@ begin
     -- a card that will never work again on a charge the owner did not watch: ask for a new one
     if hard and a.id is not null and att.channel = 'saved_card' and inv.kind = 'renewal' then
       -- ref: the refused try, so the email names the card it removed
-      insert into billing.outbox (account, key, invoice, ref, dedupe_key, not_before, created_at)
-      values (a.id, 'card_update', inv.id, att.id::text, 'card_update:' || inv.id, p_at, p_at)
-      on conflict (dedupe_key) do nothing;
+      perform billing.outbox_put(a.id, 'card_update', inv.id, att.id::text, 'card_update:' || inv.id, p_at, null, p_at);
     end if;
     if txs = 'failed' and inv.kind = 'renewal' and inv.status = 'open' and s.status = 'active' then
       update billing.subscriptions set status = 'past_due', past_due_since = inv.period_start, version = version + 1 where id = s.id;

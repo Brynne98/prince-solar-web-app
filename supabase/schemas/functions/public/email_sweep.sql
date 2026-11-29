@@ -79,6 +79,8 @@ begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
        where not s.stale and s.last_dev < now_s - 1800 and not coalesce(s.started_at between now_s - 1800 and now_s, false)   -- 0174
+         -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
+         and not private.readings_said_elsewhere(s.plant_id)
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(s.plant_id) and not bs.down and (bs.up_at is null or bs.up_at < now() - interval '15 minutes'))
          and exists (select 1 from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
@@ -101,6 +103,7 @@ begin
         join private.plant_alert_state s on s.plant_id = i.plant_id
         left join plants.meta_info m on m.sn = i.sn
        where not i.stale and i.last_dev < now_s - 1800 and not coalesce(s.started_at between now_s - 1800 and now_s, false)   -- 0174
+         and not private.readings_said_elsewhere(i.plant_id)
          and not s.stale and s.last_dev >= now_s - 900
          and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
          and exists (select 1 from plants.brand_state bs

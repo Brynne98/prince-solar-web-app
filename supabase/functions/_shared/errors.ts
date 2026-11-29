@@ -74,8 +74,22 @@ function send(fn: string, e: unknown, userId: string | null, handled: boolean, p
   }).then((r) => r.ok, () => false); // PostHog down: the Supabase log still has it
 }
 
+// Every error is also counted in our own database (SOLAR-682 E5), before the hourly cap below:
+// error_mail_take (error-alert) decides from the counts which email admin@ gets.
+type Count = { fn: string; kind: string; n: number; crashed?: boolean; sample: string };
+const sample = (e: unknown) => scrub(e instanceof Error ? e.message : String(e)).slice(0, 300);
+async function count(rows: Count[]): Promise<void> {
+  const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key || !rows.length) return;
+  await fetch(`${url}/rest/v1/rpc/error_notes_add`, {
+    method: "POST", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(3000), body: JSON.stringify({ p_notes: rows }),
+  }).then((r) => r.body?.cancel(), () => {});   // the database down: PostHog and the log still have it
+}
+
 export async function reportError(fn: string, e: unknown, userId: string | null = null): Promise<void> {
-  await send(fn, e, userId, false);
+  const err = e instanceof Error ? e : new Error(String(e));
+  await Promise.all([send(fn, e, userId, false), count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: true, sample: sample(e) }])]);
 }
 
 // Caught failures (SOLAR-336): a refund Paystack refused, a the brand 502, a Resend
@@ -141,6 +155,7 @@ export async function flushErrors(fn = served): Promise<void> {
   });
   notes.clear();
   if (!batch.length) return;
+  await count(batch.map(([kind, n]) => ({ fn, kind, n: n.count, sample: sample(n.e) })));
   const keyOf = (kind: string) => `error_sent:${fn}:${kind}`;
   const gate = await sentWithinHour(batch.filter(([, n]) => n.hourly).map(([k]) => keyOf(k)));
   const due = batch.filter(([k, n]) => !n.hourly || !gate.recent.has(keyOf(k)));

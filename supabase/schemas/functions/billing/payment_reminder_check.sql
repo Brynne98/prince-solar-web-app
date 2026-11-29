@@ -20,8 +20,10 @@ begin
   rs := billing.renewal_state(p_account, p_at, st);
   if rs->'due_bill'->>'id' is distinct from inv.id::text then stop := 'a later bill'; return; end if;
   if rs->>'next_try_on' is not null then stop := 'a try is coming'; return; end if;
-  if exists (select 1 from billing.outbox o where o.invoice = inv.id and o.key in ('payment_failed', 'card_update', 'payment_due')
-                and o.status = 'sent' and o.sent_at > p_at - interval '3 days') then
+  if exists (select 1 from public.email_queue q
+              where q.user_id = (select a.user_id from billing.accounts a where a.id = p_account)
+                and q.kind in ('payment_failed', 'card_update', 'payment_due') and q.data->>'invoice' = inv.id::text
+                and q.sent_at > p_at - interval '3 days') then
     stop := 'payment email sent'; return;
   end if;
   select coalesce(a.time_zone, m.default_time_zone) into tz
@@ -36,7 +38,9 @@ begin
                                and pa.created_at > p_at - interval '1 hour') then
     wait := 'payment under way'; return;
   end if;
-  if exists (select 1 from billing.outbox o where o.invoice = inv.id and o.key in ('payment_failed', 'card_update', 'payment_due')
+  if exists (select 1 from public.email_queue q join msg.outbox o on o.event_id = q.id and o.channel = 'email'
+              where q.user_id = (select a.user_id from billing.accounts a where a.id = p_account)
+                and q.kind in ('payment_failed', 'card_update', 'payment_due') and q.data->>'invoice' = inv.id::text
                 and o.status = 'queued') then
     wait := 'payment email waiting'; return;
   end if;

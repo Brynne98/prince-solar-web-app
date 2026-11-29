@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION billing.plan_ended_facts(o billing.outbox)
+CREATE OR REPLACE FUNCTION billing.plan_ended_facts(o billing.mail)
  RETURNS jsonb
  LANGUAGE sql
  STABLE

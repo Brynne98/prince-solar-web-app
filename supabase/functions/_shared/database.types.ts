@@ -686,6 +686,15 @@ export type Database = {
 "email_wanted":
 { Args: { "p_kind": string,"p_user": string }; Returns: boolean
                            },
+"error_mail_done":
+{ Args: { "p_key": string }; Returns: undefined
+                           },
+"error_mail_take":
+{ Args: { "p_at"?: string }; Returns: Json
+                           },
+"error_notes_add":
+{ Args: { "p_notes": Json }; Returns: undefined
+                           },
 "gap_record":
 { Args: { "p_from": number,"p_plant": number,"p_to": number }; Returns: undefined
                            },

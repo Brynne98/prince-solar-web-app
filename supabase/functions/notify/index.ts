@@ -2,7 +2,7 @@
 // pop-ups (SOLAR-244), from the message outbox (SOLAR-645).
 //
 // Cron calls notify-email and notify-push (0257), which use the passes exported here. This
-// function's own run does all of it in one call: the sweep, alert emails, the billing outbox,
+// function's own run does all of it in one call: the sweep, alert and billing emails,
 // the rest, then the pop-ups.
 //
 // Events are written to email_queue when their cause happens (poll, triggers, email_sweep);
@@ -20,16 +20,14 @@ import {
   REPLY_TO, report, type Report, senderFor, sunsynkBack, sunsynkDown, welcome, needAHand, addPlantReminder, feedback, APP,
 } from "../_shared/email.ts";
 import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
-import { msgKey, type Post, sendOutboxOne } from "../_shared/outbox.ts";
+import { msgKey, type Post, RESEND_KEY, RESEND_URL, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
+export { RESEND_KEY };
 import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
 import { enoughToCompare, saved } from "../_shared/figures.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
 export const LIVE = Deno.env.get("NOTIFY_LIVE") === "1";
-export const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
-// Local tests point this at a stand-in server.
-const RESEND_URL = Deno.env.get("RESEND_URL") ?? "https://api.resend.com/emails";
 // The cron call times out at 55 s; stop taking before that, the rest goes next minute.
 export const BUDGET_MS = 40_000;
 // The gap before the first reply's rate-limit headers set it (SOLAR-679 F14).
@@ -247,6 +245,10 @@ async function build(r: Row): Promise<Email | null> {
   const d = r.data, tz = r.tz;
   const p: Plant = { id: r.plant_id ?? 0, name: r.plant_name || "your plant", tz };
   const ev = (e: PlantEvent, at: number | null) => plantEvent(p.name, p.id, e, at == null ? "today" : dayOf(at, tz));
+  if (d.billing) {
+    const m = accountMail({ ...d, key: r.kind } as MailInput);
+    return m && outboxMail(m, unsubUrl(r));
+  }
   switch (r.kind) {
     case "grid_down": return ev({ kind: "grid_down", at: hhmm(d.since, tz), from: d.from == null ? undefined : hhmm(d.from, tz), chargePct: d.chargePct ?? undefined }, d.since);
     case "grid_back": return ev({ kind: "grid_back", since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
@@ -315,27 +317,16 @@ const refused = (status: number) => status === 400 || status === 422;
 // Feedback (SOLAR-428): a reply goes to the user who sent it, with their screenshot attached.
 type Out = { row: Row; mail: Email };
 const fb = (o: Out) => o.row.kind === "feedback";
+// A billing reminder (free week, history delete) carries the reminders switch's page, one click (SOLAR-569).
+const unsubUrl = (r: Row) => r.data.reminder && r.unsub_token ? `${APP}/unsubscribe.html?t=${r.unsub_token}&k=reminders` : undefined;
 const payload = (o: Out) => {
-  return { from: senderFor(o.row.kind), reply_to: fb(o) && o.row.data.email ? o.row.data.email : REPLY_TO, to: [o.row.to_email],
+  const d = o.row.data, unsub = unsubUrl(o.row);
+  return { from: d.billing ? (d.reminder ? FROM_HELLO : FROM_BILLING) : senderFor(o.row.kind),
+           reply_to: fb(o) && d.email ? d.email : REPLY_TO, to: [o.row.to_email],
            subject: o.mail.subject, html: o.mail.html, text: o.mail.text,
-           ...(fb(o) && o.row.data.image ? { attachments: [{ filename: "screenshot.jpg", content: o.row.data.image }] } : {}) };
+           ...(fb(o) && d.image ? { attachments: [{ filename: "screenshot.jpg", content: d.image }] } : {}),
+           ...(unsub ? { headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } } : {}) };
 };
-
-async function post(url: string, body: unknown, key: string): ReturnType<Post> {
-  // A network failure comes back as a status too, so the rows are retried.
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify(body),
-    });
-    const rate = readRate(res.headers);
-    return res.ok ? { status: res.status, rate } : { status: res.status, error: `resend ${res.status}: ${(await res.text()).slice(0, 200)}`,
-                                                     retryAfter: res.headers.get("Retry-After"), rate };
-  } catch (e) {
-    return { status: 0, error: `resend: ${e instanceof Error ? e.message : e}` };
-  }
-}
 
 // Resend allows a few calls a second; batches of up to 100 keep a burst inside it. One pace
 // for every Resend call in a run; a 429 holds them all until its Retry-After (SOLAR-645).
@@ -343,7 +334,7 @@ const pacer = new Pacer(START_GAP_MS);
 
 /** One call under the run's pace: each reply's rate-limit headers set the gap to the next
  *  call (F14); a 429 holds every lane until its Retry-After. */
-async function paced(postFn: Post, url: string, o: { id: number; payload: unknown }, key?: string) {
+async function paced(postFn: Post, url: string, o: { id: number; payload: unknown }, key: string) {
   const out = await sendOutboxOne(postFn, url, o, key);
   pacer.learn(out.rate);
   if (out.status === 429) pacer.hold(out.retryAfter);
@@ -431,60 +422,6 @@ export async function outboxPushPass(deadline: number, call: Rpc = rpc, send: De
       count[k]++;
     }
     await call("msg_push_done", { p_claim: rows[0].claim, p_results: res });
-  }
-  return count;
-}
-
-// ------------------------------------------------------------------- billing outbox (SOLAR-641)
-
-// billing.outbox (0247): billing, free-week and history emails. outbox_take hands over the rows
-// due with the account's state read now (stale ones are dropped there by each kind's guard);
-// the words come from the text catalog; a receipt reads its frozen bill.
-type OutboxRow = MailInput & { id: number; user: string; email: string; unsub_token: string | null; reminder: boolean };
-const OUTBOX_BATCH = 50;
-/** Takes due rows while before `until`; sends until `deadline`. */
-export async function outboxPass(until: number, deadline = until) {
-  const count = { sent: 0, failed: 0, retried: 0 };
-  await rpc("billing_jobs", { p_cmd: "outbox_sweep" }).catch((e) => noteError("outbox_sweep_failed", e, { hourly: true }));
-  while (Date.now() < until) {
-    const rows = await rpc<OutboxRow[]>("billing_jobs", { p_cmd: "outbox_take", p_args: { limit: OUTBOX_BATCH } });
-    if (!rows.length) break;
-    const outs: { row: OutboxRow; payload: Record<string, unknown> }[] = [];
-    for (const row of rows) {
-      const m = accountMail(row);
-      if (!m) {
-        await rpc("billing_jobs", { p_cmd: "outbox_done", p_args: { id: row.id, ok: false, error: "nothing to say" } });
-        count.failed++;
-        continue;
-      }
-      const unsub = row.unsub_token ? `${APP}/unsubscribe.html?t=${row.unsub_token}&k=reminders` : undefined;
-      const e = outboxMail(m, unsub);
-      outs.push({ row, payload: { from: row.reminder ? FROM_HELLO : FROM_BILLING, reply_to: REPLY_TO, to: [row.email],
-        subject: e.subject, html: e.html, text: e.text,
-        ...(row.reminder && unsub ? { headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } } : {}) } });
-    }
-    // One call per email under its row's own key: a retry after a lost answer, whatever else
-    // is due then, is answered from the first send and sends nothing twice.
-    let stop = false;
-    for (const o of outs) {
-      // left leased: sent on a later pass. No slot (a 429 held past the deadline): take no more.
-      if (stop) break;
-      if (!await pacer.slot(deadline)) { stop = true; break; }
-      const res = await paced(post, RESEND_URL, { id: o.row.id, payload: o.payload });
-      const limited = res.status === 429;
-      const ok = !res.error;
-      // Resend refused the email itself (400, 422): given up; a 429 after its Retry-After, not
-      // counted as a try (0257); anything else in 5 minutes
-      const retry_s = ok || refused(res.status) ? null : limited ? Math.ceil(retryAfterMs(res.retryAfter, Date.now()) / 1000) : 300;
-      await rpc("billing_jobs", { p_cmd: "outbox_done", p_args: { id: o.row.id, ok, error: res.error ?? null, retry_s, refund: limited } });
-      if (ok) {
-        count.sent++;
-        await track("account_email_sent_done", o.row.user, `outbox:${o.row.id}`, new Date().toISOString(), { kind: o.row.key }).catch(() => {});
-      } else if (retry_s) count.retried++;
-      else { count.failed++; noteError("email_failed", new Error(`outbox ${o.row.key} ${o.row.id}: ${res.error}`), { user: o.row.user, hourly: true }); }
-      if (res.error && !refused(res.status)) stop = true;
-    }
-    if (stop) break;
   }
   return count;
 }
@@ -666,6 +603,7 @@ export const msgBulkPass = (until: number, deadline = until) =>
 export async function trackSent(row: Row, send = track) {
   if (!row.user_id) return;
   const id = String(row.id), at = new Date().toISOString();
+  if (row.data.billing) await send("account_email_sent_done", row.user_id, `msg:${id}`, at, { kind: row.kind });
   if (row.kind === "winback") await send("winback_email_sent_done", row.user_id, id, at, { plan: row.data.from });
   // SOLAR-243: a paid plan ended. Each email goes once per end: a cancel that ran
   // out (winback, 0144) or a failed payment that ended it (bill_free).
@@ -683,10 +621,17 @@ export async function trackSent(row: Row, send = track) {
 }
 
 /** What only the clock can tell: no readings, SunSynk, reports. */
-export const sweep = () => rpc<Record<string, unknown>>("email_sweep").catch((e) => {
-  noteError("email_sweep_failed", e, { hourly: true });
-  return { error: String(e?.message ?? e) };
-});
+export const sweep = async () => {
+  const billing = await rpc("billing_jobs", { p_cmd: "outbox_sweep" }).catch((e) => {
+    noteError("outbox_sweep_failed", e, { hourly: true });
+    return { error: String(e?.message ?? e) };
+  });
+  const alerts = await rpc<Record<string, unknown>>("email_sweep").catch((e) => {
+    noteError("email_sweep_failed", e, { hourly: true });
+    return { error: String(e?.message ?? e) };
+  });
+  return { alerts, billing };
+};
 
 // All of notify-email and notify-push in one call (the cron job until 0257).
 async function run(dry: boolean, push: boolean) {
@@ -703,15 +648,11 @@ async function run(dry: boolean, push: boolean) {
     noteError("msg_email_pass_failed", e, { hourly: true });
     return { error: String(e?.message ?? e) };
   });
-  const outbox = await outboxPass(started + BUDGET_MS + 5_000).catch((e) => {
-    noteError("outbox_pass_failed", e, { hourly: true });
-    return { error: String(e?.message ?? e) };
-  });
   const bulk = await msgBulkPass(started + BUDGET_MS + 5_000).catch((e) => {
     noteError("msg_email_bulk_failed", e, { hourly: true });
     return { error: String(e?.message ?? e) };
   });
-  return { live: true, swept, alerts, outbox, bulk, pushed: await pushes() };
+  return { live: true, swept, alerts, bulk, pushed: await pushes() };
 }
 
 // Every template from one plant's real numbers; event values are samples.

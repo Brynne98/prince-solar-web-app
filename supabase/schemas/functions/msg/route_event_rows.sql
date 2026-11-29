@@ -10,7 +10,8 @@ begin
          coalesce(new.to_email, (select u.email::text from auth.users u where u.id = new.user_id)),
          new.id || ':' || k.channel,
          case k.channel when 'email' then new.due_at else new.created_at end,
-         case k.channel when 'email' then greatest(new.due_at, new.created_at) else new.created_at end + k.ttl
+         coalesce((new.data->>'expires_at')::timestamptz,
+                  case k.channel when 'email' then greatest(new.due_at, new.created_at) else new.created_at end + k.ttl)
     from msg.kinds k
    where k.kind = new.kind and k.route = 'outbox'
      and ((k.channel = 'push' and new.push_skip = 'outbox') or (k.channel = 'email' and new.status = 'outbox'))
