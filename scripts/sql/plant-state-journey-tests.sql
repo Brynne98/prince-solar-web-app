@@ -513,6 +513,58 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- D4, SOLAR-708: the year trend's matching day a year back has only five-minute rows (minutes keep
+-- 31 days; five-minute rows keep for good). The year figure comes from them, and it is the same as
+-- with every minute kept.
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
+        d date := public.today_tz((select tz.z from tz)); pa date; ps date; cs date; a_lo bigint;
+        pm bigint := pg_temp.plant('990708011', 'YearM'); pf bigint := pg_temp.plant('990708012', 'YearF');
+        p bigint; ym jsonb; yf jsonb; lt text; u0 bigint;
+begin
+  pa := (d - interval '1 year')::date;
+  if extract(day from pa) <> extract(day from d) then
+    perform pg_temp.ok('D4 SOLAR-708 year (skipped: 29 Feb)', true);
+    return;
+  end if;
+  ps := date_trunc('year', pa)::date; cs := date_trunc('year', d)::date;
+  a_lo := public.day_start_epoch_tz(pa, zn);
+  u0 := extract(epoch from pa::timestamp)::bigint;
+  -- the year-back day's UTC partitions, for the plant that keeps every minute (as no real plant can)
+  foreach lt in array array['_t708y1', '_t708y2'] loop
+    begin
+      execute format('create table public.%I partition of public.readings for values from (%s) to (%s)',
+                     'readings' || lt, case when lt = '_t708y1' then u0 - 86400 else u0 end, case when lt = '_t708y1' then u0 else u0 + 86400 end);
+    exception when invalid_object_definition or duplicate_table then null;
+    end;
+  end loop;
+  foreach p in array array[pm, pf] loop
+    perform pg_temp.inv(p, 'T' || p);
+    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(ps, pa - 1, interval '1 day') g
+    union all
+    select p, 'day', g::date, 12, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(cs, d - 1, interval '1 day') g
+    on conflict do nothing;
+    insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+    select p, m, 1500, 500, 100 from generate_series(d0, t, 60) m on conflict do nothing;
+  end loop;
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select pm, 'T' || pm, m, pg_temp.dt(m), 1 from generate_series(a_lo, a_lo + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select pm, m, 1000, 500, 200 from generate_series(a_lo, a_lo + 43200, 60) m;
+  insert into public.readings_5m (plant_id, sn, ts, n) select pf, 'T' || pf, b, 5 from generate_series(a_lo, a_lo + 43200, 300) b;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
+  ym := plants.now_trends(pm, pg_temp.at(t))->'year';
+  yf := plants.now_trends(pf, pg_temp.at(t))->'year';
+  perform pg_temp.ok('D4 SOLAR-708 year back, five-minute rows only: a year figure', not coalesce((yf->>'none')::boolean, false), yf::text);
+  perform pg_temp.ok('D4 SOLAR-708 ... the same as with every minute kept', yf = ym, jsonb_build_object('minutes', ym, 'five', yf)::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 -- D5: missing readings
 -- ---------------------------------------------------------------------------------------------
 do $$
