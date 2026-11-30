@@ -2,7 +2,7 @@
 // lives in the database (migrations 0240-0245, schema `billing`, reached through
 // public.billing_v2); this only talks to Paystack and reports each answer back.
 //
-//   POST /billing/pay      the signed-in user, { plan, period?, extras?, plants, newCard? }:
+//   POST /billing/pay      the signed-in user, { plan, period?, plants, newCard? }:
 //                          a first plan or a restart (start_checkout) when no plan runs, else
 //                          an upgrade (at period: monthly to yearly starts the year now). A restart first asks Paystack about card pages on the last
 //                          renewal: one paid before the plan ended brings it back instead (SOLAR-644).
@@ -12,7 +12,7 @@
 //                          Charges the saved card when there is one; otherwise answers { url }
 //                          for Paystack's card page, which comes back with ?reference=.
 //   POST /billing/change   the signed-in user, { action: downgrade | interval | cancel |
-//                          undo_cancel, plan?, extras?, drop?, period? }: booked for the next
+//                          undo_cancel, plan?, drop?, period? }: booked for the next
 //                          billing date. Answers account_state.
 //   POST /billing/verify   the signed-in user, { reference }: asks Paystack about that try;
 //                          answers its status and the bill's kind, plan and period.
@@ -314,7 +314,7 @@ serve("billing", async (req) => {
     const action = String(body.action ?? "");
     try {
       const state = action === "downgrade"
-        ? await bill("downgrade", { user: user.id, plan: body.plan, extras: body.extras ?? null, drop: ids(body.drop) ?? [], interval: interval(body.period) })
+        ? await bill("downgrade", { user: user.id, plan: body.plan, drop: ids(body.drop) ?? [], interval: interval(body.period) })
         : action === "interval" ? await bill("switch_interval", { user: user.id, interval: interval(body.period) })
         : action === "cancel" ? await bill("cancel", { user: user.id })
         : action === "undo_cancel" ? await bill("undo_cancel", { user: user.id })
@@ -341,7 +341,8 @@ serve("billing", async (req) => {
     else if (body.card === true) inv = await bill("start_card_check", { user: user.id });
     else {
       const st = await bill<{ state: string; plan: string | null }>("account_state", { user: user.id });
-      const args = { user: user.id, plan: String(body.plan ?? ""), extras: Number.isSafeInteger(body.extras) ? body.extras : 0, plants: ids(body.plants) };
+      // extra places are never sold here: room above Family is set by hand (SOLAR-683)
+      const args = { user: user.id, plan: String(body.plan ?? ""), plants: ids(body.plants) };
       // the interval the plans pop-up showed: monthly to yearly starts the year now (SOLAR-675)
       if (st.plan && (st.state === "active" || st.state === "past_due")) inv = await bill("upgrade", { ...args, interval: interval(body.period) });
       else {

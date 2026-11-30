@@ -4254,6 +4254,121 @@ exception when others then perform pg_temp.ok('H11-H20 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- SOLAR-683 live holes (reviews of the step 5 draft): each block failed before its fix
+-- ---------------------------------------------------------------------------
+-- LHa extra places are never sold through the app: billing_v2 drops a customer's extras
+do $$
+declare u uuid := gen_random_uuid(); acc uuid; r jsonb;
+begin
+  insert into auth.users (id, email, created_at) values (u, 'lha@state.test', now());
+  acc := ((public.billing_v2('account_state', jsonb_build_object('user', u)))->>'account')::uuid;
+  acc := (select id from billing.accounts where user_id = u);
+  perform pg_temp.link(acc, 'lha', '{990068301}', now());
+  r := public.billing_v2('start_checkout', jsonb_build_object('user', u, 'plan', 'family', 'interval', 'month', 'extras', 3,
+         'plants', ('[' || pg_temp.pid(990068301) || ']')::jsonb));
+  perform pg_temp.ok('LHa extras sent to the door are dropped',
+    (select i.extra_places = 0 and i.amount_minor = pr.amount_minor from billing.invoices i join billing.prices pr on pr.id = i.price
+      where i.id = (r->>'invoice')::uuid));
+exception when others then perform pg_temp.ok('LHa runs', false, sqlerrm);
+end $$;
+
+-- LHe1 a reversal heard before the success is final: the late success grants nothing
+-- LHe2 a hand refund heard before the success does not stop the plan (a hand refund keeps it)
+do $$
+declare a uuid := pg_temp.acct('lhe1'); b uuid := pg_temp.acct('lhe2'); inv uuid; ref text; r jsonb;
+begin
+  perform pg_temp.link(a, 'lhe1', '{990068311}', pg_temp.t(0));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068311}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform billing.apply_payment(ref, jsonb_build_object('status', 'reversed', 'reference', ref), pg_temp.t(0) + interval '1 minute');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.ok('LHe1 success after a reversal: not applied', r->>'action' <> 'applied');
+  perform pg_temp.ok('LHe1 no plan', pg_temp.st(a, pg_temp.t(0) + interval '3 minutes', 'state') <> 'active');
+
+  perform pg_temp.link(b, 'lhe2', '{990068312}', pg_temp.t(0));
+  inv := (billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990068312}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform billing.record_refund_event(ref, 'processed', 'RF_lhe2', 1000, null, pg_temp.t(0) + interval '1 minute');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.eq('LHe2 success after a part hand refund: applied', r->>'action', 'applied');
+  perform pg_temp.eq('LHe2 the plan runs', pg_temp.st(b, pg_temp.t(0) + interval '3 minutes', 'state'), 'active');
+exception when others then perform pg_temp.ok('LHe runs', false, sqlerrm);
+end $$;
+
+-- LHf a card page left open on an upgrade does not hold the renewal's unpaid window shut
+do $$
+declare a uuid := pg_temp.acct('lhf'); pe timestamptz; inv uuid; ref text;
+begin
+  pe := pg_temp.member(a, 'lhf', 990068321);
+  perform pg_temp.link(a, 'lhf2', '{990068322}', pe - interval '4 days');
+  inv := (billing.upgrade(a, 'family', 0, pg_temp.pids('{990068321,990068322}'), pe - interval '3 days')->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pe - interval '3 days')->>'reference';
+  perform pg_temp.answer(ref, 'pending', pe - interval '3 days');
+  perform billing.run(pe);
+  perform pg_temp.eq('LHf day 0: a page is open, nothing charged yet', (pg_temp.sub(a)).status, 'active');
+  perform billing.run(pe + interval '2 days');
+  perform pg_temp.eq('LHf still blocked a day later: the window starts', (pg_temp.sub(a)).status, 'past_due');
+  perform pg_temp.eqt('LHf ... from the due date', (pg_temp.sub(a)).past_due_since::text, pe);
+exception when others then perform pg_temp.ok('LHf runs', false, sqlerrm);
+end $$;
+
+-- LHh delete waits for a charge that may still take money
+-- LHq4 a booked cancel is enough to delete (31 Oct)
+do $$
+declare a uuid := pg_temp.acct('lhh'); inv uuid; ref text;
+begin
+  perform pg_temp.link(a, 'lhh', '{990068331}', pg_temp.t(0));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068331}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform pg_temp.answer(ref, 'pending', pg_temp.t(0));
+  perform pg_temp.fails('LHh trialing, card page paying: delete refused',
+    format('select billing.delete_account(%L, %L)', a, pg_temp.t(0) + interval '5 minutes'), 'payment is in progress');
+  perform pg_temp.ok('LHh may_delete false while it pays', not (billing.account_state(a, pg_temp.t(0) + interval '5 minutes')->>'may_delete')::boolean);
+exception when others then perform pg_temp.ok('LHh runs', false, sqlerrm);
+end $$;
+do $$
+declare b uuid := pg_temp.acct('lhq4'); r jsonb;
+begin
+
+  perform pg_temp.member(b, 'lhq4', 990068332);
+  perform billing.cancel(b, pg_temp.t(1));
+  perform pg_temp.ok('LHq4 cancel booked: may_delete', (billing.account_state(b, pg_temp.t(2))->>'may_delete')::boolean);
+  r := billing.delete_account(b, pg_temp.t(2));
+  perform pg_temp.eq('LHq4 cancel booked: deleted at once', r->>'deleted', 'true');
+exception when others then perform pg_temp.ok('LHq4 runs', false, sqlerrm);
+end $$;
+
+-- LHi a stored notice that never finished is handed back to the daily job
+do $$
+declare e1 bigint; e2 bigint; e3 bigint; r jsonb;
+begin
+  e1 := (billing.event_begin('paystack', 'refund.processed', 'RF_lhi1', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.event_done(e1, 'boom', pg_temp.t(0));
+  e2 := (billing.event_begin('paystack', 'refund.processed', 'RF_lhi2', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.event_done(e2, null, pg_temp.t(0));
+  e3 := (billing.event_begin('paystack', 'refund.processed', 'RF_lhi3', 'processed', '{"event":"refund.processed"}', pg_temp.t(1))->>'id')::bigint;
+  r := billing.events_to_replay(pg_temp.t(1));
+  perform pg_temp.ok('LHi an unfinished notice an hour old is replayed', r @> jsonb_build_array(jsonb_build_object('id', e1)));
+  perform pg_temp.ok('LHi a finished one is not', not r @> jsonb_build_array(jsonb_build_object('id', e2)));
+  perform pg_temp.ok('LHi one still within its first hour is not', not r @> jsonb_build_array(jsonb_build_object('id', e3)));
+exception when others then perform pg_temp.ok('LHi runs', false, sqlerrm);
+end $$;
+
+-- LHj an upgrade quote is good for its day only, same interval too (the sum falls each day)
+do $$
+declare a uuid := pg_temp.acct('lhj'); inv uuid; ref text; r jsonb;
+begin
+  perform pg_temp.link(a, 'lhj', '{990068341,990068342}', pg_temp.t(0));
+  perform pg_temp.buy(a, 'home', 'year', pg_temp.pids('{990068341}'), pg_temp.t(0), 'AUTH_lhj');
+  inv := (billing.upgrade(a, 'family', 0, pg_temp.pids('{990068341,990068342}'), pg_temp.t(2))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(2))->>'reference';
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(32));
+  perform pg_temp.eq('LHj yearly to yearly, paid a month later: refunded', r->>'action', 'refund');
+  perform pg_temp.eq('LHj ... as stale', r->>'reason', 'stale');
+exception when others then perform pg_temp.ok('LHj runs', false, sqlerrm);
+end $$;
+
+-- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;
 begin

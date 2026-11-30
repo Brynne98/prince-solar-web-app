@@ -37,9 +37,9 @@ begin
   end if;
   return case p_cmd
     when 'account_state'    then billing.account_state(acc)
-    when 'start_checkout'   then billing.start_checkout(acc, p_args->>'plan', p_args->>'interval', (p_args->>'extras')::int, plant_list)
-    when 'upgrade'          then billing.upgrade(acc, p_args->>'plan', (p_args->>'extras')::int, plant_list, p_interval => p_args->>'interval')
-    when 'downgrade'        then billing.downgrade(acc, p_args->>'plan', (p_args->>'extras')::int,
+    when 'start_checkout'   then billing.start_checkout(acc, p_args->>'plan', p_args->>'interval', null, plant_list)
+    when 'upgrade'          then billing.upgrade(acc, p_args->>'plan', null, plant_list, p_interval => p_args->>'interval')
+    when 'downgrade'        then billing.downgrade(acc, p_args->>'plan', null,
                                    array(select jsonb_array_elements_text(coalesce(p_args->'drop', '[]'))::bigint),
                                    p_interval => p_args->>'interval')
     when 'switch_interval'  then billing.switch_interval(acc, p_args->>'interval')
