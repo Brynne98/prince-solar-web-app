@@ -59,7 +59,8 @@ end $$;
 set local role authenticated;
 do $$
 begin
-  perform set_config('g.row', coalesce(public._energy_row('day', date '2026-11-26', 47.7, 54.4, 0, 3, 25.4, 37.4)::text, 'null'), true);
+  -- a past day's figures come with api_history from public.day_row (SOLAR-715)
+  perform set_config('g.row', has_function_privilege('public.day_row(bigint, date)', 'execute')::text, true);
   perform set_config('g.live', (public.grid_live(230) and not public.grid_live(12))::text, true);
 exception when others then
   perform set_config('g.row', 'error: ' || sqlerrm, true);
@@ -68,7 +69,7 @@ reset role;
 do $$
 begin
   perform pg_temp.ok('G2 a past-day row as a signed-in user',
-    current_setting('g.row', true) like '{%', current_setting('g.row', true));
+    current_setting('g.row', true) = 'true', current_setting('g.row', true));
   perform pg_temp.ok('G3 grid_live as a signed-in user', current_setting('g.live', true) = 'true',
     current_setting('g.row', true));
 end $$;

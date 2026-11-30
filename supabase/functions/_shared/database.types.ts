@@ -162,9 +162,9 @@ export type Database = {
                   ]
                 },"plant_energy": {
                   Row: {
-                    "bucket": string,"chg_kwh": number | null,"dischg_kwh": number | null,"exp_kwh": number | null,"imp_kwh": number | null,"load_kwh": number | null,"period": string,"plant_id": number,"pv_kwh": number | null,"synced_at": string,"_erow": Json | null
+                    "bucket": string,"chg_kwh": number | null,"dischg_kwh": number | null,"exp_kwh": number | null,"imp_kwh": number | null,"load_kwh": number | null,"period": string,"plant_id": number,"pv_kwh": number | null,"synced_at": string
                   }
-                  ComputedFields: "_erow"
+                  ComputedFields: never
                   Insert: {
                     "bucket": string,"chg_kwh"?: number | null,"dischg_kwh"?: number | null,"exp_kwh"?: number | null,"imp_kwh"?: number | null,"load_kwh"?: number | null,"period": string,"plant_id": number,"pv_kwh"?: number | null,"synced_at"?: string
                   }
@@ -306,19 +306,8 @@ export type Database = {
             [_ in never]: never
           }
           Functions: {
-            "_energy_row":
-{ Args: { "p_bucket": string,"p_chg": number,"p_dischg": number,"p_exp": number,"p_imp": number,"p_load": number,"p_period": string,"p_pv": number }; Returns: Json
-                           },
-"_erow":
-{ Args: { "r": Omit<Database["public"]['Tables']["plant_energy"]['Row'], Database["public"]['Tables']["plant_energy"]['ComputedFields']> }; Returns: Json
-                           },
-"_hm":
+            "_hm":
 { Args: { "bkt": number }; Returns: string
-                           },
-"_plant_day_energy":
-{ Args: { "p_from": string,"p_plant": number,"p_to": string }; Returns: {
-              "chg_kwh": number,"dischg_kwh": number,"exp_kwh": number,"imp_kwh": number,"load_kwh": number,"period": string,"pv_kwh": number
-            }[]
                            },
 "account_access_set":
 { Args: { "p_access": string,"p_account": string,"p_expires": number }; Returns: undefined
@@ -366,9 +355,6 @@ export type Database = {
                            },
 "api_db_stats":
 { Args: { "p_plant"?: number }; Returns: Json
-                           },
-"api_energy":
-{ Args: { "p_period"?: string,"p_plant"?: number }; Returns: Json
                            },
 "api_export":
 { Args: { "p_from": string,"p_plant"?: number,"p_to": string }; Returns: string
@@ -439,9 +425,6 @@ export type Database = {
 { Args: { "p_plant"?: number }; Returns: Json
                            },
 "api_trends_by_hour":
-{ Args: { "p_days"?: number,"p_plant"?: number }; Returns: Json
-                           },
-"api_trends_daily":
 { Args: { "p_days"?: number,"p_plant"?: number }; Returns: Json
                            },
 "batt_sign_detect":
@@ -546,9 +529,6 @@ export type Database = {
                            },
 "history_jobs":
 { Args: { "p_args"?: Json,"p_cmd": string }; Returns: Json
-                           },
-"independence_pct":
-{ Args: { "p_home": number,"p_import": number }; Returns: number
                            },
 "inverters_cached":
 { Args: { "p_account": string }; Returns: {
@@ -803,9 +783,6 @@ export type Database = {
                            },
 "soc_at":
 { Args: { "p_at": number,"p_plant": number }; Returns: number
-                           },
-"span_figures":
-{ Args: { "p_from": string,"p_plant": number,"p_to": string }; Returns: Json
                            },
 "sync_logins":
 { Args: Record<PropertyKey, never>; Returns: {

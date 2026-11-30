@@ -1,6 +1,6 @@
 // What an Overview trend's (?) says it compares with (SOLAR-713): every period from the server's
 // cut (where the matching slice ends), a clock change, nothing to compare, and no such day
-// before (a month end, a leap day). Matches now_trends (0299).
+// before (a month end, a leap day). Matches plants.now_figures (0300).
 //   node scripts/trend-when-test.mjs        exit 1 on any failure
 import { browser, loadApp } from './app-modules.mjs';
 

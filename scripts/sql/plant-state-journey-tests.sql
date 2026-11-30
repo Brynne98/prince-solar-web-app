@@ -76,6 +76,10 @@ returns void language sql as $$
   values (p, ts, pv, load, batt, grid, soc, src) on conflict do nothing $$;
 -- a build at the test's moment; the triggers' own builds ran at the real clock, later than noon,
 -- and a build never overwrites a later one, so theirs are set back first
+-- the day rows (plants.day_energy) of every brand day row a test wrote, as the day job builds them
+create function pg_temp.days(p bigint) returns void language sql as $$
+  insert into plants.day_energy select r.* from public.plant_energy pe cross join lateral plants.day_figures(p, pe.period) r
+   where pe.plant_id = p and pe.bucket = 'day' on conflict do nothing $$;
 create function pg_temp.st(p bigint, at bigint default null) returns jsonb language sql as $$
   update plants.now set built_at = '-infinity' where plant = p;
   select plants.now_save(p, pg_temp.at(coalesce(at, pg_temp.noon()))) $$;
@@ -502,7 +506,8 @@ begin
   select ph, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, agg0 - 300, 300) b;
 
   foreach p in array array[pm, pf, ph] loop
-    r := plants.now_trends(p, pg_temp.at(t))->'month';
+    perform pg_temp.days(p);
+    r := (plants.now_figures(p, pg_temp.at(t))->'trends')->'month';
     got := got || jsonb_build_object(p::text, r);
   end loop;
   perform pg_temp.ok('D4 SOLAR-708 every minute kept: a month figure', not coalesce((got->(pm::text)->>'none')::boolean, false), got::text);
@@ -515,7 +520,7 @@ begin
   -- under 90% of the slice in five-minute rows: still "none" (the same rule on whatever table)
   delete from public.readings_5m where plant_id = pf and ts >= a_lo + 21600;
   perform pg_temp.ok('D4 SOLAR-708 five-minute rows under 90%: No data, as for minutes',
-    (plants.now_trends(pf, pg_temp.at(t))->'month'->>'none')::boolean);
+    ((plants.now_figures(pf, pg_temp.at(t))->'trends')->'month'->>'none')::boolean);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -564,8 +569,9 @@ begin
   insert into public.readings_5m (plant_id, sn, ts, n) select pf, 'T' || pf, b, 5 from generate_series(a_lo, a_lo + 43200, 300) b;
   insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
   select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
-  ym := plants.now_trends(pm, pg_temp.at(t))->'year';
-  yf := plants.now_trends(pf, pg_temp.at(t))->'year';
+  perform pg_temp.days(pm); perform pg_temp.days(pf);
+  ym := (plants.now_figures(pm, pg_temp.at(t))->'trends')->'year';
+  yf := (plants.now_figures(pf, pg_temp.at(t))->'trends')->'year';
   perform pg_temp.ok('D4 SOLAR-708 year back, five-minute rows only: a year figure', not coalesce((yf->>'none')::boolean, false), yf::text);
   perform pg_temp.ok('D4 SOLAR-708 ... the same as with every minute kept', yf = ym, jsonb_build_object('minutes', ym, 'five', yf)::text);
 end $$;

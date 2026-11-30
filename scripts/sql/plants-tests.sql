@@ -92,12 +92,15 @@ begin
     insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w, soc, source)
     values (t0 + 3600 + i * 60, p, 3000, 2000, -1400, 400, 40 + (i * 0.33), 'poller');
   end loop;
-  select public._energy_row('day', e.period, e.pv_kwh, e.load_kwh, e.imp_kwh, e.exp_kwh, e.chg_kwh, e.dischg_kwh) into app
-    from public._plant_day_energy(p, d, d) e;
-  mail := public.span_figures(p, d, d);
+  -- the same hour yesterday, as a finished day: the app's day row and the mail's span (SOLAR-715)
+  insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w, soc, source)
+  select ts - 86400, plant_id, pv_w, load_w, batt_w, grid_w, soc, source from public.agg_minute where plant_id = p and ts >= t0;
+  insert into plants.day_energy select r.* from plants.day_figures(p, d - 1) r;
+  select to_jsonb(e) into app from plants.day_energy e where e.plant_id = p and e.day = d - 1;
+  mail := public.period_figures(p, d - 1, d - 1);
   perform pg_temp.ok('R23 independence: the app''s day = the mail''s',
-    (app->>'selfSuff')::numeric = round((mail->>'independence_pct')::numeric), format('%s %s', app->>'selfSuff', mail->>'independence_pct'));
-  perform pg_temp.ok('R23 solar kWh: the app''s day = the mail''s', (app->>'pv')::numeric = (mail->>'made_kwh')::numeric,
+    round((app->>'independence')::numeric) = round((mail->>'independence_pct')::numeric), format('%s %s', app->>'independence', mail->>'independence_pct'));
+  perform pg_temp.ok('R23 solar kWh: the app''s day = the mail''s', (app->>'pv')::numeric = (mail->>'made_kwh')::numeric and (app->>'pv')::numeric = 3,
     format('%s %s', app->>'pv', mail->>'made_kwh'));
   perform pg_temp.ok('R23 battery %: the newest minute in the 10 up to the time',
     public.soc_at(p, t0 + 3600 + 59 * 60) = round(40 + 59 * 0.33) and public.soc_at(p, t0 + 3600 + 59 * 60 + 601) is null);

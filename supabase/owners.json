@@ -749,7 +749,6 @@
     "supabase/schemas/functions/plants/now_build.sql",
     "supabase/schemas/functions/plants/now_save.sql",
     "supabase/schemas/functions/plants/now_due.sql",
-    "supabase/schemas/functions/plants/now_trends.sql",
     "supabase/schemas/functions/plants/now_change.sql",
     "supabase/schemas/functions/plants/now_on_config.sql",
     "supabase/schemas/functions/plants/now_on_login.sql",
