@@ -605,6 +605,78 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- SOLAR-715 (a): a day's flows worked out once on the server, as the screens work them out
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare zn text := (select tz.z from tz); t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz);
+        d date := public.today_tz((select tz.z from tz)); y date; ylo bigint; r plants.day_energy; s jsonb; f float8[];
+        p bigint := pg_temp.plant('990715001', 'Flows'); q bigint := pg_temp.plant('990715002', 'NoBatt'); run jsonb;
+begin
+  y := d - 3; ylo := public.day_start_epoch_tz(y, zn);
+  perform pg_temp.inv(p, 'FL1');
+  -- 06:00 to 18:00: 1000 W solar, 600 W home, 300 W into the battery, 100 W out to the grid
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select p, m, 1000, 600, 300, -100, 'poller' from generate_series(ylo + 21600, ylo + 64800 - 60, 60) m;
+  -- 18:00 to 22:00: the battery runs the home (500 W), the grid tops up 100 W and charges nothing
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select p, m, 0, 600, -500, 100, 'poller' from generate_series(ylo + 64800, ylo + 79200 - 60, 60) m;
+  f := plants.day_flows_raw(p, y);
+  perform pg_temp.ok('SOLAR-715 raw flows: solar to home, battery, grid; battery and grid to home',
+    abs(f[1] - 7.2) < 1e-9 and abs(f[2] - 3.6) < 1e-9 and abs(f[3] - 1.2) < 1e-9 and abs(f[4] - 2) < 1e-9
+    and f[5] = 0 and abs(f[6] - 0.4) < 1e-9 and f[7] = 0, f::text);
+  -- the brand's finished day row: home 9 kWh against the 9.6 the readings give
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+  values (p, 'day', y, 12, 9, 0.4, 1.2, 3.6, 2, now() + interval '1 day');
+  r := plants.day_figures(p, y);
+  perform pg_temp.ok('SOLAR-715 the home''s flows come down to its 9 kWh, solar''s with them',
+    abs(r.pv_home + r.batt_home + r.grid_home - 9) < 1e-6 and r.pv_home + r.pv_batt + r.pv_grid <= 12 + 1e-9, row_to_json(r)::text);
+  perform pg_temp.ok('SOLAR-715 the day row: totals, final, measured, independence', r.load = 9 and r.final and r.measured
+    and abs(r.independence - 100 * (1 - 0.4 / 9)) < 1e-9, row_to_json(r)::text);
+  -- the job writes it, and again when the brand's row is synced later
+  delete from plants.day_energy where plant_id = p;
+  run := plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 the job writes the day', exists (select 1 from plants.day_energy e where e.plant_id = p and e.day = y and e.load = 9), run::text);
+  update public.plant_energy set load_kwh = 9.5, synced_at = now() + interval '2 days' where plant_id = p and bucket = 'day' and period = y;
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a changed day row is built again', (select e.load from plants.day_energy e where e.plant_id = p and e.day = y) = 9.5);
+  -- a nightly sync that only re-stamps the row builds nothing again
+  update plants.day_energy set built_at = now() - interval '1 day' where plant_id = p and day = y;
+  update public.plant_energy set synced_at = now() + interval '3 days' where plant_id = p and bucket = 'day' and period = y;
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a re-stamped day row is not built again',
+    (select e.built_at < now() - interval '1 hour' from plants.day_energy e where e.plant_id = p and e.day = y));
+  -- past the fortnight a day with no finished brand row has no totals, as the 30 days
+  update public.plant_energy set synced_at = now() - interval '30 days' where plant_id = p and bucket = 'day' and period = y;
+  r := plants.day_figures(p, d - 20);
+  perform pg_temp.ok('SOLAR-715 an old day with no finished row has no totals', r.pv is null and not r.final, row_to_json(r)::text);
+  update public.plant_energy set synced_at = now() + interval '3 days' where plant_id = p and bucket = 'day' and period = y;
+  -- no battery: no battery flows, solar's goes to the home and the grid
+  update public.plant_config set has_battery = false where plant_id = p;
+  r := plants.day_figures(p, y);
+  perform pg_temp.ok('SOLAR-715 no battery: no battery flows', r.pv_batt = 0 and r.batt_home = 0 and r.batt_grid = 0 and r.grid_batt = 0, row_to_json(r)::text);
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a changed battery setting builds the days again',
+    (select not e.has_batt and e.pv_batt = 0 from plants.day_energy e where e.plant_id = p and e.day = y));
+  update public.plant_config set has_battery = null where plant_id = p;
+  -- flows come down to the total as shown (0.36 shows 0.4), as the screens round them
+  f := plants.day_split(array[0.16, 0.24, 0, 0, 0, 0, 0]::float8[], array[0.36, null, null, null, null, null]::float8[], true, true);
+  perform pg_temp.ok('SOLAR-715 a set within its shown total is not brought down', f[1] = 0.16 and f[2] = 0.24, f::text);
+  f := plants.day_split(array[700, 400, 0, 0, 0, 0, 0]::float8[], array[1004, null, null, null, null, null]::float8[], true, true);
+  perform pg_temp.ok('SOLAR-715 from 1,000 kWh the shown total is 0.01 MWh', abs(f[1] + f[2] - 1000) < 1e-9, f::text);
+  -- today: the answer carries today's flows, within today's totals
+  perform pg_temp.inv(q, 'FL2');
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select q, m, 800, 500, 200, -100, 'poller' from generate_series(d0 + 21600, t, 60) m;
+  s := pg_temp.st(q, t);
+  perform pg_temp.ok('SOLAR-715 today''s flows in the answer', (s->'today'->'flows'->>'pvHome')::numeric > 0
+    and (s->'today'->'flows'->>'pvHome')::numeric + (s->'today'->'flows'->>'battHome')::numeric + (s->'today'->'flows'->>'gridHome')::numeric
+        <= (s->'today'->>'load')::numeric + 0.01
+    and (s->'today'->'flows'->>'pvBatt')::numeric <= (s->'today'->>'chg')::numeric + 0.01, s->>'today');
+  perform pg_temp.ok('SOLAR-715 saved and independence unchanged by the shared formula',
+    (s->'today'->>'independence')::numeric = 100.0, s->>'today');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 -- D5: missing readings
 -- ---------------------------------------------------------------------------------------------
 do $$

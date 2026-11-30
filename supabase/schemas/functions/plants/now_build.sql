@@ -25,6 +25,7 @@ declare
   b record; batt jsonb; to_empty int; to_full int; fresh bigint;
   t record; today jsonb; base jsonb; cut bigint;
   m record;
+  fl double precision[];
   fetching boolean; gaps jsonb;
 begin
   select * into c from public.plant_config x where x.plant_id = p_plant;
@@ -211,14 +212,32 @@ begin
          ((n.sums->>'chg')::float8 + coalesce(sum(greatest(a.batt_w, 0)), 0)) / 60000.0 as chg,
          ((n.sums->>'dischg')::float8 + coalesce(sum(greatest(-a.batt_w, 0)), 0)) / 60000.0 as dischg
     into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
+  -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
+  -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
+  if p_full or o.flows is null or o.flows->>'day' <> d::text
+     or (p_trends and (o.trends_at is null or o.trends_at <= p_at - interval '5 minutes')) then
+    n.flows := jsonb_build_object('day', d, 'f', to_jsonb(plants.day_flows_raw(p_plant, d)));
+  else
+    n.flows := o.flows;
+  end if;
   if t.k > 0 then
+    fl := plants.day_split(case when n.flows->>'day' = d::text
+                                then array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x) end,
+                           array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
+                                 round(t.exp::numeric, 2), round(t.chg::numeric, 2), round(t.dischg::numeric, 2)]::float8[],
+                           coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
+    select * into m from plants.day_ratios(t.load, t.imp, c.tariff_import);
     today := jsonb_build_object(
       'pv', round(coalesce(t.pv, 0)::numeric, 2), 'load', round(coalesce(t.load, 0)::numeric, 2),
       'imp', round(coalesce(t.imp, 0)::numeric, 2), 'exp', round(coalesce(t.exp, 0)::numeric, 2),
       'chg', round(coalesce(t.chg, 0)::numeric, 2), 'dischg', round(coalesce(t.dischg, 0)::numeric, 2),
-      -- one formula, as the emails: what the house used that the grid did not supply, at the rate
-      'saved', case when c.tariff_import > 0 then round((greatest(coalesce(t.load, 0) - coalesce(t.imp, 0), 0) * c.tariff_import)::numeric, 2) end,
-      'independence', case when t.load > 0 then round(least(100, greatest(0, 100 * (1 - coalesce(t.imp, 0) / t.load)))::numeric, 1) end);
+      -- one formula (plants.day_ratios): what the house used that the grid did not supply, at the rate
+      'saved', round(m.saved::numeric, 2),
+      'independence', round(m.independence::numeric, 1),
+      'flows', jsonb_build_object(
+        'pvHome', round(fl[1]::numeric, 4), 'pvBatt', round(fl[2]::numeric, 4), 'pvGrid', round(fl[3]::numeric, 4),
+        'battHome', round(fl[4]::numeric, 4), 'battGrid', round(fl[5]::numeric, 4),
+        'gridHome', round(fl[6]::numeric, 4), 'gridBatt', round(fl[7]::numeric, 4)));
   end if;
 
   -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)

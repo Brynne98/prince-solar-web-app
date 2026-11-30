@@ -260,6 +260,14 @@
     "supabase/schemas/functions/plants/unclaim.sql"
    ]
   },
+  "plants.day_energy": {
+   "part": "state",
+   "writers": [
+    "supabase/schemas/functions/plants/day_energy_run.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql",
+    "supabase/schemas/functions/private/plant_readings_delete.sql"
+   ]
+  },
   "plants.login_events": {
    "part": "plants",
    "writers": [
