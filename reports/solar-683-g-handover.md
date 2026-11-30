@@ -1,8 +1,16 @@
 # SOLAR-683 g: lost dispute rebuild, B16, SOLAR-718, SOLAR-719 (handover)
 
-Branch `t3/solar-683-lost-dispute`, local only (no push, by the control thread's say), worktree
-`/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-25c1d944-9596a8cc5244ee68`. Contains
-origin/main up to d734cbb5 (v0.72.1). Migration `0301_lost_dispute_unpaid.sql`.
+- Code: branch `t3/solar-683-lost-dispute`, local only (no push, by the control thread's say),
+  worktree `/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-25c1d944-9596a8cc5244ee68`.
+  Final code head **ef48fc45** (the e2e rerun runs on it); the commit after it adds only this
+  brief's last lines. Contains origin/main up to d734cbb5 (v0.72.1). Migration
+  `0301_lost_dispute_unpaid.sql`.
+- Rules text: branch `t3/solar-683-rules-b18`, local only, worktree
+  `/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-25c1d944-9596a8cc5244ee68/d8c045f0-c92b-4750-b9fd-9691df3e8073/scratchpad/rules`
+  (scratchpad: copy it out or push it before a reboot), commit a8dc1270 off
+  origin/t3/solar-683-rules-draft: B18 follows the 11 Nov decision.
+- Lines, whole branch against origin/main (no tests, migrations, reports or generated files):
+  +293 -131. Billing simulator deleted: -4,429. Migration 0301: +1,563 (function bodies in full).
 
 ## What it does
 - B19 (Q3): a lost dispute or reversal on any bill is a bill of its own (`invoices.kind = 'owed'`,
