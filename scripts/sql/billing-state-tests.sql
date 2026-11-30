@@ -1677,7 +1677,7 @@ begin
     billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990021201}'), pg_temp.t(200))->>'amount_minor', '4900');
   perform pg_temp.eq('F12 second checkout: the place is held',
     billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990021202}'), pg_temp.t(200))->>'amount_minor', '9900');
-  perform pg_temp.eq('F12 first checkout lapsed after an hour: place free again',
+  perform pg_temp.eq('F12 first checkout lapsed (30 minutes): place free again',
     billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990021202}'), pg_temp.t(200) + interval '2 hours')->>'amount_minor', '4900');
   update billing.offers set max_members = 100 where code = 'launch';
 end $$;
@@ -4366,6 +4366,34 @@ begin
   perform pg_temp.eq('LHj yearly to yearly, paid a month later: refunded', r->>'action', 'refund');
   perform pg_temp.eq('LHj ... as stale', r->>'reason', 'stale');
 exception when others then perform pg_temp.ok('LHj runs', false, sqlerrm);
+end $$;
+
+-- LHq2 the launch cap (Q2 A, 30 Nov): a card page left open holds its place 30 minutes; a payment
+-- that lands after its place went keeps its quoted price and shows as offer_over_cap
+do $$
+declare a uuid := pg_temp.acct('lhq2a'); b uuid := pg_temp.acct('lhq2b'); members int; inv uuid; ref text; r jsonb;
+begin
+  update billing.payment_attempts set status = 'void' where status in ('created', 'pending', 'unknown')
+     and invoice in (select id from billing.invoices where kind = 'purchase' and status = 'open');
+  members := (select count(distinct s.account) from billing.subscriptions s where s.offer = 'launch'
+     and not exists (select 1 from billing.accounts x join private.test_users t on t.user_id = x.user_id where x.id = s.account));
+  update billing.offers set max_members = members + 1 where code = 'launch';
+  perform pg_temp.link(a, 'lhq2a', '{990068351}', pg_temp.t(400));
+  perform pg_temp.link(b, 'lhq2b', '{990068352}', pg_temp.t(400));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068351}'), pg_temp.t(400))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(400))->>'reference';
+  perform pg_temp.eq('LHq2 an open page 10 minutes in holds the place',
+    billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990068352}'), pg_temp.t(400) + interval '10 minutes')->>'amount_minor', '9900');
+  perform pg_temp.eq('LHq2 ... 40 minutes in it does not',
+    billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990068352}'), pg_temp.t(400) + interval '40 minutes')->>'amount_minor', '4900');
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990068352}'), pg_temp.t(400) + interval '40 minutes', 'AUTH_lhq2b');
+  perform pg_temp.eq('LHq2 the place went to the second', (pg_temp.sub(b)).offer, 'launch');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(400) + interval '45 minutes');
+  perform pg_temp.eq('LHq2 the late payment keeps its quoted price', r->>'action', 'applied');
+  perform pg_temp.ok('LHq2 ... and shows over the cap', billing.alerts(pg_temp.t(400) + interval '50 minutes')
+    @> jsonb_build_array(jsonb_build_object('kind', 'offer_over_cap', 'ref', 'launch')));
+  update billing.offers set max_members = 100 where code = 'launch';
+exception when others then perform pg_temp.ok('LHq2 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------
