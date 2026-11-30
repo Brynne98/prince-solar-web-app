@@ -89,7 +89,8 @@ begin
   if pm.id is null then
     -- nothing to charge: a failed try, so the payment is due (its email). A renewal on day 0 (the
     -- window starts); money taken back once, on its first retry day.
-    if s.status = 'active' or (inv.kind = 'owed' and not exists (select 1 from billing.payment_attempts where invoice = inv.id)) then
+    if s.status = 'active' or (inv.kind = 'owed' and not exists (select 1 from billing.payment_attempts where invoice = inv.id
+                                                                    and channel in ('saved_card', 'none'))) then
       insert into billing.payment_attempts (invoice, reference, provider, channel, amount_minor, currency, status,
                                             gateway_response, created_at, settled_at)
       values (inv.id, billing.new_reference(), 'paystack', 'none', inv.amount_minor, inv.currency, 'failed',

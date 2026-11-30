@@ -4730,7 +4730,34 @@ begin
   perform pg_temp.lose(ref, pg_temp.t(4), 'DSP_lg15b', 2000);
   perform pg_temp.eq('LG15 ... its loss counts too', pg_temp.st(a, pg_temp.t(4), 'owed_minor'), '3000');
   perform pg_temp.eq('LG15 ... and none is open now', pg_temp.st(a, pg_temp.t(4), 'dispute_open'), 'false');
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(5), 'DSP_lg15c');
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'resolved', false, null, pg_temp.t(6), null);
+  perform pg_temp.eq('LG15 a resolve with no dispute id closes the open one (review 4)', pg_temp.st(a, pg_temp.t(6), 'dispute_open'), 'false');
 exception when others then perform pg_temp.ok('LG15 runs', false, sqlerrm);
+end $$;
+
+-- LG16 (review 3) money taken back with no plan running: the owner is emailed that it is due
+do $$
+declare a uuid := pg_temp.acct('lg16'); pe timestamptz; r jsonb;
+begin
+  pe := pg_temp.member(a, 'lg16', 990070601);
+  perform billing.cancel(a, pg_temp.t(1));
+  r := pg_temp.lose(pg_temp.buy_ref(a), pe + interval '2 days', 'DSP_lg16');
+  perform pg_temp.eq('LG16 lost after the plan ended: owed', r->>'action', 'owed');
+  perform pg_temp.eq('LG16 ... payment due, for the bill', (pg_temp.ob(a, 'payment_due')).invoice::text, pg_temp.owed(a)::text);
+  perform pg_temp.eq('LG16 ... it goes', pg_temp.guard(a, 'payment_due', pe + interval '2 days'), 'send');
+exception when others then perform pg_temp.ok('LG16 runs', false, sqlerrm);
+end $$;
+
+-- LG17 (review 5) a renewal card page with no answer on its due day is marked, so it holds the plan
+do $$
+declare a uuid := pg_temp.acct('lg17'); pe timestamptz; ref text;
+begin
+  pe := pg_temp.member(a, 'lg17', 990070701);
+  ref := billing.begin_attempt((billing.pay_now(a, pe)->>'invoice')::uuid, 'card_page', pe)->>'reference';
+  perform billing.verify_unanswered(ref, pe + interval '2 hours');
+  perform pg_temp.ok('LG17 marked unanswered', (select verify_unanswered_at is not null from billing.payment_attempts where reference = ref));
+exception when others then perform pg_temp.ok('LG17 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

@@ -347,6 +347,13 @@ test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, neve
   eq(T().owedNote(ended), { text: 'Your bank took back R99 you paid us. Pay it to start a plan again.', button: 'Pay' });
   eq(T().owedNote({ ...ended, owed_minor: 0, due_bill: null }), null);
   eq(T().refused('money is owed: pay it first'), 'Pay the overdue payment first.');
+  const wall = T().payScreen({ ...ended, had_plan: true, last_plan_name: 'Family', access_ended_at: '2026-12-01T08:00:00Z', plants: [] });
+  eq([wall.button, wall.action], ['Pay', 'pay']);
+  eq(T().notices(ended).map((n) => [n.kind, n.action]), [['owed', 'pay']]);
+  eq(T().accountAlert(ended, false), 'Payment due');
+  eq(T().notices(unpaid({ past_due_reason: 'no_card', due_bill: back }))[0].title, 'Payment due');
+  const loose = T().mail({ key: 'payment_due', state: { ...ended, plan_ends_at: null }, bill: owed });
+  eq([loose.title, loose.parts[0].lead], ['Pay R99', 'Your bank took back R99 you paid us. Pay it to start a plan again.']);
 });
 test('reminder 3 days before an unpaid plan ends: title and button only (SOLAR-654)', () => {
   const bill = { kind: 'renewal', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081' };

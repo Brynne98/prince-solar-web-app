@@ -41,7 +41,7 @@ begin
     return jsonb_build_object('action', 'again', 'status', att.dispute_status);
   end if;
   -- another dispute still open on this payment stays the open one when this one resolves
-  if not (resolve and att.dispute_open and att.dispute_id is not null and p_dispute_id is distinct from att.dispute_id) then
+  if not (resolve and att.dispute_open and p_dispute_id is not null and att.dispute_id is not null and p_dispute_id <> att.dispute_id) then
     update billing.payment_attempts
        set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
            dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end

@@ -84,7 +84,7 @@ begin
   if txs not in ('success', 'abandoned', 'not_found', 'failed', 'reversed')
      and att.channel = 'card_page' and p_at >= billing.card_page_end(att, inv) then
     txs := 'failed';
-    msg := 'timeout: no final answer 24 hours after the plan ended';
+    msg := 'timeout: no final answer by the page''s end';
   end if;
 
   if txs = 'success' then

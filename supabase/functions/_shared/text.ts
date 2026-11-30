@@ -163,9 +163,10 @@ export const owedNote = (s: AccountState) => s.state !== "past_due" && s.owed_mi
 /** The account menu's word under the name, and its dot's label: a payment to make, a login to
  *  reconnect, or both. A payment the bank is still answering needs nothing. */
 export function accountAlert(s: AccountState | null, reconnect: boolean): string | null {
-  const pay = s?.state === "past_due" && s.past_due_reason !== "checking";
+  const owed = !!s && !!owedNote(s);
+  const pay = owed || (s?.state === "past_due" && s.past_due_reason !== "checking");
   if (pay && reconnect) return "Needs attention";
-  if (pay) return s!.past_due_reason === "no_card" || !s!.past_due_reason ? "Payment due" : "Payment failed";
+  if (pay) return owed || s!.past_due_reason === "no_card" || !s!.past_due_reason ? "Payment due" : "Payment failed";
   return reconnect ? "Reconnect a login" : null;
 }
 
@@ -492,11 +493,14 @@ export function payScreen(s: AccountState) {
     : s.had_plan ? `Your ${s.last_plan_name} plan has ended`
     : s.access_ended_at ? "Your free week has ended" : "Your plants had their free week";
   if (!title) return null;
+  // money taken back is paid before a new plan (B19)
+  const owed = owedNote(s);
   return {
     title,
-    body: [s.access_ended_at ? "Readings have stopped." : "Choose a plan to start reading.", keptLine(s)]
+    body: [s.access_ended_at ? "Readings have stopped." : "Choose a plan to start reading.", owed?.text ?? keptLine(s)]
       .filter(Boolean).join(" "),
-    button: "See plans",
+    button: owed ? owed.button : "See plans",
+    action: owed ? "pay" as const : "plans" as const,
   };
 }
 
@@ -516,11 +520,14 @@ export function notices(s: AccountState): Notice[] {
   const fit = fitLine(s);
   if (s.state === "past_due" && s.past_due_reason !== "checking") {
     const d = due(s), word = !s.past_due_reason ? "overdue" : s.past_due_reason === "no_card" ? "due" : "failed";
-    const body = `Pay ${d.amount} by ${d.by} to keep your readings.`;
-    const title = `${d.plan} payment ${word}`;
+    const owed = s.due_bill?.kind === "owed";
+    const body = `${owed ? `${takenBack(d.amount)} ` : ""}Pay ${d.amount} by ${d.by} to keep your readings.`;
+    const title = owed ? `Payment ${word}` : `${d.plan} payment ${word}`;
     out.push({ kind: "past_due", tone: "bad", title, short: title,
       body, bodyShort: body, button: billing.payOther, action: "pay" });
   }
+  const on = owedNote(s);
+  if (on) out.push({ kind: "owed", tone: "bad", title: "Payment due", short: "Payment due", body: on.text, bodyShort: on.text, button: on.button, action: "pay" });
   const mc = mustChoose(s);
   if (mc) out.push({ kind: "must_choose", tone: "warn", title: mc.title, short: mc.title, body: mc.body, bodyShort: null, button: mc.button, action: "choose" });
   if (s.state === "trialing") {
@@ -617,6 +624,9 @@ export function mail(m: MailInput): Mail | null {
       const b = m.bill, plan = b?.plan_name ?? due(s).plan, ends = due(s).ends;
       const amount = b ? $(b.amount_minor, b.currency) : due(s).amount;
       const owed = b?.kind === "owed";
+      // money taken back with no plan running: due, with no date to keep readings by
+      if (owed && !s.plan_ends_at) return { subject: "Your payment is due", title: `Pay ${amount}`,
+        parts: [{ lead: `${takenBack(amount)} Pay it to start a plan again.` }, { button: { label: billing.pay, page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }] };
       const title = `Pay ${amount}${plan !== ends && !owed ? ` for ${plan}` : ""} by ${day(s, s.plan_ends_at)} to keep your readings`;
       const what = owed ? "Your" : `Your ${plan}`, back = owed ? `${takenBack(amount)} ` : "";
       const saved = card(b?.card_type, b?.last4) ?? "saved card";

@@ -376,7 +376,8 @@ serve("billing", async (req) => {
         // start_checkout refuses (a payment is already in progress).
         for (const ref of await bill<string[]>("renewal_pages", { user: user.id })) {
           const r = await verify(ref);
-          if (r?.action === "applied") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
+          // a money-back page paid instead (it holds the plan too): owed no more, the new plan goes ahead
+          if (r?.action === "applied" && r.kind === "renewal") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
         }
         inv = await bill("start_checkout", { ...args, interval: interval(body.period) ?? "month" });
       }

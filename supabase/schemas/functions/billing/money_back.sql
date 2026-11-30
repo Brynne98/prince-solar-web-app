@@ -27,6 +27,9 @@ begin
   -- bill first on the retry days; unpaid, the plan ends on day 15 and the bill stays owed
   if s.status = 'active' then
     update billing.subscriptions set status = 'past_due', past_due_since = p_at, version = version + 1 where id = s.id;
+  elsif s.id is null then
+    -- no plan running, so no job charges it: the owner is told it is due
+    perform billing.outbox_put(p_inv.account, 'payment_due', bill, null, 'payment_due:' || bill, p_at, null, p_at);
   end if;
   perform billing.bump(p_inv.account);
   perform billing.log_event(p_inv.account, p_at, 'paystack', 'money_owed', null,
