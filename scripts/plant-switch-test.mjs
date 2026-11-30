@@ -106,6 +106,10 @@ await test('Where it went today equals Power flow today', async () => {
       ];
       eq(cards.map(([card]) => kwh(card)), cards.map(([, flow]) => kwh(flow)));
     }
+    // a total on a rounding tie: the parts add to the figure Power flow prints
+    eq(kwh(shown([['Home', 0.1, '', true], ['Battery', 0.1, '', true]], 0.15)), kwh(0.15));
+    // a past day whose counter is unknown keeps its split
+    eq(shown([['Home', 4, '', true]], null), 4);
     // before the day's first reading plants.now has no today: Power flow reads 0.0, the card nothing
     eq(ctx.useShownDay(pick, { points: [], totals: {} }, 0).total(yesterdays, 'pv', null), 0);
   } finally { delete globalThis.reactStub; }

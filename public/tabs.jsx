@@ -1000,7 +1000,8 @@ function withLiveToday(daily, today, field, live) {
 // shown]) are scaled to the day total, so the round chart and the bar agree; with no split
 // at all, the total goes to the first part. Rounded to 0.1, the rest to the largest part.
 function toDayTotal(parts, total) {
-  if (!(total >= 0)) return parts; // a total of 0 empties the split, as the bar and Power flow read 0.0
+  if (total == null || !(total >= 0)) return parts; // a total of 0 empties the split, as the bar and Power flow read 0.0
+  total = Math.round(total * 10) / 10; // the figure as shown: 0.15 reads 0.2, so its parts add to 0.2
   const on = parts.filter(d => d[3]);
   const sum = on.reduce((t, d) => t + d[1], 0);
   const out = parts.map(d => !d[3] ? d : [d[0], sum > 0 ? Math.round(d[1] * total / sum * 10) / 10 : d === on[0] ? total : 0, d[2], d[3]]);
