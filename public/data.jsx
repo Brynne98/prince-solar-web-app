@@ -181,7 +181,8 @@ function mapInverter(s, st) {
 // today: the plant's figures from the server (D3), null before the day's first reading (D2)
 function aggregate(invs, totals, st) {
   const today = st.today || {};
-  const day = (k) => (st.today ? today[k] : null);
+  // energy can't be below 0: a negative counter reads 0 on every card at once (SOLAR-714)
+  const day = (k) => (!st.today ? null : today[k] == null || k === 'saved' ? today[k] : Math.max(0, today[k]));
   const n = invs.length || 1;
   const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
   const temps = invs.map((x) => x.battTemp).filter((t) => t != null && t > -50 && t <= 120);
@@ -579,4 +580,4 @@ function emptyText(days, fallback) {
   return fallback || 'No data for this range yet.';
 }
 
-export { fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchEnergy, fetchHourly, fetchPlantDays, fetchPlantStates, fetchTrendDaily, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
+export { aggregate, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchEnergy, fetchHourly, fetchPlantDays, fetchPlantStates, fetchTrendDaily, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };

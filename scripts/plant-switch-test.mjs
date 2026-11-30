@@ -115,6 +115,74 @@ await test('Where it went today equals Power flow today', async () => {
   } finally { delete globalThis.reactStub; }
 });
 
+// SOLAR-714: no part of a split passes the day's own figure for that flow (Power flow's Today),
+// and the parts add up to the total shown. 538820 on 30 Nov: solar into the battery read 14.8
+// kWh against 14.7 charged.
+await test('Where it went parts stay within Power flow today and add up', async () => {
+  const tenths = (v) => Math.round(v * 10);
+  const check = (parts, total) => {
+    const out = ctx.toDayTotal(parts, total);
+    const shown = parts.map((d, i) => [d, out[i]]).filter(([d]) => d[3]);
+    const over = shown.filter(([d, o]) => d[4] != null && tenths(o[1]) > Math.max(0, tenths(d[4])));
+    if (over.length) throw new Error(over.map(([, o]) => o[0] + ' ' + o[1]).join(', ') + ' over its cap');
+    // every row shown, Not measured included, adds up to the total
+    eq(out.filter(d => d[3]).reduce((t, d) => t + tenths(d[1]), 0), tenths(total));
+    return shown.map(([, o]) => o[1]);
+  };
+  const now = { pv: 36.06, load: 29.04, chg: 14.72, dischg: 10.58, imp: 0, exp: 2.71 };
+  eq(check([['Home', 20.107, '', true, now.load], ['Battery', 14.709, '', true, now.chg], ['Grid', 1.131, '', true, now.exp]], now.pv), [20.3, 14.7, 1.1]);
+  eq(check([['Solar', 20.107, '', true, now.pv], ['Battery', 8.904, '', true, now.dischg], ['Grid', 0, '', true, now.imp]], now.load), [20.1, 8.9, 0]);
+  // a part that measured nothing takes nothing: what the others have no room for is Not measured
+  eq(check([['a', 1, '', true, 0], ['b', 0, '', true, 1]], 1), [0, 0]);
+  // a hidden part's room doesn't count
+  eq(check([['a', 1, '', false, 2], ['b', 1, '', true, 0.2], ['c', 1, '', true]], 1), [0.2, 0.8]);
+  // many random days: every part within its cap, the parts adding up to the total
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2000; i++) {
+    const parts = [0, 1, 2].map(k => ['p' + k, rnd() < 0.1 ? 0 : rnd() * 20, '', rnd() > 0.1, rnd() < 0.2 ? undefined : rnd() < 0.1 ? 0 : rnd() * 25]);
+    const room = parts.reduce((t, d) => t + (d[4] == null ? Infinity : d[4]), 0);
+    check(parts, Math.min(room, rnd() * 40));
+  }
+});
+
+// SOLAR-714, Sol's re-check of v0.69.3: one case each
+await test('Where it went: no unlabelled kWh, one clamp, one rounding, bars as Power flow', async () => {
+  const rows = (parts, total) => ctx.toDayTotal(parts, total).filter(d => d[3] && d[1] >= 0.05).map(d => [d[0], d[1]]);
+  // 1. Solar 3.0, Home its only destination, capped at 2.0: the 1.0 left is a row of its own
+  eq(rows([['Home', 3, '', true, 2]], 3), [['Home', 2], ['Not measured', 1]]);
+  // 2. Solar 1.0 with every cap at 0: still 1.0 of rows, so the card isn't "No solar yet"
+  eq(rows([['Home', 0.5, '', true, 0], ['Battery', 0.5, '', true, 0]], 1), [['Not measured', 1]]);
+  // 3. Sent out 3.0, solar 1.0, discharged 1.0: the rows add up to 3.0
+  eq(rows([['Solar', 1, '', true, 1], ['Battery', 2, '', true, 1]], 3), [['Solar', 1], ['Battery', 1], ['Not measured', 1]]);
+  // 4. a negative counter reads 0 where Power flow and the cards both read it
+  const agg = ctx.aggregate([], {}, { today: { load: -1, pv: 2, chg: -0.5, saved: -3 } });
+  eq([agg.loadToday, agg.pvToday, agg.battChgToday, agg.savedToday], [0, 2, 0, -3]);
+  // 5. 1004.96 kWh reads the same in Power flow (raw) and on the card (rounded to 0.1)
+  eq(ctx.fmtEnergyParts(1004.96), ctx.fmtEnergyParts(rows([['Home', 1004.96, '', true, 1004.96]], 1004.96)[0][1]));
+  eq(ctx.fmtEnergySmart(1004.96), ctx.fmtEnergySmart(1005));
+  // 6. no live figure today: the bar reads 0, as Power flow does, not the 30-day row's 5.0
+  eq(ctx.withLiveToday([{ date: '2026-12-01', pv: 5 }, { date: '2026-11-30', pv: 4 }], '2026-12-01', 'pv', null).map(r => r.pv), [0, 4]);
+});
+
+// SOLAR-714, Sol's re-check of v0.69.4: no split data, and totals in MWh
+await test('Where it went: nothing guessed without readings, MWh parts add up, a Today bar', async () => {
+  const rows = (parts, total) => ctx.toDayTotal(parts, total).filter(d => d[3] && d[1] >= 0.05).map(d => [d[0], d[1]]);
+  // 1. a past day with 3.0 made and no 5-minute readings: all of it Not measured
+  eq(rows([['Home', 0, '', true], ['Battery', 0, '', true], ['Grid', 0, '', true]], 3), [['Not measured', 3]]);
+  // 2. 3.0 made, 5.0 used, no readings: none of it goes to Home on a guess
+  eq(rows([['Home', 0, '', true, 5], ['Battery', 0, '', true, 2]], 3), [['Not measured', 3]]);
+  // 3. 3.0 sent out with no readings: all of it Not measured
+  eq(rows([['Solar', 0, '', true, 0], ['Battery', 0, '', true, 4]], 3), [['Not measured', 3]]);
+  // 4. 2,010 kWh as 1,005 + 1,005: the parts as shown add up to the total as shown
+  const mwh = (v) => Number(ctx.fmtEnergyParts(v)[0]);
+  const parts = rows([['a', 1005, '', true], ['b', 1005, '', true]], 2010);
+  eq(Math.round(parts.reduce((t, [, v]) => t + mwh(v), 0) * 100), Math.round(mwh(2010) * 100));
+  // 5. rows that end yesterday, no live figure: a Today bar of 0, still 2 bars
+  eq(ctx.withLiveToday([{ date: '2026-11-29', pv: 3 }, { date: '2026-11-30', pv: 4 }], '2026-12-01', 'pv', null).map(r => [r.date, r.pv]),
+    [['2026-11-30', 4], ['2026-12-01', 0]]);
+});
+
 if (failed) console.log(failed + ' failed');
 // the app's page clock (pageClock, SOLAR-709) keeps a timer armed, as on a page
 process.exit(failed ? 1 : 0);
