@@ -24,7 +24,7 @@ import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as p
 export { EMAIL_READY };
 import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
-import { enoughToCompare, saved } from "../_shared/figures.ts";
+import { enoughToCompare } from "../_shared/figures.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
 export const LIVE = Deno.env.get("NOTIFY_LIVE") === "1";
@@ -74,16 +74,18 @@ const socAt = (plant: number, at: number) => rpc<number | null>("soc_at", { p_pl
 // ------------------------------------------------------------------- energy
 
 type DayRow = { period: string; pv_kwh: number | null; load_kwh: number | null; imp_kwh: number | null };
+// the screens' day rows (plants.day_energy, SOLAR-715)
 const dayEnergy = (plant: number, from: string, to: string) =>
-  rpc<DayRow[]>("_plant_day_energy", { p_plant: plant, p_from: from, p_to: to });
+  rpc<DayRow[]>("plant_days", { p_plant: plant, p_from: from, p_to: to });
 const sum = (rows: DayRow[], k: keyof DayRow) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
 // A house always uses something; a day of zeros is SunSynk's filler for a day with no readings.
 const hasData = (r: DayRow) => (Number(r.load_kwh) || 0) > 0 || (Number(r.pv_kwh) || 0) > 0;
 const pct = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : undefined);
-// A span's made, home, bought and independence: the app's figures, from the database (R23)
-type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independence_pct: number };
+// A span's made, home, bought, independence and saved: the app's figures and formula, from the
+// database (plants.period_figures, plants.day_ratios; SOLAR-715). saved_rand null with no rate.
+type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independence_pct: number; saved_rand: number | null };
 const spanFigures = (plant: number, from: string, to: string) =>
-  rpc<Span>("span_figures", { p_plant: plant, p_from: from, p_to: to });
+  rpc<Span>("period_figures", { p_plant: plant, p_from: from, p_to: to });
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /** One value per day from `from` to `to`; null where SunSynk had nothing. */
@@ -154,7 +156,7 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
   if (!cur.length) return null;
   const { tariff, hasGrid } = await plantCfg(p.id);
   const fig = await spanFigures(p.id, start, to);
-  const pfig = prev.length ? await spanFigures(p.id, pFrom, pTo) : { made_kwh: 0, home_kwh: 0, import_kwh: 0, independence_pct: 0 };
+  const pfig = prev.length ? await spanFigures(p.id, pFrom, pTo) : { made_kwh: 0, home_kwh: 0, import_kwh: 0, independence_pct: 0, saved_rand: null };
   const made = fig.made_kwh, home = fig.home_kwh, imp = fig.import_kwh;
   const pMade = pfig.made_kwh, pHome = pfig.home_kwh, pImp = pfig.import_kwh;
   const dayLabel = (d: string) => fmtDay(d, period === "week" ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short" });
@@ -179,14 +181,14 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
     ...(first > from ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }), partialWhy: start > from ? "added" as const : "history" as const } : {}),
     plantId: p.id, period, label, prevLabel, plant: p.name,
     madeKwh: made, homeKwh: home, importKwh: hasGrid ? imp : null, exportKwh: null,
-    independencePct: fig.independence_pct, savedRand: tariff > 0 ? saved(home, imp, tariff) : null,
+    independencePct: fig.independence_pct, savedRand: tariff > 0 ? fig.saved_rand : null,
     change: hasPrev ? {
       made: pct(made, pMade), home: pct(home, pHome), import: pct(imp, pImp),
       independence: pct(fig.independence_pct, pfig.independence_pct),
-      ...(tariff > 0 ? { saved: pct(saved(home, imp, tariff), saved(pHome, pImp, tariff)) } : {}),
+      ...(tariff > 0 ? { saved: pct(fig.saved_rand ?? 0, pfig.saved_rand ?? 0) } : {}),
     } : {},
     ...(hasPrev ? { was: { made: pMade, home: pHome, import: pImp, independence: pfig.independence_pct,
-                           ...(tariff > 0 ? { saved: saved(pHome, pImp, tariff) } : {}) } } : {}),
+                           ...(tariff > 0 ? { saved: pfig.saved_rand ?? 0 } : {}) } } : {}),
     bestDay: best(cur, "pv_kwh", dayLabel), highestUse: best(cur, "load_kwh", dayLabel), daily,
   };
 }
@@ -203,6 +205,13 @@ async function historyPending(row: Row): Promise<boolean> {
   ]);
   // Right after a link the import isn't queued yet and reads as done.
   return (link != null && Date.now() - Date.parse(link.linked_at) < 600e3) || cfg === true || open;
+}
+
+/** A report sums the screens' day rows (plants.day_energy): it waits until the job has the
+ *  day before the report's day with its last uploads (SOLAR-715). Two days on it goes anyway. */
+async function dayRowsPending(row: Row): Promise<boolean> {
+  if (!row.plant_id || !row.data.today || local(row.tz).date > addDays(row.data.today, 2)) return false;
+  return !(await rpc<boolean>("day_rows_ready", { p_plant: row.plant_id, p_day: addDays(row.data.today, -1) }));
 }
 
 /** The plant's 60-days email is still on its way (0263). */
@@ -468,6 +477,9 @@ const rowOf = (m: MsgEmail): Row => ({ id: m.event_id, user_id: m.user_id, to_em
 export const bulkHold: Hold = async (row) => {
   if (row.kind.startsWith("report_") && await historyPending(row)) {
     return { hold_s: 600, error: "waits for history" };
+  }
+  if (row.kind.startsWith("report_") && await dayRowsPending(row)) {
+    return { hold_s: 600, error: "waits for day rows" };
   }
   if (row.kind === "history" && row.plant_id && await historyWaits(row)) {
     resync(row.plant_id);

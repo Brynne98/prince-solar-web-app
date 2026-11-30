@@ -27,6 +27,11 @@ declare
   m record;
   fl double precision[];
   fetching boolean; gaps jsonb;
+  -- the plant's own second of each 5 minutes for the trends and flows, so the plants' 5-minute
+  -- work spreads over the 5 minutes (SOLAR-715)
+  slot bigint := ((now_s - p_plant % 300) / 300) * 300 + p_plant % 300;
+  tick boolean;
+  fig jsonb;
 begin
   select * into c from public.plant_config x where x.plant_id = p_plant;
   n.plant := p_plant;
@@ -212,10 +217,14 @@ begin
          ((n.sums->>'chg')::float8 + coalesce(sum(greatest(a.batt_w, 0)), 0)) / 60000.0 as chg,
          ((n.sums->>'dischg')::float8 + coalesce(sum(greatest(-a.batt_w, 0)), 0)) / 60000.0 as dischg
     into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
+  -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)
+  -- a new day's trends at once, whoever builds it, so no minute shows today's figures with
+  -- yesterday's trends
+  tick := (o.trends_at is null or extract(epoch from o.trends_at) < slot or (o.trends_at at time zone tz)::date <> d)
+          and (p_trends or o.trends_at is null or (o.trends_at at time zone tz)::date <> d);
   -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
   -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
-  if p_full or o.flows is null or o.flows->>'day' <> d::text
-     or (p_trends and (o.trends_at is null or o.trends_at <= p_at - interval '5 minutes')) then
+  if p_full or o.flows is null or o.flows->>'day' <> d::text or tick then
     n.flows := jsonb_build_object('day', d, 'f', to_jsonb(plants.day_flows_raw(p_plant, d)));
   else
     n.flows := o.flows;
@@ -240,15 +249,19 @@ begin
         'gridHome', round(fl[6]::numeric, 4), 'gridBatt', round(fl[7]::numeric, 4)));
   end if;
 
-  -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)
-  if (p_trends or o.trends_at is null)
-     and (o.trends_at is null or o.trends_at <= p_at - interval '5 minutes' or (o.trends_at at time zone tz)::date <> d) then
-    n.trends := plants.now_trends(p_plant, p_at);
-    n.trends_at := p_at;
-  else
-    n.trends := o.trends; n.trends_at := o.trends_at;
-  end if;
-  due := least(due, extract(epoch from n.trends_at)::bigint + 301);
+  -- SOLAR-715: every figure from one place (plants.now_figures). The finished days' part (n.base)
+  -- is worked out once a day, in the build that turns the day, and again when its rows change
+  -- (plants.base_version: a day row built again by plants.day_energy_run after a refill, the
+  -- brand's finished row or a battery or grid setting; a brand month row synced)
+  n.base := case when not p_full and o.base->>'day' = d::text
+                      and o.base->'v' = plants.base_version(p_plant)
+                 then o.base else plants.now_base(p_plant, d) end;
+  fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
+                            case when t.k > 0 then array[t.pv, t.load, t.imp] end);
+  n.trends := fig->'trends';
+  n.trends_at := case when tick then p_at else o.trends_at end;
+  -- trends left to the job by a reader's save are due now, not at the next slot
+  due := least(due, case when tick or extract(epoch from n.trends_at) >= slot then slot + 300 else now_s end);
 
   -- D5: a refill queued or running; today's gaps it is fetching, or that are lost for good
   fetching := exists (select 1 from history.days x where x.plant = p_plant and x.status = 'queued' and x.why = 'gap');
@@ -277,6 +290,7 @@ begin
     'battery', batt,
     'today', today,
     'trends', n.trends,
+    'figures', fig - 'trends',
     'fetching', fetching, 'gaps', gaps);
   return n;
 end $function$;

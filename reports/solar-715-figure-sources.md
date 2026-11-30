@@ -117,3 +117,43 @@ Formatters: app `public/components.jsx` `fmtEnergyParts :83`, `fmtEnergySmart :7
 | Not measured | `dayShares :1056` | Solar, Home, Grid, Sent out |
 
 Dead code seen: `fetchDay.totals`, `_energy_row.selfSuff`, `battEta` in LiveTab, per-inverter `chgToday`/`dischgToday`/grid counters (`data.jsx:150-158`).
+
+## Handover brief for step (b) (written 30 Nov 2026, 23:45 SAST)
+
+### Where things stand
+- Ticket SOLAR-715 (Plane, project Prince Solar), In Progress, parent SOLAR-678. Control thread: mcp:7d50e540-f285-4ba7-a246-a33614ed9e0c. Report there only when a step is done or a decision is Brynne's.
+- Step (a) live: v0.71.0 (6cb146f), migration 0298. `plants.day_energy` (one row per plant and day since the first reading: totals as `_plant_day_energy`, 7 flows capped at the totals as shown, measured, independence, final, src_synced, src_refill, has_batt, has_grid), `plants.day_flows_raw`, `day_split`, `day_ratios` (the one saved/independence formula), `day_has`, `day_figures`, `day_energy_run` (cron `day-energy`, `2-27/5,32-57/5`, 300 days a run), `plants.now.flows` cache and `answer.today.flows` (4 dp). Sol and Fable reviews done and fixed.
+- Backfill done on production: 1,517 rows, 8 plants, from 2026-04-01.
+- Proof (a): `node scripts/solar-715-diff.mjs 60` (read only) — 45 plants, 488 plant-days, 0 past-day differences. 4 differences all on today (30 Nov), up to 0.2 kWh on battery→home at night: the diff read today's flows cache (refreshed every 5 min) a few minutes before the screen's series; re-read at 23:37 gave 27.2 = screen. Timing only.
+- 0299 (SOLAR-713, now_trends additive) is on main, v0.71.1 live. Build (b) on main's tip.
+
+### Step (b), agreed with control (30 Nov)
+One server function, `plants.now_figures(plant, at)`, called by `now_build`, builds every figure a plant shows into `plants.now.answer.figures`:
+- today: totals, 7 flows, saved, independence
+- week, month, year, lifetime: totals, flows, saved, independence, trend (folds in `now_trends`)
+- days: the last 30 day rows (totals and flows) for the bars and Where it went
+Sources: past days only from `plants.day_energy`; today from `now_build`'s minute sums; lifetime adds the brand's month rows for months before the first day row; saved/independence only `plants.day_ratios`.
+Emails (report week/month/year, history email) read `plants.period_figures(plant, from, to)`, the same summing function `now_figures` uses.
+App store reads `answer.figures`; old APIs stay deployed but unused in (b).
+
+Control's conditions:
+1. Speed-up: finished-day sums and coverage for the current and earlier period worked out once per plant per day, kept in a new `plants.now.base` column (no new table). Each 5-min run adds only today and the matching day's slice. Rebuild base on: a day_energy rebuild in range, a refill, a tariff change, a battery/grid setting change.
+2. Midnight: the new day's base is built in the same run as the rollover. No minute may show yesterday's base with today's slice. Part of the live check.
+3. Spread the 5-minute work across plants (offset due by plant id). The 6.9 s `now_due_run` worst case was every plant on the same `trends_at + 301` tick after the backfill (`now_build.sql:251`, council Sol + Neon). Check the spike again after (b) and report it.
+4. Reply size: measure the overview reply for 538820 before and after (bytes and gzip). If the 30 days add more than ~5 KB gzip, send them only when they change (version or day stamp).
+5. Proof before the client switch: production diff, old vs new figures for every plant and period equal to the shown precision.
+6. Timings: before/after on 538820 and 495944 (read only), a 500-plant projection. Baseline (pg_stat_statements 30 Nov): all-plant now_trends 83 ms; `call plants.now_due_run()` mean 387 ms, max 6,949 ms over 1,674 calls.
+7. Reviews: Sol on (b) and (c); Fable on the period/trend maths in (b).
+8. Report lines added/removed (not tests, generated, migrations) for (b) and (c).
+9. SOLAR-716 (live watts from one source in plants.now, slimmer api_overview, grid_minutes read once, poll_commit_batch wired or deleted, poll-vs-cron race test) follows (b). Don't build it in (b); leave the code ready for it.
+
+### Step (c), after (b) is live and checked
+Drop: `api_energy`, `api_trends_daily`, `span_figures`, `now_trends`, `independence_pct`, `_energy_row`, `_plant_day_energy` as a reader (its rule moves into `day_figures`), client `dayFlows`, `dayShares` scaling, `periodTotals`, `withLiveToday`, `useDaily`/`fetchTrendDaily`/`fetchEnergy`, `figures.ts` saved/independence, email `kwh()`. One formatter: one source file shared by app and email; if Babel can't import `_shared/figures.ts`, the build copies it, plus a byte-match test. Card-walk test: every card, shared figures equal, today and a past day.
+Stay, and why: `api_overview` (the one reply), `api_history` + `q_day_peak` (288 points per day; a picked day older than 30 days gets its day row here too), `api_grid_today` (outage minutes), `api_string_health`, `api_inverter_history` (equipment), `q_by_hour` (usual charge %), `api_export` (CSV), live watts in `api_overview`.
+Also from the audit: empty Grid card at phone width shows no 0.0 in its ring.
+
+### How to work
+- Releases: only from the clean clone `/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-solar-681-logins-plants-3d50509384480e3c/29a49c03-55d6-4b7f-9fe6-e6156703fb2b/scratchpad/release` (`git -C <it> pull -q --ff-only origin main`, then `cd <it> && npm run release`). Bump `public/config.js` and `supabase/functions/_shared/errors.ts` APP_VERSION. Checks green on main first. Standing go-ahead covers merge and release; each release gets its live check (every tab, phone and desktop, light and dark, screenshots).
+- Local DB: `supabase start` in a stack folder that symlinks this worktree's `supabase/` dirs; `STATE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<port>/postgres`; gate is `npm test`, `npm run test:state`, `npm run test:deno`, `node scripts/db-files.mjs` (after `--write`). Tests for this work: `scripts/sql/plant-state-journey-tests.sql` "SOLAR-715" blocks.
+- Production reads only with `supabase db query --remote=pmakzojwhouamawgszrc --read-only` (that role can't call functions; repeat the SQL plainly, as the diff script does).
+- Never write to plants 538820 or 495944 or their logins (the derived-table backfill is fine). No AI attribution anywhere. No force operations.
