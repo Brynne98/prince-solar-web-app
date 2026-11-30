@@ -113,7 +113,8 @@ begin
       when inv.kind = 'renewal' and s.status = 'past_due' and paid > billing.sub_cutoff(s.id) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (s.id is null or s.status not in ('active', 'past_due')) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, paid)).sub is distinct from s.id then 'stale'
-      when inv.kind = 'upgrade' and inv.period_key like '%@%'
+      -- an upgrade's sum is for the days left on the day it was made: paid on a later day, stale
+      when inv.kind = 'upgrade'
            and (paid at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
                <> (inv.created_at at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
         then 'stale'

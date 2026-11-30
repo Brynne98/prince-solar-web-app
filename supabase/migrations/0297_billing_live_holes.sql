@@ -8,6 +8,8 @@
 --      on an upgrade) goes past due a day after its due date, from the due date
 --   h  delete waits while a payment may still take money (billing.charge_open), and a booked
 --      cancel is enough to delete (31 Oct); account_state says charge_open
+--   j  every upgrade bill is good for the day it was made (the days-left sum falls each day), not
+--      only monthly to yearly: paid on a later day it is refunded as stale
 
 begin;
 
@@ -202,7 +204,8 @@ begin
       when inv.kind = 'renewal' and s.status = 'past_due' and paid > billing.sub_cutoff(s.id) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (s.id is null or s.status not in ('active', 'past_due')) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, paid)).sub is distinct from s.id then 'stale'
-      when inv.kind = 'upgrade' and inv.period_key like '%@%'
+      -- an upgrade's sum is for the days left on the day it was made: paid on a later day, stale
+      when inv.kind = 'upgrade'
            and (paid at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
                <> (inv.created_at at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
         then 'stale'
