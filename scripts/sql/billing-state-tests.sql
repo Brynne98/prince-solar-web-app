@@ -1476,7 +1476,7 @@ end $$;
 
 -- F1 a renewal that never gets a clear answer still ends on day 15; an open card page holds
 --    the retry until Paystack calls it abandoned (phase 3 fix 1); a bank challenge Paystack
---    still calls pending after 24 h fails, and the job never fails it unasked (fix 2); a late
+--    still calls pending after 24 h stays open (B16), and the job never fails it unasked (fix 2); a late
 --    "pending" on a try already settled changes nothing
 do $$
 declare a uuid := pg_temp.acct('f1a'); b uuid := pg_temp.acct('f1b'); c uuid := pg_temp.acct('f1c'); d uuid := pg_temp.acct('f1d');
@@ -1510,8 +1510,9 @@ begin
   perform pg_temp.eq('F1 the job does not fail a pending try unasked', (select status from billing.payment_attempts where reference = ref), 'pending');
   perform pg_temp.ok('F1 ... it is verified instead', billing.run(pe + interval '26 hours')->'verify' ? ref);
   perform pg_temp.answer(ref, 'pending', pe + interval '26 hours');
-  perform pg_temp.eq('F1 Paystack still says pending after 24 h: failed', (select status from billing.payment_attempts where reference = ref), 'failed');
-  perform pg_temp.ok('F1 ... with no lease', (select claimed_until is null from billing.payment_attempts where reference = ref));
+  -- B16 (Changed): only Paystack's final answer settles it, however long; asked again in an hour
+  perform pg_temp.eq('F1 Paystack still says pending after 24 h: still pending (B16)', (select status from billing.payment_attempts where reference = ref), 'pending');
+  perform pg_temp.ok('F1 ... asked again in an hour', (select claimed_until = pe + interval '27 hours' from billing.payment_attempts where reference = ref));
 
   pe := pg_temp.member(d, 'f1d', 990020104);
   ref := pg_temp.job(d, pe, 'not_found');
@@ -4886,6 +4887,33 @@ begin
   b := billing.screen_state(a, pg_temp.t(2))->'bills'->0;
   perform pg_temp.eq('RF1 a part refund: still listed, with the amount back', b->>'refunded_minor', '2000');
 exception when others then perform pg_temp.ok('RF1 runs', false, sqlerrm);
+end $$;
+
+-- B16 (rules: Changed) a saved-card charge still pending after 24 hours is not failed on the
+-- clock: it stays open, holds every new charge on the account, day 15 still ends the plan, and a
+-- late success made before the end brings the plan back with no second charge
+do $$
+declare a uuid := pg_temp.acct('b16'); pe timestamptz; ref text; r jsonb; e timestamptz; inv uuid;
+begin
+  pe := pg_temp.member(a, 'b16', 990071501);
+  ref := pg_temp.job(a, pe);
+  perform pg_temp.answer(ref, 'pending', pe);                      -- a bank check
+  perform pg_temp.answer(ref, 'pending', pe + interval '25 hours');
+  perform pg_temp.eq('B16 still pending a day on: open, not failed', (select status from billing.payment_attempts where reference = ref), 'pending');
+  perform pg_temp.ok('B16 ... the retry day charges nothing', pg_temp.job(a, pe + interval '3 days') is null);
+  perform pg_temp.ok('B16 ... it is alerted', exists (select 1 from jsonb_array_elements(billing.alerts(pe + interval '3 days')) x
+                                                       where x->>'kind' = 'attempt_pending' and x->>'ref' = ref));
+  perform billing.run(pg_temp.cut(pe) + interval '25 hours');
+  perform pg_temp.eq('B16 day 15 still ends the plan', (pg_temp.sub(a)).status, 'ended');
+  e := pg_temp.cut(pe) + interval '30 hours';
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990071501}'), e)->>'invoice')::uuid;
+  perform pg_temp.eq('B16 ... a new plan waits for it', billing.begin_attempt(inv, 'saved_card', e)->>'busy', 'true');
+  r := billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', e + interval '1 hour'), e + interval '1 hour');
+  perform pg_temp.eq('B16 the late success brings the plan back', r->>'action', 'applied');
+  perform pg_temp.eq('B16 ... active', pg_temp.st(a, e + interval '1 hour', 'state'), 'active');
+  perform pg_temp.eq('B16 ... one charge', (select count(*)::text from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
+                                              where i.account = a and i.kind = 'renewal' and pa.status = 'success'), '1');
+exception when others then perform pg_temp.ok('B16 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

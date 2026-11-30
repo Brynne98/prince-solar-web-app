@@ -16,9 +16,9 @@ begin
   -- the way back from the switch is under way (billing.pause_payments): nothing is charged
   lock table billing.payments_pause in share mode;
   if exists (select 1 from billing.payments_pause) then return jsonb_build_object('busy', true); end if;
-  -- Nothing is failed here without asking Paystack: a try with no answer is verified (below) and
-  -- apply_payment fails it only when Paystack still says pending after 24 hours. Every change to
-  -- a try goes through apply_payment under its account lock (account, then try).
+  -- Nothing is failed here without asking Paystack: a try with no answer is verified (below), and
+  -- only Paystack's final answer settles a saved-card charge, however long it takes (B16; alerted
+  -- as attempt_pending). Every change to a try goes through apply_payment under its account lock.
   -- tries whose lease ran out: Paystack is asked before anything new is charged
   select coalesce(jsonb_agg(reference order by created_at), '[]') into verify from (
     select reference, created_at from billing.payment_attempts

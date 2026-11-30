@@ -70,12 +70,13 @@ begin
     return null;
   end if;
   -- any try on the account that may still take money (a bank challenge, an open card page,
-  -- an unanswered charge, a card page on a replaced bill): nothing is charged again until it
-  -- is settled or verified
+  -- an unanswered charge, a card page on a replaced bill, a saved-card charge on any bill: B16):
+  -- nothing is charged again until it is settled or verified
   if exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
               where i.account = s.account
                 and ((i.status = 'open' and pa.status in ('created', 'pending', 'unknown'))
-                     or (pa.channel = 'card_page' and pa.status = 'pending'))) then
+                     or (pa.channel = 'card_page' and pa.status = 'pending')
+                     or (pa.channel = 'saved_card' and pa.status in ('created', 'pending', 'unknown')))) then
     -- still held a day after the due date (a page left open on another bill): the unpaid
     -- window starts anyway, from the due date, so day 15 comes whatever that page does
     if s.status = 'active' and p_at >= s.period_end + interval '1 day' then
