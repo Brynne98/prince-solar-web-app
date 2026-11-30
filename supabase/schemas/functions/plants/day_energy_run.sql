@@ -40,6 +40,8 @@ begin
      order by c.day desc
      limit p_limit
   loop
+    -- the plant's day-row lock: plants.now_save only tries it, so neither waits on the other in a cycle
+    perform pg_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(t.plant::text));
     insert into plants.day_energy select r.* from plants.day_figures(t.plant, t.day) r
     on conflict (plant_id, day) do update set
       pv = excluded.pv, load = excluded.load, imp = excluded.imp, exp = excluded.exp, chg = excluded.chg, dischg = excluded.dischg,

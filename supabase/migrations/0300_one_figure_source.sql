@@ -1,12 +1,14 @@
 -- SOLAR-715 step (b): one server function for every energy figure a plant shows.
 --   plants.period_figures  the one sum of a plant's days (plants.day_energy)
---   plants.now_base        the finished days' part of a plant's figures, once a day (plants.now.base)
+--   plants.now_base        the finished days' part of a plant's figures, once a day (plants.now.base),
+--                          built again when plants.base_version changes
 --   plants.now_figures     every figure: today, week, month, year, lifetime, the 30 days, the trends
 --                          (D4, folded in from plants.now_trends); answer.figures
 --   plants.now_build       calls it; the 5-minute work (trends, today's flows) at the plant's own
 --                          second of the 5 minutes, so plants no longer all fall on the same tick
 --   plants.now_save        builds yesterday's day row at midnight when the day job has not yet
---   public.period_figures, public.plant_days  what the report emails read, from the same rows
+--   public.day_row         a past day's figures for the day on screen (api_history.figures)
+--   public.period_figures, public.plant_days, public.day_rows_ready  what the report emails read
 -- The old readers (api_energy, api_trends_daily, span_figures, now_trends) stay until step (c).
 begin;
 set local lock_timeout = '5s';
@@ -35,6 +37,22 @@ AS $function$
 $function$
 ;
 
+CREATE OR REPLACE FUNCTION plants.base_version(p_plant bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- what plants.now_base was built from (SOLAR-715): the day rows (newest build, count) and the
+  -- brand's month rows (newest sync, count). Any change builds the base again.
+  select jsonb_build_array(
+    (select max(e.built_at) from plants.day_energy e where e.plant_id = p_plant),
+    (select count(*) from plants.day_energy e where e.plant_id = p_plant),
+    (select max(pe.synced_at) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'),
+    (select count(*) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'))
+$function$
+;
+
 CREATE OR REPLACE FUNCTION plants.now_base(p_plant bigint, p_day date)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -42,64 +60,53 @@ CREATE OR REPLACE FUNCTION plants.now_base(p_plant bigint, p_day date)
  SET search_path TO ''
 AS $function$
 -- SOLAR-715: what a plant's figures need from the days before p_day, worked out once a day and
--- again when a day row changes (v: the newest day row's built_at). plants.now_figures adds today.
---   tot   week, month, year, lifetime: the 6 totals and 7 flows of the finished days. Year and
---         lifetime take the brand's month rows before the day rows begin (lt), as the brand's
---         history reaches further back than its day rows
+-- again when its rows change (v: plants.base_version). plants.now_figures adds today.
+--   tot   week, month, year, lifetime: the 6 totals and 7 flows of the finished days. Each month
+--         before this one counts its day rows when every day has figures, else the brand's month
+--         row when there is one, else the day rows it has. This month counts its day rows.
+--   mrow  this month's brand row when no day of this month before today has figures (a fresh
+--         link): the month then shows the larger of it and today, as before
 --   tr    each trend's finished days: this period's before today (cur), and the period before's
 --         up to the matching day (prev, with ok: every one of them has figures)
 --   days  the 29 days before p_day: date, 6 totals, 7 flows, measured
 declare
   d date := p_day;
-  first date; lt date; v timestamptz; since date;
+  m0 date := date_trunc('month', p_day)::date;
+  since date;
   k text; cs date; pa date; ps date; mon date;
   wk double precision[]; mo double precision[]; yr double precision[]; lf double precision[];
-  x double precision[]; bl double precision[]; bm double precision[];
-  c record; p record;
+  x double precision[]; mrow double precision[];
+  f record; b record; c record; p record;
   tr jsonb := '{}'::jsonb;
 begin
-  select max(e.built_at) into v from plants.day_energy e where e.plant_id = p_plant;
-  select min(e.day) into first from plants.day_energy e where e.plant_id = p_plant and e.day < d and e.pv is not null;
-  -- the day rows count from the first whole month they cover; never later than this month
-  lt := least(date_trunc('month', d)::date,
-              case when first is null or extract(day from first) = 1 then coalesce(first, d)
-                   else (date_trunc('month', first) + interval '1 month')::date end);
-
   select array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f into wk
     from plants.period_figures(p_plant, date_trunc('week', d)::date, d - 1) f;
-  select array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f into mo
-    from plants.period_figures(p_plant, date_trunc('month', d)::date, d - 1) f;
-  -- the days from lt; the brand's months before it, or that month's days where the brand has none
-  select array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f into lf from plants.period_figures(p_plant, lt, d - 1) f;
-  select array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f into yr
-    from plants.period_figures(p_plant, greatest(lt, date_trunc('year', d)::date), d - 1) f;
-  for mon in select g::date from generate_series(least(date_trunc('month', coalesce(first, lt))::date, lt),
-                                                 (lt - interval '1 month')::date, interval '1 month') g
+  select * into c from plants.period_figures(p_plant, m0, d - 1);
+  mo := array[c.pv, c.load, c.imp, c.exp, c.chg, c.dischg] || c.f;
+  if c.n = 0 then
+    select array[pe.pv_kwh, coalesce(pe.load_kwh, 0), coalesce(pe.imp_kwh, 0), coalesce(pe.exp_kwh, 0),
+                 coalesce(pe.chg_kwh, 0), coalesce(pe.dischg_kwh, 0)] into mrow
+      from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month' and pe.period = m0 and pe.pv_kwh is not null;
+  end if;
+  lf := mo; yr := mo;
+  for mon in
+    select date_trunc('month', e.day)::date from plants.day_energy e where e.plant_id = p_plant and e.day < m0
+    union
+    select pe.period from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month' and pe.period < m0 and pe.pv_kwh is not null
   loop
-    continue when exists (select 1 from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'
-                            and pe.period = mon and pe.pv_kwh is not null);
-    select array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f into x
-      from plants.period_figures(p_plant, mon, (mon + interval '1 month')::date - 1) f;
-    lf := array(select a + b from unnest(lf, x) u(a, b));
-    if mon >= date_trunc('year', d)::date then yr := array(select a + b from unnest(yr, x) u(a, b)); end if;
+    select * into f from plants.period_figures(p_plant, mon, (mon + interval '1 month')::date - 1);
+    select * into b from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month' and pe.period = mon and pe.pv_kwh is not null;
+    if f.n < extract(day from (mon + interval '1 month' - interval '1 day'))::int and b.period is not null then
+      x := array[b.pv_kwh, coalesce(b.load_kwh, 0), coalesce(b.imp_kwh, 0), coalesce(b.exp_kwh, 0),
+                 coalesce(b.chg_kwh, 0), coalesce(b.dischg_kwh, 0), 0, 0, 0, 0, 0, 0, 0];
+    else
+      x := array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f;
+    end if;
+    if x[1] > 0 then since := least(since, mon); end if;
+    lf := array(select a + y from unnest(lf, x) u(a, y));
+    if mon >= date_trunc('year', d)::date then yr := array(select a + y from unnest(yr, x) u(a, y)); end if;
   end loop;
-  select array[coalesce(sum(pe.pv_kwh), 0), coalesce(sum(pe.load_kwh), 0), coalesce(sum(pe.imp_kwh), 0),
-               coalesce(sum(pe.exp_kwh), 0), coalesce(sum(pe.chg_kwh), 0), coalesce(sum(pe.dischg_kwh), 0)]
-           || array_fill(0::double precision, array[7]),
-         array[coalesce(sum(pe.pv_kwh) filter (where pe.period >= date_trunc('year', d)), 0),
-               coalesce(sum(pe.load_kwh) filter (where pe.period >= date_trunc('year', d)), 0),
-               coalesce(sum(pe.imp_kwh) filter (where pe.period >= date_trunc('year', d)), 0),
-               coalesce(sum(pe.exp_kwh) filter (where pe.period >= date_trunc('year', d)), 0),
-               coalesce(sum(pe.chg_kwh) filter (where pe.period >= date_trunc('year', d)), 0),
-               coalesce(sum(pe.dischg_kwh) filter (where pe.period >= date_trunc('year', d)), 0)]
-           || array_fill(0::double precision, array[7]),
-         min(pe.period) filter (where pe.pv_kwh > 0)
-    into bl, bm, since
-    from public.plant_energy pe
-   where pe.plant_id = p_plant and pe.bucket = 'month' and pe.period < lt and pe.pv_kwh is not null;
-  lf := array(select a + b from unnest(lf, bl) u(a, b));
-  yr := array(select a + b from unnest(yr, bm) u(a, b));
-  since := least(since, (select min(e.day) from plants.day_energy e where e.plant_id = p_plant and e.day < d and e.pv > 0));
+  since := least(since, (select min(e.day) from plants.day_energy e where e.plant_id = p_plant and e.day >= m0 and e.day < d and e.pv > 0));
 
   -- D4's finished days: this period's before today, and the period before's up to the matching day
   foreach k in array array['today', 'week', 'month', 'year'] loop
@@ -119,7 +126,7 @@ begin
             'cur', jsonb_build_array(c.pv, c.load, c.imp), 'prev', jsonb_build_array(p.pv, p.load, p.imp)));
   end loop;
 
-  return jsonb_build_object('day', d, 'v', v, 'lt', lt, 'since', since,
+  return jsonb_build_object('day', d, 'v', plants.base_version(p_plant), 'since', since, 'mrow', to_jsonb(mrow),
     'tot', jsonb_build_object('week', to_jsonb(wk), 'month', to_jsonb(mo), 'year', to_jsonb(yr), 'lifetime', to_jsonb(lf)),
     'tr', tr,
     'days', coalesce((select jsonb_agg(jsonb_build_array(e.day,
@@ -133,7 +140,7 @@ begin
 end $function$
 ;
 
-CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_base jsonb DEFAULT NULL::jsonb, p_today jsonb DEFAULT NULL::jsonb, p_trends jsonb DEFAULT NULL::jsonb)
+CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_base jsonb DEFAULT NULL::jsonb, p_today jsonb DEFAULT NULL::jsonb, p_trends jsonb DEFAULT NULL::jsonb, p_raw double precision[] DEFAULT NULL::double precision[])
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -142,7 +149,8 @@ AS $function$
 -- SOLAR-715: every energy figure a plant shows, from one place. The finished days come from
 -- plants.now_base (p_base; worked out here when none is given for the day), today from
 -- plants.now_build's minute sums (p_today: answer.today; read from plants.now when no base is
--- given either). Saved and independence: plants.day_ratios only.
+-- given either; p_raw: today's pv, load, imp unrounded, for the trends, as the matching slice is).
+-- Saved and independence: plants.day_ratios only.
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
 --   trends  D4: so far this period against the same slice of the one before, up to the same plant
@@ -201,8 +209,8 @@ begin
       end if;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
-      cur := array[(e->'cur'->>0)::float8 + coalesce(td[1], 0), (e->'cur'->>1)::float8 + coalesce(td[2], 0),
-                   (e->'cur'->>2)::float8 + coalesce(td[3], 0)];
+      cur := array[(e->'cur'->>0)::float8 + coalesce(p_raw[1], td[1], 0), (e->'cur'->>1)::float8 + coalesce(p_raw[2], td[2], 0),
+                   (e->'cur'->>2)::float8 + coalesce(p_raw[3], td[3], 0)];
       prv := array[(e->'prev'->>0)::float8 + mat.pv, (e->'prev'->>1)::float8 + mat.load, (e->'prev'->>2)::float8 + mat.imp];
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
@@ -221,10 +229,14 @@ begin
     end loop;
   end if;
 
-  -- today as now_build has it; each period its finished days plus today
+  -- today as now_build has it; each period its finished days plus today. A month with no day rows
+  -- yet (a fresh link) counts the larger of the brand's month row and today (mrow)
   out := jsonb_build_object('today', t, 'trends', trs, 'since', b->'since');
   foreach k in array array['week', 'month', 'year', 'lifetime'] loop
-    x := array(select (b->'tot'->k->>(i - 1))::float8 + coalesce(td[i], 0) from generate_series(1, 13) i);
+    x := array(select (b->'tot'->k->>(i - 1))::float8
+                      + case when k <> 'week' and i <= 6 and b->'mrow' <> 'null'
+                             then greatest((b->'mrow'->>(i - 1))::float8, coalesce(td[i], 0)) else coalesce(td[i], 0) end
+                 from generate_series(1, 13) i);
     select * into r from plants.day_ratios(x[2], x[3], rate);
     out := out || jsonb_build_object(k, jsonb_build_object(
       'pv', round(x[1]::numeric, 4), 'load', round(x[2]::numeric, 4), 'imp', round(x[3]::numeric, 4),
@@ -463,8 +475,10 @@ begin
          ((n.sums->>'dischg')::float8 + coalesce(sum(greatest(-a.batt_w, 0)), 0)) / 60000.0 as dischg
     into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
   -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)
-  tick := (p_trends or o.trends_at is null)
-          and (o.trends_at is null or extract(epoch from o.trends_at) < slot or (o.trends_at at time zone tz)::date <> d);
+  -- a new day's trends at once, whoever builds it, so no minute shows today's figures with
+  -- yesterday's trends
+  tick := (o.trends_at is null or extract(epoch from o.trends_at) < slot or (o.trends_at at time zone tz)::date <> d)
+          and (p_trends or o.trends_at is null or (o.trends_at at time zone tz)::date <> d);
   -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
   -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
   if p_full or o.flows is null or o.flows->>'day' <> d::text or tick then
@@ -493,16 +507,18 @@ begin
   end if;
 
   -- SOLAR-715: every figure from one place (plants.now_figures). The finished days' part (n.base)
-  -- is worked out once a day, in the build that turns the day, and again when a day row changes
-  -- (a refill, the brand's finished row, a battery or grid setting: plants.day_energy_run)
+  -- is worked out once a day, in the build that turns the day, and again when its rows change
+  -- (plants.base_version: a day row built again by plants.day_energy_run after a refill, the
+  -- brand's finished row or a battery or grid setting; a brand month row synced)
   n.base := case when not p_full and o.base->>'day' = d::text
-                      and (o.base->>'v')::timestamptz is not distinct from
-                          (select max(e.built_at) from plants.day_energy e where e.plant_id = p_plant)
+                      and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
-  fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end);
+  fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
+                            case when t.k > 0 then array[t.pv, t.load, t.imp] end);
   n.trends := fig->'trends';
   n.trends_at := case when tick then p_at else o.trends_at end;
-  due := least(due, slot + 300);
+  -- trends left to the job by a reader's save are due now, not at the next slot
+  due := least(due, case when tick or extract(epoch from n.trends_at) >= slot then slot + 300 else now_s end);
 
   -- D5: a refill queued or running; today's gaps it is fetching, or that are lost for good
   fetching := exists (select 1 from history.days x where x.plant = p_plant and x.status = 'queued' and x.why = 'gap');
@@ -534,7 +550,7 @@ begin
     'figures', fig - 'trends',
     'fetching', fetching, 'gaps', gaps);
   return n;
-end $function$;
+end $function$
 ;
 
 CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true)
@@ -548,8 +564,10 @@ begin
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
   -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
-  -- comes round (plants.day_energy_run builds it again as its last minutes land)
-  if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
+  -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
+  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row)
+  if pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text))
+     and not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
      and not exists (select 1 from private.history_delete_queue q where q.plant_id = p_plant)
      and exists (select 1 from public.agg_minute a where a.plant_id = p_plant
                     and a.ts >= public.day_start_epoch_tz(d - 1, plants.tz(p_plant))
@@ -568,7 +586,7 @@ begin
     grid_seen_ts = excluded.grid_seen_ts, trends = excluded.trends, trends_at = excluded.trends_at, sums = excluded.sums,
     flows = excluded.flows, base = excluded.base;
   return n.answer;
-end $function$;
+end $function$
 ;
 
 CREATE OR REPLACE FUNCTION plants.day_energy_run(p_limit integer DEFAULT 300)
@@ -613,6 +631,8 @@ begin
      order by c.day desc
      limit p_limit
   loop
+    -- the plant's day-row lock: plants.now_save only tries it, so neither waits on the other in a cycle
+    perform pg_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(t.plant::text));
     insert into plants.day_energy select r.* from plants.day_figures(t.plant, t.day) r
     on conflict (plant_id, day) do update set
       pv = excluded.pv, load = excluded.load, imp = excluded.imp, exp = excluded.exp, chg = excluded.chg, dischg = excluded.dischg,
@@ -625,7 +645,27 @@ begin
     exit when clock_timestamp() - t0 > interval '40 seconds';
   end loop;
   return jsonb_build_object('days', n, 'ms', round(extract(epoch from clock_timestamp() - t0) * 1000));
-end $function$;
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION public.day_row(p_plant bigint, p_day date)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- a past day's figures for the day on screen, from its row alone (SOLAR-715): the totals (null:
+  -- none), the seven flows, measured. Only for the caller's own plants (public.my_plant).
+  select jsonb_build_object('pv', round(e.pv::numeric, 4), 'load', round(e.load::numeric, 4), 'imp', round(e.imp::numeric, 4),
+           'exp', round(e.exp::numeric, 4), 'chg', round(e.chg::numeric, 4), 'dischg', round(e.dischg::numeric, 4),
+           'flows', jsonb_build_object(
+             'pvHome', round(e.pv_home::numeric, 4), 'pvBatt', round(e.pv_batt::numeric, 4), 'pvGrid', round(e.pv_grid::numeric, 4),
+             'battHome', round(e.batt_home::numeric, 4), 'battGrid', round(e.batt_grid::numeric, 4),
+             'gridHome', round(e.grid_home::numeric, 4), 'gridBatt', round(e.grid_batt::numeric, 4)),
+           'measured', e.measured)
+    from plants.day_energy e
+   where e.plant_id = public.my_plant(p_plant) and e.day = p_day
+$function$
 ;
 
 CREATE OR REPLACE FUNCTION public.period_figures(p_plant bigint, p_from date, p_to date)
@@ -658,12 +698,80 @@ AS $function$
 $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.day_rows_ready(p_plant bigint, p_day date)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- a report waits until the day rows it sums hold p_day's last uploads (SOLAR-715): the brand's
+  -- finished row, or a row built 15 min after the day ended; or the day had no readings
+  select exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = p_day
+                   and (e.final or e.built_at >= to_timestamp(public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant))) + interval '15 minutes'))
+      or not exists (select 1 from public.agg_minute a where a.plant_id = p_plant
+                       and a.ts >= public.day_start_epoch_tz(p_day, plants.tz(p_plant))
+                       and a.ts < public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant)))
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.api_history(p_date date DEFAULT NULL::date, p_plant bigint DEFAULT NULL::bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  with pl as (select public.my_plant(p_plant) as id),
+  pz as (select public.plant_tz((select id from pl)) as tz),
+  d as (select coalesce(p_date, public.today_tz((select tz from pz))) as day),
+  agg as (
+    select (split_part(a.hm, ':', 1)::int) * 12 + (split_part(a.hm, ':', 2)::int / 5) as bkt,
+           a.pv_w, a.batt_w, a.grid_w, a.load_w, a.soc, a.feed_n, a.row_n
+      from d, public.q_day_agg((select id from pl), d.day, null) a
+  ),
+  n as (select count(*) as c, coalesce(max(bkt), 0) as mx from agg),
+  lastb as (select case when (select day from d) = public.today_tz((select tz from pz)) then (select mx from n) else 287 end as lb),
+  buckets as (
+    select g.i as bkt, a.pv_w, a.batt_w, a.grid_w, a.load_w, a.soc, a.feed_n, a.row_n
+      from lastb, generate_series(0, (select lb from lastb)) as g(i) left join agg a on a.bkt = g.i
+  ),
+  defs as (select * from (values ('PV','W','pv',1), ('Battery','W','battflip',2), ('Grid','W','grid',3), ('Load','W','load',4), ('SOC','%','soc',5)) as t(label, unit, field, ord))
+  select case when (select c from n) = 0
+    then jsonb_build_object('date', (select day from d)::text, 'series', '[]'::jsonb, 'approx', true,
+      'figures', public.day_row((select id from pl), (select day from d)))
+    else jsonb_build_object(
+      'date', (select day from d)::text,
+      -- a past day's figures: its day row alone (SOLAR-715); none for today, which is the answer's
+      'figures', public.day_row((select id from pl), (select day from d)),
+      'gapMinutes', public.q_day_gap_minutes((select id from pl), (select day from d)),
+      'recoveredMinutes', public.q_recovered_minutes((select id from pl), (select day from d)),
+      'peak', public.q_day_peak((select id from pl), (select day from d)),
+      'series', (select jsonb_agg(ser order by ord) from (
+          select f.ord, jsonb_build_object('label', f.label, 'unit', f.unit, 'points', (
+            select jsonb_agg(
+              jsonb_build_object('time', public._hm(b.bkt), 'value',
+                case when b.row_n is null then null
+                     when f.field = 'pv' then coalesce(b.pv_w, 0)
+                     when f.field = 'battflip' then -coalesce(b.batt_w, 0)
+                     when f.field = 'grid' then coalesce(b.grid_w, 0)
+                     when f.field = 'load' then coalesce(b.load_w, 0)
+                     else b.soc end)
+              || case when b.row_n is not null and b.feed_n > 0 and b.feed_n >= b.row_n then jsonb_build_object('est', true) else '{}'::jsonb end
+              order by b.bkt) from buckets b)) as ser from defs f) x))
+    end
+$function$
+;
+
 revoke all on function plants.period_figures(bigint, date, date) from public, anon, authenticated;
+revoke all on function plants.base_version(bigint) from public, anon, authenticated;
 revoke all on function plants.now_base(bigint, date) from public, anon, authenticated;
-revoke all on function plants.now_figures(bigint, timestamp with time zone, jsonb, jsonb, jsonb) from public, anon, authenticated;
+revoke all on function plants.now_figures(bigint, timestamp with time zone, jsonb, jsonb, jsonb, double precision[]) from public, anon, authenticated;
+revoke all on function public.day_row(bigint, date) from public, anon;
+grant execute on function public.day_row(bigint, date) to authenticated, service_role;
 revoke all on function public.period_figures(bigint, date, date) from public, anon, authenticated;
 revoke all on function public.plant_days(bigint, date, date) from public, anon, authenticated;
+revoke all on function public.day_rows_ready(bigint, date) from public, anon, authenticated;
 grant execute on function public.period_figures(bigint, date, date) to service_role;
 grant execute on function public.plant_days(bigint, date, date) to service_role;
+grant execute on function public.day_rows_ready(bigint, date) to service_role;
 
 commit;

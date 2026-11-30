@@ -9,8 +9,10 @@ begin
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
   -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
-  -- comes round (plants.day_energy_run builds it again as its last minutes land)
-  if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
+  -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
+  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row)
+  if pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text))
+     and not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
      and not exists (select 1 from private.history_delete_queue q where q.plant_id = p_plant)
      and exists (select 1 from public.agg_minute a where a.plant_id = p_plant
                     and a.ts >= public.day_start_epoch_tz(d - 1, plants.tz(p_plant))
