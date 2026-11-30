@@ -19,7 +19,7 @@ begin
   if billing.charge_open(p_account, p_at) then
     raise exception 'a payment is in progress' using errcode = '22023';
   end if;
-  if exists (select 1 from billing.invoices where account = p_account and amount_owed_minor > 0) then
+  if exists (select 1 from billing.invoices where account = p_account and kind = 'owed' and status = 'open') then
     raise exception 'money is owed' using errcode = '22023';
   end if;
   if exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice

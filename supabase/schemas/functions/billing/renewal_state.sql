@@ -27,10 +27,8 @@ begin
   select coalesce(a.time_zone, m.default_time_zone) into tz
     from billing.accounts a join billing.markets m on m.code = a.market where a.id = p_account;
   select * into h from billing.renewal_hold(p_account, p_at);
-  if st.state = 'past_due' then
-    select * into inv from billing.invoices where subscription = st.sub and kind = 'renewal' and status = 'open'
-     order by created_at desc limit 1;
-  end if;
+  -- the bill to pay: money taken back whenever it is owed, the renewal while past due
+  inv := billing.due_bill(p_account, case when st.state = 'past_due' then st.sub end);
 
   if st.state = 'past_due' and inv.id is not null then
     pm := billing.active_method(p_account);
@@ -76,6 +74,6 @@ begin
                       'last4', refused.last4, 'exp_month', refused.exp_month, 'exp_year', refused.exp_year,
                       'card_type', refused.card_type) end,
     'due_bill', case when inv.id is not null then jsonb_build_object(
-                  'id', inv.id, 'plan', inv.plan, 'plan_name', inv.plan_name, 'interval', inv.interval,
+                  'id', inv.id, 'kind', inv.kind, 'taken_at', case when inv.kind = 'owed' then inv.created_at end, 'plan', inv.plan, 'plan_name', inv.plan_name, 'interval', inv.interval,
                   'amount_minor', inv.amount_minor, 'currency', inv.currency) end);
 end $function$;

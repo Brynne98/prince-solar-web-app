@@ -34,7 +34,7 @@ import { corsHeaders, json } from "../_shared/cors.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { payClosed } from "../_shared/gate.ts";
-import { commandFailed, notFound, pool, refundIds, verifyStatus } from "./helpers.ts";
+import { commandFailed, notFound, pool, refundIds, RUN_BUDGET_MS, RUN_PARALLEL, verifyStatus } from "./helpers.ts";
 
 const SECRET = Deno.env.get("PAYSTACK_SECRET_KEY") ?? "";
 // Local tests point this at a stand-in server.
@@ -54,11 +54,8 @@ class PaystackError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-// About 0.65 s a charge (test mode, 2026-10-30): 10 at a time for 40 s is ~600 a call, inside
-// the 150 s a call may run with the verifies and refunds around it. A charge not started
-// keeps its try for 10 minutes; the next call verifies it (not found: void) and charges again.
-const RUN_PARALLEL = 10;
-const RUN_BUDGET_MS = 40_000;
+// Charges: RUN_PARALLEL at a time for RUN_BUDGET_MS (helpers.ts, SOLAR-719), inside the 150 s a
+// call may run with the verifies and refunds around it.
 const REFUND_BUDGET_MS = 10_000;
 // Stored notices handed back by billing.events_to_replay, one at a time; the rest wait a day.
 const REPLAY_BUDGET_MS = 15_000;
@@ -376,7 +373,8 @@ serve("billing", async (req) => {
         // start_checkout refuses (a payment is already in progress).
         for (const ref of await bill<string[]>("renewal_pages", { user: user.id })) {
           const r = await verify(ref);
-          if (r?.action === "applied") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
+          // a money-back page paid instead (it holds the plan too): owed no more, the new plan goes ahead
+          if (r?.action === "applied" && r.kind === "renewal") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
         }
         inv = await bill("start_checkout", { ...args, interval: interval(body.period) ?? "month" });
       }

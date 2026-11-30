@@ -16,6 +16,7 @@ declare
   hard boolean;
   paid timestamptz;
   revive boolean := false;
+  made timestamptz;
   left_minor bigint;
   msg text := coalesce(p_tx->>'gateway_response', p_tx->>'message', p_tx->>'status');
 begin
@@ -61,7 +62,7 @@ begin
         perform billing.log_event(a.id, p_at, 'paystack', 'payment_reversed', null,
                                   jsonb_build_object('invoice', inv.id, 'reference', att.reference), msg);
       end if;
-      return billing.money_back(att, inv, null, 'reversed', p_at) || jsonb_build_object('kind', inv.kind);
+      return billing.money_back(att, inv, null, 'reversed', 'reversed', p_at) || jsonb_build_object('kind', inv.kind);
     end if;
     return jsonb_build_object('action', 'again', 'status', att.status, 'kind', inv.kind);
   end if;
@@ -71,32 +72,35 @@ begin
   if txs = 'abandoned' and att.channel <> 'card_page' then
     txs := 'failed';
   end if;
-  -- still open 24 hours after the try, by Paystack's own answer: a failed try, no lease. Not a
-  -- card page: the owner may still pay on it, so it stays pending (verified, and blocking a
-  -- saved-card charge) until Paystack gives a final answer
-  if txs not in ('success', 'abandoned', 'not_found', 'failed', 'reversed', 'unknown')
-     and att.channel <> 'card_page' and att.created_at <= p_at - interval '24 hours' then
-    txs := 'failed';
-    msg := 'still pending after 24 hours';
-  end if;
-  -- a renewal card page with no final answer 24 hours after its plan's cutoff: failed, so the
-  -- plan_ended email and a restart stop waiting on it (0248)
+  -- a renewal or money-back card page with no final answer by its end (card_page_end): failed, so
+  -- the plan_ended email, a restart and a new page stop waiting on it (0248)
   if txs not in ('success', 'abandoned', 'not_found', 'failed', 'reversed')
-     and att.channel = 'card_page' and inv.kind = 'renewal'
-     and p_at >= billing.sub_cutoff(inv.subscription) + interval '24 hours' then
+     and att.channel = 'card_page' and p_at >= billing.card_page_end(att, inv) then
     txs := 'failed';
-    msg := 'timeout: no final answer 24 hours after the plan ended';
+    msg := 'timeout: no final answer by the page''s end';
   end if;
 
   if txs = 'success' then
     paid := billing.paid_time(p_tx, att.created_at, p_at);
-    -- the job ended the plan on day 15 while this renewal, paid before that, was on its way
-    revive := inv.kind = 'renewal' and inv.status = 'void' and s.status = 'ended' and s.ended_at > paid
+    -- when the payment was made: a saved-card charge still open (a bank check may settle it days
+    -- later, B16) when we sent it; anything else when it was paid
+    made := case when att.channel = 'saved_card' and att.status in ('created', 'pending', 'unknown')
+                 then least(paid, att.created_at) else paid end;
+    -- the job ended the plan on day 15 while this renewal or money-back payment, paid before
+    -- that, was on its way. Money taken back brings the plan back only when nothing else was
+    -- unpaid: no other money taken back, no renewal fallen due before the end.
+    revive := s.status = 'ended' and s.ended_at > made
               and exists (select 1 from billing.account_events e where e.account = a.id and e.kind = 'plan_ended'
                              and e.reason = 'unpaid' and e.after->>'sub' = s.id::text)
               and not exists (select 1 from billing.subscriptions x where x.account = a.id and x.started_at > s.started_at)
-              and not exists (select 1 from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
-                                 and x.status <> 'void' and x.period_start >= inv.period_start and x.id <> inv.id);
+              and case inv.kind
+                when 'renewal' then inv.status = 'void'
+                  and not exists (select 1 from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
+                                     and x.status <> 'void' and x.period_start >= inv.period_start and x.id <> inv.id)
+                when 'owed' then inv.status = 'open' and s.period_end > s.ended_at
+                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.id <> inv.id
+                                     and (x.status = 'open' or x.paid_at > s.ended_at))
+                else false end;
     why := case
       when (p_tx->>'amount')::bigint is distinct from att.amount_minor
            or upper(p_tx->>'currency') is distinct from att.currency then 'wrong_amount'
@@ -106,14 +110,18 @@ begin
       when exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual') then 'stale'
       when inv.status = 'paid' then 'duplicate'
       when inv.status <> 'open' and not revive then 'stale'
+      -- money taken back is paid before any renewal (B19): a renewal paid while it is owed goes
+      -- back, and the job charges the renewal once the money taken back is paid
+      when inv.kind = 'renewal' and exists (select 1 from billing.invoices x where x.account = a.id
+                                               and x.kind = 'owed' and x.status = 'open') then 'owed_first'
       when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
       -- the clock wins: a plan past its cancel date or day 15 is over even if the job has not run
       when inv.kind = 'purchase' and (billing.account_status(a.id, paid)).sub is not null then 'stale'
       when revive then null
       -- paid after the pay-by date, on a page held open past it: too late, as on any other day
-      when inv.kind = 'renewal' and s.status = 'past_due' and paid > billing.sub_cutoff(s.id) then 'stale'
+      when inv.kind = 'renewal' and s.status = 'past_due' and made > billing.sub_cutoff(s.id) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (s.id is null or s.status not in ('active', 'past_due')) then 'stale'
-      when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, paid)).sub is distinct from s.id then 'stale'
+      when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, made)).sub is distinct from s.id then 'stale'
       -- an upgrade's sum is for the days left on the day it was made: paid on a later day, stale
       when inv.kind = 'upgrade'
            and (paid at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
@@ -153,7 +161,9 @@ begin
                                 'refund_minor', (select amount_minor from billing.refunds where id = rid));
     end if;
 
-    pm := billing.save_method(a.id, p_tx, p_at);
+    -- a card the owner gave on a card page is saved; a saved-card charge saves nothing, so a
+    -- card switched off meanwhile (money taken back, a new card) stays off
+    if att.channel <> 'saved_card' then pm := billing.save_method(a.id, p_tx, p_at); end if;
     update billing.payment_attempts set status = 'success', settled_at = paid, claimed_until = null,
                                         payment_method = coalesce(pm, payment_method), gateway_response = msg,
                                         verified_processing = false, verify_unanswered_at = null
@@ -165,9 +175,10 @@ begin
       when 'purchase' then perform billing.apply_purchase(inv, paid);
       when 'renewal' then perform billing.apply_renewal(inv, paid);
       when 'upgrade' then perform billing.apply_upgrade(inv, paid);
+      when 'owed' then perform billing.apply_owed(inv, paid, made, revive);
       else rid := billing.refund_due(att.id, att.reference, a.id, att.currency, 'card_check', p_at);
     end case;
-    if held and inv.kind in ('purchase', 'renewal', 'upgrade') and not billing.reading_held(a.id, p_at) then
+    if held and inv.kind in ('purchase', 'renewal', 'upgrade', 'owed') and not billing.reading_held(a.id, p_at) then
       perform billing.readings_resume(a.id, p_at);
     end if;
     end;
@@ -201,7 +212,7 @@ begin
        where id = att.payment_method and active;
     end if;
     -- a card that will never work again on a charge the owner did not watch: ask for a new one
-    if hard and a.id is not null and att.channel = 'saved_card' and inv.kind = 'renewal' then
+    if hard and a.id is not null and att.channel = 'saved_card' and inv.kind in ('renewal', 'owed') then
       -- ref: the refused try, so the email names the card it removed
       perform billing.outbox_put(a.id, 'card_update', inv.id, att.id::text, 'card_update:' || inv.id, p_at, null, p_at);
     end if;

@@ -20,6 +20,10 @@ begin
   select * into m from billing.markets where code = a.market;
   st := billing.account_status(p_account, p_at);
   if st.sub is not null then raise exception 'a plan is already running' using errcode = '22023'; end if;
+  -- no new plan while money taken back is owed (B19): it is paid first
+  if exists (select 1 from billing.invoices where account = p_account and kind = 'owed' and status = 'open') then
+    raise exception 'money is owed: pay it first' using errcode = '22023';
+  end if;
   -- a renewal paid before its plan ended may still be on its way: answered first (0248)
   if (select h.in_flight from billing.renewal_hold(p_account, p_at) h) then
     raise exception 'a payment is already in progress' using errcode = '22023';

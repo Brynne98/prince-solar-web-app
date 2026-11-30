@@ -16,12 +16,19 @@ begin
   select * into inv from billing.invoices where id = att.invoice;
   if inv.account is not null then perform billing.lock_account(inv.account); end if;
   select * into att from billing.payment_attempts where id = att.id for update;
-  if att.status not in ('created', 'pending', 'unknown') or att.channel <> 'card_page' or inv.kind <> 'renewal' then
+  if att.status not in ('created', 'pending', 'unknown') then return jsonb_build_object('action', 'unanswered'); end if;
+  -- a saved-card charge waits for the card service however long (B16): marked, so the daily run asks the
+  -- others first next time
+  if att.channel = 'saved_card' then
+    update billing.payment_attempts set verify_unanswered_at = p_at where id = att.id;
     return jsonb_build_object('action', 'unanswered');
   end if;
-  if p_at >= billing.sub_cutoff(inv.subscription) + interval '24 hours' then
+  if att.channel <> 'card_page' or inv.kind not in ('renewal', 'owed') then
+    return jsonb_build_object('action', 'unanswered');
+  end if;
+  if p_at >= billing.card_page_end(att, inv) then   -- null (no end yet): marked unanswered below
     update billing.payment_attempts
-       set status = 'failed', gateway_response = 'timeout: no final answer 24 hours after the plan ended',
+       set status = 'failed', gateway_response = 'timeout: no final answer by the page''s end',
            settled_at = p_at, claimed_until = null, verified_processing = false, verify_unanswered_at = null
      where id = att.id;
     return jsonb_build_object('action', 'failed', 'kind', inv.kind, 'declined', false, 'hard', false);

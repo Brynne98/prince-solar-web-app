@@ -1,5 +1,5 @@
 // The tester gates: the test-key guard on billing/pay (SOLAR-267), @mock logins (SOLAR-270). Exit 1 on any failure.
-//   node scripts/billing-sim/gate.test.mjs
+//   node scripts/gate-test.mjs
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 // The repo is commonjs, so node reads the .ts as ESM only under .mts (as card-tests.mts does).
 const copy = join(mkdtempSync(join(tmpdir(), "gate-")), "gate.mts");
-copyFileSync(new URL("../../supabase/functions/_shared/gate.ts", import.meta.url), copy);
+copyFileSync(new URL("../supabase/functions/_shared/gate.ts", import.meta.url), copy);
 const { payClosed, mockClosed, fakeLogin } = await import(copy);
 const PAT = String.raw`^brynneprince98\+test\d*@gmail\.com$`;
 

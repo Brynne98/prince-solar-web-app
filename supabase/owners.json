@@ -138,6 +138,7 @@
   "billing.subscriptions": {
    "part": "billing",
    "writers": [
+    "supabase/schemas/functions/billing/apply_owed.sql",
     "supabase/schemas/functions/billing/apply_payment.sql",
     "supabase/schemas/functions/billing/apply_purchase.sql",
     "supabase/schemas/functions/billing/apply_renewal.sql",
@@ -145,6 +146,7 @@
     "supabase/schemas/functions/billing/cancel.sql",
     "supabase/schemas/functions/billing/downgrade.sql",
     "supabase/schemas/functions/billing/end_sub.sql",
+    "supabase/schemas/functions/billing/money_back.sql",
     "supabase/schemas/functions/billing/run_one.sql",
     "supabase/schemas/functions/billing/switch_interval.sql",
     "supabase/schemas/functions/billing/undo_cancel.sql"

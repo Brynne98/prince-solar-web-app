@@ -6,8 +6,7 @@ AS $function$
 declare inv uuid; c record;
 begin
   if st.plan_ends_at is null or st.plan_ends_at - p_at > interval '4 days' then return; end if;
-  select id into inv from billing.invoices where subscription = st.sub and kind = 'renewal' and status = 'open'
-   order by created_at desc limit 1;
+  inv := (billing.due_bill(p_account, st.sub)).id;
   if inv is null then return; end if;
   select * into c from billing.payment_reminder_check(p_account, inv, p_at);
   if c.stop is null and c.wait is null then

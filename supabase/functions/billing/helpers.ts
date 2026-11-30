@@ -1,5 +1,13 @@
 // Small pure pieces of the billing function, kept apart so helpers_test.ts can run them.
 
+// The daily run's charges (SOLAR-719): the card service takes 1.1 s a charge at the median in test mode,
+// 5-10 s when slow. 30 at a time for 40 s is 120+ a call at 10 s; billing-run is called every 5
+// minutes from 04:00 to 06:00 UTC (24 calls), so 2,880+ renewals a window. A charge not started
+// keeps its try for 10 minutes; the next call verifies it (not found: void) and charges again.
+export const RUN_PARALLEL = 30;
+export const RUN_BUDGET_MS = 40_000;
+export const RUN_CALLS = 24;
+
 /** Run `fn` over `items`, `parallel` at a time, starting nothing after `budgetMs`.
  *  Returns the results of what ran and the items never started. */
 export async function pool<T, R>(items: T[], parallel: number, budgetMs: number,

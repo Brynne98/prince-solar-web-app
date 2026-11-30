@@ -131,7 +131,7 @@ test('delete account: each reason its own words, no link to a section not shown 
   eq(ctx.AccountText.refused('that price has ended: choose your plan again'), 'That price has ended. Choose your plan again.');
   eq([d({ dispute_open: true }).title, d({ dispute_open: true }).to], ['A payment is in dispute', null]);
   eq(d({ state: 'past_due' }).to, 'billing');
-  eq([d({ state: 'ended', plan_name: null, owed_minor: 4900 }).title, d({ state: 'ended', plan_name: null, owed_minor: 4900 }).to], ['R49 is owed', 'mail']);
+  eq([d({ state: 'ended', plan_name: null, owed_minor: 4900 }).title, d({ state: 'ended', plan_name: null, owed_minor: 4900 }).to], ['R49 is owed', 'billing']);
   eq(d({}).to, 'cancel');
   eq([d({ plan_name: null }).to, /null/.test(d({ plan_name: null }).text)], ['mail', false]);
 });
@@ -331,6 +331,39 @@ test('emails: soft, refused, no card; the pay-by line under the title; the butto
   const down = T().mail({ key: 'payment_due', state: unpaid(), bill: { ...bill, plan_name: 'Home', amount_minor: 4900 } });
   eq([down.subject, down.title], ['Your Home payment is due', 'Pay R49 for Home by 8 Dec 2026 to keep your readings']);
 });
+test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, never a plan; paid from Billing', () => {
+  const owed = { kind: 'owed', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081',
+    period_start: null, period_end: null, paid_at: '2026-12-05T08:00:00Z', taken_at: '2026-12-02T08:00:00Z', refunded_minor: 0 };
+  eq(T().billRow({ ...acct(), ...tz }, owed).what, 'Money taken back, 2 Dec 2026');
+  const rc = T().mail({ key: 'receipt', state: unpaid(), bill: owed });
+  eq(rc.parts[0].rows, [['For', 'Money your bank took back'], ['Card', 'Visa •••• 4081']]);
+  const due = T().mail({ key: 'payment_due', state: unpaid({ past_due_reason: 'no_card' }), bill: owed });
+  eq([due.subject, due.title, due.parts[0].lead], ['Your R99 payment is due', 'Pay R99 by 8 Dec 2026 to keep your readings',
+    "Your bank took back R99 you paid us in a dispute. There's no card saved, so nothing was charged."]);
+  eq(T().mail({ key: 'payment_failed', state: unpaid({ past_due_reason: 'retrying', next_try_on: '2026-11-27' }), bill: owed }).subject, "Your R99 payment didn't go through");
+  const back = { id: 'b1', kind: 'owed', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR' };
+  eq(T().pastDueNote(unpaid({ past_due_reason: 'no_card', due_bill: back })).text, 'Your bank took back R99 you paid us in a dispute. Pay by 8 Dec 2026 to keep your readings.');
+  const ended = { ...acct(), ...tz, state: 'ended', owed_minor: 9900, due_bill: back };
+  eq(T().owedNote(ended), { text: 'Your bank took back R99 you paid us in a dispute. Pay it to start a plan again.', button: 'Pay' });
+  eq(T().owedNote({ ...ended, owed_minor: 0, due_bill: null }), null);
+  eq(T().refused('money is owed: pay it first'), 'Pay the overdue payment first.');
+  const back2 = T().mail({ key: 'refund', state: unpaid(), refund: { amount_minor: 9900, paid_minor: 9900, currency: 'ZAR', reference: 'psh_x', reason: 'owed_first', paid_at: '2026-12-02T08:00:00Z' } });
+  eq(back2.parts[0].lead, "The money your bank took back is paid first, so we sent this back. We'll charge it again after that.");
+  const wall = T().payScreen({ ...ended, had_plan: true, last_plan_name: 'Family', access_ended_at: '2026-12-01T08:00:00Z', plants: [] });
+  eq([wall.button, wall.action], ['Pay', 'pay']);
+  eq(T().notices(ended).map((n) => [n.kind, n.action]), [['owed', 'pay']]);
+  eq(T().accountAlert(ended, false), 'Payment due');
+  eq(T().notices(unpaid({ past_due_reason: 'no_card', due_bill: back }))[0].title, 'Payment due');
+  const loose = T().mail({ key: 'payment_due', state: { ...ended, plan_ends_at: null }, bill: owed });
+  eq([loose.subject, loose.title, loose.parts[0].lead], ['Your R99 payment is due', 'Pay R99', 'Your bank took back R99 you paid us in a dispute. Pay it to start a plan again.']);
+  eq(T().mail({ key: 'payment_due', state: { ...ended, plan_ends_at: null }, bill: { ...owed, id: 'b2' } }).parts[1].button.bill, 'b2');
+});
+test('SOLAR-718 a refunded payment stays listed; a part refund says how much came back (B18, SOLAR-489)', () => {
+  const b = { kind: 'renewal', plan: 'home', plan_name: 'Home', interval: 'month', amount_minor: 4900, currency: 'ZAR', paid_at: '2026-12-05T08:00:00Z', period_start: null, period_end: null };
+  eq(T().billRow({ ...acct(), ...tz }, { ...b, refunded_minor: 4900 }).note, 'Refunded');
+  eq(T().billRow({ ...acct(), ...tz }, { ...b, refunded_minor: 2000 }).note, 'R20 refunded');
+  eq(T().billRow({ ...acct(), ...tz }, { ...b, refunded_minor: 0 }).note, null);
+});
 test('reminder 3 days before an unpaid plan ends: title and button only (SOLAR-654)', () => {
   const bill = { kind: 'renewal', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081' };
   const r = T().mail({ key: 'payment_reminder', state: unpaid({ past_due_reason: 'refused' }), bill });
@@ -348,6 +381,21 @@ test('plan ended: unpaid says so, unless a payment is still unanswered (SOLAR-64
     ['Family ended on 8 Dec 2026', "We didn't receive the renewal payment, so readings have stopped."]);
   eq(m({ ended_at: '2026-12-08T21:59:59.999Z', reason: 'unpaid', paid_unknown: true }).parts[0].lead, 'Readings have stopped.');
   eq(m({ ended_at: '2026-12-08T21:59:59.999Z', reason: 'cancelled', paid_unknown: false }).parts[0].lead, 'Readings have stopped.');
+});
+test('SOLAR-720 plan ended over money taken back: the dispute, the amount still owed, a Pay button', () => {
+  const back = { id: 'b1', kind: 'owed', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR' };
+  const s = unpaid({ state: 'ended', plan_name: null, plan_ends_at: null, last_plan_name: 'Family', history_kept_until: null, plants: [], owed_minor: 9900, due_bill: back });
+  const ended = { ended_at: '2026-12-08T21:59:59.999Z', reason: 'unpaid', paid_unknown: false, owed_minor: 9900 };
+  const e = T().mail({ key: 'plan_ended', state: s, ended });
+  eq([e.subject, e.title, e.parts[0].lead], ['Your Family plan has ended', 'Family ended on 8 Dec 2026',
+    "Your bank took back R99 you paid us in a dispute. It's still owed, so readings have stopped."]);
+  eq(e.parts.slice(1), [{ button: { label: 'Pay', page: 'pay', bill: 'b1' } }, { note: 'Or open Billing in the app.' }]);
+  // paid between the end and the email: still why it ended, nothing to pay
+  const late = T().mail({ key: 'plan_ended', state: { ...s, owed_minor: 0, due_bill: null }, ended });
+  eq([late.parts[0].lead, late.parts[1].button.page], ["Your bank took back R99 you paid us in a dispute. It wasn't paid in time, so readings have stopped.", 'plans']);
+  // a renewal left unpaid with nothing owed keeps its own line
+  const r = T().mail({ key: 'plan_ended', state: { ...s, owed_minor: 0, due_bill: null }, ended: { ...ended, owed_minor: 0 } });
+  eq([r.parts[0].lead, r.parts[1].button.page], ["We didn't receive the renewal payment, so readings have stopped.", 'plans']);
 });
 test('pay flow words: refusals, paid, closed (SOLAR-644 §6)', () => {
   eq(T().refused('a payment is already in progress'), 'A payment is already in progress.');

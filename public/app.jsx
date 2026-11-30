@@ -1367,7 +1367,7 @@ function Setup({ links, acct }) {
       <Icon id="card" />
       <h2>{wall.title}</h2>
       {wall.body && <p>{wall.body}</p>}
-      {wall.button && <button type="button" className="save-btn setup-btn" onClick={() => go('plans')}>{wall.button}</button>}
+      {wall.button && <button type="button" className="save-btn setup-btn" onClick={() => wall.action === 'pay' ? settlePayment(acct.due_bill?.id) : go('plans')}>{wall.button}</button>}
     </div>
   ) : connecting ? (
     <div className="setup-form">

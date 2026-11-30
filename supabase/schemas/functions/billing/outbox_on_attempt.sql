@@ -10,11 +10,11 @@ begin
      -- the owner's own card page shows its result on screen: no email (0248)
      and new.channel in ('saved_card', 'none') then
     select * into inv from billing.invoices where id = new.invoice;
-    if inv.kind = 'renewal' and new.channel = 'none' then
+    if inv.kind in ('renewal', 'owed') and new.channel = 'none' then
       -- no card to charge on the due date: the payment is due, not failed
       perform billing.outbox_put(inv.account, 'payment_due', inv.id, new.id::text, 'payment_due:' || inv.id,
                                  coalesce(new.settled_at, new.created_at), null, coalesce(new.settled_at, new.created_at));
-    elsif inv.kind = 'renewal' then
+    elsif inv.kind in ('renewal', 'owed') then
       perform billing.outbox_put(inv.account, 'payment_failed', inv.id, new.id::text, 'payment_failed:' || new.id,
                                  coalesce(new.settled_at, new.created_at), null, coalesce(new.settled_at, new.created_at));
     end if;

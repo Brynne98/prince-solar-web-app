@@ -10,7 +10,7 @@ begin
      is distinct from p_sub then return false; end if;
   select * into h from billing.renewal_hold(p_account, p_at);
   if h.in_flight then return true; end if;
-  if h.bill is null or h.cutoff is null or p_at >= h.cutoff + interval '24 hours' then return false; end if;
-  return exists (select 1 from billing.payment_attempts pa where pa.invoice = h.bill and pa.channel = 'card_page'
+  if h.bills is null or h.cutoff is null or p_at >= h.cutoff + interval '24 hours' then return false; end if;
+  return exists (select 1 from billing.payment_attempts pa where pa.invoice = any(h.bills) and pa.channel = 'card_page'
                     and pa.status in ('created', 'pending', 'unknown') and pa.created_at < h.cutoff);
 end $function$;

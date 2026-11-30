@@ -1,7 +1,7 @@
 # Long tests, once a night, not on every push (SOLAR-679 F4). A red run emails the repo owner.
 # Today: the poller v3 equivalence test (random accounts over 50 days, about 2.5 minutes).
-# The billing simulator, abuse and scale runs join once they are rebuilt on today's billing
-# (SOLAR-680).
+# The old billing simulator is gone (SOLAR-683): scripts/sql/billing-state-tests.sql runs its
+# journeys on every push.
 name: Nightly long tests
 
 on:

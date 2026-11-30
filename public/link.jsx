@@ -551,6 +551,7 @@ async function payResult(v, paidEvent = null, polled = false) {
   if (status === 'applied') {
     if (paidEvent) window.track(paidEvent.name, paidEvent.props);
     if (kind === 'renewal') renewalPaid(v.reference, v);
+    else if (kind === 'owed') window.track('owed_paid_done', {});   // money taken back, paid (SOLAR-683)
     else window.track(kind === 'upgrade' ? 'upgrade_done' : 'plan_start_done', {});
     freshAccount().catch(() => {});   // Billing's red note goes
     return paidNow(AT.paidText(v));

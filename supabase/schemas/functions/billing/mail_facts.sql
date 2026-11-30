@@ -32,7 +32,7 @@ begin
     'reminder', (select k.reminder from billing.outbox_kinds k where k.key = o.key),
     'state', billing.screen_state(o.account, p_at),
     'bill', case when inv.id is not null then jsonb_build_object(
-              'kind', inv.kind, 'plan', inv.plan, 'plan_name', inv.plan_name,
+              'id', inv.id, 'kind', inv.kind, 'plan', inv.plan, 'plan_name', inv.plan_name,
               'interval', inv.interval, 'amount_minor', inv.amount_minor, 'currency', inv.currency,
               'next_amount_minor', case when inv.next_interval is not null
                 then (select np.amount_minor + inv.extra_places * np.extra_place_minor

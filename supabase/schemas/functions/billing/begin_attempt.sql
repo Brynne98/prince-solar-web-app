@@ -35,6 +35,10 @@ begin
     -- past the cutoff and still running: a payment on it is being checked
     if st.plan_ends_at <= p_at then raise exception 'a payment is already in progress' using errcode = '22023'; end if;
   end if;
+  -- no new plan or renewal while money taken back is owed (B19): it is paid first
+  if inv.kind in ('purchase', 'renewal') and exists (select 1 from billing.invoices where account = inv.account and kind = 'owed' and status = 'open') then
+    raise exception 'money is owed: pay it first' using errcode = '22023';
+  end if;
   -- a new plan waits for a renewal paid before its plan ended (before the cached page below)
   if inv.kind = 'purchase' and (select h.in_flight from billing.renewal_hold(inv.account, p_at) h) then
     raise exception 'a payment is already in progress' using errcode = '22023';
@@ -66,10 +70,10 @@ begin
     end if;
   end if;
 
-  -- any open bill of the account: a try there may still take money
+  -- any open bill of the account, or a saved-card charge on any bill (B16): a try there may still take money
   select jsonb_agg(pa.reference order by pa.created_at) into stale
     from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
-   where i.account = inv.account and i.status = 'open' and pa.status in ('created', 'pending', 'unknown')
+   where i.account = inv.account and (i.status = 'open' or pa.channel = 'saved_card') and pa.status in ('created', 'pending', 'unknown')
      and pa.claimed_until <= p_at;
   if stale is not null then return jsonb_build_object('verify', stale); end if;
   if billing.payment_in_flight(inv.account) then return jsonb_build_object('busy', true); end if;

@@ -16,15 +16,16 @@ declare
 begin
   pm := billing.active_method(p_account);
   select mk.default_time_zone into tz from billing.markets mk join billing.accounts a on a.market = mk.code where a.id = p_account;
-  owed := (select coalesce(sum(amount_owed_minor), 0) from billing.invoices where account = p_account);
+  owed := (select coalesce(sum(amount_minor), 0) from billing.invoices where account = p_account and kind = 'owed' and status = 'open');
   dispute := exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
                       where i.account = p_account and pa.dispute_open);
   -- a row the clock has ended (the job not run yet) is no running plan
   if p_state in ('active', 'past_due') then s := billing.live_sub(p_account); end if;
   if s.id is not null then
     if s.next_price is not null then select * into np from billing.prices where id = s.next_price; end if;
-    select * into due from billing.invoices
-     where subscription = s.id and kind = 'renewal' and status = 'open' order by created_at desc limit 1;
+  end if;
+  due := billing.due_bill(p_account, s.id);
+  if due.id is not null then
     select pay_url into url from billing.payment_attempts
      where invoice = due.id and status = 'pending' and pay_url is not null and replaced_at is null
      order by created_at desc limit 1;
