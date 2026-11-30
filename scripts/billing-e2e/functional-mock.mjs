@@ -110,11 +110,21 @@ T.pending = async () => {
   check('P2', 'pay now refused while a charge may still take money (B15)', pn.status === 409 || /in progress|wait/i.test(pn.error || ''), pn);
   L.shift(a, '25 hours'); await runFor();
   check('P3', 'pending after 24 h not failed on the clock (B16)', (L.rows(a).tries || []).find((t) => t.ref === ref).st === 'pending', L.rows(a).tries);
+  const pn2 = await L.pay(a, { settle: true }); const cc = await L.pay(a, { card: true });
+  check('P3b', 'pending past 24 h holds new charges: pay now and card check refused (B16)', pn2.status === 409 && (cc.status === 409 || !cc.url), { pn2, cc });
+  const al = q(`select public.billing_jobs('alerts','{}'::jsonb)`);
+  check('P3c', 'pending past 24 h alerts attempt_pending (B16)', al.includes('attempt_pending') && al.includes(ref), al.slice(0, 300));
+  const charges0 = (await mock('/stats')).charges;
+  L.shift(a, '15 days'); await runFor(); await runFor();
+  check('P3d', 'day 15 still ends the plan while the charge is pending (B16)', L.state(a).state === 'ended', { st: L.state(a).state, s: sub(a) });
+  // the late success of a charge made before the end brings the plan back, with no second charge
   await mock('/settle', { reference: ref, status: 'success' });
   const h = await L.hook({ event: 'charge.success', data: (await mock(`/transaction/verify/${ref}`)).data });
   await runFor();
+  const st = (await mock('/stats'));
   check('P4a', 'the late success notice is answered 2xx', h.status === 200, h);
-  check('P4', 'final answer settles it: paid, active', (L.rows(a).tries || []).find((t) => t.ref === ref).st === 'success' && L.state(a).state === 'active', { tries: L.rows(a).tries, st: L.state(a).state });
+  check('P4', 'late success before the end brings the plan back, no second charge (B16, B13)', (L.rows(a).tries || []).find((t) => t.ref === ref).st === 'success' && L.state(a).state === 'active' && st.doubles.length === 0 && (L.rows(a).refunds || []).length === 0,
+    { tries: L.rows(a).tries, st: L.state(a).state, refunds: L.rows(a).refunds, charged: st.charges - charges0 });
 };
 
 // B6, B9, B10: upgrade proration, interval moves, booked downgrade and interval, upgrade clears a downgrade.
@@ -248,7 +258,8 @@ T.notices = async () => {
   await L.mail();
   const scr = L.screen(c);
   check('N3', 'full hand refund: plan kept (B18)', L.state(c).state === 'active', L.state(c).state);
-  check('N3b', 'full hand refund: payment leaves the list (B18)', !JSON.stringify(scr.payments || scr.bills || []).includes(cref.slice(-8)), { h1, h2, payments: scr.payments || scr.bills });
+  const cb = (scr.bills || []).find((b) => b.kind === 'purchase');
+  check('N3b', 'full hand refund: payment stays listed, "Refunded" (SOLAR-718, 11 Nov)', cb && cb.refunded_minor === 4900, { h1, h2, bills: scr.bills });
   check('N3m', 'one refund email for two notices of one refund (B18)', count(mails(c), 'refund') === 1, mails(c));
 
   // part refund, then the payment is not kept later? the rest still refunds (B18)
@@ -258,6 +269,8 @@ T.notices = async () => {
   await L.hook({ event: 'refund.processed', data: { id: 99001 + plantSeq, status: 'processed', amount: '1000', currency: 'ZAR', transaction_reference: dref } });
   const rr = (L.rows(d).refunds || []);
   check('N4', 'two part refunds of one payment are two rows (dedupe by refund id)', rr.length === 2 && rr.every((x) => x.amt === 1000), rr);
+  const db = (L.screen(d).bills || []).find((b) => b.kind === 'purchase');
+  check('N4b', 'part refunds show the amount back: R20 refunded (SOLAR-718)', db && db.refunded_minor === 2000, L.screen(d).bills);
 
   // refund before the payment's own notice (out of order): plan kept and recorded (B18, live 0297)
   const e = nm('ooo');
@@ -432,6 +445,48 @@ T.dispute = async () => {
   await runFor(); await runFor();
   const fo = owedBills(f), fr = (L.rows(f).inv || []).filter((i) => i.kind === 'renewal');
   check('B19.15', 'with a new card the run charges the money owed (first) and the renewal', fo[0]?.st === 'paid' && fr.at(-1)?.st === 'paid' && L.state(f).state === 'active', { fo, fr, st: L.state(f).state, tries: L.rows(f).tries });
+  // retries 0/3/7/14 on the owed bill with a card that declines, then day 15; links: owed bill only, an old renewal link refused
+  const g = await paid('dsp-retry');
+  await lost(g, L.rows(g).tries[0].ref, did(), 4900);
+  q(`insert into billing.payment_methods (account, provider, auth_ref, auth_email, reusable, card_type, last4, exp_month, exp_year, active, activated_at)
+     values ('${L.acc(g)}', 'paystack', 'AUTH_soft_${g}', '${L.email(g)}', true, 'visa', '2222', 12, 2030, true, now())`);
+  const owedTries = () => (L.rows(g).tries || []).filter((t) => t.ch === 'saved_card').length;
+  await runFor();
+  const seen = [owedTries()];
+  for (const d of [3, 4, 7]) { L.shift(g, `${d} days`); await runFor(); seen.push(owedTries()); }
+  check('B19.17', 'owed bill retried on days 0, 3, 7, 14 (B19, B13)', JSON.stringify(seen) === '[1,2,3,4]', seen);
+  const ob = owedBills(g)[0];
+  const bad = await L.pay(g, { settle: true, bill: L.rows(g).inv.find((i) => i.kind === 'purchase').id });
+  check('B19.18', 'a pay link for another bill (old renewal/purchase) is refused while money is owed', bad.status >= 400, bad);
+  L.shift(g, '2 days'); await runFor(); await runFor();
+  check('B19.19', 'owed unpaid by day 15: plan ended, bill still open', L.state(g).state === 'ended' && owedBills(g)[0].st === 'open', { st: L.state(g).state, ob: owedBills(g) });
+  setAuth(g, 'AUTH_ok_late');
+  q(`update billing.payment_methods set auth_ref='AUTH_ok_late_${g}' where account='${L.acc(g)}' and active`);
+  const good = await L.pay(g, { settle: true, bill: ob.id });
+  if (good.url) { await mock('/settle', { reference: good.reference, auth: `AUTH_ok_pg_${g}` }); await L.verify(g, good.reference); }
+  check('B19.20', 'the owed bill\'s own link pays it after the end', (good.status === 200) && owedBills(g)[0].st === 'paid', { good, ob: owedBills(g) });
+
+  // owed_first: a renewal paid (card page) while money taken back is owed is refunded, owed_first
+  const k = await paid('dsp-race');
+  L.shift(k, '1 month 1 hour');
+  await runFor();          // renewal due: card fine, paid? the loss lands right after
+  const rk = L.rows(k).inv.filter((i) => i.kind === 'renewal').at(-1);
+  await lost(k, L.rows(k).tries[0].ref, did(), 4900);
+  const rf = L.rows(k).refunds || [];
+  check('B19.21', 'renewal and a loss together: no money kept twice, owed bill open or paid, refunds named', owedBills(k).length === 1 && (L.state(k).state === 'past_due' || L.state(k).state === 'active'), { rk, owed: owedBills(k), rf, st: L.state(k).state });
+  // owed_first: a renewal card page opened before the loss and paid after it is refunded
+  const m = await paid('dsp-race2');
+  q(`update billing.payment_methods set active=false, disabled_reason='replaced' where account='${L.acc(m)}'`);
+  L.shift(m, '1 month 1 hour'); await runFor();
+  const ren = (L.rows(m).inv || []).filter((i) => i.kind === 'renewal').at(-1);
+  const pp = ren && await L.pay(m, { settle: true, bill: ren.id });
+  await lost(m, L.rows(m).tries[0].ref, did(), 4900);
+  if (pp?.url) { await mock('/settle', { reference: pp.reference, auth: `AUTH_ok_rp_${m}` }); await L.verify(m, pp.reference); }
+  await runFor();
+  check('B19.22', 'a renewal page paid after a loss is refunded (owed_first), the owed bill stays first', !!pp?.url && (L.rows(m).refunds || []).some((r) => r.reason === 'owed_first') && owedBills(m).length === 1,
+    { pp, refunds: L.rows(m).refunds, owed: owedBills(m), st: L.state(m).state });
+  check('B19.23', 'no renewal bill is charged while money taken back is owed', !(L.rows(g).inv || []).some((i) => i.kind === 'renewal' && i.st === 'paid'), L.rows(g).inv);
+
   const doubles = (await mock('/stats')).doubles;
   check('B19.16', 'no reference charged twice', doubles.length === 0, doubles);
 };

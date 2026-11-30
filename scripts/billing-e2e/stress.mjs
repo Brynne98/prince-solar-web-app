@@ -215,17 +215,18 @@ S.races = async () => {
 };
 
 S.faults = async () => {
-  for (const [label, cfg] of [
+  for (const [label, cfg, n] of [
     ['slow 5-10 s', { latency: 7500, jitter: 0.33 }],
     ['20% 5xx, 10% 429', { latency: 650, p5xx: 0.2, p429: 0.1 }],
     ['2% hang past 30 s, 2% cut connections', { latency: 650, pHang: 0.02, hangMs: 35000, pDrop: 0.02 }],
     ['verify down 50%', { latency: 650, verify5xx: 0.5, pDrop: 0.05 }],
-  ]) {
-    const n = 500, lvl = `f${label.replace(/\W+/g, '').slice(0, 10)}`;
+  ].flatMap(([l, c]) => (l.startsWith('slow') ? LEVELS : [500]).map((n) => [l, c, n]))) {
+    const lvl = `f${n}${label.replace(/\W+/g, '').slice(0, 10)}`;
     await mock('/reset', {}); await mock('/control', { latency: 0, jitter: 0.3, p5xx: 0, p429: 0, pHang: 0, pDrop: 0, pDecline: 0, verify5xx: 0, ...cfg });
     seed(lvl, n);
     const t0 = performance.now();
     const calls = await dailyRun();
+    const leftAfter = Number(q(`select count(*) from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and s.status = 'active' and s.period_end <= now() - interval '1 minute' and not exists (select 1 from billing.invoices i where i.subscription = s.id and i.kind = 'renewal' and i.status = 'paid')`)) - 0;
     // the next day's window settles what this one left: verify everything again with a healthy stand-in
     await mock('/control', { latency: 0, p5xx: 0, p429: 0, pHang: 0, pDrop: 0, verify5xx: 0 });
     q(`update billing.payment_attempts set claimed_until = now() - interval '1 minute' where status in ('created','pending','unknown')`);
@@ -233,7 +234,7 @@ S.faults = async () => {
     const e = moneyErrors(lvl), ms = await mock('/stats');
     const charged = calls.reduce((s, c) => s + c.charged, 0);
     table(`Faults, ${n} renewals: ${label}`, [['calls used in the window', calls.length], ['charges in the window', charged], ['call time', lat(calls.map((c) => c.ms))],
-      ['calls over 120 s', calls.filter((c) => c.ms > 120000).length], ['still due after the window', calls.length >= 24 ? 'see next' : 0],
+      ['calls over 120 s', calls.filter((c) => c.ms > 120000).length], ['still due after the window (left for the next day)', leftAfter],
       ['after a healthy next run: paid / open / past due', `${e.paid} / ${e.open} / ${e.past_due}`], ['tries left open', e.tries_open],
       ['double charges (stand-in)', ms.doubles.length], ['bills paid twice', e.bills_paid_twice], ['wall', `${Math.round((performance.now() - t0) / 1000)} s`]]);
     check(`S-fault-${lvl}`, `${label}: no money error, nothing stuck after recovery`, ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.tries_open === 0 && e.active_due_now === 0,
@@ -253,6 +254,63 @@ S.mail = async () => {
   const e = moneyErrors(lvl);
   table('Email backlog: 3,000 receipts queued at once', [['queued', queued], ['sender passes (cron: one a minute)', passes.length], ['pass time', lat(passes)], ['emails/min', Math.round(queued / ((performance.now() - t0) / 60000))], ['sent twice', e.mail_twice]]);
   check('S-mail', 'backlog drains, nothing sent twice', e.mail_twice === 0, e);
+  cleanup(lvl);
+};
+
+// The function killed mid-run (Supabase stops a call at 150 s): nothing lost, nothing doubled; the next call resumes.
+// Needs E2E_FN_RESTART: a shell command that kills and restarts the billing function behind E2E_FN.
+S.cutoff = async () => {
+  const restart = process.env.E2E_FN_RESTART;
+  if (!restart) return check('S-cutoff', 'E2E_FN_RESTART not set', false);
+  const { execSync } = await import('node:child_process');
+  const lvl = 'cut', n = 500;
+  await mock('/reset', {}); await mock('/control', { latency: 3000, jitter: 0.2, p5xx: 0, p429: 0, pHang: 0, pDrop: 0, pDecline: 0, verify5xx: 0 });
+  seed(lvl, n);
+  const first = L.run().catch((e) => ({ killed: String(e) }));
+  await L.sleep(20000);
+  execSync(restart, { stdio: 'ignore', shell: '/bin/zsh' });
+  const f = await first;
+  await mock('/control', { latency: 650 });
+  const tries0 = L.qj(`select json_build_object('created', count(*) filter (where pa.status = 'created'), 'unknown', count(*) filter (where pa.status = 'unknown')) from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice join billing.accounts a on a.id = i.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}'`);
+  // the run's lease is 10 minutes: the next day's calls, or a call after the lease, settle what was cut
+  q(`update billing.payment_attempts set claimed_until = now() - interval '1 minute' where status in ('created','pending','unknown')`);
+  const calls = await dailyRun();
+  const e = moneyErrors(lvl), ms = await mock('/stats');
+  table(`Billing run killed after 20 s, ${n} renewals due (stand-in 3 s)`, [['first call', JSON.stringify(f).slice(0, 80)], ['tries left by the kill', JSON.stringify(tries0)],
+    ['calls to finish', calls.length], ['paid / open / past due', `${e.paid} / ${e.open} / ${e.past_due}`], ['tries left open', e.tries_open], ['double charges (stand-in)', ms.doubles.length], ['bills paid twice', e.bills_paid_twice]]);
+  check('S-cutoff', 'a run killed mid-way loses and doubles nothing; the next calls finish the work', ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.tries_open === 0 && e.active_due_now === 0 && e.paid + e.past_due === n,
+    { e, doubles: ms.doubles.slice(0, 5), tries0 });
+  cleanup(lvl);
+};
+
+// The database at its connection limit: idle sessions hold all but 3 places; payments, notices and the run go on.
+S.pool = async () => {
+  const { spawn } = await import('node:child_process');
+  const max = Number(q(`show max_connections`)), used = Number(q(`select count(*) from pg_stat_activity`));
+  const hold = Math.max(0, max - used - 3);
+  const PSQL = process.env.PSQL || '/opt/homebrew/opt/libpq/bin/psql';
+  const kids = Array.from({ length: hold }, () => spawn(PSQL, ['-X', '-q', L.DB, '-c', 'select pg_sleep(90)'], { stdio: 'ignore' }));
+  await L.sleep(4000);
+  const lvl = 'pool'; await mock('/reset', {}); await mock('/control', { latency: 300, jitter: 0.3 });
+  seed(lvl, 200);
+  const t0 = performance.now();
+  const r = await Promise.all([L.run(), L.run()]);
+  const refs = q(`select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice join billing.accounts a on a.id = i.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and pa.status = 'success' limit 100`).split('\n').filter(Boolean);
+  const txs = await pool(refs, 10, (x) => mock(`/transaction/verify/${x}`).then((y) => y.data));
+  const hooks = await pool(txs, 30, (t) => L.hook({ event: 'charge.success', data: t }));
+  const wall = performance.now() - t0;
+  for (const k of kids) k.kill('SIGKILL');
+  await L.sleep(2000);
+  // after: Paystack resends what failed; the run finishes
+  const again = await pool(txs.filter((_, i) => hooks[i].status !== 200), 10, (t) => L.hook({ event: 'charge.success', data: t }));
+  q(`update billing.payment_attempts set claimed_until = now() - interval '1 minute' where status in ('created','pending','unknown')`);
+  await dailyRun();
+  const e = moneyErrors(lvl), ms = await mock('/stats');
+  table(`Database at its limit (${hold} of ${max} connections held), 200 renewals + 100 notices`, [['run answers', r.map((x) => x.status + (x.busy ? ' busy' : '')).join(', ')],
+    ['notices non-2xx while held', hooks.filter((h) => h.status !== 200).length], ['notice time while held', lat(hooks.map((h) => h.ms))], ['resent notices non-2xx after', again.filter((h) => h.status !== 200).length],
+    ['after: paid / open / past due', `${e.paid} / ${e.open} / ${e.past_due}`], ['tries left open', e.tries_open], ['double charges', ms.doubles.length], ['bills paid twice', e.bills_paid_twice], ['wall', `${Math.round(wall / 1000)} s`]]);
+  check('S-pool', 'database at its connection limit: no money error, all settled after', ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.tries_open === 0 && e.active_due_now === 0 && again.every((h) => h.status === 200),
+    { e, r: r.map((x) => x.status) });
   cleanup(lvl);
 };
 

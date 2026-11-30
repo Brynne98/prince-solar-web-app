@@ -23,5 +23,6 @@ rc=0
 MOCKENV=(E2E_FN=http://127.0.0.1:8710 E2E_PAYSTACK=http://127.0.0.1:4700 E2E_KEY_FILE=$TMP/mock.env E2E_MAIL=$TMP/mail.jsonl)
 [[ $WHAT == (mock|all) ]] && { env $MOCKENV node $E/functional-mock.mjs || rc=1 }
 [[ $WHAT == (real|all) ]] && { E2E_KEY_FILE=$KEYS E2E_PAGES=$TMP/pages.jsonl node $E/functional-real.mjs || rc=1 }
-[[ $WHAT == (stress|all) ]] && { env $MOCKENV node $E/stress.mjs all --n ${E2E_LEVELS:-500,5000} || rc=1 }
+RESTART="kill -9 \$(lsof -tiTCP:8710 -sTCP:LISTEN) 2>/dev/null; cd $ROOT/supabase/functions && (DENO_SERVE_ADDRESS=tcp:127.0.0.1:8710 npx -y deno@2.5.6 run -A --node-modules-dir=none --env-file=$TMP/mock.env billing/index.ts > $TMP/mockfn.log 2>&1 &); until curl -s -o /dev/null -m 1 http://127.0.0.1:8710; do sleep 1; done"
+[[ $WHAT == (stress|all) ]] && { env $MOCKENV E2E_FN_RESTART="$RESTART" node $E/stress.mjs all --n ${E2E_LEVELS:-500,5000} || rc=1 }
 exit $rc
