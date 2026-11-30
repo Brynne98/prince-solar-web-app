@@ -22,7 +22,7 @@ AS $function$
                         or exists (select 1 from billing.payment_attempts pa where pa.invoice = i.id
                                       and pa.status in ('created', 'pending', 'unknown')
                                       and (pa.created_at > p_at - interval '30 minutes' or pa.verified_processing
-                                           or (pa.channel <> 'card_page' and pa.status in ('created', 'unknown')))))) x
+                                           or pa.channel <> 'card_page')))) x
                where not exists (select 1 from billing.accounts a join private.test_users t on t.user_id = a.user_id
                                   where a.id = x.account)) < o.max_members)
    order by o.valid_from desc limit 1

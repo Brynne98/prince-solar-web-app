@@ -127,9 +127,10 @@ begin
       update billing.payment_attempts set status = 'not_applied', settled_at = p_at, claimed_until = null,
                                           gateway_response = msg, verified_processing = false,
                                           verify_unanswered_at = null where id = att.id;
-      -- a refund already on record for this try is the one: never a second, and no refund id
+      -- a refund of ours already on record for this try is the one (one made by hand is not:
+      -- the rest goes back too): never a second, and no refund id
       -- back, so the caller sends nothing (one still owed goes with the daily job's refunds)
-      rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = att.id)
+      rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual')
                   then billing.refund_due(att.id, att.reference, a.id, att.currency, why, p_at) end;
       if a.id is not null then
         perform billing.log_event(a.id, p_at, 'paystack', 'payment_refunded', null,

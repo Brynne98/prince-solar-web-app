@@ -60,6 +60,8 @@ class PaystackError extends Error {
 const RUN_PARALLEL = 10;
 const RUN_BUDGET_MS = 40_000;
 const REFUND_BUDGET_MS = 10_000;
+// Stored notices handed back by billing.events_to_replay, one at a time; the rest wait a day.
+const REPLAY_BUDGET_MS = 15_000;
 // Tries to ask Paystack about, apart from the new charges: 5 at a time for 30 s.
 const VERIFY_PARALLEL = 5;
 const VERIFY_BUDGET_MS = 30_000;
@@ -191,14 +193,14 @@ function parseEvent(ev: Record<string, any>) {
 
 /** Handle one stored notice (its payment_events id), from the webhook or replayed by the daily
  *  job. False when it could not be processed: it stays unprocessed until sent again or the job's replay. */
-async function handleEvent(id: number, ev: Record<string, any>): Promise<boolean> {
+async function handleEvent(id: number, ev: Record<string, any>, replay = false): Promise<boolean> {
   const { event, ref, status } = parseEvent(ev);
   const d = ev.data ?? {};
   try {
     if (event === "charge.success") {
       await report(ref, d as Tx);
     } else if (event.startsWith("refund.")) {
-      if (status === "failed") noteError("refund_failed", new Error(`refund ${ref} failed: ${d.reason ?? ""}`), { ref });
+      if (status === "failed" && !replay) noteError("refund_failed", new Error(`refund ${ref} failed: ${d.reason ?? ""}`), { ref });
       // Paystack sends amount as a string ("10000", in cents) in its samples.
       const cents = Number(d.amount);
       await bill("record_refund_event", {
@@ -210,7 +212,7 @@ async function handleEvent(id: number, ev: Record<string, any>): Promise<boolean
       const back = Number(d.refund_amount);
       const lost = event === "charge.dispute.resolve"
         && (d.status === "lost" || d.resolution === "merchant-accepted" || (Number.isFinite(back) && back > 0));
-      noteError("dispute", new Error(`dispute ${ref}: ${event} ${status}${lost ? " (lost)" : ""}`), { ref });
+      if (!replay) noteError("dispute", new Error(`dispute ${ref}: ${event} ${status}${lost ? " (lost)" : ""}`), { ref });
       await bill("record_dispute", {
         reference: ref, event, status, lost, amount: Number.isSafeInteger(back) && back > 0 ? back : null,
         dispute_id: d.id != null ? String(d.id) : null,
@@ -268,7 +270,7 @@ serve("billing", async (req) => {
     const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string }[];
       steps: Record<string, number> }>("run");
     if (r.busy) return json({ busy: true }, 200);
-    const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0, replayed: 0 };
+    const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0, replayed: 0, replay_left: 0 };
     // Unanswered tries first, on their own budget, so a slow Paystack cannot eat the charges'.
     const v = await pool(r.verify, VERIFY_PARALLEL, VERIFY_BUDGET_MS,
       (ref) => verify(ref).catch((e) => noteError("run_verify_failed", e, { ref })));
@@ -295,7 +297,8 @@ serve("billing", async (req) => {
     // notices stored but never finished, an hour on: handled again (SOLAR-683)
     const replay = await bill<{ id: number; payload: Record<string, any> }[]>("events_to_replay")
       .catch((e) => { noteError("run_replay_failed", e); return []; });
-    for (const x of replay) if (await handleEvent(x.id, x.payload)) out.replayed++;
+    const rp = await pool(replay, 1, REPLAY_BUDGET_MS, async (x) => { if (await handleEvent(x.id, x.payload, true)) out.replayed++; });
+    out.replay_left = rp.left.length;
     // the daily job's heartbeat (0246): billing.alerts lists it once it goes quiet
     await bill("heartbeat", { job: "billing-run", result: { ...out, steps: r.steps } }, "billing_jobs")
       .catch((e) => noteError("billing_heartbeat_failed", e, { hourly: true }));

@@ -4396,6 +4396,62 @@ begin
 exception when others then perform pg_temp.ok('LHq2 runs', false, sqlerrm);
 end $$;
 
+-- LHd (review claim, not a hole): two notices of one hand refund racing both find no row and
+-- both insert; Paystack's refund id is unique, so the second insert fails, its webhook answers
+-- 500 and Paystack's resend updates the one row: one row, one email
+do $$
+declare a uuid := pg_temp.acct('lhd'); ref text;
+begin
+  perform pg_temp.member(a, 'lhd', 990068371);
+  ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a);
+  insert into billing.refunds (attempt, reference, account, amount_minor, currency, reason, status, provider_refund_id, created_at, updated_at)
+  select pa.id, ref, a, 1000, 'ZAR', 'manual', 'pending', 'RF_lhd', pg_temp.t(1), pg_temp.t(1) from billing.payment_attempts pa where pa.reference = ref;
+  perform pg_temp.fails('LHd a second row for the same refund id is refused',
+    format($f$insert into billing.refunds (reference, reason, status, provider_refund_id, created_at, updated_at)
+              values (%L, 'manual', 'processed', 'RF_lhd', now(), now())$f$, ref), 'duplicate key');
+  perform billing.record_refund_event(ref, 'processed', 'RF_lhd', 1000, null, pg_temp.t(1));
+  perform pg_temp.ok('LHd the resend updates the one row', (select count(*) = 1 and bool_and(status = 'processed') from billing.refunds where provider_refund_id = 'RF_lhd'));
+exception when others then perform pg_temp.ok('LHd runs', false, sqlerrm);
+end $$;
+
+-- LHr review fixes (Sol, code review):
+-- LHr1 a launch quote whose place went to someone else is not reopened on a card page
+-- LHr2 a stale payment after a part hand refund still gets the rest back
+-- LHr3 a processed notice stays processed when a second handler fails; a replay counts a try
+do $$
+declare a uuid := pg_temp.acct('lhr1a'); b uuid := pg_temp.acct('lhr1b'); c uuid := pg_temp.acct('lhr2'); members int;
+        inv uuid; ref text; r jsonb; e bigint;
+begin
+  update billing.payment_attempts set status = 'void' where status in ('created', 'pending', 'unknown')
+     and invoice in (select id from billing.invoices where kind = 'purchase' and status = 'open');
+  members := (select count(distinct s.account) from billing.subscriptions s where s.offer = 'launch'
+     and not exists (select 1 from billing.accounts x join private.test_users t on t.user_id = x.user_id where x.id = s.account));
+  update billing.offers set max_members = members + 1 where code = 'launch';
+  perform pg_temp.link(a, 'lhr1a', '{990068381}', pg_temp.t(500));
+  perform pg_temp.link(b, 'lhr1b', '{990068382}', pg_temp.t(500));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068381}'), pg_temp.t(500))->>'invoice')::uuid;
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990068382}'), pg_temp.t(500) + interval '40 minutes', 'AUTH_lhr1b');
+  perform pg_temp.fails('LHr1 the lapsed quote is not reopened once its place went',
+    format('select billing.begin_attempt(%L, %L, %L)', inv, 'card_page', pg_temp.t(500) + interval '45 minutes'), 'price has ended');
+  update billing.offers set max_members = 100 where code = 'launch';
+
+  perform pg_temp.link(c, 'lhr2', '{990068383}', pg_temp.t(0));
+  inv := (billing.start_checkout(c, 'home', 'month', 0, pg_temp.pids('{990068383}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform billing.record_refund_event(ref, 'processed', 'RF_lhr2', 1000, null, pg_temp.t(0) + interval '1 minute');
+  r := billing.apply_payment(ref, pg_temp.tx_ok(ref, 'AUTH_lhr2', 1), pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.ok('LHr2 wrong amount after a part hand refund: the rest is refunded', r->>'action' = 'refund' and r->>'refund' is not null);
+
+  e := (billing.event_begin('paystack', 'refund.processed', 'RF_lhr3', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.event_done(e, null, pg_temp.t(0));
+  perform billing.event_done(e, 'lock timeout', pg_temp.t(0));
+  perform pg_temp.ok('LHr3 processed stays processed', (select processed_at is not null from billing.payment_events where id = e));
+  e := (billing.event_begin('paystack', 'refund.processed', 'RF_lhr3b', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.events_to_replay(pg_temp.t(1));
+  perform pg_temp.ok('LHr3 a replay counts a try', (select tries = 2 from billing.payment_events where id = e));
+exception when others then perform pg_temp.ok('LHr runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;
