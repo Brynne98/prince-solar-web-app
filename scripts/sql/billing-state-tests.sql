@@ -4484,6 +4484,9 @@ begin
   perform pg_temp.eq('LG1 the renewal lands: refunded', pg_temp.answer(ren, 'ok', pe + interval '2 hours')->>'action', 'refund');
   r := billing.account_state(a, pe + interval '2 hours');
   perform pg_temp.eq('LG1 ... the plan stays past due', r->>'state', 'past_due');
+  perform pg_temp.eq('LG1 ... pay now offers the money taken back, not the renewal',
+    billing.pay_now(a, pe + interval '3 hours')->>'invoice', pg_temp.owed(a)::text);
+  perform pg_temp.eq('LG1 ... and so does the screen', billing.account_state(a, pe + interval '3 hours')->'due_bill'->>'kind', 'owed');
   perform pg_temp.fails('LG1 ... the renewal is not paid before it',
     format('select billing.begin_attempt(%L, %L, %L)', (select id from billing.invoices where account = a and kind = 'renewal' and status = 'open'),
            'card_page', pe + interval '3 hours'), 'money is owed');
