@@ -62,7 +62,7 @@ for (const p of plants) {
     tot as (select * from fin union all select * from live)
     select d.day, pts.pts, to_json(tot) as tot, ${live ? 'to_json(e)' : 'null'} as srv
       from d left join pts on pts.day = d.day left join tot on tot.day = d.day
-      ${live ? `left join plants.day_energy e on e.plant = ${p.plant} and e.day = d.day` : ''}
+      ${live ? `left join plants.day_energy e on e.plant_id = ${p.plant} and e.day = d.day` : ''}
      order by 1`);
   for (const r of rows) {
     const today = r.day === p.today;
