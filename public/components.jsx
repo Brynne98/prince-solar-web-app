@@ -6,6 +6,7 @@
 import React from 'react';
 import { plantNow } from './data.jsx';
 import { minutesText } from '../supabase/functions/_shared/text.ts';
+import { energyParts } from '../supabase/functions/_shared/figures.ts';
 const COLORS = {
   pv: 'var(--pv)', // solar green
   batt: 'var(--batt)', // battery purple
@@ -68,24 +69,11 @@ function dayText(s, opts = { weekday: 'short', day: 'numeric', month: 'short' })
 const fmtDuration = (mins) => minutesText(mins);
 // A plant's name, from any of its shapes (api_me's {id, name}, a login's {plant_id, plant_name}).
 const plantLabel = (p) => p.name || p.plant_name || 'Plant ' + (p.id ?? p.plant_id);
-function fmtKwh(k) {
-  if (k == null || isNaN(k)) return '—';
-  return (Math.round(k * 10) / 10).toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' kWh';
-}
-// compact energy: switches to MWh above 1,000 kWh so big totals stay short
-function fmtEnergySmart(k) {
-  if (k == null || isNaN(k)) return '—';
-  k = Math.round(k * 10) / 10; // the 0.1 kWh every figure is rounded to first (SOLAR-714)
-  if (Math.abs(k) >= 1000) return (Math.round(k / 10) / 100).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MWh';
-  return fmtKwh(k);
-}
-// energy as [number, unit] for big stat tiles (kWh, or MWh above 1,000)
-function fmtEnergyParts(k) {
-  if (k == null || isNaN(k)) return ['—', ''];
-  k = Math.round(k * 10) / 10; // the 0.1 kWh every figure is rounded to first (SOLAR-714)
-  if (Math.abs(k) >= 1000) return [(Math.round(k / 10) / 100).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'MWh'];
-  return [(Math.round(k * 10) / 10).toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), 'kWh'];
-}
+// kWh as every screen and email shows it, from one function (figures.ts energyParts, SOLAR-715):
+// text, or [number, unit] for big stat tiles
+const fmtEnergyParts = (k) => energyParts(k);
+const fmtKwh = (k) => (k == null || isNaN(k) ? '—' : energyParts(k).join(' '));
+const fmtEnergySmart = fmtKwh;
 // Money in the plant's currency. Intl handles symbol, placement and decimals for
 // any ISO code, so a UK plant shows £ and an Irish one € with nothing else changing.
 const _moneyFmt = {};

@@ -44,7 +44,7 @@ Formatting and dates (also `components.jsx`). The plant's today is `plantNow.day
 | Name | Gives |
 |---|---|
 | `fmtPower`, `fmtPowerParts` | W/kW text, or `[number, unit]`. |
-| `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`. |
+| `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`; one function with the emails: `energyParts` in `supabase/functions/_shared/figures.ts`. |
 | `fmtMoney`, `fmtMoneySmart`, `moneySymbol` | Money in the user's currency. |
 | `fmtTime`, `fmtPlantTime`, `plantHour` | Times, in the plant's time zone where it matters. |
 | `fmtDuration(mins)` | "2h 5m", "12 min". |

@@ -12,6 +12,7 @@
 //
 // Prints each figure that would show differently, and a count. Exit 1 on any.
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +26,12 @@ function q(sql) {
   if (!j.rows) throw new Error(JSON.stringify(j.error || j).slice(0, 500));
   return j.rows;
 }
+// plants.slice_coverage's own body, run as plain SQL with its arguments put in (SOLAR-715 c)
+const COVER = (() => {
+  const f = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/plants/slice_coverage.sql'), 'utf8');
+  return f.slice(f.indexOf('AS $function$') + 13, f.lastIndexOf('$function$'));
+})();
+const coverage = (plant, lo, cut) => COVER.replace(/\bp_plant\b/g, String(plant)).replace(/\bp_lo\b/g, String(lo)).replace(/\bp_cut\b/g, String(cut));
 const J = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
 const weekStart = (d) => addDays(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7));
@@ -142,9 +149,20 @@ for (const p of plants) {
       const curF = cs < d ? span(cs, addDays(d, -1)) : { pv: 0, ld: 0, imp: 0, n: 0 };
       const prvF = ps < pa ? span(ps, addDays(pa, -1)) : { pv: 0, ld: 0, imp: 0, n: 0 };
       if (prvF.n < (Date.parse(pa) - Date.parse(ps)) / 86400e3) { cmp(id, k + ' trend', 'none', badge(nt)); continue; }
-      // none with the finished days complete: the matching slice's coverage, plants.slice_coverage
-      // before and after; not repeated here, so counted, not compared
-      if (nt.none) { if (!nt.why) sliceNone++; continue; }
+      // none with the finished days complete: the old code's answer from the matching slice's
+      // coverage (90% of its minutes from every inverter), plants.slice_coverage's own SQL
+      if (nt.none) {
+        const cv = q(`with w as (select extract(epoch from ('${pa}'::date::timestamp at time zone '${z}'))::bigint lo,
+                                        extract(epoch from (('${pa}'::date + 1)::timestamp at time zone '${z}'))::bigint - 1 hi),
+            c as (select w.lo, least(w.lo + (${p.tat} - ${lo}), w.hi) cut from w)
+          select c.lo, c.cut from c`)[0];
+        const w = Math.floor((cv.cut - cv.lo) / 60) + 1;
+        const rows = q(`select * from (${coverage(id, cv.lo, cv.cut)}) x`);
+        const ok = rows.length > 0 && rows.every((x) => Number(x.n) >= 0.9 * w);
+        sliceNone++;
+        cmp(id, k + ' trend (none by coverage)', ok ? 'a figure' : 'none', 'none');
+        continue;
+      }
       // today at the moment the trend was worked out, as its slice of the minute rows
       const tq = q(`select coalesce(sum(pv_w), 0) / 60000.0 pv, coalesce(sum(load_w), 0) / 60000.0 ld, coalesce(sum(greatest(grid_w, 0)), 0) / 60000.0 imp
                       from public.agg_minute where plant_id = ${id} and ts >= ${lo} and ts <= ${p.tat}`)[0];

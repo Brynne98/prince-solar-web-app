@@ -2,8 +2,7 @@
 // data.jsx — LIVE data layer. Fetches the local Node server (server.js), which
 // proxies SunSynk Connect, and maps the responses into the shapes the UI uses.
 //   /api/overview          -> snapshot  { updated, plant, aggregate, inverters }
-//   /api/history?date=     -> day series { points:[{t,pv,load,batt,grid,soc}], totals }
-//   /api/energy?period=    -> days[]     [{ pv, load, imp, chg, dischg, selfSuff, ... }]
+//   /api/history?date=     -> day series { points:[{t,pv,load,batt,grid,soc}], figures }
 // (Field names mirror API.md; the old mock generators were removed.)
 // ============================================================================
 
@@ -53,10 +52,8 @@ const ROUTES = {
   '/api/history/inverters': (q) => ['api_inverter_history', { p_date: q.date || null }],
   '/api/strings/health':    () => ['api_string_health', {}],
   '/api/grid/today':        (q) => ['api_grid_today', { p_date: q.date || null }],
-  '/api/energy':           (q) => ['api_energy', { p_period: q.period || 'week' }],
   '/api/plant/days':       () => ['api_plant_days', {}],
   '/api/trends/by-hour':   (q) => ['api_trends_by_hour', { p_days: Number(q.days) || 14 }],
-  '/api/trends/daily':     (q) => ['api_trends_daily', { p_days: Number(q.days) || 30 }],
   '/api/health':           () => ['api_health', {}],
 };
 
@@ -290,23 +287,15 @@ async function fetchDay(date) {
   const by = {};
   (api.series || []).forEach((s) => { const k = dayKey(s.label); if (k) by[k] = s.points || []; });
   const base = by.pv || by.load || by.soc || [];
-  const dt = 5 / 60; // 5-minute samples
-  let chg = 0, dischg = 0, imp = 0, pvK = 0, loadK = 0;
   const points = base.map((p, i) => {
     // null = the logger was offline for this bucket — keep it null so the chart
     // can break the line / shade the gap (a 0 here would be a lie).
     // est = cloud-recovered bucket (source='plantfeed' in the DB); drawn dotted.
-    // Recovered minutes are part of history, so totals include them — same as
-    // every DB-side metric.
     const at = (k) => { const arr = by[k]; const v = arr && arr[i] ? arr[i].value : null; return v == null ? null : Number(v) || 0; };
     const est = !!(by.pv && by.pv[i] && by.pv[i].est);
     const tm = String(p.time || '00:00').split(':');
     const t = (Number(tm[0]) || 0) * 60 + (Number(tm[1]) || 0);
     const pv = at('pv'), load = at('load'), batt = at('batt'), grid = at('grid'), soc = at('soc');
-    if (pv != null) pvK += pv * dt / 1000;
-    if (load != null) loadK += load * dt / 1000;
-    if (batt != null) { if (batt < 0) chg += -batt * dt / 1000; else dischg += batt * dt / 1000; } // SunSynk series: −batt = charging
-    if (grid != null && grid > 0) imp += grid * dt / 1000;
     return { t, pv, load, batt, grid, soc, est };
   });
   return {
@@ -317,10 +306,6 @@ async function fetchDay(date) {
     peak: api.peak || null, // the day's top minute per series (SOLAR-676), see dayPeak
     // a past day's figures from its day row (SOLAR-715): totals, flows, measured; null today
     figures: api.figures || null,
-    totals: {
-      pv: +pvK.toFixed(1), load: +loadK.toFixed(1),
-      chg: +chg.toFixed(1), dischg: +dischg.toFixed(1), imp: +imp.toFixed(1),
-    },
   };
 }
 
@@ -386,12 +371,6 @@ async function fetchInverterHistory(date, rk) {
   return api.inverters || [];
 }
 
-// ---- /api/energy -> daily/monthly aggregate rows ---------------------------
-async function fetchEnergy(period) {
-  const api = await getJSON('/api/energy?period=' + period);
-  return api.rows || [];
-}
-
 // ---- /api/trends -> hour-of-day profile from the local log -----------------
 // The profile barely moves within the hour; Live asks again when it opens.
 async function fetchHourly(days, rk) {
@@ -408,14 +387,6 @@ async function fetchPlantStates() {
 async function fetchPlantDays() {
   const api = await getJSON('/api/plant/days');
   return api.days ?? null;
-}
-// Last N days of plant kWh totals. Today's row is computed live from agg_minute rather
-// than the daily-synced cache (migration 0013); `expected` is that day's irradiance
-// scaled by the fitted conversion ratio and drives the dotted line (migration 0014).
-// It is absent, not zero, on days with no irradiance on file, so the line breaks.
-async function fetchTrendDaily(days, rk) {
-  const api = await sharedAsk('daily:' + days, MIN5, rk, () => getJSON('/api/trends/daily?days=' + days));
-  return api.rows || [];
 }
 // each used string's kWh today and its usual share by this time of day (0076, SOLAR-51)
 async function fetchStringHealth() {
@@ -582,4 +553,4 @@ function emptyText(days, fallback) {
   return fallback || 'No data for this range yet.';
 }
 
-export { aggregate, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchEnergy, fetchHourly, fetchPlantDays, fetchPlantStates, fetchTrendDaily, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
+export { aggregate, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };

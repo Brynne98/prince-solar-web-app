@@ -996,9 +996,9 @@ function withLiveToday(daily, today, field, live) {
 // home, battery to the grid, ...) is worked out and rounded once, so the same flow reads the
 // same on Solar, Home and Grid: solar to the home read 20.3 on Solar and 20.1 on Home. A card's
 // rows never pass its total, and a set of flows never passes the day's figure Power flow shows
-// for it (solar into the battery read 14.8 against 14.7 charged). Flows measured above a total
-// come down to it in proportion; a set rounded above its total gives back what rounded up
-// most. Each card's rows add up to its total with a Not measured row for the rest: what the
+// for it (solar into the battery read 14.8 against 14.7 charged). The server brings the flows
+// down to the totals (plants.day_split, SOLAR-715); a set rounded above its total gives back
+// what rounded up most. Each card's rows add up to its total with a Not measured row for the rest: what the
 // 5-minute readings miss (14 Oct read 0.05 kWh imported against the counter's 0.2,
 // SOLAR-387), or the whole total on a day with no readings, never a guess. A flow is rounded
 // at the coarsest step it is shown at (0.1 kWh, or 0.01 MWh from 1,000 kWh, as
@@ -1022,10 +1022,6 @@ function dayShares(raw, totals, has) {
   sets.forEach(c => { // the total as shown, in tenths; null with none
     const v = totals[c.key], t = v != null && v >= 0 ? Math.round(v * 10) : null;
     c.T = t == null ? null : Math.round(t / stepOf(t)) * stepOf(t);
-  });
-  for (let n = 0; n < 6; n++) sets.forEach(c => {
-    const sum = c.ks.reduce((a, k) => a + f[k], 0);
-    if (c.T != null && sum * 10 > c.T) c.ks.forEach(k => { f[k] *= c.T / 10 / sum; });
   });
   Object.keys(f).forEach(k => {
     step[k] = Math.max(1, ...sets.filter(c => c.ks.includes(k) && c.T != null).map(c => stepOf(c.T)));

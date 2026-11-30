@@ -49,6 +49,7 @@ const HELP = `Need help? Email <a href="mailto:hello@princesolarhub.co.za">hello
 
 export type Email = { subject: string; html: string; text: string };
 import { type AlertMail, alertMail, type LoginEvent, type Mail as TextMail, pageNames, type PlantEvent } from "./text.ts";
+import { energyParts } from "./figures.ts";
 
 // Same roles as the app's :root (public/index.html, SOLAR-346). The five power colours
 // mean only solar, home, grid, charge and battery; status words take ok, warn or bad;
@@ -527,7 +528,8 @@ export type Report = {
   partialWhy?: "added" | "history"; // the plant was added then (SOLAR-305), or its history starts then
 };
 
-const kwh = (n: number): [string, string] => (n >= 1000 ? [(n / 1000).toFixed(2), "MWh"] : [n.toFixed(n < 100 ? 1 : 0), "kWh"]);
+// kWh as the screens show it (SOLAR-715)
+const kwh = (n: number): [string, string] => energyParts(n);
 // Colour a change by whether it's good for the owner, not by up or down: less grid
 // bought and less home use are good. Only a change that rounds to 0% stays grey.
 // With the two figures (cur, was) and the tile's format: none when they read the same

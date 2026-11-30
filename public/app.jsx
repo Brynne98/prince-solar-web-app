@@ -6,7 +6,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
 import { BusyButton, Segmented, Skeleton, Tip, dayText, fmtTime, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { READ_FRESH_MS, dayFor, fetchDay, fetchEnergy, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
@@ -1424,7 +1424,7 @@ function dayTurned(s) {
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
 const store = createPlantStore({
-  snapshot: fetchSnapshot, day: () => fetchDay(), energy: fetchEnergy, notifs: fetchNotifications, states: fetchPlantStates,
+  snapshot: fetchSnapshot, day: () => fetchDay(), notifs: fetchNotifications, states: fetchPlantStates,
   isStale, freshMs: READ_FRESH_MS,
   // Week to Lifetime are finished days plus today, and the pages add today from the live reading,
   // so the rows change only when the plant's date turns and when the 04:15 sync swaps the
@@ -1483,7 +1483,7 @@ function App({ links }) {
   // plan, preferences (the last plant viewed) and plants for the signed-in user (api_me)
   const [me, setMe] = useState(null);
   const ds = usePlantStore();
-  const { plant: plantId, snap: rawSnap, today, energy, busy, turned, notifs, rk: refreshKey } = ds;
+  const { plant: plantId, snap: rawSnap, today, busy, turned, notifs, rk: refreshKey } = ds;
   // api_me failed: no plant to ask for
   const [meErr, setMeErr] = useState(null);
   const err = ds.err || meErr;
@@ -1745,7 +1745,7 @@ function App({ links }) {
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
         {dataPage && !snap && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
-        {Page && <Page snap={snap} today={today} energy={energy} onNeedEnergy={store.need} refreshKey={refreshKey} onOpenSettings={openSettings} alertDay={openDay} />}
+        {Page && <Page snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} alertDay={openDay} />}
       </div>
     </Frame>
   );
