@@ -350,20 +350,14 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   const pick = (k) => (!tr ? null : tr.none ? NO_TREND : tr[k] || null);
   const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = rate > 0 ? pick('saved') : null;
   const cmpVs = { today: 'vs yesterday', week: 'vs last week', month: 'vs last month', year: 'vs last year' }[period];
-  const cmpWhen = trendWhen(period, plantNow.day || plantDateStr(tz), fmtPlantTime(new Date(), tz));
-  // the (?)'s second line: when the trend compares with and what the figure was then, or why
-  // there is no trend. earlier(cur, t): the figure then, from the shown one less the change.
-  const note = (t, cur, fmt, earlier = (c, x) => c - x.delta) => {
-    if (!t || !cmpWhen) return null;
-    if (t.none) return cmpWhen.none;
-    const v = cur == null ? NaN : earlier(cur, t);
-    return Number.isFinite(v) ? cmpWhen.at + ': ' + fmt(v) : null;
-  };
+  // the (?)'s second line (SOLAR-713): when the trend compares with and the figure then, both
+  // the server's (trends are worked out every 5 minutes, the figures every minute), or why
+  // there is no trend
+  const when = trendWhen(period, tr, plantNow.day || plantDateStr(tz), tz);
+  const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : when + ': ' + fmt(t.prev);
   const kwh = (v) => fmtEnergyParts(v).join(' ');
-  const nGen = note(tGen, pPv, kwh), nCon = note(tCon, pLoad, kwh), nImp = note(tImp, pImp, kwh);
-  // Independence's trend is the change in its % (D4), not a share of it
-  const nSuff = note(tSuff, suffNow, (v) => Math.round(Math.min(100, Math.max(0, v))) + '%', (c, x) => c - x.pct);
-  const nSaved = note(tSaved, pSaved, fmtRandSmart);
+  const nGen = note(tGen, kwh), nCon = note(tCon, kwh), nImp = note(tImp, kwh), nSaved = note(tSaved, fmtRandSmart);
+  const nSuff = note(tSuff, (v) => Math.round(v) + '%');
 
   // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309)
   const strip = (
@@ -438,26 +432,27 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
 
 // A trend too thin to show: the slice it compares with has under 90% of its minutes (D4)
 const NO_TREND = { none: true };
-// When an Overview trend compares with, for its (?) (SOLAR-713): at, "Last week up to Mon 21:23";
-// none, why there is no trend. day: the plant's YYYY-MM-DD; hm: its time now. The server
-// compares with the same day of the month (of the year) before, and with none where there
-// was no such day (31 Oct has no 31 Sep).
-function trendWhen(period, day, hm) {
-  const [y, m, d] = day.split('-').map(Number);
-  const back = (yy, mm) => { const t = new Date(Date.UTC(yy, mm - 1, d)); return t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null; };
-  const dm = (s) => dayText(s, { day: 'numeric', month: 'short' });
-  const was = period === 'month' ? back(m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1) : period === 'year' ? back(y - 1, m) : day;
+// What an Overview trend's (?) says (SOLAR-713): "Last week up to Mon 21:23", from where the
+// server's matching slice ends (tr.cut, epoch s); or, with nothing to compare, why. tr: the
+// period's trends; day: the plant's YYYY-MM-DD; tz: its zone. A month (a year) back is the same
+// day of the month; the server sends why 'no-day' where there was none (31 Oct has no 31 Sep).
+function trendWhen(period, tr, day, tz) {
   const word = { today: 'yesterday', week: 'last week', month: 'last month', year: 'last year' }[period];
-  if (!word) return null;
-  const at = { today: 'Yesterday up to ' + hm, week: 'Last week up to ' + dayText(day, { weekday: 'short' }) + ' ' + hm,
-    month: 'Last month up to ' + (was && dm(was)) + ', ' + hm, year: 'Last year up to ' + dm(day) + ', ' + hm }[period];
-  const pad = (n) => String(n).padStart(2, '0');
-  const first = period === 'year' ? (y - 1) + '-' + pad(m) + '-01' : m === 1 ? (y - 1) + '-12-01' : y + '-' + pad(m - 1) + '-01';
-  const none = was ? 'No trend: ' + word + ' has too few readings to compare.'
-    : 'No trend: there was no ' + d + ' ' + dayText(first, { month: 'short' }) + (period === 'year' ? ' last year.' : '.');
-  return { at, none };
+  if (!word || !tr) return null;
+  if (tr.none && tr.why === 'no-day') {
+    const [y, m, d] = day.split('-').map(Number);
+    const back = period === 'year' ? [y - 1, m] : m === 1 ? [y - 1, 12] : [y, m - 1];
+    const mon = dayText(back[0] + '-' + String(back[1]).padStart(2, '0') + '-01', { month: 'short' });
+    return 'No trend: there was no ' + d + ' ' + mon + (period === 'year' ? ' last year.' : '.');
+  }
+  if (tr.none) return 'No trend: ' + word + ' has too few readings to compare.';
+  if (tr.cut == null) return null; // an answer from before 0298, until its next refresh
+  const at = new Date(tr.cut * 1000), hm = fmtPlantTime(at, tz), ymd = plantDateStr(tz, at);
+  return { today: 'Yesterday up to ' + hm, week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }) + ' ' + hm,
+    month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }) + ', ' + hm,
+    year: 'Last year up to ' + dayText(ymd, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + hm }[period];
 }
-// t: the server's trend (D4): { as: 'pct' | 'delta', pct, delta }. No hover: what it compares
+// t: the server's trend (D4): { as: 'pct' | 'delta', pct, delta, prev }. No hover: what it compares
 // with is said once, in the card's (?) (SOLAR-713).
 function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
   if (!t || t.none) return null;
