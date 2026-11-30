@@ -558,8 +558,7 @@ function dayFlows(points) {
     f.battHome += battHome * kwh; f.gridHome += gridHome * kwh;
     f.gridBatt += Math.max(0, Math.min(imp - gridHome, chg - pvBatt)) * kwh;
   });
-  // rounded to the 0.1 kWh shown, so a flow is the same figure wherever it appears
-  Object.keys(f).forEach(k => { f[k] = Math.round(f[k] * 10) / 10; });
+  // unrounded: toDayTotal rounds once, after scaling (SOLAR-714)
   return f;
 }
 const WIW_INFO = {
@@ -997,17 +996,31 @@ function withLiveToday(daily, today, field, live) {
 }
 // Where it went sums 5-minute readings, and short bursts slip between them: 14 Oct read
 // 0.05 kWh imported against the counter's 0.2 (SOLAR-387). Its parts ([name, kWh, colour,
-// shown]) are scaled to the day total, so the round chart and the bar agree; with no split
-// at all, the total goes to the first part. Rounded to 0.1, the rest to the largest part.
+// shown, cap]) are scaled to the day total, so the round chart and the bar agree; with no
+// split at all, the total goes to the first part. A part never passes its cap, the day's own
+// figure for that flow as Power flow shows it: solar into the battery read 14.8 kWh against
+// 14.7 charged (SOLAR-714). What a cap holds back goes to the parts with room. Rounded once,
+// to the 0.1 shown, by largest remainder, so the parts add up to the total shown.
 function toDayTotal(parts, total) {
   if (total == null || !(total >= 0)) return parts; // a total of 0 empties the split, as the bar and Power flow read 0.0
-  total = Math.round(total * 10) / 10; // the figure as shown: 0.15 reads 0.2, so its parts add to 0.2
+  const T = Math.round(total * 10); // in tenths, as shown: 0.15 reads 0.2, so its parts add to 0.2
   const on = parts.filter(d => d[3]);
-  const sum = on.reduce((t, d) => t + d[1], 0);
-  const out = parts.map(d => !d[3] ? d : [d[0], sum > 0 ? Math.round(d[1] * total / sum * 10) / 10 : d === on[0] ? total : 0, d[2], d[3]]);
-  const big = out.filter(d => d[3]).reduce((m, d) => (!m || d[1] > m[1] ? d : m), null);
-  if (big) big[1] = Math.round((big[1] + total - out.filter(d => d[3]).reduce((t, d) => t + d[1], 0)) * 10) / 10;
-  return out;
+  const cap = (d) => (d[4] != null && d[4] >= 0 ? Math.round(d[4] * 10) : Infinity); // the cap as shown
+  const sum = on.reduce((t, d) => t + Math.max(0, d[1]), 0);
+  const want = new Map(on.map((d, i) => [d, sum > 0 ? Math.max(0, d[1]) * T / sum : i === 0 ? T : 0]));
+  for (let k = 0; k <= on.length; k++) {
+    let extra = 0;
+    on.forEach(d => { if (want.get(d) > cap(d)) { extra += want.get(d) - cap(d); want.set(d, cap(d)); } });
+    const room = on.filter(d => want.get(d) < cap(d) && want.get(d) > 0);
+    const has = room.reduce((t, d) => t + want.get(d), 0);
+    if (extra < 1e-9 || !has) break;
+    room.forEach(d => want.set(d, want.get(d) + extra * want.get(d) / has));
+  }
+  const got = new Map(on.map(d => [d, Math.floor(want.get(d) + 1e-9)]));
+  let left = T - on.reduce((t, d) => t + got.get(d), 0);
+  [...on].sort((a, b) => (want.get(b) - got.get(b)) - (want.get(a) - got.get(a)))
+    .forEach(d => { if (left > 0 && got.get(d) < cap(d) && want.get(d) > got.get(d)) { got.set(d, got.get(d) + 1); left -= 1; } });
+  return parts.map(d => (!d[3] ? d : [d[0], got.get(d) / 10, d[2], d[3]]));
 }
 
 // The last 30 days of plant totals, for a tab's bars: null loading, false failed.
@@ -1121,7 +1134,8 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   // zero-width segment under a full-width label, and "the battery got none of it" is said
   // better by its absence than by a zero.
   const shownTotal = total(daily, 'pv', a.pvToday);
-  const dests = toDayTotal([['Home', flows.pvHome, CC.load, true], ['Battery', flows.pvBatt, CC.batt, hasBatt], ['Grid', flows.pvGrid, CC.grid, hasGrid]], shownTotal)
+  const dests = toDayTotal([['Home', flows.pvHome, CC.load, true, total(daily, 'load', a.loadToday)], ['Battery', flows.pvBatt, CC.batt, hasBatt, total(daily, 'chg', a.battChgToday)],
+    ['Grid', flows.pvGrid, CC.grid, hasGrid, total(daily, 'exp', a.gridToToday)]], shownTotal)
     .filter(d => d[3] && d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
   // The percentages were a permanent column until 2026-09-19; the bar says the same thing,
@@ -1217,7 +1231,8 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
   const flows = React.useMemo(() => dayFlows(points), [day]); // eslint-disable-line react-hooks/exhaustive-deps
   const shownTotal = total(daily, 'load', a.loadToday);
-  const srcs = toDayTotal([['Solar', flows.pvHome, CC.pv, true], ['Battery', flows.battHome, CC.batt, hasBatt], ['Grid', flows.gridHome, CC.grid, hasGrid]], shownTotal)
+  const srcs = toDayTotal([['Solar', flows.pvHome, CC.pv, true, total(daily, 'pv', a.pvToday)], ['Battery', flows.battHome, CC.batt, hasBatt, total(daily, 'dischg', a.battDischgToday)],
+    ['Grid', flows.gridHome, CC.grid, hasGrid, total(daily, 'imp', a.gridFromToday)]], shownTotal)
     .filter(d => d[3] && d[1] >= 0.05);
   const splitTotal = srcs.reduce((t, d) => t + d[1], 0);
 
@@ -1355,13 +1370,13 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   const flows = React.useMemo(() => dayFlows(points), [day]); // eslint-disable-line react-hooks/exhaustive-deps
   const [daily, loadDaily] = useDaily(refreshKey);
   const shownTotal = total(daily, 'imp', a.gridFromToday);
-  const dests = toDayTotal([['Home', flows.gridHome, CC.load, true], ['Battery', flows.gridBatt, CC.batt, hasBatt]], shownTotal)
+  const dests = toDayTotal([['Home', flows.gridHome, CC.load, true, total(daily, 'load', a.loadToday)], ['Battery', flows.gridBatt, CC.batt, hasBatt, total(daily, 'chg', a.battChgToday)]], shownTotal)
     .filter(d => d[3] && d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
   // What was sent out, and from where (SOLAR-629): solar's part is the figure Solar's card
   // shows, the rest came from the battery. The total is Live's Exported for the day.
   const sentOut = total(daily, 'exp', a.gridToToday);
-  const solarOut = sentOut > 0 ? Math.min(sentOut, (toDayTotal([['Home', flows.pvHome, '', true], ['Battery', flows.pvBatt, '', hasBatt], ['Grid', flows.pvGrid, '', true]],
+  const solarOut = sentOut > 0 ? Math.min(sentOut, (toDayTotal([['Home', flows.pvHome, '', true, total(daily, 'load', a.loadToday)], ['Battery', flows.pvBatt, '', hasBatt, total(daily, 'chg', a.battChgToday)], ['Grid', flows.pvGrid, '', true, sentOut]],
     total(daily, 'pv', a.pvToday)).find(d => d[0] === 'Grid') || [])[1] || 0) : 0;
   const battOut = sentOut > 0 && hasBatt ? Math.round((sentOut - solarOut) * 10) / 10 : 0;
 
