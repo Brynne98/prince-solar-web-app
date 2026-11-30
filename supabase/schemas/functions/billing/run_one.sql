@@ -61,9 +61,11 @@ begin
     if due_from is null then return null; end if;
   end if;
   -- this step tried already (only the job's own tries count: a card page the owner left
-  -- open does not stop a retry), or a charge may still be taking money (verified first)
-  if exists (select 1 from billing.payment_attempts
+  -- open does not stop a retry, nor a payment refunded because money taken back was owed),
+  -- or a charge may still be taking money (verified first)
+  if exists (select 1 from billing.payment_attempts pa
               where invoice = inv.id and status <> 'void'
+                and not exists (select 1 from billing.refunds rf where rf.attempt = pa.id and rf.reason = 'owed_first')
                 and ((channel in ('saved_card', 'none') and created_at >= due_from) or status in ('created', 'unknown'))) then
     return null;
   end if;

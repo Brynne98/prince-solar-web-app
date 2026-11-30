@@ -116,7 +116,7 @@ begin
       -- money taken back is paid before any renewal (B19): a renewal paid while it is owed goes
       -- back, and the job charges the renewal once the money taken back is paid
       when inv.kind = 'renewal' and exists (select 1 from billing.invoices x where x.account = a.id
-                                               and x.kind = 'owed' and x.status = 'open') then 'stale'
+                                               and x.kind = 'owed' and x.status = 'open') then 'owed_first'
       when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
       -- the clock wins: a plan past its cancel date or day 15 is over even if the job has not run
       when inv.kind = 'purchase' and (billing.account_status(a.id, paid)).sub is not null then 'stale'

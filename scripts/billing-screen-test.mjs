@@ -347,6 +347,8 @@ test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, neve
   eq(T().owedNote(ended), { text: 'Your bank took back R99 you paid us. Pay it to start a plan again.', button: 'Pay' });
   eq(T().owedNote({ ...ended, owed_minor: 0, due_bill: null }), null);
   eq(T().refused('money is owed: pay it first'), 'Pay the overdue payment first.');
+  const back2 = T().mail({ key: 'refund', state: unpaid(), refund: { amount_minor: 9900, paid_minor: 9900, currency: 'ZAR', reference: 'psh_x', reason: 'owed_first', paid_at: '2026-12-02T08:00:00Z' } });
+  eq(back2.parts[0].lead, "The money your bank took back is paid first, so we sent this back. We'll charge it again after that.");
   const wall = T().payScreen({ ...ended, had_plan: true, last_plan_name: 'Family', access_ended_at: '2026-12-01T08:00:00Z', plants: [] });
   eq([wall.button, wall.action], ['Pay', 'pay']);
   eq(T().notices(ended).map((n) => [n.kind, n.action]), [['owed', 'pay']]);

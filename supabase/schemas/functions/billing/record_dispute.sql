@@ -37,7 +37,8 @@ begin
   select * into att from billing.payment_attempts where id = att.id for update;
   -- final per dispute: the same dispute again changes nothing; a new dispute (another id) on
   -- the same payment is its own
-  if att.dispute_resolved_at is not null and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
+  if att.dispute_resolved_at is not null and not att.dispute_open
+     and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
     return jsonb_build_object('action', 'again', 'status', att.dispute_status);
   end if;
   update billing.payment_attempts
@@ -49,18 +50,17 @@ begin
     perform billing.log_event(inv.account, p_at, 'paystack', 'dispute', null,
                               jsonb_build_object('reference', p_reference, 'dispute', p_dispute_id, 'event', p_event,
                                                  'status', p_status, 'lost', p_lost));
-    -- open while any dispute on this payment is: one whose latest notice is not a resolve (a
-    -- resolve with no dispute id closes every one before it)
+    -- open while any dispute on this payment is: one with a notice and no resolve (a dispute id is
+    -- final once resolved, so a late notice of it changes nothing), and no resolve with no id after it
     update billing.payment_attempts set dispute_open = exists (
-      select 1 from (select distinct on (coalesce(e.after->>'dispute', '')) e.after->>'event' ev, e.at, e.id
-                       from billing.account_events e
-                      where e.account = inv.account and e.kind = 'dispute' and e.after->>'reference' = p_reference
-                      order by coalesce(e.after->>'dispute', ''), e.at desc, e.id desc) x
-       where x.ev <> 'charge.dispute.resolve'
+      select 1 from billing.account_events e
+       where e.account = inv.account and e.kind = 'dispute' and e.after->>'reference' = p_reference
+         and e.after->>'event' <> 'charge.dispute.resolve'
          and not exists (select 1 from billing.account_events r
-                          where r.account = inv.account and r.kind = 'dispute' and r.after->>'reference' = p_reference
-                            and r.after->>'dispute' is null and r.after->>'event' = 'charge.dispute.resolve'
-                            and (r.at, r.id) > (x.at, x.id)))
+                          where r.account = e.account and r.kind = 'dispute' and r.after->>'reference' = p_reference
+                            and r.after->>'event' = 'charge.dispute.resolve'
+                            and ((e.after->>'dispute' is not null and r.after->>'dispute' = e.after->>'dispute')
+                                 or (r.after->>'dispute' is null and (r.at, r.id) > (e.at, e.id)))))
      where id = att.id
     returning * into att;
   end if;

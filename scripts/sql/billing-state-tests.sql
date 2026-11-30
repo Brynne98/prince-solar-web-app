@@ -4813,6 +4813,64 @@ begin
 exception when others then perform pg_temp.ok('LG20 runs', false, sqlerrm);
 end $$;
 
+-- LG21 (Sol last check 2) a renewal refunded because money was owed does not use up its retry
+-- day: paid back on day 14, the job charges the renewal again before the end
+do $$
+declare a uuid := pg_temp.acct('lg21'); pe timestamptz; ren text; d timestamptz;
+begin
+  pe := pg_temp.member(a, 'lg21', 990071101);
+  perform pg_temp.job(a, pe, 'fail');
+  d := pe + interval '14 days';
+  ren := pg_temp.job(a, d);                                      -- the last retry, at the bank
+  perform pg_temp.lose(pg_temp.buy_ref(a), d + interval '1 hour', 'DSP_lg21');
+  perform pg_temp.eq('LG21 the renewal lands while owed: refunded', pg_temp.answer(ren, 'ok', d + interval '2 hours')->>'action', 'refund');
+  perform pg_temp.pay_page(pg_temp.owed(a), d + interval '3 hours');
+  perform pg_temp.ok('LG21 paid back: the job charges the renewal again', pg_temp.job(a, d + interval '4 hours', 'ok') is not null);
+  perform pg_temp.eq('LG21 ... active', pg_temp.st(a, d + interval '4 hours', 'state'), 'active');
+exception when others then perform pg_temp.ok('LG21 runs', false, sqlerrm);
+end $$;
+
+-- LG22 (Sol last check 3) as LG18 with the job late: the newer bill paid after day 15, the older one
+-- paid before it and heard after: the plan does not run again
+do $$
+declare a uuid := pg_temp.acct('lg22'); d timestamptz := pg_temp.t(2); ref text; first uuid;
+begin
+  perform pg_temp.member(a, 'lg22', 990071201);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg22a', 3000);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg22b', 1000);
+  first := pg_temp.owed(a);
+  ref := billing.begin_attempt(first, 'card_page', pg_temp.cut(d) - interval '1 hour')->>'reference';
+  perform pg_temp.answer(ref, 'pending', pg_temp.cut(d) - interval '30 minutes');
+  update billing.payment_attempts set claimed_until = pg_temp.cut(d) + interval '2 days' where reference = ref;
+  perform pg_temp.pay_page((select id from billing.invoices where account = a and kind = 'owed' and status = 'open' and id <> first),
+                           pg_temp.cut(d) + interval '1 hour');
+  perform billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pg_temp.cut(d) - interval '20 minutes'),
+                                pg_temp.cut(d) + interval '2 hours');
+  perform pg_temp.ok('LG22 the plan does not run again', (pg_temp.sub(a)).status <> 'active');
+exception when others then perform pg_temp.ok('LG22 runs', false, sqlerrm);
+end $$;
+
+-- LG23 (Sol last check 4) a late notice of a resolved dispute does not reopen it; a resolve with no
+-- id still closes a dispute left open after another resolved
+do $$
+declare a uuid := pg_temp.acct('lg23'); ref text;
+begin
+  perform pg_temp.member(a, 'lg23', 990071301);
+  ref := pg_temp.buy_ref(a);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(2), 'DSP_lg23a');
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'resolved', false, null, pg_temp.t(3), 'DSP_lg23a');
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(3.2), 'DSP_lg23x');
+  perform billing.record_dispute(ref, 'charge.dispute.remind', 'awaiting-merchant-feedback', false, null, pg_temp.t(3.5), 'DSP_lg23a');
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'resolved', false, null, pg_temp.t(3.7), 'DSP_lg23x');
+  perform pg_temp.eq('LG23 a late notice of a resolved dispute does not reopen it', pg_temp.st(a, pg_temp.t(3.7), 'dispute_open'), 'false');
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(4), 'DSP_lg23b');
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(4), 'DSP_lg23c');
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'resolved', false, null, pg_temp.t(5), 'DSP_lg23c');
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'resolved', false, null, pg_temp.t(6), null);
+  perform pg_temp.eq('LG23 a resolve with no id closes the one left', pg_temp.st(a, pg_temp.t(6), 'dispute_open'), 'false');
+exception when others then perform pg_temp.ok('LG23 runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;

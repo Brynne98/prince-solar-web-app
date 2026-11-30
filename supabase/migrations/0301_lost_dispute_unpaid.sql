@@ -7,6 +7,10 @@
 alter table billing.invoices drop constraint invoices_kind_check;
 alter table billing.invoices add constraint invoices_kind_check
   check (kind in ('purchase', 'renewal', 'upgrade', 'card_check', 'owed'));
+-- a renewal paid while money taken back is owed goes back (it is paid after the money taken back)
+alter table billing.refunds drop constraint refunds_reason_check;
+alter table billing.refunds add constraint refunds_reason_check
+  check (reason in ('stale', 'duplicate', 'unknown_account', 'wrong_amount', 'card_check', 'manual', 'reversed', 'owed_first'));
 -- one bill per loss: the try and the dispute (or the reversal)
 create unique index invoices_owed_once on billing.invoices (period_key) where kind = 'owed';
 
@@ -74,10 +78,10 @@ begin
   if s.id is null or s.status = 'active' or (s.status = 'ended' and not p_revive) then return; end if;
   -- paid after day 15 (the job not run yet): kept, but the plan ends as if the job had run first
   if s.status = 'past_due' and p_at > billing.sub_cutoff(s.id) then return; end if;
-  -- the plan runs again only when nothing else of it is unpaid: no other money taken back, no
-  -- renewal fallen due. Else it stays past due in the same window (no new 15 days).
-  if s.period_end <= p_at or exists (select 1 from billing.invoices x where x.account = p_inv.account
-                                         and x.kind = 'owed' and x.status = 'open') then
+  -- the plan runs again only when nothing else of it is unpaid: no other money taken back (nor
+  -- one paid only after day 15), no renewal fallen due. Else it stays past due in the same window.
+  if s.period_end <= p_at or exists (select 1 from billing.invoices x where x.account = p_inv.account and x.kind = 'owed'
+                                         and x.id <> p_inv.id and (x.status = 'open' or x.paid_at > billing.sub_cutoff(s.id))) then
     return;
   end if;
   update billing.subscriptions set status = 'active', past_due_since = null, ended_at = null, version = version + 1
@@ -197,7 +201,8 @@ begin
   select * into att from billing.payment_attempts where id = att.id for update;
   -- final per dispute: the same dispute again changes nothing; a new dispute (another id) on
   -- the same payment is its own
-  if att.dispute_resolved_at is not null and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
+  if att.dispute_resolved_at is not null and not att.dispute_open
+     and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
     return jsonb_build_object('action', 'again', 'status', att.dispute_status);
   end if;
   update billing.payment_attempts
@@ -209,18 +214,17 @@ begin
     perform billing.log_event(inv.account, p_at, 'paystack', 'dispute', null,
                               jsonb_build_object('reference', p_reference, 'dispute', p_dispute_id, 'event', p_event,
                                                  'status', p_status, 'lost', p_lost));
-    -- open while any dispute on this payment is: one whose latest notice is not a resolve (a
-    -- resolve with no dispute id closes every one before it)
+    -- open while any dispute on this payment is: one with a notice and no resolve (a dispute id is
+    -- final once resolved, so a late notice of it changes nothing), and no resolve with no id after it
     update billing.payment_attempts set dispute_open = exists (
-      select 1 from (select distinct on (coalesce(e.after->>'dispute', '')) e.after->>'event' ev, e.at, e.id
-                       from billing.account_events e
-                      where e.account = inv.account and e.kind = 'dispute' and e.after->>'reference' = p_reference
-                      order by coalesce(e.after->>'dispute', ''), e.at desc, e.id desc) x
-       where x.ev <> 'charge.dispute.resolve'
+      select 1 from billing.account_events e
+       where e.account = inv.account and e.kind = 'dispute' and e.after->>'reference' = p_reference
+         and e.after->>'event' <> 'charge.dispute.resolve'
          and not exists (select 1 from billing.account_events r
-                          where r.account = inv.account and r.kind = 'dispute' and r.after->>'reference' = p_reference
-                            and r.after->>'dispute' is null and r.after->>'event' = 'charge.dispute.resolve'
-                            and (r.at, r.id) > (x.at, x.id)))
+                          where r.account = e.account and r.kind = 'dispute' and r.after->>'reference' = p_reference
+                            and r.after->>'event' = 'charge.dispute.resolve'
+                            and ((e.after->>'dispute' is not null and r.after->>'dispute' = e.after->>'dispute')
+                                 or (r.after->>'dispute' is null and (r.at, r.id) > (e.at, e.id)))))
      where id = att.id
     returning * into att;
   end if;
@@ -365,7 +369,7 @@ begin
       -- money taken back is paid before any renewal (B19): a renewal paid while it is owed goes
       -- back, and the job charges the renewal once the money taken back is paid
       when inv.kind = 'renewal' and exists (select 1 from billing.invoices x where x.account = a.id
-                                               and x.kind = 'owed' and x.status = 'open') then 'stale'
+                                               and x.kind = 'owed' and x.status = 'open') then 'owed_first'
       when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
       -- the clock wins: a plan past its cancel date or day 15 is over even if the job has not run
       when inv.kind = 'purchase' and (billing.account_status(a.id, paid)).sub is not null then 'stale'
@@ -568,9 +572,11 @@ begin
     if due_from is null then return null; end if;
   end if;
   -- this step tried already (only the job's own tries count: a card page the owner left
-  -- open does not stop a retry), or a charge may still be taking money (verified first)
-  if exists (select 1 from billing.payment_attempts
+  -- open does not stop a retry, nor a payment refunded because money taken back was owed),
+  -- or a charge may still be taking money (verified first)
+  if exists (select 1 from billing.payment_attempts pa
               where invoice = inv.id and status <> 'void'
+                and not exists (select 1 from billing.refunds rf where rf.attempt = pa.id and rf.reason = 'owed_first')
                 and ((channel in ('saved_card', 'none') and created_at >= due_from) or status in ('created', 'unknown'))) then
     return null;
   end if;
