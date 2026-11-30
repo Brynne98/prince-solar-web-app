@@ -204,6 +204,8 @@ begin
   perform pg_temp.rd(p, 'E1', t, t - 5, 230); perform pg_temp.rd(q, 'E2', t, t - 5, 230);
   perform pg_temp.st(p, t); perform pg_temp.st(q, t);
   update public.plant_config set has_grid = false, features_source = 'user' where plant_id = q;
+  -- the trigger's build runs at the real clock, which is before noon in the morning: build at noon
+  perform pg_temp.st(q, t);
   -- first state taken silently, then off: q is a plant with "Uses the grid" off
   perform private.email_plant_apply(p, t, '{"present": true}'); perform private.email_plant_apply(q, t, '{"present": true}');
   perform private.email_plant_apply(p, t + 60, '{"present": true}'); perform private.email_plant_apply(q, t + 60, '{"present": true}');
@@ -752,12 +754,56 @@ begin
   perform pg_temp.ok('SOLAR-715 the 5-minute work falls on each plant''s own second',
     extract(epoch from due1)::bigint % 300 = p % 300 or extract(epoch from due2)::bigint % 300 = q % 300,
     format('%s %s / %s %s', p % 300, extract(epoch from due1)::bigint % 300, q % 300, extract(epoch from due2)::bigint % 300));
+  -- a brand month row synced again (a correction) reaches year and lifetime at the next build
+  want := (select (s2->'figures'->'lifetime'->>'pv')::numeric from (select pg_temp.st(p, t) as s2) z);
+  update public.plant_energy set pv_kwh = 330, synced_at = clock_timestamp() where plant_id = p and bucket = 'month';
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-715 a corrected brand month row reaches lifetime', (s->'figures'->'lifetime'->>'pv')::numeric = want + 30,
+    format('%s want %s', s->'figures'->'lifetime'->>'pv', want + 30));
+  -- a month whose day rows are not all there counts the brand's month row, when it has one
+  if extract(day from d - 40) > 1 then
+    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+    values (p, 'month', date_trunc('month', d - 40)::date, 999, 900, 100, 0, 0, 0, clock_timestamp());
+    n := (select count(*) from plants.day_energy e where e.plant_id = p and date_trunc('month', e.day) = date_trunc('month', d - 40));
+    s := pg_temp.st(p, t + 120);
+    perform pg_temp.ok('SOLAR-715 a month with missing days counts the brand''s row', (s->'figures'->'lifetime'->>'pv')::numeric = want + 30 + 999 - n * 10,
+      format('%s want %s', s->'figures'->'lifetime'->>'pv', want + 30 + 999 - n * 10));
+  end if;
+  -- a reader's save leaves stale trends to the job, due at once
+  update plants.now set trends_at = pg_temp.at(t - 900) where plant = p;
+  perform plants.now_save(p, pg_temp.at(t + 180), false, false);
+  perform pg_temp.ok('SOLAR-715 trends left by a reader''s save are due now',
+    (select due_at <= pg_temp.at(t + 181) and trends_at = pg_temp.at(t - 900) from plants.now where plant = p));
+  -- a past day older than the 30: its figures from its day row, with the day's reply
+  perform set_config('request.jwt.claims', json_build_object('sub', (select user_id from plants.logins where id = pg_temp.login(p)), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  f := public.api_history(d - 35, p);
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.ok('SOLAR-715 a past day''s reply carries its day row', (f->'figures'->>'pv')::numeric = 10
+    and (f->'figures'->'flows'->>'pvHome')::numeric = 6, f->>'figures');
+  perform pg_temp.ok('SOLAR-715 a report waits for yesterday''s row with its last uploads',
+    not public.day_rows_ready(q, d - 1) or not exists (select 1 from public.agg_minute a where a.plant_id = q and a.ts >= d0 - 86400 and a.ts < d0));
+  perform pg_temp.ok('SOLAR-715 a finished day row is ready', public.day_rows_ready(p, d - 2));
   -- the emails' span: the same days, the same formula
   f := public.period_figures(p, d - 7, d - 1);
   perform pg_temp.ok('SOLAR-715 the emails sum the same day rows', (f->>'made_kwh')::numeric = 80 and (f->>'import_kwh')::numeric = 14
     and (f->>'saved_rand')::numeric = 126 and (f->>'independence_pct')::numeric = 75, f::text);
   perform pg_temp.ok('SOLAR-715 the emails: independence 0 with no home use', (public.period_figures(q, d - 7, d - 1)->>'independence_pct')::numeric = 0);
   perform pg_temp.ok('SOLAR-715 the emails'' days are the day rows', (select count(*) from public.plant_days(p, d - 7, d - 1)) = 7);
+end $$;
+do $$
+declare t bigint := pg_temp.noon(); d date := public.today_tz((select tz.z from tz)); s jsonb;
+        r bigint := pg_temp.plant('990715103', 'Fresh');
+begin
+  -- a fresh link: no day rows yet, the brand's month row so far; the month shows the larger of it and today
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+  values (r, 'month', date_trunc('month', d)::date, 300, 200, 50, 0, 0, 0, now());
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select r, m, 1200, 600, 0, 0, 'poller' from generate_series(t - 3600, t - 60, 60) m;
+  s := pg_temp.st(r, t);
+  perform pg_temp.ok('SOLAR-715 a fresh link''s month: the brand''s month row', (s->'figures'->'month'->>'pv')::numeric = 300
+    and (s->'figures'->'year'->>'pv')::numeric >= 300 and (s->'figures'->'week'->>'pv')::numeric < 300, s->>'figures');
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

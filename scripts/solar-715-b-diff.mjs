@@ -51,7 +51,7 @@ const plants = q(`select n.plant, n.answer->>'tz' as tz, n.answer->>'day' as tod
                          c.tariff_import as rate
                     from plants.now n left join public.plant_config c on c.plant_id = n.plant
                    order by 1`);
-let bad = 0, checks = 0;
+let bad = 0, checks = 0, sliceNone = 0;
 const out = [];
 const cmp = (p, what, a, b) => { checks++; if (a !== b) { bad++; out.push(`${p} ${what}: before ${a} now ${b}`); } };
 
@@ -122,8 +122,9 @@ for (const p of plants) {
     const lo = Number(q(`select extract(epoch from ('${d}'::date::timestamp at time zone '${z}'))::bigint as lo`)[0].lo);
     for (const k of ['today', 'week', 'month', 'year']) {
       const nt = trends[k];
-      if (!nt || nt.none) continue;   // none: the slice's coverage, the same function before and after
+      if (!nt) continue;
       const cs = k === 'today' ? d : k === 'week' ? weekStart(d) : k === 'month' ? d.slice(0, 8) + '01' : d.slice(0, 5) + '01-01';
+      if (nt.why === 'no-day') { checks++; continue; }
       const pa = k === 'today' ? addDays(d, -1) : k === 'week' ? addDays(d, -7) : sameDay(d, k === 'month' ? 1 : 12);
       const ps = k === 'today' ? addDays(d, -1) : k === 'week' ? addDays(cs, -7) : k === 'month' ? monthsBack(d, 1) : (Number(d.slice(0, 4)) - 1) + '-01-01';
       const sl = q(`with w as (select extract(epoch from ('${pa}'::date::timestamp at time zone '${z}'))::bigint lo,
@@ -141,6 +142,9 @@ for (const p of plants) {
       const curF = cs < d ? span(cs, addDays(d, -1)) : { pv: 0, ld: 0, imp: 0, n: 0 };
       const prvF = ps < pa ? span(ps, addDays(pa, -1)) : { pv: 0, ld: 0, imp: 0, n: 0 };
       if (prvF.n < (Date.parse(pa) - Date.parse(ps)) / 86400e3) { cmp(id, k + ' trend', 'none', badge(nt)); continue; }
+      // none with the finished days complete: the matching slice's coverage, plants.slice_coverage
+      // before and after; not repeated here, so counted, not compared
+      if (nt.none) { if (!nt.why) sliceNone++; continue; }
       // today at the moment the trend was worked out, as its slice of the minute rows
       const tq = q(`select coalesce(sum(pv_w), 0) / 60000.0 pv, coalesce(sum(load_w), 0) / 60000.0 ld, coalesce(sum(greatest(grid_w, 0)), 0) / 60000.0 imp
                       from public.agg_minute where plant_id = ${id} and ts >= ${lo} and ts <= ${p.tat}`)[0];
@@ -152,5 +156,5 @@ for (const p of plants) {
   }
 }
 console.log(out.join('\n'));
-console.log(`${plants.length} plants, ${checks} figures checked, ${bad} shown differently`);
+console.log(`${plants.length} plants, ${checks} figures checked, ${bad} shown differently; ${sliceNone} trends none by slice coverage, not compared`);
 process.exit(bad ? 1 : 0);

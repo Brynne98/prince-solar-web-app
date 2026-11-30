@@ -486,6 +486,12 @@ export type Database = {
 "chosen_plant_ids":
 { Args: { "p_user": string }; Returns: (number)[]
                            },
+"day_row":
+{ Args: { "p_day": string,"p_plant": number }; Returns: Json
+                           },
+"day_rows_ready":
+{ Args: { "p_day": string,"p_plant": number }; Returns: boolean
+                           },
 "day_start_epoch":
 { Args: { "d": string }; Returns: number
                            },

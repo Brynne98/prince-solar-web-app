@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_base jsonb DEFAULT NULL::jsonb, p_today jsonb DEFAULT NULL::jsonb, p_trends jsonb DEFAULT NULL::jsonb)
+CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_base jsonb DEFAULT NULL::jsonb, p_today jsonb DEFAULT NULL::jsonb, p_trends jsonb DEFAULT NULL::jsonb, p_raw double precision[] DEFAULT NULL::double precision[])
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -7,7 +7,8 @@ AS $function$
 -- SOLAR-715: every energy figure a plant shows, from one place. The finished days come from
 -- plants.now_base (p_base; worked out here when none is given for the day), today from
 -- plants.now_build's minute sums (p_today: answer.today; read from plants.now when no base is
--- given either). Saved and independence: plants.day_ratios only.
+-- given either; p_raw: today's pv, load, imp unrounded, for the trends, as the matching slice is).
+-- Saved and independence: plants.day_ratios only.
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
 --   trends  D4: so far this period against the same slice of the one before, up to the same plant
@@ -66,8 +67,8 @@ begin
       end if;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
-      cur := array[(e->'cur'->>0)::float8 + coalesce(td[1], 0), (e->'cur'->>1)::float8 + coalesce(td[2], 0),
-                   (e->'cur'->>2)::float8 + coalesce(td[3], 0)];
+      cur := array[(e->'cur'->>0)::float8 + coalesce(p_raw[1], td[1], 0), (e->'cur'->>1)::float8 + coalesce(p_raw[2], td[2], 0),
+                   (e->'cur'->>2)::float8 + coalesce(p_raw[3], td[3], 0)];
       prv := array[(e->'prev'->>0)::float8 + mat.pv, (e->'prev'->>1)::float8 + mat.load, (e->'prev'->>2)::float8 + mat.imp];
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
@@ -86,10 +87,14 @@ begin
     end loop;
   end if;
 
-  -- today as now_build has it; each period its finished days plus today
+  -- today as now_build has it; each period its finished days plus today. A month with no day rows
+  -- yet (a fresh link) counts the larger of the brand's month row and today (mrow)
   out := jsonb_build_object('today', t, 'trends', trs, 'since', b->'since');
   foreach k in array array['week', 'month', 'year', 'lifetime'] loop
-    x := array(select (b->'tot'->k->>(i - 1))::float8 + coalesce(td[i], 0) from generate_series(1, 13) i);
+    x := array(select (b->'tot'->k->>(i - 1))::float8
+                      + case when k <> 'week' and i <= 6 and b->'mrow' <> 'null'
+                             then greatest((b->'mrow'->>(i - 1))::float8, coalesce(td[i], 0)) else coalesce(td[i], 0) end
+                 from generate_series(1, 13) i);
     select * into r from plants.day_ratios(x[2], x[3], rate);
     out := out || jsonb_build_object(k, jsonb_build_object(
       'pv', round(x[1]::numeric, 4), 'load', round(x[2]::numeric, 4), 'imp', round(x[3]::numeric, 4),

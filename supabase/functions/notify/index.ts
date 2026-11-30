@@ -207,6 +207,13 @@ async function historyPending(row: Row): Promise<boolean> {
   return (link != null && Date.now() - Date.parse(link.linked_at) < 600e3) || cfg === true || open;
 }
 
+/** A report sums the screens' day rows (plants.day_energy): it waits until the job has the
+ *  day before the report's day with its last uploads (SOLAR-715). Two days on it goes anyway. */
+async function dayRowsPending(row: Row): Promise<boolean> {
+  if (!row.plant_id || !row.data.today || local(row.tz).date > addDays(row.data.today, 2)) return false;
+  return !(await rpc<boolean>("day_rows_ready", { p_plant: row.plant_id, p_day: addDays(row.data.today, -1) }));
+}
+
 /** The plant's 60-days email is still on its way (0263). */
 const historyOpen = (user: string, plant: number) => rpc<boolean>("email_history_open", { p_user: user, p_plant: plant });
 
@@ -470,6 +477,9 @@ const rowOf = (m: MsgEmail): Row => ({ id: m.event_id, user_id: m.user_id, to_em
 export const bulkHold: Hold = async (row) => {
   if (row.kind.startsWith("report_") && await historyPending(row)) {
     return { hold_s: 600, error: "waits for history" };
+  }
+  if (row.kind.startsWith("report_") && await dayRowsPending(row)) {
+    return { hold_s: 600, error: "waits for day rows" };
   }
   if (row.kind === "history" && row.plant_id && await historyWaits(row)) {
     resync(row.plant_id);

@@ -20,9 +20,12 @@ AS $function$
   ),
   defs as (select * from (values ('PV','W','pv',1), ('Battery','W','battflip',2), ('Grid','W','grid',3), ('Load','W','load',4), ('SOC','%','soc',5)) as t(label, unit, field, ord))
   select case when (select c from n) = 0
-    then jsonb_build_object('date', (select day from d)::text, 'series', '[]'::jsonb, 'approx', true)
+    then jsonb_build_object('date', (select day from d)::text, 'series', '[]'::jsonb, 'approx', true,
+      'figures', public.day_row((select id from pl), (select day from d)))
     else jsonb_build_object(
       'date', (select day from d)::text,
+      -- a past day's figures: its day row alone (SOLAR-715); none for today, which is the answer's
+      'figures', public.day_row((select id from pl), (select day from d)),
       'gapMinutes', public.q_day_gap_minutes((select id from pl), (select day from d)),
       'recoveredMinutes', public.q_recovered_minutes((select id from pl), (select day from d)),
       'peak', public.q_day_peak((select id from pl), (select day from d)),

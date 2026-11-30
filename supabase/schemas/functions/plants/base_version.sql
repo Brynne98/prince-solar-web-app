@@ -1,0 +1,14 @@
+CREATE OR REPLACE FUNCTION plants.base_version(p_plant bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- what plants.now_base was built from (SOLAR-715): the day rows (newest build, count) and the
+  -- brand's month rows (newest sync, count). Any change builds the base again.
+  select jsonb_build_array(
+    (select max(e.built_at) from plants.day_energy e where e.plant_id = p_plant),
+    (select count(*) from plants.day_energy e where e.plant_id = p_plant),
+    (select max(pe.synced_at) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'),
+    (select count(*) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'))
+$function$;

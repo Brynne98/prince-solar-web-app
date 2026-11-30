@@ -218,8 +218,10 @@ begin
          ((n.sums->>'dischg')::float8 + coalesce(sum(greatest(-a.batt_w, 0)), 0)) / 60000.0 as dischg
     into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
   -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)
-  tick := (p_trends or o.trends_at is null)
-          and (o.trends_at is null or extract(epoch from o.trends_at) < slot or (o.trends_at at time zone tz)::date <> d);
+  -- a new day's trends at once, whoever builds it, so no minute shows today's figures with
+  -- yesterday's trends
+  tick := (o.trends_at is null or extract(epoch from o.trends_at) < slot or (o.trends_at at time zone tz)::date <> d)
+          and (p_trends or o.trends_at is null or (o.trends_at at time zone tz)::date <> d);
   -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
   -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
   if p_full or o.flows is null or o.flows->>'day' <> d::text or tick then
@@ -248,16 +250,18 @@ begin
   end if;
 
   -- SOLAR-715: every figure from one place (plants.now_figures). The finished days' part (n.base)
-  -- is worked out once a day, in the build that turns the day, and again when a day row changes
-  -- (a refill, the brand's finished row, a battery or grid setting: plants.day_energy_run)
+  -- is worked out once a day, in the build that turns the day, and again when its rows change
+  -- (plants.base_version: a day row built again by plants.day_energy_run after a refill, the
+  -- brand's finished row or a battery or grid setting; a brand month row synced)
   n.base := case when not p_full and o.base->>'day' = d::text
-                      and (o.base->>'v')::timestamptz is not distinct from
-                          (select max(e.built_at) from plants.day_energy e where e.plant_id = p_plant)
+                      and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
-  fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end);
+  fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
+                            case when t.k > 0 then array[t.pv, t.load, t.imp] end);
   n.trends := fig->'trends';
   n.trends_at := case when tick then p_at else o.trends_at end;
-  due := least(due, slot + 300);
+  -- trends left to the job by a reader's save are due now, not at the next slot
+  due := least(due, case when tick or extract(epoch from n.trends_at) >= slot then slot + 300 else now_s end);
 
   -- D5: a refill queued or running; today's gaps it is fetching, or that are lost for good
   fetching := exists (select 1 from history.days x where x.plant = p_plant and x.status = 'queued' and x.why = 'gap');
