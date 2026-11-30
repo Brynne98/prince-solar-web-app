@@ -98,12 +98,11 @@ begin
               and not exists (select 1 from billing.subscriptions x where x.account = a.id and x.started_at > s.started_at)
               and case inv.kind
                 when 'renewal' then inv.status = 'void'
-                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.status = 'open')
                   and not exists (select 1 from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
                                      and x.status <> 'void' and x.period_start >= inv.period_start and x.id <> inv.id)
                 when 'owed' then inv.status = 'open' and s.period_end > s.ended_at
-                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed'
-                                     and x.status = 'open' and x.id <> inv.id)
+                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.id <> inv.id
+                                     and (x.status = 'open' or x.paid_at > s.ended_at))
                 else false end;
     why := case
       when (p_tx->>'amount')::bigint is distinct from att.amount_minor
@@ -114,6 +113,10 @@ begin
       when exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual') then 'stale'
       when inv.status = 'paid' then 'duplicate'
       when inv.status <> 'open' and not revive then 'stale'
+      -- money taken back is paid before any renewal (B19): a renewal paid while it is owed goes
+      -- back, and the job charges the renewal once the money taken back is paid
+      when inv.kind = 'renewal' and exists (select 1 from billing.invoices x where x.account = a.id
+                                               and x.kind = 'owed' and x.status = 'open') then 'stale'
       when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
       -- the clock wins: a plan past its cancel date or day 15 is over even if the job has not run
       when inv.kind = 'purchase' and (billing.account_status(a.id, paid)).sub is not null then 'stale'

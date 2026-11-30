@@ -40,18 +40,29 @@ begin
   if att.dispute_resolved_at is not null and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
     return jsonb_build_object('action', 'again', 'status', att.dispute_status);
   end if;
-  -- another dispute still open on this payment stays the open one when this one resolves
-  if not (resolve and att.dispute_open and p_dispute_id is not null and att.dispute_id is not null and p_dispute_id <> att.dispute_id) then
-    update billing.payment_attempts
-       set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
-           dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
-     where id = att.id
-    returning * into att;
-  end if;
+  update billing.payment_attempts
+     set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
+         dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
+   where id = att.id
+  returning * into att;
   if inv.account is not null then
     perform billing.log_event(inv.account, p_at, 'paystack', 'dispute', null,
                               jsonb_build_object('reference', p_reference, 'dispute', p_dispute_id, 'event', p_event,
                                                  'status', p_status, 'lost', p_lost));
+    -- open while any dispute on this payment is: one whose latest notice is not a resolve (a
+    -- resolve with no dispute id closes every one before it)
+    update billing.payment_attempts set dispute_open = exists (
+      select 1 from (select distinct on (coalesce(e.after->>'dispute', '')) e.after->>'event' ev, e.at, e.id
+                       from billing.account_events e
+                      where e.account = inv.account and e.kind = 'dispute' and e.after->>'reference' = p_reference
+                      order by coalesce(e.after->>'dispute', ''), e.at desc, e.id desc) x
+       where x.ev <> 'charge.dispute.resolve'
+         and not exists (select 1 from billing.account_events r
+                          where r.account = inv.account and r.kind = 'dispute' and r.after->>'reference' = p_reference
+                            and r.after->>'dispute' is null and r.after->>'event' = 'charge.dispute.resolve'
+                            and (r.at, r.id) > (x.at, x.id)))
+     where id = att.id
+    returning * into att;
   end if;
   if not (resolve and coalesce(p_lost, false)) then return jsonb_build_object('action', 'recorded'); end if;
   return billing.money_back(att, inv, p_amount, 'dispute_lost', coalesce(p_dispute_id, 'dispute'), p_at);

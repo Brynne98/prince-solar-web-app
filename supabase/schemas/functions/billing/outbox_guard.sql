@@ -38,7 +38,7 @@ begin
     when 'card_update', 'payment_due' then
       if inv.status is distinct from 'open' then return 'bill settled'; end if;
       -- money taken back with no plan running: due until paid, card or not
-      if inv.kind = 'owed' and st.state not in ('active', 'past_due') then return null; end if;
+      if inv.kind = 'owed' and st.sub is null then return null; end if;
       if (billing.active_method(o.account)).id is not null then return 'card replaced'; end if;
       if st.state <> 'past_due' then return 'not past due'; end if;
       if st.plan_ends_at <= p_at then return 'past the pay-by date'; end if;

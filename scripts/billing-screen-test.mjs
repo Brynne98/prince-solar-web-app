@@ -354,6 +354,7 @@ test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, neve
   eq(T().notices(unpaid({ past_due_reason: 'no_card', due_bill: back }))[0].title, 'Payment due');
   const loose = T().mail({ key: 'payment_due', state: { ...ended, plan_ends_at: null }, bill: owed });
   eq([loose.title, loose.parts[0].lead], ['Pay R99', 'Your bank took back R99 you paid us. Pay it to start a plan again.']);
+  eq(T().mail({ key: 'payment_due', state: { ...ended, plan_ends_at: null }, bill: { ...owed, id: 'b2' } }).parts[1].button.bill, 'b2');
 });
 test('reminder 3 days before an unpaid plan ends: title and button only (SOLAR-654)', () => {
   const bill = { kind: 'renewal', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081' };

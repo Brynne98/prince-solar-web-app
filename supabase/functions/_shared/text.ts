@@ -559,7 +559,7 @@ export type MailPart =
 export type Mail = { subject: string; title: string; sub?: string; parts: MailPart[]; reminder?: boolean };
 export type MailInput = {
   key: string; state: AccountState;
-  bill?: { kind: string; plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number; currency: string;
+  bill?: { id?: string; kind: string; plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number; currency: string;
     next_amount_minor: number; period_start: Iso | null; period_end: Iso | null; paid_at: Iso | null; reference: string | null;
     card_type: string | null; last4: string | null;
     /** an upgrade that bought a new period at the payment (monthly to yearly, SOLAR-675) */
@@ -626,7 +626,7 @@ export function mail(m: MailInput): Mail | null {
       const owed = b?.kind === "owed";
       // money taken back with no plan running: due, with no date to keep readings by
       if (owed && !s.plan_ends_at) return { subject: "Your payment is due", title: `Pay ${amount}`,
-        parts: [{ lead: `${takenBack(amount)} Pay it to start a plan again.` }, { button: { label: billing.pay, page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }] };
+        parts: [{ lead: `${takenBack(amount)} Pay it to start a plan again.` }, { button: { label: billing.pay, page: "pay", bill: b?.id ?? s.due_bill?.id } }, { note: "Or open Billing in the app." }] };
       const title = `Pay ${amount}${plan !== ends && !owed ? ` for ${plan}` : ""} by ${day(s, s.plan_ends_at)} to keep your readings`;
       const what = owed ? "Your" : `Your ${plan}`, back = owed ? `${takenBack(amount)} ` : "";
       const saved = card(b?.card_type, b?.last4) ?? "saved card";

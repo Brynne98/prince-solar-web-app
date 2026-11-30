@@ -15,17 +15,15 @@ insert into billing.invoices (account, subscription, kind, status, plan, interva
 select i.account,
        (select s.id from billing.subscriptions s where s.account = i.account and s.status in ('active', 'past_due')
          order by s.started_at desc limit 1),
-       'owed', 'open', i.plan, i.interval, i.amount_owed_minor, i.currency, 'owed:' || i.id || ':before-0300', now()
+       'owed', 'open', i.plan, i.interval, i.amount_owed_minor, i.currency, 'owed:' || i.id || ':before-0301', now()
   from billing.invoices i
  where i.amount_owed_minor > 0 and i.account is not null and i.plan is not null;
 update billing.subscriptions s set status = 'past_due', past_due_since = now(), version = s.version + 1
  where s.status = 'active' and exists (select 1 from billing.invoices i where i.subscription = s.id and i.kind = 'owed' and i.status = 'open');
--- the card each old loss came from is not charged again, and a quote made before this goes stale
-update billing.payment_methods pm
-   set active = false, disabled_reason = case when pa.status = 'reversed' then 'reversed' else 'dispute' end
-  from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
- where i.amount_owed_minor > 0 and pa.payment_method = pm.id and pm.active
-   and (pa.dispute_resolved_at is not null or pa.status = 'reversed');
+-- the card an old loss came from is not charged again (an old copied try may not name it, so the
+-- account's saved card goes; a new card is asked for), and a quote made before this goes stale
+update billing.payment_methods pm set active = false, disabled_reason = 'dispute'
+ where pm.active and exists (select 1 from billing.invoices i where i.account = pm.account and i.amount_owed_minor > 0);
 update billing.accounts a set version = a.version + 1
  where exists (select 1 from billing.invoices i where i.account = a.id and i.amount_owed_minor > 0);
 alter table billing.invoices drop column amount_owed_minor;
@@ -54,11 +52,11 @@ CREATE OR REPLACE FUNCTION billing.card_page_end(p_att billing.payment_attempts,
  STABLE
  SET search_path TO 'billing', 'pg_temp'
 AS $function$
-  -- when a card page with no final answer is failed, so nothing waits on it for ever: a renewal's,
-  -- opened before its plan's cutoff, a day after the cutoff (0248); a money-back page a day after
-  -- the cutoff, or a day after it opened when that was later or no plan runs. Other pages: never.
+  -- when a card page with no final answer is failed, so nothing waits on it for ever: a renewal's
+  -- a day after its plan's cutoff (0248), or after it opened if later (none while the plan has no
+  -- cutoff); a money-back page the same, or a day after it opened when no plan runs. Others: never.
   select case p_inv.kind
-    when 'renewal' then case when p_att.created_at < c then c + interval '24 hours' end
+    when 'renewal' then case when c is not null then greatest(p_att.created_at, c) + interval '24 hours' end
     when 'owed' then greatest(p_att.created_at, coalesce(c, p_att.created_at)) + interval '24 hours'
   end
     from (select billing.sub_cutoff(p_inv.subscription) c) x
@@ -202,18 +200,29 @@ begin
   if att.dispute_resolved_at is not null and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
     return jsonb_build_object('action', 'again', 'status', att.dispute_status);
   end if;
-  -- another dispute still open on this payment stays the open one when this one resolves
-  if not (resolve and att.dispute_open and p_dispute_id is not null and att.dispute_id is not null and p_dispute_id <> att.dispute_id) then
-    update billing.payment_attempts
-       set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
-           dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
-     where id = att.id
-    returning * into att;
-  end if;
+  update billing.payment_attempts
+     set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
+         dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
+   where id = att.id
+  returning * into att;
   if inv.account is not null then
     perform billing.log_event(inv.account, p_at, 'paystack', 'dispute', null,
                               jsonb_build_object('reference', p_reference, 'dispute', p_dispute_id, 'event', p_event,
                                                  'status', p_status, 'lost', p_lost));
+    -- open while any dispute on this payment is: one whose latest notice is not a resolve (a
+    -- resolve with no dispute id closes every one before it)
+    update billing.payment_attempts set dispute_open = exists (
+      select 1 from (select distinct on (coalesce(e.after->>'dispute', '')) e.after->>'event' ev, e.at, e.id
+                       from billing.account_events e
+                      where e.account = inv.account and e.kind = 'dispute' and e.after->>'reference' = p_reference
+                      order by coalesce(e.after->>'dispute', ''), e.at desc, e.id desc) x
+       where x.ev <> 'charge.dispute.resolve'
+         and not exists (select 1 from billing.account_events r
+                          where r.account = inv.account and r.kind = 'dispute' and r.after->>'reference' = p_reference
+                            and r.after->>'dispute' is null and r.after->>'event' = 'charge.dispute.resolve'
+                            and (r.at, r.id) > (x.at, x.id)))
+     where id = att.id
+    returning * into att;
   end if;
   if not (resolve and coalesce(p_lost, false)) then return jsonb_build_object('action', 'recorded'); end if;
   return billing.money_back(att, inv, p_amount, 'dispute_lost', coalesce(p_dispute_id, 'dispute'), p_at);
@@ -338,12 +347,11 @@ begin
               and not exists (select 1 from billing.subscriptions x where x.account = a.id and x.started_at > s.started_at)
               and case inv.kind
                 when 'renewal' then inv.status = 'void'
-                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.status = 'open')
                   and not exists (select 1 from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
                                      and x.status <> 'void' and x.period_start >= inv.period_start and x.id <> inv.id)
                 when 'owed' then inv.status = 'open' and s.period_end > s.ended_at
-                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed'
-                                     and x.status = 'open' and x.id <> inv.id)
+                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.id <> inv.id
+                                     and (x.status = 'open' or x.paid_at > s.ended_at))
                 else false end;
     why := case
       when (p_tx->>'amount')::bigint is distinct from att.amount_minor
@@ -354,6 +362,10 @@ begin
       when exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual') then 'stale'
       when inv.status = 'paid' then 'duplicate'
       when inv.status <> 'open' and not revive then 'stale'
+      -- money taken back is paid before any renewal (B19): a renewal paid while it is owed goes
+      -- back, and the job charges the renewal once the money taken back is paid
+      when inv.kind = 'renewal' and exists (select 1 from billing.invoices x where x.account = a.id
+                                               and x.kind = 'owed' and x.status = 'open') then 'stale'
       when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
       -- the clock wins: a plan past its cancel date or day 15 is over even if the job has not run
       when inv.kind = 'purchase' and (billing.account_status(a.id, paid)).sub is not null then 'stale'
@@ -490,35 +502,6 @@ begin
                               jsonb_build_object('invoice', inv.id, 'reference', att.reference), msg);
   end if;
   return jsonb_build_object('action', 'pending', 'pay_url', (select pay_url from billing.payment_attempts where id = att.id));
-end $function$;
-;
-
-CREATE OR REPLACE FUNCTION billing.apply_renewal(p_inv billing.invoices, p_at timestamp with time zone)
- RETURNS void
- LANGUAGE plpgsql
- SET search_path TO 'billing', 'pg_temp'
-AS $function$
-declare
-  dropped bigint[];
-  unpaid boolean := exists (select 1 from billing.invoices where account = p_inv.account and kind = 'owed' and status = 'open');
-begin
-  -- money taken back still unpaid keeps the plan past due, in its window (B19)
-  update billing.subscriptions
-     set status = case when unpaid then 'past_due' else 'active' end,
-         past_due_since = case when unpaid then coalesce(past_due_since, p_at) end, ended_at = null, price = p_inv.price, plan = p_inv.plan, interval = p_inv.interval,
-         amount_minor = p_inv.plan_amount_minor, extra_place_minor = p_inv.extra_place_minor,
-         extra_places = p_inv.extra_places, period_start = p_inv.period_start, period_end = p_inv.period_end,
-         next_price = null, next_extra_places = null, version = version + 1
-   where id = p_inv.subscription;
-  -- a booked downgrade: the plants picked to drop go now
-  dropped := array(select plant from billing.seats
-                    where account = p_inv.account and closed_at is null and drop_at_period_end order by plant);
-  if cardinality(dropped) > 0 then
-    perform billing.lock_plants(dropped);
-    update billing.seats set closed_at = p_at, close_reason = 'dropped', drop_at_period_end = false
-     where account = p_inv.account and closed_at is null and drop_at_period_end;
-    perform plants.bump(dropped);
-  end if;
 end $function$;
 ;
 
@@ -739,8 +722,8 @@ begin
     -- past the cutoff and still running: a payment on it is being checked
     if st.plan_ends_at <= p_at then raise exception 'a payment is already in progress' using errcode = '22023'; end if;
   end if;
-  -- no new plan while money taken back is owed (B19): it is paid first
-  if inv.kind = 'purchase' and exists (select 1 from billing.invoices where account = inv.account and kind = 'owed' and status = 'open') then
+  -- no new plan or renewal while money taken back is owed (B19): it is paid first
+  if inv.kind in ('purchase', 'renewal') and exists (select 1 from billing.invoices where account = inv.account and kind = 'owed' and status = 'open') then
     raise exception 'money is owed: pay it first' using errcode = '22023';
   end if;
   -- a new plan waits for a renewal paid before its plan ended (before the cached page below)
@@ -1161,7 +1144,7 @@ begin
     when 'card_update', 'payment_due' then
       if inv.status is distinct from 'open' then return 'bill settled'; end if;
       -- money taken back with no plan running: due until paid, card or not
-      if inv.kind = 'owed' and st.state not in ('active', 'past_due') then return null; end if;
+      if inv.kind = 'owed' and st.sub is null then return null; end if;
       if (billing.active_method(o.account)).id is not null then return 'card replaced'; end if;
       if st.state <> 'past_due' then return 'not past due'; end if;
       if st.plan_ends_at <= p_at then return 'past the pay-by date'; end if;
@@ -1223,6 +1206,69 @@ begin
       end if;
   end case;
   return null;
+end $function$;
+;
+
+CREATE OR REPLACE FUNCTION billing.mail_facts(q email_queue, p_at timestamp with time zone)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare
+  o billing.mail := billing.mail_of(q);
+  inv billing.invoices;
+  att billing.payment_attempts;
+  pm billing.payment_methods;
+begin
+  -- What a billing email says, read when it is sent (was outbox_take, SOLAR-641): the account's
+  -- state now, and the frozen bill a receipt reads.
+  if o.invoice is not null then
+    select * into inv from billing.invoices where id = o.invoice;
+    select * into att from billing.payment_attempts where invoice = inv.id and status in ('success', 'failed')
+     order by (status = 'success') desc, created_at desc limit 1;
+    -- a failed or refused try's email names that try's card; card_update rows queued before
+    -- 0248 have no ref: the latest refused saved-card try on the bill
+    if o.key in ('payment_failed', 'card_update', 'payment_due') then
+      select * into att from billing.payment_attempts where invoice = inv.id and id::text = o.ref;
+      if att.id is null and o.key = 'card_update' then
+        select * into att from billing.payment_attempts where invoice = inv.id and channel = 'saved_card' and hard_decline
+         order by created_at desc limit 1;
+      end if;
+    end if;
+    if att.payment_method is not null then select * into pm from billing.payment_methods where id = att.payment_method; end if;
+  end if;
+  return jsonb_build_object(
+    'billing', true,
+    'reminder', (select k.reminder from billing.outbox_kinds k where k.key = o.key),
+    'state', billing.screen_state(o.account, p_at),
+    'bill', case when inv.id is not null then jsonb_build_object(
+              'id', inv.id, 'kind', inv.kind, 'plan', inv.plan, 'plan_name', inv.plan_name,
+              'interval', inv.interval, 'amount_minor', inv.amount_minor, 'currency', inv.currency,
+              'next_amount_minor', case when inv.next_interval is not null
+                then (select np.amount_minor + inv.extra_places * np.extra_place_minor
+                        from billing.price_keeping_offer(inv.plan, (select market from billing.accounts where id = inv.account),
+                                                         inv.next_interval, inv.offer, inv.paid_at) np)
+                else inv.plan_amount_minor + inv.extra_places * inv.extra_place_minor end,
+              'starts_now', inv.kind = 'upgrade' and inv.period_key like '%@%',
+              'period_start', inv.period_start, 'period_end', inv.period_end, 'paid_at', inv.paid_at,
+              'reference', att.reference, 'card_type', pm.card_type, 'last4', pm.last4) end,
+    'refund', (select jsonb_build_object('amount_minor', coalesce(r.amount_minor, pa.amount_minor), 'currency',
+                       coalesce(r.currency, pa.currency), 'reference', r.reference, 'reason', r.reason,
+                       'paid_at', pa.settled_at, 'paid_minor', pa.amount_minor,
+                       -- the card the refunded payment came from, not the one saved now
+                       'card_type', rpm.card_type, 'last4', rpm.last4)
+                 from billing.refunds r left join billing.payment_attempts pa on pa.id = r.attempt
+                 left join billing.payment_methods rpm on rpm.id = pa.payment_method
+                where o.key = 'refund' and r.id = o.ref::uuid),
+    -- a plan's end: its date, why, and whether a renewal payment was never answered
+    'ended', case when o.key = 'plan_ended' then billing.plan_ended_facts(o) end,
+    'event', (select jsonb_build_object('kind', e.kind, 'before', e.before, 'after', e.after)
+                from billing.account_events e where o.key in ('change_booked', 'change_undone') and e.id = o.ref::bigint),
+    'plant', (select jsonb_build_object('id', p.id, 'name', coalesce((select lp.plant_name from plants.list_info lp
+                       join plants.login_info l on l.id = lp.login where l.account = o.account and lp.plant = p.id limit 1),
+                       (select pu.plant_name from plants.user_plants pu where pu.plant_id = p.id and pu.user_id = q.user_id limit 1)))
+                from plants.plant_info p where o.key = 'history_deleted' and p.id = o.ref::bigint));
 end $function$;
 ;
 

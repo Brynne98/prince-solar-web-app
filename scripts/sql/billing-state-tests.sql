@@ -4457,7 +4457,7 @@ end $$;
 -- ===========================================================================
 -- LG the lost-dispute rebuild (SOLAR-683 g, B19, Q3): money taken back is unpaid, on any bill.
 -- A bill of its own per loss (kind owed), the plan past due, charged before any renewal on the
--- retry days, with every renewal protection. Each block fails on the code before 0300.
+-- retry days, with every renewal protection. Each block fails on the code before 0301.
 -- ===========================================================================
 create function pg_temp.buy_ref(p_acc uuid) returns text language sql as $$
   select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
@@ -4480,9 +4480,13 @@ begin
   ren := pg_temp.job(a, pe);                                     -- the renewal charge is at the bank
   r := pg_temp.lose(pg_temp.buy_ref(a), pe + interval '1 hour', 'DSP_lg1');
   perform pg_temp.eq('LG1 lost while a renewal is at the bank: past due', r->>'action', 'past_due');
-  perform pg_temp.eq('LG1 the renewal lands', pg_temp.answer(ren, 'ok', pe + interval '2 hours')->>'action', 'applied');
+  -- money taken back is paid before any renewal: the renewal that lands meanwhile goes back
+  perform pg_temp.eq('LG1 the renewal lands: refunded', pg_temp.answer(ren, 'ok', pe + interval '2 hours')->>'action', 'refund');
   r := billing.account_state(a, pe + interval '2 hours');
   perform pg_temp.eq('LG1 ... the plan stays past due', r->>'state', 'past_due');
+  perform pg_temp.fails('LG1 ... the renewal is not paid before it',
+    format('select billing.begin_attempt(%L, %L, %L)', (select id from billing.invoices where account = a and kind = 'renewal' and status = 'open'),
+           'card_page', pe + interval '3 hours'), 'money is owed');
   perform pg_temp.ok('LG1 ... the money is still owed', (r->>'owed_minor')::int > 0);
   perform pg_temp.eq('LG1 ... the bill due is the money taken back', r->'due_bill'->>'id', pg_temp.owed(a)::text);
   perform pg_temp.eq('LG1 ... its card stays off: the renewal on it does not switch it back on', r->>'card', null);
@@ -4555,7 +4559,7 @@ exception when others then perform pg_temp.ok('LG4 runs', false, sqlerrm);
 end $$;
 
 -- LG5 (Sol 6) one record of money owed: the bills. The old per-bill column is gone, so no debt
--- sits outside collection (0300 turns any left into bills)
+-- sits outside collection (0301 turns any left into bills)
 do $$
 begin
   perform pg_temp.ok('LG5 amount_owed_minor is gone', not exists (select 1 from information_schema.columns
@@ -4668,20 +4672,17 @@ begin
 exception when others then perform pg_temp.ok('LG11 runs', false, sqlerrm);
 end $$;
 
--- LG12 (Sol re-check 1) a renewal paid before day 15, heard after the job ended the plan while
+-- LG12 (Sol re-check 1) a renewal charged before the loss, heard after the job ended the plan while
 -- money taken back is still owed: the plan stays ended and the renewal is refunded (no error)
 do $$
-declare a uuid := pg_temp.acct('lg12'); pe timestamptz; d timestamptz; ren uuid; ref text; r jsonb;
+declare a uuid := pg_temp.acct('lg12'); pe timestamptz; d timestamptz; ref text; r jsonb;
 begin
   pe := pg_temp.member(a, 'lg12', 990070201);
-  d := pe - interval '10 days';
+  ref := pg_temp.job(a, pe);                                     -- the renewal charge is at the bank
+  d := pe + interval '1 hour';
   perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg12');
-  perform billing.run(pe + interval '1 hour');
-  ren := (select id from billing.invoices where account = a and kind = 'renewal' and status = 'open');
-  ref := billing.begin_attempt(ren, 'card_page', pg_temp.cut(d) - interval '1 hour')->>'reference';
-  perform pg_temp.answer(ref, 'pending', pg_temp.cut(d) - interval '30 minutes');
   perform billing.run(pg_temp.cut(d) + interval '25 hours');
-  r := billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pg_temp.cut(d) - interval '20 minutes'),
+  r := billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pe + interval '5 minutes'),
                              pg_temp.cut(d) + interval '26 hours');
   perform pg_temp.eq('LG12 renewal heard after the end, money still owed: refunded', r->>'action', 'refund');
   perform pg_temp.eq('LG12 ... the plan stays ended', (pg_temp.sub(a)).status, 'ended');
@@ -4727,6 +4728,9 @@ begin
   perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(2), 'DSP_lg15b');
   perform pg_temp.lose(ref, pg_temp.t(3), 'DSP_lg15a', 1000);
   perform pg_temp.eq('LG15 the other dispute is still open', pg_temp.st(a, pg_temp.t(3), 'dispute_open'), 'true');
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(3.1), 'DSP_lg15d');
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'resolved', false, null, pg_temp.t(3.2), 'DSP_lg15d');
+  perform pg_temp.eq('LG15 the later one won first: the earlier is still open (Sol 3rd check 4)', pg_temp.st(a, pg_temp.t(3.2), 'dispute_open'), 'true');
   perform pg_temp.lose(ref, pg_temp.t(4), 'DSP_lg15b', 2000);
   perform pg_temp.eq('LG15 ... its loss counts too', pg_temp.st(a, pg_temp.t(4), 'owed_minor'), '3000');
   perform pg_temp.eq('LG15 ... and none is open now', pg_temp.st(a, pg_temp.t(4), 'dispute_open'), 'false');
@@ -4758,6 +4762,55 @@ begin
   perform billing.verify_unanswered(ref, pe + interval '2 hours');
   perform pg_temp.ok('LG17 marked unanswered', (select verify_unanswered_at is not null from billing.payment_attempts where reference = ref));
 exception when others then perform pg_temp.ok('LG17 runs', false, sqlerrm);
+end $$;
+
+-- LG18 (Sol 3rd check 3) two money-back bills: one paid after day 15, the other paid before it and
+-- heard late: the plan does not come back (as when the late one was heard first)
+do $$
+declare a uuid := pg_temp.acct('lg18'); d timestamptz := pg_temp.t(2); ref text; first uuid; r jsonb;
+begin
+  perform pg_temp.member(a, 'lg18', 990070801);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg18a', 3000);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg18b', 1000);
+  first := pg_temp.owed(a);
+  ref := billing.begin_attempt(first, 'card_page', pg_temp.cut(d) - interval '1 hour')->>'reference';
+  perform pg_temp.answer(ref, 'pending', pg_temp.cut(d) - interval '30 minutes');
+  perform billing.run(pg_temp.cut(d) + interval '25 hours');
+  update billing.payment_attempts set claimed_until = pg_temp.cut(d) + interval '2 days' where reference = ref;   -- its page still in its lease
+  perform pg_temp.pay_page((select id from billing.invoices where account = a and kind = 'owed' and status = 'open' and id <> first),
+                           pg_temp.cut(d) + interval '25 hours');
+  r := billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pg_temp.cut(d) - interval '20 minutes'),
+                             pg_temp.cut(d) + interval '26 hours');
+  perform pg_temp.eq('LG18 the early one heard last: kept', r->>'action', 'applied');
+  perform pg_temp.eq('LG18 ... nothing owed', pg_temp.st(a, pg_temp.cut(d) + interval '26 hours', 'owed_minor'), '0');
+  perform pg_temp.eq('LG18 ... the plan stays ended', (pg_temp.sub(a)).status, 'ended');
+exception when others then perform pg_temp.ok('LG18 runs', false, sqlerrm);
+end $$;
+
+-- LG19 (Sol 3rd check 6) a renewal page opened after its plan's cutoff (the job late) fails a day
+-- after it opened, so it does not hold the account for ever
+do $$
+declare a uuid := pg_temp.acct('lg19'); pe timestamptz; ref text; e timestamptz;
+begin
+  pe := pg_temp.member(a, 'lg19', 990070901);
+  e := pe + interval '20 days';
+  ref := billing.begin_attempt((billing.pay_now(a, e)->>'invoice')::uuid, 'card_page', e)->>'reference';
+  perform pg_temp.answer(ref, 'pending', e);
+  perform billing.run(e + interval '1 hour');
+  perform pg_temp.eq('LG19 a day after it opened: failed', billing.verify_unanswered(ref, e + interval '25 hours')->>'action', 'failed');
+exception when others then perform pg_temp.ok('LG19 runs', false, sqlerrm);
+end $$;
+
+-- LG20 (Sol 3rd check 8) money taken back on an account read by a grant only: emailed as due
+do $$
+declare a uuid := pg_temp.acct('lg20'); pe timestamptz;
+begin
+  pe := pg_temp.member(a, 'lg20', 990071001);
+  perform billing.cancel(a, pg_temp.t(1));
+  insert into billing.grants (account, places, starts_at, reason) values (a, 2, pe + interval '1 day', 'state test');
+  perform pg_temp.lose(pg_temp.buy_ref(a), pe + interval '2 days', 'DSP_lg20');
+  perform pg_temp.eq('LG20 grant only: payment due goes', pg_temp.guard(a, 'payment_due', pe + interval '2 days'), 'send');
+exception when others then perform pg_temp.ok('LG20 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

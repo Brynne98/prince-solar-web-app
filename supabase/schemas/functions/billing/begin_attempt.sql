@@ -35,8 +35,8 @@ begin
     -- past the cutoff and still running: a payment on it is being checked
     if st.plan_ends_at <= p_at then raise exception 'a payment is already in progress' using errcode = '22023'; end if;
   end if;
-  -- no new plan while money taken back is owed (B19): it is paid first
-  if inv.kind = 'purchase' and exists (select 1 from billing.invoices where account = inv.account and kind = 'owed' and status = 'open') then
+  -- no new plan or renewal while money taken back is owed (B19): it is paid first
+  if inv.kind in ('purchase', 'renewal') and exists (select 1 from billing.invoices where account = inv.account and kind = 'owed' and status = 'open') then
     raise exception 'money is owed: pay it first' using errcode = '22023';
   end if;
   -- a new plan waits for a renewal paid before its plan ended (before the cached page below)
