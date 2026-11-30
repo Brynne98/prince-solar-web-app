@@ -27,7 +27,7 @@ begin
   if inv.status <> 'open' then raise exception 'this payment is no longer due' using errcode = '22023'; end if;
   -- a renewal is payable while its plan runs: past due, or active on its due day before the
   -- job (pay_now, a new card). Not between the cutoff and the job, when the bill is still open.
-  if inv.kind = 'renewal' then
+  if inv.kind in ('renewal', 'owed') then
     st := billing.account_status(inv.account, p_at);
     if st.state not in ('active', 'past_due') or st.sub is distinct from inv.subscription then
       raise exception 'this payment is no longer due' using errcode = '22023';
