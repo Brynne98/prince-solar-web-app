@@ -15,4 +15,5 @@ AS $function$
            'measured', e.measured)
     from plants.day_energy e
    where e.plant_id = public.my_plant(p_plant) and e.day = p_day
+     and p_day < (now() at time zone plants.tz(e.plant_id))::date
 $function$;
