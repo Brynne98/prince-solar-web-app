@@ -2731,6 +2731,7 @@ begin
   perform pg_temp.ok('U5 ... and the email is handed out', o.id = any (pg_temp.taken(c + interval '6 hours 3 minutes')));
   perform pg_temp.eq('U5 it says why: unpaid', billing.plan_ended_facts(pg_temp.mail(o.id))->>'reason', 'unpaid');
   perform pg_temp.eq('U5 ... and the payment is known not made', billing.plan_ended_facts(pg_temp.mail(o.id))->>'paid_unknown', 'false');
+  perform pg_temp.eq('U5 ... and nothing taken back was owed', billing.plan_ended_facts(pg_temp.mail(o.id))->>'owed_minor', '0');
 exception when others then perform pg_temp.ok('U5 runs', false, sqlerrm);
 end $$;
 
@@ -4560,6 +4561,23 @@ begin
     billing.verify_unanswered(ref, pg_temp.cut(d) + interval '25 hours')->>'action', 'failed');
   perform pg_temp.ok('LG4 ... no charge open', not billing.charge_open(a, pg_temp.cut(d) + interval '25 hours'));
 exception when others then perform pg_temp.ok('LG4 runs', false, sqlerrm);
+end $$;
+
+-- LG720 (SOLAR-720) a plan ended over money taken back: the ended email knows what was owed at
+-- the end, even when it is paid before the email goes
+do $$
+declare a uuid := pg_temp.acct('lg720'); d timestamptz := pg_temp.t(2); o pg_temp.bo;
+begin
+  perform pg_temp.member(a, 'lg720', 990072001);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg20', 3000);
+  perform billing.run(pg_temp.cut(d) + interval '1 hour');
+  perform pg_temp.eq('LG720 unpaid by the end: ended', (pg_temp.sub(a)).status, 'ended');
+  o := pg_temp.ob(a, 'plan_ended');
+  perform pg_temp.eq('LG720 the ended email says why: unpaid', billing.plan_ended_facts(pg_temp.mail(o.id))->>'reason', 'unpaid');
+  perform pg_temp.eq('LG720 ... and what was owed at the end', billing.plan_ended_facts(pg_temp.mail(o.id))->>'owed_minor', '3000');
+  perform pg_temp.eq('LG720 paid after the end', pg_temp.pay_page(pg_temp.owed(a), pg_temp.cut(d) + interval '2 hours')->>'action', 'applied');
+  perform pg_temp.eq('LG720 ... the email still says it was owed at the end', billing.plan_ended_facts(pg_temp.mail(o.id))->>'owed_minor', '3000');
+exception when others then perform pg_temp.ok('LG720 runs', false, sqlerrm);
 end $$;
 
 -- LG5 (Sol 6) one record of money owed: the bills. The old per-bill column is gone, so no debt

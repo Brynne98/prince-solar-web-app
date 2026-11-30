@@ -571,8 +571,9 @@ export type MailInput = {
     card_type: string | null; last4: string | null } | null;
   event?: { kind: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null } | null;
   plant?: { id: number; name: string | null } | null;
-  /** plan_ended: that ending's date, why, and whether a renewal card page never got a final answer. */
-  ended?: { ended_at: Iso | null; reason: string | null; paid_unknown: boolean } | null;
+  /** plan_ended: that ending's date, why, whether a renewal card page never got a final answer,
+   *  and the money taken back still owed at the end (SOLAR-720). */
+  ended?: { ended_at: Iso | null; reason: string | null; paid_unknown: boolean; owed_minor?: number } | null;
 };
 
 /** The chosen plants waiting to be deleted, grouped by their delete date, earliest first. A date
@@ -660,9 +661,10 @@ export function mail(m: MailInput): Mail | null {
       const e = m.ended, at = e?.ended_at ?? s.access_ended_at;
       // "It wasn't paid" only when no renewal payment made before the end is still unanswered
       const unpaid = e?.reason === "unpaid" && !e.paid_unknown;
-      // ended over money taken back that is still owed (SOLAR-720): say so, and pay it from here
-      const owed = unpaid && owedNote(s) ? s.due_bill! : null;
-      const why = owed ? `${takenBack($(owed.amount_minor, owed.currency))} It's still owed, so readings have stopped.`
+      // ended over money taken back (SOLAR-720): say so; still owed, pay it from here
+      const back = unpaid && e?.owed_minor ? e.owed_minor : 0;
+      const owed = back && owedNote(s) ? s.due_bill! : null;
+      const why = back ? `${takenBack($(back))} ${owed ? "It's still owed" : "It wasn't paid in time"}, so readings have stopped.`
         : unpaid ? "We didn't receive the renewal payment, so readings have stopped." : "Readings have stopped.";
       return { subject: `Your ${s.last_plan_name} plan has ended`,
         title: at ? `${s.last_plan_name} ended on ${day(s, at)}` : `Your ${s.last_plan_name} plan has ended`,

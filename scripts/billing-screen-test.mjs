@@ -385,12 +385,16 @@ test('plan ended: unpaid says so, unless a payment is still unanswered (SOLAR-64
 test('SOLAR-720 plan ended over money taken back: the dispute, the amount still owed, a Pay button', () => {
   const back = { id: 'b1', kind: 'owed', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR' };
   const s = unpaid({ state: 'ended', plan_name: null, plan_ends_at: null, last_plan_name: 'Family', history_kept_until: null, plants: [], owed_minor: 9900, due_bill: back });
-  const e = T().mail({ key: 'plan_ended', state: s, ended: { ended_at: '2026-12-08T21:59:59.999Z', reason: 'unpaid', paid_unknown: false } });
+  const ended = { ended_at: '2026-12-08T21:59:59.999Z', reason: 'unpaid', paid_unknown: false, owed_minor: 9900 };
+  const e = T().mail({ key: 'plan_ended', state: s, ended });
   eq([e.subject, e.title, e.parts[0].lead], ['Your Family plan has ended', 'Family ended on 8 Dec 2026',
     "Your bank took back R99 you paid us in a dispute. It's still owed, so readings have stopped."]);
   eq(e.parts.slice(1), [{ button: { label: 'Pay', page: 'pay', bill: 'b1' } }, { note: 'Or open Billing in the app.' }]);
+  // paid between the end and the email: still why it ended, nothing to pay
+  const late = T().mail({ key: 'plan_ended', state: { ...s, owed_minor: 0, due_bill: null }, ended });
+  eq([late.parts[0].lead, late.parts[1].button.page], ["Your bank took back R99 you paid us in a dispute. It wasn't paid in time, so readings have stopped.", 'plans']);
   // a renewal left unpaid with nothing owed keeps its own line
-  const r = T().mail({ key: 'plan_ended', state: { ...s, owed_minor: 0, due_bill: null }, ended: { ended_at: '2026-12-08T21:59:59.999Z', reason: 'unpaid', paid_unknown: false } });
+  const r = T().mail({ key: 'plan_ended', state: { ...s, owed_minor: 0, due_bill: null }, ended: { ...ended, owed_minor: 0 } });
   eq([r.parts[0].lead, r.parts[1].button.page], ["We didn't receive the renewal payment, so readings have stopped.", 'plans']);
 });
 test('pay flow words: refusals, paid, closed (SOLAR-644 §6)', () => {

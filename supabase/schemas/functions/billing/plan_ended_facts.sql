@@ -16,6 +16,11 @@ AS $function$
                                     or pa.invoice in (select i.id from billing.invoices i where i.subscription = s.id and i.kind = 'owed'))
                                and pa.channel = 'card_page' and pa.created_at < coalesce(o.ended_at, s.ended_at)
                                and (pa.status in ('created', 'pending', 'unknown')
-                                    or (pa.status = 'failed' and pa.gateway_response like 'timeout: %'))))
+                                    or (pa.status = 'failed' and pa.gateway_response like 'timeout: %'))),
+    -- money taken back still owed at the end (SOLAR-720): the email names it, even if paid since
+    'owed_minor', (select coalesce(sum(i.amount_minor), 0) from billing.invoices i
+                    where i.account = o.account and i.kind = 'owed' and i.status <> 'void'
+                      and i.created_at < coalesce(o.ended_at, s.ended_at)
+                      and (i.paid_at is null or i.paid_at >= coalesce(o.ended_at, s.ended_at))))
     from billing.subscriptions s where s.id::text = o.ref
 $function$;
