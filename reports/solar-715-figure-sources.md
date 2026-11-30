@@ -209,7 +209,7 @@ SOLAR-716 and SOLAR-717 follow; api_history's reply carries `figures` for 717.
 
 ## Step (c) built (1 Dec 2026, not released: waits for control's go after billing v0.73.0)
 
-Branch `solar-715-b-one-function`, commits bbda33d9, 62b148d8, 0e4e0c23 (+ this note). Migration 0301.
+Branch `solar-715-b-one-function`, commits bbda33d9, 62b148d8, 0e4e0c23 (+ this note). Migration 0302 (0301 is billing's), v0.73.1.
 - Dropped: `api_energy`, `api_trends_daily`, `span_figures`, `plants.now_trends`, `_erow`, `_energy_row`, `independence_pct`, `_plant_day_energy`. `plants.day_figures` keeps the finished-row rule inline.
 - One kWh text: `energyParts` in `supabase/functions/_shared/figures.ts` behind `fmtEnergyParts`, `fmtKwh`, `fmtEnergySmart` and the emails' `kwh()` (emails now show 0.1 kWh from 100 to 999). `figures.ts` `saved`/`independence` gone.
 - Client: `/api/energy`, `/api/trends/daily`, `fetchEnergy`, `fetchTrendDaily`, `fetchDay.totals`, the plant store's period cache and `need()`, `dayShares` scaling gone. Equipment kWh pairs keep their units past 1,000 kWh.
