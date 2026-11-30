@@ -446,7 +446,7 @@ function trendWhen(period, tr, day, tz) {
     return 'No trend: there was no ' + d + ' ' + mon + (period === 'year' ? ' last year.' : '.');
   }
   if (tr.none) return 'No trend: ' + word + ' has too few readings to compare.';
-  if (tr.cut == null) return null; // an answer from before 0298, until its next refresh
+  if (tr.cut == null) return null; // an answer from before 0299, until its next refresh
   const at = new Date(tr.cut * 1000), hm = fmtPlantTime(at, tz), ymd = plantDateStr(tz, at);
   return { today: 'Yesterday up to ' + hm, week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }) + ' ' + hm,
     month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }) + ', ' + hm,

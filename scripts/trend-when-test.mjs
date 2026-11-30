@@ -1,6 +1,6 @@
 // What an Overview trend's (?) says it compares with (SOLAR-713): every period from the server's
 // cut (where the matching slice ends), a clock change, nothing to compare, and no such day
-// before (a month end, a leap day). Matches now_trends (0298).
+// before (a month end, a leap day). Matches now_trends (0299).
 //   node scripts/trend-when-test.mjs        exit 1 on any failure
 import { browser, loadApp } from './app-modules.mjs';
 
@@ -27,7 +27,7 @@ eq('yesterday too thin', trendWhen('today', { none: true }, day, SA), 'No trend:
 eq('no such day a month back', trendWhen('month', { none: true, why: 'no-day' }, '2026-12-31', SA), 'No trend: there was no 31 Nov.');
 eq('no such day in February', trendWhen('month', { none: true, why: 'no-day' }, '2027-03-31', SA), 'No trend: there was no 31 Feb.');
 eq('leap day', trendWhen('year', { none: true, why: 'no-day' }, '2028-02-29', SA), 'No trend: there was no 29 Feb last year.');
-eq('an answer from before 0298', trendWhen('week', { pv: {} }, day, SA), null);
+eq('an answer from before 0299', trendWhen('week', { pv: {} }, day, SA), null);
 eq('no trends yet', trendWhen('week', null, day, SA), null);
 eq('lifetime has none', trendWhen('lifetime', at('2026-11-29T21:23:06+02:00'), day, SA), null);
 if (bad) { console.error(bad + ' of ' + n + ' trend-when case(s) failed'); process.exit(1); }
