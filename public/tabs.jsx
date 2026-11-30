@@ -958,7 +958,19 @@ function useShownDay(pick, today, refreshKey) {
   // data-today: old readings grey today's day and leave history in colour (SOLAR-386)
   const dim = { 'aria-busy': !ready, 'data-today': view.isToday || undefined, style: { opacity: ready ? 1 : 0.45, transition: 'opacity var(--dur-fast) var(--ease-out)' } };
   const day = view.data;
-  return { view, dim, day, points: (day && day.points) || [], dayWord: view.isToday ? 'today' : dayText(view.date) };
+  // The day's total as its 30-day bar has it: the inverter's own counter, or the live figure
+  // today; undefined outside the 30. The total of the day on screen, not the day picked: while
+  // a picked day loads, the old day's split stays, and the new day's total put wrong figures
+  // in Where it went for a moment (SOLAR-710). While a Refresh or a saved setting loads the
+  // 30 days again (null), the last ones stay: without them the split showed its unscaled
+  // 5-minute sums and Grid dropped its Sent out line until they came back.
+  const lastDaily = React.useRef(null);
+  const total = (daily, field, live) => {
+    if (daily) lastDaily.current = daily; else if (daily === null) daily = lastDaily.current;
+    return (withLiveToday(daily, pick.todayStr, field, live).find(r => r.date === view.date) || {})[field];
+  };
+  // a today held past the plant's midnight, while a picked day loads, is yesterday by name
+  return { view, dim, day, total, points: (day && day.points) || [], dayWord: view.isToday && view.date === pick.todayStr ? 'today' : dayText(view.date) };
 }
 
 // A day with nothing to draw, in words, or null. `approx` means no 5-minute readings (before
@@ -979,9 +991,6 @@ function dayProblem(view, day, points, silent) {
 function withLiveToday(daily, today, field, live) {
   return (daily || []).filter(r => r.date).map(r => (r.date === today && live != null ? { ...r, [field]: live } : r));
 }
-// The shown day's total as the 30-day bar has it: the inverter's own counter, or the
-// live figure today. Undefined for a day outside the 30.
-const dayTotal = (daily, today, date, field, live) => (withLiveToday(daily, today, field, live).find(r => r.date === date) || {})[field];
 // Where it went sums 5-minute readings, and short bursts slip between them: 14 Oct read
 // 0.05 kWh imported against the counter's 0.2 (SOLAR-387). Its parts ([name, kWh, colour,
 // shown]) are scaled to the day total, so the round chart and the bar agree; with no split
@@ -1088,7 +1097,7 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
 
   // ---- the day on the chart ----
   const pick = useDayPicker(earliest, plantToday, alertDay); // the plant's date, as the totals and bars use
-  const { view, dim, day, points, dayWord } = useShownDay(pick, today, refreshKey);
+  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey);
   // A past day with most of 06:00–18:00 missing and no solar in what is there is a logging gap
   const daytime = points.slice(72, 216);
   const gapDay = !view.isToday && daytime.length > 0 && !points.some(p => p.pv != null && p.pv > 20)
@@ -1106,7 +1115,7 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   // A destination is shown only once it holds something: a 0.0 kWh column would be a
   // zero-width segment under a full-width label, and "the battery got none of it" is said
   // better by its absence than by a zero.
-  const shownTotal = dayTotal(daily, plantToday, pick.date, 'pv', a.pvToday);
+  const shownTotal = total(daily, 'pv', a.pvToday);
   const dests = toDayTotal([['Home', flows.pvHome, CC.load, true], ['Battery', flows.pvBatt, CC.batt, hasBatt], ['Grid', flows.pvGrid, CC.grid, hasGrid]], shownTotal)
     .filter(d => d[3] && d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
@@ -1196,13 +1205,13 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
   // ---- the day on the chart ----
   const [daily, loadDaily] = useDaily(refreshKey);
   const pick = useDayPicker(earliest, plantToday);
-  const { view, dim, day, points, dayWord } = useShownDay(pick, today, refreshKey);
+  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = peakOf(day);
 
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
   const flows = React.useMemo(() => dayFlows(points), [day]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shownTotal = dayTotal(daily, plantToday, pick.date, 'load', a.loadToday);
+  const shownTotal = total(daily, 'load', a.loadToday);
   const srcs = toDayTotal([['Solar', flows.pvHome, CC.pv, true], ['Battery', flows.battHome, CC.batt, hasBatt], ['Grid', flows.gridHome, CC.grid, hasGrid]], shownTotal)
     .filter(d => d[3] && d[1] >= 0.05);
   const splitTotal = srcs.reduce((t, d) => t + d[1], 0);
@@ -1311,7 +1320,7 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
 
   // ---- the day on the chart: grid power signed, + bought and − exported ----
   const pick = useDayPicker(earliest, plantToday, alertDay);
-  const { view, dim, day, points, dayWord } = useShownDay(pick, today, refreshKey);
+  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = importPeak(day);
   // grid-down runs for the day: the server's minutes (api_grid_today, SOLAR-705 G2), as
@@ -1340,15 +1349,15 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
   const flows = React.useMemo(() => dayFlows(points), [day]); // eslint-disable-line react-hooks/exhaustive-deps
   const [daily, loadDaily] = useDaily(refreshKey);
-  const shownTotal = dayTotal(daily, plantToday, pick.date, 'imp', a.gridFromToday);
+  const shownTotal = total(daily, 'imp', a.gridFromToday);
   const dests = toDayTotal([['Home', flows.gridHome, CC.load, true], ['Battery', flows.gridBatt, CC.batt, hasBatt]], shownTotal)
     .filter(d => d[3] && d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
   // What was sent out, and from where (SOLAR-629): solar's part is the figure Solar's card
   // shows, the rest came from the battery. The total is Live's Exported for the day.
-  const sentOut = dayTotal(daily, plantToday, pick.date, 'exp', a.gridToToday);
+  const sentOut = total(daily, 'exp', a.gridToToday);
   const solarOut = sentOut > 0 ? Math.min(sentOut, (toDayTotal([['Home', flows.pvHome, '', true], ['Battery', flows.pvBatt, '', hasBatt], ['Grid', flows.pvGrid, '', true]],
-    dayTotal(daily, plantToday, pick.date, 'pv', a.pvToday)).find(d => d[0] === 'Grid') || [])[1] || 0) : 0;
+    total(daily, 'pv', a.pvToday)).find(d => d[0] === 'Grid') || [])[1] || 0) : 0;
   const battOut = sentOut > 0 && hasBatt ? Math.round((sentOut - solarOut) * 10) / 10 : 0;
 
   // ---- last 30 days ----
@@ -3360,4 +3369,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton };
+export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay };
