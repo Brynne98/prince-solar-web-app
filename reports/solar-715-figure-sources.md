@@ -101,6 +101,7 @@ Formatters: app `public/components.jsx` `fmtEnergyParts :83`, `fmtEnergySmart :7
 8. Per-inverter today (counters) vs plant today (`agg_minute`) on the same card.
 9. Battery since installed: client sum of inverter counters.
 10. Chart past days fetched by `chart.jsx:585` outside the store; tabs use `useShownDay`.
+11. Empty Grid card at phone width shows no 0.0 in its ring (control, 30 Nov): `SharePie` `public/tabs.jsx:576-600` prints the centre figure only when it has parts or a `whole` total of 0.05 kWh or more; an empty day gets the note instead of the total.
 
 ## Flows today (all client)
 
