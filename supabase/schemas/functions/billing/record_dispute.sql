@@ -40,11 +40,14 @@ begin
   if att.dispute_resolved_at is not null and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
     return jsonb_build_object('action', 'again', 'status', att.dispute_status);
   end if;
-  update billing.payment_attempts
-     set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
-         dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
-   where id = att.id
-  returning * into att;
+  -- another dispute still open on this payment stays the open one when this one resolves
+  if not (resolve and att.dispute_open and att.dispute_id is not null and p_dispute_id is distinct from att.dispute_id) then
+    update billing.payment_attempts
+       set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
+           dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
+     where id = att.id
+    returning * into att;
+  end if;
   if inv.account is not null then
     perform billing.log_event(inv.account, p_at, 'paystack', 'dispute', null,
                               jsonb_build_object('reference', p_reference, 'dispute', p_dispute_id, 'event', p_event,

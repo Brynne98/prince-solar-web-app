@@ -4520,7 +4520,8 @@ begin
   perform pg_temp.answer(ref, 'pending', pg_temp.cut(d) - interval '30 minutes');
   perform billing.run(pg_temp.cut(d) + interval '1 hour');
   perform pg_temp.eq('LG3 a payment under way at the end holds it', (pg_temp.sub(a)).status, 'past_due');
-  perform pg_temp.eq('LG3 ... it lands', pg_temp.answer(ref, 'ok', pg_temp.cut(d) + interval '2 hours')->>'action', 'applied');
+  perform pg_temp.eq('LG3 ... it lands', billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pg_temp.cut(d) - interval '20 minutes'),
+                                                       pg_temp.cut(d) + interval '2 hours')->>'action', 'applied');
   perform pg_temp.eq('LG3 ... the plan runs on', pg_temp.st(a, pg_temp.cut(d) + interval '2 hours', 'state'), 'active');
 
   perform pg_temp.member(b, 'lg3b', 990069302);
@@ -4637,7 +4638,8 @@ begin
   perform pg_temp.answer(ref, 'pending', d + interval '14 days');
   perform billing.run(pg_temp.cut(d) + interval '1 hour');
   perform pg_temp.eq('LG10 ... held past the end', (pg_temp.sub(a)).status, 'past_due');
-  perform pg_temp.eq('LG10 ... it lands', pg_temp.answer(ref, 'ok', pg_temp.cut(d) + interval '2 hours')->>'action', 'applied');
+  perform pg_temp.eq('LG10 ... it lands', billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', d + interval '14 days 1 minute'),
+                                                        pg_temp.cut(d) + interval '2 hours')->>'action', 'applied');
   perform pg_temp.eq('LG10 ... the plan runs on', pg_temp.st(a, pg_temp.cut(d) + interval '2 hours', 'state'), 'active');
 exception when others then perform pg_temp.ok('LG10 runs', false, sqlerrm);
 end $$;
@@ -4664,6 +4666,71 @@ begin
   perform pg_temp.eq('LG11 ... the plan stays ended', pg_temp.st(a, e, 'state'), 'ended');
   perform pg_temp.ok('LG11 ... a new plan may start', billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990070101}'), e) ? 'invoice');
 exception when others then perform pg_temp.ok('LG11 runs', false, sqlerrm);
+end $$;
+
+-- LG12 (Sol re-check 1) a renewal paid before day 15, heard after the job ended the plan while
+-- money taken back is still owed: the plan stays ended and the renewal is refunded (no error)
+do $$
+declare a uuid := pg_temp.acct('lg12'); pe timestamptz; d timestamptz; ren uuid; ref text; r jsonb;
+begin
+  pe := pg_temp.member(a, 'lg12', 990070201);
+  d := pe - interval '10 days';
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg12');
+  perform billing.run(pe + interval '1 hour');
+  ren := (select id from billing.invoices where account = a and kind = 'renewal' and status = 'open');
+  ref := billing.begin_attempt(ren, 'card_page', pg_temp.cut(d) - interval '1 hour')->>'reference';
+  perform pg_temp.answer(ref, 'pending', pg_temp.cut(d) - interval '30 minutes');
+  perform billing.run(pg_temp.cut(d) + interval '25 hours');
+  r := billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pg_temp.cut(d) - interval '20 minutes'),
+                             pg_temp.cut(d) + interval '26 hours');
+  perform pg_temp.eq('LG12 renewal heard after the end, money still owed: refunded', r->>'action', 'refund');
+  perform pg_temp.eq('LG12 ... the plan stays ended', (pg_temp.sub(a)).status, 'ended');
+exception when others then perform pg_temp.ok('LG12 runs', false, sqlerrm);
+end $$;
+
+-- LG13 (Sol re-check 2) money taken back paid after day 15, before the job has run: kept, but the
+-- plan does not come back (as when the job ran first)
+do $$
+declare a uuid := pg_temp.acct('lg13'); d timestamptz := pg_temp.t(2);
+begin
+  perform pg_temp.member(a, 'lg13', 990070301);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg13');
+  perform pg_temp.eq('LG13 paid after the end', pg_temp.pay_page(pg_temp.owed(a), pg_temp.cut(d) + interval '1 hour')->>'action', 'applied');
+  perform pg_temp.ok('LG13 ... the plan does not run again', (pg_temp.sub(a)).status <> 'active');
+  perform pg_temp.eq('LG13 ... ended', pg_temp.st(a, pg_temp.cut(d) + interval '1 hour', 'state'), 'ended');
+exception when others then perform pg_temp.ok('LG13 runs', false, sqlerrm);
+end $$;
+
+-- LG14 (Sol re-check 3) a money-back card page opened after the plan ended, never answered, is
+-- failed a day after it opened, so the owner can pay again
+do $$
+declare a uuid := pg_temp.acct('lg14'); d timestamptz := pg_temp.t(2); ref text; e timestamptz;
+begin
+  perform pg_temp.member(a, 'lg14', 990070401);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_lg14');
+  perform billing.run(pg_temp.cut(d) + interval '25 hours');
+  e := pg_temp.cut(d) + interval '3 days';
+  ref := billing.begin_attempt(pg_temp.owed(a), 'card_page', e)->>'reference';
+  perform pg_temp.answer(ref, 'pending', e);
+  perform pg_temp.eq('LG14 a day on, no final answer: failed', billing.verify_unanswered(ref, e + interval '25 hours')->>'action', 'failed');
+  perform pg_temp.ok('LG14 ... a new page opens', billing.begin_attempt(pg_temp.owed(a), 'card_page', e + interval '25 hours') ? 'reference');
+exception when others then perform pg_temp.ok('LG14 runs', false, sqlerrm);
+end $$;
+
+-- LG15 (Sol re-check 7) two disputes open on one payment: the first resolved leaves the other open
+do $$
+declare a uuid := pg_temp.acct('lg15'); ref text;
+begin
+  perform pg_temp.member(a, 'lg15', 990070501);
+  ref := pg_temp.buy_ref(a);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(2), 'DSP_lg15a');
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pg_temp.t(2), 'DSP_lg15b');
+  perform pg_temp.lose(ref, pg_temp.t(3), 'DSP_lg15a', 1000);
+  perform pg_temp.eq('LG15 the other dispute is still open', pg_temp.st(a, pg_temp.t(3), 'dispute_open'), 'true');
+  perform pg_temp.lose(ref, pg_temp.t(4), 'DSP_lg15b', 2000);
+  perform pg_temp.eq('LG15 ... its loss counts too', pg_temp.st(a, pg_temp.t(4), 'owed_minor'), '3000');
+  perform pg_temp.eq('LG15 ... and none is open now', pg_temp.st(a, pg_temp.t(4), 'dispute_open'), 'false');
+exception when others then perform pg_temp.ok('LG15 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

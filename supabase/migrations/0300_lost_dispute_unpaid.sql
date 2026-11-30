@@ -20,6 +20,14 @@ select i.account,
  where i.amount_owed_minor > 0 and i.account is not null and i.plan is not null;
 update billing.subscriptions s set status = 'past_due', past_due_since = now(), version = s.version + 1
  where s.status = 'active' and exists (select 1 from billing.invoices i where i.subscription = s.id and i.kind = 'owed' and i.status = 'open');
+-- the card each old loss came from is not charged again, and a quote made before this goes stale
+update billing.payment_methods pm
+   set active = false, disabled_reason = case when pa.status = 'reversed' then 'reversed' else 'dispute' end
+  from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
+ where i.amount_owed_minor > 0 and pa.payment_method = pm.id and pm.active
+   and (pa.dispute_resolved_at is not null or pa.status = 'reversed');
+update billing.accounts a set version = a.version + 1
+ where exists (select 1 from billing.invoices i where i.account = a.id and i.amount_owed_minor > 0);
 alter table billing.invoices drop column amount_owed_minor;
 
 -- renewal_hold names every bill that keeps the plan (bills), not one; money_back takes the loss's key
@@ -40,6 +48,23 @@ AS $function$
 $function$;
 ;
 
+CREATE OR REPLACE FUNCTION billing.card_page_end(p_att billing.payment_attempts, p_inv billing.invoices)
+ RETURNS timestamp with time zone
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+  -- when a card page with no final answer is failed, so nothing waits on it for ever: a renewal's,
+  -- opened before its plan's cutoff, a day after the cutoff (0248); a money-back page a day after
+  -- the cutoff, or a day after it opened when that was later or no plan runs. Other pages: never.
+  select case p_inv.kind
+    when 'renewal' then case when p_att.created_at < c then c + interval '24 hours' end
+    when 'owed' then greatest(p_att.created_at, coalesce(c, p_att.created_at)) + interval '24 hours'
+  end
+    from (select billing.sub_cutoff(p_inv.subscription) c) x
+$function$;
+;
+
 CREATE OR REPLACE FUNCTION billing.apply_owed(p_inv billing.invoices, p_at timestamp with time zone, p_revive boolean)
  RETURNS void
  LANGUAGE plpgsql
@@ -49,6 +74,8 @@ declare s billing.subscriptions;
 begin
   select * into s from billing.subscriptions where id = p_inv.subscription for update;
   if s.id is null or s.status = 'active' or (s.status = 'ended' and not p_revive) then return; end if;
+  -- paid after day 15 (the job not run yet): kept, but the plan ends as if the job had run first
+  if s.status = 'past_due' and p_at > billing.sub_cutoff(s.id) then return; end if;
   -- the plan runs again only when nothing else of it is unpaid: no other money taken back, no
   -- renewal fallen due. Else it stays past due in the same window (no new 15 days).
   if s.period_end <= p_at or exists (select 1 from billing.invoices x where x.account = p_inv.account
@@ -172,11 +199,14 @@ begin
   if att.dispute_resolved_at is not null and (p_dispute_id is null or p_dispute_id is not distinct from att.dispute_id) then
     return jsonb_build_object('action', 'again', 'status', att.dispute_status);
   end if;
-  update billing.payment_attempts
-     set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
-         dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
-   where id = att.id
-  returning * into att;
+  -- another dispute still open on this payment stays the open one when this one resolves
+  if not (resolve and att.dispute_open and att.dispute_id is not null and p_dispute_id is distinct from att.dispute_id) then
+    update billing.payment_attempts
+       set dispute_status = coalesce(p_status, p_event), dispute_id = coalesce(p_dispute_id, dispute_id),
+           dispute_open = not resolve, dispute_resolved_at = case when resolve then p_at end
+     where id = att.id
+    returning * into att;
+  end if;
   if inv.account is not null then
     perform billing.log_event(inv.account, p_at, 'paystack', 'dispute', null,
                               jsonb_build_object('reference', p_reference, 'dispute', p_dispute_id, 'event', p_event,
@@ -286,12 +316,10 @@ begin
     txs := 'failed';
     msg := 'still pending after 24 hours';
   end if;
-  -- a renewal or money-back card page opened before its plan's cutoff, with no final answer 24
-  -- hours after it: failed, so the plan_ended email and a restart stop waiting on it (0248)
+  -- a renewal or money-back card page with no final answer by its end (card_page_end): failed, so
+  -- the plan_ended email, a restart and a new page stop waiting on it (0248)
   if txs not in ('success', 'abandoned', 'not_found', 'failed', 'reversed')
-     and att.channel = 'card_page' and inv.kind in ('renewal', 'owed')
-     and att.created_at < billing.sub_cutoff(inv.subscription)
-     and p_at >= billing.sub_cutoff(inv.subscription) + interval '24 hours' then
+     and att.channel = 'card_page' and p_at >= billing.card_page_end(att, inv) then
     txs := 'failed';
     msg := 'timeout: no final answer 24 hours after the plan ended';
   end if;
@@ -307,6 +335,7 @@ begin
               and not exists (select 1 from billing.subscriptions x where x.account = a.id and x.started_at > s.started_at)
               and case inv.kind
                 when 'renewal' then inv.status = 'void'
+                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.status = 'open')
                   and not exists (select 1 from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
                                      and x.status <> 'void' and x.period_start >= inv.period_start and x.id <> inv.id)
                 when 'owed' then inv.status = 'open' and s.period_end > s.ended_at
@@ -473,7 +502,7 @@ begin
   -- money taken back still unpaid keeps the plan past due, in its window (B19)
   update billing.subscriptions
      set status = case when unpaid then 'past_due' else 'active' end,
-         past_due_since = case when unpaid then past_due_since end, ended_at = null, price = p_inv.price, plan = p_inv.plan, interval = p_inv.interval,
+         past_due_since = case when unpaid then coalesce(past_due_since, p_at) end, ended_at = null, price = p_inv.price, plan = p_inv.plan, interval = p_inv.interval,
          amount_minor = p_inv.plan_amount_minor, extra_place_minor = p_inv.extra_place_minor,
          extra_places = p_inv.extra_places, period_start = p_inv.period_start, period_end = p_inv.period_end,
          next_price = null, next_extra_places = null, version = version + 1
@@ -654,11 +683,10 @@ begin
   select * into inv from billing.invoices where id = att.invoice;
   if inv.account is not null then perform billing.lock_account(inv.account); end if;
   select * into att from billing.payment_attempts where id = att.id for update;
-  if att.status not in ('created', 'pending', 'unknown') or att.channel <> 'card_page' or inv.kind not in ('renewal', 'owed') then
+  if att.status not in ('created', 'pending', 'unknown') or att.channel <> 'card_page' or billing.card_page_end(att, inv) is null then
     return jsonb_build_object('action', 'unanswered');
   end if;
-  -- opened before the plan's cutoff (a money-back page opened after the plan ended waits for its answer)
-  if att.created_at < billing.sub_cutoff(inv.subscription) and p_at >= billing.sub_cutoff(inv.subscription) + interval '24 hours' then
+  if p_at >= billing.card_page_end(att, inv) then
     update billing.payment_attempts
        set status = 'failed', gateway_response = 'timeout: no final answer 24 hours after the plan ended',
            settled_at = p_at, claimed_until = null, verified_processing = false, verify_unanswered_at = null
@@ -1298,6 +1326,7 @@ end $function$;
 ;
 
 revoke all on function billing.due_bill(uuid, uuid) from public, anon, authenticated;
+revoke all on function billing.card_page_end(billing.payment_attempts, billing.invoices) from public, anon, authenticated;
 revoke all on function billing.apply_owed(billing.invoices, timestamptz, boolean) from public, anon, authenticated;
 revoke all on function billing.money_back(billing.payment_attempts, billing.invoices, integer, text, text, timestamptz) from public, anon, authenticated;
 revoke all on function billing.renewal_hold(uuid, timestamptz) from public, anon, authenticated;

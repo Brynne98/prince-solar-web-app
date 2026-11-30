@@ -7,6 +7,8 @@ declare s billing.subscriptions;
 begin
   select * into s from billing.subscriptions where id = p_inv.subscription for update;
   if s.id is null or s.status = 'active' or (s.status = 'ended' and not p_revive) then return; end if;
+  -- paid after day 15 (the job not run yet): kept, but the plan ends as if the job had run first
+  if s.status = 'past_due' and p_at > billing.sub_cutoff(s.id) then return; end if;
   -- the plan runs again only when nothing else of it is unpaid: no other money taken back, no
   -- renewal fallen due. Else it stays past due in the same window (no new 15 days).
   if s.period_end <= p_at or exists (select 1 from billing.invoices x where x.account = p_inv.account

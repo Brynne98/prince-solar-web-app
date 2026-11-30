@@ -16,11 +16,10 @@ begin
   select * into inv from billing.invoices where id = att.invoice;
   if inv.account is not null then perform billing.lock_account(inv.account); end if;
   select * into att from billing.payment_attempts where id = att.id for update;
-  if att.status not in ('created', 'pending', 'unknown') or att.channel <> 'card_page' or inv.kind not in ('renewal', 'owed') then
+  if att.status not in ('created', 'pending', 'unknown') or att.channel <> 'card_page' or billing.card_page_end(att, inv) is null then
     return jsonb_build_object('action', 'unanswered');
   end if;
-  -- opened before the plan's cutoff (a money-back page opened after the plan ended waits for its answer)
-  if att.created_at < billing.sub_cutoff(inv.subscription) and p_at >= billing.sub_cutoff(inv.subscription) + interval '24 hours' then
+  if p_at >= billing.card_page_end(att, inv) then
     update billing.payment_attempts
        set status = 'failed', gateway_response = 'timeout: no final answer 24 hours after the plan ended',
            settled_at = p_at, claimed_until = null, verified_processing = false, verify_unanswered_at = null

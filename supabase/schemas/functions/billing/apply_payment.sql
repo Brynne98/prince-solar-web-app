@@ -79,12 +79,10 @@ begin
     txs := 'failed';
     msg := 'still pending after 24 hours';
   end if;
-  -- a renewal or money-back card page opened before its plan's cutoff, with no final answer 24
-  -- hours after it: failed, so the plan_ended email and a restart stop waiting on it (0248)
+  -- a renewal or money-back card page with no final answer by its end (card_page_end): failed, so
+  -- the plan_ended email, a restart and a new page stop waiting on it (0248)
   if txs not in ('success', 'abandoned', 'not_found', 'failed', 'reversed')
-     and att.channel = 'card_page' and inv.kind in ('renewal', 'owed')
-     and att.created_at < billing.sub_cutoff(inv.subscription)
-     and p_at >= billing.sub_cutoff(inv.subscription) + interval '24 hours' then
+     and att.channel = 'card_page' and p_at >= billing.card_page_end(att, inv) then
     txs := 'failed';
     msg := 'timeout: no final answer 24 hours after the plan ended';
   end if;
@@ -100,6 +98,7 @@ begin
               and not exists (select 1 from billing.subscriptions x where x.account = a.id and x.started_at > s.started_at)
               and case inv.kind
                 when 'renewal' then inv.status = 'void'
+                  and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.status = 'open')
                   and not exists (select 1 from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
                                      and x.status <> 'void' and x.period_start >= inv.period_start and x.id <> inv.id)
                 when 'owed' then inv.status = 'open' and s.period_end > s.ended_at
