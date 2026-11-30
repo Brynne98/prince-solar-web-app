@@ -32,7 +32,8 @@ begin
                            then (d - interval '1 year')::date end end;
     ps := case k when 'today' then d - 1 when 'week' then cs - 7
                  when 'month' then (cs - interval '1 month')::date else (cs - interval '1 year')::date end;
-    if pa is null then out := out || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
+    -- no such day before (31 Oct has no 31 Sep): 'why' tells the card's (?) (SOLAR-713)
+    if pa is null then out := out || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'no-day')); continue; end if;
     a_lo := public.day_start_epoch_tz(pa, tz);
     -- never past the matching day's end (a day 23 h long at a clock change)
     a_cut := least(a_lo + cut_s, public.day_start_epoch_tz(pa + 1, tz) - 1);
@@ -57,7 +58,10 @@ begin
            coalesce(sum(e.imp_kwh), 0) + mat.imp as imp
       into prv from public._plant_day_energy(p_plant, ps, pa - 1) e where ps < pa;
 
+    -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
+    -- so at a clock change it is not the same clock time (SOLAR-713)
     fig := jsonb_build_object(
+      'cut', a_cut,
       'pv', plants.now_change(cur.pv, prv.pv),
       'load', plants.now_change(cur.load, prv.load),
       'imp', plants.now_change(cur.imp, prv.imp),
@@ -66,7 +70,8 @@ begin
       -- Independence: the change in its % (never "pts")
       'independence', case when cur.load > 0 and prv.load > 0 then jsonb_build_object('as', 'pct', 'pct',
                         round((least(100, greatest(0, 100 * (1 - cur.imp / cur.load)))
-                             - least(100, greatest(0, 100 * (1 - prv.imp / prv.load))))::numeric, 1)) end);
+                             - least(100, greatest(0, 100 * (1 - prv.imp / prv.load))))::numeric, 1),
+                        'prev', round(least(100, greatest(0, 100 * (1 - prv.imp / prv.load)))::numeric, 1)) end);
     out := out || jsonb_build_object(k, fig);
   end loop;
   return out;

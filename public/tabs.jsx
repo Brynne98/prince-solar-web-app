@@ -344,26 +344,31 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   // grid off now, but a period that imported still shows how much (SOLAR-420)
   const showImp = hasGrid || pImp > 0;
   // The trend against the same slice of the period before, up to the same plant minute: the
-  // server's, sent with the figures (D4). { none } when the day it compares with lacks 90%
-  // of its minutes: "No data for yesterday".
+  // server's, sent with the figures (D4). { none } when the slice it compares with lacks 90%
+  // of its minutes. The card then shows no trend line; its (?) says why (SOLAR-713).
   const tr = snap.state?.trends?.[period] || null;
   const pick = (k) => (!tr ? null : tr.none ? NO_TREND : tr[k] || null);
   const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = rate > 0 ? pick('saved') : null;
-  const cmpFrom = { today: 'yesterday at this time', week: 'last week', month: 'last month', year: 'last year' }[period];
   const cmpVs = { today: 'vs yesterday', week: 'vs last week', month: 'vs last month', year: 'vs last year' }[period];
-  const cmpPhrase = cmpFrom && 'from ' + cmpFrom;
-  const noData = period === 'today' ? undefined : 'No data for ' + cmpFrom;
+  // the (?)'s second line (SOLAR-713): when the trend compares with and the figure then, both
+  // the server's (trends are worked out every 5 minutes, the figures every minute), or why
+  // there is no trend
+  const when = trendWhen(period, tr, plantNow.day || plantDateStr(tz), tz);
+  const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : when + ': ' + fmt(t.prev);
+  const kwh = (v) => fmtEnergyParts(v).join(' ');
+  const nGen = note(tGen, kwh), nCon = note(tCon, kwh), nImp = note(tImp, kwh), nSaved = note(tSaved, fmtRandSmart);
+  const nSuff = note(tSuff, (v) => Math.round(v) + '%');
 
   // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309)
   const strip = (
     <div className="today-strip" data-today={period === 'today' || undefined}>
-      <MiniStat loading={pending} label="Made" value={fmtEnergyParts(pPv)} color={CC.pv} trend={tGen} trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
+      <MiniStat loading={pending} label="Made" value={fmtEnergyParts(pPv)} color={CC.pv} trend={tGen} trendVs={cmpVs} trendNote={nGen}
         info={OV_INFO.made} />
-      <MiniStat loading={pending} label="Home" value={fmtEnergyParts(pLoad)} color={CC.load} trend={tCon} trendInvert trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
+      <MiniStat loading={pending} label="Home" value={fmtEnergyParts(pLoad)} color={CC.load} trend={tCon} trendInvert trendVs={cmpVs} trendNote={nCon}
         info={OV_INFO.home} />
-      <MiniStat loading={pending} label="Independence" value={pSuff != null ? [pSuff, '%'] : '—'} color={CC.soc} trend={tSuff} trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
+      <MiniStat loading={pending} label="Independence" value={pSuff != null ? [pSuff, '%'] : '—'} color={CC.soc} trend={tSuff} trendVs={cmpVs} trendNote={nSuff}
         info={OV_INFO.suff} />
-      {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp)} color={CC.grid} trend={tImp} trendInvert trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
+      {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
         info={OV_INFO.imp} />}
       {!showImp && <MiniStat loading={pending} label="Grid" value="Off" color={CC.grid}
         info={OV_INFO.grid} />}
@@ -372,7 +377,7 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
         info={OV_INFO.exp} />}
       <MiniStat loading={pending} label="Saved" color="var(--money)"
         value={rate > 0 && pSaved != null ? fmtRandSmart(pSaved) : '—'}
-        trend={tSaved} trendDeltaFmt={fmtRandSmart} trendFrom={cmpPhrase} trendVs={cmpVs} trendNoData={noData}
+        trend={tSaved} trendDeltaFmt={fmtRandSmart} trendVs={cmpVs} trendNote={nSaved}
         // no rate yet: the line under the dash opens Settings on Tariff
         sub={!(rate > 0) ? <button type="button" className="mini-link" onClick={() => onOpenSettings('tariff')}>{RATE_ASK}</button> : undefined}
         info={OV_INFO.saved} />
@@ -425,39 +430,57 @@ function LiveTab({ snap, today, energy, onNeedEnergy, refreshKey, onOpenSettings
   );
 }
 
-// A trend too thin to show: the day it compares with has under 90% of its minutes (D4)
+// A trend too thin to show: the slice it compares with has under 90% of its minutes (D4)
 const NO_TREND = { none: true };
-// t: the server's trend (D4): { as: 'pct' | 'delta', pct, delta }, or { none }. tip: the whole
-// sentence for the hover, when the caller has one (Overview's cards)
-function TrendBadge({ t, unit = '%', invert, title, tip, deltaFmt, noData = 'No data for yesterday' }) {
-  if (!t) return null;
-  if (t.none) return <span className="trend-badge flat">{noData}</span>;
+// What an Overview trend's (?) says (SOLAR-713): "Last week up to Mon 21:23", from where the
+// server's matching slice ends (tr.cut, epoch s); or, with nothing to compare, why. tr: the
+// period's trends; day: the plant's YYYY-MM-DD; tz: its zone. A month (a year) back is the same
+// day of the month; the server sends why 'no-day' where there was none (31 Oct has no 31 Sep).
+function trendWhen(period, tr, day, tz) {
+  const word = { today: 'yesterday', week: 'last week', month: 'last month', year: 'last year' }[period];
+  if (!word || !tr) return null;
+  if (tr.none && tr.why === 'no-day') {
+    const [y, m, d] = day.split('-').map(Number);
+    const back = period === 'year' ? [y - 1, m] : m === 1 ? [y - 1, 12] : [y, m - 1];
+    const mon = dayText(back[0] + '-' + String(back[1]).padStart(2, '0') + '-01', { month: 'short' });
+    return 'No trend: there was no ' + d + ' ' + mon + (period === 'year' ? ' last year.' : '.');
+  }
+  if (tr.none) return 'No trend: ' + word + ' has too few readings to compare.';
+  if (tr.cut == null) return null; // an answer from before 0299, until its next refresh
+  const at = new Date(tr.cut * 1000), hm = fmtPlantTime(at, tz), ymd = plantDateStr(tz, at);
+  return { today: 'Yesterday up to ' + hm, week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }) + ' ' + hm,
+    month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }) + ', ' + hm,
+    year: 'Last year up to ' + dayText(ymd, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + hm }[period];
+}
+// t: the server's trend (D4): { as: 'pct' | 'delta', pct, delta, prev }. No hover: what it compares
+// with is said once, in the card's (?) (SOLAR-713).
+function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
+  if (!t || t.none) return null;
   const v = t.as === 'delta' ? t.delta : t.pct;
   if (v == null) return null;
   const mag = Math.abs(v);
-  if (t.as === 'pct' && mag < 0.05) return <Tip className="trend-badge flat" text={tip || (title || 'vs previous period') + ' — no change'}>0{unit}</Tip>; // dead flat: neutral, no arrow
+  if (t.as === 'pct' && mag < 0.05) return <span className="trend-badge flat">0{unit}</span>; // dead flat: neutral, no arrow
   const up = v >= 0;
   const good = invert ? !up : up;
   // 200% or more (or from nothing): the server sends the kWh (or money) change instead
   const label = t.as === 'delta'
     ? (deltaFmt ? deltaFmt(mag) : (mag < 10 ? mag.toFixed(1) : String(Math.round(mag))) + ' kWh')
     : (mag < 1 ? mag.toFixed(1) : String(Math.round(mag))) + unit; // decimal under 1% so a tiny change isn't shown as "0%"
-  return <Tip className={'trend-badge ' + (good ? 'good' : 'bad')} text={tip || title || 'vs previous period'}>{up ? '▲' : '▼'} {label}</Tip>;
+  return <span className={'trend-badge ' + (good ? 'good' : 'bad')}>{up ? '▲' : '▼'} {label}</span>;
 }
 // value: text, or [number, unit] (fmtEnergyParts) for the number, then a smaller unit, so the figure reads first
 const unitSplit = (v) => (Array.isArray(v) && v[1] ? <>{v[0]}<span className={'mv-unit' + (v[1] === '%' ? ' pct' : '')}>{v[1]}</span></> : Array.isArray(v) ? v[0] : v);
-// trendVs: the short words after the trend, "vs yesterday"
-function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInvert, trendFrom, trendVs, trendDeltaFmt, trendNoData, loading }) {
-  // the note joins the (?) only while TrendBadge draws a badge, and is its hover text too
+// trendVs: the short words after the trend, "vs yesterday". trendNote: the (?)'s second line,
+// when the trend compares with or why there is none (SOLAR-713)
+function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInvert, trendVs, trendDeltaFmt, trendNote, loading }) {
   const arrow = !loading && trend != null && !trend.none;
-  const flat = !!trend && trend.as === 'pct' && Math.abs(trend.pct) < 0.05;   // TrendBadge's "0%"
-  const trendNote = trendFrom && (flat ? 'No change ' : 'Change ') + trendFrom + '.';
+  const note = !loading && trendNote;
   return (
     <Card className="mini-stat">
       <div className="mini-label">
         {/* the whole label opens the (?)'s bubble, so a phone, which has no room for the
             dot, still opens it with a tap (SOLAR-348) */}
-        <Tip className="ml-text" text={info && (arrow && trendNote ? <>{info}<span className="ib-note">{trendNote}</span></> : info)}>
+        <Tip className="ml-text" text={info && (note ? <>{info}<span className="ib-note">{note}</span></> : info)}>
           {label}{info && <InfoDot bare />}</Tip>
       </div>
       {/* a shimmer beats an em-dash: switching to Week/Month refetches, and "—" reads as
@@ -466,9 +489,8 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
         ? <div className="mini-value mono" style={{ position: 'relative' }}>{NBSP}<Skeleton w="70%" h="auto" style={{ position: 'absolute', top: 0, bottom: 0, left: 0 }} /></div>
         : <div className="mini-value mono" style={{ color }}><span className="mv-num">{unitSplit(value)}</span></div>}
       {/* the trend line always keeps its height, empty while loading or with nothing to
-          compare (Year, Lifetime), so switching period doesn't make the row jump (SOLAR-429) */}
-      <div className="mini-trend">{arrow ? <><TrendBadge t={trend} unit={trendUnit} invert={trendInvert} tip={trendNote} deltaFmt={trendDeltaFmt} />{trendVs}</>
-        : !loading && trend?.none ? <TrendBadge t={trend} noData={trendNoData} /> : NBSP}</div>
+          compare, so switching period doesn't make the row jump (SOLAR-429) */}
+      <div className="mini-trend">{arrow ? <><TrendBadge t={trend} unit={trendUnit} invert={trendInvert} deltaFmt={trendDeltaFmt} />{trendVs}</> : NBSP}</div>
       {sub && <div className="mini-sub">{sub}</div>}
     </Card>
   );
@@ -1089,11 +1111,11 @@ const titled = (title, word) => <>{title} · <span style={{ color: 'var(--text)'
 function periodTrend(snap, period, key, word, invert) {
   const r = snap.state?.trends?.[period];
   if (!r) return null;
-  if (r.none) return <TrendBadge t={NO_TREND} noData={'No data for ' + word} />;
+  if (r.none) return null; // nothing to compare: no line (SOLAR-713)
   const t = r[key];
   if (!t) return null;
   const words = t.as === 'delta' ? (t.delta >= 0 ? ' more than ' : ' less than ') + word : ' vs ' + word;
-  return <><TrendBadge t={t} invert={invert} title={'vs ' + word} />{words}</>;
+  return <><TrendBadge t={t} invert={invert} />{words}</>;
 }
 
 // Solar, Home and Grid while their first answer is on its way: six tiles, the day's chart, the
@@ -3427,4 +3449,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday };
+export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen };
