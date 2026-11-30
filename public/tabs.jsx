@@ -507,8 +507,12 @@ function useFigDays(snap) {
     flows: Object.fromEntries(FLOW_KEYS.map((k, i) => [k, r[7 + i]])), measured: !!r[14],
   }))), [days]);
 }
-// A day's flows: the server's for a day in the 30, else worked out from its 5-minute points
-const shownFlows = (daily, date, points) => ((daily || []).find(r => r.date === date) || {}).flows || dayFlows(points);
+// A past day's figures: its own day row (plants.day_energy), sent with the day's reply, or the
+// 30 days' row for it while that loads; today's is the 30 days' last row (SOLAR-715)
+const dayRow = (day, daily, date) => (day && day.figures && day.date === date ? day.figures : null)
+  || (daily || []).find(r => r.date === date) || null;
+// A day's flows: the server's, else (no day row: before the plant's history) worked out from its 5-minute points
+const shownFlows = (day, daily, date, points) => (dayRow(day, daily, date) || {}).flows || dayFlows(points);
 
 // "since 25 May 2026" from the first month with solar (the server's, YYYY-MM-DD). The day
 // comes from the earliest daily row when it sits in that month.
@@ -961,7 +965,7 @@ function useShownDay(pick, today, refreshKey) {
   const total = (daily, field, live) => {
     if (daily) lastDaily.current = daily; else if (daily === null) daily = lastDaily.current;
     if (view.isToday && view.date === pick.todayStr) return live ?? 0;
-    return ((daily || []).find(r => r.date === view.date) || {})[field];
+    return (dayRow(day, daily, view.date) || {})[field];
   };
   // a today held past the plant's midnight, while a picked day loads, is yesterday by name
   return { view, dim, day, total, points: (day && day.points) || [], dayWord: view.isToday && view.date === pick.todayStr ? 'today' : dayText(view.date) };
@@ -1147,7 +1151,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings, alertDay }) {
   // the Today tile always shows today's peak, whichever day the chart is on, so the tiles
   // keep their height and a scroll to the chart lands where it aimed
   const todayPeak = peakOf(dayFor(today, plantToday) && !today.approx ? today : null);
-  const flows = React.useMemo(() => shownFlows(daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   // A destination is shown only once it holds something: a 0.0 kWh column would be a
   // zero-width segment under a full-width label, and "the battery got none of it" is said
   // better by its absence than by a zero.
@@ -1245,7 +1249,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const peak = peakOf(day);
 
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
-  const flows = React.useMemo(() => shownFlows(daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: hasGrid });
   const shownTotal = shares.total.home;
   const srcs = shares.home.filter(d => d[1] >= 0.05);
@@ -1382,7 +1386,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings, alertDay }) {
   const chartFaded = chart && chart.date !== pick.date;
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
   const daily = useFigDays(snap);
-  const flows = React.useMemo(() => shownFlows(daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: true });
   const shownTotal = shares.total.grid;
   const dests = shares.grid.filter(d => d[1] >= 0.05);
