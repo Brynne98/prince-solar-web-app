@@ -206,3 +206,21 @@ Lines (not tests, generated, migrations): +429 -123.
 
 Drop (no reader left after (b), check with grep first): SQL `api_energy`, `api_trends_daily`, `span_figures`, `now_trends`, `independence_pct`, `_energy_row`, `_plant_day_energy` (its rule lives in `day_figures`; inline it), `slice_energy`/`slice_coverage` stay (now_figures). Client: app.jsx energy store (`energy`, `onNeedEnergy`, `fetchEnergy`), `fetchTrendDaily`, `withLiveToday` (server sends today's row; keep the after-midnight case working), `dayShares` scaling (flows already capped server-side; keep the rounding and Not measured), `figures.ts` `saved`/`independence` if unused, `fetchDay.totals`. One formatter shared by app and email (`fmtEnergyParts` vs email `kwh()`, `rand()` "R" hard-coded). Card-walk test: every card, today and a past day, shared figures equal. Empty Grid card at phone width shows no 0.0 in its ring. Measure the midnight run (above) and report it.
 SOLAR-716 and SOLAR-717 follow; api_history's reply carries `figures` for 717.
+
+## Step (c) built (1 Dec 2026, not released: waits for control's go after billing v0.73.0)
+
+Branch `solar-715-b-one-function`, commits bbda33d9, 62b148d8, 0e4e0c23 (+ this note). Migration 0301.
+- Dropped: `api_energy`, `api_trends_daily`, `span_figures`, `plants.now_trends`, `_erow`, `_energy_row`, `independence_pct`, `_plant_day_energy`. `plants.day_figures` keeps the finished-row rule inline.
+- One kWh text: `energyParts` in `supabase/functions/_shared/figures.ts` behind `fmtEnergyParts`, `fmtKwh`, `fmtEnergySmart` and the emails' `kwh()` (emails now show 0.1 kWh from 100 to 999). `figures.ts` `saved`/`independence` gone.
+- Client: `/api/energy`, `/api/trends/daily`, `fetchEnergy`, `fetchTrendDaily`, `fetchDay.totals`, the plant store's period cache and `need()`, `dayShares` scaling gone. Equipment kWh pairs keep their units past 1,000 kWh.
+- Kept: `withLiveToday` (the bar for a new day in the minute before its first answer). Emails print "R" (South Africa only).
+- Not changed, Brynne's call: an empty Where it went card at phone width shows its note without the ring (deliberate since SOLAR-345).
+- Tests: `scripts/figure-cards-test.mjs` in `npm test` (32 checks: shared flows equal on Solar/Home/Grid/Sent out, rows add to totals, kWh text, today and a past day). SQL tests moved to `now_figures`, `day_energy`, `period_figures`.
+- Sol review: 5 findings, all fixed.
+
+Proof:
+- `npm test`, `npm run test:state`, `npm run test:deno`, `node scripts/db-files.mjs`: exit 0.
+- `node scripts/solar-715-b-diff.mjs` (1 Dec, 01:40): 45 plants, 2,205 figures, 23 different, the same causes as (b) (30 Nov in year/lifetime; trends re-read with later minutes). The 86 trends hidden by matching-slice coverage, now checked with `slice_coverage`'s own SQL: all 86 hidden by the old code too.
+- Lines (not tests, generated, migrations): +78 -360; plus 241 SQL lines dropped with the 8 function files.
+
+Still to do: release (c) after control's go (database + functions + frontend: `npm run release` from the clean clone), live check, the 2 Dec 00:00-00:05 midnight timing (`cron.job_run_details` for `now_due_run`), proof on SOLAR-715, Done.

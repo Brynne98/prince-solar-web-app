@@ -174,5 +174,5 @@ for (const p of plants) {
   }
 }
 console.log(out.join('\n'));
-console.log(`${plants.length} plants, ${checks} figures checked, ${bad} shown differently; ${sliceNone} trends none by slice coverage, not compared`);
+console.log(`${plants.length} plants, ${checks} figures checked, ${bad} shown differently; ${sliceNone} trends hidden by matching-slice coverage, each compared with the old code`);
 process.exit(bad ? 1 : 0);
