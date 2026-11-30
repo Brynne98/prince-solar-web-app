@@ -100,8 +100,9 @@ begin
       when (p_tx->>'amount')::bigint is distinct from att.amount_minor
            or upper(p_tx->>'currency') is distinct from att.currency then 'wrong_amount'
       when a.id is null then 'unknown_account'
-      -- refunded before the success came (an old charge Paystack refunded while pending): never applied
-      when exists (select 1 from billing.refunds rf where rf.attempt = att.id) then 'stale'
+      -- refunded by us before the success came (an old charge Paystack refunded while pending):
+      -- never applied. A refund made by hand keeps the plan, as it does after the success.
+      when exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual') then 'stale'
       when inv.status = 'paid' then 'duplicate'
       when inv.status <> 'open' and not revive then 'stale'
       when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
@@ -171,9 +172,11 @@ begin
   end if;
 
   if txs in ('failed', 'reversed') then
-    if att.status = 'failed' then return jsonb_build_object('action', 'again', 'status', 'failed', 'kind', inv.kind); end if;
+    if att.status = 'failed' and txs = 'failed' then return jsonb_build_object('action', 'again', 'status', 'failed', 'kind', inv.kind); end if;
     hard := txs = 'failed' and billing.is_hard_decline(msg);
-    update billing.payment_attempts set status = 'failed', hard_decline = hard, gateway_response = msg,
+    -- a reversal is final: a success heard after it finds the try settled and grants nothing
+    update billing.payment_attempts set status = case when txs = 'reversed' then 'reversed' else 'failed' end,
+                                        hard_decline = hard, gateway_response = msg,
                                         settled_at = p_at, claimed_until = null, verified_processing = false,
                                         verify_unanswered_at = null
      where id = att.id;

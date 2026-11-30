@@ -47,8 +47,8 @@ begin
                 where invoice = inv.id and created_at >= s.period_end
                   and ((channel in ('saved_card', 'none')
                         -- a written try with no answer gets a day of verifying before it counts
-                        and (status in ('unknown', 'pending', 'failed') or (status = 'created' and claimed_until <= p_at - interval '1 day')))
-                    or (channel = 'card_page' and status in ('created', 'unknown', 'pending', 'failed')))) then
+                        and (status in ('unknown', 'pending', 'failed', 'reversed') or (status = 'created' and claimed_until <= p_at - interval '1 day')))
+                    or (channel = 'card_page' and status in ('created', 'unknown', 'pending', 'failed', 'reversed')))) then
       update billing.subscriptions set status = 'past_due', past_due_since = s.period_end, version = version + 1 where id = s.id;
       perform billing.bump(s.account);
       perform billing.log_event(s.account, p_at, 'job', 'renewal_failed', null, jsonb_build_object('invoice', inv.id), 'not paid on its day');
