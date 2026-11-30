@@ -653,6 +653,9 @@ export type Database = {
 "panel_kwp":
 { Args: { "p_groups": Json }; Returns: number
                            },
+"period_figures":
+{ Args: { "p_from": string,"p_plant": number,"p_to": string }; Returns: Json
+                           },
 "plant_bootstrap_kick":
 { Args: { "p_plant": number }; Returns: undefined
                            },
@@ -663,6 +666,11 @@ export type Database = {
                            },
 "plant_config_seed":
 { Args: { "p_rows": Json }; Returns: undefined
+                           },
+"plant_days":
+{ Args: { "p_from": string,"p_plant": number,"p_to": string }; Returns: {
+              "imp_kwh": number,"load_kwh": number,"period": string,"pv_kwh": number
+            }[]
                            },
 "plant_features_detect":
 { Args: { "p_plant": number }; Returns: Json

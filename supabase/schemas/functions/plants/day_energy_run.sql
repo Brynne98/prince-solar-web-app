@@ -24,6 +24,10 @@ begin
         or d.has_batt <> pl.batt or d.has_grid <> pl.grid
         -- yesterday's last minutes land after midnight; a day leaving the fortnight loses its minute totals
         or (not d.final and c.day in (pl.today - 1, pl.today - 15) and d.built_at < now() - interval '1 hour')
+        -- yesterday's row built at midnight (plants.now_save) again once its last uploads are in (SOLAR-715)
+        or (not d.final and c.day = pl.today - 1
+            and d.built_at < to_timestamp(public.day_start_epoch_tz(pl.today, plants.tz(c.plant))) + interval '15 minutes'
+            and now() >= to_timestamp(public.day_start_epoch_tz(pl.today, plants.tz(c.plant))) + interval '15 minutes')
         -- the brand's day row changed, or became finished (a nightly sync re-stamps rows it did not change)
         or exists (select 1 from public.plant_energy pe where pe.plant_id = c.plant and pe.bucket = 'day' and pe.period = c.day
                       and pe.pv_kwh is not null

@@ -4,10 +4,19 @@ CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with t
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare o plants.now; n plants.now;
+declare o plants.now; n plants.now; d date := (p_at at time zone plants.tz(p_plant))::date;
 begin
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
+  -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
+  -- comes round (plants.day_energy_run builds it again as its last minutes land)
+  if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
+     and not exists (select 1 from private.history_delete_queue q where q.plant_id = p_plant)
+     and exists (select 1 from public.agg_minute a where a.plant_id = p_plant
+                    and a.ts >= public.day_start_epoch_tz(d - 1, plants.tz(p_plant))
+                    and a.ts < public.day_start_epoch_tz(d, plants.tz(p_plant))) then
+    insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
+  end if;
   select * into o from plants.now where plant = p_plant;
   -- an answer built at a later moment is not overwritten by an older one (a job that began
   -- before a reading's save reaching the plant after it)
@@ -18,6 +27,6 @@ begin
     answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,
     grid_on_at = excluded.grid_on_at, grid_on_from = excluded.grid_on_from, grid_off_n = excluded.grid_off_n,
     grid_seen_ts = excluded.grid_seen_ts, trends = excluded.trends, trends_at = excluded.trends_at, sums = excluded.sums,
-    flows = excluded.flows;
+    flows = excluded.flows, base = excluded.base;
   return n.answer;
 end $function$;
