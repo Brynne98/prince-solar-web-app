@@ -121,21 +121,26 @@ await test('Where it went today equals Power flow today', async () => {
 await test('Where it went parts stay within Power flow today and add up', async () => {
   const tenths = (v) => Math.round(v * 10);
   const check = (parts, total) => {
-    const out = ctx.toDayTotal(parts, total).filter(d => d[3]);
-    const over = out.filter((d, i) => parts[i][4] != null && tenths(d[1]) > tenths(parts[i][4]));
-    if (over.length) throw new Error(over.map(d => d[0] + ' ' + d[1]).join(', ') + ' over its cap');
-    const room = parts.reduce((t, d) => t + (d[4] == null ? Infinity : tenths(d[4])), 0);
-    eq(tenths(out.reduce((t, d) => t + d[1], 0)), Math.min(tenths(total), room));
-    return out.map(d => d[1]);
+    const out = ctx.toDayTotal(parts, total);
+    const shown = parts.map((d, i) => [d, out[i]]).filter(([d]) => d[3]);
+    const over = shown.filter(([d, o]) => d[4] != null && tenths(o[1]) > Math.max(0, tenths(d[4])));
+    if (over.length) throw new Error(over.map(([, o]) => o[0] + ' ' + o[1]).join(', ') + ' over its cap');
+    const room = shown.reduce((t, [d]) => t + (d[4] == null ? Infinity : Math.max(0, tenths(d[4]))), 0);
+    eq(shown.reduce((t, [, o]) => t + tenths(o[1]), 0), Math.min(tenths(total), room));
+    return shown.map(([, o]) => o[1]);
   };
   const now = { pv: 36.06, load: 29.04, chg: 14.72, dischg: 10.58, imp: 0, exp: 2.71 };
   eq(check([['Home', 20.107, '', true, now.load], ['Battery', 14.709, '', true, now.chg], ['Grid', 1.131, '', true, now.exp]], now.pv), [20.3, 14.7, 1.1]);
   eq(check([['Solar', 20.107, '', true, now.pv], ['Battery', 8.904, '', true, now.dischg], ['Grid', 0, '', true, now.imp]], now.load), [20.1, 8.9, 0]);
+  // a part that measured nothing still takes what the others have no room for
+  eq(check([['a', 1, '', true, 0], ['b', 0, '', true, 1]], 1), [0, 1]);
+  // a hidden part's room doesn't count
+  eq(check([['a', 1, '', false, 2], ['b', 1, '', true, 0.2], ['c', 1, '', true]], 1), [0.2, 0.8]);
   // many random days: every part within its cap, the parts adding up to the total
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 2000; i++) {
-    const parts = [0, 1, 2].map(k => ['p' + k, rnd() * 20, '', true, rnd() < 0.2 ? undefined : rnd() * 25]);
+    const parts = [0, 1, 2].map(k => ['p' + k, rnd() < 0.1 ? 0 : rnd() * 20, '', rnd() > 0.1, rnd() < 0.2 ? undefined : rnd() < 0.1 ? 0 : rnd() * 25]);
     const room = parts.reduce((t, d) => t + (d[4] == null ? Infinity : d[4]), 0);
     check(parts, Math.min(room, rnd() * 40));
   }

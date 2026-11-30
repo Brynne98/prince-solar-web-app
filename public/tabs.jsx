@@ -576,7 +576,8 @@ function SharePie({ parts, word, empty, whole }) {
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
   const only = empty && whole && whole[0] >= 0.05 ? whole : null;
   if (empty) parts = only ? [['', only[0], only[1]]] : [];
-  const total = parts.reduce((t, d) => t + d[1], 0);
+  // the parts' sum, or the day total when caps left some of it unshared (SOLAR-714)
+  const total = Math.max(parts.reduce((t, d) => t + d[1], 0), !empty && whole && whole[0] > 0 ? Math.round(whole[0] * 10) / 10 : 0);
   const R = 61, C = 2 * Math.PI * R, gap = parts.length > 1 ? 3 : 0;
   const [n, u] = fmtEnergyParts(total);
   let at = 0;
@@ -1000,21 +1001,25 @@ function withLiveToday(daily, today, field, live) {
 // split at all, the total goes to the first part. A part never passes its cap, the day's own
 // figure for that flow as Power flow shows it: solar into the battery read 14.8 kWh against
 // 14.7 charged (SOLAR-714). What a cap holds back goes to the parts with room. Rounded once,
-// to the 0.1 shown, by largest remainder, so the parts add up to the total shown.
+// to the 0.1 shown, by largest remainder, so the parts add up to the total shown. With no day
+// total (a past day outside the 30), the parts keep their own sum, still capped. When every
+// part is at its cap, the rest stays unshared: SharePie still prints the total.
 function toDayTotal(parts, total) {
-  if (total == null || !(total >= 0)) return parts; // a total of 0 empties the split, as the bar and Power flow read 0.0
-  const T = Math.round(total * 10); // in tenths, as shown: 0.15 reads 0.2, so its parts add to 0.2
   const on = parts.filter(d => d[3]);
-  const cap = (d) => (d[4] != null && d[4] >= 0 ? Math.round(d[4] * 10) : Infinity); // the cap as shown
   const sum = on.reduce((t, d) => t + Math.max(0, d[1]), 0);
+  if (total == null || !(total >= 0)) total = sum; // a total of 0 empties the split, as the bar and Power flow read 0.0
+  const T = Math.round(total * 10); // in tenths, as shown: 0.15 reads 0.2, so its parts add to 0.2
+  const cap = (d) => (d[4] != null ? Math.max(0, Math.round(d[4] * 10)) : Infinity); // the cap as shown
   const want = new Map(on.map((d, i) => [d, sum > 0 ? Math.max(0, d[1]) * T / sum : i === 0 ? T : 0]));
-  for (let k = 0; k <= on.length; k++) {
+  for (let k = 0; k <= 2 * on.length; k++) {
     let extra = 0;
     on.forEach(d => { if (want.get(d) > cap(d)) { extra += want.get(d) - cap(d); want.set(d, cap(d)); } });
-    const room = on.filter(d => want.get(d) < cap(d) && want.get(d) > 0);
-    const has = room.reduce((t, d) => t + want.get(d), 0);
-    if (extra < 1e-9 || !has) break;
-    room.forEach(d => want.set(d, want.get(d) + extra * want.get(d) / has));
+    const room = on.filter(d => want.get(d) < cap(d));
+    if (extra < 1e-9 || !room.length) break;
+    // by measured share; parts that measured nothing take it only when no other part has room
+    const by = room.some(d => want.get(d) > 0) ? room.filter(d => want.get(d) > 0) : room.slice(0, 1);
+    const has = by.reduce((t, d) => t + want.get(d), 0);
+    by.forEach(d => want.set(d, want.get(d) + (has > 0 ? extra * want.get(d) / has : extra)));
   }
   const got = new Map(on.map(d => [d, Math.floor(want.get(d) + 1e-9)]));
   let left = T - on.reduce((t, d) => t + got.get(d), 0);
@@ -1378,7 +1383,8 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   const sentOut = total(daily, 'exp', a.gridToToday);
   const solarOut = sentOut > 0 ? Math.min(sentOut, (toDayTotal([['Home', flows.pvHome, '', true, total(daily, 'load', a.loadToday)], ['Battery', flows.pvBatt, '', hasBatt, total(daily, 'chg', a.battChgToday)], ['Grid', flows.pvGrid, '', true, sentOut]],
     total(daily, 'pv', a.pvToday)).find(d => d[0] === 'Grid') || [])[1] || 0) : 0;
-  const battOut = sentOut > 0 && hasBatt ? Math.round((sentOut - solarOut) * 10) / 10 : 0;
+  // the rest from the battery, no more than it discharged; one rounding, as every split (SOLAR-714)
+  const [, battOut] = sentOut > 0 ? toDayTotal([['Solar', solarOut, '', true, solarOut], ['Battery', Math.max(0, sentOut - solarOut), '', hasBatt, total(daily, 'dischg', a.battDischgToday)]], sentOut).map(d => (d[3] ? d[1] : 0)) : [0, 0];
 
   // ---- last 30 days ----
   const bars = withLiveToday(daily, plantToday, 'imp', a.gridFromToday);
