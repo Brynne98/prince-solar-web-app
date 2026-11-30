@@ -28,9 +28,8 @@ begin
     from billing.accounts a join billing.markets m on m.code = a.market where a.id = p_account;
   select * into h from billing.renewal_hold(p_account, p_at);
   if st.state = 'past_due' then
-    -- money taken back first: the bill the job charges first (billing.money_back)
-    select * into inv from billing.invoices where subscription = st.sub and kind in ('renewal', 'owed') and status = 'open'
-     order by kind = 'owed' desc, created_at desc limit 1;
+    select * into inv from billing.invoices where subscription = st.sub and kind = 'renewal' and status = 'open'
+     order by created_at desc limit 1;
   end if;
 
   if st.state = 'past_due' and inv.id is not null then

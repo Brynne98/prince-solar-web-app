@@ -110,9 +110,9 @@ begin
       when inv.kind = 'purchase' and (billing.account_status(a.id, paid)).sub is not null then 'stale'
       when revive then null
       -- paid after the pay-by date, on a page held open past it: too late, as on any other day
-      when inv.kind in ('renewal', 'owed') and s.status = 'past_due' and paid > billing.sub_cutoff(s.id) then 'stale'
-      when inv.kind in ('upgrade', 'renewal', 'owed') and (s.id is null or s.status not in ('active', 'past_due')) then 'stale'
-      when inv.kind in ('upgrade', 'renewal', 'owed') and (billing.account_status(a.id, paid)).sub is distinct from s.id then 'stale'
+      when inv.kind = 'renewal' and s.status = 'past_due' and paid > billing.sub_cutoff(s.id) then 'stale'
+      when inv.kind in ('upgrade', 'renewal') and (s.id is null or s.status not in ('active', 'past_due')) then 'stale'
+      when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, paid)).sub is distinct from s.id then 'stale'
       -- an upgrade's sum is for the days left on the day it was made: paid on a later day, stale
       when inv.kind = 'upgrade'
            and (paid at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
@@ -150,10 +150,9 @@ begin
       when 'purchase' then perform billing.apply_purchase(inv, paid);
       when 'renewal' then perform billing.apply_renewal(inv, paid);
       when 'upgrade' then perform billing.apply_upgrade(inv, paid);
-      when 'owed' then perform billing.apply_owed(inv, paid);
       else rid := billing.refund_due(att.id, att.reference, a.id, att.currency, 'card_check', p_at);
     end case;
-    if held and inv.kind in ('purchase', 'renewal', 'upgrade', 'owed') and not billing.reading_held(a.id, p_at) then
+    if held and inv.kind in ('purchase', 'renewal', 'upgrade') and not billing.reading_held(a.id, p_at) then
       perform billing.readings_resume(a.id, p_at);
     end if;
     end;
@@ -187,7 +186,7 @@ begin
        where id = att.payment_method and active;
     end if;
     -- a card that will never work again on a charge the owner did not watch: ask for a new one
-    if hard and a.id is not null and att.channel = 'saved_card' and inv.kind in ('renewal', 'owed') then
+    if hard and a.id is not null and att.channel = 'saved_card' and inv.kind = 'renewal' then
       -- ref: the refused try, so the email names the card it removed
       perform billing.outbox_put(a.id, 'card_update', inv.id, att.id::text, 'card_update:' || inv.id, p_at, null, p_at);
     end if;

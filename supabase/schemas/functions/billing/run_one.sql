@@ -33,16 +33,10 @@ begin
     perform billing.end_sub(s.id, cut, 'unpaid', p_at, 'job', false);
     return jsonb_build_object('step', 'ended', 'reason', 'unpaid');
   end if;
-  -- money taken back (billing.money_back) is charged before the renewal
-  if s.status = 'past_due' then
-    select * into inv from billing.invoices where subscription = s.id and kind = 'owed' and status = 'open'
-     order by created_at limit 1;
-  end if;
-  if inv.id is null then
-    if s.period_end > p_at then return null; end if;
-    inv := billing.ensure_renewal(s.id, p_at);
-    if inv.status <> 'open' then return null; end if;
-  end if;
+  if s.period_end > p_at then return null; end if;
+
+  inv := billing.ensure_renewal(s.id, p_at);
+  if inv.status <> 'open' then return null; end if;
   if s.status = 'active' then
     due_from := s.period_end;                    -- day 0, whenever the job gets to it
     -- day 0 was tried and did not pay (no answer, a bank challenge, an answer lost): the

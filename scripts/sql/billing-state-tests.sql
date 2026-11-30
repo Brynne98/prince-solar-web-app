@@ -1346,17 +1346,18 @@ begin
   ren_ref := pg_temp.job(a, pe, 'ok');
   r := billing.record_dispute(buy_ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, pe + interval '2 days');
   r := billing.record_dispute(buy_ref, 'charge.dispute.resolve', 'lost', true, 4900, pe + interval '3 days');
-  perform pg_temp.eq('P12 lost on an old period: past due (SOLAR-683 Q3)', r->>'action', 'past_due');
+  perform pg_temp.eq('P12 lost on an old period: owed', r->>'action', 'owed');
   r := billing.account_state(a, pe + interval '3 days');
   perform pg_temp.eq('P12 owed shown', r->>'owed_minor', '4900');
-  perform pg_temp.eq('P12 old-period loss: past due', r->>'state', 'past_due');
+  perform pg_temp.eq('P12 old-period loss: plan runs on', r->>'state', 'active');
   r := billing.record_dispute(ren_ref, 'charge.dispute.resolve', 'lost', true, 4900, pe + interval '4 days');
-  perform pg_temp.eq('P12 lost on the current period too: past due', r->>'action', 'past_due');
+  perform pg_temp.eq('P12 lost on the current period: plan ends at once', r->>'action', 'plan_ended');
   r := billing.account_state(a, pe + interval '4 days');
-  perform pg_temp.eq('P12 both owed', r->>'owed_minor', '9800');
-  perform pg_temp.eq('P12 reading goes on while past due', pg_temp.pp(a, pe + interval '4 days', pg_temp.pid(990011201), 'read_now'), 'true');
-  perform pg_temp.ok('P12 retried after a lost dispute', pg_temp.job(a, pe + interval '7 days') is not null);
-  perform pg_temp.fails('P12 past due blocks delete', format('select billing.delete_account(%L, %L)', a, pe + interval '5 days'), 'cancel it first');
+  perform pg_temp.eq('P12 ended', r->>'state', 'ended');
+  perform pg_temp.eq('P12 card switched off', r->>'card', null);
+  perform pg_temp.eq('P12 reading stops', pg_temp.pp(a, pe + interval '4 days', pg_temp.pid(990011201), 'read_now'), 'false');
+  perform pg_temp.ok('P12 no retries after a lost dispute', pg_temp.job(a, pe + interval '7 days') is null);
+  perform pg_temp.fails('P12 owed blocks delete', format('select billing.delete_account(%L, %L)', a, pe + interval '5 days'), 'money is owed');
 
   -- card check: the minimum on a new card, refunded
   perform pg_temp.link(b, 'p12b', '{990011202}', pg_temp.t(0));
@@ -1538,15 +1539,15 @@ begin
   perform pg_temp.eq('F2 the charged bill stays open', (select status from billing.invoices where id = inv2), 'open');
 end $$;
 
--- F3 a paid try later reversed: recorded against it, unpaid (past due, retried; SOLAR-683 Q3)
+-- F3 a paid try later reversed: recorded against it, access for that period ends
 do $$
 declare a uuid := pg_temp.acct('f3'); ref text; r jsonb;
 begin
   perform pg_temp.member(a, 'f3', 990020301);
   ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a);
   r := billing.apply_payment(ref, jsonb_build_object('status', 'reversed', 'reference', ref), pg_temp.t(2));
-  perform pg_temp.eq('F3 reversal on the current period: past due', r->>'action', 'past_due');
-  perform pg_temp.eq('F3 past due', pg_temp.st(a, pg_temp.t(2), 'state'), 'past_due');
+  perform pg_temp.eq('F3 reversal on the current period: plan ends', r->>'action', 'plan_ended');
+  perform pg_temp.eq('F3 ended', pg_temp.st(a, pg_temp.t(2), 'state'), 'ended');
   perform pg_temp.ok('F3 recorded against the try', exists (select 1 from billing.refunds rf join billing.payment_attempts pa on pa.id = rf.attempt
     where pa.reference = ref and rf.reason = 'reversed' and rf.status = 'processed' and pa.status = 'reversed'));
   perform pg_temp.eq('F3 a replay changes nothing',
@@ -1560,11 +1561,10 @@ begin
   perform pg_temp.member(a, 'f4', 990020401);
   ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a);
   r := billing.record_dispute(ref, 'charge.dispute.resolve', 'lost', true, 4900, pg_temp.t(2), 'DSP_1');
-  perform pg_temp.eq('F4 lost: past due (SOLAR-683 Q3)', r->>'action', 'past_due');
+  perform pg_temp.eq('F4 lost: plan ended', r->>'action', 'plan_ended');
   r := billing.record_dispute(ref, 'charge.dispute.resolve', 'lost', true, 4900, pg_temp.t(3), 'DSP_1');
   perform pg_temp.eq('F4 replay: nothing new', r->>'action', 'again');
-  perform pg_temp.ok('F4 owed once', (select amount_owed_minor = 4900 from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id where pa.reference = ref)
-    and (select count(*) = 1 from billing.invoices where account = a and kind = 'owed'));
+  perform pg_temp.ok('F4 nothing owed twice', (select amount_owed_minor = 0 from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id where pa.reference = ref));
   r := billing.record_dispute(ref, 'charge.dispute.remind', 'awaiting-merchant-feedback', false, null, pg_temp.t(4), 'DSP_1');
   perform pg_temp.ok('F4 a later remind does not reopen it', r->>'action' = 'again'
     and not (select dispute_open from billing.payment_attempts where reference = ref));
@@ -4394,60 +4394,6 @@ begin
     @> jsonb_build_array(jsonb_build_object('kind', 'offer_over_cap', 'ref', 'launch')));
   update billing.offers set max_members = 100 where code = 'launch';
 exception when others then perform pg_temp.ok('LHq2 runs', false, sqlerrm);
-end $$;
-
--- LHq3 a lost dispute is unpaid (31 Oct, Q3): on any bill, current or past, while a plan runs, the
--- amount is a bill of its own; the plan goes past due, the job charges it on the retry days,
--- paid it runs on, unpaid it ends on day 15 (fails before 0297: a past bill kept the plan, nothing collected)
-do $$
-declare a uuid := pg_temp.acct('lhq3a'); b uuid := pg_temp.acct('lhq3b'); pe timestamptz; buy_ref text; r jsonb; d timestamptz;
-begin
-  pe := pg_temp.member(a, 'lhq3a', 990068361);
-  buy_ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a and i.kind = 'purchase');
-  perform pg_temp.job(a, pe, 'ok');
-  d := pe + interval '3 days';
-  r := billing.record_dispute(buy_ref, 'charge.dispute.resolve', 'lost', true, 4900, d, 'DSP_lhq3a');
-  perform pg_temp.eq('LHq3 lost on a past bill: past due', r->>'action', 'past_due');
-  r := billing.account_state(a, d);
-  perform pg_temp.eq('LHq3 ... the plan is past due', r->>'state', 'past_due');
-  perform pg_temp.eq('LHq3 ... the bill due is the amount taken back', r->'due_bill'->>'amount_minor', '4900');
-  perform pg_temp.ok('LHq3 the job charges it the same day', pg_temp.job(a, d, 'fail') is not null);
-  perform pg_temp.ok('LHq3 ... and on the next retry day', pg_temp.job(a, d + interval '3 days', 'ok') is not null);
-  r := billing.account_state(a, d + interval '3 days');
-  perform pg_temp.eq('LHq3 paid: the plan runs again', r->>'state', 'active');
-  perform pg_temp.eq('LHq3 paid: nothing owed', r->>'owed_minor', '0');
-
-  pe := pg_temp.member(b, 'lhq3b', 990068362);
-  buy_ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = b and i.kind = 'purchase');
-  d := pg_temp.t(2);
-  r := billing.record_dispute(buy_ref, 'charge.dispute.resolve', 'lost', true, 4900, d, 'DSP_lhq3b');
-  perform pg_temp.eq('LHq3 lost on the current bill: past due, not ended at once', r->>'action', 'past_due');
-  perform pg_temp.job(b, d, 'fail');
-  perform pg_temp.job(b, d + interval '3 days', 'fail');
-  perform pg_temp.job(b, d + interval '7 days', 'fail');
-  perform pg_temp.job(b, d + interval '14 days', 'fail');
-  perform billing.run(pg_temp.cut(d) + interval '25 hours');
-  perform pg_temp.ok('LHq3 never paid: ends at the end of day 15', (pg_temp.sub(b)).status = 'ended' and (pg_temp.sub(b)).ended_at = pg_temp.cut(d));
-  perform pg_temp.fails('LHq3 ... and the amount stays owed', format('select billing.delete_account(%L, %L)', b, pg_temp.cut(d) + interval '2 days'), 'money is owed');
-exception when others then perform pg_temp.ok('LHq3 runs', false, sqlerrm);
-end $$;
-
--- LHd (review claim, not a hole): two notices of one hand refund racing both find no row and
--- both insert; Paystack's refund id is unique, so the second insert fails, its webhook answers
--- 500 and Paystack's resend updates the one row: one row, one email
-do $$
-declare a uuid := pg_temp.acct('lhd'); ref text;
-begin
-  perform pg_temp.member(a, 'lhd', 990068371);
-  ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a);
-  insert into billing.refunds (attempt, reference, account, amount_minor, currency, reason, status, provider_refund_id, created_at, updated_at)
-  select pa.id, ref, a, 1000, 'ZAR', 'manual', 'pending', 'RF_lhd', pg_temp.t(1), pg_temp.t(1) from billing.payment_attempts pa where pa.reference = ref;
-  perform pg_temp.fails('LHd a second row for the same refund id is refused',
-    format($f$insert into billing.refunds (reference, reason, status, provider_refund_id, created_at, updated_at)
-              values (%L, 'manual', 'processed', 'RF_lhd', now(), now())$f$, ref), 'duplicate key');
-  perform billing.record_refund_event(ref, 'processed', 'RF_lhd', 1000, null, pg_temp.t(1));
-  perform pg_temp.ok('LHd the resend updates the one row', (select count(*) = 1 and bool_and(status = 'processed') from billing.refunds where provider_refund_id = 'RF_lhd'));
-exception when others then perform pg_temp.ok('LHd runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

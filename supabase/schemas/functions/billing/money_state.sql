@@ -24,7 +24,7 @@ begin
   if s.id is not null then
     if s.next_price is not null then select * into np from billing.prices where id = s.next_price; end if;
     select * into due from billing.invoices
-     where subscription = s.id and kind in ('renewal', 'owed') and status = 'open' order by kind = 'owed' desc, created_at desc limit 1;
+     where subscription = s.id and kind = 'renewal' and status = 'open' order by created_at desc limit 1;
     select pay_url into url from billing.payment_attempts
      where invoice = due.id and status = 'pending' and pay_url is not null and replaced_at is null
      order by created_at desc limit 1;
