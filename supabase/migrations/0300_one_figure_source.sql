@@ -43,10 +43,11 @@ CREATE OR REPLACE FUNCTION plants.base_version(p_plant bigint)
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- what plants.now_base was built from (SOLAR-715): the day rows (newest build, count) and the
-  -- brand's month rows (newest sync, count). Any change builds the base again.
+  -- what plants.now_base was built from (SOLAR-715): the day rows (the sum of their build times,
+  -- so a row rebuilt with an older stamp than the newest still counts; count) and the brand's
+  -- month rows (newest sync, count). Any change builds the base again.
   select jsonb_build_array(
-    (select max(e.built_at) from plants.day_energy e where e.plant_id = p_plant),
+    (select sum(extract(epoch from e.built_at)) from plants.day_energy e where e.plant_id = p_plant),
     (select count(*) from plants.day_energy e where e.plant_id = p_plant),
     (select max(pe.synced_at) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'),
     (select count(*) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'))
@@ -76,7 +77,7 @@ declare
   k text; cs date; pa date; ps date; mon date;
   wk double precision[]; mo double precision[]; yr double precision[]; lf double precision[];
   x double precision[]; mrow double precision[];
-  f record; b record; c record; p record;
+  fm record; b record; c record; p record;
   tr jsonb := '{}'::jsonb;
 begin
   select array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f into wk
@@ -94,13 +95,13 @@ begin
     union
     select pe.period from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month' and pe.period < m0 and pe.pv_kwh is not null
   loop
-    select * into f from plants.period_figures(p_plant, mon, (mon + interval '1 month')::date - 1);
+    select * into fm from plants.period_figures(p_plant, mon, (mon + interval '1 month')::date - 1);
     select * into b from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month' and pe.period = mon and pe.pv_kwh is not null;
-    if f.n < extract(day from (mon + interval '1 month' - interval '1 day'))::int and b.period is not null then
+    if fm.n < extract(day from (mon + interval '1 month' - interval '1 day'))::int and b.period is not null then
       x := array[b.pv_kwh, coalesce(b.load_kwh, 0), coalesce(b.imp_kwh, 0), coalesce(b.exp_kwh, 0),
                  coalesce(b.chg_kwh, 0), coalesce(b.dischg_kwh, 0), 0, 0, 0, 0, 0, 0, 0];
     else
-      x := array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f;
+      x := array[fm.pv, fm.load, fm.imp, fm.exp, fm.chg, fm.dischg] || fm.f;
     end if;
     if x[1] > 0 then since := least(since, mon); end if;
     lf := array(select a + y from unnest(lf, x) u(a, y));
@@ -565,7 +566,9 @@ begin
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
   -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
   -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
-  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row)
+  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row). The
+  -- job runs at 2-27/5 and 32-57/5 past the hour for at most 40 s, so it never holds it at a
+  -- plant's midnight in a zone on the hour or half hour
   if pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text))
      and not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
      and not exists (select 1 from private.history_delete_queue q where q.plant_id = p_plant)
@@ -665,6 +668,7 @@ AS $function$
            'measured', e.measured)
     from plants.day_energy e
    where e.plant_id = public.my_plant(p_plant) and e.day = p_day
+     and p_day < (now() at time zone plants.tz(e.plant_id))::date
 $function$
 ;
 
@@ -706,9 +710,16 @@ CREATE OR REPLACE FUNCTION public.day_rows_ready(p_plant bigint, p_day date)
 AS $function$
   -- a report waits until the day rows it sums hold p_day's last uploads (SOLAR-715): the brand's
   -- finished row, or a row built 15 min after the day ended; or the day had no readings
-  select exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = p_day
-                   and (e.final or e.built_at >= to_timestamp(public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant))) + interval '15 minutes'))
-      or not exists (select 1 from public.agg_minute a where a.plant_id = p_plant
+  -- the brand's finished row not yet copied (a newer sync than the row's) is not ready
+  select (exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = p_day
+                    and (e.final or e.built_at >= to_timestamp(public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant))) + interval '15 minutes'))
+          and not exists (select 1 from public.plant_energy pe join plants.day_energy e on e.plant_id = pe.plant_id and e.day = pe.period
+                           where pe.plant_id = p_plant and pe.bucket = 'day' and pe.period = p_day and pe.pv_kwh is not null
+                             and pe.synced_at >= to_timestamp(public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant)))
+                             and pe.synced_at is distinct from e.src_synced))
+      or not exists (select 1 from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'day' and pe.period = p_day
+                        and pe.pv_kwh is not null)
+     and not exists (select 1 from public.agg_minute a where a.plant_id = p_plant
                        and a.ts >= public.day_start_epoch_tz(p_day, plants.tz(p_plant))
                        and a.ts < public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant)))
 $function$

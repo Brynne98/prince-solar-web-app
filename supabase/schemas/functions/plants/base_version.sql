@@ -4,10 +4,11 @@ CREATE OR REPLACE FUNCTION plants.base_version(p_plant bigint)
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- what plants.now_base was built from (SOLAR-715): the day rows (newest build, count) and the
-  -- brand's month rows (newest sync, count). Any change builds the base again.
+  -- what plants.now_base was built from (SOLAR-715): the day rows (the sum of their build times,
+  -- so a row rebuilt with an older stamp than the newest still counts; count) and the brand's
+  -- month rows (newest sync, count). Any change builds the base again.
   select jsonb_build_array(
-    (select max(e.built_at) from plants.day_energy e where e.plant_id = p_plant),
+    (select sum(extract(epoch from e.built_at)) from plants.day_energy e where e.plant_id = p_plant),
     (select count(*) from plants.day_energy e where e.plant_id = p_plant),
     (select max(pe.synced_at) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'),
     (select count(*) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'))

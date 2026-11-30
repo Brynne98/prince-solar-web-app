@@ -10,7 +10,9 @@ begin
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
   -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
   -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
-  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row)
+  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row). The
+  -- job runs at 2-27/5 and 32-57/5 past the hour for at most 40 s, so it never holds it at a
+  -- plant's midnight in a zone on the hour or half hour
   if pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text))
      and not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
      and not exists (select 1 from private.history_delete_queue q where q.plant_id = p_plant)
