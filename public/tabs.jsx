@@ -576,8 +576,7 @@ function SharePie({ parts, word, empty, whole }) {
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
   const only = empty && whole && whole[0] >= 0.05 ? whole : null;
   if (empty) parts = only ? [['', only[0], only[1]]] : [];
-  // the parts' sum, or the day total when caps left some of it unshared (SOLAR-714)
-  const total = Math.max(parts.reduce((t, d) => t + d[1], 0), !empty && whole && whole[0] > 0 ? Math.round(whole[0] * 10) / 10 : 0);
+  const total = parts.reduce((t, d) => t + d[1], 0);
   const R = 61, C = 2 * Math.PI * R, gap = parts.length > 1 ? 3 : 0;
   const [n, u] = fmtEnergyParts(total);
   let at = 0;
@@ -993,7 +992,8 @@ function dayProblem(view, day, points, silent) {
 // A tab's bars, with today's taking the live total its TODAY tile shows: the bars load once
 // a visit, the tile every minute, so today's bar would otherwise freeze where it opened.
 function withLiveToday(daily, today, field, live) {
-  return (daily || []).filter(r => r.date).map(r => (r.date === today && live != null ? { ...r, [field]: live } : r));
+  // no live figure yet reads 0, as Power flow's Today does (SOLAR-714)
+  return (daily || []).filter(r => r.date).map(r => (r.date === today ? { ...r, [field]: live ?? 0 } : r));
 }
 // Where it went sums 5-minute readings, and short bursts slip between them: 14 Oct read
 // 0.05 kWh imported against the counter's 0.2 (SOLAR-387). Its parts ([name, kWh, colour,
@@ -1002,8 +1002,8 @@ function withLiveToday(daily, today, field, live) {
 // figure for that flow as Power flow shows it: solar into the battery read 14.8 kWh against
 // 14.7 charged (SOLAR-714). What a cap holds back goes to the parts with room. Rounded once,
 // to the 0.1 shown, by largest remainder, so the parts add up to the total shown. With no day
-// total (a past day outside the 30), the parts keep their own sum, still capped. When every
-// part is at its cap, the rest stays unshared: SharePie still prints the total.
+// total (a past day outside the 30), the parts keep their own sum, still capped. What no part
+// has room for is a row of its own, Not measured, so the rows always add up to the total.
 function toDayTotal(parts, total) {
   const on = parts.filter(d => d[3]);
   const sum = on.reduce((t, d) => t + Math.max(0, d[1]), 0);
@@ -1025,8 +1025,10 @@ function toDayTotal(parts, total) {
   let left = T - on.reduce((t, d) => t + got.get(d), 0);
   [...on].sort((a, b) => (want.get(b) - got.get(b)) - (want.get(a) - got.get(a)))
     .forEach(d => { if (left > 0 && got.get(d) < cap(d) && want.get(d) > got.get(d)) { got.set(d, got.get(d) + 1); left -= 1; } });
-  return parts.map(d => (!d[3] ? d : [d[0], got.get(d) / 10, d[2], d[3]]));
+  const out = parts.map(d => (!d[3] ? d : [d[0], got.get(d) / 10, d[2], d[3]]));
+  return left > 0 ? [...out, [NOT_MEASURED, left / 10, 'var(--muted)', true]] : out;
 }
+const NOT_MEASURED = 'Not measured';
 
 // The last 30 days of plant totals, for a tab's bars: null loading, false failed.
 function useDaily(refreshKey) {
@@ -1383,8 +1385,11 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   const sentOut = total(daily, 'exp', a.gridToToday);
   const solarOut = sentOut > 0 ? Math.min(sentOut, (toDayTotal([['Home', flows.pvHome, '', true, total(daily, 'load', a.loadToday)], ['Battery', flows.pvBatt, '', hasBatt, total(daily, 'chg', a.battChgToday)], ['Grid', flows.pvGrid, '', true, sentOut]],
     total(daily, 'pv', a.pvToday)).find(d => d[0] === 'Grid') || [])[1] || 0) : 0;
-  // the rest from the battery, no more than it discharged; one rounding, as every split (SOLAR-714)
-  const [, battOut] = sentOut > 0 ? toDayTotal([['Solar', solarOut, '', true, solarOut], ['Battery', Math.max(0, sentOut - solarOut), '', hasBatt, total(daily, 'dischg', a.battDischgToday)]], sentOut).map(d => (d[3] ? d[1] : 0)) : [0, 0];
+  // the rest from the battery, no more than it discharged, and what neither covers as Not
+  // measured; one rounding, as every split, so the parts add up to Sent out (SOLAR-714)
+  const outParts = sentOut > 0 ? toDayTotal([['Solar', solarOut, '', true, solarOut], ['Battery', Math.max(0, sentOut - solarOut), '', hasBatt, total(daily, 'dischg', a.battDischgToday)]], sentOut) : [];
+  const outOf = (name) => (outParts.find(d => d[0] === name && d[3]) || [])[1] || 0;
+  const battOut = outOf('Battery'), otherOut = outOf(NOT_MEASURED);
 
   // ---- last 30 days ----
   const bars = withLiveToday(daily, plantToday, 'imp', a.gridFromToday);
@@ -1424,7 +1429,7 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
           {!day ? <WiwBodySkeleton />
             : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(noReadings || splitTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
           {day && !noReadings && sentOut >= 0.05 && (
-            <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(solarOut)}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}.</p>
+            <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
           )}
         </Card>
         <Card>
@@ -3395,4 +3400,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, toDayTotal };
+export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, toDayTotal, withLiveToday };

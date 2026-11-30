@@ -125,8 +125,8 @@ await test('Where it went parts stay within Power flow today and add up', async 
     const shown = parts.map((d, i) => [d, out[i]]).filter(([d]) => d[3]);
     const over = shown.filter(([d, o]) => d[4] != null && tenths(o[1]) > Math.max(0, tenths(d[4])));
     if (over.length) throw new Error(over.map(([, o]) => o[0] + ' ' + o[1]).join(', ') + ' over its cap');
-    const room = shown.reduce((t, [d]) => t + (d[4] == null ? Infinity : Math.max(0, tenths(d[4]))), 0);
-    eq(shown.reduce((t, [, o]) => t + tenths(o[1]), 0), Math.min(tenths(total), room));
+    // every row shown, Not measured included, adds up to the total
+    eq(out.filter(d => d[3]).reduce((t, d) => t + tenths(d[1]), 0), tenths(total));
     return shown.map(([, o]) => o[1]);
   };
   const now = { pv: 36.06, load: 29.04, chg: 14.72, dischg: 10.58, imp: 0, exp: 2.71 };
@@ -144,6 +144,25 @@ await test('Where it went parts stay within Power flow today and add up', async 
     const room = parts.reduce((t, d) => t + (d[4] == null ? Infinity : d[4]), 0);
     check(parts, Math.min(room, rnd() * 40));
   }
+});
+
+// SOLAR-714, Sol's re-check of v0.69.3: one case each
+await test('Where it went: no unlabelled kWh, one clamp, one rounding, bars as Power flow', async () => {
+  const rows = (parts, total) => ctx.toDayTotal(parts, total).filter(d => d[3] && d[1] >= 0.05).map(d => [d[0], d[1]]);
+  // 1. Solar 3.0, Home its only destination, capped at 2.0: the 1.0 left is a row of its own
+  eq(rows([['Home', 3, '', true, 2]], 3), [['Home', 2], ['Not measured', 1]]);
+  // 2. Solar 1.0 with every cap at 0: still 1.0 of rows, so the card isn't "No solar yet"
+  eq(rows([['Home', 0.5, '', true, 0], ['Battery', 0.5, '', true, 0]], 1), [['Not measured', 1]]);
+  // 3. Sent out 3.0, solar 1.0, discharged 1.0: the rows add up to 3.0
+  eq(rows([['Solar', 1, '', true, 1], ['Battery', 2, '', true, 1]], 3), [['Solar', 1], ['Battery', 1], ['Not measured', 1]]);
+  // 4. a negative counter reads 0 where Power flow and the cards both read it
+  const agg = ctx.aggregate([], {}, { today: { load: -1, pv: 2, chg: -0.5, saved: -3 } });
+  eq([agg.loadToday, agg.pvToday, agg.battChgToday, agg.savedToday], [0, 2, 0, -3]);
+  // 5. 1004.96 kWh reads the same in Power flow (raw) and on the card (rounded to 0.1)
+  eq(ctx.fmtEnergyParts(1004.96), ctx.fmtEnergyParts(rows([['Home', 1004.96, '', true, 1004.96]], 1004.96)[0][1]));
+  eq(ctx.fmtEnergySmart(1004.96), ctx.fmtEnergySmart(1005));
+  // 6. no live figure today: the bar reads 0, as Power flow does, not the 30-day row's 5.0
+  eq(ctx.withLiveToday([{ date: '2026-12-01', pv: 5 }, { date: '2026-11-30', pv: 4 }], '2026-12-01', 'pv', null).map(r => r.pv), [0, 4]);
 });
 
 if (failed) console.log(failed + ' failed');
