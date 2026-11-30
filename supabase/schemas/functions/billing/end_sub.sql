@@ -8,7 +8,8 @@ begin
   update billing.subscriptions set status = 'ended', ended_at = p_ended_at, past_due_since = null, version = version + 1
    where id = p_sub and status in ('active', 'past_due') returning * into s;
   if not found then return; end if;
-  update billing.invoices set status = 'void' where subscription = p_sub and status = 'open';
+  -- money taken back stays owed when the plan ends (B19)
+  update billing.invoices set status = 'void' where subscription = p_sub and status = 'open' and kind <> 'owed';
   if p_bump then perform billing.bump(s.account); end if;
   perform billing.log_event(s.account, p_at, p_actor, 'plan_ended', null,
                             jsonb_build_object('sub', p_sub, 'ended_at', p_ended_at), p_reason);

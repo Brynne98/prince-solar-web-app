@@ -51,5 +51,5 @@ begin
                                                  'status', p_status, 'lost', p_lost));
   end if;
   if not (resolve and coalesce(p_lost, false)) then return jsonb_build_object('action', 'recorded'); end if;
-  return billing.money_back(att, inv, p_amount, 'dispute_lost', p_at);
+  return billing.money_back(att, inv, p_amount, 'dispute_lost', coalesce(p_dispute_id, 'dispute'), p_at);
 end $function$;

@@ -1,0 +1,18 @@
+CREATE OR REPLACE FUNCTION billing.apply_owed(p_inv billing.invoices, p_at timestamp with time zone, p_revive boolean)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare s billing.subscriptions;
+begin
+  select * into s from billing.subscriptions where id = p_inv.subscription for update;
+  if s.id is null or s.status = 'active' or (s.status = 'ended' and not p_revive) then return; end if;
+  -- the plan runs again only when nothing else of it is unpaid: no other money taken back, no
+  -- renewal fallen due. Else it stays past due in the same window (no new 15 days).
+  if s.period_end <= p_at or exists (select 1 from billing.invoices x where x.account = p_inv.account
+                                         and x.kind = 'owed' and x.status = 'open') then
+    return;
+  end if;
+  update billing.subscriptions set status = 'active', past_due_since = null, ended_at = null, version = version + 1
+   where id = s.id;
+end $function$;

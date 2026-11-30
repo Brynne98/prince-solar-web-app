@@ -103,6 +103,7 @@ begin
                          'plan_name', i.plan_name, 'interval', i.interval,
                          'amount_minor', i.amount_minor, 'currency', i.currency, 'paid_at', i.paid_at,
                          'period_start', i.period_start, 'period_end', i.period_end,
+                         'taken_at', case when i.kind = 'owed' then i.created_at end,
                          'refunded', exists (select 1 from billing.payment_attempts pa join billing.refunds r on r.attempt = pa.id
                                               where pa.invoice = i.id and r.status = 'processed')) b
                   from billing.invoices i

@@ -3,10 +3,14 @@ CREATE OR REPLACE FUNCTION billing.apply_renewal(p_inv billing.invoices, p_at ti
  LANGUAGE plpgsql
  SET search_path TO 'billing', 'pg_temp'
 AS $function$
-declare dropped bigint[];
+declare
+  dropped bigint[];
+  unpaid boolean := exists (select 1 from billing.invoices where account = p_inv.account and kind = 'owed' and status = 'open');
 begin
+  -- money taken back still unpaid keeps the plan past due, in its window (B19)
   update billing.subscriptions
-     set status = 'active', past_due_since = null, ended_at = null, price = p_inv.price, plan = p_inv.plan, interval = p_inv.interval,
+     set status = case when unpaid then 'past_due' else 'active' end,
+         past_due_since = case when unpaid then past_due_since end, ended_at = null, price = p_inv.price, plan = p_inv.plan, interval = p_inv.interval,
          amount_minor = p_inv.plan_amount_minor, extra_place_minor = p_inv.extra_place_minor,
          extra_places = p_inv.extra_places, period_start = p_inv.period_start, period_end = p_inv.period_end,
          next_price = null, next_extra_places = null, version = version + 1

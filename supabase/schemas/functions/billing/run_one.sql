@@ -33,10 +33,11 @@ begin
     perform billing.end_sub(s.id, cut, 'unpaid', p_at, 'job', false);
     return jsonb_build_object('step', 'ended', 'reason', 'unpaid');
   end if;
-  if s.period_end > p_at then return null; end if;
-
-  inv := billing.ensure_renewal(s.id, p_at);
-  if inv.status <> 'open' then return null; end if;
+  if s.period_end <= p_at then perform billing.ensure_renewal(s.id, p_at); end if;
+  -- the bill charged first: money taken back, then the renewal (one per retry day: a later bill
+  -- waits until the one before it is paid)
+  inv := billing.due_bill(s.account, s.id);
+  if inv.id is null or (inv.kind = 'renewal' and s.period_end > p_at) then return null; end if;
   if s.status = 'active' then
     due_from := s.period_end;                    -- day 0, whenever the job gets to it
     -- day 0 was tried and did not pay (no answer, a bank challenge, an answer lost): the
@@ -86,12 +87,14 @@ begin
 
   pm := billing.active_method(s.account);
   if pm.id is null then
-    if s.status = 'active' then
-      -- nothing to charge on day 0: a failed try, so the window starts
+    -- nothing to charge: a failed try, so the payment is due (its email). A renewal on day 0 (the
+    -- window starts); money taken back once, on its first retry day.
+    if s.status = 'active' or (inv.kind = 'owed' and not exists (select 1 from billing.payment_attempts where invoice = inv.id)) then
       insert into billing.payment_attempts (invoice, reference, provider, channel, amount_minor, currency, status,
                                             gateway_response, created_at, settled_at)
       values (inv.id, billing.new_reference(), 'paystack', 'none', inv.amount_minor, inv.currency, 'failed',
               'no usable card', p_at, p_at);
+      if inv.kind = 'owed' then return jsonb_build_object('step', 'no_card'); end if;
       update billing.subscriptions set status = 'past_due', past_due_since = s.period_end, version = version + 1 where id = s.id;
       perform billing.bump(s.account);
       perform billing.log_event(s.account, p_at, 'job', 'renewal_failed', null, jsonb_build_object('invoice', inv.id), 'no usable card');

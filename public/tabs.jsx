@@ -2235,7 +2235,7 @@ function PlanSection({ acct, onPlans }) {
     </SettingsSection>
   );
   const running = acct.state === 'active' || acct.state === 'past_due';
-  const note = acct.state === 'past_due' ? AT.pastDueNote(acct) : null;
+  const note = acct.state === 'past_due' ? AT.pastDueNote(acct) : AT.owedNote(acct);
   // a word beside the name for a booked end; a failed payment says so once, in its note
   const word = acct.cancel_at ? ['warn', 'Ending'] : null;
   const booked = AT.bookedChange(acct);
@@ -2255,7 +2255,7 @@ function PlanSection({ acct, onPlans }) {
         sub={AT.planPrice(acct)}
         action={acct.state === 'past_due' ? null   // every plan change is refused while unpaid
           : running ? <button type="button" className="ghost-btn" onClick={onPlans}>{AT.billing.changePlan}</button>
-          : acct.state !== 'active' && <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>}>
+          : acct.state !== 'active' && !acct.owed_minor && <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>}>
         {acct.state !== 'past_due' && AT.planStatus(acct) && !booked && <div className="plan-meta plan-when">{AT.planStatus(acct)}</div>}
         {acct.state !== 'none' && acct.state !== 'ended' && <div className="plan-meta">{AT.placesLine(acct)}</div>}
         {acct.state === 'ended' && acct.history_kept_until && <div className="plan-meta">{AT.payScreen(acct)?.body}</div>}

@@ -12,7 +12,7 @@ declare
   h record;
 begin
   select * into inv from billing.invoices where id = p_inv and account = p_account;
-  if inv.id is null or inv.kind <> 'renewal' then stop := 'no renewal bill'; return; end if;
+  if inv.id is null or inv.kind not in ('renewal', 'owed') then stop := 'no renewal bill'; return; end if;
   if inv.status <> 'open' then stop := 'bill settled'; return; end if;
   st := billing.account_status(p_account, p_at);
   if st.state <> 'past_due' then stop := 'not past due'; return; end if;
