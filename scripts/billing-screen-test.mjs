@@ -333,7 +333,7 @@ test('emails: soft, refused, no card; the pay-by line under the title; the butto
 });
 test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, never a plan; paid from Billing', () => {
   const owed = { kind: 'owed', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081',
-    period_start: null, period_end: null, paid_at: '2026-12-05T08:00:00Z', taken_at: '2026-12-02T08:00:00Z', refunded: false };
+    period_start: null, period_end: null, paid_at: '2026-12-05T08:00:00Z', taken_at: '2026-12-02T08:00:00Z', refunded_minor: 0 };
   eq(T().billRow({ ...acct(), ...tz }, owed).what, 'Money taken back, 2 Dec 2026');
   const rc = T().mail({ key: 'receipt', state: unpaid(), bill: owed });
   eq(rc.parts[0].rows, [['For', 'Money your bank took back'], ['Card', 'Visa •••• 4081']]);
@@ -357,6 +357,12 @@ test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, neve
   const loose = T().mail({ key: 'payment_due', state: { ...ended, plan_ends_at: null }, bill: owed });
   eq([loose.title, loose.parts[0].lead], ['Pay R99', 'Your bank took back R99 you paid us. Pay it to start a plan again.']);
   eq(T().mail({ key: 'payment_due', state: { ...ended, plan_ends_at: null }, bill: { ...owed, id: 'b2' } }).parts[1].button.bill, 'b2');
+});
+test('SOLAR-718 a refunded payment stays listed; a part refund says how much came back (B18, SOLAR-489)', () => {
+  const b = { kind: 'renewal', plan: 'home', plan_name: 'Home', interval: 'month', amount_minor: 4900, currency: 'ZAR', paid_at: '2026-12-05T08:00:00Z', period_start: null, period_end: null };
+  eq(T().billRow({ ...acct(), ...tz }, { ...b, refunded_minor: 4900 }).note, 'Refunded');
+  eq(T().billRow({ ...acct(), ...tz }, { ...b, refunded_minor: 2000 }).note, 'R20 refunded');
+  eq(T().billRow({ ...acct(), ...tz }, { ...b, refunded_minor: 0 }).note, null);
 });
 test('reminder 3 days before an unpaid plan ends: title and button only (SOLAR-654)', () => {
   const bill = { kind: 'renewal', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081' };

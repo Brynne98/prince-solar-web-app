@@ -104,8 +104,10 @@ begin
                          'amount_minor', i.amount_minor, 'currency', i.currency, 'paid_at', i.paid_at,
                          'period_start', i.period_start, 'period_end', i.period_end,
                          'taken_at', case when i.kind = 'owed' then i.created_at end,
-                         'refunded', exists (select 1 from billing.payment_attempts pa join billing.refunds r on r.attempt = pa.id
-                                              where pa.invoice = i.id and r.status = 'processed')) b
+                         -- what came back of it (all, or part): the payment stays listed (SOLAR-489)
+                         'refunded_minor', (select coalesce(sum(coalesce(r.amount_minor, pa.amount_minor)), 0)
+                                              from billing.payment_attempts pa join billing.refunds r on r.attempt = pa.id
+                                             where pa.invoice = i.id and r.status = 'processed')) b
                   from billing.invoices i
                  where i.account = p_account and i.status = 'paid' and i.kind <> 'card_check' and i.amount_minor > 0
                  order by i.paid_at desc limit 6) x), '[]'::jsonb));

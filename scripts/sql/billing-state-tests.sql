@@ -4874,6 +4874,20 @@ begin
 exception when others then perform pg_temp.ok('LG23 runs', false, sqlerrm);
 end $$;
 
+-- RF1 (SOLAR-718, B18 as decided 11 Nov, SOLAR-489) a payment refunded by hand stays in the
+-- payment list with the amount that came back: all of it, or part
+do $$
+declare a uuid := pg_temp.acct('rf1'); ref text; b jsonb;
+begin
+  perform pg_temp.member(a, 'rf1', 990071401);
+  ref := pg_temp.buy_ref(a);
+  perform billing.record_refund_event(ref, 'processed', 'RF_rf1a', 1000, null, pg_temp.t(1));
+  perform billing.record_refund_event(ref, 'processed', 'RF_rf1b', 1000, null, pg_temp.t(1.1));
+  b := billing.screen_state(a, pg_temp.t(2))->'bills'->0;
+  perform pg_temp.eq('RF1 a part refund: still listed, with the amount back', b->>'refunded_minor', '2000');
+exception when others then perform pg_temp.ok('RF1 runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;

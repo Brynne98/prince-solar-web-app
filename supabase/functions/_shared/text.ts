@@ -21,7 +21,9 @@ export type PriceRow = {
 };
 export type Bill = {
   id: string; kind: string; plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number;
-  currency: string; paid_at: Iso; period_start: Iso | null; period_end: Iso | null; refunded: boolean;
+  currency: string; paid_at: Iso; period_start: Iso | null; period_end: Iso | null;
+  /** what came back of it: all ("Refunded") or part ("R20 refunded") (SOLAR-489, SOLAR-718) */
+  refunded_minor: number;
   /** money taken back (kind owed): when the bank took it */
   taken_at?: Iso | null;
 };
@@ -228,7 +230,8 @@ export const billRow = (s: AccountState, b: Bill) => ({
   what: b.kind === "owed" ? `Money taken back, ${day(s, b.taken_at ?? b.paid_at)}`
     : `${b.plan_name}, ${b.kind === "upgrade" ? "upgrade" : b.interval === "year" ? "yearly" : "monthly"}`,
   amount: money(b.amount_minor, b.currency, s.locale),
-  note: b.refunded ? "Refunded" : null,
+  note: b.refunded_minor >= b.amount_minor ? "Refunded"
+    : b.refunded_minor > 0 ? `${money(b.refunded_minor, b.currency, s.locale)} refunded` : null,
 });
 
 // ------------------------------------------------------------------ Billing page
