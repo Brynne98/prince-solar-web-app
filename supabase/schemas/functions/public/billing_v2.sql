@@ -37,9 +37,9 @@ begin
   end if;
   return case p_cmd
     when 'account_state'    then billing.account_state(acc)
-    when 'start_checkout'   then billing.start_checkout(acc, p_args->>'plan', p_args->>'interval', (p_args->>'extras')::int, plant_list)
-    when 'upgrade'          then billing.upgrade(acc, p_args->>'plan', (p_args->>'extras')::int, plant_list, p_interval => p_args->>'interval')
-    when 'downgrade'        then billing.downgrade(acc, p_args->>'plan', (p_args->>'extras')::int,
+    when 'start_checkout'   then billing.start_checkout(acc, p_args->>'plan', p_args->>'interval', null, plant_list)
+    when 'upgrade'          then billing.upgrade(acc, p_args->>'plan', null, plant_list, p_interval => p_args->>'interval')
+    when 'downgrade'        then billing.downgrade(acc, p_args->>'plan', null,
                                    array(select jsonb_array_elements_text(coalesce(p_args->'drop', '[]'))::bigint),
                                    p_interval => p_args->>'interval')
     when 'switch_interval'  then billing.switch_interval(acc, p_args->>'interval')
@@ -60,6 +60,7 @@ begin
     when 'event_begin'      then billing.event_begin(p_args->>'provider', p_args->>'type', p_args->>'entity', p_args->>'status', p_args->'payload')
     when 'event_done'       then (select '{}'::jsonb from (select billing.event_done((p_args->>'id')::bigint, p_args->>'error')) x)
     when 'run'              then billing.run()
+    when 'events_to_replay' then billing.events_to_replay()
     -- who opened the try, and the bill it pays (the paid message and its count)
     when 'attempt_user'     then (select jsonb_build_object('user', a.user_id, 'kind', i.kind, 'plan', i.plan,
                                    'plan_name', i.plan_name, 'interval', i.interval,

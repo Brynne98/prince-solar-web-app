@@ -14,9 +14,15 @@ AS $function$
                 select i.account from billing.invoices i
                  where i.offer = o.code and i.kind = 'purchase' and i.status = 'open' and i.account <> p_account
                    and i.created_at <= p_at
-                   and (i.created_at > p_at - interval '1 hour'
+                   -- a checkout holds its place for 30 minutes from the quote or its card page, and
+                   -- after that only while a payment is under way: a saved-card charge not answered,
+                   -- or a page the provider called processing. A payment that lands after its place went
+                   -- still gets the price it was quoted: the only way past the cap (alert offer_over_cap)
+                   and (i.created_at > p_at - interval '30 minutes'
                         or exists (select 1 from billing.payment_attempts pa where pa.invoice = i.id
-                                      and pa.status in ('created', 'pending', 'unknown')))) x
+                                      and pa.status in ('created', 'pending', 'unknown')
+                                      and (pa.created_at > p_at - interval '30 minutes' or pa.verified_processing
+                                           or pa.channel <> 'card_page')))) x
                where not exists (select 1 from billing.accounts a join private.test_users t on t.user_id = a.user_id
                                   where a.id = x.account)) < o.max_members)
    order by o.valid_from desc limit 1

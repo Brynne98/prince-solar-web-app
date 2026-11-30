@@ -25,6 +25,12 @@ export function verifyStatus(r: { action: string; status?: string } | null): str
     : r.status === "failed" ? "failed" : r.status === "void" ? "void" : "pending";
 }
 
+/** The provider's answer that it holds no payment under a reference: a 400 that says so. Any other
+ *  400 (a bad key, a malformed call) says nothing about the try, so it is not voided on it. */
+export function notFound(status: number, message: string): boolean {
+  return status === 400 && /not found/i.test(message);
+}
+
 /** A refund.* webhook's ids: Paystack's refund id, and its refund_reference. With no id the
  *  database matches the refund on the payment's reference and keeps refund_reference. */
 export function refundIds(d: Record<string, unknown>): { provider_id: string | null; provider_ref: string | null } {

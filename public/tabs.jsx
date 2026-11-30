@@ -569,7 +569,7 @@ function lifetimeInfo(rows, today) {
 // then the grid. Day series: battery + = discharging, grid + = imported. Each flow is capped
 // by what was measured, so the parts come in under the counters by the inverter's losses.
 function dayFlows(points) {
-  const f = { pvHome: 0, pvBatt: 0, pvGrid: 0, battHome: 0, gridHome: 0, gridBatt: 0 };
+  const f = { pvHome: 0, pvBatt: 0, pvGrid: 0, battHome: 0, battGrid: 0, gridHome: 0, gridBatt: 0 };
   const kwh = 5 / 60 / 1000;
   points.forEach(p => {
     if (p.load == null) return;
@@ -581,12 +581,13 @@ function dayFlows(points) {
     const battHome = Math.min(load - pvHome, dis);
     const gridHome = Math.min(load - pvHome - battHome, imp);
     f.pvHome += pvHome * kwh; f.pvBatt += pvBatt * kwh;
-    f.pvGrid += Math.min(pv - pvHome - pvBatt, exp) * kwh;
+    const pvGrid = Math.min(pv - pvHome - pvBatt, exp);
+    f.pvGrid += pvGrid * kwh;
     f.battHome += battHome * kwh; f.gridHome += gridHome * kwh;
+    f.battGrid += Math.min(dis - battHome, exp - pvGrid) * kwh;
     f.gridBatt += Math.max(0, Math.min(imp - gridHome, chg - pvBatt)) * kwh;
   });
-  // rounded to the 0.1 kWh shown, so a flow is the same figure wherever it appears
-  Object.keys(f).forEach(k => { f[k] = Math.round(f[k] * 10) / 10; });
+  // unrounded: dayShares rounds each flow once (SOLAR-714)
   return f;
 }
 const WIW_INFO = {
@@ -991,10 +992,14 @@ function useShownDay(pick, today, refreshKey) {
   // in Where it went for a moment (SOLAR-710). While a Refresh or a saved setting loads the
   // 30 days again (null), the last ones stay: without them the split showed its unscaled
   // 5-minute sums and Grid dropped its Sent out line until they came back.
+  // Today's total is Power flow's Today figure itself (plants.now), not today's 30-day row:
+  // that row is missing until the 30 days load again after the plant's midnight, and the
+  // split then showed its unscaled sums against Power flow's figure (SOLAR-714).
   const lastDaily = React.useRef(null);
   const total = (daily, field, live) => {
     if (daily) lastDaily.current = daily; else if (daily === null) daily = lastDaily.current;
-    return (withLiveToday(daily, pick.todayStr, field, live).find(r => r.date === view.date) || {})[field];
+    if (view.isToday && view.date === pick.todayStr) return live ?? 0;
+    return ((daily || []).find(r => r.date === view.date) || {})[field];
   };
   // a today held past the plant's midnight, while a picked day loads, is yesterday by name
   return { view, dim, day, total, points: (day && day.points) || [], dayWord: view.isToday && view.date === pick.todayStr ? 'today' : dayText(view.date) };
@@ -1016,21 +1021,75 @@ function dayProblem(view, day, points, silent) {
 // A tab's bars, with today's taking the live total its TODAY tile shows: the bars load once
 // a visit, the tile every minute, so today's bar would otherwise freeze where it opened.
 function withLiveToday(daily, today, field, live) {
-  return (daily || []).filter(r => r.date).map(r => (r.date === today && live != null ? { ...r, [field]: live } : r));
+  // no live figure yet reads 0, as Power flow's Today does; rows that end yesterday (loaded
+  // before the plant's midnight) get a Today bar, the oldest day making room (SOLAR-714)
+  const rows = (daily || []).filter(r => r.date).map(r => (r.date === today ? { ...r, [field]: live ?? 0 } : r));
+  return !daily || rows.some(r => r.date === today) ? rows : [...rows.slice(1), { date: today, [field]: live ?? 0 }];
 }
-// Where it went sums 5-minute readings, and short bursts slip between them: 14 Oct read
-// 0.05 kWh imported against the counter's 0.2 (SOLAR-387). Its parts ([name, kWh, colour,
-// shown]) are scaled to the day total, so the round chart and the bar agree; with no split
-// at all, the total goes to the first part. Rounded to 0.1, the rest to the largest part.
-function toDayTotal(parts, total) {
-  if (!(total > 0)) return parts;
-  const on = parts.filter(d => d[3]);
-  const sum = on.reduce((t, d) => t + d[1], 0);
-  const out = parts.map(d => !d[3] ? d : [d[0], sum > 0 ? Math.round(d[1] * total / sum * 10) / 10 : d === on[0] ? total : 0, d[2], d[3]]);
-  const big = out.filter(d => d[3]).reduce((m, d) => (!m || d[1] > m[1] ? d : m), null);
-  if (big) big[1] = Math.round((big[1] + total - out.filter(d => d[3]).reduce((t, d) => t + d[1], 0)) * 10) / 10;
+// Where it went on every card, from one set of flows (SOLAR-714). Each flow (solar to the
+// home, battery to the grid, ...) is worked out and rounded once, so the same flow reads the
+// same on Solar, Home and Grid: solar to the home read 20.3 on Solar and 20.1 on Home. A card's
+// rows never pass its total, and a set of flows never passes the day's figure Power flow shows
+// for it (solar into the battery read 14.8 against 14.7 charged). Flows measured above a total
+// come down to it in proportion; a set rounded above its total gives back what rounded up
+// most. Each card's rows add up to its total with a Not measured row for the rest: what the
+// 5-minute readings miss (14 Oct read 0.05 kWh imported against the counter's 0.2,
+// SOLAR-387), or the whole total on a day with no readings, never a guess. A flow is rounded
+// at the coarsest step it is shown at (0.1 kWh, or 0.01 MWh from 1,000 kWh, as
+// fmtEnergyParts), so the rows as shown add up. With no day total (a past day outside the
+// 30) a card's total is its rows' sum. Rows: [name, kWh, colour], hidden ones left out.
+/** @type {Record<string, [string, string[][]]>} */
+const SHARE_SETS = {
+  solar: ['pv', [['Home', 'pvHome', 'load'], ['Battery', 'pvBatt', 'batt'], ['Grid', 'pvGrid', 'grid']]],
+  home: ['load', [['Solar', 'pvHome', 'pv'], ['Battery', 'battHome', 'batt'], ['Grid', 'gridHome', 'grid']]],
+  grid: ['imp', [['Home', 'gridHome', 'load'], ['Battery', 'gridBatt', 'batt']]],
+  out: ['exp', [['Solar', 'pvGrid', 'pv'], ['Battery', 'battGrid', 'batt']]],
+  chg: ['chg', [['', 'pvBatt'], ['', 'gridBatt']]],
+  dischg: ['dischg', [['', 'battHome'], ['', 'battGrid']]],
+};
+function dayShares(raw, totals, has) {
+  const sets = Object.entries(SHARE_SETS).map(([card, [key, rows]]) => ({ card, key, ks: rows.map(r => r[1]), rows, T: /** @type {number|null} */ (null) }));
+  const off = (k) => (!has.batt && /batt/i.test(k)) || (!has.grid && /grid/i.test(k));
+  const f = {}, g = {}, step = {};
+  sets.forEach(c => c.ks.forEach(k => { f[k] = off(k) ? 0 : Math.max(0, (raw && raw[k]) || 0); }));
+  const stepOf = (t) => (t >= 10000 ? 100 : 1); // in tenths: 10 kWh is 0.01 MWh
+  sets.forEach(c => { // the total as shown, in tenths; null with none
+    const v = totals[c.key], t = v != null && v >= 0 ? Math.round(v * 10) : null;
+    c.T = t == null ? null : Math.round(t / stepOf(t)) * stepOf(t);
+  });
+  for (let n = 0; n < 6; n++) sets.forEach(c => {
+    const sum = c.ks.reduce((a, k) => a + f[k], 0);
+    if (c.T != null && sum * 10 > c.T) c.ks.forEach(k => { f[k] *= c.T / 10 / sum; });
+  });
+  Object.keys(f).forEach(k => {
+    step[k] = Math.max(1, ...sets.filter(c => c.ks.includes(k) && c.T != null).map(c => stepOf(c.T)));
+    g[k] = Math.round(Math.round(f[k] * 10) / step[k]) * step[k];
+  });
+  for (let n = 0, over = true; n < 50 && over; n++) {
+    over = false;
+    sets.forEach(c => {
+      if (c.T == null) return;
+      for (let extra = c.ks.reduce((a, k) => a + g[k], 0) - c.T; extra > 0; over = true) {
+        const k = c.ks.filter(x => g[x] > 0).sort((a, b) => (g[b] - f[b] * 10) - (g[a] - f[a] * 10))[0];
+        g[k] -= step[k]; extra -= step[k];
+      }
+    });
+  }
+  const out = { total: {} };
+  sets.filter(c => c.rows[0][0]).forEach(c => {
+    const rows = c.rows.filter(r => !off(r[1])).map(([name, k, col]) => [name, g[k] / 10, CC[col]]);
+    const sum = c.ks.reduce((a, k) => a + g[k], 0), T = c.T == null ? sum : c.T;
+    out.total[c.card] = T / 10;
+    out[c.card] = T > sum ? [...rows, [NOT_MEASURED, (T - sum) / 10, 'var(--muted)']] : rows;
+  });
   return out;
 }
+// The day's totals a tab's split needs, each as Power flow and the 30 days have it.
+const dayTotals = (total, daily, a) => ({
+  pv: total(daily, 'pv', a.pvToday), load: total(daily, 'load', a.loadToday), imp: total(daily, 'imp', a.gridFromToday),
+  exp: total(daily, 'exp', a.gridToToday), chg: total(daily, 'chg', a.battChgToday), dischg: total(daily, 'dischg', a.battDischgToday),
+});
+const NOT_MEASURED = 'Not measured';
 
 // The last 30 days of plant totals, for a tab's bars: null loading, false failed.
 function useDaily(refreshKey) {
@@ -1142,9 +1201,9 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   // A destination is shown only once it holds something: a 0.0 kWh column would be a
   // zero-width segment under a full-width label, and "the battery got none of it" is said
   // better by its absence than by a zero.
-  const shownTotal = total(daily, 'pv', a.pvToday);
-  const dests = toDayTotal([['Home', flows.pvHome, CC.load, true], ['Battery', flows.pvBatt, CC.batt, hasBatt], ['Grid', flows.pvGrid, CC.grid, hasGrid]], shownTotal)
-    .filter(d => d[3] && d[1] >= 0.05);
+  const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: hasGrid });
+  const shownTotal = shares.total.solar;
+  const dests = shares.solar.filter(d => d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
   // The percentages were a permanent column until 2026-09-19; the bar says the same thing,
   // so they moved to the bar's hover title rather than being printed twice.
@@ -1188,7 +1247,7 @@ function SolarTab({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
         <Card className="wiw" {...dim}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.solar} /></SectionTitle>
           {!day ? <WiwBodySkeleton />
-            : <SharePie parts={dests} word="Made" whole={[shownTotal, CC.pv]} empty={(noReadings || splitTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
+            : <SharePie parts={dests} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || splitTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
         </Card>
         <Card>
           <SectionTitle right={best ? <>Best <b>{fmtKwh(best.pv)}</b> on {dayText(best.date)}</> : RIGHT_HOLD}>
@@ -1238,9 +1297,9 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
 
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
   const flows = React.useMemo(() => dayFlows(points), [day]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shownTotal = total(daily, 'load', a.loadToday);
-  const srcs = toDayTotal([['Solar', flows.pvHome, CC.pv, true], ['Battery', flows.battHome, CC.batt, hasBatt], ['Grid', flows.gridHome, CC.grid, hasGrid]], shownTotal)
-    .filter(d => d[3] && d[1] >= 0.05);
+  const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: hasGrid });
+  const shownTotal = shares.total.home;
+  const srcs = shares.home.filter(d => d[1] >= 0.05);
   const splitTotal = srcs.reduce((t, d) => t + d[1], 0);
 
   // ---- last 30 days ----
@@ -1273,7 +1332,7 @@ function HomeTab({ snap, energy, onNeedEnergy, today, refreshKey }) {
         <Card className="wiw" {...dim}>
           <SectionTitle>{titled('WHERE IT CAME FROM', dayWord)}<InfoDot text={WIW_INFO.home} /></SectionTitle>
           {!day ? <WiwBodySkeleton />
-            : <SharePie parts={srcs} word="Used" whole={[shownTotal, CC.load]} empty={(noReadings || splitTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
+            : <SharePie parts={srcs} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || splitTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
         </Card>
         <Card>
           <SectionTitle right={most && most.load > 0 ? <>Most <b>{fmtKwh(most.load)}</b> on {dayText(most.date)}</> : RIGHT_HOLD}>
@@ -1376,16 +1435,15 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
   const flows = React.useMemo(() => dayFlows(points), [day]); // eslint-disable-line react-hooks/exhaustive-deps
   const [daily, loadDaily] = useDaily(refreshKey);
-  const shownTotal = total(daily, 'imp', a.gridFromToday);
-  const dests = toDayTotal([['Home', flows.gridHome, CC.load, true], ['Battery', flows.gridBatt, CC.batt, hasBatt]], shownTotal)
-    .filter(d => d[3] && d[1] >= 0.05);
+  const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: true });
+  const shownTotal = shares.total.grid;
+  const dests = shares.grid.filter(d => d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
-  // What was sent out, and from where (SOLAR-629): solar's part is the figure Solar's card
-  // shows, the rest came from the battery. The total is Live's Exported for the day.
-  const sentOut = total(daily, 'exp', a.gridToToday);
-  const solarOut = sentOut > 0 ? Math.min(sentOut, (toDayTotal([['Home', flows.pvHome, '', true], ['Battery', flows.pvBatt, '', hasBatt], ['Grid', flows.pvGrid, '', true]],
-    total(daily, 'pv', a.pvToday)).find(d => d[0] === 'Grid') || [])[1] || 0) : 0;
-  const battOut = sentOut > 0 && hasBatt ? Math.round((sentOut - solarOut) * 10) / 10 : 0;
+  // What was sent out, and from where (SOLAR-629): the same flows Solar's card shows, the
+  // battery's measured too, and Not measured for the rest. The total is Live's Exported.
+  const sentOut = shares.total.out;
+  const outOf = (name) => (shares.out.find(d => d[0] === name) || [])[1] || 0;
+  const battOut = outOf('Battery'), otherOut = outOf(NOT_MEASURED);
 
   // ---- last 30 days ----
   const bars = withLiveToday(daily, plantToday, 'imp', a.gridFromToday);
@@ -1423,9 +1481,9 @@ function GridBody({ snap, energy, onNeedEnergy, today, refreshKey, onOpenSetting
         <Card className="wiw" {...dim}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.grid} /></SectionTitle>
           {!day ? <WiwBodySkeleton />
-            : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(noReadings || splitTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
-          {day && !noReadings && sentOut >= 0.05 && (
-            <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(solarOut)}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}.</p>
+            : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || splitTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
+          {day && !day.failed && sentOut >= 0.05 && (
+            <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
           )}
         </Card>
         <Card>
@@ -2991,12 +3049,12 @@ function DownloadSection({ plants, plantId, ready }) {
   );
 }
 
-// Delete account is off while a paid plan runs or a payment failed: cancel or pay on Billing
-// first (SOLAR-250; the server refuses too, 0130). A plan already cancelled doesn't block it.
+// Delete account is off while a paid plan runs, a payment failed or one is going through: cancel
+// or pay on Billing first (SOLAR-250; the server refuses too, 0130, 0297). A plan already cancelled doesn't block it.
 /** @type {[RegExp, string, string?][]} */
 const DELETE_REFUSED = [
   [/owed/, 'Pay the overdue payment in Billing first.'],
-  [/payment is open/, 'A payment is still going through. Try again tomorrow.'],
+  [/payment is open|payment is in progress/, 'A payment is still going through. Try again tomorrow.'],
   [/cancel your plan|plan is running/, 'Cancel your plan first.', 'cancel'],
   [/dispute is open/, 'A payment is still going through. Try again tomorrow.'],
 ];
@@ -3396,4 +3454,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, trendWhen };
+export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen };

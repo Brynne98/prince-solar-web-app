@@ -45,6 +45,19 @@ AS $function$
             offset 0) c
      where not billing.payment_hold(c.id, p_at) and billing.has_history(c.id)
     union all
+    -- more members on an offer than its cap: payments that landed after their place lapsed (SOLAR-683)
+    select jsonb_build_object('kind', 'offer_over_cap', 'ref', o.code, 'members', count(distinct s.account), 'cap', o.max_members)
+      from billing.offers o join billing.subscriptions s on s.offer = o.code
+     where o.max_members is not null
+       and not exists (select 1 from billing.accounts a join private.test_users t on t.user_id = a.user_id where a.id = s.account)
+     group by o.code, o.max_members having count(distinct s.account) > o.max_members
+    union all
+    -- a notice stored but still not processed a day on: the job's replays failed too (SOLAR-683)
+    select jsonb_build_object('kind', 'event_unprocessed', 'ref', e.event_type || ':' || e.entity_id, 'since', e.received_at,
+                              'error', e.last_error)
+      from billing.payment_events e
+     where e.processed_at is null and e.received_at <= p_at - interval '1 day' and e.received_at > p_at - interval '30 days'
+    union all
     select jsonb_build_object('kind', 'many_switches', 'ref', e.account::text, 'switches', count(*))
       from billing.account_events e
      where e.kind = 'set_chosen_plants' and e.at > p_at - interval '7 days' and e.at <= p_at

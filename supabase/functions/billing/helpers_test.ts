@@ -1,6 +1,6 @@
 // deno test supabase/functions/billing/helpers_test.ts
 import { assertEquals } from "jsr:@std/assert@1";
-import { commandFailed, pool, refundIds, verifyStatus } from "./helpers.ts";
+import { commandFailed, notFound, pool, refundIds, verifyStatus } from "./helpers.ts";
 
 Deno.test("pool stops starting work once the budget is spent and returns what is left", async () => {
   let t = 0;
@@ -42,4 +42,12 @@ Deno.test("a refused command is the answer and is not reported; anything else is
   // a lock clash (Postgres cancels one side) or any other database fault: 500, and reported
   assertEquals(commandFailed(err("cancel: deadlock detected", "40P01"), note), { status: 500, error: "deadlock detected" });
   assertEquals(notes, ["billing_command_failed"]);
+});
+
+Deno.test("only Paystack's own 'not found' voids a try; any other 400 leaves it to be asked again", () => {
+  assertEquals(notFound(400, "paystack /transaction/verify 400: Transaction reference not found"), true);
+  assertEquals(notFound(400, "paystack /transaction/verify 400: Invalid key"), false);
+  assertEquals(notFound(400, "paystack /transaction/verify 400: "), false);
+  assertEquals(notFound(404, "paystack /transaction/verify 404: Transaction reference not found"), false);
+  assertEquals(notFound(0, "paystack /transaction/verify: timed out"), false);
 });

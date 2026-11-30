@@ -44,7 +44,9 @@ begin
     'pay_url', url,
     'owed_minor', owed,
     'dispute_open', dispute,
-    'may_delete', p_state in ('none', 'trialing', 'ended') and owed = 0 and not dispute)
+    'charge_open', billing.charge_open(p_account, p_at),
+    'may_delete', (p_state in ('none', 'trialing', 'ended') or (p_state = 'active' and s.cancel_at_period_end))
+                  and owed = 0 and not dispute and not billing.charge_open(p_account, p_at))
     -- past due with no card to charge: no retry or charge date to promise
     || case when p_state = 'past_due' and pm.id is null
             then jsonb_build_object('next_retry_at', null, 'next_charge_at', null) else '{}'::jsonb end;
