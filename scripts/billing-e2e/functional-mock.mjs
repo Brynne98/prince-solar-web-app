@@ -287,7 +287,7 @@ T.notices = async () => {
   const stOpen = L.state(g);
   const h4 = await ds('lost', 'charge.dispute.resolve');
   await L.mail();
-  check('N7', 'lost dispute today: recorded (B19 not built; see report)', h3.status === 200 && h4.status === 200,
+  check('N7', 'lost dispute: notices answered 2xx, plan past due, not ended (B19)', h3.status === 200 && h4.status === 200 && L.state(g).state === 'past_due',
     { open: { st: stOpen.state, dispute_open: stOpen.dispute_open }, after: { st: L.state(g).state, owed: L.state(g).owed_minor, sub: sub(g), card: L.rows(g).cards, mail: mails(g) } });
 };
 
@@ -327,7 +327,7 @@ T.emails = async () => {
   const fs = await import('node:fs');
   const FILE = process.env.E2E_MAIL;
   if (!FILE) return check('E0', 'E2E_MAIL not set: emails not read', false);
-  const got = (n) => fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => JSON.stringify(m.to).includes(L.email(n)));
+  const got = (n) => fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => JSON.stringify(m.to ?? "").includes(L.email(n)));
   const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' });
   const a = await paid('mail-down', 'family', 'monthly', 1);
   await L.mailNow();
@@ -356,6 +356,84 @@ T.emails = async () => {
   const twice = q(`select coalesce(string_agg(dedupe_key || ' x' || n, ', '), '') from (select dedupe_key, count(*) n from msg.outbox o join auth.users u on u.id = o.user_id
     where u.email like 'e2e-%' and o.status = 'sent' group by dedupe_key having count(*) > 1) x`);
   check('E6', 'no email key sent twice, across every e2e user', again.alerts?.sent === 0 && twice === '', { twice, again: again.alerts });
+};
+
+// B19 (rebuild, 0301): money taken back is unpaid: its own bill, past due, retries, card off, day 15, owed after.
+T.dispute = async () => {
+  const lost = (n, ref, id, amt, evn = 'charge.dispute.resolve', st = 'lost') => L.hook({ event: evn, data: { id, status: st, refund_amount: amt, currency: 'ZAR',
+    resolution: st === 'lost' ? 'declined' : 'merchant-won', transaction: { reference: ref, amount: amt } } });
+  const owedBills = (n) => (L.rows(n).inv || []).filter((i) => i.kind === 'owed');
+  const did = () => 400000 + Math.floor(Math.random() * 500000);
+
+  // current bill, plan running, no other card
+  const a = await paid('dsp-cur');
+  const aref = L.rows(a).tries[0].ref, id1 = did();
+  await lost(a, aref, id1, 4900, 'charge.dispute.create', 'awaiting-merchant-feedback');
+  check('B19.0', 'dispute open is shown, nothing owed yet', L.state(a).dispute_open === true && owedBills(a).length === 0, { st: L.state(a).state, open: L.state(a).dispute_open, owed: owedBills(a) });
+  const h = await lost(a, aref, id1, 4900); const h2 = await lost(a, aref, id1, 4900);
+  let st = L.state(a);
+  check('B19.1', 'lost dispute on the current bill: an owed bill of R49, plan past due (not ended)', h.status === 200 && h2.status === 200 && owedBills(a).length === 1 && owedBills(a)[0].amt === 4900 && st.state === 'past_due',
+    { st: st.state, owed: owedBills(a), sub: sub(a) });
+  check('B19.2', 'the card it came from is switched off', L.rows(a).cards.every((c) => !c.active), L.rows(a).cards);
+  check('B19.3', 'reading goes on while past due', st.plants.every((p) => p.read_now), st.plants);
+  await runFor(); await L.mailNow();
+  check('B19.4', 'one email for the money owed (payment due / failed), not "plan ended"', mails(a).filter((k) => ['payment_due', 'payment_failed'].includes(k)).length === 1 && count(mails(a), 'plan_ended') === 0, mails(a));
+  const d0 = await L.del(a);
+  check('B19.5', 'delete waits while money is owed (B22)', d0.status >= 400 || /false/.test(d0.body), d0);
+  // pays it on a card page: owed paid, plan active again, list line says money taken back
+  const p = await L.pay(a, { settle: true });
+  if (p.url) { await mock('/settle', { reference: p.reference, auth: `AUTH_ok_back_${a}` }); await L.verify(a, p.reference); }
+  st = L.state(a);
+  const scr = L.screen(a);
+  check('B19.6', 'paying the money owed clears it and the plan goes on', owedBills(a)[0]?.st === 'paid' && st.state === 'active' && st.owed_minor === 0, { p: p.status, url: !!p.url, owed: owedBills(a), st: st.state });
+  check('B19.7', 'payment list line for the money taken back', (scr.bills || []).some((b) => b.kind === 'owed'), scr.bills);
+  await L.mailNow();
+  check('B19.8', 'a receipt for the money owed; no second "plan started"', count(mails(a), 'receipt') === 2, mails(a));
+
+  // not paid: retries on 0/3/7/14 with no card, day 15 ends the plan, the bill stays owed, no new plan, no delete
+  const b = await paid('dsp-unpaid');
+  await lost(b, L.rows(b).tries[0].ref, did(), 4900);
+  L.shift(b, '16 days'); await runFor(); await runFor();
+  st = L.state(b);
+  check('B19.9', 'unpaid by day 15: the plan ends, the money stays owed', st.state === 'ended' && st.owed_minor === 4900 && owedBills(b)[0]?.st === 'open', { st: st.state, owed: st.owed_minor, bills: owedBills(b) });
+  const np = await L.pay(b, { plan: 'home', period: 'monthly', plants: L.plantIds(b) });
+  check('B19.10', 'no new plan sold while money is owed', np.status >= 400 || (np.url && lastInv(b).kind === 'owed'), { np, inv: lastInv(b) });
+  const d1 = await L.del(b);
+  check('B19.11', 'no delete while money is owed with no plan', d1.status >= 400 || /false/.test(d1.body), d1);
+
+  // a dispute on an older bill, after a renewal: owed bill too, plan past due
+  const c = await paid('dsp-old');
+  monthOn(c); await runFor();
+  await lost(c, L.rows(c).tries[0].ref, did(), 4900);
+  check('B19.12', 'lost dispute on a past bill: owed and past due', owedBills(c).length === 1 && L.state(c).state === 'past_due', { st: L.state(c).state, owed: owedBills(c) });
+
+  // two losses on one payment (two dispute ids, part amounts) add up
+  const d = await paid('dsp-two', 'family', 'monthly', 1);
+  const dref = L.rows(d).tries[0].ref;
+  await lost(d, dref, did(), 3000); await lost(d, dref, did(), 2000);
+  check('B19.13', 'two losses on one payment: two bills, R30 + R20', owedBills(d).length === 2 && owedBills(d).reduce((s, x) => s + x.amt, 0) === 5000, owedBills(d));
+
+  // a won dispute owes nothing
+  const e = await paid('dsp-won');
+  const eref = L.rows(e).tries[0].ref, eid = did();
+  await lost(e, eref, eid, 4900, 'charge.dispute.create', 'awaiting-merchant-feedback');
+  await L.hook({ event: 'charge.dispute.resolve', data: { id: eid, status: 'won', refund_amount: 0, currency: 'ZAR', resolution: 'merchant-won', transaction: { reference: eref, amount: 4900 } } });
+  check('B19.14', 'won dispute: nothing owed, plan active, card kept', owedBills(e).length === 0 && L.state(e).state === 'active' && L.state(e).dispute_open === false, { st: L.state(e), cards: L.rows(e).cards });
+
+  // a renewal comes due while money taken back is owed and a new card is saved: money owed is charged first
+  const f = await paid('dsp-renew');
+  await lost(f, L.rows(f).tries[0].ref, did(), 4900);
+  q(`insert into billing.payment_methods (account, provider, auth_ref, auth_email, reusable, card_type, last4, exp_month, exp_year, active, activated_at)
+     values ('${L.acc(f)}', 'paystack', 'AUTH_ok_new_${f}', '${L.email(f)}', true, 'visa', '1111', 12, 2030, true, now())`);
+  // the renewal comes due 1 day after the loss (inside the 15 days)
+  L.shift(f, '1 day');
+  q(`update billing.subscriptions set period_start = period_start - (period_end - now()) - interval '1 minute', period_end = now() - interval '1 minute' where account='${L.acc(f)}';
+     update billing.subscriptions set billing_day = extract(day from period_end at time zone 'Africa/Johannesburg') where account='${L.acc(f)}'`);
+  await runFor(); await runFor();
+  const fo = owedBills(f), fr = (L.rows(f).inv || []).filter((i) => i.kind === 'renewal');
+  check('B19.15', 'with a new card the run charges the money owed (first) and the renewal', fo[0]?.st === 'paid' && fr.at(-1)?.st === 'paid' && L.state(f).state === 'active', { fo, fr, st: L.state(f).state, tries: L.rows(f).tries });
+  const doubles = (await mock('/stats')).doubles;
+  check('B19.16', 'no reference charged twice', doubles.length === 0, doubles);
 };
 
 for (const [k, f] of Object.entries(T)) {

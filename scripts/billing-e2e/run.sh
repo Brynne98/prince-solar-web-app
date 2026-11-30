@@ -11,7 +11,7 @@ supabase status >/dev/null 2>&1 || supabase start -x studio,realtime,storage-api
 SRK=$(supabase status -o env | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"/\1/p'); API=$(supabase status -o env | sed -n 's/^API_URL="\(.*\)"/\1/p')
 if ! up http://127.0.0.1:4610; then
   node -e '
-const http=require("http"),fs=require("fs");let n=0;http.createServer((q,s)=>{let b="";q.on("data",c=>b+=c);q.on("end",()=>{let j;try{j=JSON.parse(b)}catch{j={}};const l=q.url.endsWith("/batch")?j:[j];const ids=l.map(m=>{const id="cap_"+Date.now()+"_"+(++n);fs.appendFileSync(process.argv[1],JSON.stringify({id,to:m.to,subject:m.subject,text:m.text})+"\n");return{id}});s.writeHead(200,{"content-type":"application/json"});s.end(JSON.stringify(q.url.endsWith("/batch")?{data:ids}:ids[0]))})}).listen(4610,"0.0.0.0")' $TMP/mail.jsonl &
+const http=require("http"),fs=require("fs");let n=0;http.createServer((q,s)=>{let b="";q.on("data",c=>b+=c);q.on("end",()=>{let j;try{j=JSON.parse(b)}catch{j={}};const l=(q.url.endsWith("/batch")?j:[j]).filter(m=>m&&m.to);const ids=l.map(m=>{const id="cap_"+Date.now()+"_"+(++n);fs.appendFileSync(process.argv[1],JSON.stringify({id,to:m.to,subject:m.subject,text:m.text})+"\n");return{id}});s.writeHead(200,{"content-type":"application/json"});s.end(JSON.stringify(q.url.endsWith("/batch")?{data:ids}:ids[0]))})}).listen(4610,"0.0.0.0")' $TMP/mail.jsonl &
   echo $! > $TMP/mail.pid
 fi
 { grep '^PAYSTACK_SECRET_KEY=' $KEYS; echo NOTIFY_LIVE=1; echo RESEND_API_KEY=local-capture; echo RESEND_URL=http://host.docker.internal:4610/emails; echo LINK_ALLOWED_ORIGINS=http://localhost:3013; } > $TMP/fn.env; chmod 600 $TMP/fn.env

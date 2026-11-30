@@ -91,7 +91,7 @@ export const screen = (n) => qj(`select set_config('request.jwt.claims', json_bu
 export const quote = (n, plan, period) => qj(`select set_config('request.jwt.claims', json_build_object('sub','${uid(n)}','role','authenticated')::text, false); select public.api_plan_quote('${plan}','${period}')`);
 export const rows = (n) => qj(`select json_build_object(
   'subs', (select json_agg(json_build_object('plan',plan,'iv',interval,'amt',amount_minor,'offer',offer,'st',status,'ps',period_start,'pe',period_end,'pds',past_due_since,'cancel',cancel_at_period_end,'next_price',next_price,'ended',ended_at) order by started_at) from billing.subscriptions where account='${acc(n)}'),
-  'inv', (select json_agg(json_build_object('id',id,'kind',kind,'st',status,'amt',amount_minor,'plan',plan,'iv',interval,'pe',period_end,'owed',amount_owed_minor,'paid',paid_at,'next_iv',next_interval) order by created_at) from billing.invoices where account='${acc(n)}'),
+  'inv', (select json_agg(json_build_object('id',id,'kind',kind,'st',status,'amt',amount_minor,'plan',plan,'iv',interval,'pe',period_end,'paid',paid_at,'next_iv',next_interval) order by created_at) from billing.invoices where account='${acc(n)}'),
   'tries', (select json_agg(json_build_object('ref',pa.reference,'ch',pa.channel,'st',pa.status,'amt',pa.amount_minor,'gw',left(pa.gateway_response,60),'hard',pa.hard_decline,'disp',pa.dispute_status) order by pa.created_at) from billing.payment_attempts pa join billing.invoices i on i.id=pa.invoice where i.account='${acc(n)}'),
   'refunds', (select json_agg(json_build_object('st',r.status,'amt',r.amount_minor,'reason',r.reason,'pid',r.provider_refund_id,'ref',r.reference) order by r.created_at) from billing.refunds r where r.account='${acc(n)}'),
   'cards', (select json_agg(json_build_object('last4',last4,'active',active,'reusable',reusable,'off',disabled_reason) order by created_at) from billing.payment_methods where account='${acc(n)}'))`);
@@ -105,6 +105,8 @@ export function shift(n, iv) {
 update billing.accounts set trial_started_at=trial_started_at-'${iv}'::interval, trial_ends_at=trial_ends_at-'${iv}'::interval, created_at=created_at-'${iv}'::interval where id='${a}';
 update billing.subscriptions set started_at=started_at-'${iv}'::interval, period_start=period_start-'${iv}'::interval, period_end=period_end-'${iv}'::interval,
   past_due_since=past_due_since-'${iv}'::interval, ended_at=ended_at-'${iv}'::interval, created_at=created_at-'${iv}'::interval where account='${a}';
+-- the billing day follows the moved period end (the local day), or the next period snaps to the old day
+update billing.subscriptions set billing_day=extract(day from period_end at time zone 'Africa/Johannesburg') where account='${a}';
 update billing.invoices set period_start=period_start-'${iv}'::interval, period_end=period_end-'${iv}'::interval, created_at=created_at-'${iv}'::interval, paid_at=paid_at-'${iv}'::interval where account='${a}';
 -- a renewal's key is its plan's period end (ensure_renewal), which is the bill's period start
 update billing.invoices set period_key=extract(epoch from period_start)::bigint::text where account='${a}' and kind='renewal' and period_key is not null;
