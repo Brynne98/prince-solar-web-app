@@ -16,7 +16,7 @@ AS $function$
                    and i.created_at <= p_at
                    -- a checkout holds its place for 30 minutes from the quote or its card page, and
                    -- after that only while a payment is under way: a saved-card charge not answered,
-                   -- or a page Paystack called processing. A payment that lands after its place went
+                   -- or a page the provider called processing. A payment that lands after its place went
                    -- still gets the price it was quoted: the only way past the cap (alert offer_over_cap)
                    and (i.created_at > p_at - interval '30 minutes'
                         or exists (select 1 from billing.payment_attempts pa where pa.invoice = i.id

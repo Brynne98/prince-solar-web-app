@@ -124,7 +124,7 @@ async function report(reference: string, tx: Tx): Promise<Applied> {
   return r;
 }
 
-/** Ask Paystack about one try. Not found (Paystack says so): it never reached Paystack. No answer: left for the next
+/** Ask Paystack about one try. Not found (said so): it never reached Paystack. No answer: left for the next
  *  call, and recorded on a renewal card page (a payment that may still land holds a restart; at 24
  *  hours after the plan ended the database fails the page instead, answered here as failed). */
 async function verify(reference: string): Promise<Applied | null> {
@@ -190,7 +190,7 @@ function parseEvent(ev: Record<string, any>) {
 }
 
 /** Handle one stored notice (its payment_events id), from the webhook or replayed by the daily
- *  job. False when it could not be processed: it stays unprocessed for Paystack's resend or the job. */
+ *  job. False when it could not be processed: it stays unprocessed until sent again or the job's replay. */
 async function handleEvent(id: number, ev: Record<string, any>): Promise<boolean> {
   const { event, ref, status } = parseEvent(ev);
   const d = ev.data ?? {};

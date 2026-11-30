@@ -473,7 +473,7 @@ CREATE OR REPLACE FUNCTION billing.charge_open(p_account uuid, p_at timestamp wi
  SET search_path TO 'billing', 'pg_temp'
 AS $function$
   -- a try that may still take money: a saved-card charge not answered yet, or a card page inside
-  -- its hour or one Paystack called under way (a page left long ago that pays after all is refunded)
+  -- its hour or one the provider called under way (a page left long ago that pays after all is refunded)
   select exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
                   where i.account = p_account and pa.status in ('created', 'pending', 'unknown')
                     and (pa.channel <> 'card_page' or pa.claimed_until > p_at or pa.verified_processing))
@@ -581,8 +581,8 @@ CREATE OR REPLACE FUNCTION billing.events_to_replay(p_at timestamp with time zon
  STABLE
  SET search_path TO 'billing', 'pg_temp'
 AS $function$
-  -- stored notices that never finished, an hour on (Paystack's own resends come first), for
-  -- the daily job to handle again: a lost dispute or refund is not left to Paystack giving up
+  -- stored notices that never finished, an hour on (the provider's own retries come first), for
+  -- the daily job to handle again: a lost dispute or refund is not left to the provider giving up
   select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'payload', e.payload) order by e.id), '[]')
     from (select id, payload from billing.payment_events
            where processed_at is null and payload is not null
@@ -608,7 +608,7 @@ AS $function$
                    and i.created_at <= p_at
                    -- a checkout holds its place for 30 minutes from the quote or its card page, and
                    -- after that only while a payment is under way: a saved-card charge not answered,
-                   -- or a page Paystack called processing. A payment that lands after its place went
+                   -- or a page the provider called processing. A payment that lands after its place went
                    -- still gets the price it was quoted: the only way past the cap (alert offer_over_cap)
                    and (i.created_at > p_at - interval '30 minutes'
                         or exists (select 1 from billing.payment_attempts pa where pa.invoice = i.id
