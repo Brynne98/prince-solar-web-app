@@ -964,10 +964,14 @@ function useShownDay(pick, today, refreshKey) {
   // in Where it went for a moment (SOLAR-710). While a Refresh or a saved setting loads the
   // 30 days again (null), the last ones stay: without them the split showed its unscaled
   // 5-minute sums and Grid dropped its Sent out line until they came back.
+  // Today's total is Power flow's Today figure itself (plants.now), not today's 30-day row:
+  // that row is missing until the 30 days load again after the plant's midnight, and the
+  // split then showed its unscaled sums against Power flow's figure (SOLAR-714).
   const lastDaily = React.useRef(null);
   const total = (daily, field, live) => {
     if (daily) lastDaily.current = daily; else if (daily === null) daily = lastDaily.current;
-    return (withLiveToday(daily, pick.todayStr, field, live).find(r => r.date === view.date) || {})[field];
+    if (view.isToday && view.date === pick.todayStr) return live ?? 0;
+    return ((daily || []).find(r => r.date === view.date) || {})[field];
   };
   // a today held past the plant's midnight, while a picked day loads, is yesterday by name
   return { view, dim, day, total, points: (day && day.points) || [], dayWord: view.isToday && view.date === pick.todayStr ? 'today' : dayText(view.date) };
@@ -996,7 +1000,7 @@ function withLiveToday(daily, today, field, live) {
 // shown]) are scaled to the day total, so the round chart and the bar agree; with no split
 // at all, the total goes to the first part. Rounded to 0.1, the rest to the largest part.
 function toDayTotal(parts, total) {
-  if (!(total > 0)) return parts;
+  if (!(total >= 0)) return parts; // a total of 0 empties the split, as the bar and Power flow read 0.0
   const on = parts.filter(d => d[3]);
   const sum = on.reduce((t, d) => t + d[1], 0);
   const out = parts.map(d => !d[3] ? d : [d[0], sum > 0 ? Math.round(d[1] * total / sum * 10) / 10 : d === on[0] ? total : 0, d[2], d[3]]);
@@ -3369,4 +3373,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay };
+export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, toDayTotal };

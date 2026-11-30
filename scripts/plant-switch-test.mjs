@@ -83,6 +83,34 @@ await test('a day still loading leaves the shown day its own total', async () =>
   } finally { delete globalThis.reactStub; }
 });
 
+// SOLAR-714: today, Where it went's total is Power flow's Today figure (plants.now), whatever the
+// 30 days hold: none yet, failed, or loaded before the plant's midnight with no row for today
+await test('Where it went today equals Power flow today', async () => {
+  const ref = { current: null }, last = { current: null };
+  let n = 0;
+  globalThis.reactStub = { useState: (v) => [v, () => {}], useEffect() {}, useRef: () => (n++ % 2 ? last : ref) };
+  try {
+    const pick = { date: '2026-12-01', todayStr: '2026-12-01', isToday: true };
+    const now = { pv: 36.06, load: 28.91, imp: 0, exp: 2.69 }; // a plants.now today
+    const flows = { pvHome: 20.4, pvBatt: 12.9, pvGrid: 2.1, battHome: 8.2, gridHome: 0.3, gridBatt: 0 }; // 5-minute sums
+    const shown = (parts, whole) => ctx.toDayTotal(parts, whole).filter(d => d[3] && d[1] >= 0.05).reduce((t, d) => t + d[1], 0);
+    const kwh = (v) => (Math.round(v * 10) / 10).toFixed(1);
+    const yesterdays = [{ date: '2026-11-30', pv: 30, load: 25, imp: 1, exp: 2 }];
+    for (const daily of [yesterdays, [{ date: '2026-12-01', pv: 1, load: 1, imp: 1, exp: 1 }], null, false]) {
+      const s = ctx.useShownDay(pick, { points: [], totals: {} }, 0);
+      const cards = [
+        [shown([['Home', flows.pvHome, '', true], ['Battery', flows.pvBatt, '', true], ['Grid', flows.pvGrid, '', true]], s.total(daily, 'pv', now.pv)), now.pv],
+        [shown([['Solar', flows.pvHome, '', true], ['Battery', flows.battHome, '', true], ['Grid', flows.gridHome, '', true]], s.total(daily, 'load', now.load)), now.load],
+        [shown([['Home', flows.gridHome, '', true], ['Battery', flows.gridBatt, '', true]], s.total(daily, 'imp', now.imp)), now.imp],
+        [s.total(daily, 'exp', now.exp), now.exp],
+      ];
+      eq(cards.map(([card]) => kwh(card)), cards.map(([, flow]) => kwh(flow)));
+    }
+    // before the day's first reading plants.now has no today: Power flow reads 0.0, the card nothing
+    eq(ctx.useShownDay(pick, { points: [], totals: {} }, 0).total(yesterdays, 'pv', null), 0);
+  } finally { delete globalThis.reactStub; }
+});
+
 if (failed) console.log(failed + ' failed');
 // the app's page clock (pageClock, SOLAR-709) keeps a timer armed, as on a page
 process.exit(failed ? 1 : 0);
