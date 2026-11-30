@@ -2969,12 +2969,12 @@ function DownloadSection({ plants, plantId, ready }) {
   );
 }
 
-// Delete account is off while a paid plan runs or a payment failed: cancel or pay on Billing
-// first (SOLAR-250; the server refuses too, 0130). A plan already cancelled doesn't block it.
+// Delete account is off while a paid plan runs, a payment failed or one is going through: cancel
+// or pay on Billing first (SOLAR-250; the server refuses too, 0130, 0297). A plan already cancelled doesn't block it.
 /** @type {[RegExp, string, string?][]} */
 const DELETE_REFUSED = [
   [/owed/, 'Pay the overdue payment in Billing first.'],
-  [/payment is open/, 'A payment is still going through. Try again tomorrow.'],
+  [/payment is open|payment is in progress/, 'A payment is still going through. Try again tomorrow.'],
   [/cancel your plan|plan is running/, 'Cancel your plan first.', 'cancel'],
   [/dispute is open/, 'A payment is still going through. Try again tomorrow.'],
 ];

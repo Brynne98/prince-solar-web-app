@@ -481,7 +481,7 @@ begin
   perform pg_temp.eq('S8 cancel booked: still active', r->>'state', 'active');
   perform pg_temp.eqt('S8 cancel date', r->>'cancel_at', e);
   perform pg_temp.eq('S8 no next charge', r->>'next_charge_at', null);
-  perform pg_temp.eq('S8 may not delete yet', r->>'may_delete', 'false');
+  perform pg_temp.eq('S8 may delete: a booked cancel is enough (31 Oct, SOLAR-683)', r->>'may_delete', 'true');
   r := billing.account_state(a, e);
   perform pg_temp.eq('S8 cancel date reached: ended (no job ran)', r->>'state', 'ended');
   perform pg_temp.eqt('S8 ended on the cancel date', r->>'access_ended_at', e);
@@ -1320,8 +1320,7 @@ begin
   r := billing.undo_cancel(a, pg_temp.t(4));
   perform pg_temp.eqt('P11 undo: next charge back', r->>'next_charge_at', pe);
   perform billing.cancel(a, pg_temp.t(5));
-  perform pg_temp.fails('P11 nothing to delete while it runs',
-    format('select billing.delete_account(%L, %L)', a, pg_temp.t(6)), 'cancel it and let it run out');
+  perform pg_temp.ok('P11 cancel booked: may delete (31 Oct, SOLAR-683)', (billing.account_state(a, pg_temp.t(6))->>'may_delete')::boolean);
   perform pg_temp.eq('P11 cancelled: no charge on the date', pg_temp.job(a, pe + interval '3 days'), null);
   perform pg_temp.ok('P11 late job ends it on the cancel date', (select status = 'ended' and ended_at = pe from billing.subscriptions where account = a));
   perform pg_temp.fails('P11 undo after the end refused',
@@ -1395,7 +1394,7 @@ begin
   pe := (pg_temp.sub(a)).period_end;
   perform pg_temp.fails('P13 active: refused', format('select billing.delete_account(%L, %L)', a, pg_temp.t(1)), 'cancel it');
   perform billing.cancel(a, pg_temp.t(1));
-  perform pg_temp.fails('P13 cancel booked, plan still running: refused', format('select billing.delete_account(%L, %L)', a, pg_temp.t(2)), 'cancel it');
+  perform pg_temp.ok('P13 cancel booked, plan still running: may delete (31 Oct, SOLAR-683)', (billing.account_state(a, pg_temp.t(2))->>'may_delete')::boolean);
   perform billing.record_dispute(ref, 'charge.dispute.create', 'pending', false, null, pe + interval '1 day');
   perform pg_temp.fails('P13 ended, dispute open: refused', format('select billing.delete_account(%L, %L)', a, pe + interval '2 days'), 'dispute is open');
   perform billing.record_dispute(ref, 'charge.dispute.resolve', 'won', false, null, pe + interval '3 days');
@@ -1412,9 +1411,10 @@ begin
   perform pg_temp.link(b, 'p13b', '{990011302}', pg_temp.t(0));
   inv := (billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990011302}'), pg_temp.t(0))->>'invoice')::uuid;
   ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
-  perform pg_temp.eq('P13 none: may delete', pg_temp.st(b, pg_temp.t(0), 'may_delete'), 'true');
-  perform billing.delete_account(b, pg_temp.t(0) + interval '1 minute');
-  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.eq('P13 none, card page inside its hour: may not delete', pg_temp.st(b, pg_temp.t(0), 'may_delete'), 'false');
+  perform pg_temp.eq('P13 none, card page left: may delete', pg_temp.st(b, pg_temp.t(0) + interval '2 hours', 'may_delete'), 'true');
+  perform billing.delete_account(b, pg_temp.t(0) + interval '2 hours');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '3 hours');
   perform pg_temp.eq('P13 paid after the delete: refunded', r->>'reason', 'unknown_account');
   perform pg_temp.ok('P13 open bill voided on delete', (select status = 'void' from billing.invoices where id = inv));
   -- trialing may delete

@@ -73,6 +73,14 @@ begin
               where i.account = s.account
                 and ((i.status = 'open' and pa.status in ('created', 'pending', 'unknown'))
                      or (pa.channel = 'card_page' and pa.status = 'pending'))) then
+    -- still held a day after the due date (a page left open on another bill): the unpaid
+    -- window starts anyway, from the due date, so day 15 comes whatever that page does
+    if s.status = 'active' and p_at >= s.period_end + interval '1 day' then
+      update billing.subscriptions set status = 'past_due', past_due_since = s.period_end, version = version + 1 where id = s.id;
+      perform billing.bump(s.account);
+      perform billing.log_event(s.account, p_at, 'job', 'renewal_failed', null, jsonb_build_object('invoice', inv.id), 'held by another payment');
+      return jsonb_build_object('step', 'past_due');
+    end if;
     return null;
   end if;
 
