@@ -2,18 +2,19 @@
 -- them yet: the screens and emails switch over in step (b), so this release changes nothing shown.
 --   plants.day_flows_raw  the seven flows of a day from its 5-minute readings, as the screens
 --                          work them out today (public/tabs.jsx dayFlows)
---   plants.day_split      the flows brought down to the day's totals (tabs.jsx dayShares, unrounded)
+--   plants.day_split      the flows brought down to the day's totals as shown (tabs.jsx dayShares)
 --   plants.day_ratios     saved and independence: the one formula
---   plants.day_figures    one day's row: totals, flows, saved, independence
---   plants.day_energy     a row per plant and finished day, kept by plants.day_energy_run
---                          (a job, which also fills every past day once, in batches)
+--   plants.day_figures    one day's row: totals, flows, independence (saved is worked out where it
+--                          is read, at the plant's rate then)
+--   plants.day_energy     a row per plant and day since its first reading, kept by
+--                          plants.day_energy_run (a job, which also fills every past day once)
 --   plants.now            today's flows in the answer (today.flows), from the day's readings each
 --                          5 min, brought down to today's totals each build
 begin;
 set local lock_timeout = '5s';
 
 create table plants.day_energy (
-  plant        bigint not null references plants.plants (id) on delete cascade,
+  plant_id     bigint not null references plants.plants (id) on delete cascade,
   day          date not null,
   -- the day's totals as the 30 days have them (public._plant_day_energy); null: none
   pv           double precision,
@@ -22,7 +23,7 @@ create table plants.day_energy (
   exp          double precision,
   chg          double precision,
   dischg       double precision,
-  -- the flows, kWh, brought down to the totals; Not measured is a card's total less its flows
+  -- the flows, kWh, brought down to the totals as shown; Not measured is a card's total less its flows
   pv_home      double precision not null,
   pv_batt      double precision not null,
   pv_grid      double precision not null,
@@ -31,11 +32,15 @@ create table plants.day_energy (
   grid_home    double precision not null,
   grid_batt    double precision not null,
   measured     boolean not null,            -- the day has 5-minute readings to split
-  saved        double precision,            -- null: no import tariff
   independence double precision,            -- %, null: no home use
+  -- what it was built from: built again when any of these change
   final        boolean not null,            -- totals from the brand's finished day row
+  src_synced   timestamptz,                 -- that row's synced_at
+  src_refill   timestamptz,                 -- the newest closed refill of the day
+  has_batt     boolean not null,
+  has_grid     boolean not null,
   built_at     timestamptz not null default now(),
-  primary key (plant, day)
+  primary key (plant_id, day)
 );
 alter table plants.day_energy enable row level security;
 revoke all on plants.day_energy from public, anon, authenticated;
@@ -64,30 +69,37 @@ returns double precision[]
                                c.gh / 12000.0 as grid_home, greatest(0, least(v.imp - c.gh, v.chg - b.pb)) / 12000.0 as grid_batt) f
 $$;
 
--- The flows brought down to the day's totals: a set of flows that passes its total (solar's
--- three, the home's three, ...) comes down to it in proportion, six times round. Totals in the
--- order pv, load, imp, exp, chg, dischg; a null total holds nothing down. A plant with no battery
--- or no grid has none of those flows.
+-- The flows brought down to the day's totals as shown: each total rounded as the screens show it
+-- (0.1 kWh, or 0.01 MWh from 1,000 kWh); a set of flows that passes its total (solar's three, the
+-- home's three, ...) comes down to it in proportion, six times round. Totals in the order pv,
+-- load, imp, exp, chg, dischg; a null total holds nothing down. A plant with no battery or no grid
+-- has none of those flows.
 create function plants.day_split(p_raw double precision[], p_tot double precision[], p_batt boolean, p_grid boolean)
 returns double precision[]
   language plpgsql immutable set search_path to '' as $$
 declare
   f double precision[] := p_raw;
-  -- each total's flows, by index into f
   sets int[][] := array[[1, 2, 3], [1, 4, 6], [6, 7, 0], [3, 5, 0], [2, 7, 0], [4, 5, 0]];
+  tt double precision[] := array[null, null, null, null, null, null]::double precision[];
   s int; k int; sm double precision;
 begin
   for k in 1 .. 7 loop
     f[k] := greatest(0, coalesce(f[k], 0));
     if (not p_batt and k in (2, 4, 5, 7)) or (not p_grid and k in (3, 5, 6, 7)) then f[k] := 0; end if;
   end loop;
+  for s in 1 .. 6 loop
+    if p_tot[s] is not null and p_tot[s] >= 0 then
+      tt[s] := round(p_tot[s]::numeric, 1);
+      if tt[s] >= 1000 then tt[s] := round(tt[s]::numeric, -1); end if;
+    end if;
+  end loop;
   for n in 1 .. 6 loop
     for s in 1 .. 6 loop
-      continue when p_tot[s] is null or p_tot[s] < 0;
+      continue when tt[s] is null;
       sm := 0;
       for k in 1 .. 3 loop if sets[s][k] > 0 then sm := sm + f[sets[s][k]]; end if; end loop;
-      if sm > p_tot[s] then
-        for k in 1 .. 3 loop if sets[s][k] > 0 then f[sets[s][k]] := f[sets[s][k]] * p_tot[s] / sm; end if; end loop;
+      if sm > tt[s] then
+        for k in 1 .. 3 loop if sets[s][k] > 0 then f[sets[s][k]] := f[sets[s][k]] * tt[s] / sm; end if; end loop;
       end if;
     end loop;
   end loop;
@@ -103,40 +115,48 @@ create function plants.day_ratios(p_load double precision, p_imp double precisio
          case when p_load > 0 then least(100, greatest(0, 100 * (1 - coalesce(p_imp, 0) / p_load))) end
 $$;
 
--- One finished day's row: its totals as the 30 days have them, the flows brought down to them.
+-- As the screens have them: a battery unless set to none; a grid unless off-grid.
+create function plants.day_has(p_plant bigint, out batt boolean, out grid boolean)
+  language sql stable security definer set search_path to '' as $$
+  select coalesce((select c.has_battery from public.plant_config c where c.plant_id = p_plant), true) is distinct from false,
+         coalesce((select n.answer->'grid'->>'kind' from plants.now n where n.plant = p_plant), '') <> 'off_grid'
+$$;
+
+-- One day's row: its totals as the 30 days have them, the flows brought down to them.
 create function plants.day_figures(p_plant bigint, p_day date)
 returns plants.day_energy
   language plpgsql stable security definer set search_path to '' as $$
 declare
   r plants.day_energy;
   e record;
-  raw double precision[] := plants.day_flows_raw(p_plant, p_day);
+  h record;
   f double precision[];
-  c public.plant_config;
-  has_batt boolean; has_grid boolean;
 begin
-  select * into c from public.plant_config x where x.plant_id = p_plant;
   select * into e from public._plant_day_energy(p_plant, p_day, p_day) x limit 1;
-  -- as the screens have them: a battery unless set to none; a grid unless off-grid
-  has_batt := c.has_battery is distinct from false;
-  has_grid := coalesce((select n.answer->'grid'->>'kind' from plants.now n where n.plant = p_plant), '') <> 'off_grid';
-  f := plants.day_split(raw, array[e.pv_kwh, e.load_kwh, e.imp_kwh, e.exp_kwh, e.chg_kwh, e.dischg_kwh], has_batt, has_grid);
-  r.plant := p_plant; r.day := p_day;
+  select * into h from plants.day_has(p_plant);
+  f := plants.day_split(plants.day_flows_raw(p_plant, p_day),
+                        array[e.pv_kwh, e.load_kwh, e.imp_kwh, e.exp_kwh, e.chg_kwh, e.dischg_kwh], h.batt, h.grid);
+  r.plant_id := p_plant; r.day := p_day;
   r.pv := e.pv_kwh; r.load := e.load_kwh; r.imp := e.imp_kwh; r.exp := e.exp_kwh; r.chg := e.chg_kwh; r.dischg := e.dischg_kwh;
   r.pv_home := f[1]; r.pv_batt := f[2]; r.pv_grid := f[3]; r.batt_home := f[4]; r.batt_grid := f[5];
   r.grid_home := f[6]; r.grid_batt := f[7];
   r.measured := exists (select 1 from public.q_day_agg(p_plant, p_day, null));
-  select x.saved, x.independence into r.saved, r.independence from plants.day_ratios(e.load_kwh, e.imp_kwh, c.tariff_import) x;
-  r.final := exists (select 1 from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'day' and pe.period = p_day
-                        and pe.pv_kwh is not null and pe.synced_at >= to_timestamp(public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant))));
+  r.independence := (plants.day_ratios(e.load_kwh, e.imp_kwh, null)).independence;
+  select pe.synced_at, pe.synced_at >= to_timestamp(public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant)))
+    into r.src_synced, r.final
+    from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'day' and pe.period = p_day and pe.pv_kwh is not null;
+  r.final := coalesce(r.final, false);
+  r.src_refill := (select max(x.closed_at) from history.days x where x.plant = p_plant and x.day = p_day and x.kind = 'minutes' and x.status <> 'queued');
+  r.has_batt := h.batt; r.has_grid := h.grid;
   r.built_at := now();
   return r;
 end $$;
 
--- Keeps plants.day_energy: a row for each finished day the 30 days can show, built again when
--- its sources change (the brand's day row synced, a refill closed, or not final yet and within
--- the fortnight the minute rows answer for). The first runs fill every past day, newest first,
--- p_limit days a run. Off the reader's :00 and :30 (SOLAR-711).
+-- Keeps plants.day_energy: a row for every day since the plant's first reading, built again when
+-- what it was built from changes (the brand's day row synced, a refill closed, the battery or
+-- grid setting, or each hour while not final within the fortnight the minute rows answer for).
+-- The first runs fill every past day, newest first, p_limit days a run; a plant whose history is
+-- being deleted is left alone. Every 5 min off the reader's :00 and :30 (SOLAR-711).
 create function plants.day_energy_run(p_limit integer default 300)
 returns jsonb
   language plpgsql security definer set search_path to '' as $$
@@ -144,38 +164,36 @@ declare
   t record; n int := 0; t0 timestamptz := clock_timestamp();
 begin
   for t in
-    with pl as (select p.id as plant, (now() at time zone plants.tz(p.id))::date as today from plants.plants p),
-    cand as (
-      -- every day with a brand day row
-      select pe.plant_id as plant, pe.period as day
-        from public.plant_energy pe join pl on pl.plant = pe.plant_id
-       where pe.bucket = 'day' and pe.pv_kwh is not null and pe.period < pl.today
-      union
-      -- the fortnight before today, which the minute rows answer for
-      select pl.plant, g::date from pl cross join generate_series(pl.today - 14, pl.today - 1, interval '1 day') g
-       where exists (select 1 from plants.now nw where nw.plant = pl.plant)
-    )
+    with pl as (
+      select p.id as plant, (now() at time zone plants.tz(p.id))::date as today, h.batt, h.grid,
+             least((select min(pe.period) from public.plant_energy pe where pe.plant_id = p.id and pe.bucket = 'day'),
+                   (select (to_timestamp(min(f.ts)) at time zone plants.tz(p.id))::date from public.agg_5m f where f.plant_id = p.id),
+                   (select (to_timestamp(min(a.ts)) at time zone plants.tz(p.id))::date from public.agg_minute a where a.plant_id = p.id)) as first
+        from plants.plants p cross join lateral plants.day_has(p.id) h
+       where not exists (select 1 from private.history_delete_queue q where q.plant_id = p.id)),
+    cand as (select pl.plant, g::date as day from pl cross join generate_series(pl.first, pl.today - 1, interval '1 day') g where pl.first is not null)
     select c.plant, c.day
       from cand c
       join pl on pl.plant = c.plant
-      left join plants.day_energy d on d.plant = c.plant and d.day = c.day
-     where d.plant is null
-        -- not final yet: again each hour while the minute rows answer for it
+      left join plants.day_energy d on d.plant_id = c.plant and d.day = c.day
+     where d.plant_id is null
+        or d.has_batt <> pl.batt or d.has_grid <> pl.grid
         or (not d.final and c.day >= pl.today - 15 and d.built_at < now() - interval '1 hour')
         or exists (select 1 from public.plant_energy pe where pe.plant_id = c.plant and pe.bucket = 'day' and pe.period = c.day
-                      and pe.synced_at > d.built_at)
+                      and pe.synced_at is distinct from d.src_synced)
         or exists (select 1 from history.days h where h.plant = c.plant and h.day = c.day and h.kind = 'minutes'
-                      and h.status <> 'queued' and h.closed_at > d.built_at)
+                      and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity'))
      order by c.day desc
      limit p_limit
   loop
-    insert into plants.day_energy select (plants.day_figures(t.plant, t.day)).*
-    on conflict (plant, day) do update set
+    insert into plants.day_energy select r.* from plants.day_figures(t.plant, t.day) r
+    on conflict (plant_id, day) do update set
       pv = excluded.pv, load = excluded.load, imp = excluded.imp, exp = excluded.exp, chg = excluded.chg, dischg = excluded.dischg,
       pv_home = excluded.pv_home, pv_batt = excluded.pv_batt, pv_grid = excluded.pv_grid, batt_home = excluded.batt_home,
       batt_grid = excluded.batt_grid, grid_home = excluded.grid_home, grid_batt = excluded.grid_batt,
-      measured = excluded.measured, saved = excluded.saved, independence = excluded.independence,
-      final = excluded.final, built_at = excluded.built_at;
+      measured = excluded.measured, independence = excluded.independence, final = excluded.final,
+      src_synced = excluded.src_synced, src_refill = excluded.src_refill, has_batt = excluded.has_batt,
+      has_grid = excluded.has_grid, built_at = excluded.built_at;
     n := n + 1;
     exit when clock_timestamp() - t0 > interval '40 seconds';
   end loop;
@@ -185,6 +203,7 @@ end $$;
 revoke all on function plants.day_flows_raw(bigint, date) from public, anon, authenticated;
 revoke all on function plants.day_split(double precision[], double precision[], boolean, boolean) from public, anon, authenticated;
 revoke all on function plants.day_ratios(double precision, double precision, double precision) from public, anon, authenticated;
+revoke all on function plants.day_has(bigint) from public, anon, authenticated;
 revoke all on function plants.day_figures(bigint, date) from public, anon, authenticated;
 revoke all on function plants.day_energy_run(integer) from public, anon, authenticated;
 
@@ -404,8 +423,8 @@ begin
     into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
   -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
   -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
-  if (p_trends or o.flows is null)
-     and (o.flows is null or o.flows->>'day' <> d::text or o.trends_at is null or o.trends_at <= p_at - interval '5 minutes') then
+  if p_full or o.flows is null or o.flows->>'day' <> d::text
+     or (p_trends and (o.trends_at is null or o.trends_at <= p_at - interval '5 minutes')) then
     n.flows := jsonb_build_object('day', d, 'f', to_jsonb(plants.day_flows_raw(p_plant, d)));
   else
     n.flows := o.flows;
@@ -414,7 +433,7 @@ begin
     fl := plants.day_split(case when n.flows->>'day' = d::text
                                 then array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x) end,
                            array[t.pv, t.load, t.imp, t.exp, t.chg, t.dischg],
-                           c.has_battery is distinct from false, coalesce(kind, '') <> 'off_grid');
+                           coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
     select * into m from plants.day_ratios(t.load, t.imp, c.tariff_import);
     today := jsonb_build_object(
       'pv', round(coalesce(t.pv, 0)::numeric, 2), 'load', round(coalesce(t.load, 0)::numeric, 2),
@@ -521,7 +540,7 @@ begin
     ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
     ('history-check',        '5 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
     -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)
-    ('day-energy',           '7,12,17,22,37,42,47,52 * * * *', $c$select plants.day_energy_run(300)$c$),
+    ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
     ('history-totals',       '15 2 * * *',         $c$select history.totals_queue()$c$),
     ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
     ('grid-off',             '10 4 * * *',         $c$select private.grid_off_update_all()$c$),
@@ -566,7 +585,7 @@ begin
   delete from public.agg_minute          where plant_id = p_plant; get diagnostics n = row_count; out := out || jsonb_build_object('agg_minute', n);
   delete from public.agg_5m              where plant_id = p_plant; get diagnostics n = row_count; out := out || jsonb_build_object('agg_5m', n);
   delete from public.plant_energy        where plant_id = p_plant; get diagnostics n = row_count; out := out || jsonb_build_object('plant_energy', n);
-  delete from plants.day_energy          where plant = p_plant;    get diagnostics n = row_count; out := out || jsonb_build_object('day_energy', n);   -- SOLAR-715
+  delete from plants.day_energy          where plant_id = p_plant; get diagnostics n = row_count; out := out || jsonb_build_object('day_energy', n);   -- SOLAR-715
   delete from public.inverter_history    where plant_id = p_plant; get diagnostics n = row_count; out := out || jsonb_build_object('inverter_history', n);
   delete from public.inverter_history_5m where plant_id = p_plant; get diagnostics n = row_count; out := out || jsonb_build_object('inverter_history_5m', n);
   delete from public.grid_off            where plant_id = p_plant; get diagnostics n = row_count; out := out || jsonb_build_object('grid_off', n);
@@ -591,6 +610,123 @@ begin
     out);
   return out;
 end $function$;;
+
+CREATE OR REPLACE PROCEDURE private.history_delete_run(IN p_cap interval DEFAULT '00:00:45'::interval, IN p_batch integer DEFAULT 5000)
+ LANGUAGE plpgsql
+AS $procedure$  -- no SET clause: a procedure with one cannot COMMIT
+declare
+  started timestamptz := clock_timestamp();
+  q record;
+  c record;
+  t text;
+  k text;
+  n bigint;
+  pass_rows bigint;
+  t0 timestamptz;
+  got boolean;
+  no_fence boolean := false;
+begin
+  -- one run at a time; a session lock, as each commit lets transaction locks go
+  if not pg_try_advisory_lock(8, 6590) then return; end if;
+
+  <<plants>>
+  loop
+    exit when clock_timestamp() - started > p_cap;
+    -- without the fence this run, only plants already fenced
+    select * into q from private.history_delete_queue where not no_fence or fenced_at is not null
+     order by queued_at, plant_id limit 1;
+    exit when not found;
+
+    -- the writers with no version check that began before the plant was listed end first;
+    -- try, never queue for it (a queued take would stall every writer behind it)
+    if q.fenced_at is null then
+      t0 := clock_timestamp();
+      got := false;
+      for i in 1..50 loop
+        if pg_try_advisory_xact_lock(8, 659) then got := true; exit; end if;
+        perform pg_sleep(0.1);
+      end loop;
+      if not got then no_fence := true; continue; end if;
+      update private.history_delete_queue
+         set fenced_at = clock_timestamp(), wait_ms = wait_ms + round(extract(epoch from clock_timestamp() - t0) * 1000)
+       where plant_id = q.plant_id;
+      commit;
+    end if;
+
+    pass_rows := 0;
+    -- raw minutes: one day partition at a time
+    for c in select ch.oid::regclass::text as rel, pa.relname as parent
+               from pg_inherits i join pg_class ch on ch.oid = i.inhrelid join pg_class pa on pa.oid = i.inhparent
+              where i.inhparent in ('public.readings'::regclass, 'public.strings'::regclass)
+              order by pa.relname, ch.relname loop
+      loop
+        exit plants when clock_timestamp() - started > p_cap;
+        t0 := clock_timestamp();
+        begin
+          execute format('delete from %s where ctid = any (array(select ctid from %s where plant_id = $1 limit $2))', c.rel, c.rel)
+            using q.plant_id, p_batch;
+          get diagnostics n = row_count;
+        exception when undefined_table then
+          n := 0;   -- the nightly rollup dropped the day meanwhile
+        end;
+        update private.history_delete_queue
+           set raw_ms = raw_ms + round(extract(epoch from clock_timestamp() - t0) * 1000),
+               counts = counts || jsonb_build_object(c.parent, coalesce((counts->>c.parent)::bigint, 0) + n)
+         where plant_id = q.plant_id;
+        commit;
+        pass_rows := pass_rows + n;
+        exit when n < p_batch;
+      end loop;
+    end loop;
+
+    -- a rollup slice that read the raw rows before they went ends first, so its 5-minute
+    -- rows are there to delete below (it holds (8, 651) exclusive; nothing is locked here).
+    -- Tried, not waited for: the run keeps to its cap; the next run carries on.
+    t0 := clock_timestamp();
+    got := false;
+    for i in 1..50 loop
+      if pg_try_advisory_xact_lock_shared(8, 651) then got := true; exit; end if;
+      perform pg_sleep(0.1);
+    end loop;
+    exit plants when not got;
+    update private.history_delete_queue set wait_ms = wait_ms + round(extract(epoch from clock_timestamp() - t0) * 1000)
+     where plant_id = q.plant_id;
+    commit;
+
+    -- sources before what is made from them
+    foreach t in array array['public.agg_minute', 'public.inverter_history', 'public.readings_5m', 'public.strings_5m',
+                             'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
+                             'private.gaps', 'private.grid_off_progress', 'plants.day_energy'] loop
+      k := split_part(t, '.', 2);
+      loop
+        exit plants when clock_timestamp() - started > p_cap;
+        t0 := clock_timestamp();
+        execute format('delete from %s where ctid = any (array(select ctid from %s where plant_id = $1 limit $2))', t, t)
+          using q.plant_id, p_batch;
+        get diagnostics n = row_count;
+        update private.history_delete_queue
+           set rest_ms = rest_ms + round(extract(epoch from clock_timestamp() - t0) * 1000),
+               counts = counts || jsonb_build_object(k, coalesce((counts->>k)::bigint, 0) + n)
+         where plant_id = q.plant_id;
+        commit;
+        pass_rows := pass_rows + n;
+        exit when n < p_batch;
+      end loop;
+    end loop;
+
+    -- a whole pass found nothing: done
+    update private.history_delete_queue set passes = passes + 1 where plant_id = q.plant_id;
+    if pass_rows = 0 then
+      insert into private.history_delete_log (plant_id, caller, timeout, wait_ms, raw_ms, rest_ms, counts)
+      select plant_id, 'worker', current_setting('statement_timeout', true), wait_ms, raw_ms, rest_ms, counts
+        from private.history_delete_queue where plant_id = q.plant_id;
+      delete from private.history_delete_queue where plant_id = q.plant_id;
+    end if;
+    commit;
+  end loop;
+
+  perform pg_advisory_unlock(8, 6590);
+end $procedure$;;
 
 -- the job: run as postgres, where pg_cron is
 do $$ begin

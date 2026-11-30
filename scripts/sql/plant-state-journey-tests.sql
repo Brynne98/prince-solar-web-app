@@ -633,17 +633,25 @@ begin
   perform pg_temp.ok('SOLAR-715 the day row: totals, final, measured, independence', r.load = 9 and r.final and r.measured
     and abs(r.independence - 100 * (1 - 0.4 / 9)) < 1e-9, row_to_json(r)::text);
   -- the job writes it, and again when the brand's row is synced later
-  delete from plants.day_energy where plant = p;
+  delete from plants.day_energy where plant_id = p;
   run := plants.day_energy_run(100000);
-  perform pg_temp.ok('SOLAR-715 the job writes the day', exists (select 1 from plants.day_energy e where e.plant = p and e.day = y and e.load = 9), run::text);
+  perform pg_temp.ok('SOLAR-715 the job writes the day', exists (select 1 from plants.day_energy e where e.plant_id = p and e.day = y and e.load = 9), run::text);
   update public.plant_energy set load_kwh = 9.5, synced_at = now() + interval '2 days' where plant_id = p and bucket = 'day' and period = y;
   perform plants.day_energy_run(100000);
-  perform pg_temp.ok('SOLAR-715 a synced day row is built again', (select e.load from plants.day_energy e where e.plant = p and e.day = y) = 9.5);
+  perform pg_temp.ok('SOLAR-715 a synced day row is built again', (select e.load from plants.day_energy e where e.plant_id = p and e.day = y) = 9.5);
   -- no battery: no battery flows, solar's goes to the home and the grid
   update public.plant_config set has_battery = false where plant_id = p;
   r := plants.day_figures(p, y);
   perform pg_temp.ok('SOLAR-715 no battery: no battery flows', r.pv_batt = 0 and r.batt_home = 0 and r.batt_grid = 0 and r.grid_batt = 0, row_to_json(r)::text);
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a changed battery setting builds the days again',
+    (select not e.has_batt and e.pv_batt = 0 from plants.day_energy e where e.plant_id = p and e.day = y));
   update public.plant_config set has_battery = null where plant_id = p;
+  -- flows come down to the total as shown (0.36 shows 0.4), as the screens round them
+  f := plants.day_split(array[0.16, 0.24, 0, 0, 0, 0, 0]::float8[], array[0.36, null, null, null, null, null]::float8[], true, true);
+  perform pg_temp.ok('SOLAR-715 a set within its shown total is not brought down', f[1] = 0.16 and f[2] = 0.24, f::text);
+  f := plants.day_split(array[700, 400, 0, 0, 0, 0, 0]::float8[], array[1004, null, null, null, null, null]::float8[], true, true);
+  perform pg_temp.ok('SOLAR-715 from 1,000 kWh the shown total is 0.01 MWh', abs(f[1] + f[2] - 1000) < 1e-9, f::text);
   -- today: the answer carries today's flows, within today's totals
   perform pg_temp.inv(q, 'FL2');
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)

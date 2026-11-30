@@ -24,7 +24,7 @@ begin
     ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
     ('history-check',        '5 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
     -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)
-    ('day-energy',           '7,12,17,22,37,42,47,52 * * * *', $c$select plants.day_energy_run(300)$c$),
+    ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
     ('history-totals',       '15 2 * * *',         $c$select history.totals_queue()$c$),
     ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
     ('grid-off',             '10 4 * * *',         $c$select private.grid_off_update_all()$c$),

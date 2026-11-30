@@ -214,8 +214,8 @@ begin
     into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
   -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
   -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
-  if (p_trends or o.flows is null)
-     and (o.flows is null or o.flows->>'day' <> d::text or o.trends_at is null or o.trends_at <= p_at - interval '5 minutes') then
+  if p_full or o.flows is null or o.flows->>'day' <> d::text
+     or (p_trends and (o.trends_at is null or o.trends_at <= p_at - interval '5 minutes')) then
     n.flows := jsonb_build_object('day', d, 'f', to_jsonb(plants.day_flows_raw(p_plant, d)));
   else
     n.flows := o.flows;
@@ -224,7 +224,7 @@ begin
     fl := plants.day_split(case when n.flows->>'day' = d::text
                                 then array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x) end,
                            array[t.pv, t.load, t.imp, t.exp, t.chg, t.dischg],
-                           c.has_battery is distinct from false, coalesce(kind, '') <> 'off_grid');
+                           coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
     select * into m from plants.day_ratios(t.load, t.imp, c.tariff_import);
     today := jsonb_build_object(
       'pv', round(coalesce(t.pv, 0)::numeric, 2), 'load', round(coalesce(t.load, 0)::numeric, 2),
