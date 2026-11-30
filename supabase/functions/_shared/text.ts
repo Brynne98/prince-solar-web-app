@@ -138,7 +138,7 @@ function due(s: AccountState) {
 const duePayment = (d: ReturnType<typeof due>) => `${d.amount} payment${d.plan !== d.ends ? ` for ${d.plan}` : ""}`;
 const nothingToDo = "You don't need to do anything.";
 /** Money taken back by the owner's bank (a lost dispute): owed until paid (B19). */
-const takenBack = (amount: string) => `Your bank took back ${amount} you paid us.`;
+const takenBack = (amount: string) => `Your bank took back ${amount} you paid us in a dispute.`;
 export function pastDueNote(s: AccountState): { text: string; button: string | null } {
   // what is lost, framed as what is kept; only the plan being paid is named (a booked downgrade: Home)
   const d = due(s), yours = `Your ${duePayment(d)}`, end = `Pay by ${d.by} to keep your readings.`;
@@ -628,10 +628,10 @@ export function mail(m: MailInput): Mail | null {
       const amount = b ? $(b.amount_minor, b.currency) : due(s).amount;
       const owed = b?.kind === "owed";
       // money taken back with no plan running: due, with no date to keep readings by
-      if (owed && !s.plan_ends_at) return { subject: "Your payment is due", title: `Pay ${amount}`,
+      if (owed && !s.plan_ends_at) return { subject: `Your ${amount} payment is due`, title: `Pay ${amount}`,
         parts: [{ lead: `${takenBack(amount)} Pay it to start a plan again.` }, { button: { label: billing.pay, page: "pay", bill: b?.id ?? s.due_bill?.id } }, { note: "Or open Billing in the app." }] };
       const title = `Pay ${amount}${plan !== ends && !owed ? ` for ${plan}` : ""} by ${day(s, s.plan_ends_at)} to keep your readings`;
-      const what = owed ? "Your" : `Your ${plan}`, back = owed ? `${takenBack(amount)} ` : "";
+      const what = owed ? `Your ${amount}` : `Your ${plan}`, back = owed ? `${takenBack(amount)} ` : "";
       const saved = card(b?.card_type, b?.last4) ?? "saved card";
       // the button, and a way to pay without trusting an email link
       const pay: MailPart[] = [{ button: { label: billing.payOther, page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }];
@@ -660,10 +660,15 @@ export function mail(m: MailInput): Mail | null {
       const e = m.ended, at = e?.ended_at ?? s.access_ended_at;
       // "It wasn't paid" only when no renewal payment made before the end is still unanswered
       const unpaid = e?.reason === "unpaid" && !e.paid_unknown;
+      // ended over money taken back that is still owed (SOLAR-720): say so, and pay it from here
+      const owed = unpaid && owedNote(s) ? s.due_bill! : null;
+      const why = owed ? `${takenBack($(owed.amount_minor, owed.currency))} It's still owed, so readings have stopped.`
+        : unpaid ? "We didn't receive the renewal payment, so readings have stopped." : "Readings have stopped.";
       return { subject: `Your ${s.last_plan_name} plan has ended`,
         title: at ? `${s.last_plan_name} ended on ${day(s, at)}` : `Your ${s.last_plan_name} plan has ended`,
-        parts: [{ lead: [unpaid ? "We didn't receive the renewal payment, so readings have stopped." : "Readings have stopped.", kept].filter(Boolean).join(" ") },
-          { button: { label: billing.seePlans, page: "plans" } }] };
+        parts: [{ lead: [why, kept].filter(Boolean).join(" ") },
+          ...(owed ? [{ button: { label: billing.pay, page: "pay" as const, bill: owed.id } }, { note: "Or open Billing in the app." }]
+            : [{ button: { label: billing.seePlans, page: "plans" as const } }])] };
     }
     case "change_booked": {
       const e = m.event; if (!e) return null;
