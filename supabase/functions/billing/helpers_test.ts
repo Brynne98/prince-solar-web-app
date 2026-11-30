@@ -1,6 +1,6 @@
 // deno test supabase/functions/billing/helpers_test.ts
 import { assertEquals } from "jsr:@std/assert@1";
-import { commandFailed, notFound, pool, refundIds, verifyStatus } from "./helpers.ts";
+import { commandFailed, notFound, pool, refundIds, RUN_BUDGET_MS, RUN_CALLS, RUN_PARALLEL, verifyStatus } from "./helpers.ts";
 
 Deno.test("pool stops starting work once the budget is spent and returns what is left", async () => {
   let t = 0;
@@ -50,4 +50,13 @@ Deno.test("only Paystack's own 'not found' voids a try; any other 400 leaves it 
   assertEquals(notFound(400, "paystack /transaction/verify 400: "), false);
   assertEquals(notFound(404, "paystack /transaction/verify 404: Transaction reference not found"), false);
   assertEquals(notFound(0, "paystack /transaction/verify: timed out"), false);
+});
+
+// SOLAR-719: Paystack at 10 s a charge (the slow end seen), on a clock 100 times faster: the
+// daily window still charges at least 2,400 renewals
+Deno.test("the daily run charges 2,400+ renewals at 10 s a charge", async () => {
+  const r = await pool(Array.from({ length: 1_000 }, (_, i) => i), RUN_PARALLEL, RUN_BUDGET_MS / 100,
+    () => new Promise((ok) => setTimeout(ok, 10_000 / 100)));
+  const perWindow = r.done.length * RUN_CALLS;
+  if (perWindow < 2_400) throw new Error(`${r.done.length} a call, ${perWindow} a window`);
 });

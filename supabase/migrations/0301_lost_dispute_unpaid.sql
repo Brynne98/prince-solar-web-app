@@ -1,8 +1,11 @@
--- SOLAR-683 g, SOLAR-718, B16: a lost dispute or a reversal is unpaid (31 Oct, Q3; rules B19). Each loss is a bill
+-- SOLAR-683 g: a lost dispute or a reversal is unpaid (31 Oct, Q3; rules B19). Each loss is a bill
 -- of its own (kind owed), the running plan goes past due and the job charges that bill first on
 -- the retry days, with every protection a renewal has; unpaid, the plan ends on day 15 and the
 -- bill stays owed and payable. The card the money came back from is switched off. No new plan
 -- and no delete while it is owed. The bills are the one record of money owed: amount_owed_minor goes.
+-- Also: B16 (rules: Changed) a saved-card charge still pending after 24 hours stays open (no
+-- failing on the clock), holds every new charge on the account, and a late success made before
+-- the end brings the plan back. SOLAR-718: Payment history says how much of a payment came back.
 
 alter table billing.invoices drop constraint invoices_kind_check;
 alter table billing.invoices add constraint invoices_kind_check
