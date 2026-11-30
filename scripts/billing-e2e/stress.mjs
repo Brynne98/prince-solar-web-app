@@ -69,7 +69,7 @@ function moneyErrors(lvl) {
     'events_unprocessed', (select count(*) from billing.payment_events where processed_at is null))`);
 }
 
-/** The daily run as pg_cron calls it (*/5 4-5 * * *: 24 calls, each cut off at 120 s), back to back. */
+/** The daily run as pg_cron calls it (every 5 min, 04:00-05:55 UTC: 24 calls, each cut off at 120 s), back to back. */
 async function dailyRun(maxCalls = 24) {
   const calls = [];
   for (let k = 0; k < maxCalls; k++) {

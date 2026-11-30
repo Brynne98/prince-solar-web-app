@@ -15,7 +15,7 @@ http.createServer(async (req, res) => {
     const s = await r.json();
     const next = u.searchParams.get('next') || '/?tab=account&section=plan';
     res.writeHead(200, { 'content-type': 'text/html' });
-    return res.end(`<script>localStorage.clear();localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(s))});location.replace(${JSON.stringify(next)});</script>`);
+    return res.end(`<script>localStorage.clear();localStorage.setItem('synsynk.auth', ${JSON.stringify(JSON.stringify(s))});location.replace(${JSON.stringify(next)});</script>`);
   }
   let p = path.join(ROOT, decodeURIComponent(u.pathname));
   if (!p.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
