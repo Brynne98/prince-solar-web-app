@@ -70,10 +70,10 @@ begin
     end if;
   end if;
 
-  -- any open bill of the account: a try there may still take money
+  -- any open bill of the account, or a saved-card charge on any bill (B16): a try there may still take money
   select jsonb_agg(pa.reference order by pa.created_at) into stale
     from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
-   where i.account = inv.account and i.status = 'open' and pa.status in ('created', 'pending', 'unknown')
+   where i.account = inv.account and (i.status = 'open' or pa.channel = 'saved_card') and pa.status in ('created', 'pending', 'unknown')
      and pa.claimed_until <= p_at;
   if stale is not null then return jsonb_build_object('verify', stale); end if;
   if billing.payment_in_flight(inv.account) then return jsonb_build_object('busy', true); end if;

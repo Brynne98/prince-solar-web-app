@@ -4907,13 +4907,87 @@ begin
   perform pg_temp.eq('B16 day 15 still ends the plan', (pg_temp.sub(a)).status, 'ended');
   e := pg_temp.cut(pe) + interval '30 hours';
   inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990071501}'), e)->>'invoice')::uuid;
-  perform pg_temp.eq('B16 ... a new plan waits for it', billing.begin_attempt(inv, 'saved_card', e)->>'busy', 'true');
+  perform pg_temp.ok('B16 ... a new plan asks about it first (Sol 3)', billing.begin_attempt(inv, 'saved_card', e)->'verify' ? ref);
   r := billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', e + interval '1 hour'), e + interval '1 hour');
   perform pg_temp.eq('B16 the late success brings the plan back', r->>'action', 'applied');
   perform pg_temp.eq('B16 ... active', pg_temp.st(a, e + interval '1 hour', 'state'), 'active');
   perform pg_temp.eq('B16 ... one charge', (select count(*)::text from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
                                               where i.account = a and i.kind = 'renewal' and pa.status = 'success'), '1');
 exception when others then perform pg_temp.ok('B16 runs', false, sqlerrm);
+end $$;
+
+-- B16b (Sol 718/B16 check) a saved-card renewal sent before day 15 that settles after the day's
+-- hold, before the job has ended the plan: applied, as it would be after the job (revive)
+do $$
+declare a uuid := pg_temp.acct('b16b'); pe timestamptz; ref text; r jsonb;
+begin
+  pe := pg_temp.member(a, 'b16b', 990071601);
+  perform pg_temp.job(a, pe, 'fail');
+  ref := pg_temp.job(a, pe + interval '14 days');
+  perform pg_temp.answer(ref, 'pending', pe + interval '14 days');
+  r := billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pg_temp.cut(pe) + interval '25 hours'),
+                             pg_temp.cut(pe) + interval '25 hours');
+  perform pg_temp.eq('B16b settled after the hold, job not run: applied', r->>'action', 'applied');
+  perform pg_temp.eq('B16b ... active', pg_temp.st(a, pg_temp.cut(pe) + interval '25 hours', 'state'), 'active');
+exception when others then perform pg_temp.ok('B16b runs', false, sqlerrm);
+end $$;
+
+-- B16c (Sol) a money-back charge sent before the renewal date and settled after it: the renewal
+-- is due, so the plan stays past due in its window
+do $$
+declare a uuid := pg_temp.acct('b16c'); pe timestamptz; d timestamptz; ref text; r jsonb;
+begin
+  pe := pg_temp.member(a, 'b16c', 990071701);
+  d := pe - interval '4 days';
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_b16ca', 3000);
+  perform pg_temp.lose(pg_temp.buy_ref(a), d, 'DSP_b16cb', 1000);
+  perform pg_temp.pay_page(pg_temp.owed(a), d + interval '1 hour');               -- a new card
+  ref := pg_temp.job(a, d + interval '3 days');                                  -- before the renewal date
+  perform pg_temp.answer(ref, 'pending', d + interval '3 days');
+  perform billing.apply_payment(ref, pg_temp.tx_ok(ref) || jsonb_build_object('paid_at', pe + interval '1 day'), pe + interval '1 day');
+  r := billing.account_state(a, pe + interval '1 day');
+  perform pg_temp.eq('B16c settled after the renewal date: past due', r->>'state', 'past_due');
+  perform pg_temp.eqt('B16c ... same window', r->>'past_due_since', d);
+exception when others then perform pg_temp.ok('B16c runs', false, sqlerrm);
+end $$;
+
+-- B16d (Sol) tries Paystack does not answer go to the back of the verify list, so they cannot
+-- starve the others
+do $$
+declare a uuid := pg_temp.acct('b16d'); b uuid := pg_temp.acct('b16e'); pe timestamptz; r1 text; r2 text; v jsonb;
+begin
+  pe := pg_temp.member(a, 'b16d', 990071801);
+  perform pg_temp.member(b, 'b16e', 990071802);
+  r1 := billing.begin_attempt((billing.pay_now(a, pe)->>'invoice')::uuid, 'saved_card', pe)->>'reference';
+  r2 := billing.begin_attempt((billing.pay_now(b, pe)->>'invoice')::uuid, 'saved_card', pe + interval '1 minute')->>'reference';
+  perform billing.verify_unanswered(r1, pe + interval '1 hour');
+  -- only these two are due a verify (the run lists 200)
+  update billing.payment_attempts set claimed_until = pe + interval '1 day'
+   where status in ('created', 'pending', 'unknown') and reference not in (r1, r2);
+  v := billing.run(pe + interval '2 hours')->'verify';
+  perform pg_temp.ok('B16d the unanswered one goes after the other', (select o from jsonb_array_elements_text(v) with ordinality t(x, o) where x = r2)
+                                                                      < (select o from jsonb_array_elements_text(v) with ordinality t(x, o) where x = r1), v::text);
+exception when others then perform pg_temp.ok('B16d runs', false, sqlerrm);
+end $$;
+
+-- RF2 (Sol) a second payment on a paid bill, refunded: the payment kept is not marked refunded
+do $$
+declare a uuid := pg_temp.acct('rf2'); inv uuid; r1 text; r2 text; b jsonb;
+begin
+  perform pg_temp.link(a, 'rf2', '{990071901}', pg_temp.t(0));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990071901}'), pg_temp.t(0))->>'invoice')::uuid;
+  r1 := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  update billing.payment_attempts set replaced_at = pg_temp.t(0) where reference = r1;   -- a second page on the same bill
+  r2 := billing.begin_attempt(inv, 'card_page', pg_temp.t(0) + interval '1 minute')->>'reference';
+  perform pg_temp.answer(r1, 'ok', pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.answer(r2, 'ok', pg_temp.t(0) + interval '3 minutes');
+  perform pg_temp.ok('RF2 one kept, one refunded', (select count(*) filter (where status = 'success') = 1 and count(*) filter (where status = 'not_applied') = 1
+                                                   from billing.payment_attempts where invoice = inv));
+  update billing.refunds set status = 'processed'
+   where attempt in (select id from billing.payment_attempts where invoice = inv and status = 'not_applied');
+  b := billing.screen_state(a, pg_temp.t(1))->'bills'->0;
+  perform pg_temp.eq('RF2 the payment kept: nothing refunded', b->>'refunded_minor', '0');
+exception when others then perform pg_temp.ok('RF2 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

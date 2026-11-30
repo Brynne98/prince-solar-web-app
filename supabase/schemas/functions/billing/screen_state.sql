@@ -107,7 +107,8 @@ begin
                          -- what came back of it (all, or part): the payment stays listed (SOLAR-489)
                          'refunded_minor', (select coalesce(sum(coalesce(r.amount_minor, pa.amount_minor)), 0)
                                               from billing.payment_attempts pa join billing.refunds r on r.attempt = pa.id
-                                             where pa.invoice = i.id and r.status = 'processed')) b
+                                             where pa.invoice = i.id and r.status = 'processed'
+                                               and pa.status in ('success', 'reversed'))) b
                   from billing.invoices i
                  where i.account = p_account and i.status = 'paid' and i.kind <> 'card_check' and i.amount_minor > 0
                  order by i.paid_at desc limit 6) x), '[]'::jsonb));

@@ -70,7 +70,7 @@ AS $function$
 $function$;
 ;
 
-CREATE OR REPLACE FUNCTION billing.apply_owed(p_inv billing.invoices, p_at timestamp with time zone, p_revive boolean)
+CREATE OR REPLACE FUNCTION billing.apply_owed(p_inv billing.invoices, p_paid timestamp with time zone, p_made timestamp with time zone, p_revive boolean)
  RETURNS void
  LANGUAGE plpgsql
  SET search_path TO 'billing', 'pg_temp'
@@ -80,10 +80,10 @@ begin
   select * into s from billing.subscriptions where id = p_inv.subscription for update;
   if s.id is null or s.status = 'active' or (s.status = 'ended' and not p_revive) then return; end if;
   -- paid after day 15 (the job not run yet): kept, but the plan ends as if the job had run first
-  if s.status = 'past_due' and p_at > billing.sub_cutoff(s.id) then return; end if;
+  if s.status = 'past_due' and p_made > billing.sub_cutoff(s.id) then return; end if;
   -- the plan runs again only when nothing else of it is unpaid: no other money taken back (nor
   -- one paid only after day 15), no renewal fallen due. Else it stays past due in the same window.
-  if s.period_end <= p_at or exists (select 1 from billing.invoices x where x.account = p_inv.account and x.kind = 'owed'
+  if s.period_end <= p_paid or exists (select 1 from billing.invoices x where x.account = p_inv.account and x.kind = 'owed'
                                          and x.id <> p_inv.id and (x.status = 'open' or x.paid_at > billing.sub_cutoff(s.id))) then
     return;
   end if;
@@ -377,7 +377,7 @@ begin
       -- paid after the pay-by date, on a page held open past it: too late, as on any other day
       when inv.kind = 'renewal' and s.status = 'past_due' and made > billing.sub_cutoff(s.id) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (s.id is null or s.status not in ('active', 'past_due')) then 'stale'
-      when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, paid)).sub is distinct from s.id then 'stale'
+      when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, made)).sub is distinct from s.id then 'stale'
       -- an upgrade's sum is for the days left on the day it was made: paid on a later day, stale
       when inv.kind = 'upgrade'
            and (paid at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
@@ -431,7 +431,7 @@ begin
       when 'purchase' then perform billing.apply_purchase(inv, paid);
       when 'renewal' then perform billing.apply_renewal(inv, paid);
       when 'upgrade' then perform billing.apply_upgrade(inv, paid);
-      when 'owed' then perform billing.apply_owed(inv, made, revive);
+      when 'owed' then perform billing.apply_owed(inv, paid, made, revive);
       else rid := billing.refund_due(att.id, att.reference, a.id, att.currency, 'card_check', p_at);
     end case;
     if held and inv.kind in ('purchase', 'renewal', 'upgrade', 'owed') and not billing.reading_held(a.id, p_at) then
@@ -528,13 +528,14 @@ begin
   lock table billing.payments_pause in share mode;
   if exists (select 1 from billing.payments_pause) then return jsonb_build_object('busy', true); end if;
   -- Nothing is failed here without asking Paystack: a try with no answer is verified (below), and
-  -- only Paystack's final answer settles a saved-card charge, however long it takes (B16; alerted
+  -- only the card service's final answer settles a saved-card charge, however long (B16; alerted
   -- as attempt_pending). Every change to a try goes through apply_payment under its account lock.
   -- tries whose lease ran out: Paystack is asked before anything new is charged
-  select coalesce(jsonb_agg(reference order by created_at), '[]') into verify from (
-    select reference, created_at from billing.payment_attempts
+  select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at), '[]') into verify from (
+    select reference, created_at, verify_unanswered_at from billing.payment_attempts
      where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
-     order by created_at limit 200) v;
+     -- tries the card service did not answer last time go to the back, so they cannot starve the rest
+     order by verify_unanswered_at nulls first, created_at limit 200) v;
   for r in select id from billing.subscriptions where status in ('active', 'past_due') order by account loop
     exit when jsonb_array_length(charges) >= 300;
     one := billing.run_one(r.id, p_at);
@@ -735,7 +736,14 @@ begin
   select * into inv from billing.invoices where id = att.invoice;
   if inv.account is not null then perform billing.lock_account(inv.account); end if;
   select * into att from billing.payment_attempts where id = att.id for update;
-  if att.status not in ('created', 'pending', 'unknown') or att.channel <> 'card_page' or inv.kind not in ('renewal', 'owed') then
+  if att.status not in ('created', 'pending', 'unknown') then return jsonb_build_object('action', 'unanswered'); end if;
+  -- a saved-card charge waits for the card service however long (B16): marked, so the daily run asks the
+  -- others first next time
+  if att.channel = 'saved_card' then
+    update billing.payment_attempts set verify_unanswered_at = p_at where id = att.id;
+    return jsonb_build_object('action', 'unanswered');
+  end if;
+  if att.channel <> 'card_page' or inv.kind not in ('renewal', 'owed') then
     return jsonb_build_object('action', 'unanswered');
   end if;
   if p_at >= billing.card_page_end(att, inv) then   -- null (no end yet): marked unanswered below
@@ -822,10 +830,10 @@ begin
     end if;
   end if;
 
-  -- any open bill of the account: a try there may still take money
+  -- any open bill of the account, or a saved-card charge on any bill (B16): a try there may still take money
   select jsonb_agg(pa.reference order by pa.created_at) into stale
     from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
-   where i.account = inv.account and i.status = 'open' and pa.status in ('created', 'pending', 'unknown')
+   where i.account = inv.account and (i.status = 'open' or pa.channel = 'saved_card') and pa.status in ('created', 'pending', 'unknown')
      and pa.claimed_until <= p_at;
   if stale is not null then return jsonb_build_object('verify', stale); end if;
   if billing.payment_in_flight(inv.account) then return jsonb_build_object('busy', true); end if;
@@ -1540,7 +1548,8 @@ begin
                          -- what came back of it (all, or part): the payment stays listed (SOLAR-489)
                          'refunded_minor', (select coalesce(sum(coalesce(r.amount_minor, pa.amount_minor)), 0)
                                               from billing.payment_attempts pa join billing.refunds r on r.attempt = pa.id
-                                             where pa.invoice = i.id and r.status = 'processed')) b
+                                             where pa.invoice = i.id and r.status = 'processed'
+                                               and pa.status in ('success', 'reversed'))) b
                   from billing.invoices i
                  where i.account = p_account and i.status = 'paid' and i.kind <> 'card_check' and i.amount_minor > 0
                  order by i.paid_at desc limit 6) x), '[]'::jsonb));
@@ -1549,6 +1558,6 @@ end $function$;
 
 revoke all on function billing.due_bill(uuid, uuid) from public, anon, authenticated;
 revoke all on function billing.card_page_end(billing.payment_attempts, billing.invoices) from public, anon, authenticated;
-revoke all on function billing.apply_owed(billing.invoices, timestamptz, boolean) from public, anon, authenticated;
+revoke all on function billing.apply_owed(billing.invoices, timestamptz, timestamptz, boolean) from public, anon, authenticated;
 revoke all on function billing.money_back(billing.payment_attempts, billing.invoices, integer, text, text, timestamptz) from public, anon, authenticated;
 revoke all on function billing.renewal_hold(uuid, timestamptz) from public, anon, authenticated;
