@@ -35,7 +35,7 @@ export type AccountState = {
   card: { last4: string | null; exp_month: number | null; exp_year: number | null; card_type: string | null } | null;
   card_expires_first: boolean; next_plan: string | null; next_plan_name: string | null; next_interval: string | null;
   next_amount_minor: number | null; next_places: number | null; amount_due_minor: number | null; pay_url: string | null;
-  owed_minor: number; dispute_open: boolean;
+  owed_minor: number; dispute_open: boolean; charge_open: boolean;
   time_zone: string; locale: string; last_plan: string | null; last_plan_name: string | null; had_plan: boolean;
   /** Ended on a plan from us (a grant ended last). */
   grant_ended?: boolean;
@@ -258,7 +258,7 @@ export function deleteBlocked(s: AccountState): { title: string; text: string; a
   if (s.state === "past_due" && s.past_due_reason === "checking") return { title: "We're checking a payment", text: "Try again once the check is done.", action: null, to: null };
   if (s.state === "past_due") return { title: "Pay the overdue payment first", text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
   if (s.owed_minor > 0) return { title: `${money(s.owed_minor, s.currency, s.locale)} is owed`, text: "Email us to settle it, then you can delete your account.", action: "Email us", to: "mail" };
-  if (s.cancel_at) return { title: `${s.plan_name} ends on ${day(s, s.cancel_at)}`, text: "You can delete your account after that.", action: null, to: null };
+  if (s.charge_open) return { title: "A payment is going through", text: "Try again once it's done.", action: null, to: null };
   if (s.plan_name) return { title: "Cancel your plan first", text: `Your ${s.plan_name} plan is still running. Cancel it in Billing, then you can delete your account.`, action: "Go to cancel plan", to: "cancel" };
   return { title: "Your plan from us is still running", text: "Email us to end it, then you can delete your account.", action: "Email us", to: "mail" };
 }
@@ -400,6 +400,7 @@ export function refused(msg: string): string {
   if (/already in progress/i.test(msg)) return pay.inProgress;
   if (/already been made/i.test(msg)) return "This payment has already been made.";
   if (/no longer due/i.test(msg)) return "This payment is no longer due.";
+  if (/price has ended/i.test(msg)) return "That price has ended. Choose your plan again.";
   if (/past_due|failed payment|pay it first|pay the failed/i.test(msg)) return "Pay the overdue payment first.";
   if (/still being deleted/.test(msg)) return "A plant's old history is still being deleted. Try again in a minute.";
   if (/already had its free week/.test(msg)) return "A plant you ticked has had its free week. Untick it.";

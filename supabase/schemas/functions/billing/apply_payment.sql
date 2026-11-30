@@ -16,6 +16,7 @@ declare
   hard boolean;
   paid timestamptz;
   revive boolean := false;
+  left_minor bigint;
   msg text := coalesce(p_tx->>'gateway_response', p_tx->>'message', p_tx->>'status');
 begin
   -- on hold for the way back (billing.pause_payments): nothing is applied; the caller answers
@@ -100,8 +101,9 @@ begin
       when (p_tx->>'amount')::bigint is distinct from att.amount_minor
            or upper(p_tx->>'currency') is distinct from att.currency then 'wrong_amount'
       when a.id is null then 'unknown_account'
-      -- refunded before the success came (an old charge Paystack refunded while pending): never applied
-      when exists (select 1 from billing.refunds rf where rf.attempt = att.id) then 'stale'
+      -- refunded by us before the success came (an old charge Paystack refunded while pending):
+      -- never applied. A refund made by hand keeps the plan, as it does after the success.
+      when exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual') then 'stale'
       when inv.status = 'paid' then 'duplicate'
       when inv.status <> 'open' and not revive then 'stale'
       when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
@@ -112,7 +114,8 @@ begin
       when inv.kind = 'renewal' and s.status = 'past_due' and paid > billing.sub_cutoff(s.id) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (s.id is null or s.status not in ('active', 'past_due')) then 'stale'
       when inv.kind in ('upgrade', 'renewal') and (billing.account_status(a.id, paid)).sub is distinct from s.id then 'stale'
-      when inv.kind = 'upgrade' and inv.period_key like '%@%'
+      -- an upgrade's sum is for the days left on the day it was made: paid on a later day, stale
+      when inv.kind = 'upgrade'
            and (paid at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
                <> (inv.created_at at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
         then 'stale'
@@ -125,15 +128,29 @@ begin
       update billing.payment_attempts set status = 'not_applied', settled_at = p_at, claimed_until = null,
                                           gateway_response = msg, verified_processing = false,
                                           verify_unanswered_at = null where id = att.id;
-      -- a refund already on record for this try is the one: never a second, and no refund id
+      -- a refund of ours already on record for this try is the one (one made by hand is not:
+      -- the rest goes back too): never a second, and no refund id
       -- back, so the caller sends nothing (one still owed goes with the daily job's refunds)
-      rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = att.id)
+      rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual')
                   then billing.refund_due(att.id, att.reference, a.id, att.currency, why, p_at) end;
+      -- what a hand refund already sent back is not asked for twice: the rest, or nothing
+      left_minor := att.amount_minor - (select coalesce(sum(rf.amount_minor), 0) from billing.refunds rf
+                                         where rf.attempt = att.id and rf.reason = 'manual' and rf.status <> 'failed');
+      if rid is not null and left_minor < att.amount_minor then
+        if left_minor > 0 then
+          update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
+        else
+          update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
+           where id = rid and status = 'due';
+          rid := null;
+        end if;
+      end if;
       if a.id is not null then
         perform billing.log_event(a.id, p_at, 'paystack', 'payment_refunded', null,
                                   jsonb_build_object('invoice', inv.id, 'reference', att.reference), why);
       end if;
-      return jsonb_build_object('action', 'refund', 'refund', rid, 'reason', why, 'kind', inv.kind);
+      return jsonb_build_object('action', 'refund', 'refund', rid, 'reason', why, 'kind', inv.kind,
+                                'refund_minor', (select amount_minor from billing.refunds where id = rid));
     end if;
 
     pm := billing.save_method(a.id, p_tx, p_at);
@@ -171,9 +188,11 @@ begin
   end if;
 
   if txs in ('failed', 'reversed') then
-    if att.status = 'failed' then return jsonb_build_object('action', 'again', 'status', 'failed', 'kind', inv.kind); end if;
+    if att.status = 'failed' and txs = 'failed' then return jsonb_build_object('action', 'again', 'status', 'failed', 'kind', inv.kind); end if;
     hard := txs = 'failed' and billing.is_hard_decline(msg);
-    update billing.payment_attempts set status = 'failed', hard_decline = hard, gateway_response = msg,
+    -- a reversal is final: a success heard after it finds the try settled and grants nothing
+    update billing.payment_attempts set status = case when txs = 'reversed' then 'reversed' else 'failed' end,
+                                        hard_decline = hard, gateway_response = msg,
                                         settled_at = p_at, claimed_until = null, verified_processing = false,
                                         verify_unanswered_at = null
      where id = att.id;

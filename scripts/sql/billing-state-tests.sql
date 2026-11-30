@@ -481,7 +481,7 @@ begin
   perform pg_temp.eq('S8 cancel booked: still active', r->>'state', 'active');
   perform pg_temp.eqt('S8 cancel date', r->>'cancel_at', e);
   perform pg_temp.eq('S8 no next charge', r->>'next_charge_at', null);
-  perform pg_temp.eq('S8 may not delete yet', r->>'may_delete', 'false');
+  perform pg_temp.eq('S8 may delete: a booked cancel is enough (31 Oct, SOLAR-683)', r->>'may_delete', 'true');
   r := billing.account_state(a, e);
   perform pg_temp.eq('S8 cancel date reached: ended (no job ran)', r->>'state', 'ended');
   perform pg_temp.eqt('S8 ended on the cancel date', r->>'access_ended_at', e);
@@ -1320,8 +1320,7 @@ begin
   r := billing.undo_cancel(a, pg_temp.t(4));
   perform pg_temp.eqt('P11 undo: next charge back', r->>'next_charge_at', pe);
   perform billing.cancel(a, pg_temp.t(5));
-  perform pg_temp.fails('P11 nothing to delete while it runs',
-    format('select billing.delete_account(%L, %L)', a, pg_temp.t(6)), 'cancel it and let it run out');
+  perform pg_temp.ok('P11 cancel booked: may delete (31 Oct, SOLAR-683)', (billing.account_state(a, pg_temp.t(6))->>'may_delete')::boolean);
   perform pg_temp.eq('P11 cancelled: no charge on the date', pg_temp.job(a, pe + interval '3 days'), null);
   perform pg_temp.ok('P11 late job ends it on the cancel date', (select status = 'ended' and ended_at = pe from billing.subscriptions where account = a));
   perform pg_temp.fails('P11 undo after the end refused',
@@ -1395,7 +1394,7 @@ begin
   pe := (pg_temp.sub(a)).period_end;
   perform pg_temp.fails('P13 active: refused', format('select billing.delete_account(%L, %L)', a, pg_temp.t(1)), 'cancel it');
   perform billing.cancel(a, pg_temp.t(1));
-  perform pg_temp.fails('P13 cancel booked, plan still running: refused', format('select billing.delete_account(%L, %L)', a, pg_temp.t(2)), 'cancel it');
+  perform pg_temp.ok('P13 cancel booked, plan still running: may delete (31 Oct, SOLAR-683)', (billing.account_state(a, pg_temp.t(2))->>'may_delete')::boolean);
   perform billing.record_dispute(ref, 'charge.dispute.create', 'pending', false, null, pe + interval '1 day');
   perform pg_temp.fails('P13 ended, dispute open: refused', format('select billing.delete_account(%L, %L)', a, pe + interval '2 days'), 'dispute is open');
   perform billing.record_dispute(ref, 'charge.dispute.resolve', 'won', false, null, pe + interval '3 days');
@@ -1412,9 +1411,10 @@ begin
   perform pg_temp.link(b, 'p13b', '{990011302}', pg_temp.t(0));
   inv := (billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990011302}'), pg_temp.t(0))->>'invoice')::uuid;
   ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
-  perform pg_temp.eq('P13 none: may delete', pg_temp.st(b, pg_temp.t(0), 'may_delete'), 'true');
-  perform billing.delete_account(b, pg_temp.t(0) + interval '1 minute');
-  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.eq('P13 none, card page inside its hour: may not delete', pg_temp.st(b, pg_temp.t(0), 'may_delete'), 'false');
+  perform pg_temp.eq('P13 none, card page left: may delete', pg_temp.st(b, pg_temp.t(0) + interval '2 hours', 'may_delete'), 'true');
+  perform billing.delete_account(b, pg_temp.t(0) + interval '2 hours');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '3 hours');
   perform pg_temp.eq('P13 paid after the delete: refunded', r->>'reason', 'unknown_account');
   perform pg_temp.ok('P13 open bill voided on delete', (select status = 'void' from billing.invoices where id = inv));
   -- trialing may delete
@@ -1677,7 +1677,7 @@ begin
     billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990021201}'), pg_temp.t(200))->>'amount_minor', '4900');
   perform pg_temp.eq('F12 second checkout: the place is held',
     billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990021202}'), pg_temp.t(200))->>'amount_minor', '9900');
-  perform pg_temp.eq('F12 first checkout lapsed after an hour: place free again',
+  perform pg_temp.eq('F12 first checkout lapsed (30 minutes): place free again',
     billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990021202}'), pg_temp.t(200) + interval '2 hours')->>'amount_minor', '4900');
   update billing.offers set max_members = 100 where code = 'launch';
 end $$;
@@ -4251,6 +4251,207 @@ begin
   perform pg_temp.eq('H11 the last 10 minutes are the reader''s (noon: 13 h less 10 min, one row held)',
     m::text, (13 * 60 - 10 - 1)::text);
 exception when others then perform pg_temp.ok('H11-H20 runs', false, sqlerrm);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- SOLAR-683 live holes (reviews of the step 5 draft): each block failed before its fix
+-- ---------------------------------------------------------------------------
+-- LHa extra places are never sold through the app: billing_v2 drops a customer's extras
+do $$
+declare u uuid := gen_random_uuid(); acc uuid; r jsonb;
+begin
+  insert into auth.users (id, email, created_at) values (u, 'lha@state.test', now());
+  acc := ((public.billing_v2('account_state', jsonb_build_object('user', u)))->>'account')::uuid;
+  acc := (select id from billing.accounts where user_id = u);
+  perform pg_temp.link(acc, 'lha', '{990068301}', now());
+  r := public.billing_v2('start_checkout', jsonb_build_object('user', u, 'plan', 'family', 'interval', 'month', 'extras', 3,
+         'plants', ('[' || pg_temp.pid(990068301) || ']')::jsonb));
+  perform pg_temp.ok('LHa extras sent to the door are dropped',
+    (select i.extra_places = 0 and i.amount_minor = pr.amount_minor from billing.invoices i join billing.prices pr on pr.id = i.price
+      where i.id = (r->>'invoice')::uuid));
+exception when others then perform pg_temp.ok('LHa runs', false, sqlerrm);
+end $$;
+
+-- LHe1 a reversal heard before the success is final: the late success grants nothing
+-- LHe2 a hand refund heard before the success does not stop the plan (a hand refund keeps it)
+do $$
+declare a uuid := pg_temp.acct('lhe1'); b uuid := pg_temp.acct('lhe2'); inv uuid; ref text; r jsonb;
+begin
+  perform pg_temp.link(a, 'lhe1', '{990068311}', pg_temp.t(0));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068311}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform billing.apply_payment(ref, jsonb_build_object('status', 'reversed', 'reference', ref), pg_temp.t(0) + interval '1 minute');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.ok('LHe1 success after a reversal: not applied', r->>'action' <> 'applied');
+  perform pg_temp.ok('LHe1 no plan', pg_temp.st(a, pg_temp.t(0) + interval '3 minutes', 'state') <> 'active');
+
+  perform pg_temp.link(b, 'lhe2', '{990068312}', pg_temp.t(0));
+  inv := (billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990068312}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform billing.record_refund_event(ref, 'processed', 'RF_lhe2', 1000, null, pg_temp.t(0) + interval '1 minute');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.eq('LHe2 success after a part hand refund: applied', r->>'action', 'applied');
+  perform pg_temp.eq('LHe2 the plan runs', pg_temp.st(b, pg_temp.t(0) + interval '3 minutes', 'state'), 'active');
+exception when others then perform pg_temp.ok('LHe runs', false, sqlerrm);
+end $$;
+
+-- LHf a card page left open on an upgrade does not hold the renewal's unpaid window shut
+do $$
+declare a uuid := pg_temp.acct('lhf'); pe timestamptz; inv uuid; ref text;
+begin
+  pe := pg_temp.member(a, 'lhf', 990068321);
+  perform pg_temp.link(a, 'lhf2', '{990068322}', pe - interval '4 days');
+  inv := (billing.upgrade(a, 'family', 0, pg_temp.pids('{990068321,990068322}'), pe - interval '3 days')->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pe - interval '3 days')->>'reference';
+  perform pg_temp.answer(ref, 'pending', pe - interval '3 days');
+  perform billing.run(pe);
+  perform pg_temp.eq('LHf day 0: a page is open, nothing charged yet', (pg_temp.sub(a)).status, 'active');
+  perform billing.run(pe + interval '2 days');
+  perform pg_temp.eq('LHf still blocked a day later: the window starts', (pg_temp.sub(a)).status, 'past_due');
+  perform pg_temp.eqt('LHf ... from the due date', (pg_temp.sub(a)).past_due_since::text, pe);
+exception when others then perform pg_temp.ok('LHf runs', false, sqlerrm);
+end $$;
+
+-- LHh delete waits for a charge that may still take money
+-- LHq4 a booked cancel is enough to delete (31 Oct)
+do $$
+declare a uuid := pg_temp.acct('lhh'); inv uuid; ref text;
+begin
+  perform pg_temp.link(a, 'lhh', '{990068331}', pg_temp.t(0));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068331}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform pg_temp.answer(ref, 'pending', pg_temp.t(0));
+  perform pg_temp.fails('LHh trialing, card page paying: delete refused',
+    format('select billing.delete_account(%L, %L)', a, pg_temp.t(0) + interval '5 minutes'), 'payment is in progress');
+  perform pg_temp.ok('LHh may_delete false while it pays', not (billing.account_state(a, pg_temp.t(0) + interval '5 minutes')->>'may_delete')::boolean);
+exception when others then perform pg_temp.ok('LHh runs', false, sqlerrm);
+end $$;
+do $$
+declare b uuid := pg_temp.acct('lhq4'); r jsonb;
+begin
+
+  perform pg_temp.member(b, 'lhq4', 990068332);
+  perform billing.cancel(b, pg_temp.t(1));
+  perform pg_temp.ok('LHq4 cancel booked: may_delete', (billing.account_state(b, pg_temp.t(2))->>'may_delete')::boolean);
+  r := billing.delete_account(b, pg_temp.t(2));
+  perform pg_temp.eq('LHq4 cancel booked: deleted at once', r->>'deleted', 'true');
+exception when others then perform pg_temp.ok('LHq4 runs', false, sqlerrm);
+end $$;
+
+-- LHi a stored notice that never finished is handed back to the daily job
+do $$
+declare e1 bigint; e2 bigint; e3 bigint; r jsonb;
+begin
+  e1 := (billing.event_begin('paystack', 'refund.processed', 'RF_lhi1', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.event_done(e1, 'boom', pg_temp.t(0));
+  e2 := (billing.event_begin('paystack', 'refund.processed', 'RF_lhi2', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.event_done(e2, null, pg_temp.t(0));
+  e3 := (billing.event_begin('paystack', 'refund.processed', 'RF_lhi3', 'processed', '{"event":"refund.processed"}', pg_temp.t(1))->>'id')::bigint;
+  r := billing.events_to_replay(pg_temp.t(1));
+  perform pg_temp.ok('LHi an unfinished notice an hour old is replayed', r @> jsonb_build_array(jsonb_build_object('id', e1)));
+  perform pg_temp.ok('LHi a finished one is not', not r @> jsonb_build_array(jsonb_build_object('id', e2)));
+  perform pg_temp.ok('LHi one still within its first hour is not', not r @> jsonb_build_array(jsonb_build_object('id', e3)));
+exception when others then perform pg_temp.ok('LHi runs', false, sqlerrm);
+end $$;
+
+-- LHj an upgrade quote is good for its day only, same interval too (the sum falls each day)
+do $$
+declare a uuid := pg_temp.acct('lhj'); inv uuid; ref text; r jsonb;
+begin
+  perform pg_temp.link(a, 'lhj', '{990068341,990068342}', pg_temp.t(0));
+  perform pg_temp.buy(a, 'home', 'year', pg_temp.pids('{990068341}'), pg_temp.t(0), 'AUTH_lhj');
+  inv := (billing.upgrade(a, 'family', 0, pg_temp.pids('{990068341,990068342}'), pg_temp.t(2))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(2))->>'reference';
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(32));
+  perform pg_temp.eq('LHj yearly to yearly, paid a month later: refunded', r->>'action', 'refund');
+  perform pg_temp.eq('LHj ... as stale', r->>'reason', 'stale');
+exception when others then perform pg_temp.ok('LHj runs', false, sqlerrm);
+end $$;
+
+-- LHq2 the launch cap (Q2 A, 30 Nov): a card page left open holds its place 30 minutes; a payment
+-- that lands after its place went keeps its quoted price and shows as offer_over_cap
+do $$
+declare a uuid := pg_temp.acct('lhq2a'); b uuid := pg_temp.acct('lhq2b'); members int; inv uuid; ref text; r jsonb;
+begin
+  update billing.payment_attempts set status = 'void' where status in ('created', 'pending', 'unknown')
+     and invoice in (select id from billing.invoices where kind = 'purchase' and status = 'open');
+  members := (select count(distinct s.account) from billing.subscriptions s where s.offer = 'launch'
+     and not exists (select 1 from billing.accounts x join private.test_users t on t.user_id = x.user_id where x.id = s.account));
+  update billing.offers set max_members = members + 1 where code = 'launch';
+  perform pg_temp.link(a, 'lhq2a', '{990068351}', pg_temp.t(400));
+  perform pg_temp.link(b, 'lhq2b', '{990068352}', pg_temp.t(400));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068351}'), pg_temp.t(400))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(400))->>'reference';
+  perform pg_temp.eq('LHq2 an open page 10 minutes in holds the place',
+    billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990068352}'), pg_temp.t(400) + interval '10 minutes')->>'amount_minor', '9900');
+  perform pg_temp.eq('LHq2 ... 40 minutes in it does not',
+    billing.start_checkout(b, 'home', 'month', 0, pg_temp.pids('{990068352}'), pg_temp.t(400) + interval '40 minutes')->>'amount_minor', '4900');
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990068352}'), pg_temp.t(400) + interval '40 minutes', 'AUTH_lhq2b');
+  perform pg_temp.eq('LHq2 the place went to the second', (pg_temp.sub(b)).offer, 'launch');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(400) + interval '45 minutes');
+  perform pg_temp.eq('LHq2 the late payment keeps its quoted price', r->>'action', 'applied');
+  perform pg_temp.ok('LHq2 ... and shows over the cap', billing.alerts(pg_temp.t(400) + interval '50 minutes')
+    @> jsonb_build_array(jsonb_build_object('kind', 'offer_over_cap', 'ref', 'launch')));
+  update billing.offers set max_members = 100 where code = 'launch';
+exception when others then perform pg_temp.ok('LHq2 runs', false, sqlerrm);
+end $$;
+
+-- LHd (review claim, not a hole): two notices of one hand refund racing both find no row and
+-- both insert; Paystack's refund id is unique, so the second insert fails, its webhook answers
+-- 500 and Paystack's resend updates the one row: one row, one email
+do $$
+declare a uuid := pg_temp.acct('lhd'); ref text;
+begin
+  perform pg_temp.member(a, 'lhd', 990068371);
+  ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a);
+  insert into billing.refunds (attempt, reference, account, amount_minor, currency, reason, status, provider_refund_id, created_at, updated_at)
+  select pa.id, ref, a, 1000, 'ZAR', 'manual', 'pending', 'RF_lhd', pg_temp.t(1), pg_temp.t(1) from billing.payment_attempts pa where pa.reference = ref;
+  perform pg_temp.fails('LHd a second row for the same refund id is refused',
+    format($f$insert into billing.refunds (reference, reason, status, provider_refund_id, created_at, updated_at)
+              values (%L, 'manual', 'processed', 'RF_lhd', now(), now())$f$, ref), 'duplicate key');
+  perform billing.record_refund_event(ref, 'processed', 'RF_lhd', 1000, null, pg_temp.t(1));
+  perform pg_temp.ok('LHd the resend updates the one row', (select count(*) = 1 and bool_and(status = 'processed') from billing.refunds where provider_refund_id = 'RF_lhd'));
+exception when others then perform pg_temp.ok('LHd runs', false, sqlerrm);
+end $$;
+
+-- LHr review fixes (Sol, code review):
+-- LHr1 a launch quote whose place went to someone else is not reopened on a card page
+-- LHr2 a stale payment after a part hand refund still gets the rest back
+-- LHr3 a processed notice stays processed when a second handler fails; a replay counts a try
+do $$
+declare a uuid := pg_temp.acct('lhr1a'); b uuid := pg_temp.acct('lhr1b'); c uuid := pg_temp.acct('lhr2'); members int;
+        inv uuid; ref text; r jsonb; e bigint;
+begin
+  update billing.payment_attempts set status = 'void' where status in ('created', 'pending', 'unknown')
+     and invoice in (select id from billing.invoices where kind = 'purchase' and status = 'open');
+  members := (select count(distinct s.account) from billing.subscriptions s where s.offer = 'launch'
+     and not exists (select 1 from billing.accounts x join private.test_users t on t.user_id = x.user_id where x.id = s.account));
+  update billing.offers set max_members = members + 1 where code = 'launch';
+  perform pg_temp.link(a, 'lhr1a', '{990068381}', pg_temp.t(500));
+  perform pg_temp.link(b, 'lhr1b', '{990068382}', pg_temp.t(500));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990068381}'), pg_temp.t(500))->>'invoice')::uuid;
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990068382}'), pg_temp.t(500) + interval '40 minutes', 'AUTH_lhr1b');
+  perform pg_temp.fails('LHr1 the lapsed quote is not reopened once its place went',
+    format('select billing.begin_attempt(%L, %L, %L)', inv, 'card_page', pg_temp.t(500) + interval '45 minutes'), 'price has ended');
+  update billing.offers set max_members = 100 where code = 'launch';
+
+  perform pg_temp.link(c, 'lhr2', '{990068383}', pg_temp.t(0));
+  inv := (billing.start_checkout(c, 'home', 'month', 0, pg_temp.pids('{990068383}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform billing.record_refund_event(ref, 'processed', 'RF_lhr2', 1000, null, pg_temp.t(0) + interval '1 minute');
+  r := billing.apply_payment(ref, pg_temp.tx_ok(ref, 'AUTH_lhr2', 1), pg_temp.t(0) + interval '2 minutes');
+  perform pg_temp.ok('LHr2 wrong amount after a part hand refund: the rest is refunded', r->>'action' = 'refund' and r->>'refund' is not null);
+  perform pg_temp.eq('LHr2 ... only the rest', (select amount_minor::text from billing.refunds where id = (r->>'refund')::uuid),
+    (select (amount_minor - 1000)::text from billing.payment_attempts where reference = ref));
+
+  e := (billing.event_begin('paystack', 'refund.processed', 'RF_lhr3', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.event_done(e, null, pg_temp.t(0));
+  perform billing.event_done(e, 'lock timeout', pg_temp.t(0));
+  perform pg_temp.ok('LHr3 processed stays processed', (select processed_at is not null from billing.payment_events where id = e));
+  e := (billing.event_begin('paystack', 'refund.processed', 'RF_lhr3b', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
+  perform billing.events_to_replay(pg_temp.t(1));
+  perform pg_temp.ok('LHr3 a replay counts a try', (select tries = 2 from billing.payment_events where id = e));
+exception when others then perform pg_temp.ok('LHr runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

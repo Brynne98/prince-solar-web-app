@@ -37,7 +37,7 @@ export const MSG_STUCK_MS = 5 * 60_000;
 type BillingAlert = { kind: string; ref: string } & Record<string, unknown>;
 // Every kind billing.alerts() can list, so each one also recovers when its list empties.
 export const BILLING_ALERTS = ["attempt_pending", "refund_failed", "outbox_backlog", "history_unprotected",
-  "many_switches", "job_quiet"];
+  "many_switches", "job_quiet", "offer_over_cap", "event_unprocessed"];
 // A function pg_cron calls through private.call_fn (0181): its last answered call per shard.
 type Call = { fn: string; failing: boolean | null; result: string | null; error: string | null; last_call: string | null; failed_1h: number };
 type Verdict = { name: string; job: string; failing: boolean | null; detail: Record<string, unknown> };

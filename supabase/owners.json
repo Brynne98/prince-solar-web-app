@@ -81,7 +81,8 @@
    "part": "billing",
    "writers": [
     "supabase/schemas/functions/billing/event_begin.sql",
-    "supabase/schemas/functions/billing/event_done.sql"
+    "supabase/schemas/functions/billing/event_done.sql",
+    "supabase/schemas/functions/billing/events_to_replay.sql"
    ]
   },
   "billing.payment_methods": {
