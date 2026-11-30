@@ -46,7 +46,7 @@ const TESTER_EMAILS = Deno.env.get("TESTER_EMAIL_PATTERN") ?? "";
 
 type Tx = Record<string, unknown> & { status?: string; reference?: string };
 type Charge = { reference: string; amount_minor: number; currency: string; auth_ref?: string; auth_email?: string };
-type Applied = { action: string; status?: string; kind?: string; refund?: string | null; reason?: string; declined?: boolean;
+type Applied = { action: string; status?: string; kind?: string; refund?: string | null; refund_minor?: number | null; reason?: string; declined?: boolean;
   hard?: boolean; pay_url?: string; user?: string | null; days_since_plan?: number | null };
 
 /** Paystack's HTTP status; 0 when no answer came (timeout, network). */
@@ -88,11 +88,13 @@ async function bill<T>(cmd: string, args: Record<string, unknown> = {}, door = "
 
 /** Send a refund the database says is owed, and record Paystack's answer. A second refund
  *  of one payment is refused ("already exist"): the database counts that as sent. */
-async function sendRefund(refund: string, reference: string) {
+async function sendRefund(refund: string, reference: string, amount?: number | null) {
   let err: string | null = null;
   let id: string | null = null;
   try {
-    const r = await paystack<{ id?: number | string }>("POST", "/refund", { transaction: reference });
+    // no amount: the whole payment; an amount: the rest after a refund made by hand
+    const r = await paystack<{ id?: number | string }>("POST", "/refund",
+      amount ? { transaction: reference, amount } : { transaction: reference });
     id = r?.id != null ? String(r.id) : null;
   } catch (e) {
     err = e instanceof Error ? e.message : String(e);
@@ -109,7 +111,7 @@ async function report(reference: string, tx: Tx): Promise<Applied> {
       console.error(`billing ${reference}: not applied (${r.reason}): refunding`);
       noteError(`payment_${r.reason ?? "not_applied"}`, new Error(`${reference}: ${r.reason}: refunding`), { ref: reference });
     }
-    await sendRefund(r.refund, reference);
+    await sendRefund(r.refund, reference, r.refund_minor);
   }
   const at = new Date().toISOString();
   if (r.user && r.action === "failed" && r.declined) {
@@ -223,7 +225,7 @@ async function handleEvent(id: number, ev: Record<string, any>, replay = false):
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`billing webhook ${event}: ${msg}`);
-    noteError("webhook_failed", err);
+    if (!replay) noteError("webhook_failed", err);
     await bill("event_done", { id, error: msg }).catch(() => {});
     return false;
   }
@@ -267,7 +269,7 @@ serve("billing", async (req) => {
   if (route === "run") {
     const deny = denyUnlessServer(req);
     if (deny) return deny;
-    const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string }[];
+    const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string; amount_minor: number | null }[];
       steps: Record<string, number> }>("run");
     if (r.busy) return json({ busy: true }, 200);
     const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0, replayed: 0, replay_left: 0 };
@@ -291,7 +293,7 @@ serve("billing", async (req) => {
     const refundsStart = Date.now();
     for (const f of r.refunds) {
       if (Date.now() - refundsStart >= REFUND_BUDGET_MS) break;
-      await sendRefund(f.refund, f.reference).catch((e) => noteError("run_refund_failed", e, { ref: f.reference }));
+      await sendRefund(f.refund, f.reference, f.amount_minor).catch((e) => noteError("run_refund_failed", e, { ref: f.reference }));
       out.refunds++;
     }
     // notices stored but never finished, an hour on: handled again (SOLAR-683)

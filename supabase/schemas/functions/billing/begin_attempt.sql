@@ -43,6 +43,8 @@ begin
   -- an offer price held 30 minutes (billing.offer_for): past that, with no payment under way, the
   -- quote is paid only while a place is still free; else a new quote at today's price
   if inv.kind = 'purchase' and inv.offer is not null and inv.created_at <= p_at - interval '30 minutes'
+     -- the offer lock as checkout takes it (after the account's): the last place goes to one
+     and (select true from (select 1 from billing.offers order by code for update) l limit 1)
      and not exists (select 1 from billing.payment_attempts pa where pa.invoice = inv.id
                         and pa.status in ('created', 'pending', 'unknown') and pa.created_at > p_at - interval '30 minutes')
      and billing.offer_for(inv.account, p_at) is distinct from inv.offer then

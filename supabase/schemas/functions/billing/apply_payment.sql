@@ -16,6 +16,7 @@ declare
   hard boolean;
   paid timestamptz;
   revive boolean := false;
+  left_minor bigint;
   msg text := coalesce(p_tx->>'gateway_response', p_tx->>'message', p_tx->>'status');
 begin
   -- on hold for the way back (billing.pause_payments): nothing is applied; the caller answers
@@ -132,11 +133,24 @@ begin
       -- back, so the caller sends nothing (one still owed goes with the daily job's refunds)
       rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual')
                   then billing.refund_due(att.id, att.reference, a.id, att.currency, why, p_at) end;
+      -- what a hand refund already sent back is not asked for twice: the rest, or nothing
+      left_minor := att.amount_minor - (select coalesce(sum(rf.amount_minor), 0) from billing.refunds rf
+                                         where rf.attempt = att.id and rf.reason = 'manual' and rf.status <> 'failed');
+      if rid is not null and left_minor < att.amount_minor then
+        if left_minor > 0 then
+          update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
+        else
+          update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
+           where id = rid and status = 'due';
+          rid := null;
+        end if;
+      end if;
       if a.id is not null then
         perform billing.log_event(a.id, p_at, 'paystack', 'payment_refunded', null,
                                   jsonb_build_object('invoice', inv.id, 'reference', att.reference), why);
       end if;
-      return jsonb_build_object('action', 'refund', 'refund', rid, 'reason', why, 'kind', inv.kind);
+      return jsonb_build_object('action', 'refund', 'refund', rid, 'reason', why, 'kind', inv.kind,
+                                'refund_minor', (select amount_minor from billing.refunds where id = rid));
     end if;
 
     pm := billing.save_method(a.id, p_tx, p_at);

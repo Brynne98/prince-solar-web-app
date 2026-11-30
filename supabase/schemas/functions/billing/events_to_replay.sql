@@ -15,7 +15,7 @@ AS $function$
        for update skip locked
   ), bumped as (
     update billing.payment_events e set tries = e.tries + 1 from picked where e.id = picked.id
-    returning e.id, e.payload
+    returning e.id, e.payload, e.tries
   )
-  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'payload', payload) order by id), '[]') from bumped
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'payload', payload) order by tries, id), '[]') from bumped
 $function$;

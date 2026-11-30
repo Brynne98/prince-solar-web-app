@@ -400,6 +400,7 @@ export function refused(msg: string): string {
   if (/already in progress/i.test(msg)) return pay.inProgress;
   if (/already been made/i.test(msg)) return "This payment has already been made.";
   if (/no longer due/i.test(msg)) return "This payment is no longer due.";
+  if (/price has ended/i.test(msg)) return "That price has ended. Choose your plan again.";
   if (/past_due|failed payment|pay it first|pay the failed/i.test(msg)) return "Pay the overdue payment first.";
   if (/still being deleted/.test(msg)) return "A plant's old history is still being deleted. Try again in a minute.";
   if (/already had its free week/.test(msg)) return "A plant you ticked has had its free week. Untick it.";

@@ -20,6 +20,8 @@
 --   review fixes: an offer quote whose place lapsed and went to someone else is not reopened
 --      (begin_attempt); a stale payment after a part hand refund still gets an automatic refund;
 --      a processed notice stays processed (event_done); replays go least-tried first
+--      a stale payment after a part hand refund refunds only the rest; begin_attempt takes the
+--      offer lock as checkout does
 
 begin;
 
@@ -118,6 +120,7 @@ declare
   hard boolean;
   paid timestamptz;
   revive boolean := false;
+  left_minor bigint;
   msg text := coalesce(p_tx->>'gateway_response', p_tx->>'message', p_tx->>'status');
 begin
   -- on hold for the way back (billing.pause_payments): nothing is applied; the caller answers
@@ -234,11 +237,24 @@ begin
       -- back, so the caller sends nothing (one still owed goes with the daily job's refunds)
       rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual')
                   then billing.refund_due(att.id, att.reference, a.id, att.currency, why, p_at) end;
+      -- what a hand refund already sent back is not asked for twice: the rest, or nothing
+      left_minor := att.amount_minor - (select coalesce(sum(rf.amount_minor), 0) from billing.refunds rf
+                                         where rf.attempt = att.id and rf.reason = 'manual' and rf.status <> 'failed');
+      if rid is not null and left_minor < att.amount_minor then
+        if left_minor > 0 then
+          update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
+        else
+          update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
+           where id = rid and status = 'due';
+          rid := null;
+        end if;
+      end if;
       if a.id is not null then
         perform billing.log_event(a.id, p_at, 'paystack', 'payment_refunded', null,
                                   jsonb_build_object('invoice', inv.id, 'reference', att.reference), why);
       end if;
-      return jsonb_build_object('action', 'refund', 'refund', rid, 'reason', why, 'kind', inv.kind);
+      return jsonb_build_object('action', 'refund', 'refund', rid, 'reason', why, 'kind', inv.kind,
+                                'refund_minor', (select amount_minor from billing.refunds where id = rid));
     end if;
 
     pm := billing.save_method(a.id, p_tx, p_at);
@@ -566,9 +582,9 @@ AS $function$
        for update skip locked
   ), bumped as (
     update billing.payment_events e set tries = e.tries + 1 from picked where e.id = picked.id
-    returning e.id, e.payload
+    returning e.id, e.payload, e.tries
   )
-  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'payload', payload) order by id), '[]') from bumped
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'payload', payload) order by tries, id), '[]') from bumped
 $function$;
 
 CREATE OR REPLACE FUNCTION billing.offer_for(p_account uuid, p_at timestamp with time zone)
@@ -723,6 +739,8 @@ begin
   -- an offer price held 30 minutes (billing.offer_for): past that, with no payment under way, the
   -- quote is paid only while a place is still free; else a new quote at today's price
   if inv.kind = 'purchase' and inv.offer is not null and inv.created_at <= p_at - interval '30 minutes'
+     -- the offer lock as checkout takes it (after the account's): the last place goes to one
+     and (select true from (select 1 from billing.offers order by code for update) l limit 1)
      and not exists (select 1 from billing.payment_attempts pa where pa.invoice = inv.id
                         and pa.status in ('created', 'pending', 'unknown') and pa.created_at > p_at - interval '30 minutes')
      and billing.offer_for(inv.account, p_at) is distinct from inv.offer then
