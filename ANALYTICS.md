@@ -111,7 +111,7 @@ poll run, from `private.sunsynk_calls` (0178). No user data.
 Job checks (SOLAR-428, `job-check`, every 5 min from pg_cron, 0180), no person:
 `job_check_failed` and `job_check_recovered` once each time a check changes state, as
 `edge:<job>` (`edge:poll`, `edge:notify`, `edge:sunsynk`, `edge:<cron job name>`), with
-`check` (`poll:s<n>`, `cron:<job>`, `sunsynk`, `email-queue`) and its numbers; a cron
+`check` (`poll:s<n>`, `cron:<job>`, `sunsynk`, `kind-not-set-up:email`) and its numbers; a cron
 failure carries the first 200 characters of pg_cron's message, emails masked.
 `call:<fn>` (SOLAR-472): the last answered timed call to poll, notify, billing, history
 or job-check was not 2xx, timed out, or had no answer 2 min past its
@@ -119,6 +119,9 @@ timeout. The cron jobs call through `private.call_fn` (0181), which keeps each p
 request id in `private.fn_calls`, joined to `net._http_response`. `signin-email`
 (SOLAR-469): a sign-in email sent in the last hour was UNDELIVERABLE, REJECTED or EXPIRED
 in Infobip's email logs (`INFOBIP_API_KEY`, `INFOBIP_BASE_URL`); recovers after a clean hour.
+`kind-not-set-up:email` / `kind-not-set-up:push` (SOLAR-672, 0296, as `edge:notify-email` /
+`edge:notify-push`): a kind with no `msg.kinds` row for that channel left rows nothing sends,
+with `kinds` (kind, waiting, oldest).
 `partitions:readings` / `partitions:strings` (0249, as `edge:ensure-partitions`): the table has
 day partitions for fewer than 6 UTC days from today (made 7 ahead), with `days_covered`.
 `job_check_ran` once a run as `edge:job-check`, with the checks still failing. PostHog

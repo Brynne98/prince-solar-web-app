@@ -571,9 +571,6 @@ export type Database = {
 "job_check_partitions":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
-"job_check_push":
-{ Args: Record<PropertyKey, never>; Returns: Json
-                           },
 "job_check_save":
 { Args: { "p_changes": Json }; Returns: undefined
                            },
