@@ -76,14 +76,14 @@ function fmtKwh(k) {
 function fmtEnergySmart(k) {
   if (k == null || isNaN(k)) return '—';
   k = Math.round(k * 10) / 10; // the 0.1 kWh every figure is rounded to first (SOLAR-714)
-  if (Math.abs(k) >= 1000) return (k / 1000).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MWh';
+  if (Math.abs(k) >= 1000) return (Math.round(k / 10) / 100).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MWh';
   return fmtKwh(k);
 }
 // energy as [number, unit] for big stat tiles (kWh, or MWh above 1,000)
 function fmtEnergyParts(k) {
   if (k == null || isNaN(k)) return ['—', ''];
   k = Math.round(k * 10) / 10; // the 0.1 kWh every figure is rounded to first (SOLAR-714)
-  if (Math.abs(k) >= 1000) return [(k / 1000).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'MWh'];
+  if (Math.abs(k) >= 1000) return [(Math.round(k / 10) / 100).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'MWh'];
   return [(Math.round(k * 10) / 10).toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), 'kWh'];
 }
 // Money in the plant's currency. Intl handles symbol, placement and decimals for
