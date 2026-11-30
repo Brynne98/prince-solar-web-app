@@ -10,7 +10,10 @@ declare
   h record;
   f double precision[];
 begin
-  select * into e from public._plant_day_energy(p_plant, p_day, p_day) x limit 1;
+  -- as the 30 days have it: a day with no finished brand row has the minute rows' totals only
+  -- within the fortnight before today, else none
+  select * into e from public._plant_day_energy(p_plant, p_day, greatest(p_day, (now() at time zone plants.tz(p_plant))::date)) x
+   where x.period = p_day limit 1;
   select * into h from plants.day_has(p_plant);
   f := plants.day_split(plants.day_flows_raw(p_plant, p_day),
                         array[e.pv_kwh, e.load_kwh, e.imp_kwh, e.exp_kwh, e.chg_kwh, e.dischg_kwh], h.batt, h.grid);

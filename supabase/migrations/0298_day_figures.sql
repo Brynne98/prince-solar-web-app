@@ -132,7 +132,10 @@ declare
   h record;
   f double precision[];
 begin
-  select * into e from public._plant_day_energy(p_plant, p_day, p_day) x limit 1;
+  -- as the 30 days have it: a day with no finished brand row has the minute rows' totals only
+  -- within the fortnight before today, else none
+  select * into e from public._plant_day_energy(p_plant, p_day, greatest(p_day, (now() at time zone plants.tz(p_plant))::date)) x
+   where x.period = p_day limit 1;
   select * into h from plants.day_has(p_plant);
   f := plants.day_split(plants.day_flows_raw(p_plant, p_day),
                         array[e.pv_kwh, e.load_kwh, e.imp_kwh, e.exp_kwh, e.chg_kwh, e.dischg_kwh], h.batt, h.grid);
@@ -178,9 +181,15 @@ begin
       left join plants.day_energy d on d.plant_id = c.plant and d.day = c.day
      where d.plant_id is null
         or d.has_batt <> pl.batt or d.has_grid <> pl.grid
-        or (not d.final and c.day >= pl.today - 15 and d.built_at < now() - interval '1 hour')
+        -- yesterday's last minutes land after midnight; a day leaving the fortnight loses its minute totals
+        or (not d.final and c.day in (pl.today - 1, pl.today - 15) and d.built_at < now() - interval '1 hour')
+        -- the brand's day row changed, or became finished (a nightly sync re-stamps rows it did not change)
         or exists (select 1 from public.plant_energy pe where pe.plant_id = c.plant and pe.bucket = 'day' and pe.period = c.day
-                      and pe.synced_at is distinct from d.src_synced)
+                      and pe.pv_kwh is not null
+                      and (d.src_synced is null
+                           or (row(pe.pv_kwh, pe.load_kwh, pe.imp_kwh, pe.exp_kwh, pe.chg_kwh, pe.dischg_kwh) is distinct from
+                               row(d.pv, d.load, d.imp, d.exp, d.chg, d.dischg) and d.final)
+                           or (not d.final and pe.synced_at >= to_timestamp(public.day_start_epoch_tz(c.day + 1, plants.tz(c.plant))))))
         or exists (select 1 from history.days h where h.plant = c.plant and h.day = c.day and h.kind = 'minutes'
                       and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity'))
      order by c.day desc
@@ -432,7 +441,8 @@ begin
   if t.k > 0 then
     fl := plants.day_split(case when n.flows->>'day' = d::text
                                 then array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x) end,
-                           array[t.pv, t.load, t.imp, t.exp, t.chg, t.dischg],
+                           array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
+                                 round(t.exp::numeric, 2), round(t.chg::numeric, 2), round(t.dischg::numeric, 2)]::float8[],
                            coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
     select * into m from plants.day_ratios(t.load, t.imp, c.tariff_import);
     today := jsonb_build_object(
@@ -443,9 +453,9 @@ begin
       'saved', round(m.saved::numeric, 2),
       'independence', round(m.independence::numeric, 1),
       'flows', jsonb_build_object(
-        'pvHome', round(fl[1]::numeric, 2), 'pvBatt', round(fl[2]::numeric, 2), 'pvGrid', round(fl[3]::numeric, 2),
-        'battHome', round(fl[4]::numeric, 2), 'battGrid', round(fl[5]::numeric, 2),
-        'gridHome', round(fl[6]::numeric, 2), 'gridBatt', round(fl[7]::numeric, 2)));
+        'pvHome', round(fl[1]::numeric, 4), 'pvBatt', round(fl[2]::numeric, 4), 'pvGrid', round(fl[3]::numeric, 4),
+        'battHome', round(fl[4]::numeric, 4), 'battGrid', round(fl[5]::numeric, 4),
+        'gridHome', round(fl[6]::numeric, 4), 'gridBatt', round(fl[7]::numeric, 4)));
   end if;
 
   -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)

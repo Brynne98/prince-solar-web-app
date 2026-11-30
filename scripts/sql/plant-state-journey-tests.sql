@@ -638,7 +638,18 @@ begin
   perform pg_temp.ok('SOLAR-715 the job writes the day', exists (select 1 from plants.day_energy e where e.plant_id = p and e.day = y and e.load = 9), run::text);
   update public.plant_energy set load_kwh = 9.5, synced_at = now() + interval '2 days' where plant_id = p and bucket = 'day' and period = y;
   perform plants.day_energy_run(100000);
-  perform pg_temp.ok('SOLAR-715 a synced day row is built again', (select e.load from plants.day_energy e where e.plant_id = p and e.day = y) = 9.5);
+  perform pg_temp.ok('SOLAR-715 a changed day row is built again', (select e.load from plants.day_energy e where e.plant_id = p and e.day = y) = 9.5);
+  -- a nightly sync that only re-stamps the row builds nothing again
+  update plants.day_energy set built_at = now() - interval '1 day' where plant_id = p and day = y;
+  update public.plant_energy set synced_at = now() + interval '3 days' where plant_id = p and bucket = 'day' and period = y;
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a re-stamped day row is not built again',
+    (select e.built_at < now() - interval '1 hour' from plants.day_energy e where e.plant_id = p and e.day = y));
+  -- past the fortnight a day with no finished brand row has no totals, as the 30 days
+  update public.plant_energy set synced_at = now() - interval '30 days' where plant_id = p and bucket = 'day' and period = y;
+  r := plants.day_figures(p, d - 20);
+  perform pg_temp.ok('SOLAR-715 an old day with no finished row has no totals', r.pv is null and not r.final, row_to_json(r)::text);
+  update public.plant_energy set synced_at = now() + interval '3 days' where plant_id = p and bucket = 'day' and period = y;
   -- no battery: no battery flows, solar's goes to the home and the grid
   update public.plant_config set has_battery = false where plant_id = p;
   r := plants.day_figures(p, y);

@@ -223,7 +223,8 @@ begin
   if t.k > 0 then
     fl := plants.day_split(case when n.flows->>'day' = d::text
                                 then array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x) end,
-                           array[t.pv, t.load, t.imp, t.exp, t.chg, t.dischg],
+                           array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
+                                 round(t.exp::numeric, 2), round(t.chg::numeric, 2), round(t.dischg::numeric, 2)]::float8[],
                            coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
     select * into m from plants.day_ratios(t.load, t.imp, c.tariff_import);
     today := jsonb_build_object(
@@ -234,9 +235,9 @@ begin
       'saved', round(m.saved::numeric, 2),
       'independence', round(m.independence::numeric, 1),
       'flows', jsonb_build_object(
-        'pvHome', round(fl[1]::numeric, 2), 'pvBatt', round(fl[2]::numeric, 2), 'pvGrid', round(fl[3]::numeric, 2),
-        'battHome', round(fl[4]::numeric, 2), 'battGrid', round(fl[5]::numeric, 2),
-        'gridHome', round(fl[6]::numeric, 2), 'gridBatt', round(fl[7]::numeric, 2)));
+        'pvHome', round(fl[1]::numeric, 4), 'pvBatt', round(fl[2]::numeric, 4), 'pvGrid', round(fl[3]::numeric, 4),
+        'battHome', round(fl[4]::numeric, 4), 'battGrid', round(fl[5]::numeric, 4),
+        'gridHome', round(fl[6]::numeric, 4), 'gridBatt', round(fl[7]::numeric, 4)));
   end if;
 
   -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)

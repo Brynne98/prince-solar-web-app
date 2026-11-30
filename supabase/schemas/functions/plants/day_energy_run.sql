@@ -22,9 +22,15 @@ begin
       left join plants.day_energy d on d.plant_id = c.plant and d.day = c.day
      where d.plant_id is null
         or d.has_batt <> pl.batt or d.has_grid <> pl.grid
-        or (not d.final and c.day >= pl.today - 15 and d.built_at < now() - interval '1 hour')
+        -- yesterday's last minutes land after midnight; a day leaving the fortnight loses its minute totals
+        or (not d.final and c.day in (pl.today - 1, pl.today - 15) and d.built_at < now() - interval '1 hour')
+        -- the brand's day row changed, or became finished (a nightly sync re-stamps rows it did not change)
         or exists (select 1 from public.plant_energy pe where pe.plant_id = c.plant and pe.bucket = 'day' and pe.period = c.day
-                      and pe.synced_at is distinct from d.src_synced)
+                      and pe.pv_kwh is not null
+                      and (d.src_synced is null
+                           or (row(pe.pv_kwh, pe.load_kwh, pe.imp_kwh, pe.exp_kwh, pe.chg_kwh, pe.dischg_kwh) is distinct from
+                               row(d.pv, d.load, d.imp, d.exp, d.chg, d.dischg) and d.final)
+                           or (not d.final and pe.synced_at >= to_timestamp(public.day_start_epoch_tz(c.day + 1, plants.tz(c.plant))))))
         or exists (select 1 from history.days h where h.plant = c.plant and h.day = c.day and h.kind = 'minutes'
                       and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity'))
      order by c.day desc
