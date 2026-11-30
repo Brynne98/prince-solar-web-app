@@ -35,18 +35,17 @@ function fakeTime(start) {
 // a store whose answers count each ask and say which plant they were for
 function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   const env = fakeTime(start);
-  const asks = { snapshot: 0, day: 0, notifs: 0, states: 0, energy: 0 };
+  const asks = { snapshot: 0, day: 0, notifs: 0, states: 0 };
   let plantAsked = null;
   const reading = (t) => ({ state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: null },
     lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
   const io = {
     snapshot: async () => { asks.snapshot++; const p = plantAsked; await null; return { ...reading(env.now()), plant: p }; },
     day: async () => { asks.day++; return { points: [] }; },
-    energy: async (p) => { asks.energy++; return [{ p }]; },
     notifs: async () => { asks.notifs++; return { unread: 0, items: [] }; },
     states: async () => { asks.states++; return [{ id: 1, state: { status: 'live' } }]; },
     isStale: (e) => !!e?.stale, freshMs: 15 * 60000,
-    stamp: () => 'd', thin: () => false, turnDay: (d) => ({ date: d + '+1', points: [] }), saved() {},
+    thin: () => false, turnDay: (d) => ({ date: d + '+1', points: [] }), saved() {},
     now: env.now, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, visible: env.visible,
   };
   const clock = createClock(env);
@@ -115,7 +114,7 @@ await test('a hidden page asks nothing on the tick', async () => {
   assert.equal(t.asks.snapshot, a);
 });
 
-await test('every 5th minute: series, periods and alerts too', async () => {
+await test('every 5th minute: series and alerts too', async () => {
   const t = setup(Date.UTC(2026, 10, 29, 10, 4, 0));
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
@@ -135,26 +134,12 @@ await test('a plant switch drops the last plant\'s late answer', async () => {
   assert.equal(t.store.get().snap.plant, 2);
 });
 
-await test('a page asking a period during an update goes in the next one; asked once', async () => {
+await test('Refresh bumps the pages\' key', async () => {
   const t = setup();
   t.store.setPlant(1); t.store.start();
-  t.store.request('first'); await t.env.advance(0);
-  t.store.need('week'); t.store.need('week');
-  await t.env.advance(10);
-  assert.equal(t.asks.energy, 1);
-  assert.deepEqual(t.store.get().energy.week, [{ p: 'week' }]);
-  t.store.need('week'); await t.env.advance(10);
-  assert.equal(t.asks.energy, 1, 'loaded: not again');
-});
-
-await test('Refresh asks every loaded period again and bumps the pages\' key', async () => {
-  const t = setup();
-  t.store.setPlant(1); t.store.start();
-  t.store.request('first'); t.store.need('week'); t.store.need('month');
-  await t.env.advance(10);
-  const e = t.asks.energy, rk = t.store.get().rk;
+  t.store.request('first'); await t.env.advance(10);
+  const rk = t.store.get().rk;
   t.store.request('manual'); await t.env.advance(10);
-  assert.equal(t.asks.energy - e, 2);
   assert.equal(t.store.get().rk, rk + 1);
 });
 

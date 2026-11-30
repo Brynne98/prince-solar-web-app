@@ -15,22 +15,21 @@ export const plantSecond = (id) => 12000 + ((Number(id) || 0) * 7919 % 31) * 100
 const WHAT = {
   first: { live: 1, day: 1, notifs: 1, states: 1, spin: 1, now: 1 },
   switch: { live: 1, day: 1, notifs: 1, states: 1, spin: 1, rk: 1, now: 1 },
-  manual: { live: 1, day: 1, energy: 1, force: 1, spin: 1, rk: 1, now: 1 },
+  manual: { live: 1, day: 1, spin: 1, rk: 1, now: 1 },
   // a saved setting or a login change: the readings and every page's own answers again
   reload: { live: 1, day: 1, rk: 1, now: 1 },
   config: { live: 1, rk: 1, now: 1 },
-  wake: { live: 1, day: 1, energy: 1, notifs: 1, states: 1, wake: 1 },
+  wake: { live: 1, day: 1, notifs: 1, states: 1, wake: 1 },
   tick: { live: 1, minute: 1 },
-  // every 5th minute: today's series, the periods (when the day or 05:00 turned), the alerts
-  fifth: { live: 1, minute: 1, day: 1, energy: 1, notifs: 1, states: 1 },
+  // every 5th minute: today's series, the alerts
+  fifth: { live: 1, minute: 1, day: 1, notifs: 1, states: 1 },
   retry: { live: 1 },
   notifs: { notifs: 1, now: 1 },
   states: { states: 1, now: 1 },
-  need: { now: 1 },
 };
 const join = (a, b) => {
   const o = { ...a };
-  for (const k in b) o[k] = k === 'periods' ? [...new Set([...(a.periods || []), ...b.periods])] : a[k] || b[k];
+  for (const k in b) o[k] = a[k] || b[k];
   return o;
 };
 
@@ -101,17 +100,17 @@ export function watchRelease(clock, io) {
   });
 }
 
-// io: snapshot(), day(), energy(period), notifs(), states() (promises); isStale(e); freshMs;
-// stamp(state) (when the periods are worth asking again); thin(state) (today has no line yet:
+// io: snapshot(), day(), notifs(), states() (promises); isStale(e); freshMs;
+// thin(state) (today has no line yet:
 // ask its series each minute); turnDay(day) (the new day's empty series, at the plant's
 // midnight, D2); saved(snap); now, setTimeout, clearTimeout, visible.
 export function createPlantStore(io, clock) {
-  const fresh = () => ({ snap: null, today: null, energy: {}, err: null, turned: null });
+  const fresh = () => ({ snap: null, today: null, err: null, turned: null });
   let s = { plant: null, ...fresh(), notifs: null, states: null, busy: 0, rk: 0 };
-  const subs = new Set(), updates = new Set(), loading = new Set();
+  const subs = new Set(), updates = new Set();
   let want = null, merge = null, running = false, retry = null, midnight = null, midKey = null, offClock = null;
   // gen: plant changes (a late answer is refused); life: sign-outs; turns: plant midnights
-  let gen = 0, life = 0, turns = 0, fails = 0, dayTries = 0, stamp = null;
+  let gen = 0, life = 0, turns = 0, fails = 0, dayTries = 0;
   const set = (patch) => { s = { ...s, ...patch }; subs.forEach(f => f()); };
 
   function request(reason, extra) {
@@ -131,27 +130,18 @@ export function createPlantStore(io, clock) {
     const w = want; want = null;
     if (!w) return;
     // no plant on screen (setup pages): only the account's answers
-    if (s.plant == null) Object.assign(w, { live: 0, day: 0, energy: 0, periods: [], spin: 0 });
+    if (s.plant == null) Object.assign(w, { live: 0, day: 0, spin: 0 });
     running = true;
     const my = gen, mine = life, turn = turns, t0 = io.now();
     if (w.spin) set({ busy: s.busy + 1 });
     if (w.live) io.clearTimeout(retry);
-    // the periods a page asked for, and every loaded one when the day or 05:00 turned (0058)
-    let periods = (w.periods || []).filter(p => !s.energy[p] && !loading.has(p));
-    if (w.energy || periods.length) {
-      const now = io.stamp(s);
-      if (stamp == null) stamp = now;
-      else if (w.energy && (w.force || now !== stamp)) { stamp = now; periods = [...new Set([...periods, ...Object.keys(s.energy)])]; }
-    }
-    periods.forEach(p => loading.add(p));
-    const [live, day, notifs, states, ...rows] = await Promise.all([ask(w.live, io.snapshot), ask(w.day, io.day),
-      ask(w.notifs, io.notifs), ask(w.states, io.states), ...periods.map(p => ask(true, () => io.energy(p)))]);
+    const [live, day, notifs, states] = await Promise.all([ask(w.live, io.snapshot), ask(w.day, io.day),
+      ask(w.notifs, io.notifs), ask(w.states, io.states)]);
     if (w.spin) { const el = io.now() - t0; io.setTimeout(() => { if (mine === life) set({ busy: s.busy - 1 }); }, Math.ceil(el / 800) * 800 - el); }
     // the plant changed while it ran: none of it is this plant's, and the new plant's updates
     // did not wait for it
     if (my !== gen) return;
     running = false;
-    periods.forEach(p => loading.delete(p));
     const patch = {};
     const failed = live?.e && !io.isStale(live.e);
     if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; io.saved(live.v); }
@@ -160,7 +150,6 @@ export function createPlantStore(io, clock) {
     if (day?.v && turn === turns) patch.today = day.v;
     if (notifs?.v) patch.notifs = notifs.v;
     if (states?.v) patch.states = { at: io.now(), ...Object.fromEntries(states.v.map(r => [r.id, r])) };
-    rows.forEach((r, i) => { if (r.v) (patch.energy ||= { ...s.energy })[periods[i]] = r.v; });
     if (w.rk) patch.rk = s.rk + 1;
     set(patch);
     if (live?.v) {
@@ -190,7 +179,7 @@ export function createPlantStore(io, clock) {
       Math.max(0, at * 1000 - io.now()) + 50);
   }
   const forget = () => {
-    gen += 1; want = null; running = false; fails = 0; dayTries = 0; stamp = null; midKey = null; loading.clear();
+    gen += 1; want = null; running = false; fails = 0; dayTries = 0; midKey = null;
     [merge, retry, midnight].forEach(t => io.clearTimeout(t)); merge = null;
   };
 
@@ -202,8 +191,6 @@ export function createPlantStore(io, clock) {
     request,
     // a change the page makes itself before the server's answer (alerts read)
     edit(patch) { set(patch); },
-    // a page needs a period's rows (Week to Lifetime)
-    need(period) { if (!s.energy[period] && !loading.has(period)) request('need', { periods: [period] }); },
     // the plant on screen; a new one starts empty and the last one's answers are refused
     setPlant(id) {
       if (id === s.plant) return;

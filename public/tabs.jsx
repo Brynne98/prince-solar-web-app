@@ -492,6 +492,12 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
 // read now, and the last 30 days.
 
 
+// Two kWh figures with one unit when they share it ("6.0 of 12.0 kWh"), each its own when one
+// passes 1,000 kWh ("600.0 kWh of 1.20 MWh")
+function kwhPair(a, b, sep) {
+  const [x, u] = fmtEnergyParts(a), [y, v] = fmtEnergyParts(b);
+  return (u === v || !u ? x : x + ' ' + u) + sep + y + (v ? ' ' + v : '');
+}
 // SOLAR-715: every energy figure is the server's, from one function (plants.now_figures, in
 // the plant's answer): a period's totals, flows, saved and independence, and the last 30 days.
 const figs = (snap) => snap.state?.figures || null;
@@ -1844,12 +1850,12 @@ function EqBatteryCard({ st, snap, now }) {
   if (st.battStale) rows.push(['Last reading', st.battAt ? readAgo(st.battAt, now) : '—']);
   else {
     rows.push(['Now', a.battState === 'discharging' ? 'Powering the house at ' + fmtPower(a.battPower) : a.battState === 'charging' ? 'Charging at ' + fmtPower(a.battPower) : BATT_WORD[a.battState] || 'Not known']);
-    if (cap > 0 && a.battSoc != null) rows.push(['Stored', fmtEnergyParts(a.battSoc * cap / 100)[0] + ' of ' + fmtKwh(cap)]);
+    if (cap > 0 && a.battSoc != null) rows.push(['Stored', kwhPair(a.battSoc * cap / 100, cap, ' of ')]);
     if (a.battVoltage > 0) rows.push(['Voltage · current', a.battVoltage.toFixed(1) + ' V · ' + Math.abs(a.battCurrent || 0).toFixed(1) + ' A']);
     if (st.badSensor) rows.push(['Temperature', 'Sensor not reading', true]);
     else if (st.battTemp != null) rows.push(['Temperature', Math.round(st.battTemp) + ' °C' + (st.battTemp > 45 ? ', hot' : st.battTemp < 5 ? ', cold' : ''), st.battTemp > 45]);
   }
-  if (!st.battStale) rows.push(['In · out today', fmtEnergyParts(a.battChgToday)[0] + ' · ' + fmtKwh(a.battDischgToday)]);
+  if (!st.battStale) rows.push(['In · out today', kwhPair(a.battChgToday, a.battDischgToday, ' · ')]);
   // each figure keeps its unit on its line when the row wraps (SOLAR-411)
   const nb = s => String(s).replace(/ /g, NBSP);
   if (a.battChgTotal > 0) rows.push(['In · out since installed', nb(fmtEnergySmart(a.battChgTotal)) + ' · ' + nb(fmtEnergySmart(a.battDischgTotal))]);

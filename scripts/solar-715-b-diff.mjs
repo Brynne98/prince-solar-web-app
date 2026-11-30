@@ -31,7 +31,7 @@ const COVER = (() => {
   const f = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/plants/slice_coverage.sql'), 'utf8');
   return f.slice(f.indexOf('AS $function$') + 13, f.lastIndexOf('$function$'));
 })();
-const coverage = (plant, lo, cut) => COVER.replace(/\bp_plant\b/g, String(plant)).replace(/\bp_lo\b/g, String(lo)).replace(/\bp_cut\b/g, String(cut));
+const coverage = (plant, lo, cut) => 'select * from (' + COVER.replace(/\bp_plant\b/g, String(plant)).replace(/\bp_lo\b/g, String(lo)).replace(/\bp_cut\b/g, String(cut)) + ') x(sn, n)';
 const J = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
 const weekStart = (d) => addDays(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7));
@@ -157,7 +157,7 @@ for (const p of plants) {
             c as (select w.lo, least(w.lo + (${p.tat} - ${lo}), w.hi) cut from w)
           select c.lo, c.cut from c`)[0];
         const w = Math.floor((cv.cut - cv.lo) / 60) + 1;
-        const rows = q(`select * from (${coverage(id, cv.lo, cv.cut)}) x`);
+        const rows = q(coverage(id, cv.lo, cv.cut));
         const ok = rows.length > 0 && rows.every((x) => Number(x.n) >= 0.9 * w);
         sliceNone++;
         cmp(id, k + ' trend (none by coverage)', ok ? 'a figure' : 'none', 'none');

@@ -20,7 +20,7 @@ const days = {
   today: { totals: { pv: 21.3456, load: 18.2, imp: 2.04, exp: 1.1, chg: 7.25, dischg: 5.9 },
            flows: { pvHome: 11.2, pvBatt: 7.2, pvGrid: 0.9, battHome: 5.1, battGrid: 0.2, gridHome: 1.9, gridBatt: 0.05 } },
   past: { totals: { pv: 1234.5, load: 999.96, imp: 40.04, exp: 12.3, chg: 300.2, dischg: 280.4 },
-          flows: { pvHome: 700.04, pvBatt: 290.1, pvGrid: 11.9, battHome: 260.3, battGrid: 0.4, gridHome: 39.6, gridBatt: 9.9 } },
+          flows: { pvHome: 700.04, pvBatt: 290.1, pvGrid: 11.9, battHome: 260.3, battGrid: 0.4, gridHome: 30.1, gridBatt: 9.9 } },
 };
 for (const [day, { totals, flows }] of Object.entries(days)) {
   const s = dayShares(flows, totals, { batt: true, grid: true });

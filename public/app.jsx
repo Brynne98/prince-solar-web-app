@@ -5,7 +5,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
-import { BusyButton, Segmented, Skeleton, Tip, dayText, fmtTime, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, Segmented, Skeleton, Tip, dayText, fmtTime, moneySymbol, plantDateStr, plantLabel, shiftDate } from './components.jsx';
 import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
@@ -1429,7 +1429,6 @@ const store = createPlantStore({
   // Week to Lifetime are finished days plus today, and the pages add today from the live reading,
   // so the rows change only when the plant's date turns and when the 04:15 sync swaps the
   // finished day in (0058): asked again then, or on a manual refresh (SOLAR-140).
-  stamp: (s) => plantNow.day + (plantHour(s.snap?.config?.timezone, new Date()) >= 5 ? 'b' : 'a'),
   // today has no line yet (under two readings, or the day just turned), or the plant is still
   // on its first load: its series is asked each minute until it draws (SOLAR-181, SOLAR-648).
   // A quiet plant adds nothing to ask for each minute: its chart waits for the 5th minute.
