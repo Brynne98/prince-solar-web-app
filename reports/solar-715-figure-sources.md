@@ -157,3 +157,52 @@ Also from the audit: empty Grid card at phone width shows no 0.0 in its ring.
 - Local DB: `supabase start` in a stack folder that symlinks this worktree's `supabase/` dirs; `STATE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<port>/postgres`; gate is `npm test`, `npm run test:state`, `npm run test:deno`, `node scripts/db-files.mjs` (after `--write`). Tests for this work: `scripts/sql/plant-state-journey-tests.sql` "SOLAR-715" blocks.
 - Production reads only with `supabase db query --remote=pmakzojwhouamawgszrc --read-only` (that role can't call functions; repeat the SQL plainly, as the diff script does).
 - Never write to plants 538820 or 495944 or their logins (the derived-table backfill is fine). No AI attribution anywhere. No force operations.
+
+## Step (b) done (1 Dec 2026, 00:45 SAST)
+
+Live: v0.72.0 (e6f4e443, migration 0300, server and emails) at 00:24, v0.72.1 (d734cbb5, screens, frontend only) at 00:38.
+
+What it is:
+- `plants.now_figures` builds today, week, month, year, lifetime, the 30 days (totals and flows) and the trends into `answer.figures` (trends stay at `answer.trends`). Saved and independence only via `plants.day_ratios`. Sums only via `plants.period_figures` (day_energy).
+- `plants.now_base` (column `plants.now.base`): the finished days, built in the build that turns the day and again when `plants.base_version` changes (sum of day rows' build times, day-row count, newest brand month sync, month-row count).
+- Earlier months: day rows when every day has figures, else the brand month row, else the day rows. A fresh link's month: max(brand month row, today).
+- Trends and today's flows at each plant's own second of the 5 minutes (`plant % 300`); stale trends left by a reader's save are due at once; a new day's trends always run.
+- `now_save` builds yesterday's day row at midnight (tried advisory lock; `day_energy_run` takes it). `day_energy_run` builds yesterday again after 00:15.
+- Emails: `public.period_figures`, `public.plant_days`; reports wait for `public.day_rows_ready` (600 s hold, 2 days max).
+- `api_history.figures`: a past day's day row (`public.day_row`, owner only, days before today), for SOLAR-717. The screens take every past day's figures and flows from it; `dayFlows(points)` only for a day with no row.
+- Screens: Live periods, saved, independence; Solar/Home/Grid tiles, 30-day bars, Where it went from `answer.figures`. `periodTotals`, `useDaily`, client saved/independence calls removed.
+
+Reviews: Sol (8 findings: 4 bugs, 4 risks, all fixed or answered), Fable on the period/trend maths (3, same as Sol's 2-4, fixed), Sol re-check (5: 3 fixed, 1 answered in a comment, 1 diff-script gap kept).
+
+Proof:
+- Gate: `npm test`, `npm run test:state` (plant-state-journey 135 checks, 17 new for (b)), `npm run test:deno` (129), `node scripts/db-files.mjs`: all exit 0. Migration applied from scratch (`supabase db reset`).
+- Emails before release: `node scripts/solar-715-b-diff.mjs`: 45 plants, 0 different (last week, last month).
+- Production diff after release: 45 plants, 2,119 figures, 23 different, all explained:
+
+| Kind | Count | Cause |
+|---|---|---|
+| Year, lifetime (538820, 495944) | 12 | old reads the brand's November row, synced 30 Nov 02:15, so misses 30 Nov; the gaps are the 30 Nov rows (36.1, 54.0 kWh). New is right |
+| Mock plant lifetime saved | 1 | same, R1 |
+| Today/month trends at 00:25 | 10 | the diff re-reads minutes that landed after the trend's build (one minute = 0.01 kWh) |
+
+  86 trends were none by matching-slice coverage and are not compared (the read-only role can't run `slice_coverage`).
+- Live check v0.72.1: every tab, 538820 and 495944, desktop light and phone dark, no console errors. Year 5.01 MWh (was 4.97 without 30 Nov). Where it went on 29 Nov (29.3 / 28.9 / 0.7) and 22 Oct (5.8 / 8.1 / 1.1) equal their day rows.
+
+Reply size (538820 `answer`): 2,119 B / 790 gzip before, 7,450 / 2,102 after. The 30 days are 2,524 / 1,022 gzip: under 5 KB, sent every time. The screens no longer ask `api_energy` or `api_trends_daily`.
+
+Timings (`cron.job_run_details`, `now_due_run`):
+
+| | Before (23:54-00:24) | After (00:25-00:33) |
+|---|---|---|
+| Spike every 6 min | 2.2-3.5 s | none |
+| Worst minute | 3.5 s | 1.05 s |
+| Other minutes | 11-64 ms | 30-225 ms |
+
+500 plants: about 60 ms a plant per 5 minutes (slices included), so about 30 s per 5 minutes, about 6 s per minute run spread by plant id. Midnight not yet measured: every plant in one zone rebuilds its base and yesterday's row in the same minute. Measure at 2 Dec 00:00-00:05 SAST.
+
+Lines (not tests, generated, migrations): +429 -123.
+
+## Handover brief for step (c)
+
+Drop (no reader left after (b), check with grep first): SQL `api_energy`, `api_trends_daily`, `span_figures`, `now_trends`, `independence_pct`, `_energy_row`, `_plant_day_energy` (its rule lives in `day_figures`; inline it), `slice_energy`/`slice_coverage` stay (now_figures). Client: app.jsx energy store (`energy`, `onNeedEnergy`, `fetchEnergy`), `fetchTrendDaily`, `withLiveToday` (server sends today's row; keep the after-midnight case working), `dayShares` scaling (flows already capped server-side; keep the rounding and Not measured), `figures.ts` `saved`/`independence` if unused, `fetchDay.totals`. One formatter shared by app and email (`fmtEnergyParts` vs email `kwh()`, `rand()` "R" hard-coded). Card-walk test: every card, today and a past day, shared figures equal. Empty Grid card at phone width shows no 0.0 in its ring. Measure the midnight run (above) and report it.
+SOLAR-716 and SOLAR-717 follow; api_history's reply carries `figures` for 717.

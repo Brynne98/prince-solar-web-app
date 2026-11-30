@@ -315,6 +315,8 @@ async function fetchDay(date) {
     approx: !!api.approx, // pre-logging day: the whole day is SunSynk's feed (calibrated scale)
     recoveredMinutes: api.recoveredMinutes || 0, // minutes recovered from SunSynk's cloud
     peak: api.peak || null, // the day's top minute per series (SOLAR-676), see dayPeak
+    // a past day's figures from its day row (SOLAR-715): totals, flows, measured; null today
+    figures: api.figures || null,
     totals: {
       pv: +pvK.toFixed(1), load: +loadK.toFixed(1),
       chg: +chg.toFixed(1), dischg: +dischg.toFixed(1), imp: +imp.toFixed(1),
