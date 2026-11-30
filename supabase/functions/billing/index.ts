@@ -33,7 +33,7 @@ import { corsHeaders, json } from "../_shared/cors.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { payClosed } from "../_shared/gate.ts";
-import { commandFailed, pool, refundIds, verifyStatus } from "./helpers.ts";
+import { commandFailed, notFound, pool, refundIds, verifyStatus } from "./helpers.ts";
 
 const SECRET = Deno.env.get("PAYSTACK_SECRET_KEY") ?? "";
 // Local tests point this at a stand-in server.
@@ -123,14 +123,14 @@ async function report(reference: string, tx: Tx): Promise<Applied> {
   return r;
 }
 
-/** Ask Paystack about one try. Not found: it never reached Paystack. No answer: left for the next
+/** Ask Paystack about one try. Not found (Paystack says so): it never reached Paystack. No answer: left for the next
  *  call, and recorded on a renewal card page (a payment that may still land holds a restart; at 24
  *  hours after the plan ended the database fails the page instead, answered here as failed). */
 async function verify(reference: string): Promise<Applied | null> {
   try {
     return await report(reference, await paystack<Tx>("GET", `/transaction/verify/${encodeURIComponent(reference)}`));
   } catch (e) {
-    if (e instanceof PaystackError && e.status === 400) return await report(reference, { status: "not_found" });
+    if (e instanceof PaystackError && notFound(e.status, e.message)) return await report(reference, { status: "not_found" });
     if (e instanceof PaystackError) {
       console.error(`billing verify ${reference}: ${e.message}`);
       const u = await bill<Applied>("verify_unanswered", { reference })
@@ -160,7 +160,7 @@ async function charge(c: Charge): Promise<Applied> {
     if (!(e instanceof PaystackError)) throw e;
     // Not found after Paystack refused the charge with a 400 (a dead card, "Email does not
     // match Authorization code"): a failed try. Anything else: unknown, verified before any new try.
-    if (e.status === 400 && err.status === 400) {
+    if (notFound(e.status, e.message) && err.status === 400) {
       return await report(c.reference, { status: "failed", reference: c.reference, gateway_response: err.message });
     }
     console.error(`billing charge ${c.reference}: ${err.message}; unknown`);
