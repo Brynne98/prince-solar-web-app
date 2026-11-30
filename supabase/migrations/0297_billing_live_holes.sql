@@ -10,6 +10,9 @@
 --      cancel is enough to delete (31 Oct); account_state says charge_open
 --   j  every upgrade bill is good for the day it was made (the days-left sum falls each day), not
 --      only monthly to yearly: paid on a later day it is refunded as stale
+--   i  stored notices that never finished are handed back to the daily job an hour on
+--      (billing.events_to_replay, billing_v2 'events_to_replay'), so a lost dispute or refund
+--      is not left to Paystack's resends
 
 begin;
 
@@ -75,6 +78,7 @@ begin
     when 'event_begin'      then billing.event_begin(p_args->>'provider', p_args->>'type', p_args->>'entity', p_args->>'status', p_args->'payload')
     when 'event_done'       then (select '{}'::jsonb from (select billing.event_done((p_args->>'id')::bigint, p_args->>'error')) x)
     when 'run'              then billing.run()
+    when 'events_to_replay' then billing.events_to_replay()
     -- who opened the try, and the bill it pays (the paid message and its count)
     when 'attempt_user'     then (select jsonb_build_object('user', a.user_id, 'kind', i.kind, 'plan', i.plan,
                                    'plan_name', i.plan_name, 'interval', i.interval,
@@ -536,5 +540,23 @@ begin
                             jsonb_build_object('unprotected', to_jsonb(unprotected)));
   return jsonb_build_object('deleted', true, 'unprotected', to_jsonb(unprotected));
 end $function$;
+
+CREATE OR REPLACE FUNCTION billing.events_to_replay(p_at timestamp with time zone DEFAULT now())
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+  -- stored notices that never finished, an hour on (Paystack's own resends come first), for
+  -- the daily job to handle again: a lost dispute or refund is not left to Paystack giving up
+  select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'payload', e.payload) order by e.id), '[]')
+    from (select id, payload from billing.payment_events
+           where processed_at is null and payload is not null
+             and received_at <= p_at - interval '1 hour' and received_at > p_at - interval '30 days'
+           order by id limit 50) e
+$function$;
+
+revoke all on function billing.charge_open(uuid, timestamptz) from public, anon, authenticated;
+revoke all on function billing.events_to_replay(timestamptz) from public, anon, authenticated;
 
 commit;

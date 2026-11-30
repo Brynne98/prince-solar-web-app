@@ -21,7 +21,8 @@
 //                          when it could not be processed, so Paystack sends it again.
 //   POST /billing/run      pg_cron: the daily job (billing.run). Tries whose lease ran out
 //                          are verified first, then the due charges, RUN_PARALLEL at a time for
-//                          RUN_BUDGET_MS, then refunds owed or failed before.
+//                          RUN_BUDGET_MS, then refunds owed or failed before, then stored notices
+//                          that never finished (billing.events_to_replay).
 //
 // verify_jwt is off: Paystack has no Supabase session. Each route checks its caller.
 // Secret: PAYSTACK_SECRET_KEY.
@@ -169,6 +170,63 @@ async function charge(c: Charge): Promise<Applied> {
   }
 }
 
+/** A webhook's event, the payment reference it names, and its dedupe entity and status. */
+function parseEvent(ev: Record<string, any>) {
+  const event = String(ev.event ?? "");
+  const d = ev.data ?? {};
+  // Only our own references; Paystack may send events for payments made elsewhere.
+  let ref = "", entity = "", status = "";
+  if (event === "charge.success") {
+    ref = entity = String(d.reference ?? ""); status = String(d.status ?? "success");
+  } else if (event.startsWith("refund.")) {
+    // data is the refund, naming the payment in transaction_reference. Dashboard refunds come this way too.
+    ref = String(d.transaction_reference ?? ""); status = event.slice("refund.".length);
+    entity = String(d.id ?? d.refund_reference ?? ref);
+  } else if (event.startsWith("charge.dispute.")) {
+    ref = String(d.transaction?.reference ?? ""); status = String(d.status ?? event.slice("charge.dispute.".length));
+    entity = String(d.id ?? ref);
+  }
+  return { event, ref, entity, status };
+}
+
+/** Handle one stored notice (its payment_events id), from the webhook or replayed by the daily
+ *  job. False when it could not be processed: it stays unprocessed for Paystack's resend or the job. */
+async function handleEvent(id: number, ev: Record<string, any>): Promise<boolean> {
+  const { event, ref, status } = parseEvent(ev);
+  const d = ev.data ?? {};
+  try {
+    if (event === "charge.success") {
+      await report(ref, d as Tx);
+    } else if (event.startsWith("refund.")) {
+      if (status === "failed") noteError("refund_failed", new Error(`refund ${ref} failed: ${d.reason ?? ""}`), { ref });
+      // Paystack sends amount as a string ("10000", in cents) in its samples.
+      const cents = Number(d.amount);
+      await bill("record_refund_event", {
+        reference: ref, status, ...refundIds(d),
+        amount: Number.isSafeInteger(cents) && cents > 0 ? cents : null, reason: d.reason ?? null,
+      });
+    } else {
+      // Lost: resolved with money given back (refund_amount above 0, or the merchant accepted it).
+      const back = Number(d.refund_amount);
+      const lost = event === "charge.dispute.resolve"
+        && (d.status === "lost" || d.resolution === "merchant-accepted" || (Number.isFinite(back) && back > 0));
+      noteError("dispute", new Error(`dispute ${ref}: ${event} ${status}${lost ? " (lost)" : ""}`), { ref });
+      await bill("record_dispute", {
+        reference: ref, event, status, lost, amount: Number.isSafeInteger(back) && back > 0 ? back : null,
+        dispute_id: d.id != null ? String(d.id) : null,
+      });
+    }
+    await bill("event_done", { id });
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`billing webhook ${event}: ${msg}`);
+    noteError("webhook_failed", err);
+    await bill("event_done", { id, error: msg }).catch(() => {});
+    return false;
+  }
+}
+
 async function signedInUser(req: Request) {
   const auth = req.headers.get("authorization") ?? "";
   const jwt = auth.startsWith("Bearer ") ? auth.slice(7) : "";
@@ -195,54 +253,12 @@ serve("billing", async (req) => {
     const got = Buffer.from(req.headers.get("x-paystack-signature") ?? "", "hex");
     if (got.length !== want.length || !timingSafeEqual(got, want)) return json({ error: "bad signature" }, 401);
     const ev = JSON.parse(raw);
-    const event = String(ev.event ?? "");
-    const d = ev.data ?? {};
-    // Only our own references; Paystack may send events for payments made elsewhere.
-    let ref = "", entity = "", status = "";
-    if (event === "charge.success") {
-      ref = entity = String(d.reference ?? ""); status = String(d.status ?? "success");
-    } else if (event.startsWith("refund.")) {
-      // data is the refund, naming the payment in transaction_reference. Dashboard refunds come this way too.
-      ref = String(d.transaction_reference ?? ""); status = event.slice("refund.".length);
-      entity = String(d.id ?? d.refund_reference ?? ref);
-    } else if (event.startsWith("charge.dispute.")) {
-      ref = String(d.transaction?.reference ?? ""); status = String(d.status ?? event.slice("charge.dispute.".length));
-      entity = String(d.id ?? ref);
-    }
+    const { event, ref, entity, status } = parseEvent(ev);
     if (!ref.startsWith("psh_")) return json({ ok: true }, 200);
     const e = await bill<{ id: number; process: boolean }>("event_begin",
       { provider: "paystack", type: event, entity, status, payload: ev });
     if (!e.process) return json({ ok: true, duplicate: true }, 200);
-    try {
-      if (event === "charge.success") {
-        await report(ref, d as Tx);
-      } else if (event.startsWith("refund.")) {
-        if (status === "failed") noteError("refund_failed", new Error(`refund ${ref} failed: ${d.reason ?? ""}`), { ref });
-        // Paystack sends amount as a string ("10000", in cents) in its samples.
-        const cents = Number(d.amount);
-        await bill("record_refund_event", {
-          reference: ref, status, ...refundIds(d),
-          amount: Number.isSafeInteger(cents) && cents > 0 ? cents : null, reason: d.reason ?? null,
-        });
-      } else {
-        // Lost: resolved with money given back (refund_amount above 0, or the merchant accepted it).
-        const back = Number(d.refund_amount);
-        const lost = event === "charge.dispute.resolve"
-          && (d.status === "lost" || d.resolution === "merchant-accepted" || (Number.isFinite(back) && back > 0));
-        noteError("dispute", new Error(`dispute ${ref}: ${event} ${status}${lost ? " (lost)" : ""}`), { ref });
-        await bill("record_dispute", {
-          reference: ref, event, status, lost, amount: Number.isSafeInteger(back) && back > 0 ? back : null,
-          dispute_id: d.id != null ? String(d.id) : null,
-        });
-      }
-      await bill("event_done", { id: e.id });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`billing webhook ${event}: ${msg}`);
-      noteError("webhook_failed", err);
-      await bill("event_done", { id: e.id, error: msg }).catch(() => {});
-      return json({ error: "not recorded" }, 500);
-    }
+    if (!await handleEvent(e.id, ev)) return json({ error: "not recorded" }, 500);
     return json({ ok: true }, 200);
   }
 
@@ -252,7 +268,7 @@ serve("billing", async (req) => {
     const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string }[];
       steps: Record<string, number> }>("run");
     if (r.busy) return json({ busy: true }, 200);
-    const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0 };
+    const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0, replayed: 0 };
     // Unanswered tries first, on their own budget, so a slow Paystack cannot eat the charges'.
     const v = await pool(r.verify, VERIFY_PARALLEL, VERIFY_BUDGET_MS,
       (ref) => verify(ref).catch((e) => noteError("run_verify_failed", e, { ref })));
@@ -276,6 +292,10 @@ serve("billing", async (req) => {
       await sendRefund(f.refund, f.reference).catch((e) => noteError("run_refund_failed", e, { ref: f.reference }));
       out.refunds++;
     }
+    // notices stored but never finished, an hour on: handled again (SOLAR-683)
+    const replay = await bill<{ id: number; payload: Record<string, any> }[]>("events_to_replay")
+      .catch((e) => { noteError("run_replay_failed", e); return []; });
+    for (const x of replay) if (await handleEvent(x.id, x.payload)) out.replayed++;
     // the daily job's heartbeat (0246): billing.alerts lists it once it goes quiet
     await bill("heartbeat", { job: "billing-run", result: { ...out, steps: r.steps } }, "billing_jobs")
       .catch((e) => noteError("billing_heartbeat_failed", e, { hourly: true }));

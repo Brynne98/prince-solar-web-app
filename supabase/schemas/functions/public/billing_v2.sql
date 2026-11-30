@@ -60,6 +60,7 @@ begin
     when 'event_begin'      then billing.event_begin(p_args->>'provider', p_args->>'type', p_args->>'entity', p_args->>'status', p_args->'payload')
     when 'event_done'       then (select '{}'::jsonb from (select billing.event_done((p_args->>'id')::bigint, p_args->>'error')) x)
     when 'run'              then billing.run()
+    when 'events_to_replay' then billing.events_to_replay()
     -- who opened the try, and the bill it pays (the paid message and its count)
     when 'attempt_user'     then (select jsonb_build_object('user', a.user_id, 'kind', i.kind, 'plan', i.plan,
                                    'plan_name', i.plan_name, 'interval', i.interval,
