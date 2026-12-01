@@ -921,6 +921,30 @@ begin
   perform pg_temp.ok('D5 the refill over: no longer fetching', not (s->>'fetching')::boolean, s::text);
   perform pg_temp.ok('D5 SunSynk no longer has them: lost for good', s->'gaps'->0->>'state' = 'lost', s->>'gaps');
 end $$;
+-- SOLAR-735: a refill of today, of any kind, counts in today's figures. The kept sums grow only
+-- forward, so minutes banked behind them were left out until midnight (538820, 1 Dec: 45.57 kWh
+-- in the rows, 43.83 shown after two "check" refills)
+do $$
+declare p bigint; t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; did bigint; c uuid;
+        w text; n int := 0;
+begin
+  foreach w in array array['check', 'import', 'gap'] loop
+    n := n + 1;
+    p := pg_temp.plant('99073500' || n);
+    -- 06:00-06:59 read live: 6 kWh made, summed and kept
+    perform pg_temp.am(p, m, 6000, 3000, 1000) from generate_series(d0 + 6 * 3600, d0 + 6 * 3600 + 3540, 60) m;
+    s := pg_temp.st(p, t);
+    perform pg_temp.ok(format('SOLAR-735 %s: before the refill 6 kWh', w), (s->'today'->>'pv')::numeric = 6, s->>'today');
+    -- the refill banks 08:00-08:29, behind the kept sums: 3 kWh more
+    c := gen_random_uuid();
+    insert into history.days (plant, day, kind, why, due_at, claim, claimed_until)
+    values (p, public.today_tz('Africa/Johannesburg'), 'minutes', w, pg_temp.at(t), c, pg_temp.at(t + 90)) returning id into did;
+    perform pg_temp.am(p, m, 6000, 3000, 1000, 0, 50, 'invhistory') from generate_series(d0 + 8 * 3600, d0 + 8 * 3600 + 1740, 60) m;
+    perform history.step_done('day', did, c, 'ok', null, pg_temp.at(t + 60));
+    s := pg_temp.st(p, t + 60);
+    perform pg_temp.ok(format('SOLAR-735 %s refill of today: its minutes count (9 kWh)', w), (s->'today'->>'pv')::numeric = 9, s->>'today');
+  end loop;
+end $$;
 
 -- ---------------------------------------------------------------------------------------------
 -- Review fixes (Sol, 29 Nov)

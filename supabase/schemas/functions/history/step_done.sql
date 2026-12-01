@@ -66,8 +66,13 @@ begin
      where id = p_id;
   end if;
 
-  -- a refill day closed: "Fetching missing readings" and the gaps turn at once (SOLAR-705 D5)
-  if d.why = 'gap' and p_result in ('ok', 'failed') then perform plants.now_save(d.plant, greatest(p_at, clock_timestamp()), true); end if;
+  -- a refill day closed: "Fetching missing readings" and the gaps turn at once (SOLAR-705 D5).
+  -- A minutes day of today, whatever queued it: its rows land behind today's kept sums, which
+  -- only grow forward, so today is summed again (SOLAR-735)
+  if p_result in ('ok', 'failed')
+     and (d.why = 'gap' or (d.kind = 'minutes' and d.day = (greatest(p_at, clock_timestamp()) at time zone plants.tz(d.plant))::date)) then
+    perform plants.now_save(d.plant, greatest(p_at, clock_timestamp()), true);
+  end if;
 
   if d.import is not null then
     select count(*) filter (where x.status <> 'queued'), count(*) into done_n, total_n from history.days x where x.import = d.import;
