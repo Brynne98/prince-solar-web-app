@@ -45,8 +45,8 @@ for (const [email, plants] of Object.entries(EXPECT)) {
   for (const pid of plants) {
     const ov = await rpc(jwt, "api_overview", { p_plant: pid });
     check(ov.status === 200 && ov.body && ov.body.plant && Number(ov.body.plant.id) === pid, `api_overview(${pid}) -> own plant`);
-    const hist = await rpc(jwt, "api_history", { p_plant: pid, p_date: null });
-    check(hist.status === 200, `api_history(${pid})`);
+    const hist = await rpc(jwt, "api_day", { p_plant: pid, p_date: null });
+    check(hist.status === 200, `api_day(${pid})`);
   }
   for (const pid of ALL.filter((p) => !plants.includes(p))) {
     const ov = await rpc(jwt, "api_overview", { p_plant: pid });

@@ -340,6 +340,9 @@ begin
     'today', today,
     'trends', n.trends,
     'figures', fig - 'trends',
+    -- the past days' stamp: it changes when a day row is built again (a refill, a rebuild), so a
+    -- day graph kept in the browser is asked for again (SOLAR-717)
+    'dayRev', left(md5((n.base->'v')::text), 8),
     'fetching', fetching, 'gaps', gaps);
   return n;
 end $function$;

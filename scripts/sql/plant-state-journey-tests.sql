@@ -789,7 +789,7 @@ begin
   -- a past day older than the 30: its figures from its day row, with the day's reply
   perform set_config('request.jwt.claims', json_build_object('sub', (select user_id from plants.logins where id = pg_temp.login(p)), 'role', 'authenticated')::text, true);
   set local role authenticated;
-  f := public.api_history(d - 35, p);
+  f := public.api_day(d - 35, p);
   reset role;
   perform set_config('request.jwt.claims', '', true);
   perform pg_temp.ok('SOLAR-715 a past day''s reply carries its day row', (f->'figures'->>'pv')::numeric = 10

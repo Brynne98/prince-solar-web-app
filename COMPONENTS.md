@@ -128,6 +128,7 @@ Every Supabase read and write goes through a `fetch*` or `save*` here; don't cal
 `sb` (sb.js, the one client) from a screen. New ones use `must(call, fallback, failed)`, which throws on
 an error and returns `fallback` when there is no row. `fetchFlags` and `saveFlag` cover
 a row of on/off settings (email and push preferences); `saveFlag` sends its own event. `emptyText` is the message for a plant with no data yet.
+`fetchDay(date, rev, rk)` is the one loader for a day's graph (SOLAR-717): today afresh, a past day once per plant until `rev` (the answer's `dayRev`) or a Refresh; pages take a picked day through `usePickedDay` (chart.jsx), never their own fetch.
 `dayFor(day, date)` is a `fetchDay` series only when it is that day's (just past midnight today's can
 still be yesterday's, SOLAR-648); `realPoints(day)` counts its buckets with a reading (a line needs two).
 `dayPeak(day, 'pv' | 'load' | 'grid')` is the day's top minute and its time (SOLAR-676); never scan the 5-minute points for a peak.

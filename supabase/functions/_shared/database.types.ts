@@ -353,6 +353,9 @@ export type Database = {
 "api_data_days":
 { Args: { "p_plant"?: number }; Returns: Json
                            },
+"api_day":
+{ Args: { "p_date"?: string,"p_plant"?: number }; Returns: Json
+                           },
 "api_db_stats":
 { Args: { "p_plant"?: number }; Returns: Json
                            },
@@ -722,7 +725,7 @@ export type Database = {
                            },
 "q_day_agg":
 { Args: { "p_day": string,"p_plant": number,"p_source"?: string }; Returns: {
-              "batt_w": number,"feed_n": number,"grid_w": number,"hm": string,"load_w": number,"pv_w": number,"row_n": number,"soc": number
+              "batt_w": number,"feed_n": number,"grid_max": number,"grid_max_ts": number,"grid_w": number,"hm": string,"load_max": number,"load_max_ts": number,"load_w": number,"pv_max": number,"pv_max_ts": number,"pv_w": number,"row_n": number,"soc": number
             }[]
                            },
 "q_day_gap_minutes":

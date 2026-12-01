@@ -84,7 +84,7 @@ begin
   r := r || jsonb_build_object('overview', round(extract(epoch from clock_timestamp() - t0) * 1000));
   t0 := clock_timestamp(); perform public.api_balance(p_plant);
   r := r || jsonb_build_object('balance', round(extract(epoch from clock_timestamp() - t0) * 1000));
-  t0 := clock_timestamp(); perform public.api_history(null, p_plant);
+  t0 := clock_timestamp(); perform public.api_day(null, p_plant);
   r := r || jsonb_build_object('history', round(extract(epoch from clock_timestamp() - t0) * 1000));
   t0 := clock_timestamp(); perform public.api_energy('week', p_plant);
   r := r || jsonb_build_object('energy', round(extract(epoch from clock_timestamp() - t0) * 1000));
