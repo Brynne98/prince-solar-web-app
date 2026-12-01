@@ -1013,6 +1013,7 @@ begin
   m := public.api_plant_states();
   reset role;
   perform pg_temp.ok('the overview carries the stored answer', s->'state'->>'status' is not null, s->>'state');
+  perform pg_temp.ok('SOLAR-716 the overview sends no inverter list and no watts of its own', not (s ? 'inverters') and not (s ? 'totals'), s::text);
   perform pg_temp.ok('the plant menu carries it too', m->0->'state'->>'status' is not null, m::text);
 end $$;
 

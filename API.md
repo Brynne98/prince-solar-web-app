@@ -57,7 +57,8 @@ needed its transport swapped.
 
 | RPC | Params | Returns |
 |-----|--------|---------|
-| `api_overview` | — | Aggregated + per-inverter snapshot from the newest logged minute (see below) |
+| `api_overview` | — | The plant's answer (`plants.now`: state words, live watts and charge in `state.live`, today's figures), config, History's progress. No per-inverter rows since SOLAR-716 |
+| `api_inverters` | — | Equipment's list: each inverter's newest row with its strings (SOLAR-716) |
 | `api_history` | `p_date` | Per-plant 5-min day series (defaults to today), re-gridded onto all 288 buckets. `value: null` marks buckets with no data anywhere, `est: true` marks cloud-recovered buckets (`source='plantfeed'`), `gapMinutes` counts truly-missing minutes, `recoveredMinutes` counts recovered ones |
 | `api_history_earliest` | — | `{ earliest }` — first day with data (≈ commission date); lower bound for the day picker |
 | `api_energy` | `p_period` | `week` / `month` / `year` / `lifetime` kWh rows from the cached plant totals |
