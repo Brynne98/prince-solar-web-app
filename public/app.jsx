@@ -1133,7 +1133,7 @@ function usePageTitle(tab) {
 // Setup has no plant to set: its list leaves Plant settings out.
 const SETUP_TABS = TABS.filter(t => t.id !== 'system');
 
-// The plants a link-sunsynk answer brings that run now, not locked (SOLAR-537).
+// The plants a link answer brings that run now, not locked (SOLAR-537).
 const comingOn = (r) => {
   const paused = new Set((r?.paused || []).map(Number));
   return (r?.plants || []).map(p => Number(p.id)).filter(id => !paused.has(id));
@@ -1666,7 +1666,7 @@ function App({ links }) {
   }, [snap]);
   // A config save can change which plant is shown (a removed login); the data follows it.
   // A reconnected login also clears the banner, so the gate's list is read again.
-  // linked: link-sunsynk's answer when a login was just added. A plant it brings that the
+  // linked: the link function's answer when a login was just added. A plant it brings that the
   // account didn't have yet is opened on Live, where Setting up and First steps are (SOLAR-174).
   // open: the user just added or switched on these plants, so show the first even if the
   // plant list here still has it from before (SOLAR-450).

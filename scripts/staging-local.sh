@@ -65,7 +65,7 @@ umask 077
 nohup supabase functions serve --workdir "$WD" --env-file "$ENVF" >"$OUT/functions.log" 2>&1 &
 echo "functions: pid $!"
 for _ in $(seq 1 60); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS "$API_URL/functions/v1/link-sunsynk" || true)
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS "$API_URL/functions/v1/link" || true)
   case "$code" in 2*|4*) break ;; esac
   sleep 2
 done

@@ -2,7 +2,7 @@
 // link.jsx — "Connect your SunSynk account".
 //
 // A signed-in user with no linked plants sees this instead of the dashboard. They
-// enter their SunSynk Connect login once; the link-sunsynk Edge Function exchanges
+// enter their SunSynk Connect login once; the link Edge Function exchanges
 // it for a token and the password never lands anywhere. When the token later dies
 // (password changed, SunSynk migration) the account flips to needs_relink and the
 // dashboard shows a banner pointing back here.
@@ -114,7 +114,7 @@ export async function claimShare(ref) {
   return { plants: [{ id: body.plantId, name: body.plantName }], paused: body.result === 'claimed_paused' ? [body.plantId] : [] };
 };
 
-// link-sunsynk answers in developer shorthand; these are the household's words for it.
+// The link function answers in developer shorthand; these are the household's words for it.
 const LINK_ERRORS = {
   'SunSynk rejected those credentials': 'SunSynk didn’t accept that email and password.',
   'could not reach SunSynk': 'Can’t reach SunSynk right now. Try again in a minute.',

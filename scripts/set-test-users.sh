@@ -4,7 +4,7 @@
 # the list. Billing is not touched: testers pay on the live key like everyone else.
 #   scripts/set-test-users.sh                    # brynneprince98+test@gmail.com
 #   scripts/set-test-users.sh a@x.com b@y.com
-# No redeploy needed: link-sunsynk reads the secret on its next start.
+# No redeploy needed: link reads the secret on its next start.
 set -eu
 cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- brynneprince98+test@gmail.com

@@ -674,7 +674,7 @@
     "supabase/functions/_shared/brands/",
     "supabase/functions/_shared/plants.ts",
     "supabase/functions/_shared/links.ts",
-    "supabase/functions/link-sunsynk/",
+    "supabase/functions/link/",
     "supabase/functions/claim-share/",
     "supabase/schemas/functions/public/account_access_set.sql",
     "supabase/schemas/functions/public/account_disable.sql",

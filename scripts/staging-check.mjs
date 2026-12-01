@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Local staging check (SOLAR-679 F10, F11), after scripts/staging-local.sh. Signs up a new user,
-// links a fake SunSynk plant through the real link-sunsynk, then waits for cron to call the
+// links a fake SunSynk plant through the real link function, then waits for cron to call the
 // functions and checks every call went to this stack, never production.
 //   API_URL, ANON_KEY, DB_URL from `supabase status -o env`, all local.
 // Paying with a test card needs Paystack's checkout page in a browser: see DEPLOY.md, Staging.
@@ -25,7 +25,7 @@ const su = await fetch(`${API}/auth/v1/signup`, { method: 'POST', headers: { api
 check(!!su.access_token, 'sign up');
 
 // link a fake plant
-const link = await fetch(`${API}/functions/v1/link-sunsynk`, { method: 'POST',
+const link = await fetch(`${API}/functions/v1/link`, { method: 'POST',
   headers: { apikey: ANON, Authorization: `Bearer ${su.access_token}`, 'Content-Type': 'application/json' },
   body: JSON.stringify({ username: 'solo@mock', password: 'anything1' }) });
 check(link.ok, `link a fake plant (${link.status})`);

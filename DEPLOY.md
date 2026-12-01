@@ -412,9 +412,9 @@ failing.
 
 Two places know the origin:
 
-- **Browser → link-sunsynk (CORS).** `DEFAULT_ORIGINS` in `link-sunsynk/index.ts` lists
+- **Browser → link (CORS).** `DEFAULT_ORIGINS` in `_shared/cors.ts` lists
   app.princesolarhub.com only (SOLAR-116); princesolarhub.com no longer runs the app. A change needs
-  `supabase functions deploy link-sunsynk`. Another origin can be added without a code
+  `supabase functions deploy link`. Another origin can be added without a code
   change: `supabase secrets set LINK_ALLOWED_ORIGINS=https://app.example.com`.
 - **Supabase Auth.** Dashboard → Authentication → URL Configuration: Site URL and
   the redirect list must include the new origin, or confirmation and reset links land on the old one.
@@ -439,7 +439,7 @@ does not change with the site's domain.
 | `public/` | the whole frontend, published as-is |
 | `public/config.js` | version + per-environment Supabase URL/key |
 | `supabase/migrations/` | schema and RPCs |
-| `supabase/functions/` | `poll`, `history` (every past day, SOLAR-686), `link-sunsynk`, ... |
+| `supabase/functions/` | `poll`, `history` (every past day, SOLAR-686), `link`, ... |
 | `supabase/functions/_shared/` | code bundled into every function that imports it; a change here needs those functions redeployed |
 | `.github/workflows/secrets-guard.yml` + `.gitleaks.toml` | fails if a secret is anywhere in the repo or its history |
 

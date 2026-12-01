@@ -23,7 +23,7 @@ The backend runs on Supabase. Nothing needs to stay switched on at home.
                     │                                          │
    pg_cron ─ 1/min ─┼─> poll ──────────────> openapi.sunsynk.net│
    pg_cron ─ 1/min ─┼─> history ───────────> openapi.sunsynk.net│
-   browser ─ once ──┼─> link-sunsynk ──────> openapi.sunsynk.net│
+   browser ─ once ──┼─> link ──────────────> openapi.sunsynk.net│
                     │        │                                 │
                     │        v                                 │
                     │    Postgres  <── api_* functions ────────┼──> browser
@@ -45,7 +45,7 @@ carrying a per-user bearer token.
 
 **Each user links their own SunSynk login.** Sign in to the dashboard, then enter
 your SunSynk Connect username and password once on the Connect screen. The
-`link-sunsynk` function exchanges them for a token, keeps the refresh token in
+`link` function exchanges them for a token, keeps the refresh token in
 Supabase Vault, and drops the password — it is never stored, logged or echoed.
 Your plants then appear under your dashboard user, and only under yours:
 
@@ -155,7 +155,7 @@ node scripts/etl-sqlite-to-postgres.js --url='postgresql://...'   # -> remote
 supabase link --project-ref <ref>
 supabase db push                                   # migrations
 supabase secrets set --env-file supabase/.env.local     # incl. SUNSYNK_APP_KEY/SECRET, BOOTSTRAP_USER_EMAIL
-supabase functions deploy poll history link-sunsynk
+supabase functions deploy poll history link
 ```
 
 Then, once, in the dashboard:
