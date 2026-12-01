@@ -14,7 +14,7 @@ AS $function$
   d as (select coalesce(p_date, public.today_tz((select tz from pz))) as day),
   a as materialized (
     select split_part(q.hm, ':', 1)::int * 12 + split_part(q.hm, ':', 2)::int / 5 as k, q.*
-      from public.q_day_agg((select id from pl), (select day from d), null) q
+      from public.q_day_agg((select id from pl), (select day from d), null, true) q
   ),
   n as (select count(*) as c,
                case when (select day from d) = public.today_tz((select tz from pz)) then coalesce(max(k), 0) else 287 end as lb

@@ -724,7 +724,7 @@ export type Database = {
             }[]
                            },
 "q_day_agg":
-{ Args: { "p_day": string,"p_plant": number,"p_source"?: string }; Returns: {
+{ Args: { "p_day": string,"p_peaks"?: boolean,"p_plant": number,"p_source"?: string }; Returns: {
               "batt_w": number,"feed_n": number,"grid_max": number,"grid_max_ts": number,"grid_w": number,"hm": string,"load_max": number,"load_max_ts": number,"load_w": number,"pv_max": number,"pv_max_ts": number,"pv_w": number,"row_n": number,"soc": number
             }[]
                            },
