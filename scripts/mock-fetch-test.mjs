@@ -3,6 +3,7 @@
 // supabase/functions/_shared/mock-fetch.mts. Run by `npm test`; exit 1 on a failure.
 import assert from 'node:assert/strict';
 import { mockFetch } from '../supabase/functions/_shared/mock-fetch.mts';
+import { handle } from '../supabase/functions/_shared/mock-sunsynk.mjs';
 
 globalThis.fetch = () => { throw new Error('network call made'); };
 const BASE = 'https://x.supabase.co/functions/v1/mock-sunsynk';
@@ -43,4 +44,15 @@ assert.equal((await get('/plants', 'at:nobody@mock')).status, 401);
 // a dropped read does not answer
 const ac = new AbortController(); ac.abort();
 await assert.rejects(mockFetch(BASE, MOCK_PLANT_OFFSET, `${BASE}/plants`, { signal: ac.signal }));
+// SOLAR-697: quiet@mock's logger and down@mock's SunSynk fail from minute 15 to 59 of each hour
+const at = (mm) => new Date(Date.UTC(2026, 11, 1, 10, mm, 30));
+const call = (path, user, mm) => handle({ method: 'GET', path, query: new URLSearchParams(), auth: `Bearer at:${user}`, idOffset: MOCK_PLANT_OFFSET, now: at(mm) });
+const timeOf = (res) => res.json.data?.pvIV?.[0]?.time ?? null;
+assert.ok(timeOf(call('/inverter/Q6026A/realtime/input', 'quiet@mock', 5)), 'quiet@mock uploads before minute 15');
+r = call('/inverter/Q6026A/realtime/input', 'quiet@mock', 20);
+assert.deepEqual([r.status, timeOf(r)], [200, null], 'then SunSynk answers with no upload time');
+assert.equal(call('/plants', 'quiet@mock', 20).status, 200, 'the login still works');
+assert.equal(call('/inverter/D6027A/realtime/input', 'down@mock', 5).status, 200, 'down@mock reads before minute 15');
+assert.equal(call('/inverter/D6027A/realtime/input', 'down@mock', 20).status, 502, 'then every call is a 502');
+assert.equal(call('/inverter/F6005A/realtime/input', 'flat@mock', 20).status, 200, 'other logins are not touched');
 console.log('mock-fetch: ok');

@@ -110,7 +110,7 @@ export const LIVE_BATTERY = [
 ];
 
 /** skipped: no input call at all; the row keeps the last upload's input fields too (SOLAR-612) */
-export type Fetched = { inv: InverterInfo; raw: RawBundle; carried: boolean; fetched: Set<Endpoint>; sign: string | null; skipped?: boolean };
+export type Fetched = { inv: InverterInfo; raw: RawBundle; carried: boolean; fetched: Set<Endpoint>; sign: string | null; skipped?: boolean; answered?: boolean };
 
 /** device_time arrived: the row has an anchor (see readAccount in poller.ts). */
 export const anchored = (f: Fetched) => f.carried || inputTimeOf(f.raw.input) != null;
@@ -176,13 +176,15 @@ export const inputTimeOf = (input: any): string | null =>
 
 export async function fetchInverter(inv: InverterInfo, acc: Account, ts: number, sign: string | null, offGrid = false): Promise<Fetched> {
   if (uploadNotDue(inv)) {
-    return { inv, raw: { input: null, grid: null, battery: null, load: null, output: null }, carried: true, fetched: new Set(), sign, skipped: true };
+    return { inv, raw: { input: null, grid: null, battery: null, load: null, output: null }, carried: true, fetched: new Set(), sign, skipped: true, answered: true };
   }
   const paths = realtimePaths(inv.sn);
   const input = await apiGet(paths.input, acc).catch((e) => { if (signInDead(e)) throw e; return null; });
   const inputTime = inputTimeOf(input);
   const raw: RawBundle = { input, grid: null, battery: null, load: null, output: null };
-  if (canCarry(inv, inputTime)) return { inv, raw, carried: true, fetched: new Set(), sign };
+  // input came back (with or without an upload time): SunSynk is answering (SOLAR-697)
+  const answered = input != null;
+  if (canCarry(inv, inputTime)) return { inv, raw, carried: true, fetched: new Set(), sign, answered };
 
   const want = wantEndpoints(inv.lastReading, ts);
   await fetchInto(raw, [...want], inv.sn, acc);
@@ -194,7 +196,7 @@ export async function fetchInverter(inv: InverterInfo, acc: Account, ts: number,
     await fetchInto(raw, late, inv.sn, acc);
     for (const k of late) want.add(k);
   }
-  return { inv, raw, carried: false, fetched: want, sign };
+  return { inv, raw, carried: false, fetched: want, sign, answered };
 }
 
 /**

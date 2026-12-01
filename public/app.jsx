@@ -42,7 +42,7 @@ export { fmtAgo, readAgo, useNow, plantStatus }; // Equipment's reading ages; So
 // Header status: one word, coloured, as the server decided it (plants.now, SOLAR-705 R2, R3):
 // Live = every inverter on time; Delayed = an inverter late or not reporting; Offline = none
 // reporting; Setting up or No reading yet before the first reading; Paused when unpaid. With
-// Delayed and Offline, the reason in its place when it says more: the login stopped, the plant
+// Delayed and Offline (and every refused login), the reason in its place when it says more: the login stopped, the plant
 // gone from the brand, the brand not answering, our side failing, or the login just reconnected.
 // The browser's own failed ask is the one thing worked out here (Couldn't refresh).
 const STATUS_WORD = { live: 'Live', delayed: 'Delayed', offline: 'Offline', setting_up: 'Setting up', no_reading: 'No reading yet', paused: 'Paused' };
@@ -72,7 +72,8 @@ function plantStatus(snap, now) {
   const total = st.total || 0, off = st.notReporting || 0;
   // Delayed with every inverter still uploading but one late: the word stays Delayed
   const status = code === 'setting_up' || code === 'no_reading' ? 'loading' : code;
-  const reason = code === 'delayed' || code === 'offline' || code === 'no_reading' ? REASON_WORD(st) : null;
+  // the server gives a reason only when it says more; a refused login even while Live (SOLAR-736)
+  const reason = st.reason ? REASON_WORD(st) : null;
   return {
     status, last: none ? null : last, none, waiting, old: status !== 'live' && status !== 'loading' && !none,
     tone: cut ? 'offline' : waiting ? 'loading' : failed && status === 'live' ? 'delayed' : STATUS_TONE[code] || 'loading',

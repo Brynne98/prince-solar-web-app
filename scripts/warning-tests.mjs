@@ -103,6 +103,15 @@ test('the brand not answering names the brand', async () => {
   eq(ctx.plantStatus(s, at(s)).word, 'SunSynk not answering');
 });
 
+test('a refused login shows at once, while the readings are still fresh (SOLAR-736)', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'live'; st.reason = 'login_refused'; });
+  const p = ctx.plantStatus(s, at(s));
+  eq([p.word, p.tone, p.faded], ['Login stopped', 'offline', true]);
+});
+test('SunSynk not answering is the plant\'s word, never the login\'s (SOLAR-697)', async () => {
+  eq([ctx.LOGIN_WORD.not_answering, ctx.LOGIN_WORD.needs_reconnect[0]], [undefined, 'Needs reconnecting']);
+});
+
 // ---- Equipment --------------------------------------------------------------------------
 test('three inverters, shared battery, normal minute: nothing needs a look', async () => {
   const s = await snap('overview-three-shared-offgrid');

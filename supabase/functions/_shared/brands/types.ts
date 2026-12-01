@@ -95,6 +95,8 @@ export type Fetched = {
   skipped?: boolean;
   /** battery sign the row was read with */
   sign: string | null;
+  /** the brand answered this minute's first call, dated or not: a quiet logger is not the brand failing (SOLAR-697) */
+  answered?: boolean;
 };
 
 export type ReadOptions = { sign: string | null; offGrid: boolean };

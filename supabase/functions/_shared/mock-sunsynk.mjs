@@ -155,6 +155,19 @@ const REFUSED = "refused@mock";
 PLANTS[6025] = { ...PLANTS[6005], name: "Refused home", inverters: [{ ...PLANTS[6005].inverters[0], sn: "R6025A" }] };
 ACCOUNTS[REFUSED] = { plants: [6025] };
 
+// SOLAR-697: two faults on a clock, so a linked plant has readings before each starts. From
+// minute 15 to 59 of each hour (Johannesburg time, whole hours from UTC):
+// - quiet@mock: its logger stops uploading. SunSynk still answers, with no upload time (as
+//   2504193036 on 31 Oct, SOLAR-296), and its history has nothing for those minutes.
+// - down@mock: SunSynk itself fails; every data call is a 502. Sign-in still works.
+const FAULT_FROM = 15;
+const QUIET = "quiet@mock", DOWN = "down@mock";
+PLANTS[6026] = { ...PLANTS[6005], name: "Quiet home", quiet: true, inverters: [{ ...PLANTS[6005].inverters[0], sn: "Q6026A" }] };
+PLANTS[6027] = { ...PLANTS[6005], name: "Down home", inverters: [{ ...PLANTS[6005].inverters[0], sn: "D6027A" }] };
+ACCOUNTS[QUIET] = { plants: [6026] };
+ACCOUNTS[DOWN] = { plants: [6027] };
+const faultNow = (tz, now) => localParts(tz, now).mm >= FAULT_FROM;
+
 // ---------------------------------------------------------------------------
 // Time helpers
 // ---------------------------------------------------------------------------
@@ -297,6 +310,7 @@ function feedRecords(plant, day, key, stepMin = 5, fmt = "hm") {
   const sim = simulateDay(plant, day, upto);
   const out = [];
   for (let m = 0; m <= upto; m += stepMin) {
+    if (plant.quiet && m % 60 >= FAULT_FROM) continue;   // the logger sent nothing then
     const r = sim.rows[m];
     const v = key === "pv" ? r.pv : key === "load" ? r.load : key === "batt" ? -r.batt : key === "grid" ? r.grid : r.soc;
     const hh = String(Math.floor(m / 60)).padStart(2, "0"), mm = String(m % 60).padStart(2, "0");
@@ -429,7 +443,7 @@ function findInverter(sn) {
  * the mock shows up by that much (production, SOLAR-270), so a fake plant never shares
  * an id with a real SunSynk plant; paths carry the moved id.
  */
-export function handle({ method, path, query: q, auth = "", body = "", idOffset = 0 }) {
+export function handle({ method, path, query: q, auth = "", body = "", idOffset = 0, now = new Date() }) {
   const pub = (id) => id + idOffset;
   const own = (s) => Number(s) - idOffset;
   if (path === "/oauth/token" && method === "POST") {
@@ -444,6 +458,7 @@ export function handle({ method, path, query: q, auth = "", body = "", idOffset 
   const user = auth.replace(/^Bearer\s+/i, "").replace(/^at:/, "");
   const acc = ACCOUNTS[user];
   if (!acc) return fail(401, "unauthorized");
+  if (user === DOWN && faultNow(PLANTS[6027].tz, now)) return fail(502, "Bad Gateway");
   const myPlants = acc.plants.map((id) => ({ id: pub(id), name: PLANTS[id].name }));
 
   let m;
@@ -462,11 +477,14 @@ export function handle({ method, path, query: q, auth = "", body = "", idOffset 
   }
   if ((m = /^\/inverter\/([A-Z0-9]+)\/realtime\/(input|output)$/.exec(path))) {
     const f = findInverter(m[1]); if (!f) return fail(404, "no such inverter");
-    return ok(inverterRealtime(f.plantId, f.inv)[m[2]]);
+    // a quiet logger: an answer with no upload time and nothing in it
+    if (f.plant.quiet && faultNow(f.plant.tz, now)) return ok(m[2] === "input" ? { pac: 0, etoday: 0, etotal: 0, pvIV: [], mpptIV: [] } : { pac: 0 });
+    return ok(inverterRealtime(f.plantId, f.inv, now)[m[2]]);
   }
   if ((m = /^\/inverter\/(grid|battery|load)\/([A-Z0-9]+)\/realtime$/.exec(path))) {
     const f = findInverter(m[2]); if (!f) return fail(404, "no such inverter");
-    return ok(inverterRealtime(f.plantId, f.inv)[m[1]]);
+    if (f.plant.quiet && faultNow(f.plant.tz, now)) return ok({ pac: 0, power: 0, totalPower: 0 });
+    return ok(inverterRealtime(f.plantId, f.inv, now)[m[1]]);
   }
   if ((m = /^\/plant\/energy\/(\d+)\/(day|month|year)$/.exec(path))) {
     const plant = PLANTS[own(m[1])]; if (!plant) return fail(404, "no such plant");

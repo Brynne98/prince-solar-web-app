@@ -133,7 +133,10 @@ begin
                 when 'not_answering' = any (words) then 'not_answering'
                 when 'couldnt_refresh' = any (words) then 'couldnt_refresh'
                 else 'needs_reconnect' end;
-  if status in ('delayed', 'offline', 'no_reading') then
+  -- every login refused: said at once, while its last readings are still fresh or its history
+  -- still loading, as nothing more will come (SOLAR-736)
+  if status in ('delayed', 'offline', 'no_reading')
+     or (status in ('live', 'setting_up') and login = 'needs_reconnect' and not all_gone) then
     reason := case
       when n_links = 0 or all_gone then 'plant_gone'
       when login = 'needs_reconnect' then 'login_refused'

@@ -1530,9 +1530,10 @@ function invTemps(rows) {
   return out;
 }
 
-// A login's state in Settings (R4): the word and its tone; OK shows nothing
-const LOGIN_WORD = {
-  needs_reconnect: ['Needs reconnecting', 'bad'], not_answering: ['Not answering', 'warn'],
+// A login's state in Settings (R4): the word and its tone; OK shows nothing. The brand not
+// answering is said on the plant, not the login (SOLAR-697).
+export const LOGIN_WORD = {
+  needs_reconnect: ['Needs reconnecting', 'bad'],
   couldnt_refresh: ['Couldn’t refresh', 'warn'], reconnected: ['Reconnected', 'warn'],
 };
 // The battery's direction in words: the server's, by the brand's sign, no threshold (B1)

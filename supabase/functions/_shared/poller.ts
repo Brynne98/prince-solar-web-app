@@ -28,6 +28,8 @@ export type AccountResult = {
   tiered?: Record<string, string[]>;
   /** inverters that answered with nothing at all this minute; no row stored */
   noData?: string[];
+  /** inverters the brand answered for this minute, an upload time or not (SOLAR-697) */
+  answered?: number;
   /** inverters whose today's temperatures were fetched this minute: rows banked, or the error (SOLAR-398) */
   temps?: Record<string, number | string>;
   /** inverter list re-read from the brand this minute (else served from cache) */
@@ -81,8 +83,10 @@ export function emailOutcome(r: AccountResult): { account: string; outcome: stri
   if (r.needsRelink || r.signInFailed) return null;
   return {
     account: r.account,
+    // no reading is the brand's fault only when it did not answer: loggers that answer with no
+    // upload time are quiet, and the login is fine (SOLAR-697)
     outcome: r.error ? (r.fault === "vendor" ? "vendor" : "ours")
-           : r.inverters > 0 && r.readings === 0 ? "vendor" : "ok",
+           : r.inverters > 0 && r.readings === 0 && !r.answered ? "vendor" : "ok",
   };
 }
 
@@ -188,6 +192,8 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
   const perInv = await Promise.all(inverters.map((inv) =>
     brand.readNow(inv, acc, ts, { sign: signOf.get(Number(inv.plantId)) ?? null, offGrid: offGrid.has(Number(inv.plantId)) })));
   const tzOf = new Map(jobs.map((j) => [j.plantId, j.timezone]));
+  const answered = perInv.filter((f) => f.answered).length;
+  if (answered) result.answered = answered;
   const carried = perInv.filter((f) => f.carried).map((f) => f.inv.sn);
   if (carried.length) result.carried = carried;
   // Endpoints whose value on this row came from the previous one — whether they were

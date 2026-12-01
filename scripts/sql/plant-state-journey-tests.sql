@@ -349,6 +349,29 @@ begin
   perform pg_temp.ok('R3 refused only once every login is refused', s->>'reason' = 'not_uploading', s->>'reason');
 end $$;
 
+do $$
+declare p bigint := pg_temp.plant('990705024'); t bigint := pg_temp.noon(); l uuid; s jsonb; i int;
+begin
+  -- SOLAR-736: refused while the readings are still fresh: said at once, not in 15 min
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'RF');
+  for i in 0 .. 9 loop
+    perform pg_temp.rd(p, 'RF', t - 540 + i * 60, t - 545 + i * 60);
+  end loop;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-736 fresh readings, login fine: Live, no reason', s->>'status' = 'live' and s->>'reason' is null, s::text);
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-736 refused with fresh readings: Login refused at once', s->>'reason' = 'login_refused', s->>'reason');
+  -- still loading its 60 days and nothing read yet: refused, not Setting up alone
+  delete from public.readings where plant_id = p;
+  delete from plants.now where plant = p;
+  insert into history.imports (plant, reason, status, requested_at, floor_day, top_day)
+  values (p, 'link', 'open', now(), current_date - 60, current_date - 1) on conflict do nothing;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-736 refused while history loads: Login refused', s->>'status' = 'setting_up' and s->>'reason' = 'login_refused', s::text);
+end $$;
+
 -- ---------------------------------------------------------------------------------------------
 -- B1, B2: the battery
 -- ---------------------------------------------------------------------------------------------
