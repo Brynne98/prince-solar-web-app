@@ -79,7 +79,14 @@ async function dailyRun(maxCalls = WINDOW_CALLS) {
     const r = await L.run();
     const ms = performance.now() - t0;
     calls.push({ ms, charged: r.charged || 0, verified: r.verified || 0, left: r.left || 0, busy: !!r.busy, status: r.status });
-    if (!r.busy && !(r.charged || r.verified || r.left || r.refunds)) break;
+    if (r.busy || r.charged || r.verified || r.left || r.refunds) continue;
+    // nothing to do now, but a try may still be held (10 min, e.g. no answer from the card service):
+    // pg_cron's calls 3 minutes apart reach it once the hold runs out. Spend those calls, end the hold.
+    const held = Number(q(`select coalesce(ceil(extract(epoch from min(claimed_until) - now()) / 180), -1) from billing.payment_attempts where status in ('created', 'pending', 'unknown') and claimed_until > now()`));
+    if (held < 0 || k + held >= maxCalls - 1) break;
+    q(`update billing.payment_attempts set claimed_until = now() - interval '1 second' where status in ('created', 'pending', 'unknown') and claimed_until <= now() + interval '${held * 3} minutes'`);
+    for (let w = 0; w < held; w++) calls.push({ ms: 0, charged: 0, verified: 0, left: 0, busy: false, status: 'waited' });
+    k += held;
   }
   return calls;
 }
@@ -230,6 +237,12 @@ S.faults = async () => {
     const calls = await dailyRun();
     const leftAfter = Number(q(`select count(*) from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and s.status = 'active' and s.period_end <= now() - interval '1 minute' and not exists (select 1 from billing.invoices i where i.subscription = s.id and i.kind = 'renewal' and i.status = 'paid')`)) - 0;
     const paidInWindow = Number(q(`select count(*) from billing.invoices i join billing.accounts a on a.id = i.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and i.kind = 'renewal' and i.status = 'paid'`));
+    // the renewals not paid in the window, with their tries (what stopped them)
+    const unpaid = paidInWindow === n || !label.startsWith('slow') ? null : L.qj(`select json_agg(x) from (select s.status sub, i.status bill,
+      (select json_agg(json_build_object('st', pa.status, 'resp', pa.gateway_response, 'lease_s', round(extract(epoch from pa.claimed_until - now())))) from billing.payment_attempts pa where pa.invoice = i.id) tries
+      from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id
+      left join billing.invoices i on i.subscription = s.id and i.kind = 'renewal'
+      where u.email like '${tag(lvl)}' and coalesce(i.status, '') <> 'paid' limit 5) x`);
     // the next day's window settles what this one left: verify everything again with a healthy stand-in
     await mock('/control', { latency: 0, p5xx: 0, p429: 0, pHang: 0, pDrop: 0, verify5xx: 0 });
     q(`update billing.payment_attempts set claimed_until = now() - interval '1 minute' where status in ('created','pending','unknown')`);
@@ -243,7 +256,7 @@ S.faults = async () => {
     check(`S-fault-${lvl}`, `${label}: no money error, nothing stuck after recovery`, ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.tries_open === 0 && e.active_due_now === 0,
       { e, doubles: ms.doubles.slice(0, 5), next: next.length });
     // SOLAR-719: at 5-10 s a charge every renewal due still fits the one window
-    if (label.startsWith('slow')) check(`S-fault-${lvl}-window`, `${label}: all ${n} paid in one window of ${WINDOW_CALLS} calls`, paidInWindow === n, { paidInWindow, leftAfter, calls: calls.length });
+    if (label.startsWith('slow')) check(`S-fault-${lvl}-window`, `${label}: all ${n} paid in one window of ${WINDOW_CALLS} calls`, paidInWindow === n, { paidInWindow, leftAfter, calls: calls.length, last: calls.at(-1), unpaid });
     cleanup(lvl);
   }
 };
