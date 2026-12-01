@@ -88,6 +88,8 @@ do $$
 declare t timestamptz := now();
 begin
   delete from private.error_notes; delete from private.error_mailed; delete from private.error_mail_state;
+  -- today's summary already sent, so after 07:00 it doesn't take the email this test reads
+  insert into private.error_mail_state (id, summary_day) values (true, (t at time zone plants.market_tz())::date);
   perform public.error_notes_add(jsonb_build_array(
     jsonb_build_object('fn', 'web', 'kind', 'OldErr', 'n', 1, 'crashed', true, 'old_app', true, 'sample', 'x'),
     jsonb_build_object('fn', 'link', 'kind', 'crash:TypeError', 'n', 3, 'crashed', false, 'old_app', true, 'sample', 'y')));
