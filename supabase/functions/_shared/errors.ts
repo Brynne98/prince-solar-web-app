@@ -95,10 +95,22 @@ export async function reportError(fn: string, e: unknown, userId: string | null 
     count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp, old_app: oldApp, sample: sample(e) }])]);
 }
 
-// A signed-in call from a web app of another release (x-app-version, public/link.jsx): a cached old
-// copy. A copy from before SOLAR-711 sends no version at all. Server calls (cron, webhooks) carry no user.
-export const fromOldApp = (req: Request, userId: string | null) =>
-  userId != null && req.headers.get("x-app-version") !== APP_VERSION;
+// "v0.74.2" older than these functions' release? A newer one is current: a frontend-only release
+// ships the app ahead of the functions. Not a version: not older.
+export function olderRelease(v: string | null | undefined): boolean {
+  const n = (x: string) => x.match(/^v(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
+  const a = v ? n(v) : undefined, b = n(APP_VERSION);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
+// A signed-in call from a cached old copy of the web app (x-app-version, public/link.jsx): an older
+// release, or none at all (a copy from before SOLAR-711). Server calls (cron, webhooks) carry no user.
+export const fromOldApp = (req: Request, userId: string | null) => {
+  const v = req.headers.get("x-app-version");
+  return userId != null && (v == null || olderRelease(v));
+};
 
 // Caught failures (SOLAR-336): a refund Paystack refused, a the brand 502, a Resend
 // refusal. Noted as they happen, sent when the request ends (serve), one report per kind

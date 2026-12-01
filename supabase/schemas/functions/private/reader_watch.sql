@@ -12,8 +12,8 @@ declare
   g record;
   n int := 0;
 begin
-  -- From 8 s to 45 s: a group not started for this minute is called once more, now (R22), an arrived
-  -- one too: its run died while it waited. From 56 s: a group whose call for the next minute has
+  -- From 8 s to 45 s: a group not started for this minute is called again, now (R22), an arrived
+  -- one too: its run died while it waited; again 10 s later while none has started. From 56 s: a group whose call for the next minute has
   -- not arrived is called once more, with its planned delay, still ahead of the minute (SOLAR-711).
   -- Whichever run claims the minute first reads it; the other stops (poll_run_started).
   if p_at >= m + interval '8 seconds' and p_at < m + interval '45 seconds' then
@@ -32,11 +32,11 @@ begin
     select target, g.s, n_shards, p_at
      where not exists (select 1 from private.reader_starts x where x.minute = target and x.shard = g.s)
     on conflict (minute, shard) do nothing;
-    -- not started by 8 s, arrived or not; once a minute, and once more after an early re-call
+    -- not started by 8 s, arrived or not; again each 10 s while not started
     if not found and not early then
       update private.reader_starts x set recalled_at = p_at
        where x.minute = target and x.shard = g.s and x.started_at is null
-         and (x.recalled_at is null or x.recalled_at < target);
+         and (x.recalled_at is null or x.recalled_at <= p_at - interval '10 seconds');
     end if;
     if found then
       perform private.call_fn('poll', jsonb_build_object('shard', g.s, 'shards', n_shards,

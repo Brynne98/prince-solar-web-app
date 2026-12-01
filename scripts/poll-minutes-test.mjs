@@ -65,6 +65,8 @@ console.log('poll-minutes-test: ok');
   assert.ok(callMinute(spec({ ts: m }), (m - 71) * 1000).skip);
   // no ts (a one-login run, the old schedule): the minute it arrives in
   assert.deepEqual(callMinute(spec({}), (m + 3) * 1000 + 400), { ts: m, ahead: false });
+  // ... and is never too late (a one-login run at 55 s)
+  assert.deepEqual(callMinute(spec({}), (m + 55) * 1000), { ts: m, ahead: false });
   // a ts off the minute, or null, is no ts
   assert.equal(spec({ ts: m + 5 }).ts, undefined);
   assert.equal(spec({ ts: null }).ts, undefined);

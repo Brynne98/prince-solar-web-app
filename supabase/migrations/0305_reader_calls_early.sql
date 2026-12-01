@@ -47,13 +47,20 @@ CREATE OR REPLACE FUNCTION public.poll_run_started(p_ts bigint, p_shard integer,
  SET search_path TO ''
 AS $function$
 begin
-  -- true for the first run to claim the group's minute, false for any other: an original after a
-  -- re-call, a second copy of a call, a re-call after the original (two runs would both write the
-  -- minute and the logins' outcomes, SOLAR-690 review; SOLAR-711)
+  -- true for the first run to claim the group's minute, false for any other: a second copy of a
+  -- call, an original after a re-call that started, a re-call after the original (two runs would
+  -- both write the minute and the logins' outcomes, SOLAR-690 review). Whichever comes first
+  -- reads, so a late original still saves a minute whose re-call was lost (SOLAR-711). p_recall is
+  -- kept for the poll from before 0305. A run planned with another group count than the minute's
+  -- first started run stops: its groups would overlap (the fleet grew or shrank meanwhile).
+  if exists (select 1 from private.reader_starts y
+              where y.minute = to_timestamp(p_ts) and y.started_at is not null and y.shards is distinct from p_shards) then
+    return false;
+  end if;
   insert into private.reader_starts as x (minute, shard, shards, started_at)
   values (to_timestamp(p_ts), p_shard, p_shards, now())
   on conflict (minute, shard) do update set started_at = excluded.started_at, shards = coalesce(x.shards, excluded.shards)
-   where x.started_at is null and (p_recall or x.recalled_at is null);
+   where x.started_at is null and (x.shards is null or x.shards is not distinct from excluded.shards);
   return found;
 end $function$;
 
@@ -98,8 +105,8 @@ declare
   g record;
   n int := 0;
 begin
-  -- From 8 s to 45 s: a group not started for this minute is called once more, now (R22), an arrived
-  -- one too: its run died while it waited. From 56 s: a group whose call for the next minute has
+  -- From 8 s to 45 s: a group not started for this minute is called again, now (R22), an arrived
+  -- one too: its run died while it waited; again 10 s later while none has started. From 56 s: a group whose call for the next minute has
   -- not arrived is called once more, with its planned delay, still ahead of the minute (SOLAR-711).
   -- Whichever run claims the minute first reads it; the other stops (poll_run_started).
   if p_at >= m + interval '8 seconds' and p_at < m + interval '45 seconds' then
@@ -118,11 +125,11 @@ begin
     select target, g.s, n_shards, p_at
      where not exists (select 1 from private.reader_starts x where x.minute = target and x.shard = g.s)
     on conflict (minute, shard) do nothing;
-    -- not started by 8 s, arrived or not; once a minute, and once more after an early re-call
+    -- not started by 8 s, arrived or not; again each 10 s while not started
     if not found and not early then
       update private.reader_starts x set recalled_at = p_at
        where x.minute = target and x.shard = g.s and x.started_at is null
-         and (x.recalled_at is null or x.recalled_at < target);
+         and (x.recalled_at is null or x.recalled_at <= p_at - interval '10 seconds');
     end if;
     if found then
       perform private.call_fn('poll', jsonb_build_object('shard', g.s, 'shards', n_shards,

@@ -1,6 +1,6 @@
 -- Going back from 0305 (SOLAR-711): the reader called at :00 again, as before 0305. To use it,
--- copy it to supabase/migrations/ as the next number and release. The poll from 0305 reads such a
--- call as before (no 'ts': the minute it arrives in). Kept from 0305: the claim rule
+-- copy it to supabase/migrations/ as the next number and release. The call still names its minute
+-- ('ts', the minute pg_cron ran in), so a call held past the minute's end never reads the next one. Kept from 0305: the claim rule
 -- (poll_run_started), the arrival mark (unused without early calls) and the jobs off :00 and :30.
 -- Tested on a local stack: scripts/sql/reader-early-tests.sql, then this file, then
 -- scripts/sql/reader-watch-tests.sql.
@@ -64,7 +64,7 @@ begin
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),
     ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),
     -- SOLAR-711 rollback: the reader called at :00 again
-    ('reader',               '* * * * *',          $c$select private.call_fn('poll', jsonb_build_object('shard', s.shard, 'shards', s.shards, 'delay_ms', s.delay_ms), 55000) from private.poll_shards() s$c$)
+    ('reader',               '* * * * *',          $c$select private.call_fn('poll', jsonb_build_object('shard', s.shard, 'shards', s.shards, 'delay_ms', s.delay_ms, 'ts', extract(epoch from date_trunc('minute', now()))::bigint), 55000) from private.poll_shards() s$c$)
   ) t(name, sched, cmd) loop
     perform cron.schedule(j.name, j.sched, j.cmd);   -- by name: an existing job is updated in place
   end loop;

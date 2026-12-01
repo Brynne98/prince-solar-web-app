@@ -111,13 +111,32 @@ begin
   end loop;
   delete from t_calls;
   n := private.reader_watch(m + interval '3 minutes 9 seconds');
-  perform pg_temp.ok('R12 an early re-call not started by 8 s: one more call, then none',
-    n = 1 and private.reader_watch(m + interval '3 minutes 19 seconds') = 0, n::text);
+  perform pg_temp.ok('R12 an early re-call not started by 8 s: one more call, not again within 10 s',
+    n = 1 and private.reader_watch(m + interval '3 minutes 14 seconds') = 0, n::text);
   delete from t_calls;
 
   -- R13: between 45 s and 56 s nothing is called
   perform pg_temp.ok('R13 between 45 s and 56 s nothing', private.reader_watch(m + interval '5 minutes 50 seconds') = 0
     and not exists (select 1 from t_calls));
+
+  -- R16: a re-call that is lost: the late original still reads the minute
+  perform private.reader_watch(m + interval '6 minutes 9 seconds');
+  perform pg_temp.ok('R16 a late original reads the minute when its re-call has not started',
+    public.poll_run_started(pg_temp.ep(m + interval '6 minutes'), 0, shards)
+    and not public.poll_run_started(pg_temp.ep(m + interval '6 minutes'), 0, shards, true));
+  -- R17: not started 10 s after a re-call: called again, until 45 s
+  delete from t_calls;
+  perform private.reader_watch(m + interval '7 minutes 9 seconds');
+  g := private.reader_watch(m + interval '7 minutes 14 seconds');
+  n := private.reader_watch(m + interval '7 minutes 19 seconds');
+  perform pg_temp.ok('R17 still not started 10 s after a re-call: called again',
+    g = 0 and n = shards and (select count(*) from t_calls) = 2 * shards, g || ' ' || n);
+  delete from t_calls;
+  -- R18: a run planned with another group count than the minute's first started run stops
+  perform pg_temp.ok('R18 a run with another group count than the minute''s started runs stops',
+    public.poll_run_started(pg_temp.ep(m + interval '8 minutes'), 0, 2)
+    and not public.poll_run_started(pg_temp.ep(m + interval '8 minutes'), 0, 1)
+    and not public.poll_run_started(pg_temp.ep(m + interval '8 minutes'), 1, 3));
 
   perform pg_temp.ok('R14 the server may mark an arrival; the browser may not',
     has_function_privilege('service_role', 'public.poll_run_arrived(bigint, integer, integer)', 'execute')

@@ -44,8 +44,8 @@ export function shardSpec(body: Record<string, unknown>): ShardSpec {
            recall: body.recall === true || body.recall === "early" };
 }
 
-// A call more than 50 s after its minute, or more than 70 s before it, reads nothing: its minute
-// has its own run, or the call is not for this time at all.
+// A call naming a minute more than 50 s past, or more than 70 s ahead, reads nothing: that minute
+// has had its run, or the call is not for this time at all. A call naming none is never too late.
 export const LATE_S = 50, EARLY_S = 70;
 
 /** The minute a call logs: the one it names, never the clock at arrival; a call without one (a
@@ -54,6 +54,6 @@ export const LATE_S = 50, EARLY_S = 70;
 export function callMinute(spec: ShardSpec, nowMs: number): { ts: number; ahead: boolean; skip?: string } {
   const ts = spec.ts ?? Math.floor(nowMs / 60_000) * 60;
   const ahead = ts - nowMs / 1000;
-  return { ts, ahead: ahead > 0,
-           ...(-ahead > LATE_S ? { skip: "call too late for its minute" } : ahead > EARLY_S ? { skip: "call too early for its minute" } : {}) };
+  const skip = spec.ts == null ? null : -ahead > LATE_S ? "call too late for its minute" : ahead > EARLY_S ? "call too early for its minute" : null;
+  return { ts, ahead: ahead > 0, ...(skip ? { skip } : {}) };
 }

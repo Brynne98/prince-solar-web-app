@@ -60,10 +60,20 @@ begin
     (7, null, true, 'Timeout'),
     (8, null, true, 'Timeout'), (9, null, true, 'Timeout'),
     (10, 202, false, null), (11, 202, false, null);
+  -- a job called once a day: its call before last is a day old, its answer long gone from pg_net
+  insert into private.fn_calls (id, fn, shard, timeout_ms, at, outcome) values (12, 'daily', null, 5000, now() - interval '25 hours', 'timeout');
+  insert into private.fn_calls (id, fn, shard, timeout_ms, at) values (13, 'daily', null, 5000, now() - interval '1 hour');
+  insert into net._http_response (id, status_code, timed_out, error_msg) values (13, null, true, 'Timeout');
+  -- a reader group no longer used: its last call 6 hours before the function's last
+  insert into private.fn_calls (id, fn, shard, timeout_ms, at, outcome) values
+    (14, 'shards', 2, 5000, now() - interval '7 hours', 'timeout'), (15, 'shards', 2, 5000, now() - interval '8 hours', 'timeout'),
+    (16, 'gone', 5, 5000, now() - interval '7 hours', 'timeout'), (17, 'gone', 5, 5000, now() - interval '8 hours', 'timeout'),
+    (18, 'gone', 0, 5000, now() - interval '2 minutes', 'ok');
   c := private.fn_call_states();
   st := (select string_agg(x->>'fn' || ':' || coalesce(x->>'failing', 'null'), ' ' order by x->>'fn') from jsonb_array_elements(c) x);
-  perform pg_temp.ok('A2 a call fails on two bad answers in a row; one bad keeps the state; a good one clears; one shard is enough',
-    st = 'back:false once:null shards:true single:null twice:true', st);
+  perform pg_temp.ok('A2 a call fails on two bad answers in a row; one bad keeps the state; a good one clears; one shard is enough; a daily job''s call a day ago counts; an unused group does not',
+    st = 'back:false daily:true gone:false once:null shards:true single:null twice:true', st);
+  perform pg_temp.ok('A7 each answer is kept on its call', (select count(*) from private.fn_calls where outcome is null) = 0);
 end $$;
 
 -- 0307: an error from a cached older copy of the app is counted, never mailed on its own

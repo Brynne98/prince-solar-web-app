@@ -351,6 +351,7 @@
    "part": "system",
    "writers": [
     "supabase/schemas/functions/private/call_fn.sql",
+    "supabase/schemas/functions/private/fn_call_states.sql",
     "supabase/schemas/functions/public/job_check_inputs.sql"
    ]
   },

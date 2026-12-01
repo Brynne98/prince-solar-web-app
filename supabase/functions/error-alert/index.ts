@@ -9,7 +9,7 @@
 //   own errors. Nothing is sent unless NOTIFY_LIVE is "1" and RESEND_API_KEY is set.
 import { timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
-import { APP_VERSION, noteError, serve } from "../_shared/errors.ts";
+import { noteError, olderRelease, serve } from "../_shared/errors.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
 import { errorMail, type ErrorItem, FROM_ALERTS } from "../_shared/email.ts";
@@ -46,7 +46,7 @@ serve("error-alert", async (req) => {
     const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
     // the web app's release on the error (SOLAR-711): from a cached older copy, counted but never
     // mailed on its own; no version sent keeps the rule before
-    const oldApp = !!b!.app_version && str(b!.app_version, 40) !== APP_VERSION;
+    const oldApp = olderRelease(str(b!.app_version, 40));
     await rpc("error_notes_add", { p_notes: [{ fn: "web", kind: str(b!.name, 200) || "Unnamed error", n: 1,
       crashed: trigger === "created" && !oldApp, old_app: oldApp, sample: str(b!.description, 300) || null,
       // PostHog sends a failed call again: its event id makes the second one count nothing
