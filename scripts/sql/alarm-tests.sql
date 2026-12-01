@@ -1,0 +1,80 @@
+-- SOLAR-711 (0306): job-check's inputs for "an alarm only when the next run fails too". LOCAL
+-- database only, every migration applied. One transaction, rolled back:
+--   psql "$DB" -v ON_ERROR_STOP=1 -f scripts/sql/alarm-tests.sql
+-- A local stack has neither pg_cron nor pg_net: their tables are made here, inside the transaction.
+
+begin;
+set client_min_messages = notice;
+
+create temp table t_results (n serial, label text, pass boolean, detail text);
+create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)
+returns void language sql as $$
+  insert into t_results (label, pass, detail) values (p_label, coalesce(p_cond, false), p_detail)
+$$;
+
+create schema if not exists cron;
+create table if not exists cron.job (jobid bigint primary key, jobname text, schedule text, active boolean, command text);
+create table if not exists cron.job_run_details (runid bigserial primary key, jobid bigint, start_time timestamptz,
+                                                 end_time timestamptz, status text, return_message text);
+create schema if not exists net;
+create table if not exists net._http_response (id bigint primary key, status_code int, timed_out boolean,
+                                               error_msg text, created timestamptz default now());
+delete from cron.job_run_details;
+delete from net._http_response;
+delete from private.fn_calls;
+
+do $$
+declare
+  j jsonb;
+  c jsonb;
+  st text;
+begin
+  insert into cron.job values (9001, 't-once', '* * * * *', true, 'select 1'), (9002, 't-twice', '* * * * *', true, 'select 1'),
+                              (9003, 't-back', '* * * * *', true, 'select 1');
+  insert into cron.job_run_details (jobid, start_time, end_time, status, return_message) values
+    (9001, now() - interval '2 minutes', now() - interval '2 minutes', 'succeeded', ''),
+    (9001, now() - interval '1 minute', now() - interval '1 minute', 'failed', 'boom'),
+    (9002, now() - interval '2 minutes', now() - interval '2 minutes', 'failed', 'boom'),
+    (9002, now() - interval '1 minute', now() - interval '1 minute', 'failed', 'boom'),
+    (9003, now() - interval '2 minutes', now() - interval '2 minutes', 'failed', 'boom'),
+    (9003, now() - interval '1 minute', now() - interval '1 minute', 'succeeded', ''),
+    (9003, now() - interval '30 seconds', null, 'running', null);
+  j := public.job_check_inputs()->'jobs';
+  st := (select string_agg(x->>'job' || ':' || coalesce(x->>'last_status', '-') || '/' || coalesce(x->>'prev_status', '-'), ' ')
+           from jsonb_array_elements(j) x);
+  perform pg_temp.ok('A1 a job''s last two finished runs are read (a running one is not finished)',
+    st = 't-back:succeeded/failed t-once:failed/succeeded t-twice:failed/failed', st);
+
+  -- timed calls: [fn, shard, bad?] newest last
+  insert into private.fn_calls (id, fn, shard, timeout_ms, at) values
+    (1, 'twice', null, 5000, now() - interval '3 minutes'), (2, 'twice', null, 5000, now() - interval '2 minutes'),
+    (3, 'once', null, 5000, now() - interval '3 minutes'),  (4, 'once', null, 5000, now() - interval '2 minutes'),
+    (5, 'back', null, 5000, now() - interval '3 minutes'),  (6, 'back', null, 5000, now() - interval '2 minutes'),
+    (7, 'single', null, 5000, now() - interval '2 minutes'),
+    (8, 'shards', 0, 5000, now() - interval '3 minutes'),   (9, 'shards', 0, 5000, now() - interval '2 minutes'),
+    (10, 'shards', 1, 5000, now() - interval '3 minutes'),  (11, 'shards', 1, 5000, now() - interval '2 minutes');
+  insert into net._http_response (id, status_code, timed_out, error_msg) values
+    (1, null, true, 'Timeout'), (2, 500, false, null),
+    (3, 202, false, null), (4, null, true, 'Timeout'),
+    (5, null, true, 'Timeout'), (6, 202, false, null),
+    (7, null, true, 'Timeout'),
+    (8, null, true, 'Timeout'), (9, null, true, 'Timeout'),
+    (10, 202, false, null), (11, 202, false, null);
+  c := private.fn_call_states();
+  st := (select string_agg(x->>'fn' || ':' || coalesce(x->>'failing', 'null'), ' ' order by x->>'fn') from jsonb_array_elements(c) x);
+  perform pg_temp.ok('A2 a call fails on two bad answers in a row; one bad keeps the state; a good one clears; one shard is enough',
+    st = 'back:false once:null shards:true single:null twice:true', st);
+end $$;
+
+-- ---------------------------------------------------------------------------
+do $$
+declare r record; bad int := 0;
+begin
+  for r in select * from t_results order by n loop
+    if r.pass then raise notice 'ok    %', r.label;
+    else raise notice 'FAIL  %  (%)', r.label, r.detail; bad := bad + 1; end if;
+  end loop;
+  if bad > 0 then raise exception '% of % checks failed', bad, (select count(*) from t_results); end if;
+  raise notice 'all % checks passed', (select count(*) from t_results);
+end $$;
+rollback;

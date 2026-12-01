@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { REPO, psql } from './local-db.mjs';
 
-const FILES = ['plants-tests', 'grants-tests', 'reconnect-journey-tests', 'reader-watch-tests', 'plant-state-journey-tests'];
+const FILES = ['plants-tests', 'grants-tests', 'reconnect-journey-tests', 'reader-watch-tests', 'reader-early-tests', 'alarm-tests', 'plant-state-journey-tests'];
 
 let failed = 0;
 for (const f of FILES) {

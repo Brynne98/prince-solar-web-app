@@ -1,13 +1,17 @@
 // `job-check` (SOLAR-428): every 5 minutes from pg_cron (0180). Reads job_check_inputs(),
-// judges each check, saves the ones whose state flipped and sends PostHog
-// job_check_failed / job_check_recovered for them, distinct id edge:<job>. Each run also
-// sends job_check_ran, so a PostHog alert hears when the check itself stops.
+// judges each check and saves the ones whose state flipped (private.job_checks, read by the admin
+// health page, SOLAR-712). The one alarm is Better Stack's job_check heartbeat (SOLAR-711): /fail
+// while any check fails, and no beat at all when job-check, pg_cron, pg_net or the database stops.
+// A timed job or call fails a check only when its next run fails too; the other checks are work
+// pending past a limit.
 import { heartbeat } from "../_shared/heartbeat.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
-import { noteError, serve, track } from "../_shared/errors.ts";
+import { noteError, serve } from "../_shared/errors.ts";
 
-type Job = { job: string; schedule: string; active: boolean; last_start: string | null; last_status: string | null; last_end: string | null; message: string };
+// prev_status: the run before the last (SOLAR-711)
+type Job = { job: string; schedule: string; active: boolean; last_start: string | null; last_status: string | null;
+             prev_status?: string | null; last_end: string | null; message: string };
 type Inputs = {
   now: string;
   shards: { shard: number; last_at: string | null }[];
@@ -121,12 +125,14 @@ export function judge(i: Inputs): Verdict[] {
     const due = lastFire(j.schedule, now - CRON_GRACE_MS);
     const missed = due != null && j.last_start != null && Date.parse(j.last_start) < due - 30_000;
     const failed = j.last_status === "failed";
-    out.push({ name: `cron:${j.job}`, job: j.job, failing: failed || missed,
+    // one failed run keeps the state; the next one failing too fails the check (SOLAR-711)
+    out.push({ name: `cron:${j.job}`, job: j.job, failing: missed || (failed ? (j.prev_status === "failed" ? true : null) : false),
                detail: { reason: failed ? "failed" : missed ? "missed" : null, schedule: j.schedule,
                          last_start: j.last_start, ...(failed ? { message: j.message } : {}),
                          ...(missed ? { due: new Date(due!).toISOString() } : {}) } });
   }
-  // A timed call that failed or timed out (SOLAR-472). null: no answered call yet, keep the state.
+  // A timed call that failed or timed out (SOLAR-472), the call before it too (SOLAR-711, fn_call_states).
+  // null: no answered call yet, or only one bad one: keep the state.
   for (const c of i.calls ?? []) {
     out.push({ name: `call:${c.fn}`, job: c.fn, failing: c.failing,
                detail: { result: c.result, last_call: c.last_call, failed_last_hour: c.failed_1h,
@@ -216,20 +222,6 @@ if (import.meta.main) serve("job-check", async (req) => {
   const verdicts = judge(i);
   const changes = verdicts.filter((v) => v.failing != null && v.failing !== (i.checks[v.name]?.failing ?? false));
   if (changes.length) await rpc("job_check_save", { p_changes: changes.map(({ name, failing, detail }) => ({ name, failing, detail })) });
-  const at = i.now;
-  await Promise.all([
-    ...changes.map((v) => {
-      const since = i.checks[v.name]?.since;
-      return v.failing
-        ? track("job_check_failed", `edge:${v.job}`, `${v.name}:${at}`, at, { check: v.name, job: v.job, ...v.detail, $process_person_profile: false })
-        : track("job_check_recovered", `edge:${v.job}`, `${v.name}:${at}`, at, {
-            check: v.name, job: v.job, ...v.detail, $process_person_profile: false,
-            minutes_down: since ? Math.round((Date.parse(at) - Date.parse(since)) / 60_000) : null });
-    }),
-    track("job_check_ran", "edge:job-check", `ran:${at.slice(0, 16)}`, at, {
-      failing: verdicts.filter((v) => v.failing ?? i.checks[v.name]?.failing).map((v) => v.name),
-      $process_person_profile: false }),
-  ]);
   // F12: a check failing now pages through job-check's heartbeat; no beat at all pages too
   // a check not judged this run (its input failed to read) keeps its stored state
   const judged = new Set(verdicts.map((v) => v.name));
