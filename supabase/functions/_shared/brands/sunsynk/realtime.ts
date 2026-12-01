@@ -182,8 +182,9 @@ export async function fetchInverter(inv: InverterInfo, acc: Account, ts: number,
   const input = await apiGet(paths.input, acc).catch((e) => { if (signInDead(e)) throw e; return null; });
   const inputTime = inputTimeOf(input);
   const raw: RawBundle = { input, grid: null, battery: null, load: null, output: null };
-  // input came back (with or without an upload time): SunSynk is answering (SOLAR-697)
-  const answered = input != null;
+  // input came back as an input payload (its PV list, with or without an upload time): SunSynk
+  // is answering (SOLAR-697). An error body in a 200 ({}, null) is no answer.
+  const answered = Array.isArray(input?.pvIV);
   if (canCarry(inv, inputTime)) return { inv, raw, carried: true, fetched: new Set(), sign, answered };
 
   const want = wantEndpoints(inv.lastReading, ts);

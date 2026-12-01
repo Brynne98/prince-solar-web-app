@@ -231,7 +231,8 @@ export function StatusPill({ id }) {
   const now = mine ? ds.snap.updated.getTime() : ds.states.at;
   const s = plantStatus({ state: a, lastReading: a.lastTs ? new Date(a.lastTs * 1000) : null, updated: new Date(now),
     fetchFailed: mine && !!ds.err }, now);
-  const p = syncProgress(mine ? ds.snap.sync : row?.sync);
+  // a refused login fetches nothing: no history progress beside "Login stopped" (SOLAR-736)
+  const p = a.reason === 'login_refused' ? null : syncProgress(mine ? ds.snap.sync : row?.sync);
   return (
     <span className={'pm-state status-' + s.tone}>
       {p != null && <span className="sync-arc" aria-hidden="true" />}{s.word}
@@ -1516,7 +1517,8 @@ function App({ links }) {
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).
   const readingLive = !!rawSnap && plantStatus(rawSnap, Date.now()).status === 'live';
-  useEffect(() => { if (rawSnap) links.refresh(); }, [readingLive]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a refusal while the readings are fresh leaves Live as it is: the reason turns too (SOLAR-736)
+  useEffect(() => { if (rawSnap) links.refresh(); }, [readingLive, loginCut]); // eslint-disable-line react-hooks/exhaustive-deps
   const [flashSection, setFlashSection] = useState(null); // a Settings section to flash once on arrival
   // The account's state: the notices on Live and in the bell come from it (SOLAR-641).
   const acct = useAccount();

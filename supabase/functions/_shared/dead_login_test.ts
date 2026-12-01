@@ -90,6 +90,16 @@ Deno.test({ name: "every logger quiet but SunSynk answering: the login's minute 
   } finally { globalThis.fetch = realFetch; }
 } });
 
+Deno.test({ name: "an error body in a 200 is no answer: still the brand's fault", sanitizeOps: false, sanitizeResources: false, fn: async () => { try {
+  marks.length = 0;
+  globalThis.fetch = (async (u: string | URL | Request) =>
+    String(u).endsWith("/oauth/token") ? new Response(JSON.stringify({ code: 102, data: null }))
+      : new Response(JSON.stringify({ code: 102, msg: "system error", data: {} }))) as typeof fetch;
+  const read = await readAccount(acc(false), jobs, ts, { cached: [inv] });
+  assertEquals(emailOutcome(read.result)?.outcome, "vendor");
+  } finally { globalThis.fetch = realFetch; }
+} });
+
 Deno.test({ name: "SunSynk failing every call: the minute is the brand's fault", sanitizeOps: false, sanitizeResources: false, fn: async () => { try {
   marks.length = 0;
   brand(502, 502);
