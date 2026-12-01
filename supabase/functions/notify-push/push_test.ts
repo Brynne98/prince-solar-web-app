@@ -27,7 +27,7 @@ Deno.test("facts in, the pop-up's words out", async () => {
   const facts = row(9, { kind: "grid_down", data: { since: 1764000000, chargePct: 62 }, created: 1764000060, tz: "Africa/Johannesburg", plant_name: "Prince Home", plants: 2 });
   await pushSend(facts, (_s, msg) => { sent = msg; return Promise.resolve(); });
   const m = JSON.parse(sent);
-  assertEquals([m.title, m.body, m.data], ["Prince Home", "Grid down since 18:00. Battery 62%.", { id: 109 }]);
+  assertEquals([m.title, m.body, m.data], ["Prince Home", "Grid off. Running on battery, 62% left.", { id: 109 }]);
 });
 
 Deno.test("429 with Retry-After: code and seconds", async () => {

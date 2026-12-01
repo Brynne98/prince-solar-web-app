@@ -376,11 +376,14 @@
   .notif-panel .nl-head { padding-bottom: var(--sp-md); border-bottom: 1px solid var(--line); }
   .nl-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: var(--sp-2xs); }
   .nl-head { display: flex; align-items: center; gap: var(--sp-xs); padding: var(--sp-md) var(--sp-sm) var(--sp-xs) var(--sp-lg); }
-  .nl-head h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.01em; }
-  .nl-all { margin-left: auto; background: none; border: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; padding: var(--sp-sm) var(--sp-xs); }
+  .nl-head h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
   .nl-gear, .nl-back { width: 36px; height: 36px; display: grid; place-items: center; background: none; border: none; color: var(--muted); border-radius: var(--r-md); flex: none; }
-  .nl-head h2 + .nl-gear { margin-left: auto; }
-  .nl-all:hover, .nl-gear:hover, .nl-back:hover { color: var(--text); }
+  .nl-head h2 + .nl-gear, .nl-head h2 + .nl-only { margin-left: auto; }
+  /* the unread count beside the title, and the Unread switch (SOLAR-727) */
+  .nl-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 var(--sp-2xs); margin-left: var(--sp-xs);
+    border-radius: var(--r-pill); background: var(--text); color: var(--panel-2); font-size: var(--fs-xs); font-weight: 700; vertical-align: 3px; letter-spacing: 0; }
+  .nl-only { display: flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-sm); font-weight: 500; color: var(--muted); flex: none; }
+  .nl-gear:hover, .nl-back:hover { color: var(--text); }
   .nl-gear .ico, .nl-back .ico { width: var(--icon-md); height: var(--icon-md); }
   .nl-back { display: none; }
   .nl-day { padding: var(--sp-lg) var(--sp-lg) var(--sp-sm); font-size: var(--fs-sm); color: var(--dim); font-weight: 500; }
@@ -396,15 +399,10 @@
   .nl-card > .nl-glyph { grid-row: 1 / span 4; align-self: start; position: relative; }
   .nl-card:not(.unread) > .nl-glyph { opacity: .6; }
   .nl-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--panel); }
-  .nl-time { grid-column: 3; font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; }
   .nl-card > .nl-body, .nl-card > .nl-act-wrap { grid-column: 2 / -1; }
-  .nl-plant { grid-column: 2 / -1; font-size: var(--fs-xs); font-weight: 500; color: var(--dim); line-height: 1.2; }
   .nl-glyph { width: 32px; height: 32px; border-radius: var(--r-md); display: grid; place-items: center; flex: none; }
   .nl-glyph .ico { width: var(--icon-md); height: var(--icon-md); }
-  .g-grid { background: rgba(var(--grid-rgb),0.12); color: var(--grid-text); }
-  .g-battery { background: rgba(var(--batt-rgb),0.14); color: var(--batt-text); }
-  .g-panels { background: rgba(var(--pv-rgb),0.12); color: var(--pv-text); }
-  .g-readings, .g-sunsynk { background: rgba(var(--ink-rgb),0.07); color: var(--muted); }
+  .g-readings { background: rgba(var(--ink-rgb),0.07); color: var(--muted); }
   .g-bad { background: rgba(var(--bad-rgb),0.14); color: var(--bad); }
   .g-warn { background: rgba(var(--warn-rgb),0.14); color: var(--warn); }
   .nl-title { grid-column: 2; font-size: var(--fs-md); font-weight: 500; line-height: 1.3; }
@@ -419,13 +417,36 @@
   .nl-act::after { content: ' \203A'; }
   .nl-act:hover { text-decoration: underline; }
   .nl-scroll > .nl-list:last-child { padding-bottom: var(--sp-md); }
+  /* The alerts (SOLAR-727): one row per event, a list. The part's icon in a round grey tile; a
+     tick when something came back or ended, a cross when it stopped or started (the only red and
+     green on a row). Plant line above the title (2+ plants), time right. Unread: shaded, title
+     bold; read: title 500, the line dim. A row opens nothing. */
+  .notif-panel { --nl-bg: var(--panel-2); }
+  .nl-rows { list-style: none; margin: 0; padding: 0 0 var(--sp-xs); }
+  .nl-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: var(--sp-md); align-items: start; padding: var(--sp-sm) var(--sp-lg); }
+  .nl-row.unread { background: rgba(var(--ink-rgb), 0.05); }
+  .nl-icon { position: relative; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+    background: rgba(var(--ink-rgb), 0.07); color: var(--muted); }
+  .nl-icon > .ico { width: var(--icon-md); height: var(--icon-md); }
+  .nl-badge { position: absolute; right: -3px; bottom: -3px; width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center;
+    box-shadow: 0 0 0 2px var(--nl-bg); font-size: var(--fs-2xs); }
+  .nl-badge .ico { width: 1em; height: 1em; color: #fff; }
+  .nl-badge.ended { background: var(--ok); }
+  .nl-badge.started { background: var(--bad); }
+  .nl-text { display: flex; flex-direction: column; min-width: 0; gap: var(--sp-3xs); }
+  .nl-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-sm); min-width: 0; }
+  .nl-row .nl-plant { font-size: var(--fs-xs); font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .nl-time { font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; flex: none; }
+  .nl-row .nl-title { font-weight: 500; min-width: 0; }
+  .nl-row.unread .nl-title { font-weight: 600; }
+  .nl-row:not(.unread) .nl-body { color: var(--dim); }
   .nl-empty { padding: var(--sp-4xl) var(--sp-2xl) var(--sp-2xl); text-align: center; }
   .nl-empty .nl-glyph { margin: 0 auto var(--sp-lg); width: 44px; height: 44px; border-radius: var(--r-lg); }
   .nl-empty b { display: block; font-size: var(--fs-lg); font-weight: 600; margin-bottom: var(--sp-xs); }
   @media (max-width: 599px) {
     .bell-btn { width: 36px; }
     .notif-panel { position: fixed; inset: 0; z-index: 40; width: auto; max-height: none; border: none; border-radius: 0; box-shadow: none;
-      background: var(--bg); padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+      background: var(--bg); padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); --nl-bg: var(--bg); }
     .nl-head { padding-left: var(--sp-sm); }
     .nl-back { display: grid; margin-right: var(--sp-3xs); }
     .nl-gear, .nl-back { width: 44px; height: 44px; }
