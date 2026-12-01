@@ -174,10 +174,10 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
   }
   // the period before counts only with readings on 90% of its days, as the app's trends (D4)
   const hasPrev = enoughToCompare(prev.length, Math.round((Date.parse(pTo) - Date.parse(pFrom)) / 86400e3) + 1);
-  // History that starts after the period starts gets a note (SOLAR-273).
+  // History that starts after the period starts gets a note (SOLAR-273); a gap after earlier days doesn't.
   const first = cur.reduce((d, r) => (r.period < d ? r.period : d), to);
   return {
-    ...(first > from ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }) } : {}),
+    ...(first > from && !prev.length ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }) } : {}),
     plantId: p.id, period, label, prevLabel, plant: p.name,
     madeKwh: made, homeKwh: home, importKwh: hasGrid ? imp : null, exportKwh: null,
     independencePct: fig.independence_pct, savedRand: tariff > 0 ? fig.saved_rand : null,

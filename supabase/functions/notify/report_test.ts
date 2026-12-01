@@ -7,7 +7,8 @@ const days = (from: string, n: number) =>
   Array.from({ length: n }, (_, i) => new Date(Date.parse(from + "T00:00:00Z") + i * 86400e3).toISOString().slice(0, 10));
 
 // A plant with data every day of October and November whose login was linked again on 12 Nov.
-const rows = [...days("2026-10-01", 31), ...days("2026-11-01", 30)].map((period) => ({ period, pv_kwh: 10, load_kwh: 8, imp_kwh: 1 }));
+const day = (period: string) => ({ period, pv_kwh: 10, load_kwh: 8, imp_kwh: 1 });
+let rows = [...days("2026-10-01", 31), ...days("2026-11-01", 30)].map(day);
 const spans: string[] = [];
 (db as any).rpc = (fn: string, a: any) => {
   const answer = (data: unknown) => Promise.resolve({ data, error: null });
@@ -35,6 +36,7 @@ Deno.test("a login linked again mid-month cuts no days from the month report", a
   const m = await build(row("report_month", "2026-12-01"));
   if (!m) throw new Error("no email");
   eq(spans[0], "2026-11-01..2026-11-30", "month summed");
+  eq(spans[1], "2026-10-01..2026-10-31", "October summed");
   eq(m.text.includes("you added this plant"), false, "added note");
   eq(m.text.includes("From "), false, "any partial note");
   eq(m.text.includes("Made: 300.0 kWh"), true, `Made for 30 days in:\n${m.text}`);
@@ -47,4 +49,17 @@ Deno.test("nor from the week report", async () => {
   if (!w) throw new Error("no email");
   eq(spans[0], "2026-11-09..2026-11-15", "week summed");
   eq(w.text.includes("From "), false, "partial note");
+});
+
+Deno.test("days missing at the start after a full month before: no history-starts note", async () => {
+  rows = [...days("2026-10-01", 31), ...days("2026-11-12", 19)].map(day);
+  const m = await build(row("report_month", "2026-12-01"));
+  eq(m?.text.includes("From "), false, "note");
+  eq(m?.text.includes("vs October"), true, "compared with October");
+});
+
+Deno.test("history that starts mid-month keeps its note", async () => {
+  rows = days("2026-11-12", 19).map(day);
+  const m = await build(row("report_month", "2026-12-01"));
+  eq(m?.text.includes("From 12 Nov, when your history starts."), true, "note");
 });
