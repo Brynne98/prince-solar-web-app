@@ -16,7 +16,7 @@ const posthog = {
 const window = { posthog, addEventListener() {} };
 vm.runInNewContext(fs.readFileSync(new URL('../public/config.js', import.meta.url), 'utf8'), {
   window, localStorage: { getItem: () => null },
-  location: { hostname: 'app.princesolarhub.co.za', pathname: '/', search: '?reference=psh_abc123&plant=495944' },
+  location: { hostname: 'app.princesolarhub.co.za', origin: 'https://app.princesolarhub.co.za', pathname: '/', search: '?reference=psh_abc123&plant=495944' },
 });
 
 // every address on an event: host and path only
@@ -60,6 +60,19 @@ window.reportServerError('plant_config', { code: '42501', message: 'permission d
 assert.equal(sent.length, 2);
 assert.ok(sent[1].err.message.startsWith('plant_config: 42501 permission denied for table'), sent[1].err.message);
 assert.equal(sent[1].props.$exception_fingerprint, 'rpc:plant_config:42501');
+
+// SOLAR-741: an error none of whose lines is our own script (code run in the page from the
+// console, a test tool or an extension) is not ours: unsent. One with a line of ours is sent.
+const errAt = (msg, ...at) => Object.assign(new TypeError(msg), { stack: `TypeError: ${msg}\n` + at.map((a) => `    at ${a}`).join('\n') });
+const before = sent.length;
+window.reportClientError(errAt("Cannot read properties of null (reading 'innerText')", '<anonymous>:1:76'));
+window.reportClientError(errAt('ext failed', 'chrome-extension://abc/content.js:3:9', '<anonymous>:1:5'));
+window.reportClientError(errAt('other site', 'https://cdn.example.com/x.js:1:5'));
+assert.equal(sent.length, before);
+window.reportClientError(errAt('ours', '<anonymous>:1:98', 'https://app.princesolarhub.co.za/build/tabs.08cd580995.js:1:118930'));
+window.reportClientError(Object.assign(new Error('safari'), { stack: 'f@https://app.princesolarhub.co.za/build/app.js:1:5' }));
+window.reportClientError('a thrown string');
+assert.equal(sent.length, before + 3);
 
 // the bot check key: none off a local host until the live one is filled in, or the live one
 assert.ok(window.TURNSTILE_SITE_KEY !== '1x00000000000000000000AA');

@@ -120,9 +120,16 @@ window.POSTHOG_KEY = 'phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v';
       return (r && r.uuid) || null;
     } catch (e) { return null; }
   };
-  window.addEventListener('error', function (e) { report(e.error || e.message); });
-  window.addEventListener('unhandledrejection', function (e) { report(e.reason); });
-  window.reportClientError = report;
+  // Code run in the page from outside (the console, a test tool, an extension): every line of
+  // its stack is "<anonymous>" or another site's script, none ours. Not our fault (SOLAR-741).
+  var notOurs = function (err) {
+    var lines = String((err && err.stack) || '').match(/[^\s(@]+:\d+:\d+/g);
+    return !!lines && !lines.some(function (l) { return l.indexOf(location.origin + '/') === 0; });
+  };
+  var reportPage = function (err, props) { return notOurs(err) ? null : report(err, props); };
+  window.addEventListener('error', function (e) { reportPage(e.error || e.message); });
+  window.addEventListener('unhandledrejection', function (e) { reportPage(e.reason); });
+  window.reportClientError = reportPage;
   // A Supabase call the server or database failed (SOLAR-472): a 5xx, or a Postgres error
   // that isn't a deliberate refusal (22: bad value such as 22023, 23: constraint, 28 and
   // 42501: not allowed, P0: raised by our own code). Not sent: offline (status 0) and other
