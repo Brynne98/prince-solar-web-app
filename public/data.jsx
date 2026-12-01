@@ -423,7 +423,8 @@ async function savePrefs(patch) {
   return must(sb.rpc('api_prefs_set', { p_prefs: patch }), {});
 }
 async function savePlantConfig(plantId, patch) {
-  const data = await must(sb.from('plant_config').update(patch).eq('plant_id', plantId).select().single());
+  // through the plants function, not the table (SOLAR-687)
+  const data = await must(sb.rpc('api_plant_settings_set', { p_plant: plantId, p_patch: patch }));
   window.track('plant_settings_save_done', { fields: Object.keys(patch) });
   return data;
 }

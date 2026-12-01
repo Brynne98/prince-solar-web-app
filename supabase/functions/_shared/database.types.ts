@@ -412,6 +412,9 @@ export type Database = {
 "api_plant_days":
 { Args: { "p_plant"?: number }; Returns: Json
                            },
+"api_plant_settings_set":
+{ Args: { "p_patch": Json,"p_plant": number }; Returns: Json
+                           },
 "api_plant_states":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },

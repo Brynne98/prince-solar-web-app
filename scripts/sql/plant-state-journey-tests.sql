@@ -1247,6 +1247,33 @@ begin
   perform pg_temp.ok('the plant menu carries it too', m->0->'state'->>'status' is not null, m::text);
 end $$;
 
+-- SOLAR-687: the owner's plant settings go through api_plant_settings_set; the browser has no
+-- column rights on plant_config any more
+do $$
+declare p bigint := pg_temp.plant('990687001'); q bigint := pg_temp.plant('990687002', 'Other'); u uuid; r jsonb;
+        direct text := 'ok'; other text := 'ok'; odd text := 'ok';
+begin
+  u := (select user_id from plants.logins where id = pg_temp.login(p));
+  perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  r := public.api_plant_settings_set(p, '{"tariff_import": 3.5, "battery_kwh": 10.5, "has_grid": false}');
+  begin update public.plant_config set tariff_import = 9 where plant_id = p;
+  exception when insufficient_privilege then direct := 'refused'; end;
+  begin perform public.api_plant_settings_set(q, '{"tariff_import": 1}');
+  exception when insufficient_privilege then other := 'refused'; end;
+  begin perform public.api_plant_settings_set(p, '{"batt_positive_means": "charging"}');
+  exception when invalid_parameter_value then odd := 'refused'; end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.ok('SOLAR-687 the owner saves settings through the function and gets the row back',
+    (r->>'tariff_import')::float8 = 3.5 and (r->>'battery_kwh')::float8 = 10.5 and (r->>'has_grid')::boolean = false
+    and (select c.tariff_import = 3.5 and c.features_source = 'user' from public.plant_config c where c.plant_id = p), r::text);
+  perform pg_temp.ok('SOLAR-687 ... a direct write from the browser is refused', direct = 'refused', direct);
+  perform pg_temp.ok('SOLAR-687 ... another owner''s plant is refused', other = 'refused'
+    and (select c.tariff_import is distinct from 1 from public.plant_config c where c.plant_id = q), other);
+  perform pg_temp.ok('SOLAR-687 ... a column that is not a setting is refused', odd = 'refused', odd);
+end $$;
+
 -- ---------------------------------------------------------------------------------------------
 do $$
 declare bad text;

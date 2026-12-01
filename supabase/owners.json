@@ -592,8 +592,8 @@
   "public.plant_config": {
    "part": "plants",
    "writers": [
-    "public/data.jsx",
     "supabase/schemas/functions/plants/purge.sql",
+    "supabase/schemas/functions/public/api_plant_settings_set.sql",
     "supabase/schemas/functions/public/batt_sign_detect.sql",
     "supabase/schemas/functions/public/battery_banks_detect.sql",
     "supabase/schemas/functions/public/plant_config_seed.sql",
