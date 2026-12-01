@@ -670,6 +670,37 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- SOLAR-730: coverage never counts a minute twice (495944 on 31 Oct: 1,651 of 1,440 minutes,
+-- the brand's refill minutes added on top of minutes the inverters had read themselves)
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 2, (select tz.z from tz));
+        p bigint := pg_temp.plant('990730001', 'Twice'); c jsonb;
+begin
+  perform pg_temp.inv(p, 'TA'); perform pg_temp.inv(p, 'TB');
+  -- TA read every minute of the hour, and its five-minute rows of the same minutes are kept too
+  perform pg_temp.rd(p, 'TA', m, null) from generate_series(lo, lo + 3540, 60) m;
+  insert into public.readings_5m (plant_id, sn, ts, n) select p, 'TA', b, 5 from generate_series(lo, lo + 3300, 300) b;
+  -- TB missed the first 10 minutes
+  perform pg_temp.rd(p, 'TB', m, null) from generate_series(lo + 600, lo + 3540, 60) m;
+  -- the poller saw the plant in every five minutes
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select p, b, 5, 5, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
+  -- the brand's refill of the first 20 minutes: 10 TB had, 10 it lacked
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
+  select p, m, 1000, 500, 0, 'invhistory' from generate_series(lo, lo + 1140, 60) m;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 3540) x;
+  perform pg_temp.ok('SOLAR-730 minute and five-minute rows of the same minutes, plus a refill: 60 of 60, not more',
+    (c->>'TA')::float8 = 60, c::text);
+  perform pg_temp.ok('SOLAR-730 ... the refill fills the 10 minutes the second inverter missed, once',
+    (c->>'TB')::float8 = 60, c::text);
+  -- ten minutes into the hour: never more than the 10 minutes of the slice
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 599) x;
+  perform pg_temp.ok('SOLAR-730 a slice of 10 minutes counts at most 10 for each inverter',
+    (c->>'TA')::float8 = 10 and (c->>'TB')::float8 = 10, c::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 -- SOLAR-715 (a): a day's flows worked out once on the server, as the screens work them out
 -- ---------------------------------------------------------------------------------------------
 do $$
@@ -889,6 +920,38 @@ begin
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D5 the refill over: no longer fetching', not (s->>'fetching')::boolean, s::text);
   perform pg_temp.ok('D5 SunSynk no longer has them: lost for good', s->'gaps'->0->>'state' = 'lost', s->>'gaps');
+end $$;
+-- SOLAR-735: a refill's minutes count in today's figures, however its step ends. The kept sums
+-- grow only forward, so minutes banked behind them were left out until midnight (538820, 1 Dec:
+-- 45.57 kWh in the rows, 43.83 shown after two "check" refills)
+do $$
+declare p bigint; t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; did bigint; c uuid;
+        w text; r text; n int := 0;
+begin
+  foreach w in array array['check:ok', 'import:ok', 'check:throttled'] loop
+    n := n + 1; r := split_part(w, ':', 2); w := split_part(w, ':', 1);
+    p := pg_temp.plant('99073500' || n);
+    -- 06:00-06:59 read live: 6 kWh made; 07:00 read in part (no solar yet); summed and kept
+    perform pg_temp.am(p, m, 6000, 3000, 1000) from generate_series(d0 + 6 * 3600, d0 + 6 * 3600 + 3540, 60) m;
+    perform pg_temp.am(p, d0 + 7 * 3600, 0, 0, 0, 0, 50, 'poller_partial');
+    s := pg_temp.st(p, t);
+    perform pg_temp.ok(format('SOLAR-735 %s %s: before the refill 6 kWh', w, r), (s->'today'->>'pv')::numeric = 6, s->>'today');
+    -- the refill banks 07:00 in full and 08:00-08:29, behind the kept sums: 3.1 kWh more
+    c := gen_random_uuid();
+    insert into history.days (plant, day, kind, why, due_at, claim, claimed_until, version, lane)
+    values (p, public.today_tz('Africa/Johannesburg'), 'minutes', w, pg_temp.at(t), c, pg_temp.at(t + 90),
+            (select i.version from plants.plant_info i where i.id = p),
+            (select rr.lane from billing.reading_routes(now()) rr where rr.plant = p limit 1)) returning id into did;
+    perform history.bank_minutes(did, c, (select jsonb_agg(jsonb_build_object('ts', m, 'pv_w', 6000, 'load_w', 3000, 'grid_w', 1000, 'batt_w', 0))
+      from (select d0 + 7 * 3600 as m union all select generate_series(d0 + 8 * 3600, d0 + 8 * 3600 + 1740, 60)) x), 'invhistory', pg_temp.at(t + 30));
+    perform pg_temp.ok(format('SOLAR-735 %s: the answer counts them as they are banked', w),
+      (select (o.answer->'today'->>'pv')::numeric from plants.now o where o.plant = p) = 9.1,
+      (select o.answer->>'today' from plants.now o where o.plant = p));
+    perform history.step_done('day', did, c, r, null, pg_temp.at(t + 60));
+    s := pg_temp.st(p, t + 60);
+    perform pg_temp.ok(format('SOLAR-735 %s refill of today, step %s: its minutes count (9.1 kWh)', w, r),
+      (s->'today'->>'pv')::numeric = 9.1, s->>'today');
+  end loop;
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

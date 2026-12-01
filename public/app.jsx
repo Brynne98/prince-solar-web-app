@@ -5,7 +5,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
-import { BusyButton, Segmented, Skeleton, Tip, dayText, fmtTime, moneySymbol, plantDateStr, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantDateStr, plantLabel, shiftDate } from './components.jsx';
 import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
@@ -478,11 +478,8 @@ function PhoneBar({ tabs, tab, onTab }) {
 // ---- Notifications (SOLAR-244, SOLAR-327) ------------------------------------
 // A bell in the header with the unread count. It opens the alerts of the last 30 days
 // (api_alerts): a panel under the bell, a full page on a phone. Closing it marks what it
-// showed as read. Each alert is a card laid out as its phone pop-up; a card opens nothing
-// (SOLAR-727). The full page (SOLAR-327) went in SOLAR-598.
-
-// the icon and colour of each alert switch
-const NOTIF_GLYPH = { grid: 'grid', battery: 'battery', panels: 'solar', readings: 'live', sunsynk: 'live' };
+// showed as read. One row per event, opening nothing (SOLAR-727). The full page (SOLAR-327) went
+// in SOLAR-598.
 
 // the plant's day, from the server (D1); before any plant is on screen, the plant clock's
 const plantToday = () => plantNow.day || plantDateStr(plantNow.tz);
@@ -568,8 +565,9 @@ function GridAskCard({ snap, plantId, onDone }) {
 }
 
 // disabled: the loading header holds its place, dimmed like Refresh (SOLAR-248)
-function NotifBell({ data, pinned = [], multi, onOpen, onSeen, onReadAll, onSettings, disabled }) {
+function NotifBell({ data, pinned = [], multi, onOpen, onSeen, onSettings, disabled }) {
   const [open, setOpen, ref] = usePopover();
+  const [onlyUnread, setOnlyUnread] = useState(false);
   const shown = useRef(null);
   useEffect(() => { if (open) onOpen(); }, [open]);
   // what the open list showed unread, billing notices too (SOLAR-465); read once it closes,
@@ -595,22 +593,24 @@ function NotifBell({ data, pinned = [], multi, onOpen, onSeen, onReadAll, onSett
         <div className="notif-panel" role="dialog" aria-label="Notifications">
           <div className="nl-head">
             <button type="button" className="nl-back" aria-label="Back" onClick={close}><Icon id="back" /></button>
-            <h2>Notifications</h2>
-            {data?.unread > 0 && <button type="button" className="nl-all" onClick={onReadAll}>Mark all read</button>}
+            <h2>Notifications{unread > 0 && <span className="nl-count mono">{unread > 99 ? '99+' : unread}</span>}</h2>
+            <label className="nl-only">Unread
+              <Switch on={onlyUnread} label="Unread only" onChange={(on) => { setOnlyUnread(on); window.track('alerts_unread_filter_done', { on }); }} />
+            </label>
             <button type="button" className="nl-gear" aria-label="Notification settings" onClick={() => { close(); onSettings(); }}><Icon id="settings" /></button>
           </div>
           {/* only the list scrolls: the head stays, so the scroll bar runs between them (SOLAR-390) */}
           <div className="nl-scroll">
           {/* one list (SOLAR-353): billing notices lead Today, above its alerts */}
-          {pinned.length > 0 && <div className="nl-day">Today</div>}
-          {pinned.length > 0 && <div className="nl-list"><NoticeRows pinned={pinned} onAct={n => { close(); n.act('list'); }} /></div>}
-          {items && !items.length && !pinned.length && (
+          {shownItems(pinned, onlyUnread).length > 0 && <div className="nl-day">Today</div>}
+          {shownItems(pinned, onlyUnread).length > 0 && <div className="nl-list"><NoticeRows pinned={shownItems(pinned, onlyUnread)} onAct={n => { close(); n.act('list'); }} /></div>}
+          {items && !shownItems(items, onlyUnread).length && !shownItems(pinned, onlyUnread).length && (
             <div className="nl-empty">
               <span className="nl-glyph g-readings"><Icon id="bell" /></span>
-              <b>No notifications</b>
+              <b>{onlyUnread && items.length ? 'No unread notifications' : 'No notifications'}</b>
             </div>
           )}
-          {items && items.length > 0 && <NotifRows items={items} multi={multi} from={pinned.length ? plantToday() : null} />}
+          {items && shownItems(items, onlyUnread).length > 0 && <NotifRows items={shownItems(items, onlyUnread)} multi={multi} from={shownItems(pinned, onlyUnread).length ? plantToday() : null} />}
           </div>
         </div>
       )}
@@ -630,12 +630,21 @@ function NoticeRows({ pinned, onAct }) {
   ));
 }
 
-// Alert cards under day headings in the bell list (SOLAR-598):
-// laid out as a phone pop-up, the kind's icon left, what happened and when, then the numbers.
-// A card opens nothing (SOLAR-727).
-// With two or more plants the plant's name is a line of its own on top, but not on SunSynk
-// and login alerts, which are not one plant (as the pop-up, 0229).
+// The bell's alerts under day headings, one row per event (SOLAR-727): the part's icon in a round
+// tile, with a tick when something came back or ended and a cross when it stopped or started; the
+// plant on a small line of its own above the title (two or more plants, not on SunSynk and
+// sign-in alerts, which are not one plant), the time right; the title, then what happened.
+// Unread: the row shaded and the title bold. A row opens nothing.
 // from: the day whose heading is already above (the bell's Today over its notices).
+const ACCOUNT_ALERT = /^(sunsynk_|needs_relink|relinked)/;
+const ALERT_ICON = (it) => it.kind.startsWith('grid_') ? 'grid'
+  : it.kind.startsWith('string_') ? 'panel'
+  : /^(batt_|bank_)/.test(it.kind) ? 'battery'
+  : it.kind.startsWith('sunsynk_') ? 'plug'
+  : it.kind === 'needs_relink' || it.kind === 'relinked' ? 'account'
+  : it.data?.inverter ? 'inverters' : 'live';
+const alertEnded = (kind) => kind === 'relinked' || kind.endsWith('_back');
+const shownItems = (items, onlyUnread) => onlyUnread ? items.filter(it => !it.read) : items;
 function NotifRows({ items, multi, from = null }) {
   const groups = [];
   items.forEach(it => {
@@ -645,22 +654,23 @@ function NotifRows({ items, multi, from = null }) {
   return groups.map((g, gi) => (
     <React.Fragment key={g.day + gi}>
       {g.day !== from && <div className="nl-day">{notifDay(g.day)}</div>}
-      <div className="nl-list">{g.rows.map(it => {
-        const sunsynk = it.switch === 'sunsynk' || it.kind === 'needs_relink' || it.kind === 'relinked';
+      <ul className="nl-rows">{g.rows.map(it => {
+        const ended = alertEnded(it.kind);
+        const plant = multi && !ACCOUNT_ALERT.test(it.kind) ? (it.plantName || 'Plant ' + it.plant) : null;
+        const time = <span className="nl-time mono">{it.time}</span>;
         return (
-          <div key={it.id} className={'nl-card' + (it.read ? '' : ' unread')}>
-            {/* a dead login is red, a plug; its Reconnected keeps SunSynk's grey (SOLAR-380) */}
-            <span className={'nl-glyph g-' + (it.kind === 'needs_relink' ? 'bad' : it.switch)}>
-              <Icon id={it.kind === 'needs_relink' || it.kind === 'relinked' ? 'plug' : NOTIF_GLYPH[it.switch] || 'live'} />
-              {!it.read && <span className="nl-dot" aria-label="Unread" />}
+          <li key={it.id} className={'nl-row' + (it.read ? '' : ' unread')}>
+            <span className="nl-icon"><Icon id={ALERT_ICON(it)} />
+              <span className={'nl-badge ' + (ended ? 'ended' : 'started')} role="img" aria-label={ended ? 'Ended' : 'Started'}><Icon id={ended ? 'tick' : 'close'} /></span>
             </span>
-            {multi && !sunsynk && <span className="nl-plant">{it.plantName || 'Plant ' + it.plant}</span>}
-            <span className="nl-title">{it.title}</span>
-            <span className="nl-time mono">{it.open ? 'Not back yet' : it.time}</span>
-            <span className="nl-body">{it.body}</span>
-          </div>
+            <span className="nl-text">
+              {plant && <span className="nl-top"><span className="nl-plant">{plant}</span>{time}</span>}
+              <span className="nl-top"><span className="nl-title">{it.title}</span>{!plant && time}</span>
+              {it.body && <span className="nl-body">{it.body}</span>}
+            </span>
+          </li>
         );
-      })}</div>
+      })}</ul>
     </React.Fragment>
   ));
 }
@@ -1694,8 +1704,6 @@ function App({ links }) {
   // Alerts seen in a list (the bell's as it closes): read, then
   // the count again. null: every one.
   const readNotifs = (ids) => {
-    const n = notifs;
-    if (!ids && n) store.edit({ notifs: { ...n, unread: 0, items: n.items.map(x => ({ ...x, read: true })), pinned: n.pinned.map(x => ({ ...x, read: true })) } });
     readNotifications(ids).then(loadNotifs).catch(() => {});
   };
   // Account notices (SOLAR-641): what each one's button opens.
@@ -1708,7 +1716,7 @@ function App({ links }) {
   const notices = acctNotices(acct, noticeAct);
   const cards = notices;
   const multi = (me?.plants || []).length > 1;
-  const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpen={loadNotifs} onSeen={readNotifs} onReadAll={() => readNotifs(null)}
+  const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpen={loadNotifs} onSeen={readNotifs}
                          onSettings={() => openSettings('notifications')} />;
   const loginDead = links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   const account = { user, plantCount: me ? (me.plants || []).length : null, alert: AT.accountAlert(acct, loginDead), onSettings: () => go('prefs'), active: isSettings(tab) };

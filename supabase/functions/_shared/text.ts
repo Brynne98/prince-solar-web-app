@@ -766,6 +766,8 @@ export function lasted(from: number, to: number): string {
 }
 /** A data value as text, as SQL's ->> read it. */
 const jtext = (v: unknown): string | null => v == null ? null : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
+/** A stored whole number, or null. */
+const num2 = (v: unknown): number | null => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.round(Number(v));
 /** Joins as SQL's || did: a missing part leaves the whole line missing. */
 const cat = (...p: (string | null | undefined)[]): string | null => p.some((x) => x == null) ? null : p.join("");
 
@@ -782,48 +784,60 @@ export function alertLine(r: AlertRow): AlertLine | null {
     ? (num("at") == null || num("since") == null ? "1 min" : lasted(num("since")!, num("at")!)) : null;
   const inv = jtext(d.inverter) || null;
   const invName = inv && /^[0-9]+$/.test(inv) ? `Inverter ${inv}` : inv;
-  const banks = Array.isArray(d.banks)
-    ? d.banks.map((b: any) => cat(jtext(b?.name), " ", jtext(b?.chargePct), "%")).filter((x: string | null) => x != null) : [];
-  const bankList = banks.length ? banks.join(", ") : null;
   const plants: string[] = Array.isArray(d.plants) ? d.plants.map((x: unknown) => jtext(x) ?? "") : [];
   let title: string | null, body: string | null;
+  // SOLAR-727: the event in two or three words, then what happened with its numbers. The list
+  // shows the time beside it, so the line never repeats it. No guessed cause.
+  const pcts = Array.isArray(d.banks) ? d.banks.map((b: any) => num2(b?.chargePct)).filter((x: number | null) => x != null) as number[] : [];
+  const charged = pcts.length ? `Charged to ${names(pcts.map((p) => `${p}%`))}` : null;
+  const strs = jtext(d.string);
+  const onInv = (s: string | null) => cat(s, " on ", jtext(d.inverter));
   switch (r.kind) {
     case "grid_down":
-      title = "Grid down";
-      body = cat("from" in d ? cat("Between ", num("from") == null ? null : clock(num("from")!, tz), " and ", hm, ".") : cat("Since ", hm, "."),
-        d.chargePct == null ? "" : ` Battery ${jtext(d.chargePct)}%.`);
+      title = "Grid off";
+      // the charge as last read before it went, no claim about what ran the house
+      body = "from" in d
+        ? cat("Went off after ", num("from") == null ? null : clock(num("from")!, tz), ".",
+              d.chargePct == null ? "" : ` Battery ${jtext(d.chargePct)}%.`)
+        : d.chargePct == null ? null : `Battery ${jtext(d.chargePct)}%.`;
       break;
-    case "grid_back": title = "Grid back"; body = cat("Down for ", took, "."); break;
-    case "batt_hot": title = "Battery hot"; body = cat(jtext(d.tempC), " °C since ", hm, "."); break;
-    case "batt_hot_back": title = "Battery cooled"; body = cat(jtext(d.tempC), " °C. Hot for ", took, "."); break;
-    case "bank_drift": title = "Battery charge uneven"; body = cat(bankList, "."); break;
-    case "bank_drift_back": title = "Battery charge even again"; body = cat(bankList, ". Uneven for ", took, "."); break;
+    case "grid_back": title = "Grid back"; body = cat("Off for ", took, "."); break;
+    case "batt_hot": title = "Battery hot"; body = cat(jtext(d.tempC), " °C. Notices start above 45 °C."); break;
+    case "batt_hot_back": title = "Battery cooled"; body = cat("Down to ", jtext(d.tempC), " °C. Hot for ", took, "."); break;
+    case "bank_drift":
+      title = "Batteries uneven";
+      body = pcts.length >= 2 ? cat(charged, ", ", String(Math.max(...pcts) - Math.min(...pcts)), " points apart.") : null;
+      break;
+    case "bank_drift_back": title = "Batteries even"; body = cat(charged, ". Uneven for ", took, "."); break;
     case "string_dead":
-      title = "Some panels stopped producing";
-      body = cat(jtext(d.inverter), ", ", jtext(d.string)?.toLowerCase(), ", since ", hm, ".");
+      title = "Panels stopped";
+      body = cat(onInv(strs), " stopped.");
       break;
-    case "string_back":
-      title = "Panels producing again";
-      body = cat(jtext(d.inverter), ", ", jtext(d.string)?.toLowerCase(), ". Stopped for ", took, ".");
+    case "string_back": title = "Panels back"; body = cat(onInv(strs), " back after ", took, "."); break;
+    case "logger_stale":
+      title = inv == null ? "No readings" : "Inverter quiet";
+      body = inv == null ? null : `${invName} stopped sending.`;
       break;
-    case "logger_stale": title = inv == null ? "No readings" : `No readings from ${invName}`; body = `Since ${hm}.`; break;
-    case "logger_back": title = inv == null ? "Readings back" : `Readings back from ${invName}`; body = cat("No readings for ", took, "."); break;
-    case "sunsynk_down": title = "SunSynk is down"; body = `No new readings since ${hm}.`; break;
-    case "sunsynk_back": title = "SunSynk is back"; body = cat("Down for ", took, "."); break;
+    case "logger_back":
+      title = inv == null ? "Readings back" : "Inverter back";
+      body = inv == null ? cat("Nothing came in for ", took, ".") : cat(invName, " sending again after ", took, ".");
+      break;
+    case "sunsynk_down": title = "SunSynk down"; body = null; break;
+    case "sunsynk_back": title = "SunSynk back"; body = cat("Down for ", took, "."); break;
     case "needs_relink":
-      title = "Sign in to SunSynk again";
-      body = plants.length >= 2 ? cat("Login for ", names(plants), " stopped working at ", hm, ".") : `Login stopped working at ${hm}.`;
+      title = "SunSynk sign-in stopped";
+      body = plants.length >= 2 ? cat("Covers ", names(plants), ". Sign in again in Settings.") : "Sign in again in Settings.";
       break;
     case "relinked":
-      title = "SunSynk reconnected";
+      title = "SunSynk signed in";
       // 1A (SOLAR-682): sent once a plant reads again, named when the login has more than one
       body = d.plant != null && num("at") != null
-        ? (plants.length >= 2 || plants[0] !== jtext(d.plant) ? `Readings from ${jtext(d.plant)} are back since ${clock(num("at")!, tz)}.` : `Readings are back since ${clock(num("at")!, tz)}.`)
+        ? (plants.length >= 2 || plants[0] !== jtext(d.plant) ? `Readings from ${jtext(d.plant)} are back.` : "Readings are back.")
         : plants.length >= 2 ? cat(names(plants), " were signed out for ", took, ".") : cat("Signed out for ", took, ".");
       break;
     // 3A (SOLAR-682): the shared plant's pop-up and list line, as its own readings alert
-    case "share_down": title = "No readings"; body = `Since ${hm}.`; break;
-    case "share_back": title = "Readings back"; body = cat("No readings for ", took, "."); break;
+    case "share_down": title = "No readings"; body = null; break;
+    case "share_back": title = "Readings back"; body = cat("Nothing came in for ", took, "."); break;
     default: return null;
   }
   return { title, body, at: ev, day: isoDay(ev, tz), time: clock(ev, tz) };
@@ -834,10 +848,7 @@ export function alertLine(r: AlertRow): AlertLine | null {
 export function alertPush(kind: string, t: AlertLine, plantName: string | null, plants: number): { title: string | null; body: string | null } {
   if (plants < 2) return { title: t.title, body: t.body };
   const title = kind.startsWith("sunsynk") || kind === "needs_relink" || kind === "relinked" ? "SunSynk" : plantName ?? "Your plant";
-  // "Grid down" + "Since 01:28." reads as one sentence
-  const body = t.body != null && /^(Since|Between) /.test(t.body)
-    ? cat(t.title, " ", t.body.slice(0, 1).toLowerCase(), t.body.slice(1))
-    : cat(t.title, ". ", t.body);
+  const body = t.body == null ? t.title : cat(t.title, ". ", t.body);
   return { title, body };
 }
 

@@ -4,11 +4,13 @@ CREATE OR REPLACE FUNCTION plants.slice_coverage(p_plant bigint, p_lo bigint, p_
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
+  -- each inverter's minutes, per five minutes: its own, the brand's refill on top only for the
+  -- minutes it lacks, never more than the minutes of the five that fall in the slice (SOLAR-730)
   with own as (
     select i.sn, x.b, sum(x.mn) as mn, sum(x.fn) as fn
       from plants.inverter_info i
       cross join lateral (
-        select r.ts - r.ts % 300 as b, count(*)::double precision as mn, 0::double precision as fn
+        select r.ts - r.ts % 300 as b, count(distinct r.ts - r.ts % 60)::double precision as mn, 0::double precision as fn
           from public.readings r
          where r.sn = i.sn and r.plant_id = p_plant and r.ts >= p_lo and r.ts <= p_cut group by 1
         union all
@@ -16,20 +18,34 @@ AS $function$
          where f.sn = i.sn and f.plant_id = p_plant and f.ts >= p_lo and f.ts <= p_cut) x
      where i.plant_id = p_plant
      group by 1, 2),
-  rec as (
-    select coalesce(sum(greatest(coalesce(m.n, 0), coalesce(f.n, 0))), 0) as n
-      from (select a.ts - a.ts % 300 as b, count(*)::double precision as n from public.agg_minute a
-             where a.plant_id = p_plant and a.ts >= p_lo and a.ts <= p_cut and a.source in ('plantfeed', 'invhistory')
-             group by 1) m
-      full join (select f.ts as b, greatest(f.n - greatest(coalesce(f.n_poller, 0), coalesce(o.n, 0)), 0)
-                                   * least(1.0, (p_cut - p_cut % 60 - f.ts + 60) / 300.0) as n
-                   from public.agg_5m f
-                   left join (select o.b, max(greatest(o.mn, o.fn)) as n from own o group by 1) o on o.b = f.ts
-                  where f.plant_id = p_plant and f.ts >= p_lo and f.ts <= p_cut) f on f.b = m.b)
-  select i.sn, coalesce(sum(greatest(o.mn, o.fn * least(1.0, (p_cut - p_cut % 60 - o.b + 60) / 300.0))), 0) + rec.n
+  mrec as (
+    select i.sn, a.ts - a.ts % 300 as b, count(distinct a.ts - a.ts % 60)::double precision as n
+      from plants.inverter_info i
+      join public.agg_minute a on a.plant_id = p_plant and a.ts >= p_lo and a.ts <= p_cut and a.source in ('plantfeed', 'invhistory')
+     where i.plant_id = p_plant
+       and not exists (select 1 from public.readings r
+                        where r.sn = i.sn and r.plant_id = p_plant
+                          and r.ts >= a.ts - a.ts % 60 and r.ts < a.ts - a.ts % 60 + 60)
+     group by 1, 2),
+  frec as (
+    select f.ts as b, greatest(f.n - greatest(coalesce(f.n_poller, 0), coalesce(o.n, 0)), 0)::double precision as n
+      from public.agg_5m f
+      left join (select o.b, max(greatest(o.mn, o.fn)) as n from own o group by 1) o on o.b = f.ts
+     where f.plant_id = p_plant and f.ts >= p_lo and f.ts <= p_cut),
+  per as (
+    select k.sn, least(greatest(coalesce(o.mn, 0), coalesce(o.fn, 0) * z.fr) + greatest(coalesce(m.n, 0), coalesce(f.n, 0) * z.fr),
+                       5 * z.fr) as n
+      from (select o.sn, o.b from own o
+            union select m.sn, m.b from mrec m
+            union select i.sn, f.b from frec f cross join plants.inverter_info i where i.plant_id = p_plant and f.n > 0) k
+      left join own o on o.sn = k.sn and o.b = k.b
+      left join mrec m on m.sn = k.sn and m.b = k.b
+      left join frec f on f.b = k.b
+      -- the part of the five minutes up to the slice's last minute
+      cross join lateral (select least(1.0, (p_cut - p_cut % 60 - k.b + 60) / 300.0) as fr) z)
+  select i.sn, coalesce(sum(p.n), 0)
     from plants.inverter_info i
-    cross join rec
-    left join own o on o.sn = i.sn
+    left join per p on p.sn = i.sn
    where i.plant_id = p_plant
-   group by i.sn, rec.n
+   group by i.sn
 $function$;
