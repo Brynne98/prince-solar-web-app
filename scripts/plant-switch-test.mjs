@@ -98,10 +98,14 @@ await test('a past day is asked once and kept until its rev changes', async () =
     eq([a.points[0].pv, a.points[0].est, ctx.dayPeak(a, 'pv'), a.figures], [null, false, { t: 7, pv: 1500 }, { pv: 1.5 }]);
     await ctx.fetchDay('2026-11-29', 'r1', 0);
     eq(asks.length, 1);
+    await ctx.fetchDay('2026-11-28', 'r1', 0);
+    await ctx.fetchDay('2026-11-29', 'r1', 0); // another day kept beside it
+    eq(asks.length, 2);
     await ctx.fetchDay('2026-11-29', 'r2', 0); // a refill built the day again
+    await ctx.fetchDay('2026-11-28', 'r1', 0); // an old rev's day is not kept
     await ctx.fetchDay('2026-11-29', 'r2', 1); // a Refresh
     await ctx.fetchDay(); await ctx.fetchDay(); // today: afresh each time
-    eq(asks, [['api_day', '2026-11-29'], ['api_day', '2026-11-29'], ['api_day', '2026-11-29'], ['api_day', null], ['api_day', null]]);
+    eq(asks, [['api_day', '2026-11-29'], ['api_day', '2026-11-28'], ['api_day', '2026-11-29'], ['api_day', '2026-11-28'], ['api_day', '2026-11-29'], ['api_day', null], ['api_day', null]]);
   } finally { globalThis.sbStub.rpc = rpc; }
 });
 

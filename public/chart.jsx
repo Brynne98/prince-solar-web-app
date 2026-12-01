@@ -565,7 +565,8 @@ export function usePickedDay(date, isToday, refreshKey, rev) {
     let alive = true;
     fetchDay(date, rev, refreshKey)
       .then(r => { if (alive) setLoaded({ date, data: r }); })
-      .catch(() => { if (alive) setLoaded({ date, data: { points: [], failed: true } }); });
+      // a failed ask again (a Refresh, a new rev) keeps the day already on screen
+      .catch(() => { if (alive) setLoaded(l => (l && l.date === date && !l.data.failed ? l : { date, data: { points: [], failed: true } })); });
     return () => { alive = false; };
   }, [date, isToday, refreshKey, rev]);
   return loaded;

@@ -304,7 +304,10 @@ function mapDay(api) {
 // change (rev, the answer's dayRev: a refill or a rebuild) or a Refresh (rk).
 function fetchDay(date, rev, rk) {
   const ask = () => getJSON('/api/day' + (date ? '?date=' + date : '')).then(mapDay);
-  return date ? sharedAsk('day:' + date + ':' + (rev || ''), Infinity, rk, ask) : ask();
+  if (!date) return ask();
+  // days kept under another rev are not asked for again: a display left open doesn't pile them up
+  for (const k in shared) if (k.startsWith('day:') && k.split(':')[2] !== (rev || '')) delete shared[k];
+  return sharedAsk('day:' + date + ':' + (rev || ''), Infinity, rk, ask);
 }
 
 // A day series only when it is the day asked for: just past midnight the series on hand can
