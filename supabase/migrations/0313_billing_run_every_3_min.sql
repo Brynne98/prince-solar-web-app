@@ -1,12 +1,27 @@
--- SOLAR-719: billing-run every 2 minutes in its window (odd minutes, 04:01-05:59 UTC, 60 calls; was
--- every 5 minutes, 24 calls). With the card service at 5-10 s a charge, one call starts about 175
--- charges (30 at a time for 40 s): 24 calls held ~4,200 of 5,000 due renewals, 60 hold ~10,000.
--- The window, the card service's load at any moment and each call's budget are unchanged. A call
--- still running when the next starts: the next takes only renewals with no try in flight (each
--- try holds its bill for 10 minutes), so nothing is charged twice; billing.run's lock fences the pick.
--- Odd minutes keep it off :00 and :30 (SOLAR-711).
+-- SOLAR-719: billing-run every 3 minutes in its window (04:01-05:58 UTC, 40 calls; was every 5
+-- minutes, 24 calls). With the card service at 5-10 s a charge, one call starts about 175 charges
+-- (30 at a time for 40 s): 24 calls held ~4,200 of 5,000 due renewals, 40 hold ~7,000. The card
+-- service's load at any moment and each call's budget are unchanged. 3 minutes, not 2: a call ends
+-- inside the edge function's 150 s, so two calls never overlap (an overlap could send one owed
+-- refund or replay one stored notice twice).
+-- billing.next_run_at: the window's last start is 05:58 (was 05:55), so a retry date shown after
+-- 05:55 still counts that morning's last calls.
+-- Off :00 and :30 (SOLAR-711): 1-58/3 is 1, 4, ... 28, 31, ... 58.
 
 begin;
+
+CREATE OR REPLACE FUNCTION billing.next_run_at(p_from timestamp with time zone)
+ RETURNS timestamp with time zone
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+  select case when (p_from at time zone 'UTC')::time < time '04:00'
+                then ((p_from at time zone 'UTC')::date + time '04:00') at time zone 'UTC'
+              when (p_from at time zone 'UTC')::time <= time '05:58' then p_from
+              else ((p_from at time zone 'UTC')::date + 1 + time '04:00') at time zone 'UTC' end
+$function$;
+;
 
 CREATE OR REPLACE FUNCTION private.schedule_jobs()
  RETURNS void
@@ -30,9 +45,10 @@ begin
     ('plant-sync',           '* * * * *',          $c$select private.call_fn('plant-jobs', '{"task":"sync"}', 55000)$c$),
     ('temps',                '* * * * *',          $c$select private.call_fn('history', '{"task":"temps"}', 55000)$c$),
     ('billing-delete',       '4-59/5 * * * *',     $c$select billing.delete_due()$c$),
-    -- every 2 minutes, odd minutes 04:01-05:59 UTC (60 calls; was 24 every 5): at 5-10 s a charge one call
-    -- starts about 175, so 5,000 due renewals fit one window (SOLAR-719)
-    ('billing-run',          '1-59/2 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
+    -- every 3 minutes, 04:01-05:58 UTC (40 calls; was 24 every 5): at 5-10 s a charge one call starts
+    -- about 175, so 5,000 due renewals fit one window. 3 minutes, not 2: a call ends inside 150 s, so
+    -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
+    ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
     -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
     ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000)$c$),
     ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),

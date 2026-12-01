@@ -2593,6 +2593,9 @@ begin
     billing.next_run_at('2026-11-26 15:30+02')::text, '2026-11-27 04:00+00');
   perform pg_temp.eqt('U1 before 04:00 UTC: that morning', billing.next_run_at('2026-11-27 03:00+00')::text, '2026-11-27 04:00+00');
   perform pg_temp.eqt('U1 inside the window: now', billing.next_run_at('2026-11-27 05:10+00')::text, '2026-11-27 05:10+00');
+  -- SOLAR-719: billing-run's last start is 05:58 UTC (1-58/3 4-5)
+  perform pg_temp.eqt('U1 the window''s last call: now', billing.next_run_at('2026-11-27 05:58+00')::text, '2026-11-27 05:58+00');
+  perform pg_temp.eqt('U1 after the last call: next morning', billing.next_run_at('2026-11-27 05:59+00')::text, '2026-11-28 04:00+00');
 exception when others then perform pg_temp.ok('U1 runs', false, sqlerrm);
 end $$;
 

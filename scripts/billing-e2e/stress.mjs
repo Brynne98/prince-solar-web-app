@@ -69,9 +69,9 @@ function moneyErrors(lvl) {
     'events_unprocessed', (select count(*) from billing.payment_events where processed_at is null))`);
 }
 
-/** The daily run as pg_cron calls it (every 2 min, 04:01-05:59 UTC: 60 calls, each cut off at 120 s), back to back.
+/** The daily run as pg_cron calls it (every 3 min, 04:01-05:58 UTC: 40 calls, each cut off at 120 s), back to back.
  *  --calls 24: the window before SOLAR-719 (every 5 min). */
-const WINDOW_CALLS = Number(arg('calls', '60'));
+const WINDOW_CALLS = Number(arg('calls', '40'));
 async function dailyRun(maxCalls = WINDOW_CALLS) {
   const calls = [];
   for (let k = 0; k < maxCalls; k++) {
@@ -98,12 +98,12 @@ S.renewals = async () => {
     const charged = calls.reduce((s, c) => s + c.charged, 0);
     const over = calls.filter((c) => c.ms > 120000).length;
     table(`Renewals due at once: ${n} accounts (stand-in 650 ms, 5% declines)`, [
-      ['calls used (of 24 in the window)', calls.length], ['charges', charged], ['charges/min while running', Math.round(charged / (wall / 60000))],
+      [`calls used (of ${WINDOW_CALLS} in the window)`, calls.length], ['charges', charged], ['charges/min while running', Math.round(charged / (wall / 60000))],
       ['call time', lat(calls.map((c) => c.ms))], ['calls over the 120 s cut-off', over],
       ['renewals paid / open / past due', `${e.paid} / ${e.open} / ${e.past_due}`], ['still due, never charged', e.active_due_now],
       ['double charges (stand-in)', ms.doubles.length], ['bills paid twice', e.bills_paid_twice], ['tries left open', e.tries_open],
       ['deadlocks', d1.deadlocks - d0.deadlocks], ['lock waits peak', lockPeak], ['connections peak', connPeak]]);
-    check(`S-ren-${n}`, `${n} renewals inside the window, no money error`, calls.length <= 24 && over === 0 && e.active_due_now === 0 && ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.renewals_per_sub_gt1 === 0 && d1.deadlocks === d0.deadlocks,
+    check(`S-ren-${n}`, `${n} renewals inside the window, no money error`, calls.length <= WINDOW_CALLS && over === 0 && e.active_due_now === 0 && ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.renewals_per_sub_gt1 === 0 && d1.deadlocks === d0.deadlocks,
       { calls: calls.length, over, e, doubles: ms.doubles.slice(0, 5) });
     cleanup(lvl);
   }
@@ -229,6 +229,7 @@ S.faults = async () => {
     const t0 = performance.now();
     const calls = await dailyRun();
     const leftAfter = Number(q(`select count(*) from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and s.status = 'active' and s.period_end <= now() - interval '1 minute' and not exists (select 1 from billing.invoices i where i.subscription = s.id and i.kind = 'renewal' and i.status = 'paid')`)) - 0;
+    const paidInWindow = Number(q(`select count(*) from billing.invoices i join billing.accounts a on a.id = i.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and i.kind = 'renewal' and i.status = 'paid'`));
     // the next day's window settles what this one left: verify everything again with a healthy stand-in
     await mock('/control', { latency: 0, p5xx: 0, p429: 0, pHang: 0, pDrop: 0, verify5xx: 0 });
     q(`update billing.payment_attempts set claimed_until = now() - interval '1 minute' where status in ('created','pending','unknown')`);
@@ -242,7 +243,7 @@ S.faults = async () => {
     check(`S-fault-${lvl}`, `${label}: no money error, nothing stuck after recovery`, ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.tries_open === 0 && e.active_due_now === 0,
       { e, doubles: ms.doubles.slice(0, 5), next: next.length });
     // SOLAR-719: at 5-10 s a charge every renewal due still fits the one window
-    if (label.startsWith('slow')) check(`S-fault-${lvl}-window`, `${label}: all ${n} charged in one window of ${WINDOW_CALLS} calls`, leftAfter === 0, { leftAfter, calls: calls.length });
+    if (label.startsWith('slow')) check(`S-fault-${lvl}-window`, `${label}: all ${n} paid in one window of ${WINDOW_CALLS} calls`, paidInWindow === n, { paidInWindow, leftAfter, calls: calls.length });
     cleanup(lvl);
   }
 };
