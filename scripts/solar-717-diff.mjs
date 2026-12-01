@@ -2,7 +2,7 @@
 // SOLAR-717 proof, read only: the day graph's old reply (api_history) against the new (api_day),
 // both repeated here as plain SQL (the read-only role may not call functions).
 //
-//   node scripts/solar-717-diff.mjs diff [days=40] [project-ref]
+//   node scripts/solar-717-diff.mjs diff [days=40] [part=i/n] [project-ref]
 //     every plant, today and the last N days, plus 3 days older than the minute table keeps:
 //     the same points, est slots and peaks, and a past day's figures equal to its
 //     plants.day_energy row. Exit 1 on any difference.
@@ -141,7 +141,10 @@ if (mode === 'time') {
   }
 } else if (mode === 'diff') {
   const DAYS = Number(args.find(a => /^\d+$/.test(a)) || 40);
-  const plants = q(`select n.plant, n.answer->>'tz' as tz, (n.answer->>'day')::date::text as today from plants.now n order by 1`);
+  // part=i/n: the i-th of n equal parts of the plants, for runs that must stay short
+  const [pi, pn] = (args.find(a => /^part=\d+\/\d+$/.test(a)) || 'part=1/1').slice(5).split('/').map(Number);
+  const plants = q(`select n.plant, n.answer->>'tz' as tz, (n.answer->>'day')::date::text as today from plants.now n order by 1`)
+    .filter((_, i) => i % pn === pi - 1);
   let bad = 0, n = 0;
   const same = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
   for (const p of plants) {
