@@ -306,6 +306,7 @@
   "plants.now": {
    "part": "state",
    "writers": [
+    "supabase/schemas/functions/plants/bump.sql",
     "supabase/schemas/functions/plants/now_save.sql"
    ]
   },
