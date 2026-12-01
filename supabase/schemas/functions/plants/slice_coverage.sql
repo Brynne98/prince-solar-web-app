@@ -37,7 +37,7 @@ AS $function$
                        5 * z.fr) as n
       from (select o.sn, o.b from own o
             union select m.sn, m.b from mrec m
-            union select i.sn, f.b from frec f cross join plants.inverter_info i where i.plant_id = p_plant) k
+            union select i.sn, f.b from frec f cross join plants.inverter_info i where i.plant_id = p_plant and f.n > 0) k
       left join own o on o.sn = k.sn and o.b = k.b
       left join mrec m on m.sn = k.sn and m.b = k.b
       left join frec f on f.b = k.b
