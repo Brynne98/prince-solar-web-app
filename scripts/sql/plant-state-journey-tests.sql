@@ -698,7 +698,7 @@ do $$
 declare zn text := (select tz.z from tz); t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz);
         d date := public.today_tz((select tz.z from tz)); g date; s jsonb; f jsonb; b jsonb; x record; due1 timestamptz; due2 timestamptz;
         p bigint := pg_temp.plant('990715101', 'Figs'); q bigint := pg_temp.plant('990715102', 'Figs2');
-        lt date; want numeric; n int;
+        lt date; want numeric; n int; rev text;
 begin
   update public.plant_config set tariff_import = 3 where plant_id = p;
   perform pg_temp.inv(p, 'FG1');
@@ -740,8 +740,12 @@ begin
     and f->'days'->0->>0 = (d - 29)::text, (f->'days'->29)::text);
   perform pg_temp.ok('SOLAR-715 the answer keeps the trends where the screens read them', s->'trends'->'today' is not null and f->'trends' is null, s->>'trends');
   -- a day row built again (a refill, the brand's finished row) is counted at the next build
+  rev := s->>'dayRev';
   update plants.day_energy set pv = 20, built_at = clock_timestamp() where plant_id = p and day = d - 1;
   s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-717 a rebuilt day row changes the past days'' stamp', rev ~ '^[0-9a-f]{8}$' and s->>'dayRev' <> rev,
+    format('%s then %s', rev, s->>'dayRev'));
+  rev := s->>'dayRev';
   perform pg_temp.ok('SOLAR-715 a changed day row reaches the figures at the next build',
     (s->'figures'->'days'->28->>1)::numeric = 20, (s->'figures'->'days'->28)::text);
   -- the base is kept between builds: worked out once a day
@@ -749,6 +753,7 @@ begin
   perform pg_temp.st(p, t + 120);
   perform pg_temp.ok('SOLAR-715 the finished days are kept between builds',
     (select base->>'v' = b->>'v' and base->>'day' = d::text from plants.now where plant = p));
+  perform pg_temp.ok('SOLAR-717 no rebuilt day: the stamp stays', (select answer->>'dayRev' from plants.now where plant = p) = rev);
   -- midnight: the build that turns the day counts yesterday, built from its minutes at once
   delete from plants.day_energy where plant_id = p and day = d;
   s := pg_temp.st(p, d0 + 86400 + 30);
@@ -757,6 +762,7 @@ begin
     (select base->>'day' from plants.now where plant = p) = (d + 1)::text and f->'days'->28->>0 = d::text
     and abs((f->'days'->28->>1)::numeric - 1.2) < 0.0001 and f->'days'->29->>0 = (d + 1)::text, (f->'days'->28)::text);
   perform pg_temp.ok('SOLAR-715 midnight: yesterday''s row made by the build', exists (select 1 from plants.day_energy e where e.plant_id = p and e.day = d));
+  perform pg_temp.ok('SOLAR-717 midnight: yesterday''s new row changes the stamp, so a kept yesterday is asked again', s->>'dayRev' <> rev);
   perform pg_temp.ok('SOLAR-715 midnight: a new day has no today yet', f->'today' = 'null' and (f->'days'->29->>1)::numeric = 0, f->>'today');
   -- the 5-minute work at each plant's own second of the 5 minutes
   perform pg_temp.st(q, t);
