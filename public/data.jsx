@@ -1,7 +1,8 @@
 // ============================================================================
 // data.jsx — LIVE data layer. Fetches the local Node server (server.js), which
 // proxies SunSynk Connect, and maps the responses into the shapes the UI uses.
-//   /api/overview          -> snapshot  { updated, plant, aggregate, inverters }
+//   /api/overview          -> snapshot  { updated, plant, aggregate, state }
+//   /api/inverters         -> Equipment's inverter list (withInverters)
 //   /api/history?date=     -> day series { points:[{t,pv,load,batt,grid,soc}], figures }
 // (Field names mirror API.md; the old mock generators were removed.)
 // ============================================================================
@@ -46,6 +47,7 @@ export const setCurrentPlant = (id, currency, tz) => {
 
 const ROUTES = {
   '/api/overview':         () => ['api_overview', {}],
+  '/api/inverters':        () => ['api_inverters', {}],
   '/api/history':          (q) => ['api_history', { p_date: q.date || null }],
   '/api/history/earliest': () => ['api_history_earliest', {}],
   '/api/data/days':        () => ['api_data_days', {}],
@@ -175,51 +177,63 @@ function mapInverter(s, st) {
   return out;
 }
 
-// today: the plant's figures from the server (D3), null before the day's first reading (D2)
-function aggregate(invs, totals, st) {
-  const today = st.today || {};
+// today: the plant's figures from the server (D3), null before the day's first reading (D2).
+// Watts and charge now: the server's live sample (SOLAR-716), null when nothing read.
+function aggregate(st) {
+  const today = st.today || {}, live = st.live || {};
   // energy can't be below 0: a negative counter reads 0 on every card at once (SOLAR-714)
   const day = (k) => (!st.today ? null : today[k] == null || k === 'saved' ? today[k] : Math.max(0, today[k]));
-  const n = invs.length || 1;
-  const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
-  const temps = invs.map((x) => x.battTemp).filter((t) => t != null && t > -50 && t <= 120);
-  const gf = invs.find((x) => x.gridFreq > 0);
-  const r1 = (v) => Math.round(v * 10) / 10; // 1-decimal (kills float-sum artifacts like 18.29999)
   return {
-    pvNow: totals.pv != null ? totals.pv : sum((x) => x.pvNow),
+    pvNow: live.pv ?? null,
     pvToday: day('pv'),
-    pvTotal: r1(sum((x) => x.pvTotal)),
     // null when no inverter's battery answered this minute (stored as unknown, SOLAR-231)
-    battSoc: totals.soc != null ? totals.soc
-      : invs.some((x) => x.battSoc != null) ? Math.round(sum((x) => x.battSoc) / invs.filter((x) => x.battSoc != null).length) : null,
-    battPower: totals.batteryPower != null ? Math.abs(totals.batteryPower) : null,
+    battSoc: live.soc ?? null,
+    battPower: live.batt != null ? Math.abs(live.batt) : null,
     // charging, discharging, idle or unknown, and time to empty or full: the server's (B1, B2)
     battState: st.battery ? st.battery.dir : 'unknown',
     battToEmpty: st.battery ? st.battery.toEmpty : null,
     battToFull: st.battery ? st.battery.toFull : null,
-    battVoltage: r1(sum((x) => x.battVolt) / n),
-    battCurrent: r1(sum((x) => x.battCurrent)),
-    battTemp: temps.length ? r1(temps.reduce((a, b) => a + b, 0) / temps.length) : (invs[0] ? invs[0].battTemp : 0),
     battChgToday: day('chg'),
     battDischgToday: day('dischg'),
-    battChgTotal: r1(sum((x) => x.chgTotal)),
-    battDischgTotal: r1(sum((x) => x.dischgTotal)),
-    gridPower: totals.grid != null ? totals.grid : sum((x) => x.grid),
+    gridPower: live.grid ?? null,
     // the server's grid now (G1): true On, false Off, null not known
     gridPresent: st.grid ? { on: true, off: false }[st.grid.now] ?? null : null,
     gridFromToday: day('imp'),
-    gridFromTotal: r1(sum((x) => x.gridFromTotal)),
     gridToToday: day('exp'),
-    gridToTotal: r1(sum((x) => x.gridToTotal)),
     // today's saved and independence: one formula, the server's (D3)
     savedToday: day('saved'),
     independenceToday: day('independence'),
+    loadNow: live.load ?? null,
+    loadToday: day('load'),
+  };
+}
+
+// Equipment's inverter list (api_inverters, SOLAR-716): asked only there, laid over the snapshot
+// with the figures only Equipment shows
+function withInverters(snap, list) {
+  const st = snap.state || {};
+  // past the plant's midnight, a reading from before it has no today counters (D2), as the
+  // snapshot's own today turns at once (dayTurned) while this list waits for its next answer
+  const from = st.nextMidnight && Date.now() >= st.nextMidnight * 1000 ? st.nextMidnight * 1000 : null;
+  const invs = (list || []).map(s => mapInverter(s, (st.inverters || {})[s.sn]))
+    .map(i => from == null || (i.readAt != null && i.readAt >= from) ? i
+      : { ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null,
+          strings: i.strings.map(x => ({ ...x, today: null })) });
+  const n = invs.length || 1;
+  const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
+  const gf = invs.find((x) => x.gridFreq > 0);
+  const r1 = (v) => Math.round(v * 10) / 10; // 1-decimal (kills float-sum artifacts like 18.29999)
+  return { ...snap, inverters: invs, aggregate: { ...snap.aggregate,
+    battVoltage: r1(sum((x) => x.battVolt) / n),
+    battCurrent: r1(sum((x) => x.battCurrent)),
+    battChgTotal: r1(sum((x) => x.chgTotal)),
+    battDischgTotal: r1(sum((x) => x.dischgTotal)),
     gridFreq: gf ? gf.gridFreq : (invs[0] ? invs[0].gridFreq : 0),
     gridPf: invs[0] ? invs[0].gridPf : 0,
-    loadNow: totals.load != null ? totals.load : sum((x) => x.load),
-    loadToday: day('load'),
-    loadTotal: r1(sum((x) => x.loadTotal)),
-  };
+  } };
+}
+async function fetchInverters() {
+  return getJSON('/api/inverters');
 }
 
 async function fetchSnapshot() {
@@ -229,13 +243,12 @@ async function fetchSnapshot() {
   const api = await getJSON('/api/overview');
   // the plant's one answer (plants.now, SOLAR-705): every state word, the day, today's figures
   const st = api.state || {};
-  const inverters = (api.inverters || []).map(s => mapInverter(s, (st.inverters || {})[s.sn]));
   // Battery capacity and reserve are not derived here (SunSynk under-reports Ah/V) —
   // they come from app_config via api_overview, which is also what the phone alerts
   // read. Pass them straight through; null until the first snapshot lands.
   if (api.config && api.config.currency) plantNow.currency = api.config.currency;
   const cfg = api.config || {};
-  const agg = aggregate(inverters, api.totals || {}, st);
+  const agg = aggregate(st);
   // the plant's day and its next midnight, from the server (D1); a reading's day joins the
   // date bar's list of days (SOLAR-648)
   // past the plant's midnight with an answer built before it (the minute's job runs at 00:00):
@@ -267,7 +280,6 @@ async function fetchSnapshot() {
       decided: cfg.featuresSource != null && cfg.featuresSource !== 'default',
       banks: cfg.batteryBanks || 'per-inverter',
     },
-    inverters,
   };
 }
 
@@ -553,4 +565,4 @@ function emptyText(days, fallback) {
   return fallback || 'No data for this range yet.';
 }
 
-export { aggregate, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
+export { aggregate, withInverters, fetchInverters, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };

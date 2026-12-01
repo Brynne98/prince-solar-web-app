@@ -9,7 +9,7 @@ import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickM
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchPushPrefs, fetchStringHealth, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress } from './data.jsx';
+import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -404,7 +404,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
               <FsEnterIcon /><span>Fullscreen</span>
             </button>
           }>POWER FLOW</SectionTitle>}
-          <PowerFlow agg={a} inverters={snap.inverters.filter(i => i.status === 'online').length} total={snap.inverters.length} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime(), Date.now()) : null}
+          <PowerFlow agg={a} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime(), Date.now()) : null}
             pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime(), Date.now()) : null} />
         </Card>
       </div>
@@ -1980,8 +1980,20 @@ function EquipmentDetailed({ st, snap, health, now, refreshKey }) {
   );
 }
 
-function InvertersTab({ snap, today, refreshKey }) {
+function InvertersTab({ snap: plant, today, refreshKey }) {
   const now = useNow(15000);
+  // the inverter list is this tab's own (api_inverters, SOLAR-716), asked with each update
+  // (kept with its plant, so a switch never shows the last plant's inverters)
+  // (the newest ask wins: an older answer landing late is dropped)
+  const [list, setList] = React.useState(null);
+  const asked = React.useRef(0);
+  const loadList = () => {
+    const p = window.CURRENT_PLANT, n = ++asked.current;
+    const keep = (l) => { if (n === asked.current) setList({ p, l }); };
+    fetchInverters().then(keep).catch((e) => isStale(e) || keep([]));
+  };
+  React.useEffect(loadList, [refreshKey]);
+  useUpdates(loadList);
   // Panels: today's share of each string against its usual share by this time (0076). Asked on
   // open, on refresh, on coming back and with the store's update every 10 minutes; the shares move slowly.
   const [health, setHealth] = React.useState(null);
@@ -2003,6 +2015,9 @@ function InvertersTab({ snap, today, refreshKey }) {
   const pickView = (v) => { setView(v); try { localStorage.setItem('synsynk.eqView', v); } catch (e) {} };
 
   const temps = React.useMemo(() => invTemps(hist), [hist]);
+  const mine = list && list.p === window.CURRENT_PLANT ? list.l : null;
+  const snap = React.useMemo(() => mine == null ? null : withInverters(plant, mine), [plant, mine]);
+  if (!snap) return <InvertersSkeleton />;
   const st = equipmentState(snap, health, now, temps);
   const simple = view === 'simple';
   const issues = simple ? simpleIssues(st.issues) : st.issues;

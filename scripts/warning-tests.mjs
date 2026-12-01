@@ -37,8 +37,12 @@ async function snap(name, edit = () => {}) {
   const api = fixture(name);
   api.state = stateOf(api);
   edit(api, Object.fromEntries(api.inverters.map(i => [i.sn, i])), api.state);
+  // the live sample (SOLAR-716) as the recording's totals read, after the case's change
+  const t = api.totals || {};
+  api.state.live ??= { pv: t.pv, load: t.load, grid: t.grid, batt: t.batteryPower, soc: t.soc };
   answer = api;
-  return ctx.fetchSnapshot();
+  // Equipment lays the inverter list (api_inverters) over the snapshot
+  return ctx.withInverters(await ctx.fetchSnapshot(), api.inverters);
 }
 const at = s => new Date(s.updated).getTime(); // judge as of the recorded answer
 const issues = st => st.issues.map(i => i.title);

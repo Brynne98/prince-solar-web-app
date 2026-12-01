@@ -1413,13 +1413,12 @@ function Setup({ links, acct }) {
 }
 
 // The snapshot as it reads the moment the plant's day turns, before the new day's first answer
-// (D2): no figures for today and no trends, here and on each inverter.
+// (D2): no figures for today and no trends.
 const TODAY_KEYS = ['pvToday', 'loadToday', 'gridFromToday', 'gridToToday', 'battChgToday', 'battDischgToday', 'savedToday', 'independenceToday'];
 function dayTurned(s) {
   const a = { ...s.aggregate };
   TODAY_KEYS.forEach(k => { a[k] = null; });
-  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null },
-    inverters: s.inverters.map(i => ({ ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null })) };
+  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null } };
 }
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.

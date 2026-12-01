@@ -162,7 +162,7 @@ await test('Where it went: no unlabelled kWh, one clamp, one rounding, nothing g
   // Sent out 3.0, solar 1.0, discharged 1.0: the rows add up to 3.0
   eq(rowsOf(valid({ pvGrid: 1, battGrid: 2 }, { exp: 3, dischg: 1 }), 'out'), [['Solar', 1], ['Battery', 1], ['Not measured', 1]]);
   // a negative counter reads 0 where Power flow and the cards both read it
-  const agg = ctx.aggregate([], {}, { today: { load: -1, pv: 2, chg: -0.5, saved: -3 } });
+  const agg = ctx.aggregate({ today: { load: -1, pv: 2, chg: -0.5, saved: -3 } });
   eq([agg.loadToday, agg.pvToday, agg.battChgToday, agg.savedToday], [0, 2, 0, -3]);
   // 1004.96 kWh reads the same in Power flow (raw) and on the card
   eq(ctx.fmtEnergyParts(1004.96), ctx.fmtEnergyParts(rowOf(valid({ pvHome: 1004.96 }, { pv: 1004.96, load: 1004.96 }), 'solar', 'Home')));
