@@ -69,8 +69,10 @@ function moneyErrors(lvl) {
     'events_unprocessed', (select count(*) from billing.payment_events where processed_at is null))`);
 }
 
-/** The daily run as pg_cron calls it (every 5 min, 04:00-05:55 UTC: 24 calls, each cut off at 120 s), back to back. */
-async function dailyRun(maxCalls = 24) {
+/** The daily run as pg_cron calls it (every 2 min, 04:01-05:59 UTC: 60 calls, each cut off at 120 s), back to back.
+ *  --calls 24: the window before SOLAR-719 (every 5 min). */
+const WINDOW_CALLS = Number(arg('calls', '60'));
+async function dailyRun(maxCalls = WINDOW_CALLS) {
   const calls = [];
   for (let k = 0; k < maxCalls; k++) {
     const t0 = performance.now();
@@ -239,6 +241,8 @@ S.faults = async () => {
       ['double charges (stand-in)', ms.doubles.length], ['bills paid twice', e.bills_paid_twice], ['wall', `${Math.round((performance.now() - t0) / 1000)} s`]]);
     check(`S-fault-${lvl}`, `${label}: no money error, nothing stuck after recovery`, ms.doubles.length === 0 && e.bills_paid_twice === 0 && e.tries_open === 0 && e.active_due_now === 0,
       { e, doubles: ms.doubles.slice(0, 5), next: next.length });
+    // SOLAR-719: at 5-10 s a charge every renewal due still fits the one window
+    if (label.startsWith('slow')) check(`S-fault-${lvl}-window`, `${label}: all ${n} charged in one window of ${WINDOW_CALLS} calls`, leftAfter === 0, { leftAfter, calls: calls.length });
     cleanup(lvl);
   }
 };
