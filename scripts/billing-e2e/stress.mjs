@@ -238,8 +238,8 @@ S.faults = async () => {
     const leftAfter = Number(q(`select count(*) from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and s.status = 'active' and s.period_end <= now() - interval '1 minute' and not exists (select 1 from billing.invoices i where i.subscription = s.id and i.kind = 'renewal' and i.status = 'paid')`)) - 0;
     const paidInWindow = Number(q(`select count(*) from billing.invoices i join billing.accounts a on a.id = i.account join auth.users u on u.id = a.user_id where u.email like '${tag(lvl)}' and i.kind = 'renewal' and i.status = 'paid'`));
     // the renewals not paid in the window, with their tries (what stopped them)
-    const unpaid = paidInWindow === n || !label.startsWith('slow') ? null : L.qj(`select json_agg(x) from (select s.status sub, i.status bill,
-      (select json_agg(json_build_object('st', pa.status, 'resp', pa.gateway_response, 'lease_s', round(extract(epoch from pa.claimed_until - now())))) from billing.payment_attempts pa where pa.invoice = i.id) tries
+    const unpaid = paidInWindow === n || !label.startsWith('slow') ? null : L.qj(`select jsonb_agg(x) from (select s.status sub, i.status bill,
+      (select jsonb_agg(jsonb_build_object('st', pa.status, 'resp', pa.gateway_response, 'lease_s', round(extract(epoch from pa.claimed_until - now())))) from billing.payment_attempts pa where pa.invoice = i.id) tries
       from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id
       left join billing.invoices i on i.subscription = s.id and i.kind = 'renewal'
       where u.email like '${tag(lvl)}' and coalesce(i.status, '') <> 'paid' limit 5) x`);
