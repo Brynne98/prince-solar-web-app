@@ -149,6 +149,12 @@ for (let i = 1; i <= 12; i++) {
   ACCOUNTS[`live${i}@mock`] = { plants: [id] };
 }
 
+// A dead sign-in on demand (SOLAR-733): this login's password signs in, its token runs out
+// after a minute, and SunSynk refuses to renew it. Signing in again works for another minute.
+const REFUSED = "refused@mock";
+PLANTS[6025] = { ...PLANTS[6005], name: "Refused home", inverters: [{ ...PLANTS[6005].inverters[0], sn: "R6025A" }] };
+ACCOUNTS[REFUSED] = { plants: [6025] };
+
 // ---------------------------------------------------------------------------
 // Time helpers
 // ---------------------------------------------------------------------------
@@ -429,9 +435,10 @@ export function handle({ method, path, query: q, auth = "", body = "", idOffset 
   if (path === "/oauth/token" && method === "POST") {
     let b = {};
     try { b = JSON.parse(body || "{}"); } catch { /* empty */ }
-    const user = b.grant_type === "refresh_token" ? String(b.refresh_token || "").replace(/^rt:/, "") : String(b.username || "");
-    if (!ACCOUNTS[user] || (b.grant_type === "password" && !b.password)) return ok(null, { msg: "username or password error" });
-    return ok({ access_token: `at:${user}`, refresh_token: `rt:${user}`, token_type: "bearer", expires_in: 604800, scope: "all" });
+    const renewal = b.grant_type === "refresh_token";
+    const user = renewal ? String(b.refresh_token || "").replace(/^rt:/, "") : String(b.username || "");
+    if (!ACCOUNTS[user] || (b.grant_type === "password" && !b.password) || (renewal && user === REFUSED)) return ok(null, { msg: "username or password error" });
+    return ok({ access_token: `at:${user}`, refresh_token: `rt:${user}`, token_type: "bearer", expires_in: user === REFUSED ? 60 : 604800, scope: "all" });
   }
 
   const user = auth.replace(/^Bearer\s+/i, "").replace(/^at:/, "");

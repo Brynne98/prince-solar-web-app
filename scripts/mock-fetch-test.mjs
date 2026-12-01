@@ -19,6 +19,15 @@ assert.equal(r.body.data.access_token, 'at:export@mock');
 r = await json(post({ username: 'nobody@mock', password: 'x', grant_type: 'password' }));
 assert.equal(r.body.data, null, 'unknown login refused');
 
+// refused@mock (SOLAR-733): signs in, its token runs out after a minute, and the renewal is refused
+r = await json(post({ username: 'refused@mock', password: 'x', grant_type: 'password' }));
+assert.equal(r.body.data?.access_token, 'at:refused@mock', 'refused@mock signs in');
+assert.equal(r.body.data.expires_in, 60);
+r = await json(post({ refresh_token: 'rt:refused@mock', grant_type: 'refresh_token' }));
+assert.equal(r.body.data, null, 'its renewal is refused');
+const own = (await json(get('/plants', 'at:refused@mock'))).body.data.infos.map((p) => p.id);
+assert.deepEqual(own, [6025 + MOCK_PLANT_OFFSET], 'a plant no other login holds');
+
 // a paged list keeps its query (export@mock: page size 1, two plants), ids moved up
 const p1 = (await json(get('/plants?page=1&limit=10', 'at:export@mock'))).body.data;
 const p2 = (await json(get('/plants?page=2&limit=10', 'at:export@mock'))).body.data;
