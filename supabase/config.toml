@@ -415,10 +415,6 @@ verify_jwt = false
 # PostHog's alert webhook (SOLAR-336): no Supabase session; checks a shared key header.
 verify_jwt = false
 
-[functions.health]
-# Outside uptime check (SOLAR-469): no session; answers only ok and minutes.
-verify_jwt = false
-
 [functions.resend-webhook]
 # Resend's bounce and complaint webhook (SOLAR-679 F13): no session; checks the Svix signature.
 verify_jwt = false

@@ -1,14 +1,15 @@
 // Error emails to admin@ (SOLAR-682; rules E1-E7 in reports/rework-step-4-messages.md). Two callers:
 // - PostHog's error-tracking destination, on a new or reopened issue, with the ERROR_ALERT_KEY
 //   secret in x-alert-key (verify_jwt is off for this function). A web-app issue is counted: a new
-//   one as a failure (E1), a reopened one like any other note (E3). A function's issue is counted
+//   one as a failure (E1), a reopened one like any other note (E3); one from an older release than
+//   this (app_version, a cached copy) as a note that is never mailed on its own (SOLAR-711). A function's issue is counted
 //   already, by errors.ts, before PostHog's hourly cap.
 // - cron (error-mail, every minute, the service key): sends the one email error_mail_take says is
 //   due. Directly through the email sender, not the owner queue, so a stuck queue can't hide its
 //   own errors. Nothing is sent unless NOTIFY_LIVE is "1" and RESEND_API_KEY is set.
 import { timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
-import { noteError, serve } from "../_shared/errors.ts";
+import { APP_VERSION, noteError, serve } from "../_shared/errors.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
 import { errorMail, type ErrorItem, FROM_ALERTS } from "../_shared/email.ts";
@@ -43,8 +44,11 @@ serve("error-alert", async (req) => {
     if (!trigger) return reply(400, { error: "trigger must be created or reopened" });
     if (String(b!.function ?? "")) return reply(200, { ok: true, counted: false });   // counted by errors.ts
     const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+    // the web app's release on the error (SOLAR-711): from a cached older copy, counted but never
+    // mailed on its own; no version sent keeps the rule before
+    const oldApp = !!b!.app_version && str(b!.app_version, 40) !== APP_VERSION;
     await rpc("error_notes_add", { p_notes: [{ fn: "web", kind: str(b!.name, 200) || "Unnamed error", n: 1,
-      crashed: trigger === "created", sample: str(b!.description, 300) || null,
+      crashed: trigger === "created" && !oldApp, old_app: oldApp, sample: str(b!.description, 300) || null,
       // PostHog sends a failed call again: its event id makes the second one count nothing
       ref: b!.id ? `posthog:${str(b!.id, 90)}` : null }] });
     return reply(200, { ok: true, counted: true });

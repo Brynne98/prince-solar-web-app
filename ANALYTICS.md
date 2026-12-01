@@ -109,13 +109,13 @@ history was deleted went out). `sunsynk_calls_counted` (SOLAR-468): once a day f
 `edge:poll`, no person; yesterday's SunSynk calls, failed calls, calls per plant and slowest
 poll run, from `private.sunsynk_calls` (0178). No user data.
 
-Job checks (SOLAR-428, `job-check`, every 5 min from pg_cron, 0180), no person:
-`job_check_failed` and `job_check_recovered` once each time a check changes state, as
-`edge:<job>` (`edge:poll`, `edge:notify`, `edge:sunsynk`, `edge:<cron job name>`), with
-`check` (`poll:s<n>`, `cron:<job>`, `sunsynk`, `kind-not-set-up:email`) and its numbers; a cron
-failure carries the first 200 characters of pg_cron's message, emails masked.
-`call:<fn>` (SOLAR-472): the last answered timed call to poll, notify, billing, history
-or job-check was not 2xx, timed out, or had no answer 2 min past its
+Job checks (SOLAR-428, `job-check`, every 5 min from pg_cron, 0180) send no PostHog events since
+SOLAR-711: each check's state is in `private.job_checks` (read by the admin health page, SOLAR-712)
+and alarms through Better Stack's job_check heartbeat (DEPLOY.md, Paging). The checks:
+`poll:s<n>`, `cron:<job>` (failed twice in a row, or missed; a failure carries the first 200
+characters of pg_cron's message, emails masked), `vendor`.
+`call:<fn>` (SOLAR-472): the last two answered timed calls to poll, notify, billing, history
+or job-check were not 2xx, timed out, or had no answer 2 min past their
 timeout. The cron jobs call through `private.call_fn` (0181), which keeps each pg_net
 request id in `private.fn_calls`, joined to `net._http_response`. `signin-email`
 (SOLAR-469): a sign-in email sent in the last hour was UNDELIVERABLE, REJECTED or EXPIRED
@@ -125,9 +125,6 @@ in Infobip's email logs (`INFOBIP_API_KEY`, `INFOBIP_BASE_URL`); recovers after 
 with `kinds` (kind, waiting, oldest).
 `partitions:readings` / `partitions:strings` (0249, as `edge:ensure-partitions`): the table has
 day partitions for fewer than 6 UTC days from today (made 7 ahead), with `days_covered`.
-`job_check_ran` once a run as `edge:job-check`, with the checks still failing. PostHog
-alerts: "Timed job failed or recovered" (hourly) and "Job check stopped running" (no run
-in 15 min).
 
 Not sent on purpose: menu opens, hovers, day arrows after the first, chart series toggles.
 
@@ -148,8 +145,11 @@ Not sent on purpose: menu opens, hovers, day arrows after the first, chart serie
   function right is missing (SOLAR-536). A 5xx from
   sign-in, sign-up or a reset request is reported as `rpc: auth` (often a failed sign-in
   email). 4xx refusals and no connection are not sent.
-- Outside: an uptime service calls `/functions/v1/health` every 5 min and emails admin@ on a
-  503 (database down, or job-check silent over 15 min) (SOLAR-469). It sees no user data.
+- Outside: Better Stack's job_check heartbeat (no beat: job-check, pg_cron or the database
+  stopped) and its uptime check of the app's page (DEPLOY.md, Paging; SOLAR-711).
+- Old app: the web app sends `x-app-version` with each call to our functions. A crash from a
+  signed-in call of another release, or a PostHog issue whose `app_version` is older, is counted
+  but never mailed on its own (SOLAR-711).
 - Web: a page that throws while drawing shows "This page stopped working" with Reload
   (`PageBoundary`, `app.jsx`); the crash is reported with its component stack. A red toast
   sends `error_toast_shown` (SOLAR-588). No "Report this" link on either since SOLAR-588.
@@ -169,7 +169,7 @@ Not sent on purpose: menu opens, hovers, day arrows after the first, chart serie
   that left the 14-day window unfilled; their count).
 - Alerts: a new or reopened issue calls `error-alert` (PostHog webhook with the
   `x-alert-key` secret header, `ERROR_ALERT_KEY`), which emails admin@theronprince.co.za.
-  The insight alerts above and "Web app errors jumped" email admin@ from PostHog.
+  "Web app errors jumped" emails admin@ from PostHog.
 - `app_version` is the release. The functions' copy in `_shared/errors.ts` must match
   `public/config.js`; `npm test` fails when it doesn't.
 

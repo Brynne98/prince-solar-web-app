@@ -29,7 +29,6 @@
 // Deliberately NOT ported: the gzipped `raw` payload table. It was 46 MB of the
 // 96 MB SQLite file, has no dashboard consumer, and may embed account identifiers.
 import { noteError, reportError, serve, track } from "../_shared/errors.ts";
-import { heartbeat } from "../_shared/heartbeat.ts";
 import { db, rpc } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
 import { type Account, saveAllCalls } from "../_shared/brands/index.ts";
@@ -138,8 +137,7 @@ serve("poll", async (req) => {
       if (!jobs.length) {
         times.jobsRead = Date.now();
         logged = true;
-        await Promise.all([tallyCalls(spec, 0, 0, ts), logRun(spec, ts, times, []),
-          spec.shard === 0 && !spec.account ? heartbeat("reader") : null]);
+        await Promise.all([tallyCalls(spec, 0, 0, ts), logRun(spec, ts, times, [])]);
         return json({ ok: true, ts, ...spec, accounts: 0, note: "no accounts in this shard" });
       }
     }
@@ -172,8 +170,6 @@ serve("poll", async (req) => {
     if ((marked as any)?.error) noteError("login_outcomes_failed", new Error(`login_outcomes: ${(marked as any).error}`), { hourly: true });
 
     const ok = results.filter((r) => !r.error);
-    // F12: the reader's heartbeat, once a minute from shard 0 when a login was read
-    if (spec.shard === 0 && !spec.account && ok.length > 0) await heartbeat("reader");
     return json({
       ok: ok.length > 0,
       ts,

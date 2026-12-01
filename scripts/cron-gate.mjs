@@ -67,6 +67,7 @@ const EDGE = {
   // each reader group is its own call with its own 8 s: one step per group, its start mark and one
   // login's save with it (rolled back)
   poll: Array.from({ length: Number(shards) }, (_, g) => svc(`begin;
+      select public.poll_run_arrived(extract(epoch from date_trunc('minute', now()))::bigint, ${g}, ${shards});
       select public.poll_run_started(extract(epoch from date_trunc('minute', now()))::bigint, ${g}, ${shards});
       select count(*) from public.poll_jobs_v2(${g}, ${shards});
       select public.poll_commit_v2('{}'::jsonb, (select id from plants.logins where status = 'ok' order by id limit 1),
@@ -99,13 +100,15 @@ if (jobs.length < 10 || jobs.length !== given) {
 
 // a job's own SQL that calls an edge function (reader_watch) runs with the call kept, not sent: a local
 // stack has no function URL to call, and the call itself is the edge function's step above
-const stubCalls = (sql) => /call_fn|reader_watch/.test(sql)
+const stubCalls = (sql) => /call_fn|reader_watch|reader_call/.test(sql)
   ? `create or replace function private.call_fn(p_path text, p_body jsonb default '{}', p_timeout_ms int default 55000)
        returns bigint language sql as $f$ select 1::bigint $f$; ${sql}`
   : sql;
 // a job whose own SQL waits for its second: its work at that second (the minute loop's looks are reader_watch)
 const OWN = {
   'reader-watch': `select private.reader_watch(date_trunc('minute', now()) + interval '9 seconds')`,
+  // the reader's calls at 50 s for the next minute (SOLAR-711)
+  reader: `select private.reader_call(date_trunc('minute', now()) + interval '1 minute')`,
 };
 const later = [];
 // No cron call may hold pg_net's queue (SOLAR-690): every job reaches its edge function through

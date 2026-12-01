@@ -76,7 +76,9 @@ function send(fn: string, e: unknown, userId: string | null, handled: boolean, p
 
 // Every error is also counted in our own database (SOLAR-682 E5), before the hourly cap below:
 // error_mail_take (error-alert) decides from the counts which email admin@ gets.
-type Count = { fn: string; kind: string; n: number; crashed?: boolean; sample: string };
+// old_app: from a cached copy of the web app older than this release (SOLAR-711): counted, never mailed
+// on its own.
+type Count = { fn: string; kind: string; n: number; crashed?: boolean; old_app?: boolean; sample: string };
 const sample = (e: unknown) => scrub(e instanceof Error ? e.message : String(e)).slice(0, 300);
 async function count(rows: Count[]): Promise<void> {
   const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -87,10 +89,16 @@ async function count(rows: Count[]): Promise<void> {
   }).then((r) => r.body?.cancel(), () => {});   // the database down: PostHog and the log still have it
 }
 
-export async function reportError(fn: string, e: unknown, userId: string | null = null): Promise<void> {
+export async function reportError(fn: string, e: unknown, userId: string | null = null, oldApp = false): Promise<void> {
   const err = e instanceof Error ? e : new Error(String(e));
-  await Promise.all([send(fn, e, userId, false), count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: true, sample: sample(e) }])]);
+  await Promise.all([send(fn, e, userId, false, oldApp ? { old_app: true } : {}),
+    count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp, old_app: oldApp, sample: sample(e) }])]);
 }
+
+// A signed-in call from a web app of another release (x-app-version, public/link.jsx): a cached old
+// copy. A copy from before SOLAR-711 sends no version at all. Server calls (cron, webhooks) carry no user.
+export const fromOldApp = (req: Request, userId: string | null) =>
+  userId != null && req.headers.get("x-app-version") !== APP_VERSION;
 
 // Caught failures (SOLAR-336): a refund Paystack refused, a the brand 502, a Resend
 // refusal. Noted as they happen, sent when the request ends (serve), one report per kind
@@ -225,7 +233,8 @@ async function run(fn: string, handler: (req: Request) => Response | Promise<Res
   try {
     return await handler(req);
   } catch (e) {
-    await reportError(fn, e, await userOf(req));
+    const user = await userOf(req);
+    await reportError(fn, e, user, fromOldApp(req, user));
     throw e;
   }
 }

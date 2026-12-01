@@ -66,6 +66,27 @@ begin
     st = 'back:false once:null shards:true single:null twice:true', st);
 end $$;
 
+-- 0307: an error from a cached older copy of the app is counted, never mailed on its own
+do $$
+declare t timestamptz := now();
+begin
+  delete from private.error_notes; delete from private.error_mailed; delete from private.error_mail_state;
+  perform public.error_notes_add(jsonb_build_array(
+    jsonb_build_object('fn', 'web', 'kind', 'OldErr', 'n', 1, 'crashed', true, 'old_app', true, 'sample', 'x'),
+    jsonb_build_object('fn', 'link', 'kind', 'crash:TypeError', 'n', 3, 'crashed', false, 'old_app', true, 'sample', 'y')));
+  perform pg_temp.ok('A3 an old app''s crash is stored as not crashed, marked old',
+    (select bool_and(not crashed and old_app) from private.error_notes) and (select count(*) from private.error_notes) = 2);
+  perform public.error_mail_take(t);
+  perform pg_temp.ok('A4 neither an old app''s crash nor its repeats open an error email',
+    (select window_start from private.error_mail_state) is null);
+  perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'web', 'kind', 'NewErr', 'n', 1, 'crashed', true, 'sample', 'z')));
+  perform public.error_mail_take(t + interval '1 second');
+  perform pg_temp.ok('A5 a new error of this release opens one',
+    (select window_start from private.error_mail_state) is not null);
+  perform pg_temp.ok('A6 the email names the new error only',
+    (select string_agg(i->>'kind', ',') from jsonb_array_elements(public.error_mail_take(t + interval '11 minutes')->'items') i) = 'NewErr');
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; bad int := 0;

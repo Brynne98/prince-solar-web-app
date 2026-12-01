@@ -25,13 +25,15 @@ import { sb } from './sb.js';
 import { pageClock } from './plant-store.mjs';
 const withTimeout = (call, ms) => Promise.race([call,
   new Promise(r => setTimeout(() => r({ data: null, error: { message: 'timed out' } }), ms))]);
-// A POST to one of our Edge Functions as the signed-in user: [response, its JSON or {}].
+// A POST to one of our Edge Functions as the signed-in user: [response, its JSON or {}]. x-app-version:
+// a crash a cached old copy of the app causes is not mailed (errors.ts, SOLAR-711).
 const edgePost = async (path, body, signal) => {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) throw new Error('Your session ended. Sign in again.');
   const res = await fetch(`${window.SUNSYNK_CONFIG.url}/functions/v1/${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: window.SUNSYNK_CONFIG.key },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: window.SUNSYNK_CONFIG.key,
+               'x-app-version': window.APP_VERSION },
     body: JSON.stringify(body),
     signal,
   });

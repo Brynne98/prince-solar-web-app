@@ -19,15 +19,24 @@ begin
       from private.fn_calls f
       left join net._http_response r on r.id = f.id
      where f.at > now() - interval '5 hours'
-  ), last as (
-    select distinct on (fn, shard) *
+  ), decided as (
+    select c.*, row_number() over (partition by fn, shard order by at desc) as rn
       from c
      where answered or at < now() - timeout_ms * interval '1 millisecond' - interval '2 minutes'
-     order by fn, shard, at desc
+  ), last as (
+    select * from decided where rn = 1
+  ), shard_state as (
+    -- 0306 (SOLAR-711): a shard fails when its last two calls were both bad; its last good clears
+    -- it; one bad call alone keeps the state (null)
+    select fn, shard,
+           case when bool_or(bad is not null) filter (where rn = 1) is not true then false
+                when bool_or(bad is not null) filter (where rn = 2) then true end as failing
+      from decided where rn <= 2 group by fn, shard
   )
   select coalesce(jsonb_agg(jsonb_build_object(
            'fn', fns.fn,
-           'failing', (select bool_or(l.bad is not null) from last l where l.fn = fns.fn),
+           'failing', (select case when bool_or(s.failing) then true when bool_and(s.failing is not null) then false end
+                         from shard_state s where s.fn = fns.fn),
            'result', (select string_agg(distinct l.bad, ',') from last l where l.fn = fns.fn),
            'error', (select max(nullif(l.error, '')) from last l where l.fn = fns.fn and l.bad is not null),
            'last_call', (select max(l.at) from last l where l.fn = fns.fn),
