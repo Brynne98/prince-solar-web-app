@@ -124,6 +124,36 @@ begin
   perform pg_temp.ok('R20 ... and writes nothing', not exists (select 1 from public.agg_minute where plant_id = p));
 end $$;
 
+-- SOLAR-688: a save checks this login is still a route to each plant, not only that the plant is
+-- read: a minute read through a login whose route ended is refused while another login's is live
+do $$
+declare ua uuid := gen_random_uuid(); a uuid; la uuid; lb uuid; p bigint; r jsonb; v bigint;
+        ts bigint := (extract(epoch from now())::bigint / 60) * 60 - 60;
+begin
+  insert into auth.users (id, email, created_at, email_confirmed_at) values (ua, 'r688a@x.test', now() - interval '2 days', now() - interval '2 days');
+  insert into billing.accounts (user_id, market, created_at) values (ua, 'ZA', now() - interval '2 days') returning id into a;
+  -- a paying account (one login during the free week): two of its logins list the plant
+  insert into billing.subscriptions (account, price, plan, currency, interval, amount_minor, extra_place_minor, offer,
+                                     status, started_at, billing_day, period_start, period_end)
+  select a, pr.id, pr.plan, 'ZAR', pr.interval, pr.amount_minor, pr.extra_place_minor, pr.offer, 'active', now() - interval '2 days',
+         extract(day from (now() - interval '2 days') at time zone 'Africa/Johannesburg'), now() - interval '2 days', now() + interval '28 days'
+    from billing.prices pr where pr.plan = 'home' and pr.market = 'ZA' and pr.interval = 'month' and pr.offer is null and pr.active_until is null;
+  la := plants.link_login(a, 'sunsynk', 'r688a@x.test', '[{"vendor_id":"r688-1","name":"R688"}]', now() - interval '2 days');
+  lb := plants.link_login(a, 'sunsynk', 'r688b@x.test', '[{"vendor_id":"r688-1","name":"R688"}]', now() - interval '2 days');
+  p := plants.plant_for('sunsynk', 'r688-1');
+  perform billing.set_chosen_plants(a, array[p], now() - interval '2 days');
+  -- the plant leaves the first login's list: that route ends, the second stays
+  update plants.login_plants set gone_at = now() - interval '1 second' where login = la and plant = p;
+  v := (select version from plants.plants where id = p);
+  r := public.poll_commit_v2(jsonb_build_object(p::text, v), la, ts,
+         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', p, 'ts', ts, 'pv_w', 5)), '[]', '[]', null, null);
+  perform pg_temp.ok('SOLAR-688 a save through a login whose route ended is refused while another is live',
+    r->'refused' = jsonb_build_array(p) and not exists (select 1 from public.agg_minute where plant_id = p), r::text);
+  r := public.poll_commit_v2(jsonb_build_object(p::text, v), lb, ts,
+         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', p, 'ts', ts, 'pv_w', 5)), '[]', '[]', null, null);
+  perform pg_temp.ok('SOLAR-688 ... the live login''s save is kept', r->'refused' = '[]'::jsonb, r::text);
+end $$;
+
 -- R13, R14: the fake plants' logins are brand mock; the grid rule is one function
 do $$
 begin
