@@ -224,3 +224,24 @@ Proof:
 - Lines (not tests, generated, migrations): +78 -360; plus 241 SQL lines dropped with the 8 function files.
 
 Still to do: release (c) after control's go (database + functions + frontend: `npm run release` from the clean clone), live check, the 2 Dec 00:00-00:05 midnight timing (`cron.job_run_details` for `now_due_run`), proof on SOLAR-715, Done.
+
+## Step (c) live (1 Dec 2026, 02:00 SAST)
+
+v0.73.1 (main 7384da93, migration 0302; 0301 is billing's lost-dispute), released from the clean clone after billing v0.73.0. Main merged in (no rebase), 0301 renamed 0302, fresh `supabase db reset`, then `node scripts/db-files.mjs`, `npm test`, `npm run test:state`, `npm run test:deno`: all exit 0. GitHub checks green on 7384da93.
+
+Production after release: migration 0302; the 8 dropped functions absent (0 in pg_proc); 45/45 plants with `answer.figures`; no failed cron run.
+
+Live check (desktop light, phone dark; 538820 and 495944): Live Week/Year/Lifetime (36.1 kWh, 5.01 MWh, Saved R13,4k); Equipment "Stored 18.9 of 25.6 kWh", "In · out since installed 2.96 MWh · 2.36 MWh"; Solar 22 Oct (more than 30 days back) Where it went 5.8 / 8.1 / 1.1 / Not measured 0.2 = its day row; Home on 495944; Grid on 495944 shows the off-grid card (its grid is off on purpose).
+
+One 500 seen: `api_string_health` (Equipment strings), 02:00:29 SAST, a statement timeout in the minute the hourly jobs and a checkpoint run. The only one in 24 h; not touched by SOLAR-715. Reported to control, not acted on.
+
+Empty Where it went at phone width: on SOLAR-700's list for the redesign (control, 1 Dec).
+
+## Handover brief: what is left on SOLAR-715 (written 1 Dec 2026, 02:10 SAST)
+
+1. Midnight timing, 2 Dec 00:00-00:05 SAST (control's condition 2 and 3): read only,
+   `select to_char(start_time at time zone 'Africa/Johannesburg','HH24:MI:SS') t, round(extract(epoch from end_time-start_time)*1000) ms, status from cron.job_run_details where command ilike '%now_due_run%' and start_time between '2026-12-01 21:55+00' and '2026-12-01 22:10+00' order by 1`
+   with `supabase db query --remote=pmakzojwhouamawgszrc --read-only`. Also check no plant shows yesterday's base with today's slice: every `plants.now.base->>'day'` = `answer->>'day'` after 00:01, and `plants.day_energy` has a 1 Dec row for every plant with 1 Dec minutes. Compare with the (b) numbers above; 500-plant projection: all plants in one zone rebuild base and yesterday's row in the 00:00 run.
+2. Put the proof on SOLAR-715 (Plane, workspace brynne98, project Prince Solar): (a), (b), (c) and the midnight numbers, short, Brynne's style. Then move SOLAR-715 to Done and tell control (mcp:7d50e540-f285-4ba7-a246-a33614ed9e0c).
+3. Clean up: the local stack solar-715b is stopped (`supabase stop` in the scratchpad stack folder; its docker volumes went with `--no-backup`). Keep this thread's worktree and branch `solar-715-b-one-function` until Brynne says the thread is finished.
+Follow-ups (not SOLAR-715): SOLAR-716 (live watts from one source), SOLAR-717 (day graph; api_history already carries `figures`).
