@@ -7,8 +7,8 @@ const fake = ((u: string | URL | Request) => { calls.push(String(u)); return Pro
 
 Deno.test("no URL set: nothing is sent", async () => {
   calls.length = 0;
-  Deno.env.delete("HEARTBEAT_URL_READER");
-  await heartbeat("reader", true, fake);
+  Deno.env.delete("HEARTBEAT_URL_JOB_CHECK");
+  await heartbeat("job_check", true, fake);
   eq(calls, []);
 });
 
@@ -22,7 +22,7 @@ Deno.test("ok beats the URL; a failure beats URL/fail", async () => {
 });
 
 Deno.test("a failed send is swallowed", async () => {
-  Deno.env.set("HEARTBEAT_URL_BILLING_RUN", "https://beat.test/x");
-  await heartbeat("billing_run", true, (() => Promise.reject(new Error("down"))) as typeof fetch);
-  Deno.env.delete("HEARTBEAT_URL_BILLING_RUN");
+  Deno.env.set("HEARTBEAT_URL_JOB_CHECK", "https://beat.test/x");
+  await heartbeat("job_check", true, (() => Promise.reject(new Error("down"))) as typeof fetch);
+  Deno.env.delete("HEARTBEAT_URL_JOB_CHECK");
 });

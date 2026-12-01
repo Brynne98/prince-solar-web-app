@@ -712,6 +712,9 @@ export type Database = {
               "account_id": string,"batt_positive_means": string,"ends_at": string,"has_grid": boolean,"plant_id": number,"plant_version": number,"read_second": number,"timezone": string
             }[]
                            },
+"poll_run_arrived":
+{ Args: { "p_shard": number,"p_shards"?: number,"p_ts": number }; Returns: undefined
+                           },
 "poll_run_log":
 { Args: { "p": Json }; Returns: undefined
                            },
@@ -792,9 +795,6 @@ export type Database = {
                            },
 "today_tz":
 { Args: { "tz": string }; Returns: string
-                           },
-"uptime_health":
-{ Args: Record<PropertyKey, never>; Returns: Json
                            },
 "winback_return":
 { Args: { "p_reference": string }; Returns: {

@@ -89,3 +89,13 @@ Deno.test("reader-watch: more than RECALLS_PER_HOUR re-calls in an hour fail; no
   eq(pick(judge({ ...base, reader_recalls: 6 }), "reader-watch")?.failing, true, "six");
   eq(pick(judge(base), "reader-watch"), undefined, "not read");
 });
+
+Deno.test("a timed job fails its check only when its next run fails too (SOLAR-711)", () => {
+  const job = { job: "billing-delete", schedule: "* * * * *", active: true, last_start: "2026-11-10T20:59:00Z",
+                last_end: "2026-11-10T20:59:01Z", message: "boom" };
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_status: "failed", prev_status: "succeeded" }] }), "cron:billing-delete")?.failing, null, "once: kept");
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_status: "failed", prev_status: "failed" }] }), "cron:billing-delete")?.failing, true, "twice");
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_status: "succeeded", prev_status: "failed" }] }), "cron:billing-delete")?.failing, false, "recovered");
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_start: "2026-11-10T20:50:00Z", last_status: "succeeded", prev_status: "succeeded" }] }),
+     "cron:billing-delete")?.failing, true, "missed: past its limit");
+});

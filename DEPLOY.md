@@ -75,18 +75,18 @@ curl -s -X POST https://pmakzojwhouamawgszrc.supabase.co/rest/v1/rpc/api_health 
 
 ## Paging
 
-Better Stack (free plan) pages Brynne's phone (SOLAR-679 F12). The 30-minute GitHub check
-(`.github/workflows/health.yml`) stays as a backup.
+Better Stack (free plan, email to admin@) is the one alarm (SOLAR-679 F12, SOLAR-711): one problem,
+one email. PostHog sends no job alarms; server errors are error-alert's own email (below).
 
 | Monitor | Kind | Period, grace | Sent by |
 |---|---|---|---|
-| reader | heartbeat | 1 min, 3 min | `poll`, shard 0, after a login was read |
-| job_check | heartbeat | 5 min, 3 min | `job-check` every run; `/fail` while any check fails |
-| billing_run | heartbeat | 1 day, 2 h | `billing/run`, the daily billing clock |
-| health | uptime | 3 min | Better Stack calls `https://<ref>.supabase.co/functions/v1/health` |
+| job_check | heartbeat | 5 min, 3 min | `job-check` every run; `/fail` while any check fails (the reader's groups, cron jobs, timed calls, billing, outbox, partitions, history). No beat: job-check, pg_cron, pg_net or the database stopped |
+| app | uptime | 3 min | Better Stack loads https://app.princesolarhub.co.za: the site, not the backend |
 
-Each heartbeat URL is a function secret, `HEARTBEAT_URL_READER`, `HEARTBEAT_URL_JOB_CHECK`,
-`HEARTBEAT_URL_BILLING_RUN` (`supabase secrets set`, pasted by Brynne). Unset, nothing is sent.
+A check fails on work pending past its limit (a reader group silent 5 min, a missed cron start, an
+outbox row queued 5 min), or on a timed job or call failing twice in a row (0306). The heartbeat URL
+is the function secret `HEARTBEAT_URL_JOB_CHECK` (`supabase secrets set`, pasted by Brynne). Unset,
+nothing is sent.
 
 Every pg_cron call to an edge function goes through `private.call_fn`: it asks the function to answer at
 once (`x-run-background`, handled by `serve()` in `_shared/errors.ts`) and waits at most 5 s, so no call
@@ -333,7 +333,7 @@ frontend second, in this order:
    Right after step 6, before step 7, for each of today's accounts: `billing.account_state`
    shows the plan, interval, next charge date and amount, and chosen plants noted in step 5;
    `select billing.alerts()` is `[]`; `billing.job_heartbeats` has `history` from the last 10
-   minutes; the health check (`/functions/v1/health`) answers 200; each chosen
+   minutes; Better Stack's job_check heartbeat is up; each chosen
    plant has a reading under 5 minutes old. Any of these wrong: go back (below), then find out why.
 
    If the switch has to be undone (before step 7 and before any payment in the new tables):
@@ -442,6 +442,5 @@ does not change with the site's domain.
 | `supabase/functions/` | `poll`, `history` (every past day, SOLAR-686), `link-sunsynk`, ... |
 | `supabase/functions/_shared/` | code bundled into every function that imports it; a change here needs those functions redeployed |
 | `.github/workflows/secrets-guard.yml` + `.gitleaks.toml` | fails if a secret is anywhere in the repo or its history |
-| `.github/workflows/health.yml` | half-hourly logger check, emails on failure |
 
 Project ref `pmakzojwhouamawgszrc` · app https://app.princesolarhub.com, showcase https://princesolarhub.com, on Cloudflare Pages (SOLAR-86, SOLAR-116) · GitHub Pages switched off (SOLAR-110)

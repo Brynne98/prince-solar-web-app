@@ -1443,9 +1443,11 @@ const store = createPlantStore({
 }, pageClock);
 // An app left open (the home-screen app most of all) keeps running the code it opened with
 // after a release (SOLAR-709). config.js is the file the release checks for its version.
+// The version is the one built into these scripts, not config.js's: a restored tab can run old
+// scripts with a fresh config.js (SOLAR-721).
 const UPDATE_KEY = 'ps.update';
 watchRelease(pageClock, {
-  version: window.APP_VERSION,
+  version: __BUILT_VERSION__,
   live: () => fetch('/config.js', { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).then(t => t.match(/APP_VERSION = '([^']+)'/)?.[1]),
   quiet: () => !document.querySelector('dialog[open], [role="dialog"], .save-bar.dirty')
     && !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'),
@@ -1453,7 +1455,7 @@ watchRelease(pageClock, {
   reload: (to) => {
     try {
       if (JSON.parse(sessionStorage.getItem(UPDATE_KEY) || '{}').to === to) return;
-      sessionStorage.setItem(UPDATE_KEY, JSON.stringify({ from: window.APP_VERSION, to }));
+      sessionStorage.setItem(UPDATE_KEY, JSON.stringify({ from: __BUILT_VERSION__, to }));
     } catch (e) { return; }
     location.reload();
   },
@@ -1462,7 +1464,7 @@ watchRelease(pageClock, {
 try {
   const u = JSON.parse(sessionStorage.getItem(UPDATE_KEY) || 'null');
   if (u && !u.sent) {
-    window.track?.('app_reloaded_for_update', { from: u.from, to: u.to, ok: window.APP_VERSION === u.to });
+    window.track?.('app_reloaded_for_update', { from: u.from, to: u.to, ok: __BUILT_VERSION__ === u.to });
     sessionStorage.setItem(UPDATE_KEY, JSON.stringify({ ...u, sent: true }));
   }
 } catch (e) {}

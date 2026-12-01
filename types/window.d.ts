@@ -2,6 +2,8 @@
 // theme.js, and the Google and Cloudflare scripts. Module code shares nothing else through window.
 export {};
 declare global {
+  // the release this bundle was built from (vite.config.mjs define), SOLAR-721
+  const __BUILT_VERSION__: string;
   interface Window {
     APP_VERSION: string;
     SUPPORT_EMAIL: string;

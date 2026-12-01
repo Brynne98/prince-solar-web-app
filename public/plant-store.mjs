@@ -90,14 +90,15 @@ export function newer(live, mine) {
   return i >= 0 && a[i] > b[i];
 }
 
-// An app left open across a release keeps the old code (SOLAR-709). On coming back and every
-// 5th minute (a wall display never goes away) on the page's clock, signed in or not: a newer
-// release reloads the page when nothing is open, else the next beat tries again.
+// An app left open across a release keeps the old code (SOLAR-709). As the page opens (Chrome
+// restoring its tabs at start-up can open the browser's own old copy, SOLAR-721), on coming back
+// and every 5th minute (a wall display never goes away) on the page's clock, signed in or not: a
+// newer release reloads the page when nothing is open, else the next beat tries again.
 // io: version (this page's), live() (the one served now), quiet() (nothing open to lose), reload(live).
 export function watchRelease(clock, io) {
-  return clock.on(b => {
-    if (b.kind === 'wake' || b.fifth) io.live().then(v => { if (newer(v, io.version) && io.quiet()) io.reload(v); }, () => {});
-  });
+  const check = () => io.live().then(v => { if (newer(v, io.version) && io.quiet()) io.reload(v); }, () => {});
+  check();
+  return clock.on(b => { if (b.kind === 'wake' || b.fifth) check(); });
 }
 
 // io: snapshot(), day(), notifs(), states() (promises); isStale(e); freshMs;

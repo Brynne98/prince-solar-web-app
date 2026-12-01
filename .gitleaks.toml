@@ -15,8 +15,8 @@ keywords = ["sb_secret_"]
 # The legacy service_role JWT is caught by gitleaks' own jwt rule.
 
 # The publishable key is public by design: it ships in the app, and every table is
-# behind row-level security. It appears in public/config.js, admin/config.js,
-# the health workflow and DEPLOY.md.
+# behind row-level security. It appears in public/config.js, admin/config.js
+# and DEPLOY.md.
 # The PostHog project key (phc_) is public by design too: it can only send events, and every
 # browser loads it. It appears in public/config.js and supabase/functions/_shared/errors.ts (SOLAR-246).
 # The VAPID public key (window.VAPID_PUBLIC in public/config.js) is public by design too: every

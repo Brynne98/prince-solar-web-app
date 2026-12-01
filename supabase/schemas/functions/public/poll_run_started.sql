@@ -4,13 +4,22 @@ CREATE OR REPLACE FUNCTION public.poll_run_started(p_ts bigint, p_shard integer,
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare r private.reader_starts;
 begin
-  -- false: reader_watch has called this group again for the minute, so the late original stops
-  -- (two runs would both write the logins' outcomes, SOLAR-690 review)
+  -- true for the first run to claim the group's minute, false for any other: a second copy of a
+  -- call, an original after a re-call that started, a re-call after the original (two runs would
+  -- both write the minute and the logins' outcomes, SOLAR-690 review). Whichever comes first
+  -- reads, so a late original still saves a minute whose re-call was lost (SOLAR-711). p_recall is
+  -- kept for the poll from before 0305. A run planned with another group count than the minute's
+  -- first started run stops: its groups would overlap (the fleet grew or shrank meanwhile). One
+  -- claim of a minute at a time, so two plans can't both pass this check.
+  perform pg_advisory_xact_lock(711, (p_ts / 60)::int);
+  if exists (select 1 from private.reader_starts y
+              where y.minute = to_timestamp(p_ts) and y.started_at is not null and y.shards is distinct from p_shards) then
+    return false;
+  end if;
   insert into private.reader_starts as x (minute, shard, shards, started_at)
   values (to_timestamp(p_ts), p_shard, p_shards, now())
-  on conflict (minute, shard) do update set started_at = coalesce(x.started_at, excluded.started_at)
-  returning * into r;
-  return p_recall or r.recalled_at is null;
+  on conflict (minute, shard) do update set started_at = excluded.started_at, shards = coalesce(x.shards, excluded.shards)
+   where x.started_at is null and (x.shards is null or x.shards is not distinct from excluded.shards);
+  return found;
 end $function$;

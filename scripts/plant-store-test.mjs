@@ -247,19 +247,34 @@ await test('SOLAR-709: a newer release reloads on coming back and on the 5th min
   let live = 'v0.68.0', quiet = true, checks = 0;
   const reloads = [];
   watchRelease(clock, { version: 'v0.68.0', live: async () => (checks++, live), quiet: () => quiet, reload: (v) => reloads.push(v) });
+  await env.advance(0);
+  assert.equal(checks, 1, 'checked as the page opens');
   env.handlers.visibilitychange(); await env.advance(MERGE_MS + 10);
-  assert.equal(checks, 1, 'checked on coming back, with no plant store running');
+  assert.equal(checks, 2, 'checked on coming back, with no plant store running');
   assert.equal(reloads.length, 0, 'same version: no reload');
   live = 'v0.69.0'; quiet = false;
   env.handlers.online(); await env.advance(MERGE_MS + 10);
   assert.equal(reloads.length, 0, 'a pop-up or form is open: no reload');
   await env.advance(plantSecond(1) + 100);
   await env.advance(60000);
-  assert.equal(checks, 2, 'plain minutes (10:03, 10:04) do not check');
+  assert.equal(checks, 3, 'plain minutes (10:03, 10:04) do not check');
   quiet = true;
   await env.advance(60000);
-  assert.equal(checks, 3, 'the 5th minute checks');
+  assert.equal(checks, 4, 'the 5th minute checks');
   assert.deepEqual(reloads, ['v0.69.0'], 'reloads into the new version');
+});
+
+// SOLAR-721: Chrome restoring its tabs at start-up can open the page from its own copy, without
+// asking the server: the code from before the last release, reading the new release's answers.
+// That page neither comes back on screen nor waits for a 5th minute: it checks as it opens.
+await test('SOLAR-721: a page opened from an old copy reloads into the new release at once', async () => {
+  const env = fakeTime(Date.UTC(2026, 11, 1, 7, 20, 5));
+  const clock = createClock(env);
+  clock.setSecond(plantSecond(538820));
+  const reloads = [];
+  watchRelease(clock, { version: 'v0.74.0', live: async () => 'v0.74.2', quiet: () => true, reload: (v) => reloads.push(v) });
+  await env.advance(1000);
+  assert.deepEqual(reloads, ['v0.74.2'], 'reloaded in the first second, not at 07:25');
 });
 
 console.log('plant store: ' + n + ' checks passed');

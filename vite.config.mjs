@@ -58,8 +58,14 @@ function pages() {
   };
 }
 
+// The release the bundle is built from, inside the bundle (SOLAR-721): a tab Chrome restores from
+// its own copy can run old scripts next to a fresh config.js, and must still see it is old.
+const VERSION = fs.readFileSync(path.join(PUB, 'config.js'), 'utf8').match(/APP_VERSION = '([^']+)'/)?.[1];
+if (!VERSION) throw new Error('no APP_VERSION in public/config.js');
+
 export default defineConfig({
   publicDir: false,
+  define: { __BUILT_VERSION__: JSON.stringify(VERSION) },
   plugins: [pages()],
   build: {
     outDir: 'public/build',

@@ -24,7 +24,9 @@ begin
     from (select e.fn, e.kind, sum(e.n)::int n, bool_or(e.crashed) crashed, min(e.at) first, max(e.at) last, max(e.sample) sample
             from private.error_notes e
            -- an open burst keeps the hour before it opened, so what opened it stays due
+           -- a cached older copy of the app's errors: in the summary only (SOLAR-711)
            where e.at > coalesce(s.window_start, p_at) - interval '1 hour' and e.at <= p_at and not private.error_outside(e.kind)
+             and not e.old_app
              and not exists (select 1 from private.error_mailed m where m.fn = e.fn and m.kind = e.kind
                                and m.mailed_at > p_at - interval '24 hours')
            group by e.fn, e.kind

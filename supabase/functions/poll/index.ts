@@ -1,10 +1,10 @@
 // `poll` — the per-minute logger, sharded across linked accounts.
 //
-// pg_cron fires this every minute — once per SHARD (migration 0030). The request
-// body carries {shard, shards, delay_ms}; this invocation keeps the accounts whose
-// id hashes into its shard, waits delay_ms so the fleet is spread over the minute
-// instead of hitting the brand at second zero, then polls its accounts in parallel.
-// No body (local dev, manual invoke) means "every account, no delay".
+// pg_cron calls this 10 s before every minute, once per SHARD (0030, 0305). The request
+// body carries {shard, shards, delay_ms, ts}; this invocation keeps the accounts whose
+// id hashes into its shard, waits to delay_ms past minute ts so the fleet is spread over
+// the minute instead of hitting the brand at second zero, then polls its accounts in
+// parallel. No body (local dev, manual invoke) means "every account, this minute, no delay".
 //
 // The set of plants to log comes from pollJobs() (0100, 0246), which returns only this
 // shard's plants: since the billing switch-over, the plants billing.plant_state reads
@@ -29,42 +29,19 @@
 // Deliberately NOT ported: the gzipped `raw` payload table. It was 46 MB of the
 // 96 MB SQLite file, has no dashboard consumer, and may embed account identifiers.
 import { noteError, reportError, serve, track } from "../_shared/errors.ts";
-import { heartbeat } from "../_shared/heartbeat.ts";
 import { db, rpc } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
 import { type Account, saveAllCalls } from "../_shared/brands/index.ts";
 import { ensureBootstrapAccount, type PlantJob, plantsToPoll, pollJobs } from "../_shared/plants.ts";
 import { accountFailed, type AccountResult, emailOutcome, pollAccount } from "../_shared/poller.ts";
-
-/** epoch seconds for the current minute — the dedup key for a sample */
-const nowMinuteEpoch = () => Math.floor(Date.now() / 60000) * 60;
+import { callMinute, shardSpec, type ShardSpec } from "./minutes.mts";
 
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// ---------------------------------------------------------------------------
-// Sharding. The cron job (0030) decides how many invocations this minute needs
-// and POSTs {shard, shards, delay_ms} to each. An account belongs to exactly one
-// shard, chosen by a stable hash of its uuid, so no two isolates ever work the
-// same account (or refresh the same token) in the same minute.
-// ---------------------------------------------------------------------------
-// account: poll only this account, now. Linking a plant sends it (plant_bootstrap_kick,
-// 0094) so the first live reading lands at once instead of at the next minute.
-type ShardSpec = { shard: number; shards: number; delayMs: number; account?: string; recall?: number };
-
-const MAX_DELAY_MS = 30_000; // never eat more of the minute than the cron job planned for
-
-function shardSpec(body: Record<string, unknown>): ShardSpec {
-  const shards = Math.max(1, Math.floor(Number(body.shards) || 1));
-  const shard = Math.min(shards - 1, Math.max(0, Math.floor(Number(body.shard) || 0)));
-  const delayMs = Math.min(MAX_DELAY_MS, Math.max(0, Math.floor(Number(body.delay_ms) || 0)));
-  const account = typeof body.account === "string" ? body.account : undefined;
-  // reader_watch's re-call of a group (SOLAR-690): the minute it is for
-  const recall = body.recall === true && Number.isSafeInteger(Number(body.ts)) ? Number(body.ts) : undefined;
-  return { shard, shards, delayMs, account, recall };
-}
+// Sharding and the call's minute: shardSpec and callMinute in minutes.mts (SOLAR-711).
 
 // SOLAR-468: this run's the brand calls into the daily tally, one write. A shard run also
 // logs itself as a poll_run row (an empty shard too); a one-account run (Check) saves the
@@ -118,27 +95,31 @@ serve("poll", async (req) => {
   try {
     const body = await req.json().catch(() => ({})) as Record<string, unknown>;
     spec = shardSpec(body);
-    // The minute this invocation is logging — fixed before the stagger delay so
-    // a shard that waits 20 s still stamps the minute the cron tick was for.
-    ts = spec.recall ?? nowMinuteEpoch();
-    // a re-call that arrives in a later minute reads nothing: that minute has its own run
-    if (spec.recall != null && Date.now() / 1000 - spec.recall > 50) {
-      return json({ ok: true, ts, ...spec, note: "re-call too late for its minute" });
-    }
+    // The minute this invocation is logging: the one the call names, never the clock at arrival
+    // (SOLAR-711); a call without one (a one-login run, local dev) logs the minute it arrives in.
+    const at = callMinute(spec, Date.now());
+    ts = at.ts;
+    if (at.skip) return json({ ok: true, ts, ...spec, note: at.skip });
 
-    // Wait first, then read the jobs, so tokens and plant versions are as they are when
-    // the shard starts, not 20 s old (SOLAR-650).
+    // Wait to the group's second, then read the jobs, so tokens and plant versions are as they are
+    // when the group starts (SOLAR-650).
     times = { scheduled: ts * 1000 + spec.delayMs, started: 0, plants: 0 };
-    // the group's arrival, for reader_watch: a group not here by 8 s is called again (SOLAR-690).
-    // Marked before the stagger wait, so the wait does not count against it.
+    // reader_watch calls again a group whose call has not arrived by 56 s before its minute
+    if (!spec.account && at.ahead) {
+      await rpc("poll_run_arrived", { p_ts: ts, p_shard: spec.shard, p_shards: spec.shards })
+        .catch((e) => noteError("run_arrived_failed", e, { hourly: true }));
+    }
+    const wait = times.scheduled - Date.now();
+    if (wait > 0) await sleep(wait);
+    // the group's start, for reader_watch: one not started by 8 s is called again (SOLAR-690). Only the
+    // first run to claim the minute reads it: a late original after a re-call, a second copy of a call
+    // or a re-call after the original stops.
     if (!spec.account) {
       const go = await rpc<boolean>("poll_run_started",
-        { p_ts: ts, p_shard: spec.shard, p_shards: spec.shards, p_recall: spec.recall != null })
+        { p_ts: ts, p_shard: spec.shard, p_shards: spec.shards, p_recall: spec.recall })
         .catch((e) => { noteError("run_start_failed", e, { hourly: true }); return true; });
-      // reader_watch called this group again for the minute: that run reads it, this late one stops
-      if (go === false) return json({ ok: true, ts, ...spec, note: "the group was called again; this run stopped" });
+      if (go === false) return json({ ok: true, ts, ...spec, note: "another run has this group's minute; this run stopped" });
     }
-    if (spec.delayMs > 0) await sleep(spec.delayMs);
     times.started = Date.now();
 
     let jobs = await pollJobs(spec.shard, spec.shards, spec.account);
@@ -156,8 +137,7 @@ serve("poll", async (req) => {
       if (!jobs.length) {
         times.jobsRead = Date.now();
         logged = true;
-        await Promise.all([tallyCalls(spec, 0, 0, ts), logRun(spec, ts, times, []),
-          spec.shard === 0 && !spec.account ? heartbeat("reader") : null]);
+        await Promise.all([tallyCalls(spec, 0, 0, ts), logRun(spec, ts, times, [])]);
         return json({ ok: true, ts, ...spec, accounts: 0, note: "no accounts in this shard" });
       }
     }
@@ -190,8 +170,6 @@ serve("poll", async (req) => {
     if ((marked as any)?.error) noteError("login_outcomes_failed", new Error(`login_outcomes: ${(marked as any).error}`), { hourly: true });
 
     const ok = results.filter((r) => !r.error);
-    // F12: the reader's heartbeat, once a minute from shard 0 when a login was read
-    if (spec.shard === 0 && !spec.account && ok.length > 0) await heartbeat("reader");
     return json({
       ok: ok.length > 0,
       ts,
