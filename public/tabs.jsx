@@ -448,12 +448,17 @@ function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
   const v = t.as === 'delta' ? t.delta : t.pct;
   if (v == null) return null;
   const mag = Math.abs(v);
-  if (t.as === 'pct' && mag < 0.05) return <span className="trend-badge flat">0{unit}</span>; // dead flat: neutral, no arrow
+  // a change that prints as zero is flat: neutral, no arrow. The kWh (or money) change decides
+  // when the server sends one, so 0.02 → 0.04 kWh (+100%) is flat too (SOLAR-728)
+  const kwh = (d) => (d < 10 ? d.toFixed(1) : String(Math.round(d))) + ' kWh';
+  const fmtD = deltaFmt || kwh;
+  if (Number.isFinite(t.delta) && !/[1-9]/.test(fmtD(Math.abs(t.delta)))) return <span className="trend-badge flat">{deltaFmt ? deltaFmt(0) : '0 kWh'}</span>;
+  if (t.as === 'pct' && mag < 0.05) return <span className="trend-badge flat">0{unit}</span>;
   const up = v >= 0;
   const good = invert ? !up : up;
   // 200% or more (or from nothing): the server sends the kWh (or money) change instead
   const label = t.as === 'delta'
-    ? (deltaFmt ? deltaFmt(mag) : (mag < 10 ? mag.toFixed(1) : String(Math.round(mag))) + ' kWh')
+    ? fmtD(mag)
     : (mag < 1 ? mag.toFixed(1) : String(Math.round(mag))) + unit; // decimal under 1% so a tiny change isn't shown as "0%"
   return <span className={'trend-badge ' + (good ? 'good' : 'bad')}>{up ? '▲' : '▼'} {label}</span>;
 }
@@ -3415,4 +3420,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen };
+export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
