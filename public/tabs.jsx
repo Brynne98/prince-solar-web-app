@@ -7,9 +7,9 @@
 import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker } from './chart.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchDay, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
+import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -410,7 +410,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
       </div>
 
       <Card className="chart-card">
-        <HistoryView today={today} refreshKey={refreshKey} silent={silent} hasBatt={hasBatt} hasGrid={hasGrid} />
+        <HistoryView today={today} refreshKey={refreshKey} rev={snap.state.dayRev} silent={silent} hasBatt={hasBatt} hasGrid={hasGrid} />
       </Card>
 
 
@@ -936,19 +936,11 @@ function DaysBars({ rows, field, color, rgb, word, label, today, selected, earli
 }
 
 // The day a tab's chart and cards are on. Today is the live series App already holds; a
-// past day is fetched. While a newly picked day loads, the day already on screen stays,
-// dimmed as Trends does, so its title and cards don't blank out and flash. `dim` goes on
-// whatever shows that day.
-function useShownDay(pick, today, refreshKey) {
-  const [loaded, setLoaded] = React.useState(null); // { date, data }
-  React.useEffect(() => {
-    if (pick.isToday) return;
-    let alive = true;
-    fetchDay(pick.date)
-      .then(r => { if (alive) setLoaded({ date: pick.date, data: r }); })
-      .catch(() => { if (alive) setLoaded({ date: pick.date, data: { points: [], totals: {}, failed: true } }); });
-    return () => { alive = false; };
-  }, [pick.date, pick.isToday, refreshKey]);
+// past day comes from the one loader (usePickedDay). While a newly picked day loads, the day
+// already on screen stays, dimmed as Trends does, so its title and cards don't blank out and
+// flash. `dim` goes on whatever shows that day. rev: the answer's dayRev.
+function useShownDay(pick, today, refreshKey, rev) {
+  const loaded = usePickedDay(pick.date, pick.isToday, refreshKey, rev); // { date, data }
   const shownRef = React.useRef(null);
   // today's series from before the plant's midnight is yesterday's: none yet, as on first load
   const ready = pick.isToday ? { isToday: true, date: pick.date, data: dayFor(today, pick.date) }
@@ -1139,7 +1131,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings, alertDay }) {
 
   // ---- the day on the chart ----
   const pick = useDayPicker(earliest, plantToday, alertDay); // the plant's date, as the totals and bars use
-  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey);
+  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev);
   // A past day with most of 06:00–18:00 missing and no solar in what is there is a logging gap
   const daytime = points.slice(72, 216);
   const gapDay = !view.isToday && daytime.length > 0 && !points.some(p => p.pv != null && p.pv > 20)
@@ -1246,7 +1238,7 @@ function HomeTab({ snap, today, refreshKey }) {
   // ---- the day on the chart ----
   const daily = useFigDays(snap);
   const pick = useDayPicker(earliest, plantToday);
-  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey);
+  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = peakOf(day);
 
@@ -1360,7 +1352,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings, alertDay }) {
 
   // ---- the day on the chart: grid power signed, + bought and − exported ----
   const pick = useDayPicker(earliest, plantToday, alertDay);
-  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey);
+  const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = importPeak(day);
   // grid-down runs for the day: the server's minutes (api_grid_today, SOLAR-705 G2), as

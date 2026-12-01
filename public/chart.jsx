@@ -555,8 +555,26 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
 }
 export { InverterHistoryChart };
 
+// A picked past day from the one loader (fetchDay), for the chart and the cards alike:
+// { date, data } once it came, the last day's while another loads, null before any. A Refresh
+// (refreshKey) or a rebuilt day row (rev, the answer's dayRev) asks again (SOLAR-717).
+export function usePickedDay(date, isToday, refreshKey, rev) {
+  const [loaded, setLoaded] = React.useState(null);
+  React.useEffect(() => {
+    if (isToday) return;
+    let alive = true;
+    fetchDay(date, rev, refreshKey)
+      .then(r => { if (alive) setLoaded({ date, data: r }); })
+      // a failed ask again (a Refresh, a new rev) keeps the day already on screen
+      .catch(() => { if (alive) setLoaded(l => (l && l.date === date && !l.data.failed ? l : { date, data: { points: [], failed: true } })); });
+    return () => { alive = false; };
+  }, [date, isToday, refreshKey, rev]);
+  return loaded;
+}
+
 // hasBatt / hasGrid: a plant without one has no chip, line or tooltip row for it (SOLAR-411)
-function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGrid = true }) {
+// rev: the answer's dayRev, for usePickedDay
+function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, hasGrid = true }) {
   const C = COLORS;
   const [vis, setVis] = React.useState({ pv: true, batt: hasBatt, load: true, grid: hasGrid, soc: hasBatt });
   const has = k => (k === 'batt' || k === 'soc' ? hasBatt : k === 'grid' ? hasGrid : true);
@@ -569,38 +587,18 @@ function HistoryView({ today, refreshKey, locked, silent, hasBatt = true, hasGri
   const [earliest, setEarliest] = React.useState(null);
   const pick = useDayPicker(earliest);
   const { date, setDate, todayStr, isToday } = pick;
-  const [pastDay, setPastDay] = React.useState(null); // fetched series for a non-today date
-  const [loading, setLoading] = React.useState(false);
   const [ref, width, height] = useChartSize();
   const mobile = width < 560;
 
   // lower bound for the picker (≈ commission date)
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
 
-  // Fetch a past day's series. `silent` keeps the current chart on screen while
-  // refetching (used by the Refresh button) instead of flashing the loader.
-  const loadDay = React.useCallback((d, silent) => {
-    if (!silent) { setLoading(true); setPastDay(null); setHover(null); }
-    let alive = true;
-    fetchDay(d)
-      .then(r => { if (alive) { setPastDay(r); setLoading(false); } })
-      .catch(() => { if (alive) { setPastDay({ points: [], totals: {} }); setLoading(false); } });
-    return () => { alive = false; };
-  }, []);
-
-  // Today's series streams in live via the `today` prop; any other day we fetch
-  // on demand here whenever the selected date changes.
-  React.useEffect(() => {
-    if (isToday) { setPastDay(null); setLoading(false); return; }
-    return loadDay(date, false);
-  }, [date, isToday, loadDay]);
-
-  // Manual refresh: re-fetch the day on screen. Today refreshes through its prop
-  // (App calls loadToday), so here we only need to refresh a selected past day.
-  React.useEffect(() => {
-    if (!refreshKey || isToday) return;
-    return loadDay(date, true);
-  }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Today's series streams in live via the `today` prop; another day comes from the one loader.
+  // A Refresh keeps the day on screen while it loads again; a new date shows the loader.
+  const picked = usePickedDay(date, isToday, refreshKey, rev);
+  const pastDay = !isToday && picked && picked.date === date ? picked.data : null;
+  const loading = !isToday && !pastDay;
+  React.useEffect(() => setHover(null), [date]);
 
   const toggle = k => setVis(v => ({ ...v, [k]: !v[k] }));
 

@@ -3,7 +3,7 @@
 // proxies SunSynk Connect, and maps the responses into the shapes the UI uses.
 //   /api/overview          -> snapshot  { updated, plant, aggregate, state }
 //   /api/inverters         -> Equipment's inverter list (withInverters)
-//   /api/history?date=     -> day series { points:[{t,pv,load,batt,grid,soc}], figures }
+//   /api/day?date=         -> one day's graph { points:[{t,pv,load,batt,grid,soc}], peak, figures }
 // (Field names mirror API.md; the old mock generators were removed.)
 // ============================================================================
 
@@ -48,7 +48,7 @@ export const setCurrentPlant = (id, currency, tz) => {
 const ROUTES = {
   '/api/overview':         () => ['api_overview', {}],
   '/api/inverters':        () => ['api_inverters', {}],
-  '/api/history':          (q) => ['api_history', { p_date: q.date || null }],
+  '/api/day':              (q) => ['api_day', { p_date: q.date || null }],
   '/api/history/earliest': () => ['api_history_earliest', {}],
   '/api/data/days':        () => ['api_data_days', {}],
   '/api/history/inverters': (q) => ['api_inverter_history', { p_date: q.date || null }],
@@ -283,55 +283,43 @@ async function fetchSnapshot() {
   };
 }
 
-// ---- /api/history -> day power series --------------------------------------
-function dayKey(label) {
-  const s = String(label || '').toLowerCase();
-  if (s.includes('pv') || s.includes('solar')) return 'pv';
-  if (s.includes('batt')) return 'batt';
-  if (s.includes('soc') || s.includes('charge')) return 'soc';
-  if (s.includes('load')) return 'load';
-  if (s.includes('grid')) return 'grid';
-  return null;
-}
-
-async function fetchDay(date) {
-  const api = await getJSON('/api/history' + (date ? '?date=' + date : ''));
-  const by = {};
-  (api.series || []).forEach((s) => { const k = dayKey(s.label); if (k) by[k] = s.points || []; });
-  const base = by.pv || by.load || by.soc || [];
-  const points = base.map((p, i) => {
-    // null = the logger was offline for this bucket — keep it null so the chart
-    // can break the line / shade the gap (a 0 here would be a lie).
-    // est = cloud-recovered bucket (source='plantfeed' in the DB); drawn dotted.
-    const at = (k) => { const arr = by[k]; const v = arr && arr[i] ? arr[i].value : null; return v == null ? null : Number(v) || 0; };
-    const est = !!(by.pv && by.pv[i] && by.pv[i].est);
-    const tm = String(p.time || '00:00').split(':');
-    const t = (Number(tm[0]) || 0) * 60 + (Number(tm[1]) || 0);
-    const pv = at('pv'), load = at('load'), batt = at('batt'), grid = at('grid'), soc = at('soc');
-    return { t, pv, load, batt, grid, soc, est };
-  });
+// ---- /api/day -> one day's graph (SOLAR-717) --------------------------------
+// The reply's arrays hold one value a 5 minutes from 00:00: null where nothing was read (the
+// chart breaks its line there; a 0 would be a lie). est: the slots only SunSynk's cloud filled
+// (drawn dotted). approx: no readings that day. peak: the day's top minute per series. figures:
+// a past day's row (totals, flows, measured); null today.
+function mapDay(api) {
+  const est = new Set(api.est || []);
+  const at = (k, i) => (api[k] ? api[k][i] ?? null : null);
   return {
     date: api.date || null, // the day the server answered for: today's turns at the plant's midnight
-    points,
-    approx: !!api.approx, // pre-logging day: the whole day is SunSynk's feed (calibrated scale)
-    recoveredMinutes: api.recoveredMinutes || 0, // minutes recovered from SunSynk's cloud
-    peak: api.peak || null, // the day's top minute per series (SOLAR-676), see dayPeak
-    // a past day's figures from its day row (SOLAR-715): totals, flows, measured; null today
+    points: (api.pv || []).map((pv, i) => ({ t: i * 5, pv, load: at('load', i), batt: at('batt', i), grid: at('grid', i), soc: at('soc', i), est: est.has(i) })),
+    approx: !!api.approx,
+    peak: api.peak || null,
     figures: api.figures || null,
   };
+}
+// The one loader for a day. Today (no date) is the store's, asked afresh every time. A past day
+// is asked once per plant and kept for every chart and card that shows it, until its day rows
+// change (rev, the answer's dayRev: a refill or a rebuild) or a Refresh (rk).
+function fetchDay(date, rev, rk) {
+  const ask = () => getJSON('/api/day' + (date ? '?date=' + date : '')).then(mapDay);
+  if (!date) return ask();
+  // days kept under another rev are not asked for again: a display left open doesn't pile them up
+  for (const k in shared) if (k.startsWith('day:') && k.split(':')[2] !== (rev || '')) delete shared[k];
+  return sharedAsk('day:' + date + ':' + (rev || ''), Infinity, rk, ask);
 }
 
 // A day series only when it is the day asked for: just past midnight the series on hand can
 // still be yesterday's (SOLAR-648). null otherwise.
 const dayFor = (day, date) => (day && (!day.date || day.date === date) ? day : null);
 // The day's top `key` reading ('pv', 'load' or 'grid') as { t, [key] }, or null: the top minute
-// from the server (SOLAR-676); the top 5-minute point for an answer sent without one.
+// from the server (SOLAR-676).
 const dayPeak = (day, key) => {
   const s = day && day.peak && day.peak[key];
-  if (s) { const tm = s.time.split(':'); return { t: tm[0] * 60 + +tm[1], [key]: s.w }; }
-  let pk = null;
-  ((day && day.points) || []).forEach(p => { if (p[key] != null && (!pk || p[key] > pk[key])) pk = p; });
-  return pk;
+  if (!s) return null;
+  const tm = s.time.split(':');
+  return { t: tm[0] * 60 + +tm[1], [key]: s.w };
 };
 // How many buckets of a day series hold a reading; a line needs two.
 const realPoints = (day) => ((day && day.points) || []).filter(p => p.pv != null).length;

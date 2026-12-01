@@ -1436,7 +1436,7 @@ const store = createPlantStore({
     return (sending && (realPoints(today) < 2 || !!today.approx || !dayFor(today, plantNow.day))) || syncProgress(snap?.sync) != null;
   },
   // the day after the answer's, set once: fetchSnapshot may already have moved it (D1)
-  turnDay: (day) => { plantNow.day = shiftDate(day, 1); return { date: plantNow.day, points: [], totals: {}, approx: false, peak: null }; },
+  turnDay: (day) => { plantNow.day = shiftDate(day, 1); return { date: plantNow.day, points: [], approx: false, peak: null }; },
   // for the offline page (offline.js, SOLAR-592)
   saved: (s) => { if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null })); } catch (e) {} },
   ...browser,

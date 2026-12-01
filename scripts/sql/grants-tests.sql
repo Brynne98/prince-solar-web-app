@@ -59,7 +59,7 @@ end $$;
 set local role authenticated;
 do $$
 begin
-  -- a past day's figures come with api_history from public.day_row (SOLAR-715)
+  -- a past day's figures come with api_day from public.day_row (SOLAR-715)
   perform set_config('g.row', has_function_privilege('public.day_row(bigint, date)', 'execute')::text, true);
   perform set_config('g.live', (public.grid_live(230) and not public.grid_live(12))::text, true);
 exception when others then

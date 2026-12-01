@@ -64,7 +64,7 @@ await test('a shared answer from before A, B, A is not handed to the second A', 
 // its split to that day's total, not the picked day's
 await test('a day still loading leaves the shown day its own total', async () => {
   // the hook's refs in its order: the day on screen, then the last 30 days' totals
-  const ref = { current: { isToday: false, date: '2026-11-28', data: { points: [], totals: {} } } }, last = { current: null };
+  const ref = { current: { isToday: false, date: '2026-11-28', data: { points: [] } } }, last = { current: null };
   let n = 0;
   globalThis.reactStub = { useState: (v) => [v, () => {}], useEffect() {}, useRef: () => (n++ % 2 ? last : ref) };
   try {
@@ -72,7 +72,7 @@ await test('a day still loading leaves the shown day its own total', async () =>
     const s = ctx.useShownDay({ date: '2026-11-27', todayStr: '2026-11-30', isToday: false }, null, 0);
     eq([s.dim['aria-busy'], s.total(daily, 'pv', 3)], [true, 25.0]);
     // today held while a past day loads: today's live figure
-    ref.current = { isToday: true, date: '2026-11-30', data: { points: [], totals: {} } };
+    ref.current = { isToday: true, date: '2026-11-30', data: { points: [] } };
     eq(ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-11-30', isToday: false }, null, 0).total(daily, 'pv', 3), 3);
     // and past the plant's midnight it is named by its date, as its figures are that day's
     const late = ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-12-01', isToday: false }, null, 0);
@@ -81,6 +81,32 @@ await test('a day still loading leaves the shown day its own total', async () =>
     const next = ctx.useShownDay({ date: '2026-11-28', todayStr: '2026-12-01', isToday: false }, null, 1); // the next render
     eq([next.total(null, 'pv', 3), next.total(false, 'pv', 3)], [1, undefined]);
   } finally { delete globalThis.reactStub; }
+});
+
+// SOLAR-717: one ask per plant and past day, shared by every chart and card, until its day rows
+// change (rev) or a Refresh (rk); the reply's arrays as points
+await test('a past day is asked once and kept until its rev changes', async () => {
+  const rpc = globalThis.sbStub.rpc, asks = [];
+  globalThis.sbStub.rpc = (fn, params) => { asks.push([fn, params.p_date]); return Promise.resolve({ data: {
+    date: params.p_date, pv: [null, 1200], load: [null, 800], batt: [null, -300], grid: [null, 0], soc: [null, 55], est: [1],
+    peak: { pv: { w: 1500, time: '00:07' } }, figures: { pv: 1.5 } }, error: null }); };
+  try {
+    ctx.setCurrentPlant(7);
+    const [a, b] = await Promise.all([ctx.fetchDay('2026-11-29', 'r1', 0), ctx.fetchDay('2026-11-29', 'r1', 0)]);
+    eq([asks.length, a === b], [1, true]);
+    eq(a.points[1], { t: 5, pv: 1200, load: 800, batt: -300, grid: 0, soc: 55, est: true });
+    eq([a.points[0].pv, a.points[0].est, ctx.dayPeak(a, 'pv'), a.figures], [null, false, { t: 7, pv: 1500 }, { pv: 1.5 }]);
+    await ctx.fetchDay('2026-11-29', 'r1', 0);
+    eq(asks.length, 1);
+    await ctx.fetchDay('2026-11-28', 'r1', 0);
+    await ctx.fetchDay('2026-11-29', 'r1', 0); // another day kept beside it
+    eq(asks.length, 2);
+    await ctx.fetchDay('2026-11-29', 'r2', 0); // a refill built the day again
+    await ctx.fetchDay('2026-11-28', 'r1', 0); // an old rev's day is not kept
+    await ctx.fetchDay('2026-11-29', 'r2', 1); // a Refresh
+    await ctx.fetchDay(); await ctx.fetchDay(); // today: afresh each time
+    eq(asks, [['api_day', '2026-11-29'], ['api_day', '2026-11-28'], ['api_day', '2026-11-29'], ['api_day', '2026-11-28'], ['api_day', '2026-11-29'], ['api_day', null], ['api_day', null]]);
+  } finally { globalThis.sbStub.rpc = rpc; }
 });
 
 // SOLAR-714: Where it went on Solar, Home and Grid against Power flow's Today column
@@ -117,7 +143,7 @@ await test('Where it went today equals Power flow today', async () => {
     const flows = { pvHome: 20.4, pvBatt: 12.9, pvGrid: 2.1, battHome: 8.2, battGrid: 0.5, gridHome: 0.3, gridBatt: 0 }; // 5-minute sums
     const yesterdays = [{ date: '2026-11-30', pv: 30, load: 25, imp: 1, exp: 2, chg: 9, dischg: 9 }];
     for (const daily of [yesterdays, [{ date: '2026-12-01', pv: 1, load: 1, imp: 1, exp: 1, chg: 1, dischg: 1 }], null, false]) {
-      const s = ctx.useShownDay(pick, { points: [], totals: {} }, 0);
+      const s = ctx.useShownDay(pick, { points: [] }, 0);
       const sh = valid(flows, { pv: s.total(daily, 'pv', a.pvToday), load: s.total(daily, 'load', a.loadToday), imp: s.total(daily, 'imp', a.gridFromToday),
         exp: s.total(daily, 'exp', a.gridToToday), chg: s.total(daily, 'chg', a.battChgToday), dischg: s.total(daily, 'dischg', a.battDischgToday) });
       eq([sh.total.solar, sh.total.home, sh.total.grid, sh.total.out], [36.1, 28.9, 0, 2.7]);
@@ -127,7 +153,7 @@ await test('Where it went today equals Power flow today', async () => {
     // a past day with no counter keeps its measured split
     eq(rowsOf(valid({ pvHome: 4 }, {}), 'solar'), [['Home', 4]]);
     // before the day's first reading plants.now has no today: Power flow reads 0.0, so does the card
-    eq(ctx.useShownDay(pick, { points: [], totals: {} }, 0).total(yesterdays, 'pv', null), 0);
+    eq(ctx.useShownDay(pick, { points: [] }, 0).total(yesterdays, 'pv', null), 0);
   } finally { delete globalThis.reactStub; }
 });
 
