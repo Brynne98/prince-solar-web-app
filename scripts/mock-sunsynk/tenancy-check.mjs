@@ -10,7 +10,11 @@ import { psql } from '../local-db.mjs';
 const API = (process.env.API_URL || '').replace(/"/g, '');
 const ANON = (process.env.ANON_KEY || '').replace(/"/g, '');
 if (!API || !ANON) { console.error('API_URL / ANON_KEY missing'); process.exit(1); }
+// the database is checked local (local-db.mjs); the API that makes users must be too
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(API).hostname)) { console.error(`refusing: ${API} is not local`); process.exit(1); }
 const PASSWORD = 'devpassword123';
+let failures = 0;
+const check = (ok, what) => { console.log((ok ? "  ok   " : "  FAIL ") + what); if (!ok) failures++; };
 const rows = psql(`select u.email, coalesce(string_agg(distinct lp.plant::text, ','), '')
                      from auth.users u
                      left join plants.logins l on l.user_id = u.id
@@ -21,8 +25,10 @@ const EXPECT = Object.fromEntries(rows.stdout.trim().split('\n').filter(Boolean)
   .map((l) => l.split('|')).map(([e, ps]) => [e, ps ? ps.split(',').map(Number) : []]));
 if (Object.keys(EXPECT).length < 2) { console.error('run seed-users.mjs first'); process.exit(1); }
 const ALL = [...new Set(Object.values(EXPECT).flat())];
-let failures = 0;
-const check = (ok, what) => { console.log((ok ? "  ok   " : "  FAIL ") + what); if (!ok) failures++; };
+// how many plants each seed user's logins bring (seed-users.mjs, the mock's logins): a link that
+// drops a plant fails here, not only in the stored links the expectations come from
+const COUNT = { 'dev@local.test': 5, 'family@local.test': 1, 'export@local.test': 2, 'nobatt@local.test': 1, 'shared@local.test': 1 };
+for (const [e, n] of Object.entries(COUNT)) check(EXPECT[e]?.length === n, `${e} links ${n} plants (${EXPECT[e]?.length})`);
 
 async function session(email) {
   const r = await (await fetch(`${API}/auth/v1/token?grant_type=password`, {

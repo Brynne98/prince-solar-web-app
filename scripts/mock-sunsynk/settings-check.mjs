@@ -9,6 +9,8 @@ import { psql } from '../local-db.mjs';
 const API = (process.env.API_URL || "").replace(/"/g, "");
 const ANON = (process.env.ANON_KEY || "").replace(/"/g, "");
 if (!API || !ANON) { console.error("API_URL / ANON_KEY missing"); process.exit(1); }
+// the database is checked local (local-db.mjs); the API that makes users must be too
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(API).hostname)) { console.error(`refusing: ${API} is not local`); process.exit(1); }
 let failures = 0;
 const check = (ok, what) => { console.log((ok ? "  ok   " : "  FAIL ") + what); if (!ok) failures++; };
 async function session(email) {

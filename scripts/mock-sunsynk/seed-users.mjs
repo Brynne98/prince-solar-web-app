@@ -14,6 +14,8 @@ const API = (process.env.API_URL || '').replace(/"/g, '');
 const SERVICE = (process.env.SERVICE_ROLE_KEY || '').replace(/"/g, '');
 const ANON = (process.env.ANON_KEY || '').replace(/"/g, '');
 if (!API || !SERVICE || !ANON) { console.error('API_URL / SERVICE_ROLE_KEY / ANON_KEY missing'); process.exit(1); }
+// the database is checked local (local-db.mjs); the API that makes users must be too
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(API).hostname)) { console.error(`refusing: ${API} is not local`); process.exit(1); }
 
 const PASSWORD = 'devpassword123'; // throwaway, same as seed.sql
 // One dashboard user per customer shape, plus dev who links every login so the plant
@@ -63,7 +65,7 @@ function family(userId) {
               extract(day from now() at time zone 'Africa/Johannesburg'), now(), now() + interval '1 month'
          from a, billing.prices pr
         where pr.plan = 'family' and pr.market = 'ZA' and pr.interval = 'month' and pr.offer is null and pr.active_until is null
-          and not exists (select 1 from billing.subscriptions s where s.account = a.id and s.status = 'active')`);
+          and not exists (select 1 from billing.subscriptions s where s.account = a.id and s.status in ('active', 'past_due'))`);
 }
 
 for (const [email, logins] of Object.entries(USERS)) {
