@@ -11,5 +11,13 @@ begin
   perform set_config('billing.guarded', 'on', true);
   n := public.q_insert_recovered(pl, p_rows, p_source);
   perform set_config('billing.guarded', 'off', true);
+  -- SOLAR-735: today's kept sums only grow forward. Minutes banked behind them, whatever queued
+  -- the refill and however its step ends, sum today again at once
+  if n > 0 and exists (
+       select 1 from plants.now o, jsonb_array_elements(p_rows) r
+        where o.plant = pl and (r->>'ts')::bigint < (o.sums->>'upto')::bigint
+          and (r->>'ts')::bigint >= public.day_start_epoch_tz((o.sums->>'day')::date, plants.tz(pl))) then
+    perform plants.now_save(pl, greatest(p_at, clock_timestamp()), true);
+  end if;
   return n;
 end $function$;
