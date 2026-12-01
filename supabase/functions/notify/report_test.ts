@@ -80,3 +80,15 @@ Deno.test("the changes are the server's, as the app shows them (SOLAR-729)", asy
   eq(line("Imported").includes("vs October"), false, `Imported 0.0 vs 0.0: ${line("Imported")}`);
   eq(line("Independence").includes("vs October"), false, `Independence 100% both: ${line("Independence")}`);
 });
+
+Deno.test("worded as the app's badge: a decimal under 1%, kWh as the badge rounds it (SOLAR-729)", async () => {
+  trends = { pv: { as: "pct", pct: -0.5, delta: -1, prev: 200 }, load: { as: "delta", pct: null, delta: 10.4, prev: 0 },
+             imp: { as: "pct", pct: 0.04, delta: 0.1, prev: 2500 }, independence: { as: "pct", pct: -3, prev: 90 }, saved: null };
+  const m = await build(row("report_month", "2026-12-01"));
+  if (!m) throw new Error("no email");
+  const line = (label: string) => m.text.split("\n").find((l) => l.startsWith(label + ":")) ?? "";
+  eq(line("Made").includes("↓ 0.5% vs October"), true, `Made: ${line("Made")}`);
+  eq(line("Home").includes("↑ 10 kWh vs October"), true, `Home: ${line("Home")}`);
+  eq(line("Imported").includes("→ 0% vs October"), true, `Imported: ${line("Imported")}`);
+  eq(line("Independence").includes("↓ 3% vs October"), true, `Independence: ${line("Independence")}`);
+});

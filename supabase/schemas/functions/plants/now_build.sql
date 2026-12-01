@@ -282,7 +282,8 @@ begin
                            array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
                                  round(t.exp::numeric, 2), round(t.chg::numeric, 2), round(t.dischg::numeric, 2)]::float8[],
                            coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
-    select * into m from plants.day_ratios(t.load, t.imp, c.tariff_import);
+    -- from the kWh as sent below, so a figure printed from them agrees (SOLAR-729)
+    select * into m from plants.day_ratios(round(t.load::numeric, 2)::float8, round(t.imp::numeric, 2)::float8, c.tariff_import);
     today := jsonb_build_object(
       'pv', round(coalesce(t.pv, 0)::numeric, 2), 'load', round(coalesce(t.load, 0)::numeric, 2),
       'imp', round(coalesce(t.imp, 0)::numeric, 2), 'exp', round(coalesce(t.exp, 0)::numeric, 2),

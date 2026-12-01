@@ -158,8 +158,8 @@ function drawBars(b: Bars): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;margin:0 0 ${b.labels ? 16 : 6}px">${sizer}${tag}${bars}${under}</table>${ends}`;
 }
 
-// the arrow: a kWh or money change by its sign, a % once it rounds away from 0
-const sign = (d: Delta) => (d.abs ? Math.sign(d.n) : Math.round(d.n));
+// the arrow by the change's sign; none when it is dead flat
+const sign = (d: Delta) => (d.abs ? Math.sign(d.n) : 0);
 const deltaHtml = (d: Delta) => {
   const r = sign(d);
   const tone = d.tone === "good" ? C.ok : d.tone === "bad" ? C.bad : "#9aa5b3";
@@ -535,29 +535,30 @@ const kwh = (n: number): [string, string] => energyParts(n);
  *  or the kWh (money) change at 200% or more or from nothing; from the figures as shown. */
 export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number };
 // Colour a change by whether it's good for the owner, not by up or down: less grid
-// bought and less home use are good. Only a change that rounds to 0% stays grey.
-// None when the two figures read the same (Independence 100% both weeks), and the change
-// itself at 200% or more (SOLAR-615), in the tile's format.
-const trend = (t: Change | null | undefined, prev: string, better: "up" | "down", fmt: (v: number) => string): { delta?: Delta } => {
+// bought and less home use are good. Only a dead-flat change stays grey.
+// None when the two figures read the same (Independence 100% both weeks). Worded as the app's
+// badge (TrendBadge): a decimal under 1%, the kWh (money) change at 200% or more (SOLAR-615, SOLAR-729).
+const trend = (t: Change | null | undefined, prev: string, better: "up" | "down", money?: (v: number) => string): { delta?: Delta } => {
   const n = t?.as === "delta" ? t.delta : t?.pct;
   if (t == null || n == null || !isFinite(n) || (t.delta ?? n) === 0) return {};
-  const abs = t.as === "delta" ? fmt(Math.abs(n)) : undefined;
-  if (!abs && Math.round(n) === 0) return { delta: { n, prev } };
-  return { delta: { n, prev, tone: (n > 0) === (better === "up") ? "good" : "bad", ...(abs ? { abs } : {}) } };
+  const m = Math.abs(n);
+  if (t.as === "pct" && m < 0.05) return { delta: { n, prev } };
+  const abs = t.as === "delta"
+    ? (money ? money(m) : (m < 10 ? m.toFixed(1) : String(Math.round(m))) + " kWh")
+    : (m < 1 ? m.toFixed(1) : String(Math.round(m))) + "%";
+  return { delta: { n, prev, tone: (n > 0) === (better === "up") ? "good" : "bad", abs } };
 };
-const kwhText = (n: number) => kwh(n).join(" ");
-const pctText = (n: number) => `${Math.round(n)}%`;
 const rand = (n: number) => "R" + Math.round(n).toLocaleString("en-US");
 const EVERY: Record<Period, string> = { week: "Weekly", month: "Monthly", year: "Yearly" };
 
 export function report(r: Report): Email {
   const [mv, mu] = kwh(r.madeKwh);
   const stats: Extract<Part, { stats: unknown }>["stats"] = [
-    { label: "Made", value: mv, unit: mu, tone: "solar", ...trend(r.change.made, r.prevLabel, "up", kwhText) },
-    { label: "Home", value: kwh(r.homeKwh)[0], unit: kwh(r.homeKwh)[1], tone: "home", ...trend(r.change.home, r.prevLabel, "down", kwhText) },
-    ...(r.importKwh != null ? [{ label: "Imported", value: kwh(r.importKwh)[0], unit: kwh(r.importKwh)[1], tone: "grid" as Tone, ...trend(r.change.import, r.prevLabel, "down", kwhText) }] : []),
+    { label: "Made", value: mv, unit: mu, tone: "solar", ...trend(r.change.made, r.prevLabel, "up") },
+    { label: "Home", value: kwh(r.homeKwh)[0], unit: kwh(r.homeKwh)[1], tone: "home", ...trend(r.change.home, r.prevLabel, "down") },
+    ...(r.importKwh != null ? [{ label: "Imported", value: kwh(r.importKwh)[0], unit: kwh(r.importKwh)[1], tone: "grid" as Tone, ...trend(r.change.import, r.prevLabel, "down") }] : []),
     ...(r.exportKwh != null ? [{ label: "Exported", value: kwh(r.exportKwh)[0], unit: kwh(r.exportKwh)[1], tone: "grid" as Tone }] : []),
-    { label: "Independence", value: `${Math.round(r.independencePct)}%`, tone: "cyan", ...trend(r.change.independence, r.prevLabel, "up", pctText) },
+    { label: "Independence", value: `${Math.round(r.independencePct)}%`, tone: "cyan", ...trend(r.change.independence, r.prevLabel, "up") },
     ...(r.savedRand != null ? [{ label: "Est. saved", value: rand(r.savedRand), ...trend(r.change.saved, r.prevLabel, "up", rand) }] : []),
   ];
   const parts: Part[] = [];

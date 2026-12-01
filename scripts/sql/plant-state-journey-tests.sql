@@ -443,6 +443,19 @@ begin
   perform pg_temp.ok('D4 sent with the figures, in the one answer', s ? 'today' and s ? 'trends');
 end $$;
 
+-- SOLAR-729: today's ratios from the kWh as sent: 0.049 kWh goes out as 0.05 and prints 0.1, so
+-- Independence is 90% of 1.0 kWh, not 100%
+do $$
+declare p bigint := pg_temp.plant('990729002'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb;
+begin
+  perform pg_temp.inv(p, 'R2');
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 1000, 1000, 49 from generate_series(t - 3600, t - 60, 60) m;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-729 today''s independence from the kWh as sent', (s->'today'->>'imp')::numeric = 0.05
+    and (s->'today'->>'load')::numeric = 1 and (s->'today'->>'independence')::numeric = 90, s->>'today');
+end $$;
+
 -- SOLAR-729: figures and trends from the values as shown. 538820 on 1 Dec: yesterday nothing
 -- imported, today 0.03 kWh, which prints 0.0 kWh: Independence 100% and both badges flat.
 do $$
@@ -468,7 +481,8 @@ begin
     and (plants.day_ratios(20000, 0, 1)).saved = 20000 and (plants.day_ratios(10040, 0, 1)).saved = 10000);
   perform pg_temp.ok('SOLAR-729 independence a whole %', (plants.day_ratios(3, 1, null)).independence = 67);
   perform pg_temp.ok('SOLAR-729 kWh as energyParts prints it', plants.shown_kwh(0.04) = 0 and plants.shown_kwh(0.05) = 0.1
-    and plants.shown_kwh(999.94) = 999.9 and plants.shown_kwh(1004.6) = 1000 and plants.shown_kwh(1005) = 1010);
+    and plants.shown_kwh(999.94) = 999.9 and plants.shown_kwh(1004.6) = 1000 and plants.shown_kwh(1005) = 1010
+    and plants.shown_kwh(1004.95) = 1010);
   -- the emails: the same figures, from the same rule
   insert into plants.day_energy (plant_id, day, pv, load, imp, exp, chg, dischg, pv_home, pv_batt, pv_grid, batt_home,
                                  batt_grid, grid_home, grid_batt, measured, independence, final, has_batt, has_grid)

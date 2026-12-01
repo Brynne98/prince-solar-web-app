@@ -6,8 +6,10 @@
  *  then MWh to 0.01 from 1,000 kWh. [number, unit]; ["—", ""] for none. */
 export function energyParts(k: number | null | undefined): [string, string] {
   if (k == null || Number.isNaN(k)) return ["—", ""];
-  k = Math.round(k * 10) / 10;
-  if (Math.abs(k) >= 1000) return [(Math.round(k / 10) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "MWh"];
+  // decimal rounding, as the server's plants.shown_kwh: 4.35 is 4.4, not binary 43.4999… → 4.3
+  const r = (v: number) => Math.round(Number(v.toPrecision(12)));
+  k = r(k * 10) / 10;
+  if (Math.abs(k) >= 1000) return [(r(k / 10) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "MWh"];
   return [k.toLocaleString("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }), "kWh"];
 }
 
