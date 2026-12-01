@@ -23,8 +23,10 @@ begin
   else
     return 0;
   end if;
-  -- the groups as this minute's runs numbered them, so a count that changed since names the same groups
-  n_shards := coalesce((select max(x.shards) from private.reader_starts x where x.minute = target),
+  -- the groups as this minute's runs numbered them, a started run's first (its plan is the one claims
+  -- accept), so a count that changed since names the same groups
+  n_shards := coalesce((select max(x.shards) from private.reader_starts x where x.minute = target and x.started_at is not null),
+                       (select max(x.shards) from private.reader_starts x where x.minute = target),
                        (select max(ps.shards) from private.poll_shards() ps), 0);
   for g in select s, coalesce((select ps.delay_ms from private.poll_shards() ps where ps.shard = s and ps.shards = n_shards), 0) as delay_ms
              from generate_series(0, n_shards - 1) s loop

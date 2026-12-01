@@ -15,8 +15,11 @@ begin
          error = nullif(left(coalesce(r.error_msg, ''), 200), '')
     from net._http_response r
    where r.id = f.id and f.outcome is null;
+  -- within pg_net's 6 hours only: an older call's answer may simply be gone (the calls from before
+  -- 0306), and stays undecided
   update private.fn_calls f set outcome = 'no answer'
    where f.outcome is null and f.at < now() - f.timeout_ms * interval '1 millisecond' - interval '2 minutes'
+     and f.at > now() - interval '5 hours'
      and not exists (select 1 from net._http_response r where r.id = f.id);
 
   return (with decided as (

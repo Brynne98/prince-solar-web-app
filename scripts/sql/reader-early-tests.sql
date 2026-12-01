@@ -138,6 +138,16 @@ begin
     and not public.poll_run_started(pg_temp.ep(m + interval '8 minutes'), 0, 1)
     and not public.poll_run_started(pg_temp.ep(m + interval '8 minutes'), 1, 3));
 
+  -- R19: the watch re-calls with the started runs' plan, not a later arrival's
+  perform public.poll_run_started(pg_temp.ep(m + interval '9 minutes'), 0, 2);
+  perform public.poll_run_arrived(pg_temp.ep(m + interval '9 minutes'), 2, 3);
+  delete from t_calls;
+  perform private.reader_watch(m + interval '9 minutes 9 seconds');
+  perform pg_temp.ok('R19 a re-call uses the plan of the minute''s started run',
+    (select bool_and((body->>'shards')::int = 2) and count(*) = 1 from t_calls where (body->>'ts')::bigint = pg_temp.ep(m + interval '9 minutes')),
+    (select string_agg(body::text, ', ') from t_calls));
+  delete from t_calls;
+
   perform pg_temp.ok('R14 the server may mark an arrival; the browser may not',
     has_function_privilege('service_role', 'public.poll_run_arrived(bigint, integer, integer)', 'execute')
     and not has_function_privilege('authenticated', 'public.poll_run_arrived(bigint, integer, integer)', 'execute')

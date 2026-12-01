@@ -52,7 +52,9 @@ begin
   -- both write the minute and the logins' outcomes, SOLAR-690 review). Whichever comes first
   -- reads, so a late original still saves a minute whose re-call was lost (SOLAR-711). p_recall is
   -- kept for the poll from before 0305. A run planned with another group count than the minute's
-  -- first started run stops: its groups would overlap (the fleet grew or shrank meanwhile).
+  -- first started run stops: its groups would overlap (the fleet grew or shrank meanwhile). One
+  -- claim of a minute at a time, so two plans can't both pass this check.
+  perform pg_advisory_xact_lock(711, (p_ts / 60)::int);
   if exists (select 1 from private.reader_starts y
               where y.minute = to_timestamp(p_ts) and y.started_at is not null and y.shards is distinct from p_shards) then
     return false;
@@ -116,8 +118,10 @@ begin
   else
     return 0;
   end if;
-  -- the groups as this minute's runs numbered them, so a count that changed since names the same groups
-  n_shards := coalesce((select max(x.shards) from private.reader_starts x where x.minute = target),
+  -- the groups as this minute's runs numbered them, a started run's first (its plan is the one claims
+  -- accept), so a count that changed since names the same groups
+  n_shards := coalesce((select max(x.shards) from private.reader_starts x where x.minute = target and x.started_at is not null),
+                       (select max(x.shards) from private.reader_starts x where x.minute = target),
                        (select max(ps.shards) from private.poll_shards() ps), 0);
   for g in select s, coalesce((select ps.delay_ms from private.poll_shards() ps where ps.shard = s and ps.shards = n_shards), 0) as delay_ms
              from generate_series(0, n_shards - 1) s loop

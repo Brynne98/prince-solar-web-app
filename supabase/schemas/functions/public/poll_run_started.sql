@@ -10,7 +10,9 @@ begin
   -- both write the minute and the logins' outcomes, SOLAR-690 review). Whichever comes first
   -- reads, so a late original still saves a minute whose re-call was lost (SOLAR-711). p_recall is
   -- kept for the poll from before 0305. A run planned with another group count than the minute's
-  -- first started run stops: its groups would overlap (the fleet grew or shrank meanwhile).
+  -- first started run stops: its groups would overlap (the fleet grew or shrank meanwhile). One
+  -- claim of a minute at a time, so two plans can't both pass this check.
+  perform pg_advisory_xact_lock(711, (p_ts / 60)::int);
   if exists (select 1 from private.reader_starts y
               where y.minute = to_timestamp(p_ts) and y.started_at is not null and y.shards is distinct from p_shards) then
     return false;

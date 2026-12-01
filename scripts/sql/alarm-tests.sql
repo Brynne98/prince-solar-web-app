@@ -69,6 +69,13 @@ begin
     (14, 'shards', 2, 5000, now() - interval '7 hours', 'timeout'), (15, 'shards', 2, 5000, now() - interval '8 hours', 'timeout'),
     (16, 'gone', 5, 5000, now() - interval '7 hours', 'timeout'), (17, 'gone', 5, 5000, now() - interval '8 hours', 'timeout'),
     (18, 'gone', 0, 5000, now() - interval '2 minutes', 'ok');
+  -- calls from before 0306 whose answers pg_net no longer has: undecided, never 'no answer'
+  insert into private.fn_calls (id, fn, shard, timeout_ms, at) values
+    (19, 'expired', null, 5000, now() - interval '30 hours'), (20, 'expired', null, 5000, now() - interval '6 hours');
+  c := private.fn_call_states();
+  perform pg_temp.ok('A8 a call older than pg_net''s answers stays undecided',
+    (select count(*) from private.fn_calls where fn = 'expired' and outcome is null) = 2);
+  delete from private.fn_calls where fn = 'expired';
   c := private.fn_call_states();
   st := (select string_agg(x->>'fn' || ':' || coalesce(x->>'failing', 'null'), ' ' order by x->>'fn') from jsonb_array_elements(c) x);
   perform pg_temp.ok('A2 a call fails on two bad answers in a row; one bad keeps the state; a good one clears; one shard is enough; a daily job''s call a day ago counts; an unused group does not',
