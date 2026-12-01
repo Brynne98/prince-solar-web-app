@@ -10,6 +10,11 @@ const days = (from: string, n: number) =>
 const day = (period: string) => ({ period, pv_kwh: 10, load_kwh: 8, imp_kwh: 1 });
 let rows = [...days("2026-10-01", 31), ...days("2026-11-01", 30)].map(day);
 const spans: string[] = [];
+// the server's changes (public.period_trends): what the app's cards show for the same spans
+let trends: Record<string, unknown> = {
+  pv: { as: "pct", pct: 3.3, delta: 10, prev: 300 }, load: { as: "delta", pct: null, delta: 0.3, prev: 0 },
+  imp: { as: "pct", pct: 0, delta: 0, prev: 0 }, independence: { as: "pct", pct: 0, prev: 100 }, saved: null,
+};
 (db as any).rpc = (fn: string, a: any) => {
   const answer = (data: unknown) => Promise.resolve({ data, error: null });
   switch (fn) {
@@ -20,6 +25,7 @@ const spans: string[] = [];
       const n = rows.filter((r) => r.period >= a.p_from && r.period <= a.p_to).length;
       return answer({ made_kwh: 10 * n, home_kwh: 8 * n, import_kwh: n, independence_pct: 87.5, saved_rand: null });
     }
+    case "period_trends": spans.push(`${a.p_prev_from}..${a.p_prev_to}`); return answer(trends);
     case "plant_cfg": return answer([{ tariff_import: 0 }]);
     case "plant_now_get": return answer({ grid: { kind: "grid" } });
   }
@@ -62,4 +68,15 @@ Deno.test("history that starts mid-month keeps its note", async () => {
   rows = days("2026-11-12", 19).map(day);
   const m = await build(row("report_month", "2026-12-01"));
   eq(m?.text.includes("From 12 Nov, when your history starts."), true, "note");
+});
+
+Deno.test("the changes are the server's, as the app shows them (SOLAR-729)", async () => {
+  rows = [...days("2026-10-01", 31), ...days("2026-11-01", 30)].map(day);
+  const m = await build(row("report_month", "2026-12-01"));
+  if (!m) throw new Error("no email");
+  const line = (label: string) => m.text.split("\n").find((l) => l.startsWith(label + ":")) ?? "";
+  eq(line("Made").includes("↑ 3% vs October"), true, `Made: ${line("Made")}`);
+  eq(line("Home").includes("↑ 0.3 kWh vs October"), true, `Home from nothing: ${line("Home")}`);
+  eq(line("Imported").includes("vs October"), false, `Imported 0.0 vs 0.0: ${line("Imported")}`);
+  eq(line("Independence").includes("vs October"), false, `Independence 100% both: ${line("Independence")}`);
 });

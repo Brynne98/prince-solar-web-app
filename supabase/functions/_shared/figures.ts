@@ -1,5 +1,6 @@
-// Figures shared by the screens and the emails. Saved and independence are the server's alone
-// (plants.day_ratios, SOLAR-715).
+// Figures shared by the screens and the emails. Saved, independence and every trend are the
+// server's alone, from the kWh as shown (plants.day_ratios, plants.figure_trends; SOLAR-715,
+// SOLAR-729). plants.shown_kwh rounds as energyParts does: change both together.
 
 /** kWh as every screen and email shows it (SOLAR-714, SOLAR-715): rounded to 0.1 kWh first,
  *  then MWh to 0.01 from 1,000 kWh. [number, unit]; ["—", ""] for none. */

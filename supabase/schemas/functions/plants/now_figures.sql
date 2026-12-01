@@ -8,7 +8,7 @@ AS $function$
 -- plants.now_base (p_base; worked out here when none is given for the day), today from
 -- plants.now_build's minute sums (p_today: answer.today; read from plants.now when no base is
 -- given either; p_raw: today's pv, load, imp unrounded, for the trends, as the matching slice is).
--- Saved and independence: plants.day_ratios only.
+-- Saved and independence: plants.day_ratios only, from the kWh as shown (SOLAR-729).
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
 --   trends  D4: so far this period against the same slice of the one before, up to the same plant
@@ -72,18 +72,7 @@ begin
       prv := array[(e->'prev'->>0)::float8 + mat.pv, (e->'prev'->>1)::float8 + mat.load, (e->'prev'->>2)::float8 + mat.imp];
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
-      trs := trs || jsonb_build_object(k, jsonb_build_object(
-        'cut', a_cut,
-        'pv', plants.now_change(cur[1], prv[1]),
-        'load', plants.now_change(cur[2], prv[2]),
-        'imp', plants.now_change(cur[3], prv[3]),
-        'saved', case when rate > 0 then plants.now_change((plants.day_ratios(cur[2], cur[3], rate)).saved,
-                                                           (plants.day_ratios(prv[2], prv[3], rate)).saved) end,
-        -- Independence: the change in its % (never "pts")
-        'independence', case when cur[2] > 0 and prv[2] > 0 then jsonb_build_object('as', 'pct', 'pct',
-                          round(((plants.day_ratios(cur[2], cur[3], null)).independence
-                               - (plants.day_ratios(prv[2], prv[3], null)).independence)::numeric, 1),
-                          'prev', round((plants.day_ratios(prv[2], prv[3], null)).independence::numeric, 1)) end));
+      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate));
     end loop;
   end if;
 

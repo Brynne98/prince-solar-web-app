@@ -17,7 +17,7 @@ import { denyUnlessServer } from "../_shared/server.ts";
 import { noteError, reportError, serve, track } from "../_shared/errors.ts";
 import {
   accountDeleted, type Email, type History, historySynced, type Period, plantEvent, type PlantEvent, loginEvent,
-  REPLY_TO, report, type Report, senderFor, sunsynkBack, sunsynkDown, welcome, needAHand, addPlantReminder, feedback, APP,
+  REPLY_TO, report, type Report, type Change, senderFor, sunsynkBack, sunsynkDown, welcome, needAHand, addPlantReminder, feedback, APP,
 } from "../_shared/email.ts";
 import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
 import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
@@ -80,9 +80,9 @@ const dayEnergy = (plant: number, from: string, to: string) =>
 const sum = (rows: DayRow[], k: keyof DayRow) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
 // A house always uses something; a day of zeros is SunSynk's filler for a day with no readings.
 const hasData = (r: DayRow) => (Number(r.load_kwh) || 0) > 0 || (Number(r.pv_kwh) || 0) > 0;
-const pct = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : undefined);
 // A span's made, home, bought, independence and saved: the app's figures and formula, from the
-// database (plants.period_figures, plants.day_ratios; SOLAR-715). saved_rand null with no rate.
+// database (plants.period_figures, plants.day_ratios; SOLAR-715), as shown (SOLAR-729).
+// saved_rand null with no rate.
 type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independence_pct: number; saved_rand: number | null };
 const spanFigures = (plant: number, from: string, to: string) =>
   rpc<Span>("period_figures", { p_plant: plant, p_from: from, p_to: to });
@@ -155,9 +155,7 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
   if (!cur.length) return null;
   const { tariff, hasGrid } = await plantCfg(p.id);
   const fig = await spanFigures(p.id, from, to);
-  const pfig = prev.length ? await spanFigures(p.id, pFrom, pTo) : { made_kwh: 0, home_kwh: 0, import_kwh: 0, independence_pct: 0, saved_rand: null };
   const made = fig.made_kwh, home = fig.home_kwh, imp = fig.import_kwh;
-  const pMade = pfig.made_kwh, pHome = pfig.home_kwh, pImp = pfig.import_kwh;
   const dayLabel = (d: string) => fmtDay(d, period === "week" ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short" });
   const days = perDay(cur, from, to, "pv_kwh");
   let daily: Report["daily"];
@@ -174,6 +172,9 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
   }
   // the period before counts only with readings on 90% of its days, as the app's trends (D4)
   const hasPrev = enoughToCompare(prev.length, Math.round((Date.parse(pTo) - Date.parse(pFrom)) / 86400e3) + 1);
+  // each change by the app's rule, from the figures as shown (SOLAR-729)
+  const t = hasPrev ? await rpc<Record<"pv" | "load" | "imp" | "independence" | "saved", Change | null>>("period_trends",
+    { p_plant: p.id, p_from: from, p_to: to, p_prev_from: pFrom, p_prev_to: pTo }) : null;
   // History that starts after the period starts gets a note (SOLAR-273); a gap after earlier days doesn't.
   const first = cur.reduce((d, r) => (r.period < d ? r.period : d), to);
   return {
@@ -181,13 +182,7 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
     plantId: p.id, period, label, prevLabel, plant: p.name,
     madeKwh: made, homeKwh: home, importKwh: hasGrid ? imp : null, exportKwh: null,
     independencePct: fig.independence_pct, savedRand: tariff > 0 ? fig.saved_rand : null,
-    change: hasPrev ? {
-      made: pct(made, pMade), home: pct(home, pHome), import: pct(imp, pImp),
-      independence: pct(fig.independence_pct, pfig.independence_pct),
-      ...(tariff > 0 ? { saved: pct(fig.saved_rand ?? 0, pfig.saved_rand ?? 0) } : {}),
-    } : {},
-    ...(hasPrev ? { was: { made: pMade, home: pHome, import: pImp, independence: pfig.independence_pct,
-                           ...(tariff > 0 ? { saved: pfig.saved_rand ?? 0 } : {}) } } : {}),
+    change: t ? { made: t.pv, home: t.load, import: t.imp, independence: t.independence, ...(tariff > 0 ? { saved: t.saved } : {}) } : {},
     bestDay: best(cur, "pv_kwh", dayLabel), highestUse: best(cur, "load_kwh", dayLabel), daily,
   };
 }

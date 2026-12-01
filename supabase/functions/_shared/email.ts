@@ -158,12 +158,14 @@ function drawBars(b: Bars): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;margin:0 0 ${b.labels ? 16 : 6}px">${sizer}${tag}${bars}${under}</table>${ends}`;
 }
 
+// the arrow: a kWh or money change by its sign, a % once it rounds away from 0
+const sign = (d: Delta) => (d.abs ? Math.sign(d.n) : Math.round(d.n));
 const deltaHtml = (d: Delta) => {
-  const r = Math.round(d.n);
+  const r = sign(d);
   const tone = d.tone === "good" ? C.ok : d.tone === "bad" ? C.bad : "#9aa5b3";
   return `<span style="color:${tone};font-weight:600">${r > 0 ? "↑" : r < 0 ? "↓" : "→"} ${esc(d.abs ?? Math.abs(r) + "%")}</span> vs ${esc(d.prev)}`;
 };
-const deltaText = (d: Delta) => { const r = Math.round(d.n); return `${r > 0 ? "↑" : r < 0 ? "↓" : "→"} ${d.abs ?? Math.abs(r) + "%"} vs ${d.prev}`; };
+const deltaText = (d: Delta) => { const r = sign(d); return `${r > 0 ? "↑" : r < 0 ? "↓" : "→"} ${d.abs ?? Math.abs(r) + "%"} vs ${d.prev}`; };
 
 function html(subject: string, b: Body): string {
   const rows = b.parts.map((x) => {
@@ -519,8 +521,8 @@ export type Report = {
   exportKwh: number | null; // null: the plant doesn't export, so the tile is left out
   independencePct: number;
   savedRand: number | null; // null: no tariff set
-  change: { made?: number; home?: number; import?: number; independence?: number; saved?: number }; // % vs prevLabel
-  was?: { made: number; home: number; import: number; independence: number; saved?: number }; // the figures in prevLabel
+  // each change vs prevLabel, the app's (public.period_trends, SOLAR-729); none without enough before
+  change: { made?: Change | null; home?: Change | null; import?: Change | null; independence?: Change | null; saved?: Change | null };
   bestDay?: { label: string; kwh: number };
   highestUse?: { label: string; kwh: number }; // the day the home used the most ("Busiest day")
   daily?: Bars; // solar kWh per day (per month for a year)
@@ -529,17 +531,18 @@ export type Report = {
 
 // kWh as the screens show it (SOLAR-715)
 const kwh = (n: number): [string, string] => energyParts(n);
+/** A change as the server sends it (plants.figure_trends): % (Independence: its whole-% change),
+ *  or the kWh (money) change at 200% or more or from nothing; from the figures as shown. */
+export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number };
 // Colour a change by whether it's good for the owner, not by up or down: less grid
 // bought and less home use are good. Only a change that rounds to 0% stays grey.
-// With the two figures (cur, was) and the tile's format: none when they read the same
-// (Independence 100% both weeks), and the change itself at 200% or more (SOLAR-615).
-const trend = (n: number | undefined, prev: string, better: "up" | "down",
-               cur?: number, was?: number, fmt?: (v: number) => string): { delta?: Delta } => {
-  if (n == null || !isFinite(n)) return {};
-  const both = cur != null && was != null && fmt;
-  if (both && fmt(cur) === fmt(was)) return {};
-  const abs = both && Math.abs(n) >= 200 ? fmt(Math.abs(cur - was)) : undefined;
-  if (Math.round(n) === 0) return { delta: { n, prev } };
+// None when the two figures read the same (Independence 100% both weeks), and the change
+// itself at 200% or more (SOLAR-615), in the tile's format.
+const trend = (t: Change | null | undefined, prev: string, better: "up" | "down", fmt: (v: number) => string): { delta?: Delta } => {
+  const n = t?.as === "delta" ? t.delta : t?.pct;
+  if (t == null || n == null || !isFinite(n) || (t.delta ?? n) === 0) return {};
+  const abs = t.as === "delta" ? fmt(Math.abs(n)) : undefined;
+  if (!abs && Math.round(n) === 0) return { delta: { n, prev } };
   return { delta: { n, prev, tone: (n > 0) === (better === "up") ? "good" : "bad", ...(abs ? { abs } : {}) } };
 };
 const kwhText = (n: number) => kwh(n).join(" ");
@@ -550,12 +553,12 @@ const EVERY: Record<Period, string> = { week: "Weekly", month: "Monthly", year: 
 export function report(r: Report): Email {
   const [mv, mu] = kwh(r.madeKwh);
   const stats: Extract<Part, { stats: unknown }>["stats"] = [
-    { label: "Made", value: mv, unit: mu, tone: "solar", ...trend(r.change.made, r.prevLabel, "up", r.madeKwh, r.was?.made, kwhText) },
-    { label: "Home", value: kwh(r.homeKwh)[0], unit: kwh(r.homeKwh)[1], tone: "home", ...trend(r.change.home, r.prevLabel, "down", r.homeKwh, r.was?.home, kwhText) },
-    ...(r.importKwh != null ? [{ label: "Imported", value: kwh(r.importKwh)[0], unit: kwh(r.importKwh)[1], tone: "grid" as Tone, ...trend(r.change.import, r.prevLabel, "down", r.importKwh, r.was?.import, kwhText) }] : []),
+    { label: "Made", value: mv, unit: mu, tone: "solar", ...trend(r.change.made, r.prevLabel, "up", kwhText) },
+    { label: "Home", value: kwh(r.homeKwh)[0], unit: kwh(r.homeKwh)[1], tone: "home", ...trend(r.change.home, r.prevLabel, "down", kwhText) },
+    ...(r.importKwh != null ? [{ label: "Imported", value: kwh(r.importKwh)[0], unit: kwh(r.importKwh)[1], tone: "grid" as Tone, ...trend(r.change.import, r.prevLabel, "down", kwhText) }] : []),
     ...(r.exportKwh != null ? [{ label: "Exported", value: kwh(r.exportKwh)[0], unit: kwh(r.exportKwh)[1], tone: "grid" as Tone }] : []),
-    { label: "Independence", value: `${Math.round(r.independencePct)}%`, tone: "cyan", ...trend(r.change.independence, r.prevLabel, "up", r.independencePct, r.was?.independence, pctText) },
-    ...(r.savedRand != null ? [{ label: "Est. saved", value: rand(r.savedRand), ...trend(r.change.saved, r.prevLabel, "up", r.savedRand, r.was?.saved, rand) }] : []),
+    { label: "Independence", value: `${Math.round(r.independencePct)}%`, tone: "cyan", ...trend(r.change.independence, r.prevLabel, "up", pctText) },
+    ...(r.savedRand != null ? [{ label: "Est. saved", value: rand(r.savedRand), ...trend(r.change.saved, r.prevLabel, "up", rand) }] : []),
   ];
   const parts: Part[] = [];
   if (r.partialFrom) parts.push({ note: `From ${r.partialFrom}, when your history starts.` });

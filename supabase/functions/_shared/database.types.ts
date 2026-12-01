@@ -648,6 +648,9 @@ export type Database = {
 "period_figures":
 { Args: { "p_from": string,"p_plant": number,"p_to": string }; Returns: Json
                            },
+"period_trends":
+{ Args: { "p_from": string,"p_plant": number,"p_prev_from": string,"p_prev_to": string,"p_to": string }; Returns: Json
+                           },
 "plant_bootstrap_kick":
 { Args: { "p_plant": number }; Returns: undefined
                            },

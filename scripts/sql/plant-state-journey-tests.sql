@@ -396,15 +396,15 @@ begin
   perform pg_temp.ok('D3 home from the minute data', (s->'today'->>'load')::numeric = 3, s->>'today');
   perform pg_temp.ok('D3 imported from the minute data', (s->'today'->>'imp')::numeric = 1, s->>'today');
   perform pg_temp.ok('D3 saved = (home - imported) x rate, no export income', (s->'today'->>'saved')::numeric = 4, s->>'today');
-  perform pg_temp.ok('D3 independence = 1 - imported / home', (s->'today'->>'independence')::numeric = 66.7, s->>'today');
+  perform pg_temp.ok('D3 independence = 1 - imported / home, a whole %', (s->'today'->>'independence')::numeric = 67, s->>'today');
 end $$;
 do $$
-declare p bigint := pg_temp.plant('990705017'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb;
+declare p bigint := pg_temp.plant('990705017'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; i int;
 begin
   perform pg_temp.am(p, d0 + 60, 0, 0, 0);
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D3 independence shown only once home is above 0', s->'today'->'independence' = 'null', s->>'today');
-  perform pg_temp.am(p, t - 60, 0, 600, 900);
+  for i in 1 .. 60 loop perform pg_temp.am(p, t - 60 * i, 0, 600, 900); end loop;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D3 independence kept between 0 and 100%', (s->'today'->>'independence')::numeric = 0, s->>'today');
 end $$;
@@ -441,6 +441,41 @@ begin
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D4 kWh in place of % at 200% or more', s->'trends'->'today'->'pv'->>'as' = 'delta', s->>'trends');
   perform pg_temp.ok('D4 sent with the figures, in the one answer', s ? 'today' and s ? 'trends');
+end $$;
+
+-- SOLAR-729: figures and trends from the values as shown. 538820 on 1 Dec: yesterday nothing
+-- imported, today 0.03 kWh, which prints 0.0 kWh: Independence 100% and both badges flat.
+do $$
+declare p bigint := pg_temp.plant('990729001'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); y bigint; s jsonb;
+begin
+  y := d0 - 86400;
+  perform pg_temp.inv(p, 'R1');
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select p, 'R1', m, pg_temp.dt(m), 1 from generate_series(y, y + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m;
+  -- today: 150 W from the grid for 12 minutes, 0.03 kWh
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 1000, 500, case when m < d0 + 720 then 150 else 0 end from generate_series(d0, d0 + 43200, 60) m;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-729 Imported 0.0 kWh is Independence 100%', (s->'today'->>'imp')::numeric < 0.05
+    and (s->'today'->>'imp')::numeric > 0 and (s->'today'->>'independence')::numeric = 100, s->>'today');
+  perform pg_temp.ok('SOLAR-729 0.0 against 0.0 kWh imported is flat', (s->'trends'->'today'->'imp'->>'delta')::numeric = 0
+    and (s->'trends'->'today'->'imp'->>'pct')::numeric = 0, s->'trends'->>'today');
+  perform pg_temp.ok('SOLAR-729 100% against 100% is flat', (s->'trends'->'today'->'independence'->>'pct')::numeric = 0
+    and (s->'trends'->'today'->'independence'->>'prev')::numeric = 100, s->'trends'->>'today');
+  perform pg_temp.ok('SOLAR-729 saved from the shown kWh, as printed', (plants.day_ratios(6, 0.06, 2)).saved = 12
+    and (plants.day_ratios(20000, 0, 1)).saved = 20000 and (plants.day_ratios(10040, 0, 1)).saved = 10000);
+  perform pg_temp.ok('SOLAR-729 independence a whole %', (plants.day_ratios(3, 1, null)).independence = 67);
+  perform pg_temp.ok('SOLAR-729 kWh as energyParts prints it', plants.shown_kwh(0.04) = 0 and plants.shown_kwh(0.05) = 0.1
+    and plants.shown_kwh(999.94) = 999.9 and plants.shown_kwh(1004.6) = 1000 and plants.shown_kwh(1005) = 1010);
+  -- the emails: the same figures, from the same rule
+  insert into plants.day_energy (plant_id, day, pv, load, imp, exp, chg, dischg, pv_home, pv_batt, pv_grid, batt_home,
+                                 batt_grid, grid_home, grid_batt, measured, independence, final, has_batt, has_grid)
+  values (p, current_date - 5, 10, 6, 0.03, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, true, 100, true, true, true);
+  s := public.period_figures(p, current_date - 5, current_date - 5);
+  perform pg_temp.ok('SOLAR-729 the emails: Imported 0.0 kWh, Independence 100%', (s->>'import_kwh')::numeric = 0
+    and (s->>'home_kwh')::numeric = 6 and (s->>'independence_pct')::numeric = 100, s::text);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -646,7 +681,7 @@ begin
   perform pg_temp.ok('SOLAR-715 the home''s flows come down to its 9 kWh, solar''s with them',
     abs(r.pv_home + r.batt_home + r.grid_home - 9) < 1e-6 and r.pv_home + r.pv_batt + r.pv_grid <= 12 + 1e-9, row_to_json(r)::text);
   perform pg_temp.ok('SOLAR-715 the day row: totals, final, measured, independence', r.load = 9 and r.final and r.measured
-    and abs(r.independence - 100 * (1 - 0.4 / 9)) < 1e-9, row_to_json(r)::text);
+    and r.independence = round(100 * (1 - 0.4 / 9)), row_to_json(r)::text);
   -- the job writes it, and again when the brand's row is synced later
   delete from plants.day_energy where plant_id = p;
   run := plants.day_energy_run(100000);
@@ -720,7 +755,7 @@ begin
   perform pg_temp.ok('SOLAR-715 week: its finished days plus today',
     (f->'week'->>'pv')::numeric = round((x.pv + 1.2)::numeric, 4) and (f->'week'->>'load')::numeric = round((x.load + 0.6)::numeric, 4), f->>'week');
   perform pg_temp.ok('SOLAR-715 week: saved and independence by the one formula',
-    (f->'week'->>'saved')::numeric = round(((x.load + 0.6 - x.imp) * 3)::numeric, 4)
+    (f->'week'->>'saved')::numeric = plants.shown_money((plants.shown_kwh(x.load + 0.6) - plants.shown_kwh(x.imp)) * 3)
     and (f->'week'->>'independence')::numeric = round((plants.day_ratios(x.load + 0.6, x.imp, null)).independence::numeric, 4), f->>'week');
   select count(*) into n from plants.day_energy e where e.plant_id = p and e.day >= date_trunc('month', d) and e.day < d;
   perform pg_temp.ok('SOLAR-715 month: its finished days plus today', (f->'month'->>'pv')::numeric = n * 10 + 1.2, f->>'month');

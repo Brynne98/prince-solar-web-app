@@ -52,7 +52,7 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "event-sunsynk-back": [FROM_ALERTS, sunsynkBack(PLANT, PLANT_ID, "09:10", "11:42", "2h 32m")],
   "report-month": [FROM_REPORTS, report({
     ...base, period: "month", label: "October 2026", prevLabel: "September",
-    change: { made: 12, home: -3, import: -21, independence: 6, saved: 9 },
+    change: { made: { as: "pct", pct: 12 }, home: { as: "pct", pct: -3 }, import: { as: "pct", pct: -21 }, independence: { as: "pct", pct: 6 }, saved: { as: "pct", pct: 9 } },
     highestUse: { label: "18 Oct", kwh: 41.0 },
     ...(() => {
       const values = Array.from({ length: 31 }, (_, i) => [8, 9].includes(i) ? null : Math.round((22 + i * 0.25 + (i % 6 === 2 ? -10 : 0) + ((i * 37) % 5)) * 10) / 10);
@@ -73,7 +73,7 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "report-week": [FROM_REPORTS, report({
     ...base, period: "week", label: "6 – 12 Oct 2026", prevLabel: "last week",
     madeKwh: 191.3, homeKwh: 208.9, importKwh: 47.2, independencePct: 77, savedRand: 495,
-    change: { made: 4, home: 1, import: -8, independence: 2, saved: 5 },
+    change: { made: { as: "pct", pct: 4 }, home: { as: "pct", pct: 1 }, import: { as: "pct", pct: -8 }, independence: { as: "pct", pct: 2 }, saved: { as: "pct", pct: 5 } },
     bestDay: { label: "Thu 9 Oct", kwh: 33.1 }, highestUse: { label: "Sat 11 Oct", kwh: 38.4 },
     daily: { from: "Mon 6 Oct", to: "Sun 12 Oct", values: [27.4, 29.8, 18.2, 33.1, 30.6, 24.9, 27.3],
       labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
@@ -83,13 +83,13 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "report-week-grid-off": [FROM_REPORTS, report({
     ...base, period: "week", label: "2 – 8 Nov 2026", prevLabel: "last week",
     madeKwh: 191.3, homeKwh: 168.9, importKwh: 0, independencePct: 100, savedRand: 495,
-    change: { made: 4, home: 1, independence: 0, saved: 1 },
+    change: { made: { as: "pct", pct: 4 }, home: { as: "pct", pct: 1 }, independence: { as: "pct", pct: 0 }, saved: { as: "pct", pct: 1 } },
     bestDay: { label: "Thu 5 Nov", kwh: 33.1 }, highestUse: { label: "Sat 7 Nov", kwh: 30.4 },
   })],
   "report-year": [FROM_REPORTS, report({
     ...base, period: "year", label: "2026", prevLabel: "2025",
     madeKwh: 9420, homeKwh: 10870, importKwh: 2710, exportKwh: null, independencePct: 75, savedRand: 25300,
-    change: { made: 6, home: 2, import: -9, independence: 3, saved: 11 }, bestDay: { label: "3 Jan", kwh: 41.2 }, highestUse: { label: "21 Jun", kwh: 52.3 },
+    change: { made: { as: "pct", pct: 6 }, home: { as: "pct", pct: 2 }, import: { as: "pct", pct: -9 }, independence: { as: "pct", pct: 3 }, saved: { as: "pct", pct: 11 } }, bestDay: { label: "3 Jan", kwh: 41.2 }, highestUse: { label: "21 Jun", kwh: 52.3 },
     daily: { from: "Jan", to: "Dec", values: [1040, 930, 890, 720, 610, 520, 560, 680, 790, 880, 920, 880], labels: ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"] },
   })],
   "need-a-hand": [FROM_HELLO, needAHand()],
