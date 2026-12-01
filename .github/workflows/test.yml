@@ -79,6 +79,15 @@ jobs:
         run: |
           eval "$(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|DB_URL)=')"
           API_URL="$API_URL" ANON_KEY="$ANON_KEY" DB_URL="$DB_URL" node scripts/staging-check.mjs
+      - name: Seed users on today's billing, then tenancy and settings checks (SOLAR-680)
+        env:
+          PSQL: psql
+        run: |
+          eval "$(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY|DB_URL)=')"
+          export API_URL ANON_KEY SERVICE_ROLE_KEY STATE_DB_URL="$DB_URL"
+          node scripts/mock-sunsynk/seed-users.mjs
+          node scripts/mock-sunsynk/tenancy-check.mjs
+          node scripts/mock-sunsynk/settings-check.mjs
       - name: Function log
         if: failure()
         run: tail -100 "$RUNNER_TEMP/staging/functions.log"

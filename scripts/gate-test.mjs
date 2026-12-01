@@ -5,7 +5,7 @@ import { copyFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// The repo is commonjs, so node reads the .ts as ESM only under .mts (as card-tests.mts does).
+// The repo is commonjs, so node reads the .ts as ESM only under .mts.
 const copy = join(mkdtempSync(join(tmpdir(), "gate-")), "gate.mts");
 copyFileSync(new URL("../supabase/functions/_shared/gate.ts", import.meta.url), copy);
 const { payClosed, mockClosed, fakeLogin } = await import(copy);

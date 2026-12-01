@@ -1,18 +1,25 @@
 #!/usr/bin/env node
-// Tenancy check across the seeded users: each sees its own plants and nothing
-// else, through the same RPCs the browser uses. Exit code decides.
+// Tenancy check across the seeded users (seed-users.mjs): each sees its own plants and nothing
+// else, through the same RPCs the browser uses. Each user's plants are the ones its logins list
+// (plant ids are given out at link time, SOLAR-680). Exit code decides.
 //
-//   eval "$(supabase status -o env | grep -E '^(API_URL|ANON_KEY)=')"; node scripts/mock-sunsynk/tenancy-check.mjs
-const API = (process.env.API_URL || "http://127.0.0.1:55321").replace(/"/g, "");
-const ANON = (process.env.ANON_KEY || "").replace(/"/g, "");
-const PASSWORD = "devpassword123";
-const EXPECT = {
-  "dev@local.test":    [3001, 5001, 6002, 6003, 6004],
-  "family@local.test": [5001],
-  "export@local.test": [3001, 6002],
-  "nobatt@local.test": [6003],
-  "shared@local.test": [6004],
-};
+//   eval "$(supabase status -o env | grep -E '^(API_URL|ANON_KEY|DB_URL)=')"
+//   STATE_DB_URL="$DB_URL" node scripts/mock-sunsynk/tenancy-check.mjs
+import { psql } from '../local-db.mjs';
+
+const API = (process.env.API_URL || '').replace(/"/g, '');
+const ANON = (process.env.ANON_KEY || '').replace(/"/g, '');
+if (!API || !ANON) { console.error('API_URL / ANON_KEY missing'); process.exit(1); }
+const PASSWORD = 'devpassword123';
+const rows = psql(`select u.email, coalesce(string_agg(distinct lp.plant::text, ','), '')
+                     from auth.users u
+                     left join plants.logins l on l.user_id = u.id
+                     left join plants.login_plants lp on lp.login = l.id and lp.gone_at is null
+                    where u.email like '%@local.test' group by u.email`, ['-At', '-F', '|']);
+if (rows.status !== 0) { console.error(rows.stderr); process.exit(1); }
+const EXPECT = Object.fromEntries(rows.stdout.trim().split('\n').filter(Boolean)
+  .map((l) => l.split('|')).map(([e, ps]) => [e, ps ? ps.split(',').map(Number) : []]));
+if (Object.keys(EXPECT).length < 2) { console.error('run seed-users.mjs first'); process.exit(1); }
 const ALL = [...new Set(Object.values(EXPECT).flat())];
 let failures = 0;
 const check = (ok, what) => { console.log((ok ? "  ok   " : "  FAIL ") + what); if (!ok) failures++; };
@@ -60,9 +67,8 @@ for (const [email, plants] of Object.entries(EXPECT)) {
   const agg = await rest(jwt, "agg_minute?select=plant_id&limit=1000");
   const aggIds = [...new Set((agg.body || []).map((r) => Number(r.plant_id)))].sort();
   check(aggIds.every((id) => plants.includes(id)), `agg_minute plants = ${aggIds.join(",")}`);
-  const link = await rpc(jwt, "api_link_status");
-  const accs = (link.body || []).map((a) => a.sunsynk_username);
-  check(link.status === 200 && accs.length > 0, `api_link_status -> ${accs.join(",")}`);
+  const logins = await rpc(jwt, "api_logins");
+  check(logins.status === 200 && Array.isArray(logins.body) && logins.body.length > 0, `api_logins -> ${logins.body?.length} logins`);
 }
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASS");
 process.exit(failures ? 1 : 0);

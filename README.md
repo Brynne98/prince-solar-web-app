@@ -121,18 +121,21 @@ one shared battery.
 
 Dashboard users: one per customer shape (`export@`, `nobatt@`, `shared@`, `family@local.test`) so tenancy is tested per customer, plus `dev@local.test`, which links every login so the plant selector shows all shapes on one screen. Password for all: `devpassword123`.
 
+Each user pays for Family and chooses every plant its logins bring. Plant ids are given out at
+link time, so they are not the mock's own numbers above.
+
 ```bash
-node scripts/mock-sunsynk/server.js &
-supabase functions serve --env-file scripts/mock-sunsynk/mock.env --no-verify-jwt &
-eval "$(supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|ANON_KEY)=')"; node scripts/mock-sunsynk/seed-users.mjs
-curl -s -X POST http://127.0.0.1:55321/functions/v1/poll -H "Authorization: Bearer $SERVICE_ROLE_KEY" -d '{}'
+scripts/staging-local.sh            # the stack, the fake SunSynk, the functions
+eval "$(supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|ANON_KEY|DB_URL)=')"
+export API_URL ANON_KEY SERVICE_ROLE_KEY STATE_DB_URL="$DB_URL"
+node scripts/mock-sunsynk/seed-users.mjs
 ```
 
-Two checks run against it and decide by exit code:
+Two checks run against it and decide by exit code (CI's staging job runs all three):
 
 ```bash
 node scripts/mock-sunsynk/tenancy-check.mjs    # every user sees only their plants
-node scripts/mock-sunsynk/settings-check.mjs   # Settings round-trips and the guard triggers
+node scripts/mock-sunsynk/settings-check.mjs   # settings through api_plant_settings_set, nothing else
 ```
 
 ### Importing existing history
