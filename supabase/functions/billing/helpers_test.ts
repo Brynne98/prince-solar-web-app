@@ -52,11 +52,11 @@ Deno.test("only Paystack's own 'not found' voids a try; any other 400 leaves it 
   assertEquals(notFound(0, "paystack /transaction/verify: timed out"), false);
 });
 
-// SOLAR-719: Paystack at 10 s a charge (the slow end seen), on a clock 100 times faster: the
-// daily window still charges at least 2,400 renewals
-Deno.test("the daily run charges 2,400+ renewals at 10 s a charge", async () => {
+// SOLAR-719: Paystack at 7.5 s a charge (the middle of the 5-10 s seen when slow), on a clock 100
+// times faster: the daily window still charges 5,000 renewals (24 calls a day held ~4,300)
+Deno.test("the daily run charges 5,000+ renewals at 7.5 s a charge", async () => {
   const r = await pool(Array.from({ length: 1_000 }, (_, i) => i), RUN_PARALLEL, RUN_BUDGET_MS / 100,
-    () => new Promise((ok) => setTimeout(ok, 10_000 / 100)));
+    () => new Promise((ok) => setTimeout(ok, 7_500 / 100)));
   const perWindow = r.done.length * RUN_CALLS;
-  if (perWindow < 2_400) throw new Error(`${r.done.length} a call, ${perWindow} a window`);
+  if (perWindow < 5_000) throw new Error(`${r.done.length} a call, ${perWindow} a window`);
 });
