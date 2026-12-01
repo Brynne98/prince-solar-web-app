@@ -22,8 +22,11 @@ keywords = ["sb_secret_"]
 # The VAPID public key (window.VAPID_PUBLIC in public/config.js) is public by design too: every
 # browser that turns pop-ups on is handed it. Its private half is the VAPID_KEYS function secret
 # (SOLAR-244). Listed as the exact key, so a different value there is still caught.
+# The local stack's demo service_role JWT (scripts/billing-e2e/lib.mjs, SOLAR-683): printed by every
+# `supabase start`, signed with the CLI's published local JWT secret, valid on 127.0.0.1 only.
 [allowlist]
-description = "Supabase publishable key, PostHog project key and VAPID public key (public by design)"
+description = "Supabase publishable key, PostHog project key, VAPID public key and the local stack's demo JWT (public by design)"
 regexTarget = "match"
 regexes = ['''sb_publishable_[A-Za-z0-9_-]+''', '''phc_[A-Za-z0-9]+''',
-           '''BJV8XqKj_ZTALuCxzfsKRYSvHZFnauOhVdKzs1njlexSoV8eabU5lgvt6VyL6l_Quoa9QbO3IEnKaKEvQP0aocg''']
+           '''BJV8XqKj_ZTALuCxzfsKRYSvHZFnauOhVdKzs1njlexSoV8eabU5lgvt6VyL6l_Quoa9QbO3IEnKaKEvQP0aocg''',
+           '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0\.EGIM96RAZx35lJzdJsyH\-qQwv8Hdp7fsn3W0YpN81IU''']
