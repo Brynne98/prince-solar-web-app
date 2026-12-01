@@ -8,14 +8,14 @@ import { alertLine, alertMail, alertPush } from "./text.ts";
 const TZ = "Africa/Johannesburg", CREATED = 1764000060;
 // kind, data, list title, list body, list time, pop-up with two plants [title, body]
 const ROWS: [string, Record<string, unknown>, string, string | null, string, [string, string]][] = [
-  ["grid_down", {"since": 1764000000, "chargePct": 62}, "Grid off", "Running on battery, 62% left.", "18:00", ["Prince Home", "Grid off. Running on battery, 62% left."]],
-  ["grid_down", {"from": 1763995000, "since": 1764000000}, "Grid off", "Went off between 16:36 and 18:00.", "18:00", ["Prince Home", "Grid off. Went off between 16:36 and 18:00."]],
+  ["grid_down", {"since": 1764000000, "chargePct": 62}, "Grid off", "Battery 62%.", "18:00", ["Prince Home", "Grid off. Battery 62%."]],
+  ["grid_down", {"from": 1763995000, "since": 1764000000}, "Grid off", "Went off after 16:36.", "18:00", ["Prince Home", "Grid off. Went off after 16:36."]],
   ["grid_back", {"at": 1764000000, "since": 1763994420}, "Grid back", "Off for 1h 33m.", "18:00", ["Prince Home", "Grid back. Off for 1h 33m."]],
   ["batt_hot", {"at": 1764000000, "since": 1763999000, "tempC": 46.5}, "Battery hot", "46.5 °C. Notices start above 45 °C.", "18:00", ["Prince Home", "Battery hot. 46.5 °C. Notices start above 45 °C."]],
   ["batt_hot_back", {"at": 1764000000, "since": 1763996400, "tempC": 42}, "Battery cooled", "Down to 42 °C. Hot for 1h.", "18:00", ["Prince Home", "Battery cooled. Down to 42 °C. Hot for 1h."]],
   ["bank_drift", {"banks": [{"name": "Inv A", "chargePct": 70}, {"name": "Inv B", "chargePct": 52}], "since": 1764000000}, "Batteries uneven", "Charged to 70% and 52%, 18 points apart.", "18:00", ["Prince Home", "Batteries uneven. Charged to 70% and 52%, 18 points apart."]],
   ["bank_drift_back", {"at": 1764000000, "banks": [{"name": "Inv A", "chargePct": 61}, {"name": "Inv B", "chargePct": 58}], "since": 1763997000}, "Batteries even", "Charged to 61% and 58%. Uneven for 50 min.", "18:00", ["Prince Home", "Batteries even. Charged to 61% and 58%. Uneven for 50 min."]],
-  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2512082438"}, "Panels stopped", "String 3 on Inverter 2512082438 has no voltage.", "18:00", ["Prince Home", "Panels stopped. String 3 on Inverter 2512082438 has no voltage."]],
+  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2512082438"}, "Panels stopped", "String 3 on Inverter 2512082438 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 on Inverter 2512082438 stopped."]],
   ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Inverter 2512082438"}, "Panels back", "Strings 1 and 2 on Inverter 2512082438 back after 2h 10m.", "18:00", ["Prince Home", "Panels back. Strings 1 and 2 on Inverter 2512082438 back after 2h 10m."]],
   ["logger_stale", {"since": 1764000000}, "No readings", null, "18:00", ["Prince Home", "No readings"]],
   ["logger_stale", {"since": 1764000000, "inverter": "2504193036"}, "Inverter quiet", "Inverter 2504193036 stopped sending.", "18:00", ["Prince Home", "Inverter quiet. Inverter 2504193036 stopped sending."]],

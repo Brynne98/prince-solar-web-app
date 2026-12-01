@@ -602,15 +602,15 @@ function NotifBell({ data, pinned = [], multi, onOpen, onSeen, onSettings, disab
           {/* only the list scrolls: the head stays, so the scroll bar runs between them (SOLAR-390) */}
           <div className="nl-scroll">
           {/* one list (SOLAR-353): billing notices lead Today, above its alerts */}
-          {pinned.length > 0 && <div className="nl-day">Today</div>}
-          {pinned.length > 0 && <div className="nl-list"><NoticeRows pinned={pinned} onAct={n => { close(); n.act('list'); }} /></div>}
-          {items && !shownItems(items, onlyUnread).length && !pinned.length && (
+          {shownItems(pinned, onlyUnread).length > 0 && <div className="nl-day">Today</div>}
+          {shownItems(pinned, onlyUnread).length > 0 && <div className="nl-list"><NoticeRows pinned={shownItems(pinned, onlyUnread)} onAct={n => { close(); n.act('list'); }} /></div>}
+          {items && !shownItems(items, onlyUnread).length && !shownItems(pinned, onlyUnread).length && (
             <div className="nl-empty">
               <span className="nl-glyph g-readings"><Icon id="bell" /></span>
               <b>{onlyUnread && items.length ? 'No unread notifications' : 'No notifications'}</b>
             </div>
           )}
-          {items && shownItems(items, onlyUnread).length > 0 && <NotifRows items={shownItems(items, onlyUnread)} multi={multi} from={pinned.length ? plantToday() : null} />}
+          {items && shownItems(items, onlyUnread).length > 0 && <NotifRows items={shownItems(items, onlyUnread)} multi={multi} from={shownItems(pinned, onlyUnread).length ? plantToday() : null} />}
           </div>
         </div>
       )}

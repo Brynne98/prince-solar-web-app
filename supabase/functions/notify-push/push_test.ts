@@ -27,7 +27,15 @@ Deno.test("facts in, the pop-up's words out", async () => {
   const facts = row(9, { kind: "grid_down", data: { since: 1764000000, chargePct: 62 }, created: 1764000060, tz: "Africa/Johannesburg", plant_name: "Prince Home", plants: 2 });
   await pushSend(facts, (_s, msg) => { sent = msg; return Promise.resolve(); });
   const m = JSON.parse(sent);
-  assertEquals([m.title, m.body, m.data], ["Prince Home", "Grid off. Running on battery, 62% left.", { id: 109 }]);
+  assertEquals([m.title, m.body, m.data], ["Prince Home", "Grid off. Battery 62%.", { id: 109 }]);
+});
+
+// SOLAR-727: an alert with no line sends no body, so the phone shows no "null" under the title
+Deno.test("no line: no body in the pop-up", async () => {
+  let sent = "";
+  await pushSend(row(10, { kind: "sunsynk_down", data: { since: 1764000000 }, plants: 1 }), (_s, msg) => { sent = msg; return Promise.resolve(); });
+  const m = JSON.parse(sent);
+  assertEquals([m.title, "body" in m], ["SunSynk down", false]);
 });
 
 Deno.test("429 with Retry-After: code and seconds", async () => {

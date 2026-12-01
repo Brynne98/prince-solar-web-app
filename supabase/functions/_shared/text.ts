@@ -795,10 +795,11 @@ export function alertLine(r: AlertRow): AlertLine | null {
   switch (r.kind) {
     case "grid_down":
       title = "Grid off";
+      // the charge as last read before it went, no claim about what ran the house
       body = "from" in d
-        ? cat("Went off between ", num("from") == null ? null : clock(num("from")!, tz), " and ", hm, ".",
+        ? cat("Went off after ", num("from") == null ? null : clock(num("from")!, tz), ".",
               d.chargePct == null ? "" : ` Battery ${jtext(d.chargePct)}%.`)
-        : d.chargePct == null ? null : `Running on battery, ${jtext(d.chargePct)}% left.`;
+        : d.chargePct == null ? null : `Battery ${jtext(d.chargePct)}%.`;
       break;
     case "grid_back": title = "Grid back"; body = cat("Off for ", took, "."); break;
     case "batt_hot": title = "Battery hot"; body = cat(jtext(d.tempC), " °C. Notices start above 45 °C."); break;
@@ -810,7 +811,7 @@ export function alertLine(r: AlertRow): AlertLine | null {
     case "bank_drift_back": title = "Batteries even"; body = cat(charged, ". Uneven for ", took, "."); break;
     case "string_dead":
       title = "Panels stopped";
-      body = cat(onInv(strs), / and /.test(strs ?? "") ? " have no voltage." : " has no voltage.");
+      body = cat(onInv(strs), " stopped.");
       break;
     case "string_back": title = "Panels back"; body = cat(onInv(strs), " back after ", took, "."); break;
     case "logger_stale":
