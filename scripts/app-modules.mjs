@@ -22,6 +22,8 @@ export function browser(extra = {}) {
   for (const [k, v] of Object.entries(g)) Object.defineProperty(globalThis, k, { value: v, writable: true, configurable: true });
   globalThis.window = globalThis;
   vm.runInThisContext(fs.readFileSync(ROOT + 'public/config.js', 'utf8'), { filename: 'config.js' });
+  // the build's own copy of the version (vite.config.mjs define), here as on a fresh page
+  globalThis.__BUILT_VERSION__ = globalThis.APP_VERSION;
 }
 
 const FILES = ['auth.jsx', 'link.jsx', 'data.jsx', 'components.jsx', 'app.jsx', 'flow.jsx', 'chart.jsx', 'tabs.jsx'];
