@@ -525,7 +525,6 @@ export type Report = {
   highestUse?: { label: string; kwh: number }; // the day the home used the most ("Busiest day")
   daily?: Bars; // solar kWh per day (per month for a year)
   partialFrom?: string; // first day counted, when after the period starts: "20 Oct" (SOLAR-273)
-  partialWhy?: "added" | "history"; // the plant was added then (SOLAR-305), or its history starts then
 };
 
 // kWh as the screens show it (SOLAR-715)
@@ -559,8 +558,7 @@ export function report(r: Report): Email {
     ...(r.savedRand != null ? [{ label: "Est. saved", value: rand(r.savedRand), ...trend(r.change.saved, r.prevLabel, "up", r.savedRand, r.was?.saved, rand) }] : []),
   ];
   const parts: Part[] = [];
-  if (r.partialFrom) parts.push({ note: `From ${r.partialFrom}, when ${r.partialWhy === "added" ? "you added this plant" : "your history starts"}.` +
-    "" });
+  if (r.partialFrom) parts.push({ note: `From ${r.partialFrom}, when your history starts.` });
   parts.push({ stats });
   const facts: Extract<Part, { chart: unknown }>["chart"]["facts"] = [];
   if (r.bestDay) facts.push({ label: "Best day", value: kwh(r.bestDay.kwh)[0], unit: kwh(r.bestDay.kwh)[1], tone: "solar", sub: r.bestDay.label });
