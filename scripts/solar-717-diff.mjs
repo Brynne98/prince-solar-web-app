@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// SOLAR-717 proof, read only: the day graph's old reply (api_history) against the new (api_day),
-// both repeated here as plain SQL (the read-only role may not call functions).
+// SOLAR-717 proof, read only: the day graph's old reply (api_history, dropped in 0309) against the
+// new (api_day), both repeated here as plain SQL (the read-only role may not call functions).
 //
 //   node scripts/solar-717-diff.mjs diff [days=40] [part=i/n] [project-ref]
 //     every plant, today and the last N days, plus 3 days older than the minute table keeps:
@@ -132,7 +132,8 @@ if (mode === 'time') {
     for (const [name, sql] of [['old', OLD], ['new', NEW]]) {
       const text = sql(p.plant, day, p.tz, p.today);
       const ms = [];
-      for (let i = 0; i < 5; i++) ms.push(q(`explain (analyze, format json) ${text}`)[0]['QUERY PLAN'][0]['Execution Time']);
+      // planning counts: a SQL function's statements are planned on every call
+      for (let i = 0; i < 5; i++) { const e = q(`explain (analyze, format json) ${text}`)[0]['QUERY PLAN'][0]; ms.push(e['Execution Time'] + e['Planning Time']); }
       ms.sort((x, y) => x - y);
       const body = q(`select (${text.replace(/\) as r$/, ')')})::text as t from (select 1) z`);
       row[name] = { ms: ms[2].toFixed(1), raw: Buffer.byteLength(body[0].t), gzip: zlib.gzipSync(body[0].t).length };
