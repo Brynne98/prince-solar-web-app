@@ -12,6 +12,8 @@ begin
   if not billing.is_live() then
     return public.poll_commit(p_account, p_ts, p_readings, p_strings, p_agg, p_meta, p_inverters, p_access, p_expires);
   end if;
+  -- SOLAR-688: every save names the login it read through
+  if p_account is null then raise exception 'poll_commit_v2: no login' using errcode = '22023'; end if;
   perform pg_advisory_xact_lock(1, hashtext(p_account::text));
   for pl in select bp.id, (select f.history_purged_at from billing.plant_facts f where f.plant = bp.id) is not null as purged from plants.plant_info bp
              where bp.id in (select k::bigint from jsonb_object_keys(coalesce(p_versions, '{}')) k)
@@ -27,7 +29,11 @@ begin
   -- the token is saved whatever happens to the readings: the fetch may have refreshed it
   perform set_config('billing.guarded', 'on', true);
   out := public.poll_commit(p_account, p_ts, billing.only_plants(p_readings, ok), billing.only_plants(p_strings, ok),
-                            billing.only_plants(p_agg, ok), billing.only_plants(p_meta, ok), p_inverters,
+                            billing.only_plants(p_agg, ok), billing.only_plants(p_meta, ok),
+                            -- a refused plant's inverters keep their login (SOLAR-688)
+                            (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(coalesce(p_inverters, '[]'::jsonb)) e
+                              where nullif(e->>'plant_id', '') is null or not (coalesce(p_versions, '{}') ? (e->>'plant_id'))
+                                 or (e->>'plant_id')::bigint = any (ok)),
                             p_access, p_expires);
   perform set_config('billing.guarded', 'off', true);
   -- new readings on a deleted plant: it has history again, so the delete date and "History

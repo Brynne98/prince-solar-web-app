@@ -15,8 +15,10 @@ begin
      soc_avg, soc_min, soc_max, grid_in_w_avg, grid_out_w_avg, batt_pos_w_avg, batt_neg_w_avg)
   select g.plant_id, g.b, g.n, g.n_poller,
          -- the minute readings already rolled up (this job missed its day): which inverter read a
-         -- refilled minute is not known, so neither is kept and slice_coverage guesses, as before
-         case when r5.b is null then g.n_refill end, case when r5.b is null then coalesce(o.m, '{}'::jsonb) end,
+         -- refilled minute is not known, so neither is kept and slice_coverage guesses, as before.
+         -- No refill minute: nothing to know
+         case when g.n_refill = 0 or r5.b is null then g.n_refill end,
+         case when g.n_refill = 0 or r5.b is null then coalesce(o.m, '{}'::jsonb) end,
          g.pv_w_avg, g.pv_w_min, g.pv_w_max, g.load_w_avg, g.load_w_min, g.load_w_max,
          g.batt_w_avg, g.batt_w_min, g.batt_w_max, g.grid_w_avg, g.grid_w_min, g.grid_w_max,
          g.soc_avg, g.soc_min, g.soc_max, g.grid_in_w_avg, g.grid_out_w_avg, g.batt_pos_w_avg, g.batt_neg_w_avg
@@ -48,7 +50,10 @@ begin
                where a.ts < cutoff and r.ts < cutoff and a.plant_id is not null and a.source in ('plantfeed', 'invhistory')
                group by 1, 2, 3) x
        group by 1, 2) o on o.plant_id = g.plant_id and o.b = g.b
-    left join lateral (select f.ts as b from public.readings_5m f where f.plant_id = g.plant_id and f.ts = g.b limit 1) r5 on true
+    -- by inverter, so each probe is a primary-key lookup (plant_id, sn, ts)
+    left join lateral (select f.ts as b from plants.inverter_info i
+                         join public.readings_5m f on f.plant_id = g.plant_id and f.sn = i.sn and f.ts = g.b
+                        where i.plant_id = g.plant_id and g.n_refill > 0 limit 1) r5 on true
   on conflict do nothing;
   get diagnostics made = row_count;
 
