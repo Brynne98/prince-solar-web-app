@@ -28,11 +28,12 @@ begin
   if abs(r.batt_w - n.batt) > greatest(150, 0.15 * abs(n.batt))   then bad := bad || format(' batt=%s~%s', r.batt_w, round(n.batt)); end if;
   if abs(r.soc - n.soc) > 2 then bad := bad || format(' soc=%s~%s', r.soc, round(n.soc)); end if;
 
-  -- it counts as recovered (q_recovered_minutes) and its 5-minute bucket counts it
-  -- as a feed row (q_day_agg.feed_n, which api_history turns into `est` once a
+  -- it counts as recovered (a minute not from the poller) and its 5-minute bucket counts it
+  -- as a feed row (q_day_agg.feed_n, which api_day turns into `est` once a
   -- whole bucket is recovered)
   day := (to_timestamp(target_ts) at time zone public.plant_tz(target_plant))::date;
-  rec_n := public.q_recovered_minutes(target_plant, day);
+  rec_n := (select count(*) from public.agg_minute a where a.plant_id = target_plant and a.ts = target_ts
+              and coalesce(a.source, 'poller') <> 'poller');
   select (a.feed_n >= 1) into est
     from public.q_day_agg(target_plant, day, null) a
    where a.hm = to_char(date_trunc('minute', to_timestamp(target_ts) at time zone public.plant_tz(target_plant))

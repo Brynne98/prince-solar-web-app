@@ -43,8 +43,6 @@ begin
   insert into t values ('a 5-minute row where the minutes are gone', (r -> 'grid' -> 36)::text || ' ' || (r -> 'load' -> 36)::text, '2000 800');
   insert into t values ('the poller''s slots are not the cloud''s', (r -> 'est')::text, '[]');
   insert into t values ('no figures without a day row', (r -> 'figures')::text, 'null');
-  insert into t values ('the same points as api_history', (select bool_and((r -> 'load' -> (x.o - 1)::int) = coalesce(x.v -> 'value', 'null'::jsonb))
-      from jsonb_array_elements(public.api_history(d1, p) #> '{series,3,points}') with ordinality x(v, o))::text, 'true');
 
   -- day 2, past the minute retention: 5-minute rows only; the top max wins, not the top average
   insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, pv_w_max, load_w_avg, load_w_max, grid_w_avg, grid_w_max) values

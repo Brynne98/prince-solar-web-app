@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// SOLAR-717 proof, read only: the day graph's old reply (api_history) against the new (api_day),
-// both repeated here as plain SQL (the read-only role may not call functions).
+// SOLAR-717 proof, read only: the day graph's old reply (api_history, dropped in 0309) against the
+// new (api_day), both repeated here as plain SQL (the read-only role may not call functions).
 //
 //   node scripts/solar-717-diff.mjs diff [days=40] [part=i/n] [project-ref]
 //     every plant, today and the last N days, plus 3 days older than the minute table keeps:

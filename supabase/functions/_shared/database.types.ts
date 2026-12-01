@@ -368,9 +368,6 @@ export type Database = {
 "api_health":
 { Args: { "p_plant"?: number }; Returns: Json
                            },
-"api_history":
-{ Args: { "p_date"?: string,"p_plant"?: number }; Returns: Json
-                           },
 "api_history_earliest":
 { Args: { "p_plant"?: number }; Returns: Json
                            },
@@ -731,12 +728,6 @@ export type Database = {
               "batt_w": number,"feed_n": number,"grid_max": number,"grid_max_ts": number,"grid_w": number,"hm": string,"load_max": number,"load_max_ts": number,"load_w": number,"pv_max": number,"pv_max_ts": number,"pv_w": number,"row_n": number,"soc": number
             }[]
                            },
-"q_day_gap_minutes":
-{ Args: { "p_day": string,"p_plant": number }; Returns: number
-                           },
-"q_day_peak":
-{ Args: { "p_day": string,"p_plant": number }; Returns: Json
-                           },
 "q_grid_feed_scale":
 { Args: { "p_plant": number }; Returns: number
                            },
@@ -759,9 +750,6 @@ export type Database = {
                            },
 "q_prune_inverter_history":
 { Args: { "p_days"?: number,"p_plant": number }; Returns: number
-                           },
-"q_recovered_minutes":
-{ Args: { "p_day": string,"p_plant": number }; Returns: number
                            },
 "q_stats":
 { Args: { "p_plant": number }; Returns: {
