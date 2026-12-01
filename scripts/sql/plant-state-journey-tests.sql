@@ -670,6 +670,37 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- SOLAR-730: coverage never counts a minute twice (495944 on 31 Oct: 1,651 of 1,440 minutes,
+-- the brand's refill minutes added on top of minutes the inverters had read themselves)
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 2, (select tz.z from tz));
+        p bigint := pg_temp.plant('990730001', 'Twice'); c jsonb;
+begin
+  perform pg_temp.inv(p, 'TA'); perform pg_temp.inv(p, 'TB');
+  -- TA read every minute of the hour, and its five-minute rows of the same minutes are kept too
+  perform pg_temp.rd(p, 'TA', m, null) from generate_series(lo, lo + 3540, 60) m;
+  insert into public.readings_5m (plant_id, sn, ts, n) select p, 'TA', b, 5 from generate_series(lo, lo + 3300, 300) b;
+  -- TB missed the first 10 minutes
+  perform pg_temp.rd(p, 'TB', m, null) from generate_series(lo + 600, lo + 3540, 60) m;
+  -- the poller saw the plant in every five minutes
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select p, b, 5, 5, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
+  -- the brand's refill of the first 20 minutes: 10 TB had, 10 it lacked
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
+  select p, m, 1000, 500, 0, 'invhistory' from generate_series(lo, lo + 1140, 60) m;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 3540) x;
+  perform pg_temp.ok('SOLAR-730 minute and five-minute rows of the same minutes, plus a refill: 60 of 60, not more',
+    (c->>'TA')::float8 = 60, c::text);
+  perform pg_temp.ok('SOLAR-730 ... the refill fills the 10 minutes the second inverter missed, once',
+    (c->>'TB')::float8 = 60, c::text);
+  -- ten minutes into the hour: never more than the 10 minutes of the slice
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 599) x;
+  perform pg_temp.ok('SOLAR-730 a slice of 10 minutes counts at most 10 for each inverter',
+    (c->>'TA')::float8 = 10 and (c->>'TB')::float8 = 10, c::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 -- SOLAR-715 (a): a day's flows worked out once on the server, as the screens work them out
 -- ---------------------------------------------------------------------------------------------
 do $$
