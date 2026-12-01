@@ -35,6 +35,8 @@ begin
                            or (row(pe.pv_kwh, pe.load_kwh, pe.imp_kwh, pe.exp_kwh, pe.chg_kwh, pe.dischg_kwh) is distinct from
                                row(d.pv, d.load, d.imp, d.exp, d.chg, d.dischg) and d.final)
                            or (not d.final and pe.synced_at >= to_timestamp(public.day_start_epoch_tz(c.day + 1, plants.tz(c.plant))))))
+        -- built before the plant's battery sign was decided, which may have turned its minutes round (SOLAR-737)
+        or d.built_at < (select pc.batt_sign_updated_at from public.plant_config pc where pc.plant_id = c.plant)
         or exists (select 1 from history.days h where h.plant = c.plant and h.day = c.day and h.kind = 'minutes'
                       and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity'))
      order by c.day desc

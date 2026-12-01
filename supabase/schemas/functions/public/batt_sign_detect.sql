@@ -85,6 +85,11 @@ begin
   update public.plant_config
      set batt_positive_means = detected, batt_sign_source = 'detected', batt_sign_updated_at = now()
    where plant_id = p_plant;
+  -- SOLAR-737: today's kept sums only grow forward, so the turned minutes sum today again now;
+  -- the day rows built before this decision are built again by plants.day_energy_run
+  if n_agg > 0 then
+    perform plants.now_save(p_plant, clock_timestamp(), true);
+  end if;
 
   return jsonb_build_object('plant', p_plant, 'detected', detected, 'was', used,
                             'votes', jsonb_build_object('charging', votes_c, 'discharging', votes_d),
