@@ -944,6 +944,38 @@ begin
   perform pg_temp.ok('D5 the refill over: no longer fetching', not (s->>'fetching')::boolean, s::text);
   perform pg_temp.ok('D5 SunSynk no longer has them: lost for good', s->'gaps'->0->>'state' = 'lost', s->>'gaps');
 end $$;
+-- SOLAR-735: a refill's minutes count in today's figures, however its step ends. The kept sums
+-- grow only forward, so minutes banked behind them were left out until midnight (538820, 1 Dec:
+-- 45.57 kWh in the rows, 43.83 shown after two "check" refills)
+do $$
+declare p bigint; t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; did bigint; c uuid;
+        w text; r text; n int := 0;
+begin
+  foreach w in array array['check:ok', 'import:ok', 'check:throttled'] loop
+    n := n + 1; r := split_part(w, ':', 2); w := split_part(w, ':', 1);
+    p := pg_temp.plant('99073500' || n);
+    -- 06:00-06:59 read live: 6 kWh made; 07:00 read in part (no solar yet); summed and kept
+    perform pg_temp.am(p, m, 6000, 3000, 1000) from generate_series(d0 + 6 * 3600, d0 + 6 * 3600 + 3540, 60) m;
+    perform pg_temp.am(p, d0 + 7 * 3600, 0, 0, 0, 0, 50, 'poller_partial');
+    s := pg_temp.st(p, t);
+    perform pg_temp.ok(format('SOLAR-735 %s %s: before the refill 6 kWh', w, r), (s->'today'->>'pv')::numeric = 6, s->>'today');
+    -- the refill banks 07:00 in full and 08:00-08:29, behind the kept sums: 3.1 kWh more
+    c := gen_random_uuid();
+    insert into history.days (plant, day, kind, why, due_at, claim, claimed_until, version, lane)
+    values (p, public.today_tz('Africa/Johannesburg'), 'minutes', w, pg_temp.at(t), c, pg_temp.at(t + 90),
+            (select i.version from plants.plant_info i where i.id = p),
+            (select rr.lane from billing.reading_routes(now()) rr where rr.plant = p limit 1)) returning id into did;
+    perform history.bank_minutes(did, c, (select jsonb_agg(jsonb_build_object('ts', m, 'pv_w', 6000, 'load_w', 3000, 'grid_w', 1000, 'batt_w', 0))
+      from (select d0 + 7 * 3600 as m union all select generate_series(d0 + 8 * 3600, d0 + 8 * 3600 + 1740, 60)) x), 'invhistory', pg_temp.at(t + 30));
+    perform pg_temp.ok(format('SOLAR-735 %s: the answer counts them as they are banked', w),
+      (select (o.answer->'today'->>'pv')::numeric from plants.now o where o.plant = p) = 9.1,
+      (select o.answer->>'today' from plants.now o where o.plant = p));
+    perform history.step_done('day', did, c, r, null, pg_temp.at(t + 60));
+    s := pg_temp.st(p, t + 60);
+    perform pg_temp.ok(format('SOLAR-735 %s refill of today, step %s: its minutes count (9.1 kWh)', w, r),
+      (s->'today'->>'pv')::numeric = 9.1, s->>'today');
+  end loop;
+end $$;
 
 -- ---------------------------------------------------------------------------------------------
 -- Review fixes (Sol, 29 Nov)
