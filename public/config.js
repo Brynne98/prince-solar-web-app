@@ -120,11 +120,17 @@ window.POSTHOG_KEY = 'phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v';
       return (r && r.uuid) || null;
     } catch (e) { return null; }
   };
-  // Code run in the page from outside (the console, a test tool, an extension): every line of
+  // Code run in the page from outside (the console, a test tool, an extension): every frame of
   // its stack is "<anonymous>" or another site's script, none ours. Not our fault (SOLAR-741).
+  // Chrome's stack starts with "Name: message", which can hold anything: cut it. A frame is ours
+  // when its line names this site anywhere (Firefox: "@https://host/build/app.js line 5 > eval:1:8").
   var notOurs = function (err) {
-    var lines = String((err && err.stack) || '').match(/[^\s(@]+:\d+:\d+/g);
-    return !!lines && !lines.some(function (l) { return l.indexOf(location.origin + '/') === 0; });
+    try {
+      var s = String(err.stack || ''), head = String(err);
+      if (s.indexOf(head) === 0) s = s.slice(head.length);
+      var frames = s.split('\n').filter(function (l) { return /:\d+:\d+\)?\s*$/.test(l); });
+      return frames.length > 0 && !frames.some(function (l) { return l.indexOf(location.origin + '/') >= 0; });
+    } catch (e) { return false; }
   };
   var reportPage = function (err, props) { return notOurs(err) ? null : report(err, props); };
   window.addEventListener('error', function (e) { reportPage(e.error || e.message); });

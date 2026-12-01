@@ -13,7 +13,8 @@ const posthog = {
   init: (key, o) => { opts = o; }, register() {}, capture() {}, get_distinct_id() {},
   captureException: (err, props) => { sent.push({ err, props }); return { uuid: 'id-1' }; },
 };
-const window = { posthog, addEventListener() {} };
+const on = {};
+const window = { posthog, addEventListener: (type, fn) => { on[type] = fn; } };
 vm.runInNewContext(fs.readFileSync(new URL('../public/config.js', import.meta.url), 'utf8'), {
   window, localStorage: { getItem: () => null },
   location: { hostname: 'app.princesolarhub.co.za', origin: 'https://app.princesolarhub.co.za', pathname: '/', search: '?reference=psh_abc123&plant=495944' },
@@ -73,6 +74,22 @@ window.reportClientError(errAt('ours', '<anonymous>:1:98', 'https://app.princeso
 window.reportClientError(Object.assign(new Error('safari'), { stack: 'f@https://app.princesolarhub.co.za/build/app.js:1:5' }));
 window.reportClientError('a thrown string');
 assert.equal(sent.length, before + 3);
+// the page's own listeners use the same rule
+on.error({ error: errAt('console typo', '<anonymous>:1:76') });
+on.unhandledrejection({ reason: errAt('console promise', '<anonymous>:2:3') });
+assert.equal(sent.length, before + 3);
+on.error({ error: errAt('our crash', 'https://app.princesolarhub.co.za/build/app.js:1:5') });
+assert.equal(sent.length, before + 4);
+// the message is not a frame: an address in it decides nothing, a time in it is not a location
+window.reportClientError(errAt('failed near https://app.princesolarhub.co.za/index.html:1:2', '<anonymous>:1:76'));
+assert.equal(sent.length, before + 4);
+window.reportClientError(Object.assign(new Error('invalid time 12:34:56'), { stack: 'Error: invalid time 12:34:56' }));
+assert.equal(sent.length, before + 5);
+// Firefox code made by our own eval/new Function, and a stack that throws when read: sent
+window.reportClientError(Object.assign(new Error('ff gen'), { stack: 'anonymous@https://app.princesolarhub.co.za/build/app.js line 5 > Function:1:8' }));
+assert.equal(sent.length, before + 6);
+on.unhandledrejection({ reason: { message: 'bad stack', get stack() { throw new Error('x'); } } });
+assert.equal(sent.length, before + 7);
 
 // the bot check key: none off a local host until the live one is filled in, or the live one
 assert.ok(window.TURNSTILE_SITE_KEY !== '1x00000000000000000000AA');
