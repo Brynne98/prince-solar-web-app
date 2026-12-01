@@ -5,7 +5,8 @@
 -- 0292). plant_config belongs to Logins and plants (SOLAR-681): one owner, writes through its
 -- functions. public.api_plant_settings_set(plant, patch) takes the same 9 settings for a plant
 -- the caller sees (my_plant_ids, as the plant_config_write policy did) and returns the row.
--- The column rights go; reading stays (select, plant_config_read).
+-- The column rights go; reading stays (select, plant_config_read). Tabs open on the old
+-- frontend fail to save until they reload for the release (SOLAR-709): two users, accepted.
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION public.api_plant_settings_set(p_plant bigint, p_patch jsonb)
@@ -18,10 +19,11 @@ declare
   bad text;
   out jsonb;
 begin
+  p_patch := coalesce(p_patch, '{}'::jsonb);
   -- the owner's plant settings (SOLAR-687): only these keys, only a plant the caller sees, as
   -- the column grants and plant_config_write allowed before. The guards on plant_config still
   -- mark a user's change (auth.uid() is the caller's here too)
-  select string_agg(k, ', ') into bad from jsonb_object_keys(coalesce(p_patch, '{}'::jsonb)) k
+  select string_agg(k, ', ') into bad from jsonb_object_keys(p_patch) k
    where k not in ('tariff_import', 'battery_reserve_pct', 'battery_reserve_confirmed', 'battery_kwh',
                    'battery_groups', 'system_kwp', 'panel_groups', 'has_grid', 'grid_ask_at');
   if bad is not null then
@@ -30,18 +32,16 @@ begin
   if auth.uid() is null or p_plant is null or p_plant not in (select public.my_plant_ids()) then
     raise exception 'not your plant' using errcode = '42501';
   end if;
-  update public.plant_config c set
-    tariff_import = case when p_patch ? 'tariff_import' then (p_patch->>'tariff_import')::double precision else c.tariff_import end,
-    battery_reserve_pct = case when p_patch ? 'battery_reserve_pct' then (p_patch->>'battery_reserve_pct')::double precision else c.battery_reserve_pct end,
-    battery_reserve_confirmed = case when p_patch ? 'battery_reserve_confirmed' then (p_patch->>'battery_reserve_confirmed')::boolean else c.battery_reserve_confirmed end,
-    battery_kwh = case when p_patch ? 'battery_kwh' then (p_patch->>'battery_kwh')::double precision else c.battery_kwh end,
-    battery_groups = case when p_patch ? 'battery_groups' then nullif(p_patch->'battery_groups', 'null'::jsonb) else c.battery_groups end,
-    system_kwp = case when p_patch ? 'system_kwp' then (p_patch->>'system_kwp')::double precision else c.system_kwp end,
-    panel_groups = case when p_patch ? 'panel_groups' then nullif(p_patch->'panel_groups', 'null'::jsonb) else c.panel_groups end,
-    has_grid = case when p_patch ? 'has_grid' then (p_patch->>'has_grid')::boolean else c.has_grid end,
-    grid_ask_at = case when p_patch ? 'grid_ask_at' then (p_patch->>'grid_ask_at')::timestamptz else c.grid_ask_at end
-   where c.plant_id = p_plant
-  returning to_jsonb(c) into out;
+  -- only the keys sent are set: a column named in SET fires its triggers even when its value
+  -- stays (plant_config_grid_answer refuses anyone but the owner, and marks the grid as theirs)
+  if p_patch = '{}'::jsonb then
+    select to_jsonb(c) into out from public.plant_config c where c.plant_id = p_plant;
+  else
+    execute format('update public.plant_config c set %s where c.plant_id = $1 returning to_jsonb(c)',
+                   (select string_agg(format('%I = (jsonb_populate_record(null::public.plant_config, $2)).%I', k, k), ', ')
+                      from jsonb_object_keys(p_patch) k))
+      into out using p_plant, p_patch;
+  end if;
   if out is null then
     raise exception 'no settings row for plant %', p_plant using errcode = 'P0002';
   end if;

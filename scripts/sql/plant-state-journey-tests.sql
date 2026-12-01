@@ -1251,12 +1251,17 @@ end $$;
 -- column rights on plant_config any more
 do $$
 declare p bigint := pg_temp.plant('990687001'); q bigint := pg_temp.plant('990687002', 'Other'); u uuid; r jsonb;
-        direct text := 'ok'; other text := 'ok'; odd text := 'ok';
+        direct text := 'ok'; other text := 'ok'; odd text := 'ok'; src text;
 begin
   u := (select user_id from plants.logins where id = pg_temp.login(p));
+  perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true);
+  update public.plant_config set has_grid = true, features_source = 'detected' where plant_id = p;   -- as detection does
   perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  r := public.api_plant_settings_set(p, '{"tariff_import": 3.5, "battery_kwh": 10.5, "has_grid": false}');
+  -- a tariff alone leaves the grid answer alone (a column in SET fires its triggers)
+  r := public.api_plant_settings_set(p, '{"tariff_import": 3.5}');
+  src := (select c.features_source from public.plant_config c where c.plant_id = p);
+  r := public.api_plant_settings_set(p, '{"battery_kwh": 10.5, "has_grid": false}');
   begin update public.plant_config set tariff_import = 9 where plant_id = p;
   exception when insufficient_privilege then direct := 'refused'; end;
   begin perform public.api_plant_settings_set(q, '{"tariff_import": 1}');
@@ -1268,6 +1273,7 @@ begin
   perform pg_temp.ok('SOLAR-687 the owner saves settings through the function and gets the row back',
     (r->>'tariff_import')::float8 = 3.5 and (r->>'battery_kwh')::float8 = 10.5 and (r->>'has_grid')::boolean = false
     and (select c.tariff_import = 3.5 and c.features_source = 'user' from public.plant_config c where c.plant_id = p), r::text);
+  perform pg_temp.ok('SOLAR-687 ... a tariff alone does not mark the grid answer as the owner''s', src = 'detected', src);
   perform pg_temp.ok('SOLAR-687 ... a direct write from the browser is refused', direct = 'refused', direct);
   perform pg_temp.ok('SOLAR-687 ... another owner''s plant is refused', other = 'refused'
     and (select c.tariff_import is distinct from 1 from public.plant_config c where c.plant_id = q), other);

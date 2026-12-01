@@ -15,6 +15,8 @@
 
 alter table public.agg_5m add column n_refill smallint, add column refill_read jsonb;
 comment on column public.agg_5m.n_refill is 'minutes of the five from the brand''s refill (plantfeed, invhistory); null: not known (rolled up before 0319, or after the minute readings) (SOLAR-732)';
+-- the rollup looks up a plant's inverters for each refill bucket
+create index if not exists inverters_plant_id_idx on private.inverters (plant_id);
 comment on column public.agg_5m.refill_read is 'inverter serial -> refill minutes of the five it had also read itself (SOLAR-732)';
 
 CREATE OR REPLACE FUNCTION private.agg_minute_rollup(p_days integer DEFAULT 61)

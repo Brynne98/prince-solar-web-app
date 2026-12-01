@@ -680,6 +680,7 @@
     "supabase/schemas/functions/public/account_disable.sql",
     "supabase/schemas/functions/public/account_mark.sql",
     "supabase/schemas/functions/public/account_refresh_get.sql",
+    "supabase/schemas/functions/public/api_plant_settings_set.sql",
     "supabase/schemas/functions/public/account_refresh_set.sql",
     "supabase/schemas/functions/public/account_by_username.sql",
     "supabase/schemas/functions/public/account_upsert.sql",
