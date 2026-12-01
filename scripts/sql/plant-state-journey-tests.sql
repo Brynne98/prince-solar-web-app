@@ -1,0 +1,1034 @@
+-- SOLAR-705: the plant's one answer (plants.now), rule by rule, from reports/rework-plant-state.md:
+-- G1-G4, R1-R4, B1-B2, D1-D5. LOCAL database only, at the newest migration. One transaction, rolled back:
+--   psql "$DB" -v ON_ERROR_STOP=1 -f scripts/sql/plant-state-journey-tests.sql
+-- Exit 0: every check passed ("all N checks passed"). A failed check raises, so psql exits 3.
+
+begin;
+set client_min_messages = notice;
+set local track_functions = 'all';   -- SOLAR-716 counts the grid reads of a build
+
+create temp table t_results (n serial, label text, pass boolean, detail text);
+create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)
+returns void language sql as $$
+  insert into t_results (label, pass, detail) values (p_label, coalesce(p_cond, false), p_detail)
+$$;
+
+-- every time is fixed: noon today at the plant, so the day's start, yesterday's same minute and
+-- midnight are known whatever the clock says when this runs
+create temp table tz as select 'Africa/Johannesburg'::text as z,
+  public.day_start_epoch_tz(public.today_tz('Africa/Johannesburg'), 'Africa/Johannesburg') as d0;
+create function pg_temp.noon() returns bigint language sql as $$ select d0 + 43200 from tz $$;
+create function pg_temp.at(p bigint) returns timestamptz language sql as $$ select to_timestamp(p) $$;
+create function pg_temp.dt(p bigint) returns text language sql as $$
+  select to_char(to_timestamp(p) at time zone (select z from tz), 'YYYY-MM-DD HH24:MI:SS') $$;
+
+-- day partitions for the days used (as cron-gate does); rolled back with the rest
+do $$ declare d date; t text; lo bigint; begin
+  for d in select generate_series(public.today_tz('Africa/Johannesburg') - 8, public.today_tz('Africa/Johannesburg') + 1, interval '1 day')::date loop
+    foreach t in array array['readings', 'strings'] loop
+      lo := extract(epoch from d::timestamp)::bigint;
+      if not exists (select 1 from pg_inherits i join pg_class c on c.oid = i.inhrelid
+                      where i.inhparent = ('public.' || t)::regclass
+                        and pg_get_expr(c.relpartbound, c.oid) = format('FOR VALUES FROM (''%s'') TO (''%s'')', lo, lo + 86400)) then
+        begin
+          execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
+                         t || '_t' || to_char(d, 'YYYYMMDD'), t, lo, lo + 86400);
+        exception when invalid_object_definition then null;   -- a wider partition holds that day
+        end;
+      end if;
+    end loop;
+  end loop;
+end $$;
+
+-- an owner on a paid Home plan with one plant chosen and read (as silent-inverter-tests)
+create function pg_temp.plant(p_vendor text, p_name text default 'Journey') returns bigint language plpgsql as $$
+declare u uuid := gen_random_uuid(); at timestamptz := now() - interval '1 day'; a uuid; l uuid := gen_random_uuid();
+        p bigint := plants.plant_for('sunsynk', p_vendor); pr billing.prices;
+begin
+  insert into auth.users (id, email) values (u, p_name || p_vendor || '@state.test');
+  insert into public.plant_config (plant_id) values (p) on conflict (plant_id) do nothing;
+  insert into billing.accounts (user_id, market, created_at) values (u, 'ZA', at) returning id into a;
+  perform plants.link_login(a, 'sunsynk', p_name || p_vendor,
+    jsonb_build_array(jsonb_build_object('id', p_vendor, 'name', p_name)), at, 'owner', l);
+  update plants.logins set last_try = 'ok', last_try_at = pg_temp.at(pg_temp.noon()), last_ok_at = pg_temp.at(pg_temp.noon()) where id = l;
+  perform billing.set_chosen_plants(a, array[p], at);
+  select * into pr from billing.prices where plan = 'home' and market = 'ZA' and interval = 'month' and offer is null and active_until is null;
+  insert into billing.subscriptions (account, price, plan, currency, interval, amount_minor, extra_place_minor,
+                                     status, started_at, billing_day, period_start, period_end)
+  values (a, pr.id, 'home', 'ZAR', 'month', pr.amount_minor, pr.extra_place_minor, 'active', at,
+          extract(day from at at time zone 'Africa/Johannesburg'), at, at + interval '1 month');
+  update billing.accounts set trial_ends_at = least(trial_ends_at, at) where id = a and trial_started_at is not null;
+  return p;
+end $$;
+create function pg_temp.login(p bigint) returns uuid language sql as $$
+  select lp.login from plants.login_plants lp where lp.plant = p order by lp.login limit 1 $$;
+create function pg_temp.inv(p bigint, sn text) returns void language sql as $$
+  insert into private.inverters (sn, plant_id) values (sn, p) on conflict do nothing $$;
+-- one reading: minute ts, the inverter's own upload time dev (null: undated)
+create function pg_temp.rd(p bigint, sn text, ts bigint, dev bigint, volt double precision default 230,
+                           batt double precision default null) returns void language sql as $$
+  insert into public.readings (plant_id, sn, ts, device_time, status, grid_volt_v, batt_w, carried)
+  values (p, sn, ts, case when dev is not null then pg_temp.dt(dev) end, 1, volt, batt, false)
+  on conflict do nothing $$;
+-- one reading with watts and charge (SOLAR-716's live sample); a second one in the same minute
+-- replaces it, as a poll's save does
+create function pg_temp.rl(p bigint, sn text, ts bigint, dev bigint, pv double precision, load double precision,
+                           grid double precision, batt double precision, soc double precision) returns void language sql as $$
+  insert into public.readings (plant_id, sn, ts, device_time, status, grid_volt_v, pv_w, load_w, grid_w, batt_w, batt_soc, carried)
+  values (p, sn, ts, case when dev is not null then pg_temp.dt(dev) end, 1, 230, pv, load, grid, batt, soc, false)
+  on conflict (sn, ts) do update set pv_w = excluded.pv_w, load_w = excluded.load_w, grid_w = excluded.grid_w,
+    batt_w = excluded.batt_w, batt_soc = excluded.batt_soc, device_time = excluded.device_time $$;
+create function pg_temp.am(p bigint, ts bigint, pv double precision, load double precision, grid double precision,
+                           batt double precision default 0, soc double precision default 50, src text default null)
+returns void language sql as $$
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  values (p, ts, pv, load, batt, grid, soc, src) on conflict do nothing $$;
+-- a build at the test's moment; the triggers' own builds ran at the real clock, later than noon,
+-- and a build never overwrites a later one, so theirs are set back first
+-- the day rows (plants.day_energy) of every brand day row a test wrote, as the day job builds them
+create function pg_temp.days(p bigint) returns void language sql as $$
+  insert into plants.day_energy select r.* from public.plant_energy pe cross join lateral plants.day_figures(p, pe.period) r
+   where pe.plant_id = p and pe.bucket = 'day' on conflict do nothing $$;
+create function pg_temp.st(p bigint, at bigint default null) returns jsonb language sql as $$
+  update plants.now set built_at = '-infinity' where plant = p;
+  select plants.now_save(p, pg_temp.at(coalesce(at, pg_temp.noon()))) $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- G1: grid now
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705001'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  perform pg_temp.inv(p, 'GM1'); perform pg_temp.inv(p, 'GS1');
+  -- the master's fresh upload reads 0 V; the slave's carried 5-minute-old row still reads 230 V
+  perform pg_temp.rd(p, 'GM1', t - 60, t - 70, 0);
+  perform pg_temp.rd(p, 'GS1', t - 60, t - 360, 230);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G1 the newest-dated vote wins: a fresh 0 V beats an old 230 V', s->'grid'->>'now' = 'off', s->>'grid');
+  -- a low voltage (5 to 15 V) dated now is Off as well
+  perform pg_temp.rd(p, 'GM1', t, t - 10, 8);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G1 a dated low voltage is Off', s->'grid'->>'now' = 'off', s->>'grid');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705002'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  perform pg_temp.inv(p, 'GU1');
+  perform pg_temp.rd(p, 'GU1', t - 60, null, 0);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G1 an undated 0 V is ignored', s->'grid'->>'now' = 'unknown', s->>'grid');
+  perform pg_temp.rd(p, 'GU1', t, t - 20, 231);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G1 L1 over 100 V is On', s->'grid'->>'now' = 'on', s->>'grid');
+  s := pg_temp.st(p, t + 660);
+  perform pg_temp.ok('G1 evidence older than 10 min is Not known', s->'grid'->>'now' = 'unknown', s->>'grid');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- G2: per minute, the same rule; the brand's frequency only for a minute with no voltage
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705003'); t bigint := pg_temp.noon(); m jsonb;
+begin
+  perform pg_temp.inv(p, 'GF1');
+  perform pg_temp.rd(p, 'GF1', t - 120, t - 130, 0);             -- dated 0 V: Off
+  insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz)
+  values (p, 'GF1', t - 120, 50), (p, 'GF1', t - 60, 50);       -- the brand says 50 Hz both minutes
+  select jsonb_object_agg(g.ts - t, g.present) into m from private.grid_minutes(p, t - 180, t) g;
+  perform pg_temp.ok('G2 a minute with a stored voltage keeps it, not the frequency', (m->>'-120')::boolean is false, m::text);
+  perform pg_temp.ok('G2 a minute with no voltage takes 40 Hz or more as On', (m->>'-60')::boolean is true, m::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- G3: kinds of grid off
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705004'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  perform pg_temp.inv(p, 'K1');
+  perform pg_temp.rd(p, 'K1', t - 3600, t - 3600, 230);
+  perform pg_temp.st(p, t - 3600);
+  perform pg_temp.rd(p, 'K1', t, t - 5, 0);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G3 grid seen in the last 24 h, now Off: Outage', s->'grid'->>'kind' = 'outage', s->>'grid');
+  perform pg_temp.ok('G3 the outage starts at the first Off minute after the last On', (s->'grid'->>'since')::bigint = t, s->>'grid');
+  -- "Uses the grid" off: off-grid at once, no 24 h wait
+  update public.plant_config set has_grid = false, features_source = 'user' where plant_id = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G3 Uses the grid off: off-grid at once', s->'grid'->>'kind' = 'off_grid' and s->'grid'->>'uses' = 'false', s->>'grid');
+  -- switched on anyway: Grid on live; gone again: off-grid at once
+  perform pg_temp.rd(p, 'K1', t + 60, t + 55, 230);
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('G3 grid on anyway: the screens read Grid on', s->'grid'->>'kind' = 'grid' and s->'grid'->>'now' = 'on', s->>'grid');
+  perform pg_temp.rd(p, 'K1', t + 120, t + 115, 0);
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('G3 gone again: back to off-grid at once', s->'grid'->>'kind' = 'off_grid', s->>'grid');
+  -- the owner's setting on: never the 24 h guess
+  update public.plant_config set has_grid = true where plant_id = p;
+  update plants.now set grid_off_n = 5000 where plant = p;
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('G3 the owner''s setting wins over the 24 h guess', s->'grid'->>'kind' = 'outage', s->>'grid');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705005'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- not answered: off-grid only after 24 h of known-Off minutes (gaps do not count)
+  perform pg_temp.inv(p, 'N1');
+  perform pg_temp.rd(p, 'N1', t, t - 5, 0);
+  s := pg_temp.st(p, t);
+  update plants.now set grid_off_n = 1438 where plant = p;
+  perform pg_temp.rd(p, 'N1', t + 60, t + 55, 0);
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('G3 under 24 h of real Off minutes: still an outage', s->'grid'->>'kind' = 'outage', s->>'grid');
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('G3 a minute counts once, however often it is built', (select grid_off_n from plants.now where plant = p) = 1439);
+  perform pg_temp.rd(p, 'N1', t + 120, t + 115, 0);
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('G3 24 h of real Off minutes: off-grid', s->'grid'->>'kind' = 'off_grid', s->>'grid');
+  perform pg_temp.rd(p, 'N1', t + 180, t + 175, 230);
+  s := pg_temp.st(p, t + 180);
+  perform pg_temp.ok('G3 back on the first minute G1 says On', s->'grid'->>'kind' = 'grid', s->>'grid');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705006'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  -- the 7-day ask: grid on 7 days straight with the setting off, asked once
+  perform pg_temp.inv(p, 'A1');
+  update public.plant_config set has_grid = false, features_source = 'user' where plant_id = p;
+  perform pg_temp.rd(p, 'A1', t, t - 5, 230);
+  perform pg_temp.st(p, t);
+  update plants.now set grid_on_from = t - 7 * 86400 where plant = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G3 on 7 days with the setting off: asked', (s->'grid'->>'askBack')::boolean, s->>'grid');
+  update public.plant_config set grid_ask_at = pg_temp.at(t) where plant_id = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('G3 asked once: not again after the answer', not (s->'grid'->>'askBack')::boolean, s->>'grid');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- G4: grid down / back emails
+-- ---------------------------------------------------------------------------------------------
+create function pg_temp.grid_mail(p bigint, kind text) returns int language sql as $$
+  select count(*)::int from public.email_queue q where q.plant_id = $1 and q.kind = $2 $$;
+do $$
+declare p bigint := pg_temp.plant('990705007'); q bigint := pg_temp.plant('990705008'); t bigint := pg_temp.noon(); i int; s jsonb;
+begin
+  perform pg_temp.inv(p, 'E1'); perform pg_temp.inv(q, 'E2');
+  perform pg_temp.rd(p, 'E1', t, t - 5, 230); perform pg_temp.rd(q, 'E2', t, t - 5, 230);
+  perform pg_temp.st(p, t); perform pg_temp.st(q, t);
+  update public.plant_config set has_grid = false, features_source = 'user' where plant_id = q;
+  -- the trigger's build runs at the real clock, which is before noon in the morning: build at noon
+  perform pg_temp.st(q, t);
+  -- first state taken silently, then off: q is a plant with "Uses the grid" off
+  perform private.email_plant_apply(p, t, '{"present": true}'); perform private.email_plant_apply(q, t, '{"present": true}');
+  perform private.email_plant_apply(p, t + 60, '{"present": true}'); perform private.email_plant_apply(q, t + 60, '{"present": true}');
+  for i in 2 .. 3 loop
+    perform private.email_plant_apply(p, t + i * 60, '{"present": false}'); perform private.email_plant_apply(q, t + i * 60, '{"present": false}');
+  end loop;
+  perform pg_temp.ok('G4 two Off minutes: no email yet', pg_temp.grid_mail(p, 'grid_down') = 0);
+  -- a minute that says nothing neither counts nor breaks the run
+  perform private.email_plant_apply(p, t + 240, '{}'); perform private.email_plant_apply(q, t + 240, '{}');
+  perform private.email_plant_apply(p, t + 300, '{"present": false}'); perform private.email_plant_apply(q, t + 300, '{"present": false}');
+  perform pg_temp.ok('G4 down after 3 straight minutes Off', pg_temp.grid_mail(p, 'grid_down') = 1);
+  perform pg_temp.ok('G4 never for a plant with Uses the grid off', pg_temp.grid_mail(q, 'grid_down') = 0);
+  -- the plant turns off-grid after the email went: "back" still goes
+  update public.plant_config set has_grid = false, features_source = 'user' where plant_id = p;
+  perform pg_temp.st(p, t + 300);
+  for i in 6 .. 9 loop perform private.email_plant_apply(p, t + i * 60, '{"present": true}'); end loop;
+  perform pg_temp.ok('G4 four On minutes: no back yet', pg_temp.grid_mail(p, 'grid_back') = 0);
+  perform private.email_plant_apply(p, t + 600, '{"present": true}');
+  perform pg_temp.ok('G4 back after 5 straight On, even off-grid, as a down went out', pg_temp.grid_mail(p, 'grid_back') = 1);
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705009'); t bigint := pg_temp.noon(); r jsonb;
+begin
+  -- the alert step's minute uses the one rule: an undated 0 V says nothing
+  perform pg_temp.inv(p, 'E3');
+  perform pg_temp.rd(p, 'E3', t, null, 0);
+  insert into public.agg_minute (plant_id, ts, pv_w) values (p, t, 0);
+  r := public.email_poll_step(t, '[]', array[p]);
+  perform pg_temp.ok('G4 the alert step reads the one grid rule (undated 0 V: unknown)',
+    (select s.grid_run_on from private.plant_alert_state s where s.plant_id = p) is null, r::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- R1, R2: inverters by their own uploads; the plant's status
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705010'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  perform pg_temp.inv(p, 'RM'); perform pg_temp.inv(p, 'RS');
+  -- the master uploads every minute, the slave every 5 minutes (its rows carry the old upload)
+  for i in 0 .. 29 loop
+    perform pg_temp.rd(p, 'RM', t - 1740 + i * 60, t - 1750 + i * 60);
+    perform pg_temp.rd(p, 'RS', t - 1740 + i * 60, t - 1800 + ((i / 5) * 300));
+    perform pg_temp.am(p, t - 1740 + i * 60, 1000, 800, 0);
+  end loop;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R1 the rhythm is learned: about 1 min for a master', (s->'inverters'->'RM'->>'rhythm')::int between 55 and 65, s->>'inverters');
+  perform pg_temp.ok('R1 about 5 min for a slave', (s->'inverters'->'RS'->>'rhythm')::int between 290 and 310, s->>'inverters');
+  perform pg_temp.ok('R2 every inverter on time: Live', s->>'status' = 'live', s->>'status');
+  s := pg_temp.st(p, t + 200);
+  perform pg_temp.ok('R1 the master past twice its rhythm: Late', s->'inverters'->'RM'->>'state' = 'late', s->>'inverters');
+  perform pg_temp.ok('R1 the slave inside twice its rhythm: on time', s->'inverters'->'RS'->>'state' = 'on_time', s->>'inverters');
+  perform pg_temp.ok('R2 some inverter late: Delayed', s->>'status' = 'delayed', s->>'status');
+  perform pg_temp.ok('R1 the answer is due again when the next one turns', (select due_at from plants.now where plant = p) <= pg_temp.at(t + 600));
+  update plants.logins set last_try_at = pg_temp.at(t + 1000), last_ok_at = pg_temp.at(t + 1000) where id = pg_temp.login(p);
+  s := pg_temp.st(p, t + 1000);
+  perform pg_temp.ok('R1 no upload for 15 min: Not reporting', s->'inverters'->'RM'->>'state' = 'not_reporting', s->>'inverters');
+  perform pg_temp.ok('R2 no inverter reporting: Offline', s->>'status' = 'offline', s->>'status');
+  perform pg_temp.ok('R3 calls fine, readings old: inverters not uploading', s->>'reason' = 'not_uploading', s->>'reason');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705011'); q bigint := pg_temp.plant('990705012'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  update history.imports set status = 'done' where plant = p and status = 'open';
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R2 before the first reading: No reading yet', s->>'status' = 'no_reading', s->>'status');
+  insert into history.imports (plant, reason, status, requested_at, floor_day, top_day)
+  values (p, 'link', 'open', now(), current_date - 60, current_date - 1) on conflict do nothing;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R2 before the first reading while history loads: Setting up', s->>'status' = 'setting_up', s->>'status');
+  -- unpaid: the seat closed
+  update billing.seats set closed_at = pg_temp.at(t - 3600), close_reason = 'switched' where plant = q and closed_at is null;
+  s := pg_temp.st(q, t);
+  perform pg_temp.ok('R2 a paused (unpaid) plant: Paused', s->>'status' = 'paused', s->>'status');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- R3, R4: the reason, and the login's word
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705013'); t bigint := pg_temp.noon(); l uuid; s jsonb;
+begin
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'L1');
+  perform pg_temp.rd(p, 'L1', t - 3600, t - 3600);
+  -- SunSynk not answering for 10 min
+  update plants.logins set last_try = 'vendor', last_try_at = pg_temp.at(t), last_ok_at = pg_temp.at(t - 900) where id = l;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R4 SunSynk failing for 10 min: Not answering', plants.login_word(l, pg_temp.at(t)) = 'not_answering');
+  perform pg_temp.ok('R3 calls failing 10 min: SunSynk not answering', s->>'reason' = 'brand_down', s->>'reason');
+  perform pg_temp.ok('R3 the plant and the login show the same', s->>'login' = 'not_answering', s->>'login');
+  update plants.logins set last_ok_at = pg_temp.at(t - 300) where id = l;
+  perform pg_temp.ok('R4 under 10 min failing: still OK', plants.login_word(l, pg_temp.at(t)) = 'ok');
+  -- our side
+  update plants.logins set last_try = 'ours', last_ok_at = pg_temp.at(t - 600) where id = l;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R4 our side failing: Couldn''t refresh', plants.login_word(l, pg_temp.at(t)) = 'couldnt_refresh');
+  perform pg_temp.ok('R3 our side failing', s->>'reason' = 'our_side', s->>'reason');
+  -- refused
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R4 refused: Needs reconnecting', plants.login_word(l, pg_temp.at(t)) = 'needs_reconnect');
+  perform pg_temp.ok('R3 every login refused: Login refused', s->>'reason' = 'login_refused', s->>'reason');
+  -- reconnected: until the first good reading
+  update plants.logins set status = 'ok', last_try = 'ok', last_ok_at = now() where id = l;
+  perform pg_temp.ok('R4 just reconnected: Reconnected', plants.login_word(l) = 'reconnected');
+  perform pg_temp.am(p, extract(epoch from now())::bigint + 60, 100, 100, 0);
+  perform pg_temp.ok('R4 the first good reading ends Reconnected', plants.login_word(l) = 'ok');
+  -- the plant gone from SunSynk
+  update plants.login_plants set gone_at = now() where login = l and plant = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R3 plant no longer in SunSynk', s->>'reason' = 'plant_gone', s->>'reason');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705014'); t bigint := pg_temp.noon(); l uuid; l2 uuid := gen_random_uuid(); s jsonb;
+begin
+  -- one login refused, another fine: not "Login refused"
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'L2');
+  perform pg_temp.rd(p, 'L2', t - 3600, t - 3600);
+  insert into plants.logins (id, account, user_id, brand, kind, username, status, linked_at, last_try, last_try_at, last_ok_at)
+  select l2, x.account, x.user_id, x.brand, 'login', 'second', 'ok', now(), 'ok', pg_temp.at(t), pg_temp.at(t)
+    from plants.logins x where x.id = l;
+  insert into plants.login_plants (login, plant, last_seen_at, linked_at) values (l2, p, now(), now());
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R3 refused only once every login is refused', s->>'reason' = 'not_uploading', s->>'reason');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- B1, B2: the battery
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705015'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  perform pg_temp.inv(p, 'B1');
+  update public.plant_config set battery_kwh = 10, battery_reserve_pct = 20 where plant_id = p;
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, 3, 60);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('B1 SunSynk''s sign with no threshold: 3 W is charging', s->'battery'->>'dir' = 'charging', s->>'battery');
+  perform pg_temp.ok('B1 per inverter the same', s->'inverters'->'B1'->>'batt' = 'charging', s->>'inverters');
+  perform pg_temp.ok('B2 under 200 W: no time to full', s->'battery'->'toFull' = 'null', s->>'battery');
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, -2000, 60);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('B1 -2000 W is discharging', s->'battery'->>'dir' = 'discharging', s->>'battery');
+  perform pg_temp.ok('B2 time to empty from charge, reserve and size', (s->'battery'->>'toEmpty')::int = 120, s->>'battery');
+  update public.plant_config set battery_kwh = null where plant_id = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('B2 no size: no time to empty', s->'battery'->'toEmpty' = 'null', s->>'battery');
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, null, 60);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('B1 no reading: Not known, never Idle', s->'battery'->>'dir' = 'unknown', s->>'battery');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- D1-D3: the plant's day, midnight, today's figures
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705016'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; i int;
+begin
+  perform pg_temp.inv(p, 'D1');
+  update public.plant_config set tariff_import = 2 where plant_id = p;
+  -- yesterday's last minutes only
+  perform pg_temp.rd(p, 'D1', d0 - 60, d0 - 65);
+  perform pg_temp.am(p, d0 - 60, 0, 600, 600);
+  s := pg_temp.st(p, d0 + 5);
+  perform pg_temp.ok('D1 the plant''s own day', s->>'day' = public.today_tz('Africa/Johannesburg')::text, s->>'day');
+  perform pg_temp.ok('D1 the next midnight is sent', (s->>'nextMidnight')::bigint = d0 + 86400, s->>'nextMidnight');
+  perform pg_temp.ok('D2 at midnight today''s figures are a dash, not yesterday''s', s->'today' = 'null', s->>'today');
+  perform pg_temp.ok('D2 the answer is due again at the next midnight at the latest', (select due_at from plants.now where plant = p) <= pg_temp.at(d0 + 86400));
+  -- from minute 1, the minute data: 60 minutes of 6 kW made, 3 kW home, 1 kW bought
+  for i in 0 .. 59 loop perform pg_temp.am(p, d0 + 6 * 3600 + i * 60, 6000, 3000, 1000); end loop;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D3 solar from the minute data', (s->'today'->>'pv')::numeric = 6, s->>'today');
+  perform pg_temp.ok('D3 home from the minute data', (s->'today'->>'load')::numeric = 3, s->>'today');
+  perform pg_temp.ok('D3 imported from the minute data', (s->'today'->>'imp')::numeric = 1, s->>'today');
+  perform pg_temp.ok('D3 saved = (home - imported) x rate, no export income', (s->'today'->>'saved')::numeric = 4, s->>'today');
+  perform pg_temp.ok('D3 independence = 1 - imported / home', (s->'today'->>'independence')::numeric = 66.7, s->>'today');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705017'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb;
+begin
+  perform pg_temp.am(p, d0 + 60, 0, 0, 0);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D3 independence shown only once home is above 0', s->'today'->'independence' = 'null', s->>'today');
+  perform pg_temp.am(p, t - 60, 0, 600, 900);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D3 independence kept between 0 and 100%', (s->'today'->>'independence')::numeric = 0, s->>'today');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- D4: trends
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705018'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); y bigint; s jsonb;
+begin
+  y := d0 - 86400;
+  perform pg_temp.inv(p, 'T1');
+  -- yesterday morning: readings for 80% of the minutes up to noon
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select p, 'T1', m, pg_temp.dt(m), 1 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 <> 0;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 1500, 500, 0 from generate_series(d0, d0 + 43200, 60) m;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D4 under 90% of yesterday''s minutes: No data for yesterday', (s->'trends'->'today'->>'none')::boolean, s->>'trends');
+  -- the missing fifth filled: 100%
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select p, 'T1', m, pg_temp.dt(m), 1 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 = 0;
+  update plants.now set trends_at = null where plant = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D4 today against yesterday up to the same minute, in %', (s->'trends'->'today'->'pv'->>'pct')::numeric = 50
+    and s->'trends'->'today'->'pv'->>'as' = 'pct', s->>'trends');
+  perform pg_temp.ok('D4 Independence as % too', s->'trends'->'today'->'independence'->>'as' = 'pct', s->>'trends');
+  -- 200% or more: kWh
+  update public.agg_minute set pv_w = 4000 where plant_id = p and ts >= d0;
+  -- today's part of a trend is the cards' today (SOLAR-715), summed again as a refill would
+  update plants.now set trends_at = null, sums = null where plant = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D4 kWh in place of % at 200% or more', s->'trends'->'today'->'pv'->>'as' = 'delta', s->>'trends');
+  perform pg_temp.ok('D4 sent with the figures, in the one answer', s ? 'today' and s ? 'trends');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- D4, SOLAR-708: the month trend's matching day 31 days back, after the rollups. The same data
+-- kept three ways: every minute row (M), only the five-minute rows (F: agg_minute and readings
+-- both rolled up, as on a plant with no readings that day), and readings from 00:00 UTC with
+-- agg_minute from 06:40 local, five-minute rows before (H: today's production case). The month
+-- figure is the same for all three, and not "none".
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
+        d date := public.today_tz((select tz.z from tz)); pa date; ps date; cs date; a_lo bigint;
+        pm bigint := pg_temp.plant('990708001', 'MonthM'); pf bigint := pg_temp.plant('990708002', 'MonthF');
+        ph bigint := pg_temp.plant('990708003', 'MonthH'); p bigint; lt text; r jsonb; got jsonb := '{}';
+        utc0 bigint; agg0 bigint;
+begin
+  pa := (d - interval '1 month')::date;
+  if extract(day from pa) <> extract(day from d) then
+    perform pg_temp.ok('D4 SOLAR-708 (skipped: no matching day this month)', true);
+    return;
+  end if;
+  ps := date_trunc('month', pa)::date; cs := date_trunc('month', d)::date;
+  a_lo := public.day_start_epoch_tz(pa, zn);
+  utc0 := extract(epoch from pa::timestamp)::bigint;          -- 00:00 UTC on the matching day
+  agg0 := a_lo + 400 * 60;                                     -- 06:40 local
+  -- the matching day's UTC partitions (readings), as production had them
+  for lt in select unnest(array['readings']) loop
+    begin
+      execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
+                     lt || '_t708a', lt, utc0 - 86400, utc0);
+    exception when invalid_object_definition or duplicate_table then null;
+    end;
+    begin
+      execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
+                     lt || '_t708b', lt, utc0, utc0 + 86400);
+    exception when invalid_object_definition or duplicate_table then null;
+    end;
+  end loop;
+  foreach p in array array[pm, pf, ph] loop
+    perform pg_temp.inv(p, 'T' || p);
+    -- finished days of both periods: day totals
+    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(ps, pa - 1, interval '1 day') g
+    union all
+    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(cs, d - 1, interval '1 day') g;
+    -- today to noon
+    insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+    select p, m, 1500, 500, 100 from generate_series(d0, t, 60) m;
+  end loop;
+  -- the matching day to noon, 1000 W solar, 500 W home, 200 W from the grid, every minute
+  -- M: all minute rows
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select pm, 'T' || pm, m, pg_temp.dt(m), 1 from generate_series(a_lo, a_lo + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select pm, m, 1000, 500, 200 from generate_series(a_lo, a_lo + 43200, 60) m;
+  -- F: only five-minute rows
+  insert into public.readings_5m (plant_id, sn, ts, n) select pf, 'T' || pf, b, 5 from generate_series(a_lo, a_lo + 43200, 300) b;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
+  -- H: readings from 00:00 UTC, five-minute rows before; agg_minute from 06:40 local, five-minute rows before
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select ph, 'T' || ph, m, pg_temp.dt(m), 1 from generate_series(utc0, a_lo + 43200, 60) m;
+  insert into public.readings_5m (plant_id, sn, ts, n) select ph, 'T' || ph, b, 5 from generate_series(a_lo, utc0 - 300, 300) b;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select ph, m, 1000, 500, 200 from generate_series(agg0, a_lo + 43200, 60) m;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select ph, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, agg0 - 300, 300) b;
+
+  foreach p in array array[pm, pf, ph] loop
+    perform pg_temp.days(p);
+    r := (plants.now_figures(p, pg_temp.at(t))->'trends')->'month';
+    got := got || jsonb_build_object(p::text, r);
+  end loop;
+  perform pg_temp.ok('D4 SOLAR-708 every minute kept: a month figure', not coalesce((got->(pm::text)->>'none')::boolean, false), got::text);
+  perform pg_temp.ok('D4 SOLAR-708 only five-minute rows (no readings that day): the same figure',
+    got->(pf::text) = got->(pm::text), got::text);
+  perform pg_temp.ok('D4 SOLAR-708 readings from 00:00 UTC, totals from 06:40: the same figure',
+    got->(ph::text) = got->(pm::text), got::text);
+  perform pg_temp.ok('D4 SOLAR-708 the slice from five-minute rows sums like the minutes',
+    abs((select pv from plants.slice_energy(pf, a_lo, a_lo + 43200)) - (select pv from plants.slice_energy(pm, a_lo, a_lo + 43200))) < 0.001);
+  -- under 90% of the slice in five-minute rows: still "none" (the same rule on whatever table)
+  delete from public.readings_5m where plant_id = pf and ts >= a_lo + 21600;
+  perform pg_temp.ok('D4 SOLAR-708 five-minute rows under 90%: No data, as for minutes',
+    ((plants.now_figures(pf, pg_temp.at(t))->'trends')->'month'->>'none')::boolean);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- D4, SOLAR-708: the year trend's matching day a year back has only five-minute rows (minutes keep
+-- 31 days; five-minute rows keep for good). The year figure comes from them, and it is the same as
+-- with every minute kept.
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
+        d date := public.today_tz((select tz.z from tz)); pa date; ps date; cs date; a_lo bigint;
+        pm bigint := pg_temp.plant('990708011', 'YearM'); pf bigint := pg_temp.plant('990708012', 'YearF');
+        p bigint; ym jsonb; yf jsonb; lt text; u0 bigint;
+begin
+  pa := (d - interval '1 year')::date;
+  if extract(day from pa) <> extract(day from d) then
+    perform pg_temp.ok('D4 SOLAR-708 year (skipped: 29 Feb)', true);
+    return;
+  end if;
+  ps := date_trunc('year', pa)::date; cs := date_trunc('year', d)::date;
+  a_lo := public.day_start_epoch_tz(pa, zn);
+  u0 := extract(epoch from pa::timestamp)::bigint;
+  -- the year-back day's UTC partitions, for the plant that keeps every minute (as no real plant can)
+  foreach lt in array array['_t708y1', '_t708y2'] loop
+    begin
+      execute format('create table public.%I partition of public.readings for values from (%s) to (%s)',
+                     'readings' || lt, case when lt = '_t708y1' then u0 - 86400 else u0 end, case when lt = '_t708y1' then u0 else u0 + 86400 end);
+    exception when invalid_object_definition or duplicate_table then null;
+    end;
+  end loop;
+  foreach p in array array[pm, pf] loop
+    perform pg_temp.inv(p, 'T' || p);
+    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(ps, pa - 1, interval '1 day') g
+    union all
+    select p, 'day', g::date, 12, 5, 1, 0, 0, 0, now() + interval '1 day'
+      from generate_series(cs, d - 1, interval '1 day') g
+    on conflict do nothing;
+    insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+    select p, m, 1500, 500, 100 from generate_series(d0, t, 60) m on conflict do nothing;
+  end loop;
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select pm, 'T' || pm, m, pg_temp.dt(m), 1 from generate_series(a_lo, a_lo + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select pm, m, 1000, 500, 200 from generate_series(a_lo, a_lo + 43200, 60) m;
+  insert into public.readings_5m (plant_id, sn, ts, n) select pf, 'T' || pf, b, 5 from generate_series(a_lo, a_lo + 43200, 300) b;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
+  perform pg_temp.days(pm); perform pg_temp.days(pf);
+  ym := (plants.now_figures(pm, pg_temp.at(t))->'trends')->'year';
+  yf := (plants.now_figures(pf, pg_temp.at(t))->'trends')->'year';
+  perform pg_temp.ok('D4 SOLAR-708 year back, five-minute rows only: a year figure', not coalesce((yf->>'none')::boolean, false), yf::text);
+  perform pg_temp.ok('D4 SOLAR-708 ... the same as with every minute kept', yf = ym, jsonb_build_object('minutes', ym, 'five', yf)::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- D4, SOLAR-708 review (Sol, 29 Nov): five-minute rows of a day 40 days back
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare zn text := (select tz.z from tz); lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 40, (select tz.z from tz));
+        pp bigint := pg_temp.plant('990708021', 'Part'); pr bigint := pg_temp.plant('990708022', 'Refill');
+        pe bigint := pg_temp.plant('990708023', 'Edge'); c jsonb;
+begin
+  -- one of two inverters read every minute, the other none: partial rows, n_poller 0
+  perform pg_temp.inv(pp, 'PA'); perform pg_temp.inv(pp, 'PB');
+  insert into public.readings_5m (plant_id, sn, ts, n) select pp, 'PA', b, 5 from generate_series(lo, lo + 3300, 300) b;
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pp, b, 5, 0, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(pp, lo, lo + 3540) x;
+  perform pg_temp.ok('D4 SOLAR-708 five-minute rows: the inverter that read nothing has no minutes', (c->>'PB')::float8 = 0, c::text);
+  perform pg_temp.ok('D4 SOLAR-708 ... the one that read every minute has all 60', (c->>'PA')::float8 = 60, c::text);
+  -- the brand's refill of the whole plant (no inverter's own rows) still counts for every inverter
+  perform pg_temp.inv(pr, 'RA'); perform pg_temp.inv(pr, 'RB');
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  select pr, b, 5, 0, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(pr, lo, lo + 3540) x;
+  perform pg_temp.ok('D4 SOLAR-708 five-minute refill rows count for every inverter', (c->>'RA')::float8 = 60 and (c->>'RB')::float8 = 60, c::text);
+  -- the slice ends 59 s into a five-minute row: one minute of it, as the minute rows give
+  perform pg_temp.inv(pe, 'EA');
+  insert into public.readings_5m (plant_id, sn, ts, n) values (pe, 'EA', lo, 5);
+  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
+  values (pe, lo, 5, 5, 1200, 600, 0, 0);
+  perform pg_temp.ok('D4 SOLAR-708 a slice ending at :59 counts one minute of the five-minute row',
+    abs((select pv from plants.slice_energy(pe, lo, lo + 59)) - 1200 / 60000.0) < 1e-9);
+  perform pg_temp.ok('D4 SOLAR-708 ... and one minute of coverage',
+    (select x.n from plants.slice_coverage(pe, lo, lo + 59) x) = 1);
+  -- a refill landing beside the five-minute row does not hide its other minutes
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source) values (pe, lo + 240, 1200, 600, 0, 'invhistory');
+  perform pg_temp.ok('D4 SOLAR-708 one late minute row beside a five-minute row: all five minutes',
+    abs((select pv from plants.slice_energy(pe, lo, lo + 299)) - 5 * 1200 / 60000.0) < 1e-9);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- SOLAR-715 (a): a day's flows worked out once on the server, as the screens work them out
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare zn text := (select tz.z from tz); t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz);
+        d date := public.today_tz((select tz.z from tz)); y date; ylo bigint; r plants.day_energy; s jsonb; f float8[];
+        p bigint := pg_temp.plant('990715001', 'Flows'); q bigint := pg_temp.plant('990715002', 'NoBatt'); run jsonb;
+begin
+  y := d - 3; ylo := public.day_start_epoch_tz(y, zn);
+  perform pg_temp.inv(p, 'FL1');
+  -- 06:00 to 18:00: 1000 W solar, 600 W home, 300 W into the battery, 100 W out to the grid
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select p, m, 1000, 600, 300, -100, 'poller' from generate_series(ylo + 21600, ylo + 64800 - 60, 60) m;
+  -- 18:00 to 22:00: the battery runs the home (500 W), the grid tops up 100 W and charges nothing
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select p, m, 0, 600, -500, 100, 'poller' from generate_series(ylo + 64800, ylo + 79200 - 60, 60) m;
+  f := plants.day_flows_raw(p, y);
+  perform pg_temp.ok('SOLAR-715 raw flows: solar to home, battery, grid; battery and grid to home',
+    abs(f[1] - 7.2) < 1e-9 and abs(f[2] - 3.6) < 1e-9 and abs(f[3] - 1.2) < 1e-9 and abs(f[4] - 2) < 1e-9
+    and f[5] = 0 and abs(f[6] - 0.4) < 1e-9 and f[7] = 0, f::text);
+  -- the brand's finished day row: home 9 kWh against the 9.6 the readings give
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+  values (p, 'day', y, 12, 9, 0.4, 1.2, 3.6, 2, now() + interval '1 day');
+  r := plants.day_figures(p, y);
+  perform pg_temp.ok('SOLAR-715 the home''s flows come down to its 9 kWh, solar''s with them',
+    abs(r.pv_home + r.batt_home + r.grid_home - 9) < 1e-6 and r.pv_home + r.pv_batt + r.pv_grid <= 12 + 1e-9, row_to_json(r)::text);
+  perform pg_temp.ok('SOLAR-715 the day row: totals, final, measured, independence', r.load = 9 and r.final and r.measured
+    and abs(r.independence - 100 * (1 - 0.4 / 9)) < 1e-9, row_to_json(r)::text);
+  -- the job writes it, and again when the brand's row is synced later
+  delete from plants.day_energy where plant_id = p;
+  run := plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 the job writes the day', exists (select 1 from plants.day_energy e where e.plant_id = p and e.day = y and e.load = 9), run::text);
+  update public.plant_energy set load_kwh = 9.5, synced_at = now() + interval '2 days' where plant_id = p and bucket = 'day' and period = y;
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a changed day row is built again', (select e.load from plants.day_energy e where e.plant_id = p and e.day = y) = 9.5);
+  -- a nightly sync that only re-stamps the row builds nothing again
+  update plants.day_energy set built_at = now() - interval '1 day' where plant_id = p and day = y;
+  update public.plant_energy set synced_at = now() + interval '3 days' where plant_id = p and bucket = 'day' and period = y;
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a re-stamped day row is not built again',
+    (select e.built_at < now() - interval '1 hour' from plants.day_energy e where e.plant_id = p and e.day = y));
+  -- past the fortnight a day with no finished brand row has no totals, as the 30 days
+  update public.plant_energy set synced_at = now() - interval '30 days' where plant_id = p and bucket = 'day' and period = y;
+  r := plants.day_figures(p, d - 20);
+  perform pg_temp.ok('SOLAR-715 an old day with no finished row has no totals', r.pv is null and not r.final, row_to_json(r)::text);
+  update public.plant_energy set synced_at = now() + interval '3 days' where plant_id = p and bucket = 'day' and period = y;
+  -- no battery: no battery flows, solar's goes to the home and the grid
+  update public.plant_config set has_battery = false where plant_id = p;
+  r := plants.day_figures(p, y);
+  perform pg_temp.ok('SOLAR-715 no battery: no battery flows', r.pv_batt = 0 and r.batt_home = 0 and r.batt_grid = 0 and r.grid_batt = 0, row_to_json(r)::text);
+  perform plants.day_energy_run(100000);
+  perform pg_temp.ok('SOLAR-715 a changed battery setting builds the days again',
+    (select not e.has_batt and e.pv_batt = 0 from plants.day_energy e where e.plant_id = p and e.day = y));
+  update public.plant_config set has_battery = null where plant_id = p;
+  -- flows come down to the total as shown (0.36 shows 0.4), as the screens round them
+  f := plants.day_split(array[0.16, 0.24, 0, 0, 0, 0, 0]::float8[], array[0.36, null, null, null, null, null]::float8[], true, true);
+  perform pg_temp.ok('SOLAR-715 a set within its shown total is not brought down', f[1] = 0.16 and f[2] = 0.24, f::text);
+  f := plants.day_split(array[700, 400, 0, 0, 0, 0, 0]::float8[], array[1004, null, null, null, null, null]::float8[], true, true);
+  perform pg_temp.ok('SOLAR-715 from 1,000 kWh the shown total is 0.01 MWh', abs(f[1] + f[2] - 1000) < 1e-9, f::text);
+  -- today: the answer carries today's flows, within today's totals
+  perform pg_temp.inv(q, 'FL2');
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select q, m, 800, 500, 200, -100, 'poller' from generate_series(d0 + 21600, t, 60) m;
+  s := pg_temp.st(q, t);
+  perform pg_temp.ok('SOLAR-715 today''s flows in the answer', (s->'today'->'flows'->>'pvHome')::numeric > 0
+    and (s->'today'->'flows'->>'pvHome')::numeric + (s->'today'->'flows'->>'battHome')::numeric + (s->'today'->'flows'->>'gridHome')::numeric
+        <= (s->'today'->>'load')::numeric + 0.01
+    and (s->'today'->'flows'->>'pvBatt')::numeric <= (s->'today'->>'chg')::numeric + 0.01, s->>'today');
+  perform pg_temp.ok('SOLAR-715 saved and independence unchanged by the shared formula',
+    (s->'today'->>'independence')::numeric = 100.0, s->>'today');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- SOLAR-715 (b): every figure from one function (plants.now_figures), the past from plants.day_energy
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare zn text := (select tz.z from tz); t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz);
+        d date := public.today_tz((select tz.z from tz)); g date; s jsonb; f jsonb; b jsonb; x record; due1 timestamptz; due2 timestamptz;
+        p bigint := pg_temp.plant('990715101', 'Figs'); q bigint := pg_temp.plant('990715102', 'Figs2');
+        lt date; want numeric; n int; rev text;
+begin
+  update public.plant_config set tariff_import = 3 where plant_id = p;
+  perform pg_temp.inv(p, 'FG1');
+  -- 40 past days of 10 kWh solar, 8 home, 2 imported (finished brand rows), and a month row before them
+  for g in select generate_series(d - 40, d - 1, interval '1 day')::date loop
+    insert into plants.day_energy (plant_id, day, pv, load, imp, exp, chg, dischg, pv_home, pv_batt, pv_grid, batt_home,
+                                   batt_grid, grid_home, grid_batt, measured, independence, final, has_batt, has_grid)
+    values (p, g, 10, 8, 2, 1, 3, 2.5, 6, 3, 1, 2, 0, 2, 0, true, 75, true, true, true);
+  end loop;
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+  values (p, 'month', (date_trunc('month', d - 40) - interval '1 month')::date, 300, 240, 60, 0, 0, 0, now());
+  -- today: 1.2 kWh solar, 0.6 home, nothing imported
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select p, m, 1200, 600, 0, 0, 'poller' from generate_series(t - 3600, t - 60, 60) m;
+  s := pg_temp.st(p, t);
+  f := s->'figures';
+  select coalesce(sum(e.pv), 0) as pv, coalesce(sum(e.load), 0) as load, coalesce(sum(e.imp), 0) as imp into x
+    from plants.day_energy e where e.plant_id = p and e.day >= date_trunc('week', d) and e.day < d;
+  perform pg_temp.ok('SOLAR-715 week: its finished days plus today',
+    (f->'week'->>'pv')::numeric = round((x.pv + 1.2)::numeric, 4) and (f->'week'->>'load')::numeric = round((x.load + 0.6)::numeric, 4), f->>'week');
+  perform pg_temp.ok('SOLAR-715 week: saved and independence by the one formula',
+    (f->'week'->>'saved')::numeric = round(((x.load + 0.6 - x.imp) * 3)::numeric, 4)
+    and (f->'week'->>'independence')::numeric = round((plants.day_ratios(x.load + 0.6, x.imp, null)).independence::numeric, 4), f->>'week');
+  select count(*) into n from plants.day_energy e where e.plant_id = p and e.day >= date_trunc('month', d) and e.day < d;
+  perform pg_temp.ok('SOLAR-715 month: its finished days plus today', (f->'month'->>'pv')::numeric = n * 10 + 1.2, f->>'month');
+  perform pg_temp.ok('SOLAR-715 month: flows summed with today''s', (f->'month'->'flows'->>'pvHome')::numeric
+    = round((n * 6 + (s->'today'->'flows'->>'pvHome')::numeric), 4), f->>'month');
+  -- lifetime: the brand's month row before the first whole month of day rows, then the day rows
+  lt := (date_trunc('month', d - 40) + case when extract(day from d - 40) = 1 then interval '0' else interval '1 month' end)::date;
+  select count(*) into n from plants.day_energy e where e.plant_id = p and e.day >= lt and e.day < d;
+  want := 300 + n * 10 + 1.2;
+  -- the days before lt in a month the brand has no row for count as days
+  select want + count(*) * 10 into want from plants.day_energy e where e.plant_id = p and e.day < lt;
+  perform pg_temp.ok('SOLAR-715 lifetime: brand months before the day rows, then the days', (f->'lifetime'->>'pv')::numeric = want,
+    format('%s want %s', f->'lifetime'->>'pv', want));
+  perform pg_temp.ok('SOLAR-715 lifetime: since the first month with solar', f->>'since' = (date_trunc('month', d - 40) - interval '1 month')::date::text, f->>'since');
+  perform pg_temp.ok('SOLAR-715 the 30 days: 29 before and today, today last',
+    jsonb_array_length(f->'days') = 30 and f->'days'->29->>0 = d::text and (f->'days'->29->>1)::numeric = 1.2
+    and f->'days'->0->>0 = (d - 29)::text, (f->'days'->29)::text);
+  perform pg_temp.ok('SOLAR-715 the answer keeps the trends where the screens read them', s->'trends'->'today' is not null and f->'trends' is null, s->>'trends');
+  -- a day row built again (a refill, the brand's finished row) is counted at the next build
+  rev := s->>'dayRev';
+  update plants.day_energy set pv = 20, built_at = clock_timestamp() where plant_id = p and day = d - 1;
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-717 a rebuilt day row changes the past days'' stamp', rev ~ '^[0-9a-f]{8}$' and s->>'dayRev' <> rev,
+    format('%s then %s', rev, s->>'dayRev'));
+  rev := s->>'dayRev';
+  perform pg_temp.ok('SOLAR-715 a changed day row reaches the figures at the next build',
+    (s->'figures'->'days'->28->>1)::numeric = 20, (s->'figures'->'days'->28)::text);
+  -- the base is kept between builds: worked out once a day
+  b := (select base from plants.now where plant = p);
+  perform pg_temp.st(p, t + 120);
+  perform pg_temp.ok('SOLAR-715 the finished days are kept between builds',
+    (select base->>'v' = b->>'v' and base->>'day' = d::text from plants.now where plant = p));
+  perform pg_temp.ok('SOLAR-717 no rebuilt day: the stamp stays', (select answer->>'dayRev' from plants.now where plant = p) = rev);
+  -- midnight: the build that turns the day counts yesterday, built from its minutes at once
+  delete from plants.day_energy where plant_id = p and day = d;
+  s := pg_temp.st(p, d0 + 86400 + 30);
+  f := s->'figures';
+  perform pg_temp.ok('SOLAR-715 midnight: the new day''s base in the same build',
+    (select base->>'day' from plants.now where plant = p) = (d + 1)::text and f->'days'->28->>0 = d::text
+    and abs((f->'days'->28->>1)::numeric - 1.2) < 0.0001 and f->'days'->29->>0 = (d + 1)::text, (f->'days'->28)::text);
+  perform pg_temp.ok('SOLAR-715 midnight: yesterday''s row made by the build', exists (select 1 from plants.day_energy e where e.plant_id = p and e.day = d));
+  perform pg_temp.ok('SOLAR-717 midnight: yesterday''s new row changes the stamp, so a kept yesterday is asked again', s->>'dayRev' <> rev);
+  perform pg_temp.ok('SOLAR-715 midnight: a new day has no today yet', f->'today' = 'null' and (f->'days'->29->>1)::numeric = 0, f->>'today');
+  -- the 5-minute work at each plant's own second of the 5 minutes
+  perform pg_temp.st(q, t);
+  due1 := (select due_at from plants.now where plant = p);
+  perform pg_temp.st(p, t);
+  due1 := (select due_at from plants.now where plant = p); due2 := (select due_at from plants.now where plant = q);
+  perform pg_temp.ok('SOLAR-715 the 5-minute work falls on each plant''s own second',
+    extract(epoch from due1)::bigint % 300 = p % 300 or extract(epoch from due2)::bigint % 300 = q % 300,
+    format('%s %s / %s %s', p % 300, extract(epoch from due1)::bigint % 300, q % 300, extract(epoch from due2)::bigint % 300));
+  -- a brand month row synced again (a correction) reaches year and lifetime at the next build
+  want := (select (s2->'figures'->'lifetime'->>'pv')::numeric from (select pg_temp.st(p, t) as s2) z);
+  update public.plant_energy set pv_kwh = 330, synced_at = clock_timestamp() where plant_id = p and bucket = 'month';
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-715 a corrected brand month row reaches lifetime', (s->'figures'->'lifetime'->>'pv')::numeric = want + 30,
+    format('%s want %s', s->'figures'->'lifetime'->>'pv', want + 30));
+  -- a month whose day rows are not all there counts the brand's month row, when it has one
+  if extract(day from d - 40) > 1 then
+    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+    values (p, 'month', date_trunc('month', d - 40)::date, 999, 900, 100, 0, 0, 0, clock_timestamp());
+    n := (select count(*) from plants.day_energy e where e.plant_id = p and date_trunc('month', e.day) = date_trunc('month', d - 40));
+    s := pg_temp.st(p, t + 120);
+    perform pg_temp.ok('SOLAR-715 a month with missing days counts the brand''s row', (s->'figures'->'lifetime'->>'pv')::numeric = want + 30 + 999 - n * 10,
+      format('%s want %s', s->'figures'->'lifetime'->>'pv', want + 30 + 999 - n * 10));
+  end if;
+  -- a reader's save leaves stale trends to the job, due at once
+  update plants.now set trends_at = pg_temp.at(t - 900) where plant = p;
+  perform plants.now_save(p, pg_temp.at(t + 180), false, false);
+  perform pg_temp.ok('SOLAR-715 trends left by a reader''s save are due now',
+    (select due_at <= pg_temp.at(t + 181) and trends_at = pg_temp.at(t - 900) from plants.now where plant = p));
+  -- a past day older than the 30: its figures from its day row, with the day's reply
+  perform set_config('request.jwt.claims', json_build_object('sub', (select user_id from plants.logins where id = pg_temp.login(p)), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  f := public.api_day(d - 35, p);
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.ok('SOLAR-715 a past day''s reply carries its day row', (f->'figures'->>'pv')::numeric = 10
+    and (f->'figures'->'flows'->>'pvHome')::numeric = 6, f->>'figures');
+  perform pg_temp.ok('SOLAR-715 a report waits for yesterday''s row with its last uploads',
+    not public.day_rows_ready(q, d - 1) or not exists (select 1 from public.agg_minute a where a.plant_id = q and a.ts >= d0 - 86400 and a.ts < d0));
+  perform pg_temp.ok('SOLAR-715 a finished day row is ready', public.day_rows_ready(p, d - 2));
+  -- the emails' span: the same days, the same formula
+  f := public.period_figures(p, d - 7, d - 1);
+  perform pg_temp.ok('SOLAR-715 the emails sum the same day rows', (f->>'made_kwh')::numeric = 80 and (f->>'import_kwh')::numeric = 14
+    and (f->>'saved_rand')::numeric = 126 and (f->>'independence_pct')::numeric = 75, f::text);
+  perform pg_temp.ok('SOLAR-715 the emails: independence 0 with no home use', (public.period_figures(q, d - 7, d - 1)->>'independence_pct')::numeric = 0);
+  perform pg_temp.ok('SOLAR-715 the emails'' days are the day rows', (select count(*) from public.plant_days(p, d - 7, d - 1)) = 7);
+end $$;
+do $$
+declare t bigint := pg_temp.noon(); d date := public.today_tz((select tz.z from tz)); s jsonb;
+        r bigint := pg_temp.plant('990715103', 'Fresh');
+begin
+  -- a fresh link: no day rows yet, the brand's month row so far; the month shows the larger of it and today
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+  values (r, 'month', date_trunc('month', d)::date, 300, 200, 50, 0, 0, 0, now());
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  select r, m, 1200, 600, 0, 0, 'poller' from generate_series(t - 3600, t - 60, 60) m;
+  s := pg_temp.st(r, t);
+  perform pg_temp.ok('SOLAR-715 a fresh link''s month: the brand''s month row', (s->'figures'->'month'->>'pv')::numeric = 300
+    and (s->'figures'->'year'->>'pv')::numeric >= 300 and (s->'figures'->'week'->>'pv')::numeric < 300, s->>'figures');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- D5: missing readings
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705019'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; did bigint;
+begin
+  insert into private.gaps (plant_id, from_ts, to_ts) values (p, d0 + 3600, d0 + 7200);
+  perform history.gap_queue(p, d0 + 3600, d0 + 7200, pg_temp.at(t));
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D5 a refill queued: Fetching missing readings', (s->>'fetching')::boolean, s::text);
+  perform pg_temp.ok('D5 the gap it fetches is marked', s->'gaps'->0->>'state' = 'fetching', s->>'gaps');
+  update history.days set status = 'given_up', closed_at = now() where plant = p and status = 'queued';
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D5 the refill over: no longer fetching', not (s->>'fetching')::boolean, s::text);
+  perform pg_temp.ok('D5 SunSynk no longer has them: lost for good', s->'gaps'->0->>'state' = 'lost', s->>'gaps');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- Review fixes (Sol, 29 Nov)
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705021'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- G1: a 09:51 upload stored at 10:00 is not "now" at 10:09
+  perform pg_temp.inv(p, 'F1');
+  perform pg_temp.rd(p, 'F1', t, t - 540, 230);
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('G1 the evidence''s own time, not the minute it was stored, decides Not known', s->'grid'->>'now' = 'unknown', s->>'grid');
+  -- R1: one frozen device time across the half hour is not reporting, though rows keep coming
+  perform pg_temp.inv(p, 'F2');
+  for i in 0 .. 40 loop perform pg_temp.rd(p, 'F2', t - 2400 + i * 60, t - 2460); end loop;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R1 a device time frozen for over 30 min: not reporting', s->'inverters'->'F2'->>'state' = 'not_reporting', s->>'inverters');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705022'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- G3: every Off minute since the last build counts, not only the newest
+  perform pg_temp.inv(p, 'C1');
+  perform pg_temp.rd(p, 'C1', t - 600, t - 605, 230);
+  perform pg_temp.st(p, t - 600);
+  for i in 1 .. 9 loop perform pg_temp.rd(p, 'C1', t - 600 + i * 60, t - 605 + i * 60, 0); end loop;
+  perform pg_temp.st(p, t);
+  perform pg_temp.ok('G3 nine Off minutes since the last build count nine', (select grid_off_n from plants.now where plant = p) = 9);
+  -- B2: a carried reading is not fresh: no time to empty from it
+  update public.plant_config set battery_kwh = 10, battery_reserve_pct = 20 where plant_id = p;
+  update public.readings set batt_w = -2000, batt_soc = 60, carried = true where plant_id = p and ts > t - 300;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('B2 no time to empty from a carried reading', s->'battery'->'toEmpty' = 'null', s->>'battery');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705023'); t bigint := pg_temp.noon(); s jsonb; l uuid;
+begin
+  -- R3: a removed route's OK login does not hide the remaining route's refusal
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'X1');
+  perform pg_temp.rd(p, 'X1', t - 3600, t - 3600);
+  insert into plants.logins (id, account, user_id, brand, kind, username, status, linked_at, last_try, last_try_at, last_ok_at)
+  select gen_random_uuid(), x.account, x.user_id, x.brand, 'login', 'gone-route', 'ok', now(), 'ok', pg_temp.at(t), pg_temp.at(t)
+    from plants.logins x where x.id = l;
+  insert into plants.login_plants (login, plant, last_seen_at, linked_at, gone_at)
+  select id, p, now(), now(), now() from plants.logins where username = 'gone-route';
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('R3 a removed route''s login says nothing: Login refused', s->>'reason' = 'login_refused', s->>'reason');
+  -- the owner's setting: a visitor can't change it
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  begin
+    update public.plant_config set has_grid = false where plant_id = p;
+    perform pg_temp.ok('G3 only the owner sets Uses the grid', false);
+  exception when insufficient_privilege then
+    perform pg_temp.ok('G3 only the owner sets Uses the grid', true);
+  end;
+  perform set_config('request.jwt.claims', '', true);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- SOLAR-716: one live sample in the plant's answer; one grid read; a later stamp never skips a build
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990716001'); t bigint := pg_temp.noon(); s jsonb; u uuid; l jsonb; k bigint;
+begin
+  perform pg_temp.inv(p, 'LM1'); perform pg_temp.inv(p, 'LS1');
+  insert into private.meta (sn, ord, used_strings) values ('LM1', 1, '{}'), ('LS1', 2, '{}')
+    on conflict (sn) do update set ord = excluded.ord;
+  update public.plant_config set battery_kwh = 10, battery_reserve_pct = 20, battery_banks = 'shared' where plant_id = p;
+  -- the newest minute: both inverters, each rounded before the sum
+  perform pg_temp.rl(p, 'LM1', t, t - 5, 1000.4, 600.4, 100.4, -500.4, 70);
+  perform pg_temp.rl(p, 'LS1', t, t - 8, 2000.4, 300.4, 0.4, -800.4, 64);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 live: watts summed over the newest minute, each rounded first',
+    (s->'live'->>'pv')::int = 3000 and (s->'live'->>'load')::int = 900 and (s->'live'->>'grid')::int = 100
+    and (s->'live'->>'batt')::int = -1300 and (s->'live'->>'ts')::bigint = t, s->>'live');
+  perform pg_temp.ok('SOLAR-716 live: a shared pack''s charge is the first inverter''s', (s->'live'->>'soc')::int = 70, s->>'live');
+  perform pg_temp.ok('SOLAR-716 battery from the same sample', s->'battery'->>'dir' = 'discharging'
+    and (s->'battery'->>'w')::int = -1300 and (s->'battery'->>'soc')::int = 70
+    and (s->'battery'->>'toEmpty')::int = round((70 - 20) / 100.0 * 10 / 1.3 * 60)::int, s->>'battery');
+  update public.plant_config set battery_banks = 'per-inverter' where plant_id = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 live: separate packs average', (s->'live'->>'soc')::int = 67, s->>'live');
+  -- under 1 W on each inverter still discharges: the direction from the watts as read (no deadband)
+  perform pg_temp.rl(p, 'LM1', t, t - 5, 1000, 600, 100, -0.4, 70);
+  perform pg_temp.rl(p, 'LS1', t, t - 8, 2000, 300, 0, -0.4, 64);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 -0.4 W twice is discharging, shown as 0 W', s->'battery'->>'dir' = 'discharging'
+    and (s->'live'->>'batt')::int = 0, s->>'battery');
+  -- a slave left out of the newest minute adds nothing (SOLAR-296)
+  perform pg_temp.rl(p, 'LM1', t + 60, t + 55, 1100, 650, 50, 0, 70);
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-716 live: an inverter not in the newest minute adds nothing',
+    (s->'live'->>'pv')::int = 1100 and (s->'live'->>'ts')::bigint = t + 60 and s->'battery'->>'dir' = 'idle', s->>'live');
+  -- the same minute saved again (a second read): the build takes the replacement
+  perform pg_temp.rl(p, 'LM1', t + 60, t + 58, 1200, 650, 50, 400, 71);
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-716 live: the same minute saved again replaces the sample',
+    (s->'live'->>'pv')::int = 1200 and s->'battery'->>'dir' = 'charging' and (s->'live'->>'soc')::int = 71, s->>'live');
+  -- silent 20 min: watts kept as the last sample, the battery Not known; a new reading recovers both
+  s := pg_temp.st(p, t + 60 + 1200);
+  perform pg_temp.ok('SOLAR-716 silent: the last sample stays, its battery Not known',
+    (s->'live'->>'ts')::bigint = t + 60 and s->'battery'->>'dir' = 'unknown' and s->'battery'->'toFull' = 'null', s->>'battery');
+  perform pg_temp.rl(p, 'LM1', t + 1320, t + 1315, 900, 700, 0, -600, 69);
+  perform pg_temp.rl(p, 'LS1', t + 1320, t + 1310, 800, 0, 0, -400, 69);
+  s := pg_temp.st(p, t + 1320);
+  perform pg_temp.ok('SOLAR-716 recovered: the new minute is the sample', (s->'live'->>'ts')::bigint = t + 1320
+    and (s->'live'->>'batt')::int = -1000 and s->'battery'->>'dir' = 'discharging', s->>'live');
+  -- nothing in 2 days: the last sample stays (the overview used to look further back)
+  s := pg_temp.st(p, t + 3 * 86400);
+  perform pg_temp.ok('SOLAR-716 nothing in 2 days: the last sample stays', (s->'live'->>'ts')::bigint = t + 1320, s->>'live');
+
+  -- the race: the job's build, stamped later, takes the lock first and saves before the poll's
+  -- reading is in; then the poll's save at its earlier transaction-start stamp. It builds again,
+  -- at the later moment, with its own reading (it used to skip)
+  delete from plants.now where plant = p;
+  perform plants.now_save(p, pg_temp.at(t + 1390));                        -- the job
+  perform pg_temp.rl(p, 'LM1', t + 1380, t + 1378, 500, 700, 200, 0, 68);  -- the poll's reading
+  s := plants.now_save(p, pg_temp.at(t + 1382));                           -- the poll's save
+  perform pg_temp.ok('SOLAR-716 race: a later-stamped build does not make the poll''s build skip',
+    (s->'live'->>'ts')::bigint = t + 1380 and (s->'live'->>'pv')::int = 500
+    and (select built_at from plants.now where plant = p) = pg_temp.at(t + 1390), s->>'live');
+
+  -- one grid read per build (G1 and G3 together)
+  perform pg_stat_clear_snapshot();
+  k := coalesce((select calls from pg_stat_xact_user_functions where schemaname = 'private' and funcname = 'grid_minutes'), 0);
+  perform pg_temp.st(p, t + 1440);
+  perform pg_stat_clear_snapshot();
+  perform pg_temp.ok('SOLAR-716 one grid read per build',
+    (select calls from pg_stat_xact_user_functions where schemaname = 'private' and funcname = 'grid_minutes') - k = 1,
+    (select calls from pg_stat_xact_user_functions where schemaname = 'private' and funcname = 'grid_minutes')::text);
+
+  -- Equipment's own list: the inverters with their newest rows
+  u := (select user_id from plants.logins where id = pg_temp.login(p));
+  perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  l := public.api_inverters(p);
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.ok('SOLAR-716 api_inverters lists each inverter by order', l->0->>'sn' = 'LM1' and l->1->>'sn' = 'LS1', l::text);
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990716002'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- an outage longer than the grid read's 20 minutes keeps its start (G3) from the last build
+  perform pg_temp.inv(p, 'LO1');
+  perform pg_temp.rd(p, 'LO1', t - 7200, t - 7200, 230);
+  perform pg_temp.st(p, t - 7200);
+  for i in 0 .. 5 loop perform pg_temp.rd(p, 'LO1', t - 6000 + i * 60, t - 6005 + i * 60, 0); end loop;
+  s := pg_temp.st(p, t - 5700);
+  perform pg_temp.ok('SOLAR-716 outage start found in the read', (s->'grid'->>'since')::bigint = t - 6000, s->>'grid');
+  perform pg_temp.rd(p, 'LO1', t, t - 5, 0);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 a long outage keeps its start', s->'grid'->>'kind' = 'outage' and (s->'grid'->>'since')::bigint = t - 6000, s->>'grid');
+  update plants.now set built_at = '-infinity' where plant = p;
+  s := plants.now_save(p, pg_temp.at(t), true);
+  perform pg_temp.ok('SOLAR-716 a refill reads the start again', (s->'grid'->>'since')::bigint = t - 6000, s->>'grid');
+  -- the brand's history fills an earlier Off minute late: the next 5-minute slot reads it back
+  insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) values (p, 'LO1', t - 6600, 10);
+  perform pg_temp.rd(p, 'LO1', t + 300, t + 295, 0);
+  s := pg_temp.st(p, t + 300);
+  perform pg_temp.ok('SOLAR-716 a late Off minute moves the start at the next slot', (s->'grid'->>'since')::bigint = t - 6600, s->>'grid');
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- Reads are one lookup: the plant menu and the overview carry the stored answer
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705020'); u uuid; s jsonb; m jsonb;
+begin
+  perform pg_temp.st(p);
+  u := (select user_id from plants.logins where id = pg_temp.login(p));
+  perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  s := public.api_overview(p);
+  m := public.api_plant_states();
+  reset role;
+  perform pg_temp.ok('the overview carries the stored answer', s->'state'->>'status' is not null, s->>'state');
+  perform pg_temp.ok('SOLAR-716 the overview sends no inverter list and no watts of its own', not (s ? 'inverters') and not (s ? 'totals'), s::text);
+  perform pg_temp.ok('the plant menu carries it too', m->0->'state'->>'status' is not null, m::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare bad text;
+begin
+  select string_agg(format('FAIL %s: %s %s', n, label, coalesce(detail, '')), E'\n' order by n) into bad from t_results where not pass;
+  if bad is not null then raise exception E'%', bad; end if;
+  raise notice 'all % checks passed', (select count(*) from t_results);
+end $$;
+rollback;

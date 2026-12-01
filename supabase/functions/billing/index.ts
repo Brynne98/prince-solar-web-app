@@ -2,9 +2,9 @@
 // lives in the database (migrations 0240-0245, schema `billing`, reached through
 // public.billing_v2); this only talks to Paystack and reports each answer back.
 //
-//   POST /billing/pay      the signed-in user, { plan, period?, extras?, plants, newCard? }:
+//   POST /billing/pay      the signed-in user, { plan, period?, plants, newCard? }:
 //                          a first plan or a restart (start_checkout) when no plan runs, else
-//                          an upgrade. A restart first asks Paystack about card pages on the last
+//                          an upgrade (at period: monthly to yearly starts the year now). A restart first asks Paystack about card pages on the last
 //                          renewal: one paid before the plan ended brings it back instead (SOLAR-644).
 //                          { settle: true } pays the open renewal bill now ({ bill } from an
 //                          email link: that bill, if it is still the owner's to pay);
@@ -12,7 +12,7 @@
 //                          Charges the saved card when there is one; otherwise answers { url }
 //                          for Paystack's card page, which comes back with ?reference=.
 //   POST /billing/change   the signed-in user, { action: downgrade | interval | cancel |
-//                          undo_cancel, plan?, extras?, drop?, period? }: booked for the next
+//                          undo_cancel, plan?, drop?, period? }: booked for the next
 //                          billing date. Answers account_state.
 //   POST /billing/verify   the signed-in user, { reference }: asks Paystack about that try;
 //                          answers its status and the bill's kind, plan and period.
@@ -21,17 +21,19 @@
 //                          when it could not be processed, so Paystack sends it again.
 //   POST /billing/run      pg_cron: the daily job (billing.run). Tries whose lease ran out
 //                          are verified first, then the due charges, RUN_PARALLEL at a time for
-//                          RUN_BUDGET_MS, then refunds owed or failed before.
+//                          RUN_BUDGET_MS, then refunds owed or failed before, then stored notices
+//                          that never finished (billing.events_to_replay).
 //
 // verify_jwt is off: Paystack has no Supabase session. Each route checks its caller.
 // Secret: PAYSTACK_SECRET_KEY.
-import { db, denyUnlessServer } from "../_shared/sunsynk.ts";
+import { db } from "../_shared/db.ts";
+import { denyUnlessServer } from "../_shared/server.ts";
 import { noteError, serve, track } from "../_shared/errors.ts";
 import { corsHeaders, json } from "../_shared/cors.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { payClosed } from "../_shared/gate.ts";
-import { commandFailed, pool, refundIds, verifyStatus } from "./helpers.ts";
+import { commandFailed, notFound, pool, refundIds, RUN_BUDGET_MS, RUN_PARALLEL, verifyStatus } from "./helpers.ts";
 
 const SECRET = Deno.env.get("PAYSTACK_SECRET_KEY") ?? "";
 // Local tests point this at a stand-in server.
@@ -43,7 +45,7 @@ const TESTER_EMAILS = Deno.env.get("TESTER_EMAIL_PATTERN") ?? "";
 
 type Tx = Record<string, unknown> & { status?: string; reference?: string };
 type Charge = { reference: string; amount_minor: number; currency: string; auth_ref?: string; auth_email?: string };
-type Applied = { action: string; status?: string; kind?: string; refund?: string | null; reason?: string; declined?: boolean;
+type Applied = { action: string; status?: string; kind?: string; refund?: string | null; refund_minor?: number | null; reason?: string; declined?: boolean;
   hard?: boolean; pay_url?: string; user?: string | null; days_since_plan?: number | null };
 
 /** Paystack's HTTP status; 0 when no answer came (timeout, network). */
@@ -51,12 +53,11 @@ class PaystackError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-// About 0.65 s a charge (test mode, 2026-10-30): 10 at a time for 40 s is ~600 a call, inside
-// the 150 s a call may run with the verifies and refunds around it. A charge not started
-// keeps its try for 10 minutes; the next call verifies it (not found: void) and charges again.
-const RUN_PARALLEL = 10;
-const RUN_BUDGET_MS = 40_000;
+// Charges: RUN_PARALLEL at a time for RUN_BUDGET_MS (helpers.ts, SOLAR-719), inside the 150 s a
+// call may run with the verifies and refunds around it.
 const REFUND_BUDGET_MS = 10_000;
+// Stored notices handed back by billing.events_to_replay, one at a time; the rest wait a day.
+const REPLAY_BUDGET_MS = 15_000;
 // Tries to ask Paystack about, apart from the new charges: 5 at a time for 30 s.
 const VERIFY_PARALLEL = 5;
 const VERIFY_BUDGET_MS = 30_000;
@@ -83,11 +84,13 @@ async function bill<T>(cmd: string, args: Record<string, unknown> = {}, door = "
 
 /** Send a refund the database says is owed, and record Paystack's answer. A second refund
  *  of one payment is refused ("already exist"): the database counts that as sent. */
-async function sendRefund(refund: string, reference: string) {
+async function sendRefund(refund: string, reference: string, amount?: number | null) {
   let err: string | null = null;
   let id: string | null = null;
   try {
-    const r = await paystack<{ id?: number | string }>("POST", "/refund", { transaction: reference });
+    // no amount: the whole payment; an amount: the rest after a refund made by hand
+    const r = await paystack<{ id?: number | string }>("POST", "/refund",
+      amount ? { transaction: reference, amount } : { transaction: reference });
     id = r?.id != null ? String(r.id) : null;
   } catch (e) {
     err = e instanceof Error ? e.message : String(e);
@@ -104,7 +107,7 @@ async function report(reference: string, tx: Tx): Promise<Applied> {
       console.error(`billing ${reference}: not applied (${r.reason}): refunding`);
       noteError(`payment_${r.reason ?? "not_applied"}`, new Error(`${reference}: ${r.reason}: refunding`), { ref: reference });
     }
-    await sendRefund(r.refund, reference);
+    await sendRefund(r.refund, reference, r.refund_minor);
   }
   const at = new Date().toISOString();
   if (r.user && r.action === "failed" && r.declined) {
@@ -121,14 +124,14 @@ async function report(reference: string, tx: Tx): Promise<Applied> {
   return r;
 }
 
-/** Ask Paystack about one try. Not found: it never reached Paystack. No answer: left for the next
+/** Ask Paystack about one try. Not found (said so): it never reached Paystack. No answer: left for the next
  *  call, and recorded on a renewal card page (a payment that may still land holds a restart; at 24
  *  hours after the plan ended the database fails the page instead, answered here as failed). */
 async function verify(reference: string): Promise<Applied | null> {
   try {
     return await report(reference, await paystack<Tx>("GET", `/transaction/verify/${encodeURIComponent(reference)}`));
   } catch (e) {
-    if (e instanceof PaystackError && e.status === 400) return await report(reference, { status: "not_found" });
+    if (e instanceof PaystackError && notFound(e.status, e.message)) return await report(reference, { status: "not_found" });
     if (e instanceof PaystackError) {
       console.error(`billing verify ${reference}: ${e.message}`);
       const u = await bill<Applied>("verify_unanswered", { reference })
@@ -158,12 +161,69 @@ async function charge(c: Charge): Promise<Applied> {
     if (!(e instanceof PaystackError)) throw e;
     // Not found after Paystack refused the charge with a 400 (a dead card, "Email does not
     // match Authorization code"): a failed try. Anything else: unknown, verified before any new try.
-    if (e.status === 400 && err.status === 400) {
+    if (notFound(e.status, e.message) && err.status === 400) {
       return await report(c.reference, { status: "failed", reference: c.reference, gateway_response: err.message });
     }
     console.error(`billing charge ${c.reference}: ${err.message}; unknown`);
     noteError("charge_unknown", err, { ref: c.reference });
     return await report(c.reference, { status: "unknown", message: err.message });
+  }
+}
+
+/** A webhook's event, the payment reference it names, and its dedupe entity and status. */
+function parseEvent(ev: Record<string, any>) {
+  const event = String(ev.event ?? "");
+  const d = ev.data ?? {};
+  // Only our own references; Paystack may send events for payments made elsewhere.
+  let ref = "", entity = "", status = "";
+  if (event === "charge.success") {
+    ref = entity = String(d.reference ?? ""); status = String(d.status ?? "success");
+  } else if (event.startsWith("refund.")) {
+    // data is the refund, naming the payment in transaction_reference. Dashboard refunds come this way too.
+    ref = String(d.transaction_reference ?? ""); status = event.slice("refund.".length);
+    entity = String(d.id ?? d.refund_reference ?? ref);
+  } else if (event.startsWith("charge.dispute.")) {
+    ref = String(d.transaction?.reference ?? ""); status = String(d.status ?? event.slice("charge.dispute.".length));
+    entity = String(d.id ?? ref);
+  }
+  return { event, ref, entity, status };
+}
+
+/** Handle one stored notice (its payment_events id), from the webhook or replayed by the daily
+ *  job. False when it could not be processed: it stays unprocessed until sent again or the job's replay. */
+async function handleEvent(id: number, ev: Record<string, any>, replay = false): Promise<boolean> {
+  const { event, ref, status } = parseEvent(ev);
+  const d = ev.data ?? {};
+  try {
+    if (event === "charge.success") {
+      await report(ref, d as Tx);
+    } else if (event.startsWith("refund.")) {
+      if (status === "failed" && !replay) noteError("refund_failed", new Error(`refund ${ref} failed: ${d.reason ?? ""}`), { ref });
+      // Paystack sends amount as a string ("10000", in cents) in its samples.
+      const cents = Number(d.amount);
+      await bill("record_refund_event", {
+        reference: ref, status, ...refundIds(d),
+        amount: Number.isSafeInteger(cents) && cents > 0 ? cents : null, reason: d.reason ?? null,
+      });
+    } else {
+      // Lost: resolved with money given back (refund_amount above 0, or the merchant accepted it).
+      const back = Number(d.refund_amount);
+      const lost = event === "charge.dispute.resolve"
+        && (d.status === "lost" || d.resolution === "merchant-accepted" || (Number.isFinite(back) && back > 0));
+      if (!replay) noteError("dispute", new Error(`dispute ${ref}: ${event} ${status}${lost ? " (lost)" : ""}`), { ref });
+      await bill("record_dispute", {
+        reference: ref, event, status, lost, amount: Number.isSafeInteger(back) && back > 0 ? back : null,
+        dispute_id: d.id != null ? String(d.id) : null,
+      });
+    }
+    await bill("event_done", { id });
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`billing webhook ${event}: ${msg}`);
+    if (!replay) noteError("webhook_failed", err);
+    await bill("event_done", { id, error: msg }).catch(() => {});
+    return false;
   }
 }
 
@@ -193,64 +253,22 @@ serve("billing", async (req) => {
     const got = Buffer.from(req.headers.get("x-paystack-signature") ?? "", "hex");
     if (got.length !== want.length || !timingSafeEqual(got, want)) return json({ error: "bad signature" }, 401);
     const ev = JSON.parse(raw);
-    const event = String(ev.event ?? "");
-    const d = ev.data ?? {};
-    // Only our own references; Paystack may send events for payments made elsewhere.
-    let ref = "", entity = "", status = "";
-    if (event === "charge.success") {
-      ref = entity = String(d.reference ?? ""); status = String(d.status ?? "success");
-    } else if (event.startsWith("refund.")) {
-      // data is the refund, naming the payment in transaction_reference. Dashboard refunds come this way too.
-      ref = String(d.transaction_reference ?? ""); status = event.slice("refund.".length);
-      entity = String(d.id ?? d.refund_reference ?? ref);
-    } else if (event.startsWith("charge.dispute.")) {
-      ref = String(d.transaction?.reference ?? ""); status = String(d.status ?? event.slice("charge.dispute.".length));
-      entity = String(d.id ?? ref);
-    }
+    const { event, ref, entity, status } = parseEvent(ev);
     if (!ref.startsWith("psh_")) return json({ ok: true }, 200);
     const e = await bill<{ id: number; process: boolean }>("event_begin",
       { provider: "paystack", type: event, entity, status, payload: ev });
     if (!e.process) return json({ ok: true, duplicate: true }, 200);
-    try {
-      if (event === "charge.success") {
-        await report(ref, d as Tx);
-      } else if (event.startsWith("refund.")) {
-        if (status === "failed") noteError("refund_failed", new Error(`refund ${ref} failed: ${d.reason ?? ""}`), { ref });
-        // Paystack sends amount as a string ("10000", in cents) in its samples.
-        const cents = Number(d.amount);
-        await bill("record_refund_event", {
-          reference: ref, status, ...refundIds(d),
-          amount: Number.isSafeInteger(cents) && cents > 0 ? cents : null, reason: d.reason ?? null,
-        });
-      } else {
-        // Lost: resolved with money given back (refund_amount above 0, or the merchant accepted it).
-        const back = Number(d.refund_amount);
-        const lost = event === "charge.dispute.resolve"
-          && (d.status === "lost" || d.resolution === "merchant-accepted" || (Number.isFinite(back) && back > 0));
-        noteError("dispute", new Error(`dispute ${ref}: ${event} ${status}${lost ? " (lost)" : ""}`), { ref });
-        await bill("record_dispute", {
-          reference: ref, event, status, lost, amount: Number.isSafeInteger(back) && back > 0 ? back : null,
-          dispute_id: d.id != null ? String(d.id) : null,
-        });
-      }
-      await bill("event_done", { id: e.id });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`billing webhook ${event}: ${msg}`);
-      noteError("webhook_failed", err);
-      await bill("event_done", { id: e.id, error: msg }).catch(() => {});
-      return json({ error: "not recorded" }, 500);
-    }
+    if (!await handleEvent(e.id, ev)) return json({ error: "not recorded" }, 500);
     return json({ ok: true }, 200);
   }
 
   if (route === "run") {
     const deny = denyUnlessServer(req);
     if (deny) return deny;
-    const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string }[];
+    const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string; amount_minor: number | null }[];
       steps: Record<string, number> }>("run");
     if (r.busy) return json({ busy: true }, 200);
-    const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0 };
+    const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0, replayed: 0, replay_left: 0 };
     // Unanswered tries first, on their own budget, so a slow Paystack cannot eat the charges'.
     const v = await pool(r.verify, VERIFY_PARALLEL, VERIFY_BUDGET_MS,
       (ref) => verify(ref).catch((e) => noteError("run_verify_failed", e, { ref })));
@@ -271,9 +289,14 @@ serve("billing", async (req) => {
     const refundsStart = Date.now();
     for (const f of r.refunds) {
       if (Date.now() - refundsStart >= REFUND_BUDGET_MS) break;
-      await sendRefund(f.refund, f.reference).catch((e) => noteError("run_refund_failed", e, { ref: f.reference }));
+      await sendRefund(f.refund, f.reference, f.amount_minor).catch((e) => noteError("run_refund_failed", e, { ref: f.reference }));
       out.refunds++;
     }
+    // notices stored but never finished, an hour on: handled again (SOLAR-683)
+    const replay = await bill<{ id: number; payload: Record<string, any> }[]>("events_to_replay")
+      .catch((e) => { noteError("run_replay_failed", e); return []; });
+    const rp = await pool(replay, 1, REPLAY_BUDGET_MS, async (x) => { if (await handleEvent(x.id, x.payload, true)) out.replayed++; });
+    out.replay_left = rp.left.length;
     // the daily job's heartbeat (0246): billing.alerts lists it once it goes quiet
     await bill("heartbeat", { job: "billing-run", result: { ...out, steps: r.steps } }, "billing_jobs")
       .catch((e) => noteError("billing_heartbeat_failed", e, { hourly: true }));
@@ -311,7 +334,7 @@ serve("billing", async (req) => {
     const action = String(body.action ?? "");
     try {
       const state = action === "downgrade"
-        ? await bill("downgrade", { user: user.id, plan: body.plan, extras: body.extras ?? null, drop: ids(body.drop) ?? [] })
+        ? await bill("downgrade", { user: user.id, plan: body.plan, drop: ids(body.drop) ?? [], interval: interval(body.period) })
         : action === "interval" ? await bill("switch_interval", { user: user.id, interval: interval(body.period) })
         : action === "cancel" ? await bill("cancel", { user: user.id })
         : action === "undo_cancel" ? await bill("undo_cancel", { user: user.id })
@@ -338,15 +361,18 @@ serve("billing", async (req) => {
     else if (body.card === true) inv = await bill("start_card_check", { user: user.id });
     else {
       const st = await bill<{ state: string; plan: string | null }>("account_state", { user: user.id });
-      const args = { user: user.id, plan: String(body.plan ?? ""), extras: Number.isSafeInteger(body.extras) ? body.extras : 0, plants: ids(body.plants) };
-      if (st.plan && (st.state === "active" || st.state === "past_due")) inv = await bill("upgrade", args);
+      // extra places are never sold here: room above Family is set by hand (SOLAR-683)
+      const args = { user: user.id, plan: String(body.plan ?? ""), plants: ids(body.plants) };
+      // the interval the plans pop-up showed: monthly to yearly starts the year now (SOLAR-675)
+      if (st.plan && (st.state === "active" || st.state === "past_due")) inv = await bill("upgrade", { ...args, interval: interval(body.period) });
       else {
         // A renewal card page paid just before the plan ended may only now be answered: asked
         // first, lease or not. Paid: the plan is back, no restart. Still processing or no answer:
         // start_checkout refuses (a payment is already in progress).
         for (const ref of await bill<string[]>("renewal_pages", { user: user.id })) {
           const r = await verify(ref);
-          if (r?.action === "applied") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
+          // a money-back page paid instead (it holds the plan too): owed no more, the new plan goes ahead
+          if (r?.action === "applied" && r.kind === "renewal") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
         }
         inv = await bill("start_checkout", { ...args, interval: interval(body.period) ?? "month" });
       }

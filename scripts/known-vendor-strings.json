@@ -1,0 +1,187 @@
+{
+ "public/app.jsx": {
+  "sunsynk": 16,
+  "paystack": 2
+ },
+ "public/auth.jsx": {
+  "resend": 17,
+  "infobip": 1
+ },
+ "public/chart.jsx": {
+  "sunsynk": 3
+ },
+ "public/components.jsx": {
+  "ZAR": 3
+ },
+ "public/config.js": {
+  "sunsynk": 2
+ },
+ "public/data.jsx": {
+  "ZAR": 2,
+  "sunsynk": 11
+ },
+ "public/flow.jsx": {
+  "sunsynk": 1
+ },
+ "public/link.jsx": {
+  "sunsynk": 37,
+  "paystack": 10
+ },
+ "public/tabs.jsx": {
+  "sunsynk": 18,
+  "paystack": 2
+ },
+ "public/unsubscribe.js": {
+  "sunsynk": 1
+ },
+ "public/welcome-scene.js": {
+  "sunsynk": 1
+ },
+ "supabase/functions/_shared/database.types.ts": {
+  "sunsynk": 6
+ },
+ "supabase/functions/_shared/email.ts": {
+  "sunsynk": 13,
+  "paystack": 3
+ },
+ "supabase/functions/_shared/errors.ts": {
+  "paystack": 1,
+  "resend": 2
+ },
+ "supabase/functions/_shared/gate.ts": {
+  "paystack": 2
+ },
+ "supabase/functions/_shared/mock-sunsynk.mjs": {
+  "Africa/Johannesburg": 11,
+  "ZAR": 11
+ },
+ "supabase/functions/_shared/outbox.ts": {
+  "resend": 2
+ },
+ "supabase/functions/_shared/pace.ts": {
+  "resend": 2
+ },
+ "supabase/functions/_shared/text.ts": {
+  "sunsynk": 46,
+  "paystack": 3
+ },
+ "supabase/functions/billing/helpers.ts": {
+  "paystack": 2
+ },
+ "supabase/functions/billing/index.ts": {
+  "paystack": 47
+ },
+ "supabase/functions/error-alert/index.ts": {
+  "resend": 1
+ },
+ "supabase/functions/job-check/index.ts": {
+  "infobip": 8
+ },
+ "supabase/functions/notify-email/index.ts": {
+  "resend": 2
+ },
+ "supabase/functions/notify-push/index.ts": {
+  "resend": 1
+ },
+ "supabase/functions/notify/index.ts": {
+  "sunsynk": 14,
+  "resend": 14
+ },
+ "supabase/schemas/functions/billing/apply_payment.sql": {
+  "paystack": 11
+ },
+ "supabase/schemas/functions/billing/apply_purchase.sql": {
+  "paystack": 2
+ },
+ "supabase/schemas/functions/billing/begin_attempt.sql": {
+  "paystack": 2
+ },
+ "supabase/schemas/functions/billing/copy_funds_period.sql": {
+  "Africa/Johannesburg": 5
+ },
+ "supabase/schemas/functions/billing/event_begin.sql": {
+  "paystack": 1
+ },
+ "supabase/schemas/functions/billing/money_back.sql": {
+  "paystack": 2
+ },
+ "supabase/schemas/functions/billing/record_dispute.sql": {
+  "ZAR": 2,
+  "paystack": 2
+ },
+ "supabase/schemas/functions/billing/run.sql": {
+  "paystack": 3
+ },
+ "supabase/schemas/functions/billing/run_one.sql": {
+  "paystack": 2
+ },
+ "supabase/schemas/functions/billing/save_method.sql": {
+  "paystack": 1
+ },
+ "supabase/schemas/functions/msg/push_guard.sql": {
+  "sunsynk": 1
+ },
+ "supabase/schemas/functions/private/alert_back_kind.sql": {
+  "sunsynk": 2
+ },
+ "supabase/schemas/functions/private/alert_group.sql": {
+  "sunsynk": 1
+ },
+ "supabase/schemas/functions/private/email_plant_apply.sql": {
+  "sunsynk": 1
+ },
+ "supabase/schemas/functions/private/email_switch.sql": {
+  "sunsynk": 3
+ },
+ "supabase/schemas/functions/private/is_alert.sql": {
+  "sunsynk": 2
+ },
+ "supabase/schemas/functions/private/push_wanted.sql": {
+  "sunsynk": 2
+ },
+ "supabase/schemas/functions/private/schedule_jobs.sql": {
+  "sunsynk": 3
+ },
+ "supabase/schemas/functions/public/api_link_remove.sql": {
+  "sunsynk": 2
+ },
+ "supabase/schemas/functions/public/day_start_epoch.sql": {
+  "Africa/Johannesburg": 1
+ },
+ "supabase/schemas/functions/public/email_sweep.sql": {
+  "sunsynk": 5
+ },
+ "supabase/schemas/functions/public/email_unsubscribe.sql": {
+  "sunsynk": 4
+ },
+ "supabase/schemas/functions/public/email_wanted.sql": {
+  "sunsynk": 3
+ },
+ "supabase/schemas/functions/public/local_day.sql": {
+  "Africa/Johannesburg": 1
+ },
+ "supabase/schemas/functions/public/local_hour.sql": {
+  "Africa/Johannesburg": 1
+ },
+ "supabase/schemas/functions/public/local_minute.sql": {
+  "Africa/Johannesburg": 1
+ },
+ "supabase/schemas/functions/public/local_ts.sql": {
+  "Africa/Johannesburg": 1
+ },
+ "supabase/schemas/functions/public/msg_email_done.sql": {
+  "resend": 2
+ },
+ "supabase/schemas/functions/public/msg_email_take.sql": {
+  "Africa/Johannesburg": 1
+ },
+ "supabase/schemas/functions/public/plant_cfg.sql": {
+  "ZAR": 1
+ },
+ "supabase/schemas/functions/public/plant_config_seed.sql": {
+  "ZAR": 1
+ },
+ "public/sb.js": {
+  "sunsynk": 3
+ }
+}

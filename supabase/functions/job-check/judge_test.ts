@@ -1,19 +1,19 @@
 // deno test -A --node-modules-dir=none job-check/judge_test.ts (SOLAR-469, SOLAR-472, 0249)
 import { judge } from "./index.ts";
 
-const base = { now: "2026-11-10T21:00:00Z", shards: [], jobs: [], sunsynk: { calls: 0, failed: 0, since: null },
-               email: { waiting: 0, oldest_due: null }, checks: {} };
+const base = { now: "2026-11-10T21:00:00Z", shards: [], jobs: [], vendor: { calls: 0, failed: 0, since: null },
+               unset_kinds: [], checks: {} };
 const pick = (v: ReturnType<typeof judge>, n: string) => v.find((x) => x.name === n);
 const eq = (a: unknown, b: unknown, what: string) => { if (a !== b) throw new Error(`${what}: ${a} !== ${b}`); };
 
 Deno.test("a failed timed call flags call:<fn>; no outcome keeps the state", () => {
   const v = judge({ ...base, calls: [
     { fn: "notify", failing: true, result: "timeout", error: null, last_call: base.now, failed_1h: 1 },
-    { fn: "recover", failing: null, result: null, error: null, last_call: null, failed_1h: 0 },
+    { fn: "history:queue", failing: null, result: null, error: null, last_call: null, failed_1h: 0 },
   ] });
   eq(pick(v, "call:notify")?.failing, true, "notify");
   eq(pick(v, "call:notify")?.job, "notify", "job");
-  eq(pick(v, "call:recover")?.failing, null, "recover");
+  eq(pick(v, "call:history:queue")?.failing, null, "history:queue");
 });
 
 Deno.test("a call check of a function no longer called clears", () => {
@@ -38,19 +38,25 @@ Deno.test("partitions: under 6 days covered fails, 6 passes, not read keeps the 
   eq(pick(kept, "partitions:readings"), undefined, "kept");
 });
 
-Deno.test("notify workers (0257): both calls watched; push backlog fails, clears, not read keeps", () => {
+Deno.test("notify workers (0257): both calls watched", () => {
   const v = judge({ ...base, calls: [
     { fn: "notify-email", failing: false, result: null, error: null, last_call: base.now, failed_1h: 0 },
     { fn: "notify-push", failing: true, result: "timeout", error: null, last_call: base.now, failed_1h: 1 },
-  ], push: { waiting: 3, oldest: base.now } });
+  ] });
   eq(pick(v, "call:notify-email")?.failing, false, "email call");
   eq(pick(v, "call:notify-push")?.failing, true, "push call");
-  eq(pick(v, "push-queue")?.failing, true, "push backlog");
-  eq(pick(v, "push-queue")?.job, "notify-push", "push job");
-  eq(pick(v, "email-queue")?.job, "notify-email", "email job");
-  eq(pick(judge({ ...base, push: { waiting: 0, oldest: null } }), "push-queue")?.failing, false, "clear");
-  const kept = judge({ ...base, push: null, checks: { "push-queue": { failing: true, since: base.now } } });
-  eq(pick(kept, "push-queue"), undefined, "kept");
+});
+
+Deno.test("kind not set up (SOLAR-672): one check per channel; unsent rows fail it, none clears; the old checks clear", () => {
+  const v = judge({ ...base, unset_kinds: [{ channel: "push", kind: "grid_down", waiting: 2, oldest: base.now }] });
+  eq(pick(v, "kind-not-set-up:push")?.failing, true, "push unset");
+  eq(pick(v, "kind-not-set-up:push")?.job, "notify-push", "push job");
+  eq(pick(v, "kind-not-set-up:email")?.failing, false, "email set up");
+  eq(pick(v, "kind-not-set-up:email")?.job, "notify-email", "email job");
+  eq(pick(judge(base), "kind-not-set-up:push")?.failing, false, "clear");
+  const old = judge({ ...base, checks: { "push-queue": { failing: true, since: base.now }, "email-queue": { failing: true, since: base.now } } });
+  eq(pick(old, "push-queue")?.failing, false, "push-queue gone");
+  eq(pick(old, "email-queue")?.failing, false, "email-queue gone");
 });
 
 Deno.test("message outbox (0261): a lane stuck over 5 min or with expired rows fails; not read keeps", () => {
@@ -75,4 +81,29 @@ Deno.test("message outbox, email lane (0262): its own check under notify-email, 
   eq(pick(v, "msg:email:urgent")?.failing, true, "stuck");
   eq(pick(v, "msg:email:urgent")?.detail.refused_429_last_hour, 3, "429s");
   eq(pick(v, "msg:push:urgent")?.failing, false, "the push lane apart");
+});
+
+Deno.test("reader-watch: more than RECALLS_PER_HOUR re-calls in an hour fail; none or few pass (SOLAR-690)", () => {
+  eq(pick(judge({ ...base, reader_recalls: 0 }), "reader-watch")?.failing, false, "none");
+  eq(pick(judge({ ...base, reader_recalls: 5 }), "reader-watch")?.failing, false, "five");
+  eq(pick(judge({ ...base, reader_recalls: 6 }), "reader-watch")?.failing, true, "six");
+  eq(pick(judge(base), "reader-watch"), undefined, "not read");
+});
+
+Deno.test("a timed job fails its check only when its next run fails too (SOLAR-711)", () => {
+  const job = { job: "billing-delete", schedule: "* * * * *", active: true, last_start: "2026-11-10T20:59:00Z",
+                last_end: "2026-11-10T20:59:01Z", message: "boom" };
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_status: "failed", prev_status: "succeeded" }] }), "cron:billing-delete")?.failing, null, "once: kept");
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_status: "failed", prev_status: "failed" }] }), "cron:billing-delete")?.failing, true, "twice");
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_status: "succeeded", prev_status: "failed" }] }), "cron:billing-delete")?.failing, false, "recovered");
+  eq(pick(judge({ ...base, jobs: [{ ...job, last_start: "2026-11-10T20:50:00Z", last_status: "succeeded", prev_status: "succeeded" }] }),
+     "cron:billing-delete")?.failing, true, "missed: past its limit");
+});
+
+Deno.test("a moved schedule's first new fire isn't a miss; two missed fires are (SOLAR-711)", () => {
+  // billing-run moved from */5 4-5 to 3-59/5 4-5: its last start 05:55 under the old schedule, the new one's last fire 05:58
+  const job = { job: "billing-run", schedule: "3-59/5 4-5 * * *", active: true, last_start: "2026-11-10T05:55:00Z",
+                last_status: "succeeded", prev_status: "succeeded", last_end: "2026-11-10T05:55:01Z", message: "" };
+  eq(pick(judge({ ...base, now: "2026-11-10T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, false, "moved");
+  eq(pick(judge({ ...base, now: "2026-11-11T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, true, "a day of missed fires");
 });

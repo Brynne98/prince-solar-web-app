@@ -10,11 +10,13 @@
 import { isFakePlant, isTestUser } from "./gate.ts";
 
 const POSTHOG_KEY = "phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v";
-// POSTHOG_URL is set only by local test runs, so their events stay off the real project.
-const POSTHOG_URL = Deno.env.get("POSTHOG_URL") ?? "https://eu.i.posthog.com/i/v0/e/";
+// Fail closed (SOLAR-704): errors and events go to the real project only where POSTHOG_SEND=1, a
+// secret production alone holds; a test run names its own POSTHOG_URL. Anywhere else nothing is sent.
+const POSTHOG_URL = Deno.env.get("POSTHOG_URL")
+  ?? (Deno.env.get("POSTHOG_SEND") === "1" ? "https://eu.i.posthog.com/i/v0/e/" : null);
 // The release on every error and event: the web app version these functions were last
 // deployed with. npm test fails when it is not public/config.js's APP_VERSION.
-export const APP_VERSION = "v0.63.7";
+export const APP_VERSION = "v0.75.3";
 
 const scrub = (s: string) => s.replace(/[^\s"'<>@]+@[^\s"'<>@]+\.[a-z]{2,}/gi, "[email]");
 
@@ -45,6 +47,7 @@ export async function userOf(req: Request): Promise<string | null> {
 
 function send(fn: string, e: unknown, userId: string | null, handled: boolean, props: Record<string, unknown> = {}, type?: string) {
   const err = e instanceof Error ? e : new Error(String(e));
+  if (!POSTHOG_URL) return Promise.resolve(false);
   return fetch(POSTHOG_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -71,16 +74,50 @@ function send(fn: string, e: unknown, userId: string | null, handled: boolean, p
   }).then((r) => r.ok, () => false); // PostHog down: the Supabase log still has it
 }
 
-export async function reportError(fn: string, e: unknown, userId: string | null = null): Promise<void> {
-  await send(fn, e, userId, false);
+// Every error is also counted in our own database (SOLAR-682 E5), before the hourly cap below:
+// error_mail_take (error-alert) decides from the counts which email admin@ gets.
+// old_app: from a cached copy of the web app older than this release (SOLAR-711): counted, never mailed
+// on its own.
+type Count = { fn: string; kind: string; n: number; crashed?: boolean; old_app?: boolean; sample: string };
+const sample = (e: unknown) => scrub(e instanceof Error ? e.message : String(e)).slice(0, 300);
+async function count(rows: Count[]): Promise<void> {
+  const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key || !rows.length) return;
+  await fetch(`${url}/rest/v1/rpc/error_notes_add`, {
+    method: "POST", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(3000), body: JSON.stringify({ p_notes: rows }),
+  }).then((r) => r.body?.cancel(), () => {});   // the database down: PostHog and the log still have it
 }
 
-// Caught failures (SOLAR-336): a refund Paystack refused, a SunSynk 502, a Resend
+export async function reportError(fn: string, e: unknown, userId: string | null = null, oldApp = false): Promise<void> {
+  const err = e instanceof Error ? e : new Error(String(e));
+  await Promise.all([send(fn, e, userId, false, oldApp ? { old_app: true } : {}),
+    count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp, old_app: oldApp, sample: sample(e) }])]);
+}
+
+// "v0.74.2" older than these functions' release? A newer one is current: a frontend-only release
+// ships the app ahead of the functions. Not a version: not older.
+export function olderRelease(v: string | null | undefined): boolean {
+  const n = (x: string) => x.match(/^v(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
+  const a = v ? n(v) : undefined, b = n(APP_VERSION);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
+// A signed-in call from a cached old copy of the web app (x-app-version, public/link.jsx): an older
+// release, or none at all (a copy from before SOLAR-711). Server calls (cron, webhooks) carry no user.
+export const fromOldApp = (req: Request, userId: string | null) => {
+  const v = req.headers.get("x-app-version");
+  return userId != null && (v == null || olderRelease(v));
+};
+
+// Caught failures (SOLAR-336): a refund Paystack refused, a the brand 502, a Resend
 // refusal. Noted as they happen, sent when the request ends (serve), one report per kind
-// with a count, so a run where 40 plants hit the same SunSynk 504 is one report. Each
+// with a count, so a run where 40 plants hit the same the brand 504 is one report. Each
 // kind is its own PostHog issue (the fingerprint), named by the kind, whatever ids its
 // message holds.
-// hourly: a kind that can repeat every minute (SunSynk, Resend) sends at most once an
+// hourly: a kind that can repeat every minute (the brand, Resend) sends at most once an
 // hour; the gap is kept in app_config, so it holds across runs. Only ids go with it:
 // the user's Supabase id, plant ids, a payment reference.
 // day: a date the failure is about (SOLAR-525); every "plant:day" pair is sent as `days`.
@@ -138,6 +175,7 @@ export async function flushErrors(fn = served): Promise<void> {
   });
   notes.clear();
   if (!batch.length) return;
+  await count(batch.map(([kind, n]) => ({ fn, kind, n: n.count, sample: sample(n.e) })));
   const keyOf = (kind: string) => `error_sent:${fn}:${kind}`;
   const gate = await sentWithinHour(batch.filter(([, n]) => n.hourly).map(([k]) => keyOf(k)));
   const due = batch.filter(([k, n]) => !n.hourly || !gate.recent.has(keyOf(k)));
@@ -158,6 +196,7 @@ export async function track(event: string, userId: string, once: string, at: str
   const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${event}:${once}`)))]
     .slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
   const uuid = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  if (!POSTHOG_URL) return;
   try {
     await fetch(POSTHOG_URL, {
       method: "POST",
@@ -173,13 +212,41 @@ export async function track(event: string, userId: string, once: string, at: str
 export function serve(fn: string, handler: (req: Request) => Response | Promise<Response>) {
   served = fn;
   return Deno.serve(async (req) => {
+    // A cron call (private.call_fn sends x-run-background) is answered at once and the work runs on
+    // in the background: a call that held its connection held pg_net's queue, and the reader's calls
+    // behind it (SOLAR-690). What the run returns is no longer read by anyone, so a failed run is
+    // noted here; its own errors are reported as before.
+    // only for the server's own calls: a caller from outside cannot turn a public function into a
+    // background run
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (req.headers.get("x-run-background") === "1" && key && req.headers.get("Authorization") === `Bearer ${key}`) {
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      const copy = new Request(req.url, { method: req.method, headers: req.headers, body });
+      const work = run(fn, handler, copy).then((res) => {
+        if (res.status >= 400) {
+          console.error(`${fn}: answered ${res.status} in the background`);
+          noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
+        }
+      }).catch((e) => console.error(`${fn}: background run threw:`, e instanceof Error ? e.message : e))   // reported in run()
+        .finally(() => flushErrors(fn));
+      // on Supabase the runtime keeps the worker for it; under plain Deno (tests) the server keeps running
+      (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work);
+      return new Response(JSON.stringify({ accepted: true }), { status: 202, headers: { "Content-Type": "application/json" } });
+    }
     try {
-      return await handler(req);
-    } catch (e) {
-      await reportError(fn, e, await userOf(req));
-      throw e;
+      return await run(fn, handler, req);
     } finally {
       await flushErrors(fn);
     }
   });
+}
+
+async function run(fn: string, handler: (req: Request) => Response | Promise<Response>, req: Request): Promise<Response> {
+  try {
+    return await handler(req);
+  } catch (e) {
+    const user = await userOf(req);
+    await reportError(fn, e, user, fromOldApp(req, user));
+    throw e;
+  }
 }

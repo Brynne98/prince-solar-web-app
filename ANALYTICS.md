@@ -40,6 +40,7 @@ Web (`public/*.jsx`):
 | Event | Sent when |
 |---|---|
 | `screen_viewed` | A screen or tab opens (`screen`: the page id; Settings is `prefs`, `account`, `notifications`, `plants`, `billing`, `plans` since SOLAR-513) |
+| `app_reloaded_for_update` | An app left open across a release reloaded itself into the new one (`from`, `to`: versions; `ok`: false when the page still loaded the old one). Sent after the reload (SOLAR-709) |
 | `sign_up_done` | First sign-in of a new account (`method`) |
 | `sign_in_done` | Signed in (`method`: `password`, `google`) |
 | `sign_out_done` | Signed out |
@@ -61,9 +62,11 @@ Web (`public/*.jsx`):
 | `checkout_pick_done` | The final plant choice made before a first plan, a restart or an upgrade is paid (`plan`, `count`) (SOLAR-641) |
 | `plan_start_done` | A first plan or a restart paid (`plan`, `period`) (SOLAR-641; an upgrade stays `upgrade_done`) |
 | `renewal_paid_done` | An unpaid renewal paid by the owner, on Paystack's page (`plan`, `period`); once per payment, also when the webhook settled it first (SOLAR-644) |
+| `owed_paid_done` | Money the owner's bank took back (a lost dispute), paid again by the owner on Paystack's page (SOLAR-683) |
 | `plan_cancel_done` | Cancel plan booked (`plan`) (SOLAR-641) |
 | `login_remove_done` | SunSynk login removed |
 | `plant_settings_save_done` | Plant settings saved (field names only) |
+| `grid_ask_answered_done` | The 7-day "turn Uses the grid back on?" card answered: `on` true or false (SOLAR-705) |
 | `setup_turn_on_done` | Setup card |
 | `pay_wall_shown` | The pay screen shown: no plan, and the free week or the paid time is over (`plants`: plants ticked, `after`: `free_week` or `plan`; SOLAR-552) |
 | `email_unsubscribe_done` | Unsubscribe pressed on `unsubscribe.html` (`kind`: the email choice, `reminders`; SOLAR-552) |
@@ -73,7 +76,7 @@ Web (`public/*.jsx`):
 | `theme_changed` | Theme picked |
 | `data_download_done` | CSV downloaded |
 | `plan_page_shown`, `offer_pick_done`, `checkout_opened`, `pay_review_done`, `upgrade_done` | Choosing and paying for a plan |
-| `downgrade_done`, `plan_change_undone`, `extra_plants_done`, `yearly_switch_done` | Plan changes (`downgrade_done`: `plan`, `drop`; `yearly_switch_done`: `plan`, `interval`; `extra_plants_done` not sent since SOLAR-641) |
+| `downgrade_done`, `plan_change_undone`, `extra_plants_done`, `yearly_switch_done` | Plan changes (`downgrade_done`: `plan`, `drop`, `interval` (SOLAR-675); `yearly_switch_done`: `plan`, `interval`; `extra_plants_done` not sent since SOLAR-641) |
 | `start_keep_done` | The plants to keep ticked before a first plan with fewer places is paid (`plan`, `kept`; SOLAR-552). Not sent since SOLAR-641 |
 | `pay_first_shown` | Cancel or downgrade asked for while a payment has failed: the pay-first pop-up (`plan`, `want`: cancel or downgrade). Not sent since SOLAR-641 |
 | `keep_pick_done` | Keep pick saved in Billing's Choose plant(s) pop-up while a cancel or smaller plan is booked (`plan`, `room`). Not sent since SOLAR-641 |
@@ -106,22 +109,22 @@ history was deleted went out). `sunsynk_calls_counted` (SOLAR-468): once a day f
 `edge:poll`, no person; yesterday's SunSynk calls, failed calls, calls per plant and slowest
 poll run, from `private.sunsynk_calls` (0178). No user data.
 
-Job checks (SOLAR-428, `job-check`, every 5 min from pg_cron, 0180), no person:
-`job_check_failed` and `job_check_recovered` once each time a check changes state, as
-`edge:<job>` (`edge:poll`, `edge:notify`, `edge:sunsynk`, `edge:<cron job name>`), with
-`check` (`poll:s<n>`, `cron:<job>`, `sunsynk`, `email-queue`) and its numbers; a cron
-failure carries the first 200 characters of pg_cron's message, emails masked.
-`call:<fn>` (SOLAR-472): the last answered timed call to poll, notify, billing, recover,
-sync-plant-energy or job-check was not 2xx, timed out, or had no answer 2 min past its
+Job checks (SOLAR-428, `job-check`, every 5 min from pg_cron, 0180) send no PostHog events since
+SOLAR-711: each check's state is in `private.job_checks` (read by the admin health page, SOLAR-712)
+and alarms through Better Stack's job_check heartbeat (DEPLOY.md, Paging). The checks:
+`poll:s<n>`, `cron:<job>` (failed twice in a row, or missed; a failure carries the first 200
+characters of pg_cron's message, emails masked), `vendor`.
+`call:<fn>` (SOLAR-472): the last two answered timed calls to poll, notify, billing, history
+or job-check were not 2xx, timed out, or had no answer 2 min past their
 timeout. The cron jobs call through `private.call_fn` (0181), which keeps each pg_net
 request id in `private.fn_calls`, joined to `net._http_response`. `signin-email`
 (SOLAR-469): a sign-in email sent in the last hour was UNDELIVERABLE, REJECTED or EXPIRED
 in Infobip's email logs (`INFOBIP_API_KEY`, `INFOBIP_BASE_URL`); recovers after a clean hour.
+`kind-not-set-up:email` / `kind-not-set-up:push` (SOLAR-672, 0296, as `edge:notify-email` /
+`edge:notify-push`): a kind with no `msg.kinds` row for that channel left rows nothing sends,
+with `kinds` (kind, waiting, oldest).
 `partitions:readings` / `partitions:strings` (0249, as `edge:ensure-partitions`): the table has
 day partitions for fewer than 6 UTC days from today (made 7 ahead), with `days_covered`.
-`job_check_ran` once a run as `edge:job-check`, with the checks still failing. PostHog
-alerts: "Timed job failed or recovered" (hourly) and "Job check stopped running" (no run
-in 15 min).
 
 Not sent on purpose: menu opens, hovers, day arrows after the first, chart series toggles.
 
@@ -142,8 +145,11 @@ Not sent on purpose: menu opens, hovers, day arrows after the first, chart serie
   function right is missing (SOLAR-536). A 5xx from
   sign-in, sign-up or a reset request is reported as `rpc: auth` (often a failed sign-in
   email). 4xx refusals and no connection are not sent.
-- Outside: an uptime service calls `/functions/v1/health` every 5 min and emails admin@ on a
-  503 (database down, or job-check silent over 15 min) (SOLAR-469). It sees no user data.
+- Outside: Better Stack's job_check heartbeat (no beat: job-check, pg_cron or the database
+  stopped) and its uptime check of the app's page (DEPLOY.md, Paging; SOLAR-711).
+- Old app: the web app sends `x-app-version` with each call to our functions. A crash from a
+  signed-in call of another release, or a PostHog issue whose `app_version` is older, is counted
+  but never mailed on its own (SOLAR-711).
 - Web: a page that throws while drawing shows "This page stopped working" with Reload
   (`PageBoundary`, `app.jsx`); the crash is reported with its component stack. A red toast
   sends `error_toast_shown` (SOLAR-588). No "Report this" link on either since SOLAR-588.
@@ -157,14 +163,13 @@ Not sent on purpose: menu opens, hovers, day arrows after the first, chart serie
   hour, kept in `app_config`; billing kinds go every time. Covered: billing (refunds,
   wrong currency or amount, payment not applied, disputes, webhook, daily run, pay),
   claim-share and link-sunsynk 502s (not a wrong password), poll, notify (retryable Resend
-  errors as `resend_<status>`, emails given up as `email_failed`, push), recover, SunSynk
-  calls. A kind about one day also sends `days` (`"<plant id>:<YYYY-MM-DD>"`, up to 50)
-  (SOLAR-525): recover's `history_day_given_up` (a first-load day that failed 3 tries) and
-  `gap_day_given_up` (the 14-day window's oldest day, still missing minutes because
-  SunSynk history did not answer), sent every time, not hourly.
+  errors as `resend_<status>`, emails given up as `email_failed`, push), history, SunSynk
+  calls. History's give-ups (SOLAR-525) are once an hour and carry no `days`:
+  `history_day_given_up` (a day that failed 3 tries; its plant) and `gap_day_given_up` (hole days
+  that left the 14-day window unfilled; their count).
 - Alerts: a new or reopened issue calls `error-alert` (PostHog webhook with the
   `x-alert-key` secret header, `ERROR_ALERT_KEY`), which emails admin@theronprince.co.za.
-  The insight alerts above and "Web app errors jumped" email admin@ from PostHog.
+  "Web app errors jumped" emails admin@ from PostHog.
 - `app_version` is the release. The functions' copy in `_shared/errors.ts` must match
   `public/config.js`; `npm test` fails when it doesn't.
 

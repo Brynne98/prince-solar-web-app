@@ -8,7 +8,10 @@
 // Today column side by side, so tablets get the stacked layout.
 // Fullscreen zooms either layout to fit, so there the screen's shape decides, not its
 // width: upright is stacked, sideways is wide (SOLAR-550).
-function useFlowMobile(wall) {
+import React from 'react';
+import { useChartSize } from './chart.jsx';
+import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts } from './components.jsx';
+export function useFlowMobile(wall) {
   const q = wall ? '(orientation:portrait)' : '(max-width:900px)';
   const [mobile, setMobile] = React.useState(
     () => typeof window !== 'undefined' && window.matchMedia(q).matches
@@ -32,7 +35,7 @@ function flowAlpha(color, a) {
 function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
-  const C = window.COLORS, T = window.COLORS_TEXT;
+  const C = COLORS, T = COLORS_TEXT;
   const mobile = useFlowMobile(wall);
   // The boxes stretch with the card (SOLAR-39); its width only decides the lane's.
   const [wrapRef, wrapW] = useChartSize();
@@ -61,9 +64,9 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
     // "Set pack size" stands alone, a link to Settings (SOLAR-23)
     // with no link (fullscreen) it is plain words, not a value: a value never wraps (SOLAR-550)
     if (battInfo) return onBattInfo ? { k: '', v: battInfo, on: onBattInfo } : { k: battInfo, v: '' };
-    // under 200 W there is no time (tabs.jsx), but the power is still moving (SOLAR-44)
-    // a 0 W battery can still report "discharging"; it reads as Resting, like the flow line
-    return { k: charging ? 'Charging slowly' : agg.battState === 'discharging' && agg.battPower > 5 ? 'Discharging' : 'Resting', v: '' };
+    // under 200 W there is no time (the server's, B2), but the power is still moving (SOLAR-44).
+    // The direction is the server's, by the brand's sign with no threshold; no reading: Not known (B1)
+    return { k: { charging: 'Charging slowly', discharging: 'Discharging', idle: 'Resting' }[agg.battState] || 'Not known', v: '' };
   })();
   const battState = battRow.on
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
@@ -71,7 +74,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
 
   // Where the home's power is coming from right now: the battery only while discharging,
   // the grid only while importing, solar whatever is left (never more than it is making).
-  const battIn = hasBatt && !charging && agg.battPower > 5 ? agg.battPower : 0;
+  const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
   const gridIn = hasGrid ? gridImport : 0;
   const solarIn = Math.max(0, Math.min(agg.pvNow, agg.loadNow - battIn - gridIn));
   // and where solar is going: home, battery and grid in proportion to their watts. When the
@@ -82,8 +85,9 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   const sunOut = sunToHome + sunToBatt + gridExport;
   const sunScale = sunOut > agg.pvNow ? agg.pvNow / sunOut : 1;
 
-  // Today's figures, in a column of their own on desktop and under a rule on a phone.
-  const today = (...rows) => rows.filter(r => r[1] != null);
+  // Today's figures, in a column of their own on desktop and under a rule on a phone. Every
+  // row always shows, 0 until the day's figures arrive, so no box changes shape (SOLAR-707 R2, R3).
+  const today = (...rows) => rows.map(([k, v]) => [k, v ?? 0]);
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow, icon: 'sun',
@@ -91,7 +95,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
       today: today(['Made', agg.pvToday]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
-    bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: Math.abs(window.battShown(agg.battOut)),
+    bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: agg.battPower,
       icon: 'battery', soc: agg.battSoc, reverse: charging, state: battState, charge: agg.battSoc,
       today: today(['Charged', agg.battChgToday], ['Discharged', agg.battDischgToday]) },
     // flows both ways: an export runs the animation back towards the grid and prints
@@ -104,7 +108,6 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
       // since the grid may be off (SOLAR-417)
       state: gridOff ? null : gridExport > 0 ? 'Exporting' : gridImport > 0 ? 'Importing' : gridKnown ? 'On, not in use' : 'Not known yet',
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
-      // today's counters not known (none since midnight) drop, as the other boxes' do (SOLAR-648)
       today: today(['Imported', agg.gridFromToday], ['Exported', agg.gridToToday]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow, icon: 'home',
       split: [['Solar', C.pv, solarIn, T.pv], ['Battery', C.batt, battIn, T.batt], ['Grid', C.grid, gridIn, T.grid]],
@@ -117,7 +120,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
     w: 0, dash: true, state: null, split: null, charge: null, soc: null, known: false, off: false, reverse: false }));
 
   const CEIL = 8000;
-  const pw = w => window.fmtPowerParts(w);
+  const pw = w => fmtPowerParts(w);
 
   // One look for every line, desktop and phone: a soft band with dots moving along it,
   // faster with more power. `fixed` is the phone: widths stay in screen pixels where the
@@ -223,20 +226,19 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
           {n.split && splitFoot(n.split)}
           {n.charge != null && (
             // the charge on a row above the bar, so the bar sits on the same line as Solar's and Home's
-            <window.Tip as="div" className="fbox-foot fbox-charge" text={usualTitle}>
+            <Tip as="div" className="fbox-foot fbox-charge" text={usualTitle}>
               <div className="fbox-charge-row"><em>Charge</em><b style={{ color: n.color }}>{n.charge}%</b></div>
               <div className="fbox-bar"><i style={{ width: Math.max(0, Math.min(100, n.charge)) + '%', background: n.color }} /></div>
-            </window.Tip>
+            </Tip>
           )}
           {/* mains there or gone: a status, never green-tinted like solar's power */}
           {n.known && !n.idle && <div className={'fbox-foot fbox-grid' + (n.off ? ' off' : '')}><i />{n.off ? 'Grid off' : 'Grid on'}</div>}
         </div>
-        {n.today.length > 0 && (
-          <div className="fbox-today">
-            <div className="fbox-today-h">Today</div>
-            {n.today.map(([k, kwh]) => <div key={k}><span>{k}</span><b>{window.fmtEnergyParts(Number(kwh))[0]}<span className="u">{window.fmtEnergyParts(Number(kwh))[1]}</span></b></div>)}
-          </div>
-        )}
+        <div className="fbox-today">
+          <div className="fbox-today-h">Today</div>
+          {n.today.map(([k, kwh]) => { const [v, u] = fmtEnergyParts(Number(kwh));
+            return <div key={k}><span>{k}</span><b>{v}<span className="u">{u}</span></b></div>; })}
+        </div>
       </div>
     );
   };
@@ -257,9 +259,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   // lines are drawn one unit per pixel. Under 1000 wide the lane and the inverter shrink.
   function renderDesktop() {
     const narrow = !wall && wrapW < 1000;
-    // A silent plant with no Today figures holds a name and a dash, so its boxes sit low rather than tall and empty (SOLAR-411)
-    const short = blank && !Object.values(nodes).some(n => n && n.today.length);
-    const LW = narrow ? 200 : 240, R = narrow ? 40 : 47, BH = short ? 104 : 176, GAP = 22, H = 2 * BH + GAP;
+    const LW = narrow ? 200 : 240, R = narrow ? 40 : 47, BH = 176, GAP = 22, H = 2 * BH + GAP;
     const cx = LW / 2, cy = H / 2, row1 = BH / 2, row2 = BH + GAP + BH / 2;
     // a plant without a battery or grid centres the one box left on that side
     const solarY = nodes.bat ? row1 : cy, homeY = nodes.grid ? row2 : cy;
@@ -359,13 +359,13 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   // Solar is only named when it is making something; a battery can export after dark (SOLAR-63).
   // any export is named, as the Grid box shows it (no deadband; SOLAR-628)
   else if (gridExport > 0) {
-    const sending = <>sending <b style={{ color: T.grid }}>{window.fmtPower(gridExport)}</b> to the grid</>;
+    const sending = <>sending <b style={{ color: T.grid }}>{fmtPower(gridExport)}</b> to the grid</>;
     const sun = agg.pvNow > 50;
     narrative = sun && battIn > 50
       ? <><b style={{ color: T.pv }}>Solar</b> and your <b style={{ color: T.batt }}>battery</b> are powering the home and {sending}.</>
       : sun ? <><b style={{ color: T.pv }}>Solar</b> is covering the home{hasBatt && charging ? ', charging the battery' : ''} and {sending}.</>
       : battIn > 50 ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home and {sending}.</>
-      : <>Sending <b style={{ color: T.grid }}>{window.fmtPower(gridExport)}</b> to the grid.</>;
+      : <>Sending <b style={{ color: T.grid }}>{fmtPower(gridExport)}</b> to the grid.</>;
   }
   // >= home - 50, not > home + 50: a home drawing exactly what the panels make is the
   // commonest sunny-afternoon state and fell through to the vague fallback.
@@ -375,7 +375,7 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   else if (hasBatt && agg.battPower > 5 && !charging && gridImport < 50) narrative = agg.pvNow > 50
     ? <><b style={{ color: T.pv }}>Solar</b> and your <b style={{ color: T.batt }}>battery</b> are powering the home.</>
     : <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
-  else if (gridImport > 50) narrative = <>Using <b style={{ color: T.grid }}>{window.fmtPower(gridImport)}</b> from the grid.</>;
+  else if (gridImport > 50) narrative = <>Using <b style={{ color: T.grid }}>{fmtPower(gridImport)}</b> from the grid.</>;
   else if (!hasGrid && agg.pvNow < 50) narrative = <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
   else if (!hasBatt) narrative = <><b style={{ color: T.pv }}>Solar</b> covers what it can; the grid covers the rest.</>;
   else narrative = <>Solar, battery and grid are <b>all powering the home</b>.</>;
@@ -392,4 +392,4 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   );
 }
 
-window.PowerFlow = PowerFlow;
+export { PowerFlow };

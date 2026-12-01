@@ -12,7 +12,7 @@ const row = (id: number, over: Partial<MsgEmail> = {}): MsgEmail => ({
   plant_name: "Home", tz: "Africa/Johannesburg", kind: "grid_down", key: `k${id}`, data: { since: 1_700_000_000 }, ...over,
 });
 const mail: Email = { subject: "s", html: "<p>h</p>", text: "t" } as Email;
-type Ans = { status: number; error?: string; retryAfter?: string | null };
+type Ans = { status: number; error?: string; retryAfter?: string | null; rate?: { remaining: number; resetS: number } };
 type Make = (r: { kind: string; id: number }) => Promise<Email | null>;
 
 /** One take of `rows`, then an empty one. Resend answers from `answers` by key. Records every
@@ -47,18 +47,32 @@ Deno.test("new rows: one batch call, its key saved on the rows before the call",
   assertEquals(c.sent, 2);
 });
 
-Deno.test("a row alone: its own call under ms-<id>, nothing saved", loose, async () => {
+Deno.test("a row alone: its own call under ms-<id>, the key saved first (SOLAR-682)", loose, async () => {
   const f = fake([row(3)]);
   await f.run();
-  assertEquals(f.log, ["one ms-3 o3@x.test"]);
+  assertEquals(f.log, ["bind ms-3 3", "one ms-3 o3@x.test"]);
   assertEquals(f.done[0], [{ id: 3, code: 200 }]);
 });
 
-Deno.test("batch refused (422): each row alone, so only the bad one fails; keys cleared", loose, async () => {
+Deno.test("a row alone whose answer was lost: again alone under its own key, never in a batch (SOLAR-682)", loose, async () => {
+  const f = fake([row(28, { batch_key: "ms-28" }), row(29)]);
+  await f.run();
+  assertEquals(f.log, ["one ms-28 o28@x.test", "bind ms-29 29", "one ms-29 o29@x.test"]);
+});
+
+Deno.test("an old billing email tried under ob-<id>: again alone under that key (SOLAR-682)", loose, async () => {
+  const f = fake([row(30, { batch_key: "ob-7" })], { "ob-7": { status: 503, error: "resend 503" } });
+  await f.run();
+  assertEquals(f.log, ["one ob-7 o30@x.test"]);
+  assertEquals(f.done[0], [{ id: 30, code: 503, error: "resend 503", keep: true }]);
+});
+
+Deno.test("batch refused (422): each row alone under its own key, so only the bad one fails", loose, async () => {
   const f = fake([row(4), row(5)], { "mb-t1": { status: 422, error: "resend 422: bad" }, "ms-4": { status: 422, error: "resend 422: bad" } });
   const c = await f.run();
-  assertEquals(f.log, ["bind mb-t1 4,5", "batch mb-t1 o4@x.test,o5@x.test", "one ms-4 o4@x.test", "one ms-5 o5@x.test"]);
-  assertEquals(f.done[0], [{ id: 4, code: 422, error: "resend 422: bad" }, { id: 5, code: 200 }]);
+  // each rebound from the refused batch's key to its own first (SOLAR-682), so a lost answer can't batch it again
+  assertEquals(f.log, ["bind mb-t1 4,5", "batch mb-t1 o4@x.test,o5@x.test", "bind ms-4 4", "one ms-4 o4@x.test", "bind ms-5 5", "one ms-5 o5@x.test"]);
+  assertEquals(f.done[0], [{ id: 4, code: 422, error: "resend 422: bad", keep: true }, { id: 5, code: 200 }]);
   assertEquals([c.failed, c.sent], [1, 1]);
 });
 
@@ -86,7 +100,7 @@ Deno.test("409: already sent with other words counts as sent; still in progress:
 Deno.test("a group bound by an earlier call: sent again whole under its own key, no new bind", loose, async () => {
   const f = fake([row(10, { batch_key: "mb-old" }), row(11, { batch_key: "mb-old" }), row(12)]);
   await f.run();
-  assertEquals(f.log, ["batch mb-old o10@x.test,o11@x.test", "one ms-12 o12@x.test"]);
+  assertEquals(f.log, ["batch mb-old o10@x.test,o11@x.test", "bind ms-12 12", "one ms-12 o12@x.test"]);
 });
 
 Deno.test("a bound group with one email that can't be built: the rest go under the key, that one waits with it", loose, async () => {
@@ -107,7 +121,7 @@ Deno.test("new rows: nothing to say is dropped, a build error tried again, the r
   const f = fake([row(15, { kind: "batt_hot_back" }), row(16), row(17)], {},
     (r) => r.kind === "batt_hot_back" ? Promise.resolve(null) : r.id === 116 ? Promise.reject(new Error("no plant")) : Promise.resolve(mail));
   const c = await f.run();
-  assertEquals(f.log, ["one ms-17 o17@x.test"]);
+  assertEquals(f.log, ["bind ms-17 17", "one ms-17 o17@x.test"]);
   assertEquals(f.done[0], [{ id: 15, skip: "nothing to say" }, { id: 16, code: 0, error: "build: no plant" }, { id: 17, code: 200 }]);
   assertEquals([c.dropped, c.again, c.sent], [1, 1, 1]);
 });
@@ -131,6 +145,20 @@ Deno.test("the RPC missing (functions out before the migration): noted, not fata
   const c = await msgEmailPass(Date.now() + 1000, Date.now() + 1000,
     () => Promise.reject(new Error("msg_email_take: Could not find the function public.msg_email_take(p_lane, p_limit) in the schema cache")));
   assertEquals((c as { missing?: boolean }).missing, true);
+});
+
+// SOLAR-679 F14: the gap comes from each reply's rate-limit headers, not a fixed 550 ms.
+// Five rows alone (feedback), calls left in the window: no wait between them, not 4 x 550 ms.
+Deno.test("the pace follows the reply's rate-limit headers", loose, async () => {
+  const rows = [41, 42, 43, 44, 45].map((id) => row(id, { kind: "feedback" }));
+  const rate = { remaining: 50, resetS: 1 };
+  const f = fake(rows, Object.fromEntries(rows.map((r) => [`ms-${r.id}`, { status: 200, rate }])));
+  const t0 = Date.now();
+  const c = await f.run();
+  assertEquals(c.sent, 5);
+  // the first call may wait out the gap an earlier test left (up to 550 ms)
+  const took = Date.now() - t0;
+  if (took > 1200) throw new Error(`5 calls took ${took} ms`);
 });
 
 // last: a 429 holds the shared pace for its Retry-After

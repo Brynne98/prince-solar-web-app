@@ -27,8 +27,8 @@ SunSynk Connect cloud  ──5 realtime endpoints/inverter──┐
 (api.sunsynk.net,                                        │
  RSA PKCS#1 login)                                       ▼
                     pg_cron 1/min  → poll               → agg_minute + readings + strings
-                    pg_cron 6h     → recover            → agg_minute (source='plantfeed')
-                    pg_cron daily  → sync-plant-energy  → plant_energy
+                    pg_cron 1/min  → history            → agg_minute (source='invhistory'/'plantfeed'),
+                                                          inverter_history, plant_energy (SOLAR-686)
                                                            │
   Postgres ────────────────────────────────────────────────┤
    public:  agg_minute (summed plant spine, 1/min)          │

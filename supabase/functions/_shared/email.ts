@@ -49,6 +49,7 @@ const HELP = `Need help? Email <a href="mailto:hello@princesolarhub.co.za">hello
 
 export type Email = { subject: string; html: string; text: string };
 import { type AlertMail, alertMail, type LoginEvent, type Mail as TextMail, pageNames, type PlantEvent } from "./text.ts";
+import { energyParts } from "./figures.ts";
 
 // Same roles as the app's :root (public/index.html, SOLAR-346). The five power colours
 // mean only solar, home, grid, charge and battery; status words take ok, warn or bad;
@@ -273,7 +274,7 @@ function text(b: Body): string {
     else if ("note" in x) out.push(strip(x.note), "");
     else if ("heading" in x) out.push("", x.heading.toUpperCase());
     else if ("button" in x) out.push(`${x.button.label}: ${x.button.href}`, "");
-    else if ("chart" in x) out.push(x.chart.title, ...(x.chart.bars.labels ? [x.chart.bars.labels.map((l, i) => `${l} ${x.chart.bars.values[i] == null ? "–" : x.chart.bars.values[i]!.toFixed(0)}`).join(", ") + " kWh"] : []),
+    else if ("chart" in x) out.push(x.chart.title, ...(x.chart.bars.labels ? [x.chart.bars.labels.map((l, i) => `${l} ${x.chart.bars.values[i] == null ? "–" : energyParts(x.chart.bars.values[i]).join(" ")}`).join(", ")] : []),
       ...x.chart.facts.map((f) => `${f.label}: ${strip(f.value)}${f.unit ? " " + f.unit : ""}${f.sub ? `, ${f.sub}` : ""}`), "");
     else if ("facts" in x) out.push(...x.facts.map((f) => `${f.label}: ${strip(f.value)}`), "");
     else if ("stats" in x) out.push(...x.stats.map((s) => `${s.label}: ${s.value}${s.unit ? " " + s.unit : ""}${s.delta ? ` (${deltaText(s.delta)})` : s.sub ? ` (${s.sub})` : ""}`), "");
@@ -524,10 +525,10 @@ export type Report = {
   highestUse?: { label: string; kwh: number }; // the day the home used the most ("Busiest day")
   daily?: Bars; // solar kWh per day (per month for a year)
   partialFrom?: string; // first day counted, when after the period starts: "20 Oct" (SOLAR-273)
-  partialWhy?: "added" | "history"; // the plant was added then (SOLAR-305), or its history starts then
 };
 
-const kwh = (n: number): [string, string] => (n >= 1000 ? [(n / 1000).toFixed(2), "MWh"] : [n.toFixed(n < 100 ? 1 : 0), "kWh"]);
+// kWh as the screens show it (SOLAR-715)
+const kwh = (n: number): [string, string] => energyParts(n);
 // Colour a change by whether it's good for the owner, not by up or down: less grid
 // bought and less home use are good. Only a change that rounds to 0% stays grey.
 // With the two figures (cur, was) and the tile's format: none when they read the same
@@ -557,8 +558,7 @@ export function report(r: Report): Email {
     ...(r.savedRand != null ? [{ label: "Est. saved", value: rand(r.savedRand), ...trend(r.change.saved, r.prevLabel, "up", r.savedRand, r.was?.saved, rand) }] : []),
   ];
   const parts: Part[] = [];
-  if (r.partialFrom) parts.push({ note: `From ${r.partialFrom}, when ${r.partialWhy === "added" ? "you added this plant" : "your history starts"}.` +
-    "" });
+  if (r.partialFrom) parts.push({ note: `From ${r.partialFrom}, when your history starts.` });
   parts.push({ stats });
   const facts: Extract<Part, { chart: unknown }>["chart"]["facts"] = [];
   if (r.bestDay) facts.push({ label: "Best day", value: kwh(r.bestDay.kwh)[0], unit: kwh(r.bestDay.kwh)[1], tone: "solar", sub: r.bestDay.label });
@@ -614,17 +614,34 @@ export const plantEvent = (plant: string, plantId: number, e: PlantEvent, day = 
 // One email per login: it names every plant on it (0158).
 export const loginEvent = (e: LoginEvent, plantId: number, day = "today") => alertEmail(alertMail(e, "", day), plantId);
 
-// To admin@: a PostHog error tracking alert (SOLAR-336). PostHog calls error-alert with
-// the issue; this says what happened and links to it.
-export const errorAlert = (a: { trigger: "created" | "reopened"; name: string; description: string; fn: string; url: string }) =>
-  make(`${a.trigger === "created" ? "New server error" : "Server error back"}: ${a.name.slice(0, 80)}`, {
-    title: a.trigger === "created" ? "A new error" : "A fixed error came back",
+// To admin@ (SOLAR-682, rules E1-E6): errors that need a look, or the daily summary. Each line:
+// where, what, how many times, first and last time, and one sample message.
+export type ErrorItem = { fn: string; kind: string; n: number; crashed?: boolean; outside?: boolean; first: string; last: string; sample?: string | null };
+// tz: the company's own clock, from the database (plants.market_tz)
+const errorRows = (items: ErrorItem[], tz: string): [string, string][] => {
+  const at = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return items.map((e) => [esc(`${e.fn} · ${e.kind}`),
+    esc(`${e.n}×${e.crashed ? ", failed" : ""}, ${at(e.first)}${e.n > 1 ? ` to ${at(e.last)}` : ""}`) + (e.sample ? `<br>${esc(e.sample)}` : "")]);
+};
+export function errorMail(m: { what: "alert" | "summary"; items: ErrorItem[]; day?: string; tz: string }): Email {
+  if (m.what === "alert") {
+    const first = m.items[0];
+    return make(`Server error: ${first.fn} ${first.kind}${m.items.length > 1 ? ` and ${m.items.length - 1} more` : ""}`.slice(0, 120), {
+      title: m.items.length > 1 ? `${m.items.length} errors need a look` : "An error needs a look",
+      parts: [{ box: { rows: errorRows(m.items, m.tz) } }], footer: [],
+    });
+  }
+  const ours = m.items.filter((e) => !e.outside), outside = m.items.filter((e) => e.outside);
+  const total = m.items.reduce((n, e) => n + e.n, 0);
+  return make(`Errors, 24 h to ${m.day}: ${total}`, {
+    title: "Errors in the last 24 hours",
     parts: [
-      { lead: esc(a.description || a.name).replace(/\n/g, "<br>\n") },
-      { box: { rows: [["Error", esc(a.name)], ["Function", esc(a.fn || "web app")], ["Issue", `<a href="${esc(a.url)}">${esc(a.url)}</a>`]] } },
+      ...(ours.length ? [{ heading: "Ours" }, { box: { rows: errorRows(ours, m.tz) } }] as Part[] : []),
+      ...(outside.length ? [{ heading: "Outside services" }, { box: { rows: errorRows(outside, m.tz) } }] as Part[] : []),
     ],
     footer: [],
   });
+}
 
 // To hello@: a user's "Send feedback" (SOLAR-428). Reply-to is the sender (notify sets it),
 // so Reply answers them. The screenshot, if any, comes as an attachment.

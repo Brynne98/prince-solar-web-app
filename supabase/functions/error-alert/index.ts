@@ -1,15 +1,22 @@
-// PostHog error tracking alerts by email (SOLAR-336). PostHog's webhook destination calls
-// this on a new issue and on a fixed issue that comes back; it sends one email to admin@
-// through Resend. The caller must send the ERROR_ALERT_KEY secret in x-alert-key (PostHog
-// keeps it as a secret header). verify_jwt is off for this function.
+// Error emails to admin@ (SOLAR-682; rules E1-E7 in reports/rework-step-4-messages.md). Two callers:
+// - PostHog's error-tracking destination, on a new or reopened issue, with the ERROR_ALERT_KEY
+//   secret in x-alert-key (verify_jwt is off for this function). A web-app issue is counted: a new
+//   one as a failure (E1), a reopened one like any other note (E3); one from an older release than
+//   this (app_version, a cached copy) as a note that is never mailed on its own (SOLAR-711). A function's issue is counted
+//   already, by errors.ts, before PostHog's hourly cap.
+// - cron (error-mail, every minute, the service key): sends the one email error_mail_take says is
+//   due. Directly through the email sender, not the owner queue, so a stuck queue can't hide its
+//   own errors. Nothing is sent unless NOTIFY_LIVE is "1" and RESEND_API_KEY is set.
 import { timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
-import { serve } from "../_shared/errors.ts";
-import { errorAlert, FROM_ALERTS } from "../_shared/email.ts";
+import { noteError, olderRelease, serve } from "../_shared/errors.ts";
+import { db } from "../_shared/db.ts";
+import { denyUnlessServer } from "../_shared/server.ts";
+import { errorMail, type ErrorItem, FROM_ALERTS } from "../_shared/email.ts";
+import { EMAIL_READY, EMAIL_URL, sendEmail, sendOutboxOne } from "../_shared/outbox.ts";
 
 const KEY = Deno.env.get("ERROR_ALERT_KEY") ?? "";
-const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
-const RESEND_URL = Deno.env.get("RESEND_URL") ?? "https://api.resend.com/emails";
+const LIVE = Deno.env.get("NOTIFY_LIVE") === "1";
 const TO = "admin@theronprince.co.za";
 
 const same = (a: string, b: string) => {
@@ -18,30 +25,50 @@ const same = (a: string, b: string) => {
 };
 const reply = (status: number, body: Record<string, unknown>) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {
+  const { data, error } = await db.rpc(fn, args);
+  if (error) throw new Error(`${fn}: ${error.message}`);
+  return data as T;
+};
+
+type Due = { key: string; what: "alert" | "summary"; day?: string; tz: string; items: ErrorItem[] };
 
 serve("error-alert", async (req) => {
   if (req.method !== "POST") return reply(405, { error: "method not allowed" });
-  if (!KEY || !RESEND_KEY) return reply(503, { error: "not set up" });
-  if (!same(req.headers.get("x-alert-key") ?? "", KEY)) return reply(401, { error: "unauthorized" });
-
-  const b = await req.json().catch(() => null) as Record<string, unknown> | null;
-  const trigger = b?.trigger === "reopened" ? "reopened" : b?.trigger === "created" ? "created" : null;
-  if (!trigger) return reply(400, { error: "trigger must be created or reopened" });
-  const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
-  const mail = errorAlert({
-    trigger, name: str(b!.name, 200) || "Unnamed error", description: str(b!.description, 1000),
-    fn: str(b!.function, 60), url: str(b!.url, 500),
-  });
-  // PostHog retries a failed call; the event's uuid as the key means Resend sends it once.
-  const res = await fetch(RESEND_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json",
-      ...(b!.id ? { "Idempotency-Key": `err-${str(b!.id, 100)}` } : {}),
-    },
-    body: JSON.stringify({ from: FROM_ALERTS, to: [TO], subject: mail.subject, html: mail.html, text: mail.text }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return reply(200, { ok: true });
+  const alertKey = req.headers.get("x-alert-key");
+  if (alertKey !== null) {
+    if (!KEY) return reply(503, { error: "not set up" });
+    if (!same(alertKey, KEY)) return reply(401, { error: "unauthorized" });
+    const b = await req.json().catch(() => null) as Record<string, unknown> | null;
+    const trigger = b?.trigger === "reopened" ? "reopened" : b?.trigger === "created" ? "created" : null;
+    if (!trigger) return reply(400, { error: "trigger must be created or reopened" });
+    if (String(b!.function ?? "")) return reply(200, { ok: true, counted: false });   // counted by errors.ts
+    const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+    // the web app's release on the error (SOLAR-711): from a cached older copy, counted but never
+    // mailed on its own; no version sent keeps the rule before
+    const oldApp = olderRelease(str(b!.app_version, 40));
+    await rpc("error_notes_add", { p_notes: [{ fn: "web", kind: str(b!.name, 200) || "Unnamed error", n: 1,
+      crashed: trigger === "created" && !oldApp, old_app: oldApp, sample: str(b!.description, 300) || null,
+      // PostHog sends a failed call again: its event id makes the second one count nothing
+      ref: b!.id ? `posthog:${str(b!.id, 90)}` : null }] });
+    return reply(200, { ok: true, counted: true });
+  }
+  const denied = denyUnlessServer(req);
+  if (denied) return denied;
+  if (!LIVE || !EMAIL_READY) return reply(200, { live: false });
+  const due = await rpc<Due | null>("error_mail_take", {});
+  if (!due) return reply(200, { live: true, sent: null });
+  const mail = errorMail(due);
+  const res = await sendOutboxOne(sendEmail, EMAIL_URL,
+    { id: 0, payload: { from: FROM_ALERTS, to: [TO], subject: mail.subject, html: mail.html, text: mail.text } }, due.key);
+  // refused for good (400, 422): given up, so it never blocks the next one. Anything else: it
+  // stays pending and goes again next minute under the same key; an outside fault, not a crash.
+  const refused = res.status === 400 || res.status === 422;
+  if (res.error && !refused) {
+    noteError(`mail_service_${res.status || "network"}`, new Error(res.error), { hourly: true });
+    return reply(200, { live: true, sent: null, again: due.key });
+  }
+  if (refused) console.error(`error-alert: ${due.key} refused: ${res.error}`);
+  await rpc("error_mail_done", { p_key: due.key });
+  return reply(200, { live: true, sent: refused ? null : due.key, ...(refused ? { refused: due.key } : {}) });
 });

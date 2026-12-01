@@ -33,8 +33,8 @@ const prefix = async (db: typeof direct | typeof postgrest, fn: string, args: Re
 same("unknown function: an error starting `fn: `", await prefix(postgrest, "no_such_function_x", {}), await prefix(direct, "no_such_function_x", {}));
 same("wrong argument names: an error starting `fn: `", await prefix(postgrest, "poll_routes", { p_nope: 1 }), await prefix(direct, "poll_routes", { p_nope: 1 }));
 same("configuredPlants", await postgrest.configuredPlants([1, 2, 5001]).catch((e) => e.message), await direct.configuredPlants([1, 2, 5001]).catch((e) => e.message));
-const err = await direct.rpc("poll_commit_batch", { p_ts: 0, p_rows: [{ account: null }] }).catch((e) => e);
-same("error: `fn: message` with the SQLSTATE", [String(err.message).startsWith("poll_commit_batch: "), typeof err.code], [true, "string"]);
+const err = await direct.rpc("q_insert_recovered", { p_plant: 0, p_rows: [], p_source: "nope" }).catch((e) => e);
+same("error: `fn: message` with the SQLSTATE", [String(err.message).startsWith("q_insert_recovered: "), typeof err.code], [true, "string"]);
 await direct.rpc("sunsynk_tally", { p_rows: [], p_shard: null, p_run_ms: 0, p_plants: 0 });
 await direct.end();
 // the tally rows written above

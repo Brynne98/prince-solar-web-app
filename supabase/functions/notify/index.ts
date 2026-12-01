@@ -2,7 +2,7 @@
 // pop-ups (SOLAR-244), from the message outbox (SOLAR-645).
 //
 // Cron calls notify-email and notify-push (0257), which use the passes exported here. This
-// function's own run does all of it in one call: the sweep, alert emails, the billing outbox,
+// function's own run does all of it in one call: the sweep, alert and billing emails,
 // the rest, then the pop-ups.
 //
 // Events are written to email_queue when their cause happens (poll, triggers, email_sweep);
@@ -12,26 +12,26 @@
 // Nothing is sent unless the NOTIFY_LIVE secret is "1". Otherwise, and with ?dry=1, the run
 // writes nothing. ?render=all&plant=<id> returns every template built from that plant's data,
 // for checking by eye.
-import { db, denyUnlessServer } from "../_shared/sunsynk.ts";
+import { db } from "../_shared/db.ts";
+import { denyUnlessServer } from "../_shared/server.ts";
 import { noteError, reportError, serve, track } from "../_shared/errors.ts";
 import {
   accountDeleted, type Email, type History, historySynced, type Period, plantEvent, type PlantEvent, loginEvent,
   REPLY_TO, report, type Report, senderFor, sunsynkBack, sunsynkDown, welcome, needAHand, addPlantReminder, feedback, APP,
 } from "../_shared/email.ts";
 import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
-import { msgKey, type Post, sendOutboxOne } from "../_shared/outbox.ts";
+import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
+export { EMAIL_READY };
 import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
-import { Pacer, retryAfterMs } from "../_shared/pace.ts";
+import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
+import { enoughToCompare } from "../_shared/figures.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
 export const LIVE = Deno.env.get("NOTIFY_LIVE") === "1";
-export const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
-// Local tests point this at a stand-in server.
-const RESEND_URL = Deno.env.get("RESEND_URL") ?? "https://api.resend.com/emails";
 // The cron call times out at 55 s; stop taking before that, the rest goes next minute.
 export const BUDGET_MS = 40_000;
-// Resend's default limit is 2 calls a second.
-const PACE_MS = 550;
+// The gap before the first reply's rate-limit headers set it (SOLAR-679 F14).
+const START_GAP_MS = 550;
 // exportVapidKeys() JSON: {publicKey, privateKey} as JWKs. The public half is VAPID_PUBLIC in public/config.js.
 export const VAPID_KEYS = Deno.env.get("VAPID_KEYS") ?? "";
 // Pop-ups sent at once; a stage change can queue thousands in one minute.
@@ -69,22 +69,23 @@ function dayOf(epoch: number, tz: string): string {
 }
 /** Battery % at an instant: the newest reading in the 10 minutes before it, as grid_down's
  *  chargePct (0151). Null when none. */
-async function socAt(plant: number, at: number): Promise<number | null> {
-  const { data } = await db.from("agg_minute").select("soc").eq("plant_id", plant).gte("ts", at - 600).lte("ts", at)
-    .not("soc", "is", null).order("ts", { ascending: false }).limit(1).maybeSingle();
-  return data?.soc == null ? null : Math.round(data.soc);
-}
+const socAt = (plant: number, at: number) => rpc<number | null>("soc_at", { p_plant: plant, p_at: at });   // R23
 
 // ------------------------------------------------------------------- energy
 
 type DayRow = { period: string; pv_kwh: number | null; load_kwh: number | null; imp_kwh: number | null };
+// the screens' day rows (plants.day_energy, SOLAR-715)
 const dayEnergy = (plant: number, from: string, to: string) =>
-  rpc<DayRow[]>("_plant_day_energy", { p_plant: plant, p_from: from, p_to: to });
+  rpc<DayRow[]>("plant_days", { p_plant: plant, p_from: from, p_to: to });
 const sum = (rows: DayRow[], k: keyof DayRow) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
 // A house always uses something; a day of zeros is SunSynk's filler for a day with no readings.
 const hasData = (r: DayRow) => (Number(r.load_kwh) || 0) > 0 || (Number(r.pv_kwh) || 0) > 0;
 const pct = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : undefined);
-const independence = (home: number, imp: number) => (home > 0 ? Math.max(0, Math.min(100, ((home - imp) / home) * 100)) : 0);
+// A span's made, home, bought, independence and saved: the app's figures and formula, from the
+// database (plants.period_figures, plants.day_ratios; SOLAR-715). saved_rand null with no rate.
+type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independence_pct: number; saved_rand: number | null };
+const spanFigures = (plant: number, from: string, to: string) =>
+  rpc<Span>("period_figures", { p_plant: plant, p_from: from, p_to: to });
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /** One value per day from `from` to `to`; null where SunSynk had nothing. */
@@ -100,8 +101,11 @@ function best(rows: DayRow[], k: keyof DayRow, label: (d: string) => string) {
 }
 
 async function plantCfg(plant: number) {
-  const { data } = await db.from("plant_config").select("tariff_import, has_grid").eq("plant_id", plant).maybeSingle();
-  return { tariff: Number(data?.tariff_import) || 0, hasGrid: data?.has_grid !== false };
+  const [{ data: rows }, { data: now }] = await Promise.all([
+    db.rpc("plant_cfg", { p_plant: plant }), db.rpc("plant_now_get", { p_plant: plant })]);
+  const data = (rows as any[] | null)?.[0];
+  // off-grid is the plant's answer (plants.now, SOLAR-705 G3), the one the screens show
+  return { tariff: Number(data?.tariff_import) || 0, hasGrid: (now as any)?.grid?.kind !== "off_grid" };
 }
 
 /** Up to the 60 days SunSynk lets us backfill, ending yesterday, from the first day
@@ -115,18 +119,21 @@ async function buildHistory(p: Plant): Promise<History | null> {
   const bestDay = best(rows, "pv_kwh", (d) => fmtDay(d, { day: "numeric", month: "short" }));
   if (!bestDay) return null;
   const { hasGrid } = await plantCfg(p.id);
-  const home = sum(rows, "load_kwh"), imp = sum(rows, "imp_kwh");
+  const fig = await spanFigures(p.id, addDays(today, -60), to);
+  const home = fig.home_kwh, imp = fig.import_kwh;
   const short = (d: string) => fmtDay(d, { day: "numeric", month: "short" });
   return {
     plant: p.name, plantId: p.id, days: Math.round((Date.parse(to) - Date.parse(from)) / 86400e3) + 1, from: short(from), to: short(to),
-    daily: perDay(rows, from, to, "pv_kwh"), madeKwh: sum(rows, "pv_kwh"), homeKwh: home,
-    independencePct: independence(home, imp), importKwh: hasGrid ? imp : null,
+    daily: perDay(rows, from, to, "pv_kwh"), madeKwh: fig.made_kwh, homeKwh: home,
+    independencePct: fig.independence_pct, importKwh: hasGrid ? imp : null,
     bestDay, highestUse: best(rows, "load_kwh", short),
   };
 }
 
-/** The finished week, month or year before `today`, against the one before it. Null when it has no readings. */
-async function buildReport(p: Plant, period: Period, today: string, linkedOn?: string): Promise<Report | null> {
+/** The finished week, month or year before `today`, against the one before it. Null when it has no readings.
+ *  Counts every day the plant has data, as the app's periods do: a login linked again partway
+ *  through cuts nothing (SOLAR-723). reports_due still holds back a plant linked too few days ago. */
+async function buildReport(p: Plant, period: Period, today: string): Promise<Report | null> {
   let from: string, to: string, pFrom: string, pTo: string, label: string, prevLabel: string;
   const [y, m] = today.split("-").map(Number);
   if (period === "week") {
@@ -143,16 +150,14 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
     label = String(y - 1); prevLabel = String(y - 2);
   }
   const all = await dayEnergy(p.id, pFrom, to);
-  // A plant added partway through counts from the day it was added, not from its 60-day
-  // import, and has no earlier period of its own to compare with (SOLAR-305).
-  const start = linkedOn && linkedOn > from ? linkedOn : from;
-  const cur = all.filter((r) => r.period >= start && hasData(r));
-  const prev = start > from ? [] : all.filter((r) => r.period <= pTo && hasData(r));
+  const cur = all.filter((r) => r.period >= from && hasData(r));
+  const prev = all.filter((r) => r.period <= pTo && hasData(r));
   if (!cur.length) return null;
   const { tariff, hasGrid } = await plantCfg(p.id);
-  const made = sum(cur, "pv_kwh"), home = sum(cur, "load_kwh"), imp = sum(cur, "imp_kwh");
-  const pMade = sum(prev, "pv_kwh"), pHome = sum(prev, "load_kwh"), pImp = sum(prev, "imp_kwh");
-  const saved = (h: number, i: number) => Math.max(0, h - i) * tariff;
+  const fig = await spanFigures(p.id, from, to);
+  const pfig = prev.length ? await spanFigures(p.id, pFrom, pTo) : { made_kwh: 0, home_kwh: 0, import_kwh: 0, independence_pct: 0, saved_rand: null };
+  const made = fig.made_kwh, home = fig.home_kwh, imp = fig.import_kwh;
+  const pMade = pfig.made_kwh, pHome = pfig.home_kwh, pImp = pfig.import_kwh;
   const dayLabel = (d: string) => fmtDay(d, period === "week" ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short" });
   const days = perDay(cur, from, to, "pv_kwh");
   let daily: Report["daily"];
@@ -167,21 +172,22 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
       titles: dates.map((d, i) => `${dayLabel(d)}: ${days[i] == null ? "no data" : days[i] + " kWh"}`),
     };
   }
-  const hasPrev = prev.length > 0;
-  // History that starts after the period starts gets a note (SOLAR-273).
+  // the period before counts only with readings on 90% of its days, as the app's trends (D4)
+  const hasPrev = enoughToCompare(prev.length, Math.round((Date.parse(pTo) - Date.parse(pFrom)) / 86400e3) + 1);
+  // History that starts after the period starts gets a note (SOLAR-273); a gap after earlier days doesn't.
   const first = cur.reduce((d, r) => (r.period < d ? r.period : d), to);
   return {
-    ...(first > from ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }), partialWhy: start > from ? "added" as const : "history" as const } : {}),
+    ...(first > from && !prev.length ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }) } : {}),
     plantId: p.id, period, label, prevLabel, plant: p.name,
     madeKwh: made, homeKwh: home, importKwh: hasGrid ? imp : null, exportKwh: null,
-    independencePct: independence(home, imp), savedRand: tariff > 0 ? saved(home, imp) : null,
+    independencePct: fig.independence_pct, savedRand: tariff > 0 ? fig.saved_rand : null,
     change: hasPrev ? {
       made: pct(made, pMade), home: pct(home, pHome), import: pct(imp, pImp),
-      independence: pct(independence(home, imp), independence(pHome, pImp)),
-      ...(tariff > 0 ? { saved: pct(saved(home, imp), saved(pHome, pImp)) } : {}),
+      independence: pct(fig.independence_pct, pfig.independence_pct),
+      ...(tariff > 0 ? { saved: pct(fig.saved_rand ?? 0, pfig.saved_rand ?? 0) } : {}),
     } : {},
-    ...(hasPrev ? { was: { made: pMade, home: pHome, import: pImp, independence: independence(pHome, pImp),
-                           ...(tariff > 0 ? { saved: saved(pHome, pImp) } : {}) } } : {}),
+    ...(hasPrev ? { was: { made: pMade, home: pHome, import: pImp, independence: pfig.independence_pct,
+                           ...(tariff > 0 ? { saved: pfig.saved_rand ?? 0 } : {}) } } : {}),
     bestDay: best(cur, "pv_kwh", dayLabel), highestUse: best(cur, "load_kwh", dayLabel), daily,
   };
 }
@@ -192,12 +198,19 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
 async function historyPending(row: Row): Promise<boolean> {
   if (!row.user_id || !row.plant_id || local(row.tz).date > addDays(row.data.today, 2)) return false;
   const [{ data: link }, { data: cfg }, open] = await Promise.all([
-    db.from("plant_users").select("linked_at").eq("user_id", row.user_id).eq("plant_id", row.plant_id).maybeSingle(),
-    db.from("plant_config").select("backfill_next").eq("plant_id", row.plant_id).maybeSingle(),
+    db.rpc("plant_link", { p_user: row.user_id, p_plant: row.plant_id }),
+    db.rpc("history_jobs", { p_cmd: "loading", p_args: { plant: row.plant_id } }),
     historyOpen(row.user_id, row.plant_id),
   ]);
-  // Right after a link the import bookmark isn't set yet and reads as done.
-  return (link != null && Date.now() - Date.parse(link.linked_at) < 600e3) || cfg?.backfill_next != null || open;
+  // Right after a link the import isn't queued yet and reads as done.
+  return (link != null && Date.now() - Date.parse(link.linked_at) < 600e3) || cfg === true || open;
+}
+
+/** A report sums the screens' day rows (plants.day_energy): it waits until the job has the
+ *  day before the report's day with its last uploads (SOLAR-715). Two days on it goes anyway. */
+async function dayRowsPending(row: Row): Promise<boolean> {
+  if (!row.plant_id || !row.data.today || local(row.tz).date > addDays(row.data.today, 2)) return false;
+  return !(await rpc<boolean>("day_rows_ready", { p_plant: row.plant_id, p_day: addDays(row.data.today, -1) }));
 }
 
 /** The plant's 60-days email is still on its way (0263). */
@@ -221,11 +234,11 @@ async function historyWaits(row: Row): Promise<boolean> {
 // The runtime keeps the isolate for this after the response.
 const background = (p: Promise<unknown>) => (globalThis as any).EdgeRuntime?.waitUntil?.(p);
 
-/** Runs the day sync again for a plant whose link kick wrote no day totals. */
-const resync = (plant: number) => background(
-  db.functions.invoke(`sync-plant-energy?plant=${plant}`, { body: {} })
-    .then(({ error }) => { if (error) throw error; })
-    .catch((e) => noteError("history_resync_failed", e, { plant, hourly: true })));
+/** Asks History for a plant's kWh totals again when its link wrote none (SOLAR-686 H2). */
+const resync = (plant: number) => background((async () => {
+  const { error } = await db.rpc("history_jobs", { p_cmd: "totals_now", p_args: { plant } });
+  if (error) noteError("history_resync_failed", new Error(error.message), { plant, hourly: true });
+})());
 
 // ------------------------------------------------------------------- building
 
@@ -236,10 +249,14 @@ export type Row = {
 };
 
 /** The email for one queued row; null = nothing to say (an empty report), skip it. */
-async function build(r: Row): Promise<Email | null> {
+export async function build(r: Row): Promise<Email | null> {
   const d = r.data, tz = r.tz;
   const p: Plant = { id: r.plant_id ?? 0, name: r.plant_name || "your plant", tz };
   const ev = (e: PlantEvent, at: number | null) => plantEvent(p.name, p.id, e, at == null ? "today" : dayOf(at, tz));
+  if (d.billing) {
+    const m = accountMail({ ...d, key: r.kind } as MailInput);
+    return m && outboxMail(m, unsubUrl(r));
+  }
   switch (r.kind) {
     case "grid_down": return ev({ kind: "grid_down", at: hhmm(d.since, tz), from: d.from == null ? undefined : hhmm(d.from, tz), chargePct: d.chargePct ?? undefined }, d.since);
     case "grid_back": return ev({ kind: "grid_back", since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
@@ -256,7 +273,7 @@ async function build(r: Row): Promise<Email | null> {
       // Every inverter by serial with its last reading, so the owner sees which one stopped
       // (SOLAR-415, 0162). The whole plant's alert shows each one's own last time.
       const invs = await rpc<{ sn: string; last_dev: number | null }[]>("email_plant_inverters", { p_plant: p.id });
-      const stale = d.inverter ? String(r.key).split(":")[2] : null; // logger_stale:<plant>:<sn>:<last_dev>
+      const stale = d.inverter ? String(r.key).split(":").slice(2, -1).join(":") : null; // logger_stale:<plant>:<sn>:<last_dev>
       // One stopped: the others send ("null"). The whole plant stopped: each its own last time.
       // the one that stopped by serial, as in the list and its Readings back (SOLAR-560)
       return ev({ kind: "logger_stale", since: hhmm(d.since, tz), inverter: stale ? `Inverter ${stale}` : undefined,
@@ -264,7 +281,7 @@ async function build(r: Row): Promise<Email | null> {
           last: stale ? (i.sn === stale ? hhmm(d.since, tz) : null) : hhmm(i.last_dev ?? d.since, tz) })) }, d.since);
     }
     case "logger_back": {
-      const sn = d.inverter ? String(r.key).split(":")[2] : null; // logger_back:<plant>:<sn>:<last_dev>
+      const sn = d.inverter ? String(r.key).split(":").slice(2, -1).join(":") : null; // logger_back:<plant>:<sn>:<last_dev>
       return ev({ kind: "logger_back", since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
         inverter: sn ? `Inverter ${sn}` : undefined }, d.at);
     }
@@ -272,7 +289,7 @@ async function build(r: Row): Promise<Email | null> {
     case "needs_relink": return loginEvent({ kind: "needs_relink", plants: d.plants ?? (r.plant_name ? [r.plant_name] : []),
       at: d.since == null ? undefined : hhmm(d.since, tz) }, p.id, d.since == null ? "today" : dayOf(d.since, tz));
     case "relinked": return loginEvent({ kind: "relinked", plants: d.plants ?? [], since: d.since == null ? undefined : hhmm(d.since, tz), at: hhmm(d.at, tz),
-      lasted: lasted(d.since, d.at) }, p.id, dayOf(d.at, tz));
+      lasted: lasted(d.since, d.at), login: d.login ?? undefined, plant: d.plant ?? undefined }, p.id, dayOf(d.at, tz));
     case "share_removed": return loginEvent({ kind: "share_removed", plants: d.plants ?? [] }, p.id);
     case "plant_off_login": return loginEvent({ kind: "plant_off_login", plants: d.plants ?? [], login: d.login ?? undefined }, p.id);
     case "share_down": return loginEvent({ kind: "share_down", plants: d.plants ?? [], at: hhmm(d.since, tz) }, p.id, dayOf(d.since, tz));
@@ -283,9 +300,7 @@ async function build(r: Row): Promise<Email | null> {
     case "welcome": return welcome();
     case "history": { const h = await buildHistory(p); return h && historySynced(h); }
     case "report_week": case "report_month": case "report_year": {
-      const { data: pu } = await db.from("plant_users").select("linked_at").eq("user_id", r.user_id).eq("plant_id", r.plant_id).maybeSingle();
-      const linkedOn = pu?.linked_at ? new Date(pu.linked_at).toLocaleDateString("en-CA", { timeZone: tz }) : undefined;
-      const rep = await buildReport(p, r.kind.slice(7) as Period, d.today, linkedOn);
+      const rep = await buildReport(p, r.kind.slice(7) as Period, d.today);
       return rep && report(rep);
     }
     case "account_deleted": return accountDeleted(r.to_email);
@@ -308,30 +323,29 @@ const refused = (status: number) => status === 400 || status === 422;
 // Feedback (SOLAR-428): a reply goes to the user who sent it, with their screenshot attached.
 type Out = { row: Row; mail: Email };
 const fb = (o: Out) => o.row.kind === "feedback";
+// A billing reminder (free week, history delete) carries the reminders switch's page, one click (SOLAR-569).
+const unsubUrl = (r: Row) => r.data.reminder && r.unsub_token ? `${APP}/unsubscribe.html?t=${r.unsub_token}&k=reminders` : undefined;
 const payload = (o: Out) => {
-  return { from: senderFor(o.row.kind), reply_to: fb(o) && o.row.data.email ? o.row.data.email : REPLY_TO, to: [o.row.to_email],
+  const d = o.row.data, unsub = unsubUrl(o.row);
+  return { from: d.billing ? (d.reminder ? FROM_HELLO : FROM_BILLING) : senderFor(o.row.kind),
+           reply_to: fb(o) && d.email ? d.email : REPLY_TO, to: [o.row.to_email],
            subject: o.mail.subject, html: o.mail.html, text: o.mail.text,
-           ...(fb(o) && o.row.data.image ? { attachments: [{ filename: "screenshot.jpg", content: o.row.data.image }] } : {}) };
+           ...(fb(o) && d.image ? { attachments: [{ filename: "screenshot.jpg", content: d.image }] } : {}),
+           ...(unsub ? { headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } } : {}) };
 };
-
-async function post(url: string, body: unknown, key: string): Promise<{ status: number; error?: string; retryAfter?: string | null }> {
-  // A network failure comes back as a status too, so the rows are retried.
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify(body),
-    });
-    return res.ok ? { status: res.status } : { status: res.status, error: `resend ${res.status}: ${(await res.text()).slice(0, 200)}`,
-                                               retryAfter: res.headers.get("Retry-After") };
-  } catch (e) {
-    return { status: 0, error: `resend: ${e instanceof Error ? e.message : e}` };
-  }
-}
 
 // Resend allows a few calls a second; batches of up to 100 keep a burst inside it. One pace
 // for every Resend call in a run; a 429 holds them all until its Retry-After (SOLAR-645).
-const pacer = new Pacer(PACE_MS);
+const pacer = new Pacer(START_GAP_MS);
+
+/** One call under the run's pace: each reply's rate-limit headers set the gap to the next
+ *  call (F14); a 429 holds every lane until its Retry-After. */
+async function paced(postFn: Post, url: string, o: { id: number; payload: unknown }, key: string) {
+  const out = await sendOutboxOne(postFn, url, o, key);
+  pacer.learn(out.rate);
+  if (out.status === 429) pacer.hold(out.retryAfter);
+  return out;
+}
 
 // ------------------------------------------------------------------- pop-ups
 
@@ -418,61 +432,6 @@ export async function outboxPushPass(deadline: number, call: Rpc = rpc, send: De
   return count;
 }
 
-// ------------------------------------------------------------------- billing outbox (SOLAR-641)
-
-// billing.outbox (0247): billing, free-week and history emails. outbox_take hands over the rows
-// due with the account's state read now (stale ones are dropped there by each kind's guard);
-// the words come from the text catalog; a receipt reads its frozen bill.
-type OutboxRow = MailInput & { id: number; user: string; email: string; unsub_token: string | null; reminder: boolean };
-const OUTBOX_BATCH = 50;
-/** Takes due rows while before `until`; sends until `deadline`. */
-export async function outboxPass(until: number, deadline = until) {
-  const count = { sent: 0, failed: 0, retried: 0 };
-  await rpc("billing_jobs", { p_cmd: "outbox_sweep" }).catch((e) => noteError("outbox_sweep_failed", e, { hourly: true }));
-  while (Date.now() < until) {
-    const rows = await rpc<OutboxRow[]>("billing_jobs", { p_cmd: "outbox_take", p_args: { limit: OUTBOX_BATCH } });
-    if (!rows.length) break;
-    const outs: { row: OutboxRow; payload: Record<string, unknown> }[] = [];
-    for (const row of rows) {
-      const m = accountMail(row);
-      if (!m) {
-        await rpc("billing_jobs", { p_cmd: "outbox_done", p_args: { id: row.id, ok: false, error: "nothing to say" } });
-        count.failed++;
-        continue;
-      }
-      const unsub = row.unsub_token ? `${APP}/unsubscribe.html?t=${row.unsub_token}&k=reminders` : undefined;
-      const e = outboxMail(m, unsub);
-      outs.push({ row, payload: { from: row.reminder ? FROM_HELLO : FROM_BILLING, reply_to: REPLY_TO, to: [row.email],
-        subject: e.subject, html: e.html, text: e.text,
-        ...(row.reminder && unsub ? { headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } } : {}) } });
-    }
-    // One call per email under its row's own key: a retry after a lost answer, whatever else
-    // is due then, is answered from the first send and sends nothing twice.
-    let stop = false;
-    for (const o of outs) {
-      // left leased: sent on a later pass. No slot (a 429 held past the deadline): take no more.
-      if (stop) break;
-      if (!await pacer.slot(deadline)) { stop = true; break; }
-      const res = await sendOutboxOne(post, RESEND_URL, { id: o.row.id, payload: o.payload });
-      const limited = res.status === 429;
-      if (limited) pacer.hold(res.retryAfter);
-      const ok = !res.error;
-      // Resend refused the email itself (400, 422): given up; a 429 after its Retry-After, not
-      // counted as a try (0257); anything else in 5 minutes
-      const retry_s = ok || refused(res.status) ? null : limited ? Math.ceil(retryAfterMs(res.retryAfter, Date.now()) / 1000) : 300;
-      await rpc("billing_jobs", { p_cmd: "outbox_done", p_args: { id: o.row.id, ok, error: res.error ?? null, retry_s, refund: limited } });
-      if (ok) {
-        count.sent++;
-        await track("account_email_sent_done", o.row.user, `outbox:${o.row.id}`, new Date().toISOString(), { kind: o.row.key }).catch(() => {});
-      } else if (retry_s) count.retried++;
-      else { count.failed++; noteError("email_failed", new Error(`outbox ${o.row.key} ${o.row.id}: ${res.error}`), { user: o.row.user, hourly: true }); }
-      if (res.error && !refused(res.status)) stop = true;
-    }
-    if (stop) break;
-  }
-  return count;
-}
-
 // ------------------------------------------------------------------- emails, outbox (SOLAR-645 steps 4, 5)
 
 // msg_email_take (0262) leases due rows of one lane under one claim, after the guard at send
@@ -516,6 +475,9 @@ export const bulkHold: Hold = async (row) => {
   if (row.kind.startsWith("report_") && await historyPending(row)) {
     return { hold_s: 600, error: "waits for history" };
   }
+  if (row.kind.startsWith("report_") && await dayRowsPending(row)) {
+    return { hold_s: 600, error: "waits for day rows" };
+  }
   if (row.kind === "history" && row.plant_id && await historyWaits(row)) {
     resync(row.plant_id);
     return { hold_s: 600, error: "waits for day totals" };
@@ -523,27 +485,38 @@ export const bulkHold: Hold = async (row) => {
   return null;
 };
 
-/** One Resend answer for the rows of one call. A 429 holds the pace; Resend in trouble (not a
+/** One Resend answer for the rows of one call (paced() has held the pace on a 429). Resend in trouble (not a
  *  refusal, nor a 409 still in progress) stops the pass. keep: the call may have gone. */
 function answer(ctx: Ctx, ids: number[], out: Awaited<ReturnType<Post>>, keep: boolean, what: string,
                 user: string | null = null): MsgResult[] {
   if (!out.error) return ids.map((id) => ({ id, code: out.status }));
-  if (out.status === 429) {
-    pacer.hold(out.retryAfter);
-    noteError("resend_429", new Error(out.error), { hourly: true });
-  } else if (refused(out.status)) noteError("email_failed", new Error(`${what}: ${out.error}`), { user, hourly: true });
-  else noteError(`resend_${out.status || "network"}`, new Error(out.error), { hourly: true });
+  if (out.status === 429) noteError("mail_service_429", new Error(out.error), { hourly: true });
+  else if (refused(out.status)) noteError("email_failed", new Error(`${what}: ${out.error}`), { user, hourly: true });
+  else noteError(`mail_service_${out.status || "network"}`, new Error(out.error), { hourly: true });
   if (!refused(out.status) && out.status !== 409) ctx.stop = true;
   const retry_s = out.retryAfter ? Math.ceil(retryAfterMs(out.retryAfter, Date.now()) / 1000) : undefined;
   return ids.map((id) => ({ id, code: out.status, error: out.error, ...(retry_s !== undefined ? { retry_s } : {}),
                             ...(keep ? { keep: true } : {}) }));
 }
 
-/** A row alone, under ms-<id>. */
-async function sendAlone(ctx: Ctx, b: Built): Promise<MsgResult> {
-  if (ctx.stop || !await pacer.slot(ctx.deadline)) { ctx.stop = true; return { id: b.m.id, untried: true }; }
-  const out = await sendOutboxOne(ctx.postFn, RESEND_URL, { id: b.m.id, payload: payload(b) }, msgKey(b.m.id));
-  return answer(ctx, [b.m.id], out, false, `${b.m.kind} outbox ${b.m.id}`, b.m.user_id)[0];
+/** One email call for one row under `key`. keep: the row stays bound to its key. */
+async function sendOne(ctx: Ctx, b: Built, key: string, keep: boolean): Promise<MsgResult> {
+  if (ctx.stop || !await pacer.slot(ctx.deadline)) { ctx.stop = true; return { id: b.m.id, untried: true, ...(keep ? { keep: true } : {}) }; }
+  const out = await paced(ctx.postFn, RESEND_URL, { id: b.m.id, payload: payload(b) }, key);
+  return answer(ctx, [b.m.id], out, keep, `${b.m.kind} outbox ${b.m.id}`, b.m.user_id)[0];
+}
+
+/** A row alone, under ms-<id>, saved on the row first (SOLAR-682): a retry after a lost
+ *  answer goes alone under it again, never in a batch under another key. from: the batch key
+ *  it held, when that batch was refused and so none of it went. */
+async function sendAlone(ctx: Ctx, b: Built, from: string | null = null): Promise<MsgResult> {
+  try {
+    await ctx.call("msg_email_bind", { p_claim: b.m.claim, p_key: msgKey(b.m.id), p_ids: [b.m.id], ...(from ? { p_from: from } : {}) });
+  } catch (e) {
+    noteError("msg_email_bind_failed", e, { hourly: true });
+    return { id: b.m.id, untried: true };
+  }
+  return sendOne(ctx, b, msgKey(b.m.id), true);
 }
 
 /** One group: new rows (key null), or rows bound to `key` by an earlier call. A bound row
@@ -580,7 +553,13 @@ async function sendGroup(ctx: Ctx, g: MsgEmail[], key: string | null): Promise<M
   }
   if (!built.length) return res;
   if (Date.now() > ctx.deadline) return [...res, ...back(built.map((b) => b.m))];
-  // a bound row alone still goes in a batch call under its key, never under ms-<id>
+  // a row bound to its own key (ms-<id>, or ob-<id> from the old billing outbox) goes alone under
+  // it; a batch's rows go again in a batch call under the batch's key, never under ms-<id>
+  if (bound && !key!.startsWith("mb-")) {
+    const one: MsgResult[] = [];
+    for (const b of built) one.push(await sendOne(ctx, b, key!, true));
+    return [...res, ...one];
+  }
   if (!bound && built.length === 1) return [...res, await sendAlone(ctx, built[0])];
   if (!await pacer.slot(ctx.deadline)) { ctx.stop = true; return [...res, ...back(built.map((b) => b.m))]; }
   const ids = built.map((b) => b.m.id);
@@ -593,11 +572,11 @@ async function sendGroup(ctx: Ctx, g: MsgEmail[], key: string | null): Promise<M
       return [...res, ...back(built.map((b) => b.m))];
     }
   }
-  const out = await sendOutboxOne(ctx.postFn, `${RESEND_URL}/batch`, { id: ids[0], payload: built.map(payload) }, k);
+  const out = await paced(ctx.postFn, `${RESEND_URL}/batch`, { id: ids[0], payload: built.map(payload) }, k);
   // Refused: Resend sent none of them. Each alone, so a bad address fails only itself.
   if (refused(out.status)) {
     const one: MsgResult[] = [];
-    for (const b of built) one.push(await sendAlone(ctx, b));
+    for (const b of built) one.push(await sendAlone(ctx, b, k));
     return [...res, ...one];
   }
   return [...res, ...answer(ctx, ids, out, true, `batch ${k}`)];
@@ -652,16 +631,7 @@ export const msgBulkPass = (until: number, deadline = until) =>
 export async function trackSent(row: Row, send = track) {
   if (!row.user_id) return;
   const id = String(row.id), at = new Date().toISOString();
-  if (row.kind === "winback") await send("winback_email_sent_done", row.user_id, id, at, { plan: row.data.from });
-  // SOLAR-243: a paid plan ended. Each email goes once per end: a cancel that ran
-  // out (winback, 0144) or a failed payment that ended it (bill_free).
-  if (row.kind === "winback" || row.kind === "bill_free") {
-    await send("plan_cancelled", row.user_id, id, at, { plan: row.data.from, reason: row.kind === "winback" ? "cancelled" : "unpaid" });
-  }
-  // SOLAR-475
-  if (row.kind === "report_week" && row.data.freeWeekEnds === true) await send("free_week_ended_email_sent_done", row.user_id, id, at, {});
-  // SOLAR-552, SOLAR-559
-  if (row.kind.startsWith("unpaid_")) await send(`${row.kind}_email_sent_done`, row.user_id, id, at, {});
+  if (row.data.billing) await send("account_email_sent_done", row.user_id, `msg:${id}`, at, { kind: row.kind });
   // SOLAR-319
   if (row.kind === "need_a_hand") await send("need_a_hand_email_sent_done", row.user_id, id, at, { choose: row.data?.choose === true });
   // SOLAR-474
@@ -669,10 +639,17 @@ export async function trackSent(row: Row, send = track) {
 }
 
 /** What only the clock can tell: no readings, SunSynk, reports. */
-export const sweep = () => rpc<Record<string, unknown>>("email_sweep").catch((e) => {
-  noteError("email_sweep_failed", e, { hourly: true });
-  return { error: String(e?.message ?? e) };
-});
+export const sweep = async () => {
+  const billing = await rpc("billing_jobs", { p_cmd: "outbox_sweep" }).catch((e) => {
+    noteError("outbox_sweep_failed", e, { hourly: true });
+    return { error: String(e?.message ?? e) };
+  });
+  const alerts = await rpc<Record<string, unknown>>("email_sweep").catch((e) => {
+    noteError("email_sweep_failed", e, { hourly: true });
+    return { error: String(e?.message ?? e) };
+  });
+  return { alerts, billing };
+};
 
 // All of notify-email and notify-push in one call (the cron job until 0257).
 async function run(dry: boolean, push: boolean) {
@@ -689,20 +666,16 @@ async function run(dry: boolean, push: boolean) {
     noteError("msg_email_pass_failed", e, { hourly: true });
     return { error: String(e?.message ?? e) };
   });
-  const outbox = await outboxPass(started + BUDGET_MS + 5_000).catch((e) => {
-    noteError("outbox_pass_failed", e, { hourly: true });
-    return { error: String(e?.message ?? e) };
-  });
   const bulk = await msgBulkPass(started + BUDGET_MS + 5_000).catch((e) => {
     noteError("msg_email_bulk_failed", e, { hourly: true });
     return { error: String(e?.message ?? e) };
   });
-  return { live: true, swept, alerts, outbox, bulk, pushed: await pushes() };
+  return { live: true, swept, alerts, bulk, pushed: await pushes() };
 }
 
 // Every template from one plant's real numbers; event values are samples.
 async function renderAll(plantId: number, today?: string) {
-  const { data: pu } = await db.from("plant_users").select("plant_name").eq("plant_id", plantId).limit(1).maybeSingle();
+  const { data: pu } = await db.rpc("plant_link", { p_user: null, p_plant: plantId });
   if (!pu) throw new Error(`no users on plant ${plantId}`);
   const p: Plant = { id: plantId, name: pu.plant_name || "your plant", tz: await rpc<string>("plant_tz", { p_plant: plantId }) };
   const now = Math.floor(Date.now() / 1000);
@@ -731,7 +704,7 @@ async function renderAll(plantId: number, today?: string) {
   ];
   for (const [name, e] of ev) out[name] = plantEvent(p.name, p.id, e);
   out["reconnect"] = loginEvent({ kind: "needs_relink", plants: [p.name, "Second plant"], at: hhmm(now - 1500, p.tz) }, p.id);
-  out["reconnected"] = loginEvent({ kind: "relinked", plants: [p.name, "Second plant"], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now) }, p.id);
+  out["reconnected"] = loginEvent({ kind: "relinked", plants: [p.name, "Second plant"], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now), login: "you@example.com", plant: p.name }, p.id);
   out["sharing-stopped"] = loginEvent({ kind: "share_removed", plants: [p.name] }, p.id);
   out["plant-off-login"] = loginEvent({ kind: "plant_off_login", plants: [p.name], login: "you@example.com" }, p.id);
   out["share-no-readings"] = loginEvent({ kind: "share_down", plants: [p.name], at: hhmm(now - 1500, p.tz) }, p.id);
@@ -746,7 +719,7 @@ if (import.meta.main) serve("notify", async (req) => {
   try {
     if (url.searchParams.get("render") === "all") return json(await renderAll(Number(url.searchParams.get("plant")), url.searchParams.get("today") ?? undefined));
     const dryParam = url.searchParams.get("dry") === "1";
-    const dry = !LIVE || !RESEND_KEY || dryParam;
+    const dry = !LIVE || !EMAIL_READY || dryParam;
     return json(await run(dry, !!VAPID_KEYS && LIVE && !dryParam));
   } catch (e) {
     await reportError("notify", e);

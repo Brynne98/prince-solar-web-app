@@ -1,0 +1,20 @@
+CREATE OR REPLACE FUNCTION plants.day_flows_raw(p_plant bigint, p_day date)
+ RETURNS double precision[]
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select array[coalesce(sum(f.pv_home), 0), coalesce(sum(f.pv_batt), 0), coalesce(sum(f.pv_grid), 0),
+               coalesce(sum(f.batt_home), 0), coalesce(sum(f.batt_grid), 0), coalesce(sum(f.grid_home), 0),
+               coalesce(sum(f.grid_batt), 0)]::double precision[]
+    from public.q_day_agg(p_plant, p_day, null) q
+    cross join lateral (select greatest(0, coalesce(q.pv_w, 0))::float8 as pv, greatest(0, coalesce(q.load_w, 0))::float8 as load,
+                               greatest(0, coalesce(q.batt_w, 0))::float8 as chg, greatest(0, -coalesce(q.batt_w, 0))::float8 as dis,
+                               greatest(0, coalesce(q.grid_w, 0))::float8 as imp, greatest(0, -coalesce(q.grid_w, 0))::float8 as exp) v
+    cross join lateral (select least(v.pv, v.load) as ph) a
+    cross join lateral (select least(v.pv - a.ph, v.chg) as pb, least(v.load - a.ph, v.dis) as bh) b
+    cross join lateral (select least(v.load - a.ph - b.bh, v.imp) as gh, least(v.pv - a.ph - b.pb, v.exp) as pg) c
+    cross join lateral (select a.ph / 12000.0 as pv_home, b.pb / 12000.0 as pv_batt, c.pg / 12000.0 as pv_grid,
+                               b.bh / 12000.0 as batt_home, least(v.dis - b.bh, v.exp - c.pg) / 12000.0 as batt_grid,
+                               c.gh / 12000.0 as grid_home, greatest(0, least(v.imp - c.gh, v.chg - b.pb)) / 12000.0 as grid_batt) f
+$function$;

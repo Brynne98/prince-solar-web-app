@@ -26,8 +26,7 @@ const cur = (await (await fetch(`${API}/rest/v1/plant_config?plant_id=eq.6004`, 
 const SETTINGS = ["tariff_import", "battery_reserve_pct", "battery_reserve_confirmed", "battery_kwh", "battery_groups", "system_kwp", "panel_groups"];
 let r = await patch(jwt, 6004, Object.fromEntries(SETTINGS.map(k => [k, cur[k]])));
 check(r.status === 200 && r.row?.updated_by === s.user.id, `settings save, updated_by set by the trigger (${r.status})`);
-for (const body of [{ backfill_next: "2020-01-01", backfill_until: "2026-01-01" }, { backfill_tries: 0 }, { temp_next: null, temp_tries: 0 },
-  { has_battery: true, has_grid: true }, { features_source: "detected" }, { batt_positive_means: "charging" }, { batt_sign_source: "detected" },
+for (const body of [{ has_battery: true, has_grid: true }, { features_source: "detected" }, { batt_positive_means: "charging" }, { batt_sign_source: "detected" },
   { battery_banks: "shared" }, { tariff_export: 1.25 }, { timezone: "UTC" }, { currency: "USD" }, { updated_by: null },
   { tariff_import: cur.tariff_import, has_grid: false }]) {
   r = await patch(jwt, 6004, body);

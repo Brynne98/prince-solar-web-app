@@ -47,3 +47,32 @@ assert.equal(mins.filter((ts) => isPlantsMinute(id, ts)).length, 1);
 assert.equal(mins.filter((ts) => isListMinute(id, ts) && isPlantsMinute(id, ts)).length, 0);
 
 console.log('poll-minutes-test: ok');
+
+// The reader call's minute (SOLAR-711): the one the call names, never the clock at arrival.
+{
+  const { callMinute, shardSpec } = await import('../supabase/functions/poll/minutes.mts');
+  const m = 1_764_547_200; // a minute, epoch seconds
+  const spec = (b) => shardSpec({ shard: 0, shards: 1, delay_ms: 2000, ...b });
+  // early: 10 s ahead, logs its own minute
+  assert.deepEqual(callMinute(spec({ ts: m }), (m - 10) * 1000), { ts: m, ahead: true });
+  // a little late (the round-minute crowd): still its minute
+  assert.deepEqual(callMinute(spec({ ts: m }), (m + 7) * 1000), { ts: m, ahead: false });
+  // over 60 s late: reads nothing, never the minute it arrived in
+  const late = callMinute(spec({ ts: m }), (m + 65) * 1000);
+  assert.equal(late.ts, m); assert.ok(late.skip);
+  assert.ok(callMinute(spec({ ts: m }), (m + 51) * 1000).skip);
+  // far ahead: reads nothing
+  assert.ok(callMinute(spec({ ts: m }), (m - 71) * 1000).skip);
+  // no ts (a one-login run, the old schedule): the minute it arrives in
+  assert.deepEqual(callMinute(spec({}), (m + 3) * 1000 + 400), { ts: m, ahead: false });
+  // ... and is never too late (a one-login run at 55 s)
+  assert.deepEqual(callMinute(spec({}), (m + 55) * 1000), { ts: m, ahead: false });
+  // a ts off the minute, or null, is no ts
+  assert.equal(spec({ ts: m + 5 }).ts, undefined);
+  assert.equal(spec({ ts: null }).ts, undefined);
+  // recall: true or "early"; anything else is a plain call
+  assert.equal(spec({ recall: true }).recall, true);
+  assert.equal(spec({ recall: 'early' }).recall, true);
+  assert.equal(spec({ recall: 'yes' }).recall, false);
+  assert.equal(spec({}).delayMs, 2000);
+}

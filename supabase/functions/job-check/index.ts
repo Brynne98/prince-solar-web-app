@@ -1,36 +1,47 @@
 // `job-check` (SOLAR-428): every 5 minutes from pg_cron (0180). Reads job_check_inputs(),
-// judges each check, saves the ones whose state flipped and sends PostHog
-// job_check_failed / job_check_recovered for them, distinct id edge:<job>. Each run also
-// sends job_check_ran, so a PostHog alert hears when the check itself stops.
-import { db, denyUnlessServer } from "../_shared/sunsynk.ts";
-import { noteError, serve, track } from "../_shared/errors.ts";
+// judges each check and saves the ones whose state flipped (private.job_checks, read by the admin
+// health page, SOLAR-712). The one alarm is Better Stack's job_check heartbeat (SOLAR-711): /fail
+// while any check fails, and no beat at all when job-check, pg_cron, pg_net or the database stops.
+// A timed job or call fails a check only when its next run fails too; the other checks are work
+// pending past a limit.
+import { heartbeat } from "../_shared/heartbeat.ts";
+import { db } from "../_shared/db.ts";
+import { denyUnlessServer } from "../_shared/server.ts";
+import { noteError, serve } from "../_shared/errors.ts";
 
-type Job = { job: string; schedule: string; active: boolean; last_start: string | null; last_status: string | null; last_end: string | null; message: string };
+// prev_status: the run before the last (SOLAR-711)
+type Job = { job: string; schedule: string; active: boolean; last_start: string | null; last_status: string | null;
+             prev_status?: string | null; last_end: string | null; message: string };
 type Inputs = {
   now: string;
   shards: { shard: number; last_at: string | null }[];
   jobs: Job[];
   calls?: Call[];
-  sunsynk: { calls: number; failed: number; since: string | null };
-  email: { waiting: number; oldest_due: string | null };
+  vendor: { calls: number; failed: number; since: string | null };
+  /** kinds with rows no msg.kinds row routes (SOLAR-672): email still queued, pop-up never handled */
+  unset_kinds: { channel: string; kind: string; waiting: number; oldest: string }[];
   checks: Record<string, { failing: boolean; since: string }>;
   signin?: Record<string, number> | null;
   /** billing.alerts() (0246); null when it could not be read */
   billing?: BillingAlert[] | null;
   /** job_check_partitions() (0249): whole UTC days from today each table covers; null when not read */
   partitions?: { table: string; days: number }[] | null;
-  /** job_check_push() (0257): pop-ups due over 5 minutes and not sent; null when not read */
-  push?: { waiting: number; oldest: string | null } | null;
   /** job_check_msg() (0261): per outbox channel and lane in use; null when not read */
   msg?: MsgLane[] | null;
+  /** history.stuck() (SOLAR-686 H10): the History queue stopped; null when not read */
+  history?: { waiting: number; last_step_at: string | null; stuck: boolean } | null;
+  /** reader groups reader_watch called again in the last hour (SOLAR-690) */
+  reader_recalls?: number;
 };
+// more re-calls than this in an hour: the cause of the late starts is back (SOLAR-690)
+export const RECALLS_PER_HOUR = 5;
 type MsgLane = { channel: string; lane: string; queued: number; oldest: string | null; expired: number; n429: number };
 // An outbox row queued longer than this, or any that expired in the last hour, fails its lane.
 export const MSG_STUCK_MS = 5 * 60_000;
 type BillingAlert = { kind: string; ref: string } & Record<string, unknown>;
 // Every kind billing.alerts() can list, so each one also recovers when its list empties.
 export const BILLING_ALERTS = ["attempt_pending", "refund_failed", "outbox_backlog", "history_unprotected",
-  "many_switches", "job_quiet"];
+  "many_switches", "job_quiet", "offer_over_cap", "event_unprocessed"];
 // A function pg_cron calls through private.call_fn (0181): its last answered call per shard.
 type Call = { fn: string; failing: boolean | null; result: string | null; error: string | null; last_call: string | null; failed_1h: number };
 type Verdict = { name: string; job: string; failing: boolean | null; detail: Record<string, unknown> };
@@ -112,24 +123,29 @@ export function judge(i: Inputs): Verdict[] {
   for (const j of i.jobs) {
     if (!j.active) continue;
     const due = lastFire(j.schedule, now - CRON_GRACE_MS);
-    const missed = due != null && j.last_start != null && Date.parse(j.last_start) < due - 30_000;
+    // missed: no start at its last two fires, so one late start isn't an alarm (SOLAR-711) and a
+    // schedule moved since its last start (a fire that never existed) isn't one either
+    const prev = due == null ? null : lastFire(j.schedule, due - 60_000);
+    const missed = prev != null && j.last_start != null && Date.parse(j.last_start) < prev - 30_000;
     const failed = j.last_status === "failed";
-    out.push({ name: `cron:${j.job}`, job: j.job, failing: failed || missed,
+    // one failed run keeps the state; the next one failing too fails the check (SOLAR-711)
+    out.push({ name: `cron:${j.job}`, job: j.job, failing: missed || (failed ? (j.prev_status === "failed" ? true : null) : false),
                detail: { reason: failed ? "failed" : missed ? "missed" : null, schedule: j.schedule,
                          last_start: j.last_start, ...(failed ? { message: j.message } : {}),
                          ...(missed ? { due: new Date(due!).toISOString() } : {}) } });
   }
-  // A timed call that failed or timed out (SOLAR-472). null: no answered call yet, keep the state.
+  // A timed call that failed or timed out (SOLAR-472), the call before it too (SOLAR-711, fn_call_states).
+  // null: no answered call yet, or only one bad one: keep the state.
   for (const c of i.calls ?? []) {
     out.push({ name: `call:${c.fn}`, job: c.fn, failing: c.failing,
                detail: { result: c.result, last_call: c.last_call, failed_last_hour: c.failed_1h,
                          ...(c.failing && c.error ? { error: c.error } : {}) } });
   }
-  const { calls, failed } = i.sunsynk;
+  const { calls, failed } = i.vendor;
   const share = calls > 0 ? failed / calls : 0;
   // Under 20 calls the share says little: the state stays as it was.
-  out.push({ name: "sunsynk", job: "sunsynk", failing: calls < 20 ? null : share >= 0.2 ? true : share < 0.1 ? false : null,
-             detail: { calls, failed, failed_share: Math.round(share * 1000) / 1000, since: i.sunsynk.since } });
+  out.push({ name: "vendor", job: "vendor", failing: calls < 20 ? null : share >= 0.2 ? true : share < 0.1 ? false : null,
+             detail: { calls, failed, failed_share: Math.round(share * 1000) / 1000, since: i.vendor.since } });
   // Failing while a sign-in email sent in the last hour bounced or was refused. Infobip not
   // answering (i.signin null) keeps the state.
   if (i.signin) {
@@ -138,12 +154,10 @@ export function judge(i: Inputs): Verdict[] {
     out.push({ name: "signin-email", job: "signin-email", failing: failed > 0,
                detail: { failed_last_hour: failed, sent_last_hour: sent, statuses: i.signin } });
   }
-  out.push({ name: "email-queue", job: "notify-email", failing: i.email.waiting > 0,
-             detail: { waiting: i.email.waiting, oldest_due: i.email.oldest_due } });
-  // notify-push answering but sending nothing (SOLAR-645). Not read (null) keeps the state.
-  if (i.push) {
-    out.push({ name: "push-queue", job: "notify-push", failing: i.push.waiting > 0,
-               detail: { waiting: i.push.waiting, oldest: i.push.oldest } });
+  // A kind with no msg.kinds row for a channel: nothing sends it (SOLAR-672). Stuck sends are msg:*.
+  for (const ch of ["email", "push"]) {
+    const kinds = i.unset_kinds.filter((k) => k.channel === ch);
+    out.push({ name: `kind-not-set-up:${ch}`, job: `notify-${ch}`, failing: kinds.length > 0, detail: { kinds } });
   }
   // Message outbox (SOLAR-645): one check per channel and lane. Not read (null) keeps the state.
   for (const m of i.msg ?? []) {
@@ -165,9 +179,14 @@ export function judge(i: Inputs): Verdict[] {
     out.push({ name: `partitions:${p.table}`, job: "ensure-partitions", failing: p.days < PARTITION_MIN_DAYS,
                detail: { days_covered: p.days, needed: PARTITION_MIN_DAYS } });
   }
+  // History's queue (SOLAR-686 H10): work due for 30 minutes and no step ended in 30 minutes.
+  if (i.reader_recalls != null) out.push({ name: "reader-watch", job: "poll", failing: i.reader_recalls > RECALLS_PER_HOUR,
+                                          detail: { recalls_last_hour: i.reader_recalls } });
+  if (i.history) out.push({ name: "history-queue", job: "history", failing: i.history.stuck,
+                            detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
   // A failing check whose shard or job is gone (fewer shards, job unscheduled) clears.
   for (const [name, c] of Object.entries(i.checks)) {
-    if (c.failing && name !== "signin-email" && name !== "push-queue" && !(name.startsWith("msg:") && !i.msg) && !name.startsWith("billing:") && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
+    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !name.startsWith("billing:") && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
       const job = name.startsWith("poll:") ? "poll" : name.startsWith("msg:push:") ? "notify-push"
         : name.startsWith("msg:") ? "notify-email" : name.replace(/^(cron|call):/, "");
       out.push({ name, job, failing: false, detail: { gone: true } });
@@ -195,10 +214,10 @@ if (import.meta.main) serve("job-check", async (req) => {
     noteError("job_check_partitions", e, { hourly: true });
     return null;
   }) as Inputs["partitions"];
-  i.push = await rpc("job_check_push").catch((e) => {
-    noteError("job_check_push", e, { hourly: true });
+  i.history = await rpc("history_jobs", { p_cmd: "stuck" }).catch((e) => {
+    noteError("job_check_history", e, { hourly: true });
     return null;
-  }) as Inputs["push"];
+  }) as Inputs["history"];
   i.msg = await rpc("job_check_msg").catch((e) => {
     noteError("job_check_msg", e, { hourly: true });
     return null;
@@ -206,20 +225,12 @@ if (import.meta.main) serve("job-check", async (req) => {
   const verdicts = judge(i);
   const changes = verdicts.filter((v) => v.failing != null && v.failing !== (i.checks[v.name]?.failing ?? false));
   if (changes.length) await rpc("job_check_save", { p_changes: changes.map(({ name, failing, detail }) => ({ name, failing, detail })) });
-  const at = i.now;
-  await Promise.all([
-    ...changes.map((v) => {
-      const since = i.checks[v.name]?.since;
-      return v.failing
-        ? track("job_check_failed", `edge:${v.job}`, `${v.name}:${at}`, at, { check: v.name, job: v.job, ...v.detail, $process_person_profile: false })
-        : track("job_check_recovered", `edge:${v.job}`, `${v.name}:${at}`, at, {
-            check: v.name, job: v.job, ...v.detail, $process_person_profile: false,
-            minutes_down: since ? Math.round((Date.parse(at) - Date.parse(since)) / 60_000) : null });
-    }),
-    track("job_check_ran", "edge:job-check", `ran:${at.slice(0, 16)}`, at, {
-      failing: verdicts.filter((v) => v.failing ?? i.checks[v.name]?.failing).map((v) => v.name),
-      $process_person_profile: false }),
-  ]);
+  // F12: a check failing now pages through job-check's heartbeat; no beat at all pages too
+  // a check not judged this run (its input failed to read) keeps its stored state
+  const judged = new Set(verdicts.map((v) => v.name));
+  const failing = verdicts.some((v) => v.failing ?? i.checks[v.name]?.failing)
+    || Object.entries(i.checks).some(([n, c]) => !judged.has(n) && c?.failing);
+  await heartbeat("job_check", !failing);
   return new Response(JSON.stringify({ changes: changes.map((v) => ({ name: v.name, failing: v.failing })) }),
                       { headers: { "Content-Type": "application/json" } });
 });

@@ -1,0 +1,757 @@
+{
+ "note": "SOLAR-681 R1, R2. See scripts/owners-check.mjs. parts.plants.readers is empty: no file outside the part reads its tables.",
+ "tables": {
+  "billing.account_events": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/log_event.sql"
+   ]
+  },
+  "billing.accounts": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/account_of.sql",
+    "supabase/schemas/functions/billing/apply_purchase.sql",
+    "supabase/schemas/functions/billing/bump.sql",
+    "supabase/schemas/functions/billing/delete_account.sql",
+    "supabase/schemas/functions/billing/set_chosen_plants.sql",
+    "supabase/schemas/functions/plants/claim.sql",
+    "supabase/schemas/functions/plants/link_login.sql",
+    "supabase/schemas/functions/plants/list_seen.sql",
+    "supabase/schemas/functions/plants/remove_login.sql",
+    "supabase/schemas/functions/plants/unclaim.sql",
+    "supabase/schemas/functions/public/billing_v2.sql"
+   ]
+  },
+  "billing.grants": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.invoices": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/apply_payment.sql",
+    "supabase/schemas/functions/billing/apply_purchase.sql",
+    "supabase/schemas/functions/billing/apply_upgrade.sql",
+    "supabase/schemas/functions/billing/delete_account.sql",
+    "supabase/schemas/functions/billing/end_sub.sql",
+    "supabase/schemas/functions/billing/ensure_renewal.sql",
+    "supabase/schemas/functions/billing/money_back.sql",
+    "supabase/schemas/functions/billing/record_dispute.sql",
+    "supabase/schemas/functions/billing/start_card_check.sql",
+    "supabase/schemas/functions/billing/start_checkout.sql",
+    "supabase/schemas/functions/billing/upgrade.sql"
+   ]
+  },
+  "billing.job_heartbeats": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/billing/heartbeat.sql"
+   ]
+  },
+  "billing.markets": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.offers": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.old_references": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.outbox_kinds": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.payment_attempts": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/apply_payment.sql",
+    "supabase/schemas/functions/billing/attempt_page.sql",
+    "supabase/schemas/functions/billing/begin_attempt.sql",
+    "supabase/schemas/functions/billing/record_dispute.sql",
+    "supabase/schemas/functions/billing/replace_card_pages.sql",
+    "supabase/schemas/functions/billing/run_one.sql",
+    "supabase/schemas/functions/billing/verify_unanswered.sql"
+   ]
+  },
+  "billing.payment_events": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/event_begin.sql",
+    "supabase/schemas/functions/billing/event_done.sql",
+    "supabase/schemas/functions/billing/events_to_replay.sql"
+   ]
+  },
+  "billing.payment_methods": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/apply_payment.sql",
+    "supabase/schemas/functions/billing/money_back.sql",
+    "supabase/schemas/functions/billing/save_method.sql"
+   ]
+  },
+  "billing.payments_pause": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.plans": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.plant_facts": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/purge_now.sql",
+    "supabase/schemas/functions/billing/write_seats.sql",
+    "supabase/schemas/functions/public/poll_commit_v2.sql"
+   ]
+  },
+  "billing.prices": {
+   "part": "billing",
+   "writers": []
+  },
+  "billing.refunds": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/apply_payment.sql",
+    "supabase/schemas/functions/billing/record_refund.sql",
+    "supabase/schemas/functions/billing/record_refund_event.sql",
+    "supabase/schemas/functions/billing/refund_due.sql",
+    "supabase/schemas/functions/billing/run.sql"
+   ]
+  },
+  "billing.seats": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/apply_renewal.sql",
+    "supabase/schemas/functions/billing/apply_upgrade.sql",
+    "supabase/schemas/functions/billing/downgrade.sql",
+    "supabase/schemas/functions/billing/write_seats.sql",
+    "supabase/schemas/functions/plants/remove_login.sql",
+    "supabase/schemas/functions/plants/unclaim.sql"
+   ]
+  },
+  "billing.subscriptions": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/apply_owed.sql",
+    "supabase/schemas/functions/billing/apply_payment.sql",
+    "supabase/schemas/functions/billing/apply_purchase.sql",
+    "supabase/schemas/functions/billing/apply_renewal.sql",
+    "supabase/schemas/functions/billing/apply_upgrade.sql",
+    "supabase/schemas/functions/billing/cancel.sql",
+    "supabase/schemas/functions/billing/downgrade.sql",
+    "supabase/schemas/functions/billing/end_sub.sql",
+    "supabase/schemas/functions/billing/money_back.sql",
+    "supabase/schemas/functions/billing/run_one.sql",
+    "supabase/schemas/functions/billing/switch_interval.sql",
+    "supabase/schemas/functions/billing/undo_cancel.sql"
+   ]
+  },
+  "billing.switch_over": {
+   "part": "billing",
+   "writers": []
+  },
+  "history.calls": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/spent.sql",
+    "supabase/schemas/functions/history/take.sql"
+   ]
+  },
+  "history.days": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/check_queue.sql",
+    "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/gap_queue.sql",
+    "supabase/schemas/functions/history/renew.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/step_done.sql",
+    "supabase/schemas/functions/history/stop.sql",
+    "supabase/schemas/functions/history/stop_import.sql",
+    "supabase/schemas/functions/history/take.sql"
+   ]
+  },
+  "history.import_accounts": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/leave.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/tidy.sql"
+   ]
+  },
+  "history.imports": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/step_done.sql",
+    "supabase/schemas/functions/history/stop_import.sql",
+    "supabase/schemas/functions/history/take.sql"
+   ]
+  },
+  "history.lanes": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/back_off.sql",
+    "supabase/schemas/functions/history/lane_ok.sql"
+   ]
+  },
+  "history.totals": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/renew.sql",
+    "supabase/schemas/functions/history/start.sql",
+    "supabase/schemas/functions/history/step_done.sql",
+    "supabase/schemas/functions/history/stop.sql",
+    "supabase/schemas/functions/history/take.sql",
+    "supabase/schemas/functions/history/totals_now.sql",
+    "supabase/schemas/functions/history/totals_queue.sql"
+   ]
+  },
+  "msg.kinds": {
+   "part": "messages",
+   "writers": []
+  },
+  "msg.outbox": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/msg/push_settle.sql",
+    "supabase/schemas/functions/msg/route_event_rows.sql",
+    "supabase/schemas/functions/public/msg_email_bind.sql",
+    "supabase/schemas/functions/public/msg_email_done.sql",
+    "supabase/schemas/functions/public/msg_email_take.sql",
+    "supabase/schemas/functions/public/msg_push_take.sql"
+   ]
+  },
+  "msg.push_sends": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/msg_push_done.sql",
+    "supabase/schemas/functions/public/msg_push_take.sql"
+   ]
+  },
+  "plants.brand_calls": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/public/brand_calls_report.sql",
+    "supabase/schemas/functions/public/brand_tally.sql"
+   ]
+  },
+  "plants.brand_state": {
+   "part": "alerts",
+   "writers": [
+    "supabase/schemas/functions/public/email_sweep.sql"
+   ]
+  },
+  "plants.brands": {
+   "part": "plants",
+   "writers": []
+  },
+  "plants.claims": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/claim.sql",
+    "supabase/schemas/functions/plants/list_seen.sql",
+    "supabase/schemas/functions/plants/unclaim.sql"
+   ]
+  },
+  "plants.day_energy": {
+   "part": "state",
+   "writers": [
+    "supabase/schemas/functions/plants/day_energy_run.sql",
+    "supabase/schemas/functions/plants/now_save.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql",
+    "supabase/schemas/functions/private/plant_readings_delete.sql"
+   ]
+  },
+  "plants.login_events": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/link_login.sql",
+    "supabase/schemas/functions/public/account_mark.sql"
+   ]
+  },
+  "plants.login_plants": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/claim.sql",
+    "supabase/schemas/functions/plants/list_seen.sql"
+   ]
+  },
+  "plants.logins": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/link_login.sql",
+    "supabase/schemas/functions/plants/logins_served.sql",
+    "supabase/schemas/functions/plants/remove_login.sql",
+    "supabase/schemas/functions/plants/tokens_saved.sql",
+    "supabase/schemas/functions/plants/user_logins_delete.sql",
+    "supabase/schemas/functions/plants/user_secrets_clear.sql",
+    "supabase/schemas/functions/private/refresh_store.sql",
+    "supabase/schemas/functions/public/account_access_set.sql",
+    "supabase/schemas/functions/public/account_disable.sql",
+    "supabase/schemas/functions/public/account_mark.sql",
+    "supabase/schemas/functions/public/link_login_live.sql",
+    "supabase/schemas/functions/public/login_outcomes.sql",
+    "supabase/schemas/functions/public/login_throttled.sql",
+    "supabase/schemas/functions/public/share_account_set.sql"
+   ]
+  },
+  "plants.now": {
+   "part": "state",
+   "writers": [
+    "supabase/schemas/functions/plants/now_save.sql"
+   ]
+  },
+  "plants.plants": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/bump.sql",
+    "supabase/schemas/functions/plants/plant_for.sql",
+    "supabase/schemas/functions/public/plant_config_seed.sql"
+   ]
+  },
+  "private.admins": {
+   "part": "accounts",
+   "writers": []
+  },
+  "private.error_mail_state": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/error_mail_done.sql",
+    "supabase/schemas/functions/public/error_mail_take.sql"
+   ]
+  },
+  "private.error_mailed": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/error_mail_take.sql"
+   ]
+  },
+  "private.error_notes": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/error_mail_take.sql",
+    "supabase/schemas/functions/public/error_notes_add.sql"
+   ]
+  },
+  "private.feedback": {
+   "part": "accounts",
+   "writers": [
+    "supabase/schemas/functions/public/api_send_feedback.sql"
+   ]
+  },
+  "private.fn_calls": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/private/call_fn.sql",
+    "supabase/schemas/functions/private/fn_call_states.sql",
+    "supabase/schemas/functions/public/job_check_inputs.sql"
+   ]
+  },
+  "private.gaps": {
+   "part": "reading",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/public/gap_record.sql",
+    "supabase/schemas/functions/public/poll_commit.sql"
+   ]
+  },
+  "private.grid_off_progress": {
+   "part": "alerts",
+   "writers": [
+    "supabase/schemas/functions/private/grid_off_update.sql",
+    "supabase/schemas/functions/private/plant_readings_delete.sql"
+   ]
+  },
+  "private.history_delete_log": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/history_delete_check.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql",
+    "supabase/schemas/functions/private/plant_readings_delete.sql"
+   ]
+  },
+  "private.history_delete_queue": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/billing/purge_now.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql"
+   ]
+  },
+  "private.inverter_alert_state": {
+   "part": "alerts",
+   "writers": [
+    "supabase/schemas/functions/private/purge_plant.sql",
+    "supabase/schemas/functions/public/email_poll_step.sql",
+    "supabase/schemas/functions/public/email_sweep.sql"
+   ]
+  },
+  "private.inverters": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/purge.sql",
+    "supabase/schemas/functions/public/inverters_seed.sql"
+   ]
+  },
+  "private.job_check_mark": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/public/job_check_inputs.sql"
+   ]
+  },
+  "private.job_checks": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/public/job_check_save.sql"
+   ]
+  },
+  "private.link_attempts": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/public/link_attempt.sql",
+    "supabase/schemas/functions/public/link_succeeded.sql"
+   ]
+  },
+  "private.mail_blocked": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/mail_block.sql"
+   ]
+  },
+  "private.meta": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/purge.sql",
+    "supabase/schemas/functions/public/meta_upsert.sql",
+    "supabase/schemas/functions/public/poll_commit.sql"
+   ]
+  },
+  "private.notice_reads": {
+   "part": "messages",
+   "writers": []
+  },
+  "private.partitions_dropped": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/rollup_old_days.sql",
+    "supabase/schemas/functions/private/split_partition.sql"
+   ]
+  },
+  "private.plant_alert_state": {
+   "part": "alerts",
+   "writers": [
+    "supabase/schemas/functions/billing/readings_start.sql",
+    "supabase/schemas/functions/private/email_plant_apply.sql",
+    "supabase/schemas/functions/private/plant_start_fill.sql",
+    "supabase/schemas/functions/private/purge_plant.sql",
+    "supabase/schemas/functions/public/email_poll_step.sql",
+    "supabase/schemas/functions/public/email_sweep.sql"
+   ]
+  },
+  "private.plant_purge": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/purge_plant.sql"
+   ]
+  },
+  "private.plant_wipe": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/plant_start_fill.sql",
+    "supabase/schemas/functions/private/purge_plant.sql"
+   ]
+  },
+  "private.poll_runs": {
+   "part": "reading",
+   "writers": [
+    "supabase/schemas/functions/public/poll_run_log.sql"
+   ]
+  },
+  "private.reader_starts": {
+   "part": "reading",
+   "writers": [
+    "supabase/schemas/functions/private/reader_watch.sql",
+    "supabase/schemas/functions/public/poll_run_arrived.sql",
+    "supabase/schemas/functions/public/poll_run_started.sql"
+   ]
+  },
+  "private.rollup_progress": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/rollup_old_days.sql",
+    "supabase/schemas/functions/public/batt_sign_detect.sql"
+   ]
+  },
+  "private.rollup_slow": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/rollup_old_days.sql"
+   ]
+  },
+  "private.string_alert_state": {
+   "part": "alerts",
+   "writers": [
+    "supabase/schemas/functions/private/purge_plant.sql",
+    "supabase/schemas/functions/public/email_poll_step.sql"
+   ]
+  },
+  "private.test_users": {
+   "part": "accounts",
+   "writers": []
+  },
+  "public.agg_5m": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/agg_minute_rollup.sql",
+    "supabase/schemas/functions/private/plant_readings_delete.sql"
+   ]
+  },
+  "public.agg_minute": {
+   "part": "reading",
+   "writers": [
+    "supabase/schemas/functions/private/agg_minute_rollup.sql",
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/public/batt_sign_detect.sql",
+    "supabase/schemas/functions/public/poll_commit.sql",
+    "supabase/schemas/functions/public/q_insert_recovered.sql"
+   ]
+  },
+  "public.app_config": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/private/alerts_minute.sql"
+   ]
+  },
+  "public.client_errors": {
+   "part": "system",
+   "writers": []
+  },
+  "public.config_changes": {
+   "part": "plants",
+   "writers": [
+    "supabase/schemas/functions/plants/purge.sql",
+    "supabase/schemas/functions/private/log_config_change.sql"
+   ]
+  },
+  "public.email_prefs": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/email_unsub_token.sql",
+    "supabase/schemas/functions/public/email_unsubscribe.sql"
+   ]
+  },
+  "public.email_queue": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/billing/outbox_put.sql",
+    "supabase/schemas/functions/history/import_done.sql",
+    "supabase/schemas/functions/msg/email_settled.sql",
+    "supabase/schemas/functions/plants/list_seen.sql",
+    "supabase/schemas/functions/plants/plant_listed.sql",
+    "supabase/schemas/functions/private/email_enqueue_plant.sql",
+    "supabase/schemas/functions/private/email_on_confirm.sql",
+    "supabase/schemas/functions/private/email_on_relink.sql",
+    "supabase/schemas/functions/public/api_account_delete.sql",
+    "supabase/schemas/functions/public/api_link_remove.sql",
+    "supabase/schemas/functions/public/api_notifications_read.sql",
+    "supabase/schemas/functions/public/api_send_feedback.sql",
+    "supabase/schemas/functions/public/email_sweep.sql",
+    "supabase/schemas/functions/public/share_claim_any.sql"
+   ]
+  },
+  "public.grid_off": {
+   "part": "alerts",
+   "writers": [
+    "supabase/schemas/functions/private/grid_off_update.sql",
+    "supabase/schemas/functions/private/plant_readings_delete.sql"
+   ]
+  },
+  "public.inverter_history": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/public/q_insert_inverter_history.sql",
+    "supabase/schemas/functions/public/q_prune_inverter_history.sql"
+   ]
+  },
+  "public.inverter_history_5m": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/public/q_prune_inverter_history.sql"
+   ]
+  },
+  "public.plant_config": {
+   "part": "plants",
+   "writers": [
+    "public/data.jsx",
+    "supabase/schemas/functions/plants/purge.sql",
+    "supabase/schemas/functions/public/batt_sign_detect.sql",
+    "supabase/schemas/functions/public/battery_banks_detect.sql",
+    "supabase/schemas/functions/public/plant_config_seed.sql",
+    "supabase/schemas/functions/public/plant_features_detect.sql"
+   ]
+  },
+  "public.plant_energy": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/public/q_upsert_plant_energy_v2.sql"
+   ]
+  },
+  "public.profiles": {
+   "part": "accounts",
+   "writers": [
+    "supabase/schemas/functions/public/api_account_delete.sql",
+    "supabase/schemas/functions/public/api_prefs_set.sql",
+    "supabase/schemas/functions/public/handle_new_user.sql"
+   ]
+  },
+  "public.push_prefs": {
+   "part": "messages",
+   "writers": []
+  },
+  "public.push_subs": {
+   "part": "messages",
+   "writers": [
+    "supabase/schemas/functions/public/api_push_sub.sql",
+    "supabase/schemas/functions/public/api_push_unsub.sql",
+    "supabase/schemas/functions/public/msg_push_done.sql"
+   ]
+  },
+  "public.readings": {
+   "part": "reading",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/public/batt_sign_detect.sql",
+    "supabase/schemas/functions/public/poll_commit.sql"
+   ]
+  },
+  "public.readings_5m": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/private/rollup_old_days.sql",
+    "supabase/schemas/functions/private/rollup_partition.sql"
+   ]
+  },
+  "public.strings": {
+   "part": "reading",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/public/poll_commit.sql"
+   ]
+  },
+  "public.strings_5m": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/plant_readings_delete.sql",
+    "supabase/schemas/functions/private/rollup_partition.sql"
+   ]
+  }
+ },
+ "parts": {
+  "accounts": {
+   "files": []
+  },
+  "billing": {
+   "files": [
+    "supabase/schemas/functions/billing/",
+    "supabase/functions/billing/"
+   ]
+  },
+  "plants": {
+   "files": [
+    "supabase/schemas/functions/plants/",
+    "supabase/functions/_shared/brands/",
+    "supabase/functions/_shared/plants.ts",
+    "supabase/functions/_shared/links.ts",
+    "supabase/functions/link-sunsynk/",
+    "supabase/functions/claim-share/",
+    "supabase/schemas/functions/public/account_access_set.sql",
+    "supabase/schemas/functions/public/account_disable.sql",
+    "supabase/schemas/functions/public/account_mark.sql",
+    "supabase/schemas/functions/public/account_refresh_get.sql",
+    "supabase/schemas/functions/public/account_refresh_set.sql",
+    "supabase/schemas/functions/public/account_by_username.sql",
+    "supabase/schemas/functions/public/account_upsert.sql",
+    "supabase/schemas/functions/public/link_login_live.sql",
+    "supabase/schemas/functions/public/link_login_allowed.sql",
+    "supabase/schemas/functions/public/share_account_get.sql",
+    "supabase/schemas/functions/public/share_account_set.sql",
+    "supabase/schemas/functions/public/share_claim_any.sql",
+    "supabase/schemas/functions/public/share_retry_due.sql",
+    "supabase/schemas/functions/public/plants_list_seen.sql",
+    "supabase/schemas/functions/public/plants_of_login.sql",
+    "supabase/schemas/functions/public/plant_link.sql",
+    "supabase/schemas/functions/public/plant_vendor.sql",
+    "supabase/schemas/functions/public/plant_tz.sql",
+    "supabase/schemas/functions/public/plant_config_seed.sql",
+    "supabase/schemas/functions/public/inverters_seed.sql",
+    "supabase/schemas/functions/public/api_logins.sql",
+    "supabase/schemas/functions/public/api_link_remove.sql",
+    "supabase/schemas/functions/private/refresh_store.sql",
+    "supabase/schemas/functions/private/username_logins.sql",
+    "supabase/schemas/functions/private/login_copies.sql",
+    "supabase/schemas/functions/private/login_lock.sql",
+    "supabase/schemas/functions/public/brand_tally.sql",
+    "supabase/schemas/functions/public/brand_calls_report.sql",
+    "supabase/schemas/functions/public/login_outcomes.sql",
+    "supabase/schemas/functions/private/plant_checks.sql",
+    "supabase/schemas/functions/public/inverters_cached_many.sql",
+    "supabase/schemas/functions/public/inverters_cached.sql",
+    "supabase/schemas/functions/public/plant_cfg.sql",
+    "supabase/schemas/functions/public/plant_inverters.sql",
+    "supabase/schemas/functions/public/inverters_list.sql",
+    "supabase/schemas/functions/public/plant_bootstrap_kick.sql",
+    "supabase/schemas/functions/public/link_attempt.sql",
+    "supabase/schemas/functions/public/link_succeeded.sql",
+    "supabase/schemas/functions/public/plant_features_detect.sql",
+    "supabase/schemas/functions/public/battery_banks_detect.sql",
+    "supabase/schemas/functions/public/batt_sign_detect.sql",
+    "supabase/schemas/functions/public/plants_configured.sql",
+    "supabase/schemas/functions/public/sync_logins.sql",
+    "supabase/schemas/functions/public/login_throttled.sql"
+   ],
+   "readers": {}
+  },
+  "reading": {
+   "files": []
+  },
+  "history": {
+   "files": [
+    "supabase/schemas/functions/history/",
+    "supabase/functions/history/"
+   ]
+  },
+  "messages": {
+   "files": [
+    "supabase/schemas/functions/msg/"
+   ]
+  },
+  "alerts": {
+   "files": []
+  },
+  "system": {
+   "files": []
+  },
+  "state": {
+   "files": [
+    "supabase/schemas/functions/plants/now_build.sql",
+    "supabase/schemas/functions/plants/now_save.sql",
+    "supabase/schemas/functions/plants/now_due.sql",
+    "supabase/schemas/functions/plants/now_change.sql",
+    "supabase/schemas/functions/plants/now_on_config.sql",
+    "supabase/schemas/functions/plants/now_on_login.sql",
+    "supabase/schemas/functions/plants/login_word.sql"
+   ]
+  }
+ }
+}

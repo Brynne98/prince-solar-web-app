@@ -22,8 +22,7 @@ The backend runs on Supabase. Nothing needs to stay switched on at home.
                     ┌──────────────── Supabase ────────────────┐
                     │                                          │
    pg_cron ─ 1/min ─┼─> poll ──────────────> openapi.sunsynk.net│
-   pg_cron ─ 6h ────┼─> recover ───────────> openapi.sunsynk.net│
-   pg_cron ─ daily ─┼─> sync-plant-energy ─> openapi.sunsynk.net│
+   pg_cron ─ 1/min ─┼─> history ───────────> openapi.sunsynk.net│
    browser ─ once ──┼─> link-sunsynk ──────> openapi.sunsynk.net│
                     │        │                                 │
                     │        v                                 │
@@ -34,11 +33,10 @@ The backend runs on Supabase. Nothing needs to stay switched on at home.
 
 - **poll** — every minute, reads all five realtime endpoints per inverter and stores
   per-inverter readings, per-string PV, and a summed row on the aggregate spine.
-- **recover** — every 6 hours, backfills minutes the logger missed from SunSynk's
-  cloud, calibrated against that day's own data. Tagged `source='plantfeed'` and
-  fully reversible.
-- **sync-plant-energy** — daily, caches plant-level kWh totals that reach back to
-  commissioning, which predate the local history and can't be derived from it.
+- **history** — one queue for every past day (SOLAR-686): a new plant's 60 days, holes the
+  reader saw, a 6-hourly check of the last 14 days, temperatures, and the plant-level kWh
+  totals that reach back to commissioning (nightly). Inverter history first, the plant feed
+  for what is left (`source='invhistory'` / `'plantfeed'`).
 
 **The browser never talks to SunSynk.** It reads Postgres through `api_*` functions,
 nothing else. SunSynk is reached only from Edge Functions, through the **official
@@ -157,7 +155,7 @@ node scripts/etl-sqlite-to-postgres.js --url='postgresql://...'   # -> remote
 supabase link --project-ref <ref>
 supabase db push                                   # migrations
 supabase secrets set --env-file supabase/.env.local     # incl. SUNSYNK_APP_KEY/SECRET, BOOTSTRAP_USER_EMAIL
-supabase functions deploy poll recover sync-plant-energy link-sunsynk
+supabase functions deploy poll history link-sunsynk
 ```
 
 Then, once, in the dashboard:
@@ -171,9 +169,9 @@ Then, once, in the dashboard:
 `pg_cron` isn't enabled, which is how it stays harmless on the local stack.
 
 The frontend deploys itself: Cloudflare Pages publishes `public/` from `main`: the app at
-app.princesolarhub.com, the showcase at princesolarhub.com. Cloudflare runs `npm ci && npm run build`, which compiles the `.jsx` into
-`public/build/*.js`; the browser no longer runs Babel (SOLAR-131). Locally the `dashboard`
-preview builds first and rebuilds on save. GitHub Pages is off; the old github.io address no longer works.
+app.princesolarhub.com, the showcase at princesolarhub.com. Cloudflare runs `npm ci && npm run build`, which bundles the `.jsx` modules with Vite into
+`public/build/` (SOLAR-679 F15). Locally `npm run dev` (the `dashboard` preview) builds,
+rebuilds on save and serves `public/`. GitHub Pages is off; the old github.io address no longer works.
 
 ---
 

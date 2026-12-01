@@ -6,14 +6,16 @@ If something here is close, use it or give it a prop; don't make a second one.
 `node scripts/reuse-check.mjs` (part of `npm test`) catches the common repeats: native
 `<select>`, date inputs and checkboxes, `title=` tooltips, raw `.skel`, `confirm()` and
 `alert()`, hand-drawn copies of icons, hand-made tooltip rows, meters, sign-in cards,
-timeouts and saved-tab reads, CSS classes nothing uses, two files declaring the same
-top-level name, a hidden or recoloured focus ring, an icon off the icon line or sizes, a transition or animation not timed with `--dur-*` and `--ease-*`, and a "Click here" email link. A line can opt out with a `reuse-check: allow` comment; give the reason
+timeouts and saved-tab reads, CSS classes nothing uses, a hidden or recoloured focus ring, an icon off the icon line or sizes, a transition or animation not timed with `--dur-*` and `--ease-*`, and a "Click here" email link. A line can opt out with a `reuse-check: allow` comment; give the reason
 next to it.
 
-How it is wired: every `public/*.jsx` shares one global scope. `auth`, `link`, `data`,
-`components` and `app` load first; `flow`, `chart` and `tabs` load later, on demand.
-So anything an early file needs lives in an early file. An early file reaching for
-something in a late file calls it as `window.X` at run time, never at load.
+How it is wired: every `public/*.jsx` is an ES module; a file imports what it uses from the
+file that exports it (SOLAR-679 F15). `npm run build` (Vite) bundles them from `app.jsx`. `auth`,
+`link`, `data`, `components` and `app` load first; `tabs` (with `flow` and `chart`) is a chunk of
+its own that `app.jsx` imports once someone is signed in. So an early file never imports a late
+one. Only `config.js` and `theme.js` (plain scripts, also on the static pages) share through
+`window`: settings, `window.track`, `window.CURRENT_PLANT`, `window.setTheme`. The plant on
+screen is `plantNow` (data.jsx). `npm test` type-checks the files (`jsconfig.json`).
 
 Look and feel (sizes, colours, radii) is in `DESIGN.md`. This file is about code.
 
@@ -22,7 +24,7 @@ Look and feel (sizes, colours, radii) is in `DESIGN.md`. This file is about code
 | Name | Use it for |
 |---|---|
 | `Card` | Any panel. Passes `className`, `style` and the rest through. |
-| `StatTile` | A big number with label, unit, sub-line, optional `bar` and `loading`, `locked`. |
+| `StatTile` | A big number with label, unit, sub-line, optional `bar` and `loading`, `locked`, `info` (a (?) on the label). |
 | `Segmented` | A row of 2 to 5 options, one selected. `block` fills the row. |
 | `Switch` | An on/off control in a row. `busy`, `loading` (shows a skeleton). |
 | `Toggle` | A labelled checkbox-style choice with a `hint`. `loading`. |
@@ -37,21 +39,20 @@ Look and feel (sizes, colours, radii) is in `DESIGN.md`. This file is about code
 | `SkelLine` | A one-line text skeleton: `w`, `h`, `max`. |
 | `LockIcon` | The lock beside a locked plant's name. |
 
-Formatting and dates (also `components.jsx`):
+Formatting and dates (also `components.jsx`). The plant's today is `plantNow.day`, the server's; never the viewer's clock:
 
 | Name | Gives |
 |---|---|
 | `fmtPower`, `fmtPowerParts` | W/kW text, or `[number, unit]`. |
-| `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`. |
+| `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`; one function with the emails: `energyParts` in `supabase/functions/_shared/figures.ts`. |
 | `fmtMoney`, `fmtMoneySmart`, `moneySymbol` | Money in the user's currency. |
 | `fmtTime`, `fmtPlantTime`, `plantHour` | Times, in the plant's time zone where it matters. |
 | `fmtDuration(mins)` | "2h 5m", "12 min". |
-| `localDateStr(d)` | Today, or `d`, as `YYYY-MM-DD` in local time. |
-| `plantDateStr(tz, d)` | Today, or `d`, as `YYYY-MM-DD` at the plant (`tz`, e.g. `window.PLANT_TZ`); local time when `tz` is unknown. Every day picker opens on it. |
+| `plantDateStr(tz, d)` | Today, or `d`, as `YYYY-MM-DD` at the plant (`tz`, e.g. `plantNow.tz`); local time when `tz` is unknown. Every day picker opens on it. |
 | `shiftDate(s, days)` | A `YYYY-MM-DD` moved by whole days. |
 | `dayText(s, opts)` | A `YYYY-MM-DD` as "Mon 3 Nov", or with your own `Intl` options. |
 | `plantLabel(p)` | A plant's name, or "Plant 123". |
-| `battShown`, `cleanTemp` | Battery power and temperatures with sensor junk removed. |
+| `cleanTemp` | Battery temperatures with sensor junk removed. Battery power is shown as the brand sends it, no threshold (SOLAR-705 B1). |
 | `COLORS` | The series colours as `var(--…)`, so charts follow the theme: solar, home, grid, battery, charge. |
 | `COLORS_TEXT` | The same colours for small text (a darker shade in light, SOLAR-427). |
 
@@ -64,12 +65,12 @@ code (SOLAR-641; `npm test` refuses the old billing reads, `PLAN_NAME` and hand-
 
 | Name | Use it for |
 |---|---|
-| `AccountText` (`AT`) | The catalog: `_shared/text.ts`, typed, with zero/one/many forms. `npm run build` makes `public/build/text.js` (`window.AccountText`); notify imports the file itself. `money`, `day`, `forms`, `names` are its only formatters. A new line goes here. |
+| `AccountText` (`AT`) | The catalog: `_shared/text.ts`, typed, with zero/one/many forms. The screens import it as a module; so does notify. `money`, `day`, `forms`, `names` are its only formatters. A new line goes here. |
 | `useAccount()`, `reloadAccount()` | The signed-in account's state (`api_account_state`, 0247), read once and shared; `reloadAccount` reads it again and tells every screen. |
 | `ChooseDialog` | The one plant pick (link.jsx): `mode` `choose` (Plants, after a link, after a payment), `checkout` (the final choice before paying), `keep` (a smaller plan's plants). Which changes are confirmed in `SwitchConfirm`: `pickNext`. |
 | `acctLogins(acct, keep)` | The account's plants under their logins, in `KeepPicker`'s shape. |
 | `pickLogins(acct, mode)`, `pickNext(mode, going, coming)`, `pickWaiting(acct)` | What a pick lists (every plant, deleted ones too; `keep`: the chosen), when its button confirms first, and whether the pick after a payment opens (link.jsx). Tested in `scripts/billing-screen-test.mjs`. |
-| `planRows(acct, view)`, `planStep(acct, row)` | The plans pop-up's rows for the monthly/yearly switch (a running plan changes plan at its own interval) and what a plan's button does first (`interval`, `keep`, `checkout`; `pick: false` goes on with no plants) (tabs.jsx). |
+| `planRows(acct, view)`, `planStep(acct, row)` | The plans pop-up's rows: every plan at the monthly/yearly switch; a move takes that interval (SOLAR-675) and what a plan's button does first (`interval`, `keep`, `checkout`; `pick: false` goes on with no plants) (tabs.jsx). |
 | `startPlan`, `bookChange`, `settlePayment`, `changeCard` | Pay for a plan or an upgrade (quote, review, card page), book or undo a change for the billing date, pay a failed renewal, change the card. |
 | `outboxMail(m, unsub)` | An outbox email (`AccountText.mail`) laid out in `_shared/email.ts`'s look. |
 | `alertLine(row)`, `alertPush(kind, line, plant, plants)`, `alertMail(event, plant, on)` | Every alert's words (SOLAR-645): the bell list's title, body, time and page from an `api_alerts` item's facts (`data`, `created`, `tz`), the pop-up's title and body, and the alert and login emails' parts. The database sends facts only (0264). `alertEmail(m, plantId)` in `_shared/email.ts` lays an email out; `popup(r)` in `notify/index.ts` builds a pop-up. Tested in `_shared/alerts_test.ts`. |
@@ -81,7 +82,7 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 | Name | Use it for |
 |---|---|
 | `pollAccount(acc, jobs, ts)` | Read every inverter of a login's plants for one minute and save it (`poll_commit_v2`). `fetchInverter`, `readingRow`, `carryAllowed`, `canCarry`, `uploadNotDue`, `wantEndpoints`, `fetchInto`, `bankTodayTemps` are its steps. |
-| `readAccount(acc, jobs, ts, opts)` | The read half of `pollAccount`: the row to save (`CommitRow`, `poll_commit_batch`'s shape) and `finish(committed)` for what follows the save. `opts.cached` takes inverters read for many logins at once; `opts.lead: false` leaves the list refresh and plant sync to another read of the login. |
+| `readAccount(acc, jobs, ts, opts)` | The read half of `pollAccount`: the row to save (`CommitRow`, `poll_commit_v2`'s arguments) and `finish(committed)` for what follows the save. `opts.cached` takes inverters read for many logins at once; `opts.lead: false` leaves the list refresh and plant sync to another read of the login. |
 | `accountFailed(acc, jobs, e)`, `emailOutcome(result)` | A login whose read or save threw (marked, noted), and how a login's minute counts for `email_poll_step`. |
 | `rpc(fn, args)`, `dbHandle()`, `useDb(handle)` | The database the SunSynk and reading code use: PostgREST (`postgrest`) unless a host gives its own `Db` once at start. `db` (supabase-js) stays for the callers outside the reading path. |
 | `directDb(url)` (`_shared/pgdb.ts`) | A `Db` over one direct Postgres connection, answering as PostgREST does. For the always-on poller (stage 2); nothing uses it yet. |
@@ -124,11 +125,22 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 ## Data (`data.jsx`)
 
 Every Supabase read and write goes through a `fetch*` or `save*` here; don't call
-`window.sb` from a screen. New ones use `must(call, fallback, failed)`, which throws on
+`sb` (sb.js, the one client) from a screen. New ones use `must(call, fallback, failed)`, which throws on
 an error and returns `fallback` when there is no row. `fetchFlags` and `saveFlag` cover
 a row of on/off settings (email and push preferences); `saveFlag` sends its own event. `emptyText` is the message for a plant with no data yet.
+`fetchDay(date, rev, rk)` is the one loader for a day's graph (SOLAR-717): today afresh, a past day once per plant until `rev` (the answer's `dayRev`) or a Refresh; pages take a picked day through `usePickedDay` (chart.jsx), never their own fetch.
 `dayFor(day, date)` is a `fetchDay` series only when it is that day's (just past midnight today's can
 still be yesterday's, SOLAR-648); `realPoints(day)` counts its buckets with a reading (a line needs two).
+`dayPeak(day, 'pv' | 'load' | 'grid')` is the day's top minute and its time (SOLAR-676); never scan the 5-minute points for a peak.
+The plant on screen's readings, today's series, periods, alerts and plant states come from one
+store with one clock (`plant-store.mjs`, SOLAR-707): `store.request(reason)` (app.jsx) for every
+ask, `store.need(period)` for a period's rows, `useUpdates(fn)` for a page with answers of its own
+that should ask again after each update, `requestStates()` for the plant states, `pageClock.on(fn)`
+for anything outside the store that follows the minute and coming back (the logins' re-read).
+Asks within 300 ms are one update, committed at once. No screen adds its own interval or
+`visibilitychange` listener for readings (`npm test` refuses one). Tested in `scripts/plant-store-test.mjs`.
+`watchRelease(clock, io)` reloads a page left open across a release (SOLAR-709), signed in or not: on coming back
+and each 5th minute of `pageClock` it reads the live `config.js` version; `newer(live, mine)` past this page's reloads it once nothing is open.
 Errors go to PostHog through `config.js`: `window.reportClientError(err, props)` for a
 crash, `window.reportServerError(name, error, status)` for a failed Supabase call (`must()`
 and the sign-in screens already call it; it drops refusals and offline).
@@ -146,17 +158,19 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `Sheet` | A phone bottom sheet. |
 | `StatusBits` | The word of a status pill; no dot (SOLAR-556). |
 | `fmtAgo`, `readAgo`, `useNow` | "5 min ago", "Read 2 h ago", a ticking clock. |
-| `plantStatus` | A plant's status word and tone from its last reading. |
+| `plantStatus` | A plant's status word, tone and reason, worded from the server's answer (`snap.state`, plants.now, SOLAR-705). Never work a state out in the browser: read the answer. |
+| `StatusPill` | A plant's status in a word by its `id`: the plant menu's rows and Settings > Plants. The plant on screen reads its snapshot, the others the store's plant states (SOLAR-697). |
+| `usesGrid(cfg)`, `YES_NO` | "Uses the grid" as the owner set it, else the server's off-grid or not; the Yes/No options (First steps and Settings). |
 | `StepField` | A number box with a unit, as in First steps. |
 | `stepNum`, `wholeNum`, `cfgFields`, `sumPatch` | Reading, checking and saving system config (size, panels, reserve, rate). |
 | `savedTab`, `writeTab`, `TAB_KEY` | The last tab and plant, kept across visits. `writeTab` adds a history entry for a new page; pass `replace` for a change the app made itself. |
 | `usePageHistory(tab, plant, onBack)`, `usePageTitle(tab)` | The address follows the page and Back/Forward show the entry's page; the browser tab reads "Solar · Prince Solar Hub" (SOLAR-515). |
-| `window.toast(text)` | A short message in the bottom-right corner (bottom middle on phones). Use instead of `alert()`. The first sentence shows bold; any sentences after it go on the line below (SOLAR-638). `{ error: true }` for a failure (red), `{ info: true }` for a note that is neither (no tick). One sent just before sign-out shows on the sign-in screen. A red one sends `error_toast_shown` (SOLAR-588). Goes after 5 s; one with a link stays until closed (×, Esc). A click on any toast closes it. |
+| `toast(text)` | A short message in the bottom-right corner (bottom middle on phones). Use instead of `alert()`. The first sentence shows bold; any sentences after it go on the line below (SOLAR-638). `{ error: true }` for a failure (red), `{ info: true }` for a note that is neither (no tick). One sent just before sign-out shows on the sign-in screen. A red one sends `error_toast_shown` (SOLAR-588). Goes after 5 s; one with a link stays until closed (×, Esc). A click on any toast closes it. |
 | `PageBoundary` | Wraps each page in `Frame`: a crash shows a card with Reload, not a blank screen, and goes to PostHog. |
 | `openFeedback(report)` | The feedback box; `report` = { text, id } makes it "Report a problem" with the error attached. |
 | `NotifRows` | Alert cards under day headings in the bell list, laid out as the phone pop-up: kind icon, the plant's name on its own top line (2+ plants), title and time, then the numbers; a tap opens the alert's page (SOLAR-598). Billing notices (`NoticeRows`) lead the Today group, same card with a button (SOLAR-353). The full Notifications page went in SOLAR-598. |
 | `acctNotices`, `BillCards` | The account's notices (`AccountText.notices`: failed payment, plants to choose, the free week, a cancel's last days) with their actions; the cards at the top of Live only, and the bell's Today (SOLAR-641). On a phone each card shows `short` and `bodyShort` (SOLAR-384). |
-| `NoticeCard` | A notice to act on: Overview-card height, 2 columns of the Overview grid, tone bad/warn/info, one quiet button, optional ×. Billing and the grid-off prompt. Wrap in `.notice-cards`. Plant problems go in `HeaderStatus` instead (SOLAR-384). |
+| `NoticeCard` | A notice to act on: Overview-card height, 2 columns of the Overview grid, tone bad/warn/info, one quiet button, optional ×. Billing, and `GridAskCard` (grid on 7 days with Uses the grid off, G3). Wrap in `.notice-cards`. Plant problems go in `HeaderStatus` instead (SOLAR-384). |
 
 ## Charts (`chart.jsx`)
 
@@ -167,8 +181,9 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `CalendarPop`, `CalIcon` | The calendar. Use instead of a date input. |
 | `dayFace(s)` | "Today", "Yesterday" or the date. |
 | `seriesPath`, `seriesArea` | An SVG line or filled area from a series. |
-| `ChartPlaceholder` | A chart-sized box while loading or with nothing to show. |
-| `gridOffRuns`, `useLiveOffFrom`, `lastSlot` | Today's grid-off band: SunSynk history runs joined with our readings' off buckets, grown to now while the grid is off (SOLAR-421). |
+| `ChartShell` | A day chart's frame: date bar, legend, plot area; the chart brings `plot` (null while there is nothing to draw), `chips` and its hover cards (SOLAR-707). |
+| `Legend` | A chart's legend from `chips` ({ key, color, label, value, active, onClick }); `hold` keeps its height while the series load. |
+| `gridOffRuns`, `liveOffFrom`, `lastSlot`, `gridOffMinutes` | A day's grid-off band and minutes from the server's minutes (api_grid_today), grown to now from the server's outage start while the grid is off (SOLAR-421, SOLAR-705 G2). |
 
 ## Tabs and Settings (`tabs.jsx`)
 
@@ -195,8 +210,12 @@ and the sign-in screens already call it; it drops refusals and offline).
 
 | Name | Use it for |
 |---|---|
-| `Pacer`, `retryAfterMs` (`pace.ts`) | The one Resend pace in a run: `slot(deadline)` before each call, `hold(retryAfter)` on a 429. notify-email's three lanes share one (SOLAR-645). |
-| `sendOutboxOne` (`outbox.ts`) | One outbox email under its row's own key (`ob-<id>`; `msgKey` gives `ms-<id>` for `msg.outbox` emails). |
+| `Pacer`, `retryAfterMs`, `readRate` (`pace.ts`) | The one Resend pace in a run: `slot(deadline)` before each call, `learn(readRate(headers))` after every reply (calls left in the window go at once, none left waits for the reset; SOLAR-679 F14), `hold(retryAfter)` on a 429. notify's `paced()` does all three; notify-email's two lanes share one (SOLAR-645, SOLAR-682). |
+| `mail_block`, `private.mail_blocked` (0281) | Addresses that bounced for good, complained or are on Resend's block list (`resend-webhook`, SOLAR-679 F13). `msg.email_guard` drops mail to them as "address blocked" (billing's too, since SOLAR-682). A new sender checks `private.mail_blocked(address)` too. |
+| `sendEmail`, `EMAIL_URL`, `EMAIL_READY` (`outbox.ts`) | The one email sender (SOLAR-682): every email goes through it. The service behind it is `_shared/resend.ts`; a second service is a second file of that shape. |
+| `sendOutboxOne` (`outbox.ts`) | One email call under its rows' own key (`msgKey` gives `ms-<id>` for `msg.outbox` emails); a 409 for a key already sent counts as sent. |
+| `billing.outbox_put` | Billing says "send this" (SOLAR-682): an `email_queue` event, sent by the one queue. `billing.mail_check` holds or drops it at send, `billing.mail_facts` gives what it says. A new billing email kind is a row in `billing.outbox_kinds` and `msg.kinds`. |
+| `errorMail` (`email.ts`), `error_notes_add`, `error_mail_take` | Error emails to admin@ by the 28 Nov rules (SOLAR-682 E1-E6): errors.ts counts every note, `error_mail_take` says which email is due, `error-alert` sends it. A new outside-service error kind follows `private.error_outside`'s names. |
 
 ## CSS
 

@@ -73,7 +73,7 @@ Deno.test("feedback goes alone under ms-<id>, screenshot attached, reply to the 
     data: { id: 41, email: "sender@x.test", message: "hi", page: "live", version: "1", user: "u-2", image: "QUJD" } });
   const f = fake([row(11), fb, row(12)]);
   await f.run();
-  assertEquals(f.log, ["one ms-10 hello@princesolarhub.co.za", "bind mb-t1", "batch mb-t1 o11@x.test,o12@x.test"]);
+  assertEquals(f.log, ["bind ms-10", "one ms-10 hello@princesolarhub.co.za", "bind mb-t1", "batch mb-t1 o11@x.test,o12@x.test"]);
   const one = f.bodies[0];
   assertEquals(one.reply_to, "sender@x.test");
   assertEquals(one.attachments, [{ filename: "screenshot.jpg", content: "QUJD" }]);
@@ -82,7 +82,7 @@ Deno.test("feedback goes alone under ms-<id>, screenshot attached, reply to the 
 Deno.test("account deleted: no user, sent to the address on the row", loose, async () => {
   const f = fake([row(13, { kind: "account_deleted", user_id: null, plant_id: null, to_email: "gone@x.test" })]);
   await f.run();
-  assertEquals(f.log, ["one ms-13 gone@x.test"]);
+  assertEquals(f.log, ["bind ms-13", "one ms-13 gone@x.test"]);
   assertEquals(f.done[0], [{ id: 13, code: 200 }]);
 });
 

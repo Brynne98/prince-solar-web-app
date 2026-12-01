@@ -3,6 +3,10 @@
 // ============================================================================
 
 // CSS variables, so charts and the flow follow Dark or Light (SOLAR-318). Values live on :root.
+import React from 'react';
+import { plantNow } from './data.jsx';
+import { minutesText } from '../supabase/functions/_shared/text.ts';
+import { energyParts } from '../supabase/functions/_shared/figures.ts';
 const COLORS = {
   pv: 'var(--pv)', // solar green
   batt: 'var(--batt)', // battery purple
@@ -28,12 +32,6 @@ function fmtPower(w) {
   const [v, u] = fmtPowerParts(w);
   return u ? v + ' ' + u : v;
 }
-// Battery power as shown everywhere: + = the house is using the battery, − = charging.
-// There is no setting for it (SOLAR-71). Within ±5 W it is idle and shows 0, never −0.00.
-function battShown(w) {
-  if (w == null || isNaN(w)) return w;
-  return Math.abs(w) <= 5 ? 0 : w;
-}
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
 // plant in another country, must see "typical at this hour" for the plant's hour.
 function plantHour(tz, d = new Date()) {
@@ -48,52 +46,34 @@ function fmtPlantTime(d, tz) {
 }
 // Local YYYY-MM-DD (matches the server's localDate(); the dashboard runs on one
 // machine, so browser-local and server-local agree).
-function localDateStr(d = new Date()) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-// YYYY-MM-DD at the plant, not on the viewer's device; the device's when no zone is known
+// YYYY-MM-DD at the plant, not on the viewer's device; the device's when no zone is known.
+// The plant's today is the server's (plantNow.day, SOLAR-705 D1); this formats other instants.
 function plantDateStr(tz, d = new Date()) {
   try { if (tz) return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) {}
-  return localDateStr(d);
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
+// a whole number of days on a YYYY-MM-DD, by the calendar alone (UTC), not any clock
 function shiftDate(s, days) {
   const [y, m, d] = s.split('-').map(Number);
-  return localDateStr(new Date(y, m - 1, d + days));
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 // A YYYY-MM-DD as words, "Fri 2 Oct" by default; opts for others ("2 October 2026").
 // Read as UTC so the day never shifts with the device's zone.
+/** @param {string} s @param {Intl.DateTimeFormatOptions} [opts] */
 function dayText(s, opts = { weekday: 'short', day: 'numeric', month: 'short' }) {
   const [y, m, d] = s.split('-').map(Number);
   // en-GB says "Sept"; every other short month has three letters
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' }).replace(',', '').replace(/\bSept\b/, 'Sep');
 }
-/** Whole minutes as "12 min" / "2h 33m": spoken, not decimal hours, like everything else here. */
-function fmtDuration(mins) {
-  if (mins < 60) return mins + ' min';
-  const h = Math.floor(mins / 60), m = mins % 60;
-  return m ? h + 'h ' + m + 'm' : h + 'h';
-}
+/** Whole minutes as "12 min" / "2h 33m": the mail's own wording (text.ts minutesText, SOLAR-681 R23). */
+const fmtDuration = (mins) => minutesText(mins);
 // A plant's name, from any of its shapes (api_me's {id, name}, a login's {plant_id, plant_name}).
 const plantLabel = (p) => p.name || p.plant_name || 'Plant ' + (p.id ?? p.plant_id);
-function fmtKwh(k) {
-  if (k == null || isNaN(k)) return '—';
-  return (Math.round(k * 10) / 10).toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' kWh';
-}
-// compact energy: switches to MWh above 1,000 kWh so big totals stay short
-function fmtEnergySmart(k) {
-  if (k == null || isNaN(k)) return '—';
-  if (Math.abs(k) >= 1000) return (k / 1000).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MWh';
-  return fmtKwh(k);
-}
-// energy as [number, unit] for big stat tiles (kWh, or MWh above 1,000)
-function fmtEnergyParts(k) {
-  if (k == null || isNaN(k)) return ['—', ''];
-  if (Math.abs(k) >= 1000) return [(k / 1000).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'MWh'];
-  return [(Math.round(k * 10) / 10).toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), 'kWh'];
-}
+// kWh as every screen and email shows it, from one function (figures.ts energyParts, SOLAR-715):
+// text, or [number, unit] for big stat tiles
+const fmtEnergyParts = (k) => energyParts(k);
+const fmtKwh = (k) => (k == null || isNaN(k) ? '—' : energyParts(k).join(' '));
+const fmtEnergySmart = fmtKwh;
 // Money in the plant's currency. Intl handles symbol, placement and decimals for
 // any ISO code, so a UK plant shows £ and an Irish one € with nothing else changing.
 const _moneyFmt = {};
@@ -101,7 +81,7 @@ const _moneyFmt = {};
 // than as "ZAR 12" in a browser set to another language.
 const CURRENCY_LOCALE = { ZAR: 'en-ZA', GBP: 'en-GB', EUR: 'en-IE', AUD: 'en-AU', NZD: 'en-NZ', USD: 'en-US', KES: 'en-KE', NGN: 'en-NG', ZMW: 'en-ZM', BWP: 'en-BW', NAD: 'en-NA', MZN: 'pt-MZ', INR: 'en-IN', PKR: 'en-PK', BRL: 'pt-BR' };
 function moneyFormatter(dp) {
-  const cur = window.PLANT_CURRENCY || 'ZAR';
+  const cur = plantNow.currency || 'ZAR';
   const key = cur + ':' + dp;
   if (!_moneyFmt[key]) {
     try {
@@ -133,12 +113,12 @@ function fmtMoneySmart(v) {
 }
 // the symbol alone, for labels like "R/kWh"
 function moneySymbol() {
-  try { return moneyFormatter(0).formatToParts(0).find(p => p.type === 'currency')?.value || window.PLANT_CURRENCY; }
-  catch (e) { return window.PLANT_CURRENCY || ''; }
+  try { return moneyFormatter(0).formatToParts(0).find(p => p.type === 'currency')?.value || plantNow.currency; }
+  catch (e) { return plantNow.currency || ''; }
 }
 const fmtRand = fmtMoney, fmtRandSmart = fmtMoneySmart;
 // A clock time at the plant shown (SOLAR-445), not on the viewer's device.
-function fmtTime(d, tz = window.PLANT_TZ) {
+function fmtTime(d, tz = plantNow.tz) {
   return fmtPlantTime(d, tz);
 }
 // bad-sensor guard (e.g. battery temp -100°C per API caveat)
@@ -161,10 +141,11 @@ const Meter = ({ pct, color }) => (
 );
 
 // ---- Big number stat tile (the "4 tabs" the user liked) ---------------------
-function StatTile({ label, value, unit, accent, sub, bar, loading }) {
+// info: a (?) beside the label; the whole label opens it, as on MiniStat (SOLAR-348)
+function StatTile({ label, value, unit, accent, sub, bar, loading, info }) {
   return (
     <Card className="stat-tile">
-      <div className="stat-label">{label}</div>
+      <div className="stat-label">{info ? <Tip className="ml-text" text={info}>{label}<InfoDot bare /></Tip> : label}</div>
       {/* The placeholder is sized in the number's own font, so it is 44px on a desktop
           and 34px on a phone, like the number that replaces it. */}
       {loading
@@ -333,10 +314,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-Object.assign(window, {
-  LockIcon,
-  COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, battShown, localDateStr, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime,
-  Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip,
-  Skeleton, SkelLine, BusyButton, TipRow, Meter,
-  fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol
-});
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };
