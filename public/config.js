@@ -9,7 +9,7 @@
 // Shown in Settings -> About. Bumped on every deploy; semver, so patch for fixes,
 // minor for features, major for a rewrite. Lives here rather than in the JSX so it sits
 // with the other deploy-time config and loads before anything renders.
-window.APP_VERSION = 'v0.76.8';
+window.APP_VERSION = 'v0.76.9';
 // Shown in Settings → About and on error screens.
 window.SUPPORT_EMAIL = 'hello@princesolarhub.co.za';
 // Google sign-in client (Google Cloud project prince-solar, "Supabase web"). Public by design.
@@ -120,9 +120,22 @@ window.POSTHOG_KEY = 'phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v';
       return (r && r.uuid) || null;
     } catch (e) { return null; }
   };
-  window.addEventListener('error', function (e) { report(e.error || e.message); });
-  window.addEventListener('unhandledrejection', function (e) { report(e.reason); });
-  window.reportClientError = report;
+  // Code run in the page from outside (the console, a test tool, an extension): every frame of
+  // its stack is "<anonymous>" or another site's script, none ours. Not our fault (SOLAR-741).
+  // Chrome's stack starts with "Name: message", which can hold anything: cut it. A frame is ours
+  // when its line names this site anywhere (Firefox: "@https://host/build/app.js line 5 > eval:1:8").
+  var notOurs = function (err) {
+    try {
+      var s = String(err.stack || ''), head = String(err);
+      if (s.indexOf(head) === 0) s = s.slice(head.length);
+      var frames = s.split('\n').filter(function (l) { return /:\d+:\d+\)?\s*$/.test(l); });
+      return frames.length > 0 && !frames.some(function (l) { return l.indexOf(location.origin + '/') >= 0; });
+    } catch (e) { return false; }
+  };
+  var reportPage = function (err, props) { return notOurs(err) ? null : report(err, props); };
+  window.addEventListener('error', function (e) { reportPage(e.error || e.message); });
+  window.addEventListener('unhandledrejection', function (e) { reportPage(e.reason); });
+  window.reportClientError = reportPage;
   // A Supabase call the server or database failed (SOLAR-472): a 5xx, or a Postgres error
   // that isn't a deliberate refusal (22: bad value such as 22023, 23: constraint, 28 and
   // 42501: not allowed, P0: raised by our own code). Not sent: offline (status 0) and other

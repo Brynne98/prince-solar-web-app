@@ -13,10 +13,11 @@ const posthog = {
   init: (key, o) => { opts = o; }, register() {}, capture() {}, get_distinct_id() {},
   captureException: (err, props) => { sent.push({ err, props }); return { uuid: 'id-1' }; },
 };
-const window = { posthog, addEventListener() {} };
+const on = {};
+const window = { posthog, addEventListener: (type, fn) => { on[type] = fn; } };
 vm.runInNewContext(fs.readFileSync(new URL('../public/config.js', import.meta.url), 'utf8'), {
   window, localStorage: { getItem: () => null },
-  location: { hostname: 'app.princesolarhub.co.za', pathname: '/', search: '?reference=psh_abc123&plant=495944' },
+  location: { hostname: 'app.princesolarhub.co.za', origin: 'https://app.princesolarhub.co.za', pathname: '/', search: '?reference=psh_abc123&plant=495944' },
 });
 
 // every address on an event: host and path only
@@ -60,6 +61,35 @@ window.reportServerError('plant_config', { code: '42501', message: 'permission d
 assert.equal(sent.length, 2);
 assert.ok(sent[1].err.message.startsWith('plant_config: 42501 permission denied for table'), sent[1].err.message);
 assert.equal(sent[1].props.$exception_fingerprint, 'rpc:plant_config:42501');
+
+// SOLAR-741: an error none of whose lines is our own script (code run in the page from the
+// console, a test tool or an extension) is not ours: unsent. One with a line of ours is sent.
+const errAt = (msg, ...at) => Object.assign(new TypeError(msg), { stack: `TypeError: ${msg}\n` + at.map((a) => `    at ${a}`).join('\n') });
+const before = sent.length;
+window.reportClientError(errAt("Cannot read properties of null (reading 'innerText')", '<anonymous>:1:76'));
+window.reportClientError(errAt('ext failed', 'chrome-extension://abc/content.js:3:9', '<anonymous>:1:5'));
+window.reportClientError(errAt('other site', 'https://cdn.example.com/x.js:1:5'));
+assert.equal(sent.length, before);
+window.reportClientError(errAt('ours', '<anonymous>:1:98', 'https://app.princesolarhub.co.za/build/tabs.08cd580995.js:1:118930'));
+window.reportClientError(Object.assign(new Error('safari'), { stack: 'f@https://app.princesolarhub.co.za/build/app.js:1:5' }));
+window.reportClientError('a thrown string');
+assert.equal(sent.length, before + 3);
+// the page's own listeners use the same rule
+on.error({ error: errAt('console typo', '<anonymous>:1:76') });
+on.unhandledrejection({ reason: errAt('console promise', '<anonymous>:2:3') });
+assert.equal(sent.length, before + 3);
+on.error({ error: errAt('our crash', 'https://app.princesolarhub.co.za/build/app.js:1:5') });
+assert.equal(sent.length, before + 4);
+// the message is not a frame: an address in it decides nothing, a time in it is not a location
+window.reportClientError(errAt('failed near https://app.princesolarhub.co.za/index.html:1:2', '<anonymous>:1:76'));
+assert.equal(sent.length, before + 4);
+window.reportClientError(Object.assign(new Error('invalid time 12:34:56'), { stack: 'Error: invalid time 12:34:56' }));
+assert.equal(sent.length, before + 5);
+// Firefox code made by our own eval/new Function, and a stack that throws when read: sent
+window.reportClientError(Object.assign(new Error('ff gen'), { stack: 'anonymous@https://app.princesolarhub.co.za/build/app.js line 5 > Function:1:8' }));
+assert.equal(sent.length, before + 6);
+on.unhandledrejection({ reason: { message: 'bad stack', get stack() { throw new Error('x'); } } });
+assert.equal(sent.length, before + 7);
 
 // the bot check key: none off a local host until the live one is filled in, or the live one
 assert.ok(window.TURNSTILE_SITE_KEY !== '1x00000000000000000000AA');
