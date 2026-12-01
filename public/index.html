@@ -354,7 +354,8 @@
   .head-act { height: 38px; flex: none; white-space: nowrap; }
   /* phone: the red dot and Reconnect say a dead login, the time gives way to the plant name; beside Grid off the time gives way too */
   @media (max-width: 599px) {
-    .status.cut :is(.status-word, .status-age) { display: none; }
+    /* a stopped sign-in keeps its words beside Reconnect (signed 2 Dec, SOLAR-736) */
+    .status.cut .status-age { display: none; }
     .head-act { padding: 0 var(--sp-md); }
     .head:has(.grid-tag) .status-age { display: none; }
   }

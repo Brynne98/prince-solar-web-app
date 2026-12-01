@@ -372,6 +372,19 @@ begin
   perform pg_temp.ok('SOLAR-736 refused while history loads: Login refused', s->>'status' = 'setting_up' and s->>'reason' = 'login_refused', s::text);
 end $$;
 
+do $$
+declare p bigint := pg_temp.plant('990705025'); a uuid; s jsonb;
+begin
+  -- SOLAR-738: a plant switched out (or in) is due at once, not at its old due time
+  perform pg_temp.inv(p, 'SW');
+  s := pg_temp.st(p);
+  update plants.now set due_at = now() + interval '4 minutes' where plant = p;
+  select se.account into a from billing.seats se where se.plant = p and se.closed_at is null;
+  perform billing.write_seats(a, array[]::bigint[], now());
+  perform pg_temp.ok('SOLAR-738 a seat change makes the plant''s state due now',
+    (select n.due_at <= now() from plants.now n where n.plant = p), (select n.due_at::text from plants.now n where n.plant = p));
+end $$;
+
 -- ---------------------------------------------------------------------------------------------
 -- B1, B2: the battery
 -- ---------------------------------------------------------------------------------------------
