@@ -12,6 +12,7 @@ declare global {
     TURNSTILE_SITE_KEY: string;
     SUNSYNK_CONFIG: { url: string; key: string };
     POSTHOG_KEY: string;
+    posthog?: { __loaded?: boolean; register(props: Record<string, unknown>): void };
     CURRENT_PLANT: number | null;
     track(name: string, props?: Record<string, unknown>): void;
     identifyUser(id: string | null): void;

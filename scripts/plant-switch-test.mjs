@@ -207,6 +207,17 @@ await test('Where it went: no unlabelled kWh, one clamp, one rounding, nothing g
     [['2026-11-30', 4], ['2026-12-01', 0]]);
 });
 
+// SOLAR-734: a page reloaded for a release can get the old config.js from a cache; the code
+// running is the build's, so the version shown and sent is the build's
+await test('SOLAR-734: the version reported is the running build\'s, not a cached config.js\'s', async () => {
+  const reg = [];
+  browser({ posthog: { __loaded: true, register: (p) => reg.push(p) } });
+  const cached = globalThis.APP_VERSION;
+  globalThis.__BUILT_VERSION__ = 'v99.0.0';
+  await loadApp({ fresh: true });
+  eq([cached !== 'v99.0.0', globalThis.APP_VERSION, reg], [true, 'v99.0.0', [{ app_version: 'v99.0.0' }]]);
+});
+
 if (failed) console.log(failed + ' failed');
 // the app's page clock (pageClock, SOLAR-709) keeps a timer armed, as on a page
 process.exit(failed ? 1 : 0);

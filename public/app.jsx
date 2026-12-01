@@ -1461,6 +1461,12 @@ const store = createPlantStore({
 // The version is the one built into these scripts, not config.js's: a restored tab can run old
 // scripts with a fresh config.js (SOLAR-721).
 const UPDATE_KEY = 'ps.update';
+// The version shown in About and sent with events is the code running. A page reloaded for a
+// release can still get the old config.js from a cache (SOLAR-734); these scripts carry their own.
+if (window.APP_VERSION !== __BUILT_VERSION__) {
+  window.APP_VERSION = __BUILT_VERSION__;
+  try { if (window.posthog?.__loaded) window.posthog.register({ app_version: __BUILT_VERSION__ }); } catch (e) {}
+}
 watchRelease(pageClock, {
   version: __BUILT_VERSION__,
   live: () => fetch('/config.js', { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).then(t => t.match(/APP_VERSION = '([^']+)'/)?.[1]),
