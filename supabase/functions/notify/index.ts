@@ -130,8 +130,10 @@ async function buildHistory(p: Plant): Promise<History | null> {
   };
 }
 
-/** The finished week, month or year before `today`, against the one before it. Null when it has no readings. */
-async function buildReport(p: Plant, period: Period, today: string, linkedOn?: string): Promise<Report | null> {
+/** The finished week, month or year before `today`, against the one before it. Null when it has no readings.
+ *  Counts every day the plant has data, as the app's periods do: a login linked again partway
+ *  through cuts nothing (SOLAR-723). reports_due still holds back a plant linked too few days ago. */
+async function buildReport(p: Plant, period: Period, today: string): Promise<Report | null> {
   let from: string, to: string, pFrom: string, pTo: string, label: string, prevLabel: string;
   const [y, m] = today.split("-").map(Number);
   if (period === "week") {
@@ -148,14 +150,11 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
     label = String(y - 1); prevLabel = String(y - 2);
   }
   const all = await dayEnergy(p.id, pFrom, to);
-  // A plant added partway through counts from the day it was added, not from its 60-day
-  // import, and has no earlier period of its own to compare with (SOLAR-305).
-  const start = linkedOn && linkedOn > from ? linkedOn : from;
-  const cur = all.filter((r) => r.period >= start && hasData(r));
-  const prev = start > from ? [] : all.filter((r) => r.period <= pTo && hasData(r));
+  const cur = all.filter((r) => r.period >= from && hasData(r));
+  const prev = all.filter((r) => r.period <= pTo && hasData(r));
   if (!cur.length) return null;
   const { tariff, hasGrid } = await plantCfg(p.id);
-  const fig = await spanFigures(p.id, start, to);
+  const fig = await spanFigures(p.id, from, to);
   const pfig = prev.length ? await spanFigures(p.id, pFrom, pTo) : { made_kwh: 0, home_kwh: 0, import_kwh: 0, independence_pct: 0, saved_rand: null };
   const made = fig.made_kwh, home = fig.home_kwh, imp = fig.import_kwh;
   const pMade = pfig.made_kwh, pHome = pfig.home_kwh, pImp = pfig.import_kwh;
@@ -175,10 +174,10 @@ async function buildReport(p: Plant, period: Period, today: string, linkedOn?: s
   }
   // the period before counts only with readings on 90% of its days, as the app's trends (D4)
   const hasPrev = enoughToCompare(prev.length, Math.round((Date.parse(pTo) - Date.parse(pFrom)) / 86400e3) + 1);
-  // History that starts after the period starts gets a note (SOLAR-273).
+  // History that starts after the period starts gets a note (SOLAR-273); a gap after earlier days doesn't.
   const first = cur.reduce((d, r) => (r.period < d ? r.period : d), to);
   return {
-    ...(first > from ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }), partialWhy: start > from ? "added" as const : "history" as const } : {}),
+    ...(first > from && !prev.length ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }) } : {}),
     plantId: p.id, period, label, prevLabel, plant: p.name,
     madeKwh: made, homeKwh: home, importKwh: hasGrid ? imp : null, exportKwh: null,
     independencePct: fig.independence_pct, savedRand: tariff > 0 ? fig.saved_rand : null,
@@ -250,7 +249,7 @@ export type Row = {
 };
 
 /** The email for one queued row; null = nothing to say (an empty report), skip it. */
-async function build(r: Row): Promise<Email | null> {
+export async function build(r: Row): Promise<Email | null> {
   const d = r.data, tz = r.tz;
   const p: Plant = { id: r.plant_id ?? 0, name: r.plant_name || "your plant", tz };
   const ev = (e: PlantEvent, at: number | null) => plantEvent(p.name, p.id, e, at == null ? "today" : dayOf(at, tz));
@@ -301,9 +300,7 @@ async function build(r: Row): Promise<Email | null> {
     case "welcome": return welcome();
     case "history": { const h = await buildHistory(p); return h && historySynced(h); }
     case "report_week": case "report_month": case "report_year": {
-      const { data: pu } = await db.rpc("plant_link", { p_user: r.user_id, p_plant: r.plant_id });
-      const linkedOn = pu?.linked_at ? new Date(pu.linked_at).toLocaleDateString("en-CA", { timeZone: tz }) : undefined;
-      const rep = await buildReport(p, r.kind.slice(7) as Period, d.today, linkedOn);
+      const rep = await buildReport(p, r.kind.slice(7) as Period, d.today);
       return rep && report(rep);
     }
     case "account_deleted": return accountDeleted(r.to_email);
