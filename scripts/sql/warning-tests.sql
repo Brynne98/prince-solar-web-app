@@ -7,6 +7,10 @@
 \set QUIET on
 \set ON_ERROR_STOP on
 begin;
+-- the day partitions of the last week (a fresh database has them only from today: the rows
+-- here reach back past midnight UTC); rolled back with the rest
+select count(private.ensure_day_partition(t, d::date)) from unnest(array['readings', 'strings']) t,
+       generate_series(current_date - 7, current_date, interval '1 day') d \g /dev/null
 
 -- Never on a live database: email_sweep locks and steps every plant. A login that polled
 -- in the last hour means a poller is running here. A local poller only reads the mock

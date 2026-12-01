@@ -5,6 +5,10 @@
 -- Exit code decides: any wrong case raises.
 \set QUIET on
 begin;
+-- the day partitions of the last week (a fresh database has them only from today: the rows
+-- here reach back past midnight UTC); rolled back with the rest
+select count(private.ensure_day_partition(t, d::date)) from unnest(array['readings', 'strings']) t,
+       generate_series(current_date - 7, current_date, interval '1 day') d \g /dev/null
 create temp table fails (n serial, what text);
 create temp table checks (n serial);
 create function pg_temp.eq(label text, got anyelement, want anyelement) returns void language plpgsql as $$
