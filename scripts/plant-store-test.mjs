@@ -82,20 +82,37 @@ await test('first load: one update with everything; the figures show first', asy
 await test('SOLAR-722: the figures show before a slow day series, once a plant has them it moves once', async () => {
   const t = setup();
   let release;
-  t.io.day = () => new Promise(r => { release = () => r({ points: [1] }); });
+  t.io.day = () => new Promise(r => { release = () => r({ points: [t.env.now()] }); });
   t.store.setPlant(1); t.store.start();
   t.store.request('first');
   await t.env.advance(10);
   assert.ok(t.store.get().snap, 'figures on screen while the series is on its way');
   assert.equal(t.store.get().today, null, 'the graph waits for its own answer');
   release(); await t.env.advance(10);
-  assert.deepEqual(t.store.get().today, { points: [1] });
-  const from = t.seen().length;
+  assert.ok(t.store.get().today, 'the graph lands');
+  const before = t.store.get(), from = t.seen().length;
   t.store.request('manual');
-  await t.env.advance(10);
-  assert.equal(t.seen().slice(from).filter(x => x.today && x.snap !== t.seen()[from - 1].snap && x.today === t.seen()[from - 1].today).length, 0,
-    'a refresh never shows new figures beside the old series');
+  await t.env.advance(1000);
+  assert.equal(t.store.get().snap, before.snap, 'a refresh keeps the old figures while the series is on its way');
   release(); await t.env.advance(10);
+  const after = t.store.get();
+  assert.ok(after.snap !== before.snap && after.today !== before.today, 'the refresh landed');
+  assert.equal(t.seen().slice(from).filter(x => (x.snap === before.snap) !== (x.today === before.today)).length, 0,
+    'never new figures beside the old series, or the reverse');
+});
+
+await test('SOLAR-722: figures shown early before midnight still turn at midnight while the series stalls', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 21, 59, 30));
+  const midnight = Date.UTC(2026, 10, 29, 22, 0, 0) / 1000;
+  t.io.snapshot = async () => ({ state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: midnight },
+    lastReading: new Date(t.env.now()), updated: new Date(t.env.now()) });
+  t.io.day = () => new Promise(() => {});
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first');
+  await t.env.advance(10);
+  assert.ok(t.store.get().snap, 'figures on screen');
+  await t.env.advance(31000);
+  assert.equal(t.store.get().turned, midnight, 'the day turned at midnight');
 });
 
 

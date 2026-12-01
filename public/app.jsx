@@ -1556,12 +1556,17 @@ function App({ links }) {
 
   const loadMe = useCallback(async () => {
     try {
-      const early = takeMe();
-      const m = await (early || fetchMe());
       // The free week or the plan ended with the app open: SignedIn reads the account again and
-      // shows the pay screen. The first time, SignedIn has just read it, and an ended account
-      // never opens App (SOLAR-722).
-      const a = early ? null : await reloadAccount().catch(() => null);
+      // shows the pay screen. The first time, api_me was asked beside SignedIn's first account
+      // read, before the logins: asked again if it names a plant they don't, and the account
+      // read again beside the plant's first answers rather than before them (SOLAR-722).
+      const early = takeMe();
+      const listed = new Set(links.accounts.flatMap(a => (a.plants || []).map(p => Number(p.plant_id))));
+      let m = await (early || fetchMe());
+      if (early && (m.plants || []).some(p => !listed.has(p.id))) m = await fetchMe();
+      const acct = reloadAccount().catch(() => null);
+      const a = early ? null : await acct;
+      if (early) acct.then(x => { if (mounted.current && x && x.state === 'ended') location.reload(); });
       // signed out meanwhile: App is gone
       if (!mounted.current) return;
       if (a && a.state === 'ended') { location.reload(); return; }
