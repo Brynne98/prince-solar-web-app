@@ -152,13 +152,22 @@ await test('a hidden page asks nothing on the tick', async () => {
   assert.equal(t.asks.snapshot, a);
 });
 
-await test('every 5th minute: series and alerts too', async () => {
+await test('every 5th minute: series too', async () => {
   const t = setup(Date.UTC(2026, 10, 29, 10, 4, 0));
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
   const a = { ...t.asks };
   await t.env.advance(60000 + 50000);
   assert.equal(t.asks.day - a.day, 1);
+});
+
+await test('every minute: the alerts (SOLAR-727)', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 1, 0));
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  const a = { ...t.asks };
+  await t.env.advance(60000); // one tick, at minute 1
+  assert.equal(t.asks.day - a.day, 0, 'not the 5th minute: no series');
   assert.equal(t.asks.notifs - a.notifs, 1);
 });
 

@@ -21,8 +21,9 @@ const WHAT = {
   reload: { live: 1, day: 1, rk: 1, now: 1 },
   config: { live: 1, rk: 1, now: 1 },
   wake: { live: 1, day: 1, notifs: 1, states: 1, wake: 1 },
-  tick: { live: 1, minute: 1 },
-  // every 5th minute: today's series, the alerts
+  // the alerts every minute: one shows the minute after poll sees it (SOLAR-727)
+  tick: { live: 1, minute: 1, notifs: 1 },
+  // every 5th minute: today's series too
   fifth: { live: 1, minute: 1, day: 1, notifs: 1, states: 1 },
   retry: { live: 1 },
   notifs: { notifs: 1, now: 1 },

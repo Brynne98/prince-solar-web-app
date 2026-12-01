@@ -63,13 +63,11 @@ export function niceScale(min, max, targetTicks) {
 const DAY_FLOOR_DAYS = 60; // what SunSynk's per-inverter history keeps
 
 /** Selected day + the arrows' bounds. `earliest` may be null (no lower bound). `today` is the
- *  plant's own date; left out, it is read from the current plant's zone (SOLAR-446). `want` ({date}) moves
- *  it to a day from outside: an alert opened from Notifications (SOLAR-244). */
-export function useDayPicker(earliest, today, want) {
+ *  plant's own date; left out, it is read from the current plant's zone (SOLAR-446). */
+export function useDayPicker(earliest, today) {
   // the plant's today: the server's (SOLAR-705 D1); the store's update on coming back re-renders it
   const todayStr = today || plantNow.day || plantDateStr(plantNow.tz);
-  const [date, setDate] = React.useState(want?.date && want.date <= todayStr ? want.date : todayStr);
-  React.useEffect(() => { if (want?.date && want.date <= todayStr) setDate(want.date); }, [want]);
+  const [date, setDate] = React.useState(todayStr);
   // The day turned while today was on screen: follow it to the new today. A day picked by
   // hand stays picked (SOLAR-150).
   const [was, setWas] = React.useState(todayStr);

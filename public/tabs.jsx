@@ -1106,7 +1106,7 @@ function EnergySkeleton({ tab }) {
   );
 }
 
-function SolarTab({ snap, today, refreshKey, onOpenSettings, alertDay }) {
+function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   const a = snap.aggregate;
   const cfg = snap.config || {};
   const feat = snap.features || {};
@@ -1131,7 +1131,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings, alertDay }) {
   const daily = useFigDays(snap);
 
   // ---- the day on the chart ----
-  const pick = useDayPicker(earliest, plantToday, alertDay); // the plant's date, as the totals and bars use
+  const pick = useDayPicker(earliest, plantToday); // the plant's date, as the totals and bars use
   const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev);
   // A past day with most of 06:00–18:00 missing and no solar in what is there is a logging gap
   const daytime = points.slice(72, 216);
@@ -1320,7 +1320,7 @@ function GridTab(props) {
   return <GridBody {...props} />;
 }
 
-function GridBody({ snap, today, refreshKey, onOpenSettings, alertDay }) {
+function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const a = snap.aggregate;
   const cfg = snap.config || {};
   const tz = cfg.timezone;
@@ -1352,7 +1352,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings, alertDay }) {
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
 
   // ---- the day on the chart: grid power signed, + bought and − exported ----
-  const pick = useDayPicker(earliest, plantToday, alertDay);
+  const pick = useDayPicker(earliest, plantToday);
   const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = importPeak(day);

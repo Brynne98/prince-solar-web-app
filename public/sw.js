@@ -50,22 +50,23 @@ self.addEventListener('push', (e) => {
   let m = {};
   try { m = e.data ? e.data.json() : {}; } catch (err) { /* not ours */ }
   if (!m.title) return;
-  e.waitUntil(self.registration.showNotification(m.title, {
-    body: m.body, tag: m.tag, data: m.data || {},
-    icon: '/icon-192.png', badge: '/icon-192.png',
-  }));
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(m.title, {
+      body: m.body, tag: m.tag, data: m.data || {},
+      icon: '/icon-192.png', badge: '/icon-192.png',
+    }),
+    // an open app reads its bell again now, not on its next minute (SOLAR-727)
+    self.clients.matchAll({ type: 'window' }).then((cs) => cs.forEach((c) => c.postMessage({ type: 'alert' }))),
+  ]));
 });
 
-// data is {id, tab, plant, day, section}: the page, plant, day and Settings section to open,
-// and the alert to mark read.
+// A tap opens the app on Live and marks the alert read; no page of its own (SOLAR-727).
+// data is {id}: the alert to mark read.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const d = e.notification.data || {};
   const url = new URL('/', self.location.origin);
-  if (d.tab) url.searchParams.set('tab', d.tab);
-  if (d.plant) url.searchParams.set('plant', d.plant);
-  if (d.day) url.searchParams.set('day', d.day);
-  if (d.section) url.searchParams.set('section', d.section);
+  url.searchParams.set('tab', 'live');
   if (d.id) url.searchParams.set('opened', d.id);
   e.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

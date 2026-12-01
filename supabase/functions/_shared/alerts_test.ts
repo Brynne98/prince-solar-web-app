@@ -6,37 +6,37 @@ import { assertEquals } from "jsr:@std/assert@1";
 import { alertLine, alertMail, alertPush } from "./text.ts";
 
 const TZ = "Africa/Johannesburg", CREATED = 1764000060;
-// kind, data, list title, list body, list time, page, pop-up with two plants [title, body]
-const ROWS: [string, Record<string, unknown>, string, string, string, string, [string, string]][] = [
-  ["grid_down", {"since": 1764000000, "chargePct": 62}, "Grid down", "Since 18:00. Battery 62%.", "18:00", "grid", ["Prince Home", "Grid down since 18:00. Battery 62%."]],
-  ["grid_down", {"from": 1763995000, "since": 1764000000}, "Grid down", "Between 16:36 and 18:00.", "18:00", "grid", ["Prince Home", "Grid down between 16:36 and 18:00."]],
-  ["grid_back", {"at": 1764000000, "since": 1763994420}, "Grid back", "Down for 1h 33m.", "18:00", "grid", ["Prince Home", "Grid back. Down for 1h 33m."]],
-  ["batt_hot", {"at": 1764000000, "since": 1763999000, "tempC": 46.5}, "Battery hot", "46.5 °C since 17:43.", "18:00", "inverters", ["Prince Home", "Battery hot. 46.5 °C since 17:43."]],
-  ["batt_hot_back", {"at": 1764000000, "since": 1763996400, "tempC": 42}, "Battery cooled", "42 °C. Hot for 1h.", "18:00", "inverters", ["Prince Home", "Battery cooled. 42 °C. Hot for 1h."]],
-  ["bank_drift", {"banks": [{"name": "Inv A", "chargePct": 70}, {"name": "Inv B", "chargePct": 52}], "since": 1764000000}, "Battery charge uneven", "Inv A 70%, Inv B 52%.", "18:00", "inverters", ["Prince Home", "Battery charge uneven. Inv A 70%, Inv B 52%."]],
-  ["bank_drift_back", {"at": 1764000000, "banks": [{"name": "Inv A", "chargePct": 61}, {"name": "Inv B", "chargePct": 58}], "since": 1763997000}, "Battery charge even again", "Inv A 61%, Inv B 58%. Uneven for 50 min.", "18:00", "inverters", ["Prince Home", "Battery charge even again. Inv A 61%, Inv B 58%. Uneven for 50 min."]],
-  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2512082438"}, "Some panels stopped producing", "Inverter 2512082438, string 3, since 18:00.", "18:00", "inverters", ["Prince Home", "Some panels stopped producing. Inverter 2512082438, string 3, since 18:00."]],
-  ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Inverter 2512082438"}, "Panels producing again", "Inverter 2512082438, strings 1 and 2. Stopped for 2h 10m.", "18:00", "inverters", ["Prince Home", "Panels producing again. Inverter 2512082438, strings 1 and 2. Stopped for 2h 10m."]],
-  ["logger_stale", {"since": 1764000000}, "No readings", "Since 18:00.", "18:00", "live", ["Prince Home", "No readings since 18:00."]],
-  ["logger_stale", {"since": 1764000000, "inverter": "2504193036"}, "No readings from Inverter 2504193036", "Since 18:00.", "18:00", "live", ["Prince Home", "No readings from Inverter 2504193036 since 18:00."]],
-  ["logger_back", {"at": 1764000000, "since": 1763993580, "inverter": "2504193036"}, "Readings back from Inverter 2504193036", "No readings for 1h 47m.", "18:00", "live", ["Prince Home", "Readings back from Inverter 2504193036. No readings for 1h 47m."]],
-  ["sunsynk_down", {"since": 1764000000}, "SunSynk is down", "No new readings since 18:00.", "18:00", "live", ["SunSynk", "SunSynk is down. No new readings since 18:00."]],
-  ["sunsynk_back", {"at": 1764000000, "since": 1763998500}, "SunSynk is back", "Down for 25 min.", "18:00", "live", ["SunSynk", "SunSynk is back. Down for 25 min."]],
-  ["needs_relink", {"since": 1764000000, "plants": ["Home"]}, "Sign in to SunSynk again", "Login stopped working at 18:00.", "18:00", "account", ["SunSynk", "Sign in to SunSynk again. Login stopped working at 18:00."]],
-  ["needs_relink", {"since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "Sign in to SunSynk again", "Login for Home, Gran and Shop stopped working at 18:00.", "18:00", "account", ["SunSynk", "Sign in to SunSynk again. Login for Home, Gran and Shop stopped working at 18:00."]],
-  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "SunSynk reconnected", "Home and Gran were signed out for 2h.", "18:00", "account", ["SunSynk", "SunSynk reconnected. Home and Gran were signed out for 2h."]],
+// kind, data, list title, body (pop-up and email), list time, the list's line under the title, pop-up with two plants [title, body]
+const ROWS: [string, Record<string, unknown>, string, string, string, string | null, [string, string]][] = [
+  ["grid_down", {"since": 1764000000, "chargePct": 62}, "Grid down", "Since 18:00. Battery 62%.", "18:00", "Battery 62%.", ["Prince Home", "Grid down since 18:00. Battery 62%."]],
+  ["grid_down", {"from": 1763995000, "since": 1764000000}, "Grid down", "Between 16:36 and 18:00.", "18:00", "Between 16:36 and 18:00.", ["Prince Home", "Grid down between 16:36 and 18:00."]],
+  ["grid_back", {"at": 1764000000, "since": 1763994420}, "Grid back", "Down for 1h 33m.", "18:00", "Down for 1h 33m.", ["Prince Home", "Grid back. Down for 1h 33m."]],
+  ["batt_hot", {"at": 1764000000, "since": 1763999000, "tempC": 46.5}, "Battery hot", "46.5 °C since 17:43.", "18:00", "46.5 °C since 17:43.", ["Prince Home", "Battery hot. 46.5 °C since 17:43."]],
+  ["batt_hot_back", {"at": 1764000000, "since": 1763996400, "tempC": 42}, "Battery cooled", "42 °C. Hot for 1h.", "18:00", "42 °C. Hot for 1h.", ["Prince Home", "Battery cooled. 42 °C. Hot for 1h."]],
+  ["bank_drift", {"banks": [{"name": "Inv A", "chargePct": 70}, {"name": "Inv B", "chargePct": 52}], "since": 1764000000}, "Battery charge uneven", "Inv A 70%, Inv B 52%.", "18:00", "Inv A 70%, Inv B 52%.", ["Prince Home", "Battery charge uneven. Inv A 70%, Inv B 52%."]],
+  ["bank_drift_back", {"at": 1764000000, "banks": [{"name": "Inv A", "chargePct": 61}, {"name": "Inv B", "chargePct": 58}], "since": 1763997000}, "Battery charge even again", "Inv A 61%, Inv B 58%. Uneven for 50 min.", "18:00", "Inv A 61%, Inv B 58%. Uneven for 50 min.", ["Prince Home", "Battery charge even again. Inv A 61%, Inv B 58%. Uneven for 50 min."]],
+  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2512082438"}, "Some panels stopped producing", "Inverter 2512082438, string 3, since 18:00.", "18:00", "Inverter 2512082438, string 3.", ["Prince Home", "Some panels stopped producing. Inverter 2512082438, string 3, since 18:00."]],
+  ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Inverter 2512082438"}, "Panels producing again", "Inverter 2512082438, strings 1 and 2. Stopped for 2h 10m.", "18:00", "Inverter 2512082438, strings 1 and 2. Stopped for 2h 10m.", ["Prince Home", "Panels producing again. Inverter 2512082438, strings 1 and 2. Stopped for 2h 10m."]],
+  ["logger_stale", {"since": 1764000000}, "No readings", "Since 18:00.", "18:00", null, ["Prince Home", "No readings since 18:00."]],
+  ["logger_stale", {"since": 1764000000, "inverter": "2504193036"}, "No readings from Inverter 2504193036", "Since 18:00.", "18:00", null, ["Prince Home", "No readings from Inverter 2504193036 since 18:00."]],
+  ["logger_back", {"at": 1764000000, "since": 1763993580, "inverter": "2504193036"}, "Readings back from Inverter 2504193036", "No readings for 1h 47m.", "18:00", "No readings for 1h 47m.", ["Prince Home", "Readings back from Inverter 2504193036. No readings for 1h 47m."]],
+  ["sunsynk_down", {"since": 1764000000}, "SunSynk is down", "No new readings since 18:00.", "18:00", "No new readings.", ["SunSynk", "SunSynk is down. No new readings since 18:00."]],
+  ["sunsynk_back", {"at": 1764000000, "since": 1763998500}, "SunSynk is back", "Down for 25 min.", "18:00", "Down for 25 min.", ["SunSynk", "SunSynk is back. Down for 25 min."]],
+  ["needs_relink", {"since": 1764000000, "plants": ["Home"]}, "Sign in to SunSynk again", "Login stopped working at 18:00.", "18:00", "Login stopped working.", ["SunSynk", "Sign in to SunSynk again. Login stopped working at 18:00."]],
+  ["needs_relink", {"since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "Sign in to SunSynk again", "Login for Home, Gran and Shop stopped working at 18:00.", "18:00", "Login for Home, Gran and Shop stopped working.", ["SunSynk", "Sign in to SunSynk again. Login for Home, Gran and Shop stopped working at 18:00."]],
+  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "SunSynk reconnected", "Home and Gran were signed out for 2h.", "18:00", "Home and Gran were signed out for 2h.", ["SunSynk", "SunSynk reconnected. Home and Gran were signed out for 2h."]],
   // 1A (SOLAR-682): sent once a plant reads again, naming it when the login has more than one
-  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "SunSynk reconnected", "Readings are back since 18:00.", "18:00", "account", ["SunSynk", "SunSynk reconnected. Readings are back since 18:00."]],
-  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "SunSynk reconnected", "Readings from Gran are back since 18:00.", "18:00", "account", ["SunSynk", "SunSynk reconnected. Readings from Gran are back since 18:00."]],
+  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "SunSynk reconnected", "Readings are back since 18:00.", "18:00", "Readings are back.", ["SunSynk", "SunSynk reconnected. Readings are back since 18:00."]],
+  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "SunSynk reconnected", "Readings from Gran are back since 18:00.", "18:00", "Readings from Gran are back.", ["SunSynk", "SunSynk reconnected. Readings from Gran are back since 18:00."]],
   // 3A (SOLAR-682): the shared plant's pop-up
-  ["share_down", {"since": 1764000000, "plants": ["Home"]}, "No readings", "Since 18:00.", "18:00", "live", ["Prince Home", "No readings since 18:00."]],
-  ["share_back", {"at": 1764000000, "since": 1763993580, "plants": ["Home"]}, "Readings back", "No readings for 1h 47m.", "18:00", "live", ["Prince Home", "Readings back. No readings for 1h 47m."]],
+  ["share_down", {"since": 1764000000, "plants": ["Home"]}, "No readings", "Since 18:00.", "18:00", null, ["Prince Home", "No readings since 18:00."]],
+  ["share_back", {"at": 1764000000, "since": 1763993580, "plants": ["Home"]}, "Readings back", "No readings for 1h 47m.", "18:00", "No readings for 1h 47m.", ["Prince Home", "Readings back. No readings for 1h 47m."]],
 ];
 
 Deno.test("alert list and pop-up: the words SQL wrote, per kind", () => {
-  for (const [kind, data, title, body, time, tab, push] of ROWS) {
+  for (const [kind, data, title, body, time, rest, push] of ROWS) {
     const t = alertLine({ kind, data, created: CREATED, tz: TZ })!;
-    assertEquals([t.title, t.body, t.time, t.tab, t.day], [title, body, time, tab, "2025-11-24"], kind);
+    assertEquals([t.title, t.body, t.time, t.rest, t.day], [title, body, time, rest, "2025-11-24"], kind);
     assertEquals(alertPush(kind, t, "Prince Home", 1), { title, body }, kind);
     assertEquals(alertPush(kind, t, "Prince Home", 2), { title: push[0], body: push[1] }, kind);
   }

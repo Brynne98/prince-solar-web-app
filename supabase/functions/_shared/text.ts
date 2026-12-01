@@ -746,8 +746,9 @@ export function mail(m: MailInput): Mail | null {
  *  created: the row's created_at in epoch seconds; tz: the plant's time zone. */
 export type AlertRow = { kind: string; data: Record<string, any> | null; created: number; tz: string };
 /** One alert in the list. at: when it happened (epoch s); day ("2026-11-24") and time
- *  ("08:15") are local; tab: the page it opens. */
-export type AlertLine = { title: string | null; body: string | null; at: number; tab: string; day: string; time: string };
+ *  ("08:15") are local; rest: the body less the time the list shows beside it (SOLAR-727),
+ *  null when that leaves nothing. */
+export type AlertLine = { title: string | null; body: string | null; rest: string | null; at: number; day: string; time: string };
 
 /** "08:15" in a time zone. */
 export const clock = (epoch: number, tz: string) =>
@@ -826,10 +827,11 @@ export function alertLine(r: AlertRow): AlertLine | null {
     case "share_back": title = "Readings back"; body = cat("No readings for ", took, "."); break;
     default: return null;
   }
-  const tab = r.kind.startsWith("grid_") ? "grid"
-    : /^(string|batt|bank)_/.test(r.kind) ? "inverters"
-    : r.kind === "needs_relink" || r.kind === "relinked" ? "account" : "live";
-  return { title, body, at: ev, tab, day: isoDay(ev, tz), time: clock(ev, tz) };
+  const time = clock(ev, tz);
+  // the list shows the time beside the title, so its line says it once (SOLAR-727)
+  const rest = body == null ? null
+    : body.replace(new RegExp(`^Since ${time}\\.\\s*`), "").replace(new RegExp(`,? (since|at) ${time}\\.$`), ".") || null;
+  return { title, body, rest, at: ev, day: isoDay(ev, tz), time };
 }
 
 /** A pop-up's title and body. One plant: the list's words. More: the plant's name on top

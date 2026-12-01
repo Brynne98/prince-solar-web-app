@@ -18,13 +18,13 @@ declare
 begin
   -- Each brand's cloud on its own (R17): one brand's outage never mutes another's alerts. A
   -- login counts when poll tried it in the last 10 minutes; it is failing when its last try
-  -- was the brand's fault and nothing good came for 10 min. Down: over half failing, and at
-  -- least 3 of them, or all of them when fewer than 3 were tried (0119). Back once not down
-  -- for 15 min (0151). Outage ids come from one sequence, so mail keys never meet across brands.
+  -- was the brand's fault and nothing good came for 2 min, two rounds (SOLAR-727, was 10).
+  -- Down: over half failing, and at least 3 of them, or all of them when fewer than 3 were
+  -- tried (0119). Back on the first run it is not down (SOLAR-727, was 15 min). Outage ids come from one sequence, so mail keys never meet across brands.
   for b in select * from plants.brand_state order by brand for update loop
     select count(*) filter (where a.last_try_at > now() - interval '10 minutes'),
            count(*) filter (where a.last_try_at > now() - interval '3 minutes' and a.last_try = 'vendor'
-                              and coalesce(a.last_ok_at, a.linked_at) < now() - interval '10 minutes')
+                              and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes')
       into tried, failing
       from plants.login_info a where a.status = 'ok' and a.brand = b.brand;
     t_all := t_all + tried; f_all := f_all + failing;
@@ -36,12 +36,12 @@ begin
                          from plants.login_info a
                         where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor'
                           and a.last_try_at > now() - interval '3 minutes'
-                          and coalesce(a.last_ok_at, a.linked_at) < now() - interval '10 minutes');
+                          and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes');
     elsif down then
       b.clear_since := null;
     elsif b.down then
       b.clear_since := coalesce(b.clear_since, now());
-      if b.clear_since <= now() - interval '15 minutes' then
+      if b.clear_since <= now() then                -- SOLAR-727: back at once (was 15 min)
         -- Back: everyone told it was down hears it is back.
         insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority)
         select q.user_id, q.plant_id, 'sunsynk_back', 'sunsynk_back:' || b.outage_id, q.key,
@@ -60,7 +60,7 @@ begin
              jsonb_build_object('since', b.down_since, 'brand', b.brand), 0
         from plants.login_info a join plants.user_plants pu on pu.account_id = a.id
        where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor' and a.last_try_at > now() - interval '3 minutes'
-         and coalesce(a.last_ok_at, a.linked_at) < now() - interval '10 minutes'
+         and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes'
          and private.plant_live(pu.user_id, pu.plant_id)                          -- 0256
        order by pu.user_id, pu.linked_at
       on conflict do nothing;
@@ -116,19 +116,24 @@ begin
    where (rd.ts is not null or d.plant_id is null)
   on conflict do nothing;
 
-  -- No readings: 30 min since the brand's newest reading for the plant, while poll
-  -- still tries a login on it (ours not running is not the inverter going quiet),
-  -- and not during an outage of the plant's brand (that has its own email) nor in the
-  -- 15 min after one, while readings that the outage held up come back. A plant started
-  -- again gets 30 min from the start, as a new link does (0174).
+  -- No readings (SOLAR-727): two uploads missed, counted from the minute the newest reading
+  -- reached us (new_ts): 2 x the inverter's upload pace + 1 min for the poll (3 min for a
+  -- 1-minute logger, 11 for a 5-minute one, 11 while the pace is unknown). Was 30 min. Only
+  -- while poll still tries a login on it (ours not running is not the inverter going quiet),
+  -- and not during an outage of the plant's brand (that has its own message) nor for that
+  -- long after one. A plant started again gets that long from the start (0174).
   begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
-       where not s.stale and s.last_dev < now_s - 1800 and not coalesce(s.started_at between now_s - 1800 and now_s, false)   -- 0174
+       cross join lateral (select 2 * coalesce(min(i.upload_s), 300) + 60 as lim
+                             from private.inverter_alert_state i where i.plant_id = s.plant_id) w
+       where not s.stale and coalesce(s.new_ts, s.last_dev) < now_s - w.lim
+         and not coalesce(s.started_at between now_s - w.lim and now_s, false)   -- 0174
          -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
          and not private.readings_said_elsewhere(s.plant_id)
          and exists (select 1 from plants.brand_state bs
-                      where bs.brand = plants.brand_of(s.plant_id) and not bs.down and (bs.up_at is null or bs.up_at < now() - interval '15 minutes'))
+                      where bs.brand = plants.brand_of(s.plant_id) and not bs.down
+                        and (bs.up_at is null or bs.up_at < now() - make_interval(secs => w.lim)))
          and exists (select 1 from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
                       where pu.plant_id = s.plant_id and a.status = 'ok' and a.last_try in ('ok', 'vendor')
                         and a.last_try_at > now() - interval '3 minutes')
@@ -141,19 +146,21 @@ begin
         jsonb_build_object('since', r.last_dev));
       n_stale := n_stale + 1;
     end loop;
-    -- One inverter quiet for 30 min while another on the plant still reports (0119).
+    -- One inverter quiet (same count, its own pace) while another on the plant still reports (0119).
     -- An inverter no longer on the plant is left alone.
     for r in
       select i.plant_id, i.sn, i.last_dev, coalesce(nullif(m.alias, ''), 'Inverter ' || i.sn) as inverter
         from private.inverter_alert_state i
         join private.plant_alert_state s on s.plant_id = i.plant_id
         left join plants.meta_info m on m.sn = i.sn
-       where not i.stale and i.last_dev < now_s - 1800 and not coalesce(s.started_at between now_s - 1800 and now_s, false)   -- 0174
+       where not i.stale and coalesce(i.new_ts, i.last_dev) < now_s - (2 * coalesce(i.upload_s, 300) + 60)
+         and not coalesce(s.started_at between now_s - (2 * coalesce(i.upload_s, 300) + 60) and now_s, false)   -- 0174
          and not private.readings_said_elsewhere(i.plant_id)
-         and not s.stale and s.last_dev >= now_s - 900
+         and not s.stale and coalesce(s.new_ts, s.last_dev) >= now_s - 900
          and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
          and exists (select 1 from plants.brand_state bs
-                      where bs.brand = plants.brand_of(i.plant_id) and not bs.down and (bs.up_at is null or bs.up_at < now() - interval '15 minutes'))
+                      where bs.brand = plants.brand_of(i.plant_id) and not bs.down
+                        and (bs.up_at is null or bs.up_at < now() - make_interval(secs => 2 * coalesce(i.upload_s, 300) + 60)))
          and exists (select 1 from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
                       where pu.plant_id = i.plant_id and a.status = 'ok' and a.last_try in ('ok', 'vendor')
                         and a.last_try_at > now() - interval '3 minutes')

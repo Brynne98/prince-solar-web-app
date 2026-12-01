@@ -222,22 +222,23 @@ begin
   -- first state taken silently, then off: q is a plant with "Uses the grid" off
   perform private.email_plant_apply(p, t, '{"present": true}'); perform private.email_plant_apply(q, t, '{"present": true}');
   perform private.email_plant_apply(p, t + 60, '{"present": true}'); perform private.email_plant_apply(q, t + 60, '{"present": true}');
-  for i in 2 .. 3 loop
+  -- SOLAR-727: down on the first Off minute, one only while it stays off
+  perform private.email_plant_apply(p, t + 120, '{"present": false}'); perform private.email_plant_apply(q, t + 120, '{"present": false}');
+  perform pg_temp.ok('G4 down on the first Off minute', pg_temp.grid_mail(p, 'grid_down') = 1);
+  -- a minute that says nothing neither counts nor breaks the outage
+  perform private.email_plant_apply(p, t + 180, '{}'); perform private.email_plant_apply(q, t + 180, '{}');
+  for i in 4 .. 5 loop
     perform private.email_plant_apply(p, t + i * 60, '{"present": false}'); perform private.email_plant_apply(q, t + i * 60, '{"present": false}');
   end loop;
-  perform pg_temp.ok('G4 two Off minutes: no email yet', pg_temp.grid_mail(p, 'grid_down') = 0);
-  -- a minute that says nothing neither counts nor breaks the run
-  perform private.email_plant_apply(p, t + 240, '{}'); perform private.email_plant_apply(q, t + 240, '{}');
-  perform private.email_plant_apply(p, t + 300, '{"present": false}'); perform private.email_plant_apply(q, t + 300, '{"present": false}');
-  perform pg_temp.ok('G4 down after 3 straight minutes Off', pg_temp.grid_mail(p, 'grid_down') = 1);
+  perform pg_temp.ok('G4 more Off minutes: still one down', pg_temp.grid_mail(p, 'grid_down') = 1);
   perform pg_temp.ok('G4 never for a plant with Uses the grid off', pg_temp.grid_mail(q, 'grid_down') = 0);
-  -- the plant turns off-grid after the email went: "back" still goes
+  -- the plant turns off-grid after the email went: "back" still goes, on the first On minute
   update public.plant_config set has_grid = false, features_source = 'user' where plant_id = p;
   perform pg_temp.st(p, t + 300);
-  for i in 6 .. 9 loop perform private.email_plant_apply(p, t + i * 60, '{"present": true}'); end loop;
-  perform pg_temp.ok('G4 four On minutes: no back yet', pg_temp.grid_mail(p, 'grid_back') = 0);
-  perform private.email_plant_apply(p, t + 600, '{"present": true}');
-  perform pg_temp.ok('G4 back after 5 straight On, even off-grid, as a down went out', pg_temp.grid_mail(p, 'grid_back') = 1);
+  perform private.email_plant_apply(p, t + 360, '{"present": true}');
+  perform pg_temp.ok('G4 back on the first On minute, even off-grid, as a down went out', pg_temp.grid_mail(p, 'grid_back') = 1);
+  for i in 7 .. 9 loop perform private.email_plant_apply(p, t + i * 60, '{"present": true}'); end loop;
+  perform pg_temp.ok('G4 more On minutes: still one back', pg_temp.grid_mail(p, 'grid_back') = 1);
 end $$;
 do $$
 declare p bigint := pg_temp.plant('990705009'); t bigint := pg_temp.noon(); r jsonb;

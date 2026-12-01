@@ -384,29 +384,21 @@
   .nl-gear .ico, .nl-back .ico { width: var(--icon-md); height: var(--icon-md); }
   .nl-back { display: none; }
   .nl-day { padding: var(--sp-lg) var(--sp-lg) var(--sp-sm); font-size: var(--fs-sm); color: var(--dim); font-weight: 500; }
-  /* Each alert a card laid out as a phone pop-up (SOLAR-598): the kind's icon left, what
-     happened and when, then the numbers. A tap opens its page; hover is the ink wash, no lift.
+  /* The billing notices' cards (SOLAR-598, SOLAR-212): the kind's icon left, the words, a link.
      Unread: a dot on the icon's corner and a heavier title; read: a quieter icon. */
   .nl-list { display: flex; flex-direction: column; gap: var(--sp-sm); padding: 0 var(--sp-md); }
   .nl-card { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; column-gap: var(--sp-md); row-gap: var(--sp-3xs); align-items: baseline;
     width: 100%; min-height: 44px; margin: 0; padding: var(--sp-md) var(--sp-lg) var(--sp-md) var(--sp-md);
     background: var(--panel); border: 1px solid var(--card-edge); box-shadow: var(--card-shadow); border-radius: var(--r-xl);
     color: var(--text); font: inherit; text-align: left; touch-action: manipulation; }
-  button.nl-card { cursor: pointer; }
-  button.nl-card:hover { background-image: linear-gradient(rgba(var(--ink-rgb),0.04), rgba(var(--ink-rgb),0.04)); }
   .notif-panel .nl-card { border-color: var(--line); box-shadow: none; }
   .nl-card > .nl-glyph { grid-row: 1 / span 4; align-self: start; position: relative; }
   .nl-card:not(.unread) > .nl-glyph { opacity: .6; }
   .nl-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--panel); }
-  .nl-time { grid-column: 3; font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; }
   .nl-card > .nl-body, .nl-card > .nl-act-wrap { grid-column: 2 / -1; }
-  .nl-plant { grid-column: 2 / -1; font-size: var(--fs-xs); font-weight: 500; color: var(--dim); line-height: 1.2; }
   .nl-glyph { width: 32px; height: 32px; border-radius: var(--r-md); display: grid; place-items: center; flex: none; }
   .nl-glyph .ico { width: var(--icon-md); height: var(--icon-md); }
-  .g-grid { background: rgba(var(--grid-rgb),0.12); color: var(--grid-text); }
-  .g-battery { background: rgba(var(--batt-rgb),0.14); color: var(--batt-text); }
-  .g-panels { background: rgba(var(--pv-rgb),0.12); color: var(--pv-text); }
-  .g-readings, .g-sunsynk { background: rgba(var(--ink-rgb),0.07); color: var(--muted); }
+  .g-readings { background: rgba(var(--ink-rgb),0.07); color: var(--muted); }
   .g-bad { background: rgba(var(--bad-rgb),0.14); color: var(--bad); }
   .g-warn { background: rgba(var(--warn-rgb),0.14); color: var(--warn); }
   .nl-title { grid-column: 2; font-size: var(--fs-md); font-weight: 500; line-height: 1.3; }
@@ -421,6 +413,20 @@
   .nl-act::after { content: ' \203A'; }
   .nl-act:hover { text-decoration: underline; }
   .nl-scroll > .nl-list:last-child { padding-bottom: var(--sp-md); }
+  /* The alerts: one row per event, a list, not cards or buttons (SOLAR-727). A dot, red when
+     something stopped, green when it is back; what and where, the time right; the facts under.
+     Unread: a full dot and a heavier title; read: a faint dot. Space between rows, no rules. */
+  .nl-rows { list-style: none; margin: 0; padding: 0 0 var(--sp-xs); }
+  .nl-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; column-gap: var(--sp-md); row-gap: var(--sp-3xs);
+    align-items: baseline; padding: var(--sp-sm) var(--sp-lg); }
+  .nl-mark { width: 10px; height: 10px; border-radius: 50%; align-self: center; grid-row: 1; background: var(--bad); }
+  .nl-row.back .nl-mark { background: var(--ok); }
+  .nl-row:not(.unread) .nl-mark { opacity: .4; }
+  .nl-what { font-size: var(--fs-md); font-weight: 500; line-height: 1.3; min-width: 0; }
+  .nl-row.unread .nl-what { font-weight: 600; }
+  .nl-where { font-weight: 500; color: var(--muted); }
+  .nl-time { font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; }
+  .nl-line { grid-column: 2 / -1; font-size: var(--fs-sm); color: var(--muted); line-height: 1.4; }
   .nl-empty { padding: var(--sp-4xl) var(--sp-2xl) var(--sp-2xl); text-align: center; }
   .nl-empty .nl-glyph { margin: 0 auto var(--sp-lg); width: 44px; height: 44px; border-radius: var(--r-lg); }
   .nl-empty b { display: block; font-size: var(--fs-lg); font-weight: 600; margin-bottom: var(--sp-xs); }

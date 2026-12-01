@@ -132,6 +132,12 @@ export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): P
     p_versions: r.versions, p_account: r.account, p_ts: ts, p_readings: r.readings, p_strings: r.strings,
     p_agg: r.agg, p_meta: r.meta, p_inverters: r.inverters, p_access: r.access, p_expires: r.expires,
   });
+  // SOLAR-727: the alert step for the plants just saved, at once; private.alerts_minute (two
+  // minutes behind) is now only the catch-up for a step that failed. Its failure loses no readings.
+  if (committed.plants?.length) {
+    await rpc("email_poll_step", { p_ts: ts, p_outcomes: [], p_plants: committed.plants })
+      .catch((e) => noteError("alert_step_failed", e, { hourly: true }));
+  }
   return read.finish(committed);
 }
 

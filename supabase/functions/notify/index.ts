@@ -350,11 +350,10 @@ export type PopupFacts = {
   kind: string; data: Record<string, any> | null; created: number; tz: string; plant_name?: string | null; plants?: number;
 };
 /** A pop-up's title, body, and the page and day a tap opens. */
-export function popup(r: PopupFacts): { title: string | null; body: string | null; tab: string; day: string | null } {
+export function popup(r: PopupFacts): { title: string | null; body: string | null } {
   const t = alertLine({ kind: r.kind, data: r.data, created: Number(r.created), tz: r.tz });
-  if (!t) return { title: null, body: null, tab: "live", day: null };
-  return { ...alertPush(r.kind, t, r.plant_name ?? null, Number(r.plants ?? 1)), tab: t.tab,
-           day: t.tab === "grid" || t.tab === "solar" ? t.day : null };
+  if (!t) return { title: null, body: null };
+  return alertPush(r.kind, t, r.plant_name ?? null, Number(r.plants ?? 1));
 }
 
 let pushServer: Promise<webpush.ApplicationServer> | null = null;
@@ -386,7 +385,8 @@ export async function pushSend(s: PushSend, send: Deliver = deliver): Promise<Pu
   const w = popup(s);
   const msg = JSON.stringify({
     title: w.title, body: w.body, tag: `${s.plant_id}:${s.kind === "relinked" ? "needs" : s.kind.split("_")[0]}`,
-    data: { id: s.event_id, tab: w.tab, plant: s.plant_id, day: w.day, section: w.tab === "account" ? "logins" : undefined },
+    // a tap opens the app on Live and marks it read; no page of its own (SOLAR-727)
+    data: { id: s.event_id },
   });
   try {
     await send(s, msg);

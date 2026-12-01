@@ -7,7 +7,6 @@ AS $function$
 declare
   todo bigint[];
   r record;
-  clr bigint;
   failed jsonb := '[]'::jsonb;
 begin
   perform public.login_outcomes(p_outcomes);   -- the reader records outcomes itself now (R18)
@@ -29,7 +28,7 @@ begin
   -- has; SOLAR-188). A string on another inverter counts only when both inverters
   -- reported in the last 10 min (poll carries an inverter's strings for 5 runs), so an
   -- inverter's only used string can stop and be seen (0231, SOLAR-613). A dead string
-  -- stays dead until it has had voltage for 15 min with no dead sample (clear_at, 0151).
+  -- is back on its first minute with voltage (clear_at; SOLAR-727, was 15 min).
   insert into private.string_alert_state as st (plant_id, sn, no, last_alive, dead_n, made_power)
   with fresh as (
     select x.plant_id, x.sn
@@ -56,7 +55,7 @@ begin
     dead_n     = case when excluded.last_alive is not null or not st.made_power then 0
                       when st.dead then st.dead_n else st.dead_n + 1 end,
     clear_at   = case when st.dead and excluded.last_alive is not null then coalesce(st.clear_at, excluded.last_alive) end;
-  -- Strings dead in the sun for 12 samples: one email each. When every string that has
+  -- A string dead in the sun on one sample: one email each (SOLAR-727, was 12 samples). When every string that has
   -- made power on an inverter stops in the same minute, that is one email for the
   -- inverter ("Strings 1 and 2"), kept on its lowest string; the others are marked with
   -- group_no and come back without an email of their own (0231).
@@ -64,7 +63,7 @@ begin
     with due as (
       select a.plant_id, a.sn, a.no, coalesce(a.last_alive + 60, p_ts - 900) as since
         from private.string_alert_state a
-       where a.plant_id = any (todo) and not a.dead and a.dead_n >= 12
+       where a.plant_id = any (todo) and not a.dead and a.dead_n >= 1
     ), inv as (
       select d.plant_id, d.sn, min(d.no) as first_no, count(*) as n,
              array_agg(d.no order by d.no) as nos
@@ -95,7 +94,7 @@ begin
         jsonb_build_object('string', private.string_names(coalesce(r.nos, array[r.no])), 'inverter', r.inverter, 'since', r.since));
     end if;
   end loop;
-  -- Dead strings with voltage for 15 min: one "back" each. It goes on a minute with
+  -- Dead strings with voltage again: one "back" each, on that minute (SOLAR-727, was 15 min). It goes on a minute with
   -- voltage, so one stray sample before nightfall cannot send it overnight. A string
   -- that went in another string's email comes back quietly; the one that held the
   -- email waits for all of them, then names every one (0231).
@@ -105,11 +104,11 @@ begin
              where g.plant_id = a.plant_id and g.sn = a.sn and g.group_no = a.no) as nos,
            coalesce(nullif(m.alias, ''), 'Inverter ' || a.sn) as inverter
       from private.string_alert_state a left join plants.meta_info m on m.sn = a.sn
-     where a.plant_id = any (todo) and a.dead and p_ts - a.clear_at >= 900 and a.last_alive = p_ts
+     where a.plant_id = any (todo) and a.dead and a.clear_at is not null and a.last_alive = p_ts
        -- an email's holder waits until every string in it is back (0231)
        and not exists (select 1 from private.string_alert_state g
                         where g.plant_id = a.plant_id and g.sn = a.sn and g.group_no = a.no and g.no <> a.no and g.dead
-                          and not (p_ts - g.clear_at >= 900 and g.last_alive = p_ts))
+                          and not (g.clear_at is not null and g.last_alive = p_ts))
      order by a.plant_id, m.ord nulls last, a.sn, a.no
   loop
     -- a string that went in another's email keeps group_no while that one is still
@@ -133,7 +132,7 @@ begin
   end loop;
 
   -- Each inverter's own newest reading (0119). One that was quiet gets its Readings
-  -- back once it has reported for 15 min with no gap over 10 min (0151).
+  -- back on its first new reading (SOLAR-727).
   for r in
     with d as (
       select x.plant_id, x.sn,
@@ -146,20 +145,23 @@ begin
       from d left join private.inverter_alert_state s on s.plant_id = d.plant_id and s.sn = d.sn
   loop
     if r.prev is null then
-      insert into private.inverter_alert_state as s (plant_id, sn, last_dev) values (r.plant_id, r.sn, r.dev)
-      on conflict (plant_id, sn) do update set last_dev = greatest(s.last_dev, excluded.last_dev);
+      insert into private.inverter_alert_state as s (plant_id, sn, last_dev, new_ts) values (r.plant_id, r.sn, r.dev, p_ts)
+      on conflict (plant_id, sn) do update set last_dev = greatest(s.last_dev, excluded.last_dev), new_ts = excluded.new_ts;
     elsif r.dev > r.prev then
-      clr := case when r.stale then case when r.clear_at is null or r.dev - r.prev > 600 then r.dev else r.clear_at end end;
-      if r.stale and extract(epoch from now()) - r.dev <= 900 and r.dev - clr >= 900 then
+      -- SOLAR-727: back on the first new reading (was 15 min of steady readings). new_ts: the
+      -- minute it reached us, which the sweep's "No readings" counts from (the inverter's own
+      -- clock can be off). upload_s: the smaller of the last two gaps under 15 min, its upload pace.
+      if r.stale then
         perform private.email_enqueue_plant(r.plant_id, 'logger_back', 'logger_back:' || substr(r.stale_key, 14),
-          jsonb_build_object('since', regexp_replace(r.stale_key, '^.*:', '')::bigint, 'at', clr,
+          jsonb_build_object('since', regexp_replace(r.stale_key, '^.*:', '')::bigint, 'at', r.dev,
                              'inverter', coalesce((select nullif(m.alias, '') from plants.meta_info m where m.sn = r.sn), 'Inverter ' || r.sn)),
           r.stale_key);
-        update private.inverter_alert_state set last_dev = r.dev, stale = false, stale_key = null, clear_at = null
-         where plant_id = r.plant_id and sn = r.sn;
-      else
-        update private.inverter_alert_state set last_dev = r.dev, clear_at = clr where plant_id = r.plant_id and sn = r.sn;
       end if;
+      update private.inverter_alert_state a
+         set last_dev = r.dev, new_ts = p_ts, stale = false, stale_key = null, clear_at = null,
+             upload_s = case when r.dev - r.prev <= 900 then least(r.dev - r.prev, coalesce(a.gap_s, r.dev - r.prev)) else a.upload_s end,
+             gap_s = case when r.dev - r.prev <= 900 then r.dev - r.prev else a.gap_s end
+       where a.plant_id = r.plant_id and a.sn = r.sn;
     end if;
   end loop;
 

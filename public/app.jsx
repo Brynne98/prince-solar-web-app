@@ -477,12 +477,8 @@ function PhoneBar({ tabs, tab, onTab }) {
 
 // ---- Notifications (SOLAR-244, SOLAR-327) ------------------------------------
 // A bell in the header with the unread count. It opens the alerts of the last 30 days
-// (api_notifications): a panel under the bell, a full page on a phone. Closing it marks
-// what it showed as read. Each alert is a card laid out as its phone pop-up, and a tap opens
-// its page, as the pop-up's does. The full page (SOLAR-327) went in SOLAR-598.
-
-// the icon and colour of each alert switch
-const NOTIF_GLYPH = { grid: 'grid', battery: 'battery', panels: 'solar', readings: 'live', sunsynk: 'live' };
+// (api_alerts): a panel under the bell, a full page on a phone. Closing it marks what it
+// showed as read. One row per alert, a list of events; a row opens nothing (SOLAR-727).
 
 // the plant's day, from the server (D1); before any plant is on screen, the plant clock's
 const plantToday = () => plantNow.day || plantDateStr(plantNow.tz);
@@ -568,7 +564,7 @@ function GridAskCard({ snap, plantId, onDone }) {
 }
 
 // disabled: the loading header holds its place, dimmed like Refresh (SOLAR-248)
-function NotifBell({ data, pinned = [], multi, onOpen, onOpenAlert, onSeen, onReadAll, onSettings, disabled }) {
+function NotifBell({ data, pinned = [], multi, onOpen, onSeen, onReadAll, onSettings, disabled }) {
   const [open, setOpen, ref] = usePopover();
   const shown = useRef(null);
   useEffect(() => { if (open) onOpen(); }, [open]);
@@ -610,7 +606,7 @@ function NotifBell({ data, pinned = [], multi, onOpen, onOpenAlert, onSeen, onRe
               <b>No notifications</b>
             </div>
           )}
-          {items && items.length > 0 && <NotifRows items={items} multi={multi} onOpen={it => { close(); onOpenAlert(it); }} from={pinned.length ? plantToday() : null} />}
+          {items && items.length > 0 && <NotifRows items={items} multi={multi} from={pinned.length ? plantToday() : null} />}
           </div>
         </div>
       )}
@@ -630,12 +626,14 @@ function NoticeRows({ pinned, onAct }) {
   ));
 }
 
-// Alert cards under day headings in the bell list (SOLAR-598):
-// laid out as a phone pop-up, the kind's icon left, what happened and when, then the numbers.
-// With two or more plants the plant's name is a line of its own on top, but not on SunSynk
-// and login alerts, which are not one plant (as the pop-up, 0229).
+// The bell's alerts under day headings, one row per event (SOLAR-727, option A): a red dot when
+// something stopped, green when it is back; what happened, with the plant after it when there
+// are two or more (not on SunSynk and login alerts, which are not one plant); the time it
+// happened at the right; the facts under it, less that time. Unread: a full dot and a heavier
+// title. Not a button: a row opens nothing.
 // from: the day whose heading is already above (the bell's Today over its notices).
-function NotifRows({ items, multi, onOpen, from = null }) {
+const isBack = (kind) => kind === 'relinked' || kind.endsWith('_back');
+function NotifRows({ items, multi, from = null }) {
   const groups = [];
   items.forEach(it => {
     if (!groups.length || it.day !== groups[groups.length - 1].day) groups.push({ day: it.day, rows: [] });
@@ -644,22 +642,17 @@ function NotifRows({ items, multi, onOpen, from = null }) {
   return groups.map((g, gi) => (
     <React.Fragment key={g.day + gi}>
       {g.day !== from && <div className="nl-day">{notifDay(g.day)}</div>}
-      <div className="nl-list">{g.rows.map(it => {
+      <ul className="nl-rows">{g.rows.map(it => {
         const sunsynk = it.switch === 'sunsynk' || it.kind === 'needs_relink' || it.kind === 'relinked';
         return (
-          <button key={it.id} type="button" className={'nl-card' + (it.read ? '' : ' unread')} onClick={() => onOpen(it)}>
-            {/* a dead login is red, a plug; its Reconnected keeps SunSynk's grey (SOLAR-380) */}
-            <span className={'nl-glyph g-' + (it.kind === 'needs_relink' ? 'bad' : it.switch)}>
-              <Icon id={it.kind === 'needs_relink' || it.kind === 'relinked' ? 'plug' : NOTIF_GLYPH[it.switch] || 'live'} />
-              {!it.read && <span className="nl-dot" aria-label="Unread" />}
-            </span>
-            {multi && !sunsynk && <span className="nl-plant">{it.plantName || 'Plant ' + it.plant}</span>}
-            <span className="nl-title">{it.title}</span>
-            <span className="nl-time mono">{it.open ? 'Not back yet' : it.time}</span>
-            <span className="nl-body">{it.body}</span>
-          </button>
+          <li key={it.id} className={'nl-row ' + (isBack(it.kind) ? 'back' : 'gone') + (it.read ? '' : ' unread')}>
+            <span className="nl-mark" aria-label={it.read ? undefined : 'Unread'} />
+            <span className="nl-what">{it.title}{multi && !sunsynk && <span className="nl-where"> · {it.plantName || 'Plant ' + it.plant}</span>}</span>
+            <span className="nl-time mono">{it.time}</span>
+            {it.rest && <span className="nl-line">{it.rest}</span>}
+          </li>
         );
-      })}</div>
+      })}</ul>
     </React.Fragment>
   ));
 }
@@ -1506,12 +1499,6 @@ function App({ links }) {
   const readingLive = !!rawSnap && plantStatus(rawSnap, Date.now()).status === 'live';
   useEffect(() => { if (rawSnap) links.refresh(); }, [readingLive]); // eslint-disable-line react-hooks/exhaustive-deps
   const [flashSection, setFlashSection] = useState(null); // a Settings section to flash once on arrival
-  // The day an alert opens Grid or Solar on: {date}, a new object per tap so a second tap
-  // on the same day still moves the chart. A pop-up's tap brings it as ?day= (sw.js).
-  const [openDay, setOpenDay] = useState(() => {
-    const d = new URLSearchParams(location.search).get('day');
-    return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? { date: d } : null;
-  });
   // The account's state: the notices on Live and in the bell come from it (SOLAR-641).
   const acct = useAccount();
   // "Set your rate", "Set pack size", Reconnect: open the page that holds that section
@@ -1536,7 +1523,8 @@ function App({ links }) {
   useEffect(() => { if (!isSettings(tab)) billingReturn(); }, []);
 
   const loadNotifs = () => store.request('notifs');
-  // ?day= and ?opened= (a pop-up's tap) are read once, then leave the address, as ?section= does.
+  // ?opened= (a pop-up's tap, which opens Live) is read once, then leaves the address, as
+  // ?section= does. ?day= came from pop-ups before SOLAR-727: dropped.
   useEffect(() => {
     const url = new URL(location.href);
     const opened = Number(url.searchParams.get('opened'));
@@ -1548,10 +1536,18 @@ function App({ links }) {
       readNotifications([opened]).then(loadNotifs).catch(() => {});
     }
   }, []);
+  // a pop-up arriving while the app is open: its bell reads again now (sw.js, SOLAR-727)
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const on = (e) => { if (e.data?.type === 'alert') loadNotifs(); };
+    sw.addEventListener('message', on);
+    return () => sw.removeEventListener('message', on);
+  }, []);
 
   // The address names the page and plant, so a reload opens them; the saved page is for a
   // bare address (SOLAR-165). ?section= is left for loadMe to read.
-  usePageHistory(tab, plantId, (t) => { if (pageOk(TABS, t)) { setTab(t); setOpenDay(null); toTop(); } });
+  usePageHistory(tab, plantId, (t) => { if (pageOk(TABS, t)) { setTab(t); toTop(); } });
   usePageTitle(tab);
 
   const loadMe = useCallback(async () => {
@@ -1686,7 +1682,7 @@ function App({ links }) {
 
   const refresh = () => { if (!busy) store.request('manual'); };
 
-  const go = (id) => { setTab(id); setOpenDay(null); toTop(); if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
+  const go = (id) => { setTab(id); toTop(); if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
   // Alerts seen in a list (the bell's as it closes): read, then
   // the count again. null: every one.
   const readNotifs = (ids) => {
@@ -1703,15 +1699,8 @@ function App({ links }) {
   };
   const notices = acctNotices(acct, noticeAct);
   const cards = notices;
-  // A tap on an alert card opens its page and plant, as its pop-up does (SOLAR-598).
   const multi = (me?.plants || []).length > 1;
-  const openAlert = (it) => {
-    window.track('notification_opened', { source: 'bell' });
-    if (it.tab === 'account') { openSettings('connection'); return; }
-    if (it.plant !== plantId && (me?.plants || []).some(p => p.id === it.plant)) switchPlant(it.plant);
-    go(pageOk(TABS, it.tab) ? it.tab : 'live');
-  };
-  const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpenAlert={openAlert} onOpen={loadNotifs} onSeen={readNotifs} onReadAll={() => readNotifs(null)}
+  const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpen={loadNotifs} onSeen={readNotifs} onReadAll={() => readNotifs(null)}
                          onSettings={() => openSettings('notifications')} />;
   const loginDead = links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   const account = { user, plantCount: me ? (me.plants || []).length : null, alert: AT.accountAlert(acct, loginDead), onSettings: () => go('prefs'), active: isSettings(tab) };
@@ -1752,7 +1741,7 @@ function App({ links }) {
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
         {dataPage && !snap && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
-        {Page && <Page snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} alertDay={openDay} />}
+        {Page && <Page snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
       </div>
     </Frame>
   );

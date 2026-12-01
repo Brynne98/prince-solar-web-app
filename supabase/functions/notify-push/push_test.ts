@@ -18,7 +18,7 @@ Deno.test("2xx: code 201", async () => {
   const r = await pushSend(row(1), (_s, msg) => { sent = msg; return Promise.resolve(); });
   assertEquals(r, { id: 1, code: 201 });
   const m = JSON.parse(sent);
-  assertEquals([m.tag, m.data.id, m.data.tab], ["7:grid", 101, "grid"]);
+  assertEquals([m.tag, m.data], ["7:grid", { id: 101 }]);   // no page to open (SOLAR-727)
 });
 
 // 0264: msg_push_take sends the facts; the words come from text.ts (SOLAR-645 step 6)
@@ -27,7 +27,7 @@ Deno.test("facts in, the pop-up's words out", async () => {
   const facts = row(9, { kind: "grid_down", data: { since: 1764000000, chargePct: 62 }, created: 1764000060, tz: "Africa/Johannesburg", plant_name: "Prince Home", plants: 2 });
   await pushSend(facts, (_s, msg) => { sent = msg; return Promise.resolve(); });
   const m = JSON.parse(sent);
-  assertEquals([m.title, m.body, m.data.tab, m.data.day], ["Prince Home", "Grid down since 18:00. Battery 62%.", "grid", "2025-11-24"]);
+  assertEquals([m.title, m.body, m.data], ["Prince Home", "Grid down since 18:00. Battery 62%.", { id: 109 }]);
 });
 
 Deno.test("429 with Retry-After: code and seconds", async () => {
