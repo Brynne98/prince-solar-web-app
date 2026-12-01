@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Create the local dashboard users and link each to its mock SunSynk login(s),
-// through the real link-sunsynk function. Local stack only.
+// through the real link function. Local stack only.
 //
 //   eval "$(supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|ANON_KEY)=')"
 //   node scripts/mock-sunsynk/seed-users.mjs
@@ -52,7 +52,7 @@ async function session(email) {
   return r.access_token;
 }
 async function link(jwt, username) {
-  return j(await fetch(`${API}/functions/v1/link-sunsynk`, {
+  return j(await fetch(`${API}/functions/v1/link`, {
     method: "POST", headers: { apikey: ANON, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: JSON.stringify({ username, password: "mock", confirmCost: true }),
   }));

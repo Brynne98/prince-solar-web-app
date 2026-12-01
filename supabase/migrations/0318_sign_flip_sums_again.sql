@@ -9,15 +9,13 @@
 -- read before the minutes): plants.now's sums and flows ('sign'), and day_energy.sign_at. The
 -- next build sums today again, and plants.day_energy_run builds the day again, when it differs.
 -- No locks added to batt_sign_detect (it runs plant by plant in one plant_checks transaction).
--- Rows built after the plant's decision take its stamp; older ones are built again.
+-- Every day row of a plant with a decision is built again once (none carries a stamp yet; a
+-- row built after the decision may still have read the old sign).
 -- Grants unchanged (create or replace keeps them).
 -- ============================================================================
 
 alter table plants.day_energy add column sign_at timestamptz;
 comment on column plants.day_energy.sign_at is 'plant_config.batt_sign_updated_at when the row was built; built again when it differs (SOLAR-737)';
-update plants.day_energy e set sign_at = pc.batt_sign_updated_at
-  from public.plant_config pc
- where pc.plant_id = e.plant_id and pc.batt_sign_updated_at is not null and e.built_at > pc.batt_sign_updated_at;
 
 CREATE OR REPLACE FUNCTION plants.day_figures(p_plant bigint, p_day date)
  RETURNS plants.day_energy

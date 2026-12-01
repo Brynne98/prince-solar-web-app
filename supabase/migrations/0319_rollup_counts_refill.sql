@@ -7,13 +7,14 @@
 -- each 5 minutes, not 3, and a day with gaps on one inverter could pass the trend's 90% rule.
 -- Now the rollup counts the refill minutes (plantfeed, invhistory) in n_refill, and in
 -- refill_read the ones each inverter had also read (a refill can replace a minute read in part;
--- the minute readings are rolled up a day after agg_minute). slice_coverage adds n_refill less
--- the inverter's refill_read. Rows rolled up before this keep the old guess (n_refill null).
+-- the minute readings are rolled up a day after agg_minute; when they already are, both stay
+-- null). slice_coverage adds n_refill less the inverter's refill_read. Rows rolled up before
+-- this keep the old guess (n_refill null).
 -- Grants unchanged (create or replace keeps them; new columns take the table's grants).
 -- ============================================================================
 
 alter table public.agg_5m add column n_refill smallint, add column refill_read jsonb;
-comment on column public.agg_5m.n_refill is 'minutes of the five from the brand''s refill (plantfeed, invhistory); null: rolled up before 0319 (SOLAR-732)';
+comment on column public.agg_5m.n_refill is 'minutes of the five from the brand''s refill (plantfeed, invhistory); null: not known (rolled up before 0319, or after the minute readings) (SOLAR-732)';
 comment on column public.agg_5m.refill_read is 'inverter serial -> refill minutes of the five it had also read itself (SOLAR-732)';
 
 CREATE OR REPLACE FUNCTION private.agg_minute_rollup(p_days integer DEFAULT 61)
@@ -31,7 +32,10 @@ begin
      pv_w_avg, pv_w_min, pv_w_max, load_w_avg, load_w_min, load_w_max,
      batt_w_avg, batt_w_min, batt_w_max, grid_w_avg, grid_w_min, grid_w_max,
      soc_avg, soc_min, soc_max, grid_in_w_avg, grid_out_w_avg, batt_pos_w_avg, batt_neg_w_avg)
-  select g.plant_id, g.b, g.n, g.n_poller, g.n_refill, coalesce(o.m, '{}'::jsonb),
+  select g.plant_id, g.b, g.n, g.n_poller,
+         -- the minute readings already rolled up (this job missed its day): which inverter read a
+         -- refilled minute is not known, so neither is kept and slice_coverage guesses, as before
+         case when r5.b is null then g.n_refill end, case when r5.b is null then coalesce(o.m, '{}'::jsonb) end,
          g.pv_w_avg, g.pv_w_min, g.pv_w_max, g.load_w_avg, g.load_w_min, g.load_w_max,
          g.batt_w_avg, g.batt_w_min, g.batt_w_max, g.grid_w_avg, g.grid_w_min, g.grid_w_max,
          g.soc_avg, g.soc_min, g.soc_max, g.grid_in_w_avg, g.grid_out_w_avg, g.batt_pos_w_avg, g.batt_neg_w_avg
@@ -60,9 +64,10 @@ begin
                 from public.agg_minute a
                 join public.readings r on r.plant_id = a.plant_id
                                       and r.ts >= a.ts - a.ts % 60 and r.ts < a.ts - a.ts % 60 + 60
-               where a.ts < cutoff and a.plant_id is not null and a.source in ('plantfeed', 'invhistory')
+               where a.ts < cutoff and r.ts < cutoff and a.plant_id is not null and a.source in ('plantfeed', 'invhistory')
                group by 1, 2, 3) x
        group by 1, 2) o on o.plant_id = g.plant_id and o.b = g.b
+    left join lateral (select f.ts as b from public.readings_5m f where f.plant_id = g.plant_id and f.ts = g.b limit 1) r5 on true
   on conflict do nothing;
   get diagnostics made = row_count;
 

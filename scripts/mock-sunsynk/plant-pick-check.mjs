@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The plant pick (SOLAR-537, 0197) through the real link-sunsynk and the RPCs: a login's
+// The plant pick (SOLAR-537, 0197) through the real link function and the RPCs: a login's
 // plants link locked, the owner ticks up to the plan's number, one change per 90 days
 // (the plant out loses its readings), a second change is refused with its date, a cancel
 // and a new payment bring the same plants back, and a removed login linked again gives no
@@ -10,7 +10,7 @@
 // PSQL names a psql to use (default: psql on the PATH), called as `PSQL <db-url> -XAtc <sql>`.
 import { execFileSync } from "node:child_process";
 const API = (process.env.API_URL || "http://127.0.0.1:55321").replace(/"/g, "");
-const FN = process.env.LINK_URL || `${API}/functions/v1/link-sunsynk`;
+const FN = process.env.LINK_URL || `${API}/functions/v1/link`;
 const SERVICE = (process.env.SERVICE_ROLE_KEY || "").replace(/"/g, ""), ANON = (process.env.ANON_KEY || "").replace(/"/g, "");
 const DB = process.env.DB_URL?.replace(/"/g, "") || "postgresql://postgres:postgres@127.0.0.1:55322/postgres";
 // The local DB is shared: another session's billing run can deadlock a write here. Try again.

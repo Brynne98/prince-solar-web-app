@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Plan check through the real link-sunsynk (SOLAR-208): guards a and b, and Family's room
+// Plan check through the real link function (SOLAR-208): guards a and b, and Family's room
 // (5 plants + any extra plants still held, 0156). Local stack with the mock SunSynk server only. Exit code decides.
 //
 //   node scripts/mock-sunsynk/billing-link-check.mjs
@@ -12,7 +12,7 @@ const status = process.env.SERVICE_ROLE_KEY ? {} : Object.fromEntries(execFileSy
   .split("\n").map((l) => l.match(/^(\w+)="?(.*?)"?$/)).filter(Boolean).map((m) => [m[1], m[2]]));
 const env = (k) => (process.env[k] || status[k] || "").replace(/"/g, "");
 const API = env("API_URL") || "http://127.0.0.1:55321";
-const FN = process.env.LINK_URL || `${API}/functions/v1/link-sunsynk`;
+const FN = process.env.LINK_URL || `${API}/functions/v1/link`;
 const SERVICE = env("SERVICE_ROLE_KEY"), ANON = env("ANON_KEY");
 const DB = process.env.DB_URL?.replace(/"/g, "") || "postgresql://postgres:postgres@127.0.0.1:55322/postgres";
 const PSQL = process.env.PSQL || (existsSync("/opt/homebrew/opt/libpq/bin/psql") ? "/opt/homebrew/opt/libpq/bin/psql" : "psql");

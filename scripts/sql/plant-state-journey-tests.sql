@@ -743,30 +743,37 @@ end $$;
 -- Then the same, but A also read minute 4 before the refill replaced it: A has it once
 do $$
 declare lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 40, (select tz.z from tz));
-        p bigint := pg_temp.plant('990732001', 'Rolled'); q bigint := pg_temp.plant('990732002', 'Overlap'); c jsonb;
+        p bigint := pg_temp.plant('990732001', 'Rolled'); q bigint := pg_temp.plant('990732002', 'Overlap');
+        w bigint := pg_temp.plant('990732003', 'Missed'); c jsonb;
 begin
   perform pg_temp.inv(q, 'YA'); perform pg_temp.inv(q, 'YB');
   perform pg_temp.rd(q, 'YA', m, null) from unnest(array[lo, lo + 60, lo + 240]) m;
   perform pg_temp.rd(q, 'YB', m, null) from unnest(array[lo + 120, lo + 180]) m;
-  insert into public.readings_5m (plant_id, sn, ts, n) values (q, 'YA', lo, 3), (q, 'YB', lo, 2);
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
   values (q, lo, 1000, 500, 0, 'poller_partial'), (q, lo + 60, 1000, 500, 0, 'poller_partial'),
          (q, lo + 120, 1000, 500, 0, 'poller_partial'), (q, lo + 180, 1000, 500, 0, 'poller_partial'),
          (q, lo + 240, 1000, 500, 0, 'invhistory');
   perform pg_temp.inv(p, 'XA'); perform pg_temp.inv(p, 'XB');
-  insert into public.readings_5m (plant_id, sn, ts, n) values (p, 'XA', lo, 2), (p, 'XB', lo, 2);
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
   values (p, lo, 1000, 500, 0, 'poller_partial'), (p, lo + 60, 1000, 500, 0, 'poller_partial'),
          (p, lo + 120, 1000, 500, 0, 'poller_partial'), (p, lo + 180, 1000, 500, 0, 'poller_partial'),
          (p, lo + 240, 1000, 500, 0, 'invhistory');
+  -- a third plant whose minute readings were rolled up first (the job missed its day)
+  perform pg_temp.inv(w, 'WA');
+  insert into public.readings_5m (plant_id, sn, ts, n) values (w, 'WA', lo, 4);
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
+  values (w, lo, 1000, 500, 0, 'poller'), (w, lo + 240, 1000, 500, 0, 'invhistory');
   perform private.agg_minute_rollup(31);
+  -- the minute readings rolled up a day later, as rollup_old_days does
+  insert into public.readings_5m (plant_id, sn, ts, n) values (p, 'XA', lo, 2), (p, 'XB', lo, 2), (q, 'YA', lo, 3), (q, 'YB', lo, 2);
+  delete from public.readings where plant_id = q;
+  perform pg_temp.ok('SOLAR-732 readings rolled up before the minutes: which inverter read the refill is not kept',
+    (select f.n_refill is null and f.refill_read is null from public.agg_5m f where f.plant_id = w and f.ts = lo));
   perform pg_temp.ok('SOLAR-732 the minutes are rolled up', not exists (select 1 from public.agg_minute a where a.plant_id = p)
     and exists (select 1 from public.agg_5m f where f.plant_id = p and f.ts = lo));
   select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 299) x;
   perform pg_temp.ok('SOLAR-732 each inverter: its own 2 minutes and the refilled one, 3 of 5',
     (c->>'XA')::float8 = 3 and (c->>'XB')::float8 = 3, c::text);
-  -- the minute readings rolled up as rollup_old_days does, a day later
-  delete from public.readings where plant_id = q;
   select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(q, lo, lo + 299) x;
   perform pg_temp.ok('SOLAR-732 a refilled minute the inverter had read counts once: 3 and 3, not 4 and 3',
     (c->>'YA')::float8 = 3 and (c->>'YB')::float8 = 3, c::text);
