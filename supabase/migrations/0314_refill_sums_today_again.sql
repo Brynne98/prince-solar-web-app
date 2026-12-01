@@ -7,6 +7,8 @@
 -- 43.83 kWh shown after the 12:06 and 18:06 "check" refills (1,216 of 1,226 minutes kept).
 -- Now history.bank_minutes, which every refill step banks through, rebuilds the answer in full
 -- when it banks a minute of the kept day behind the kept sums: any reason, any step ending.
+-- It takes the build's lock before it looks, so a build running at the same time cannot move
+-- the kept sums past the banked minutes unseen.
 -- Grants unchanged (create or replace keeps them).
 -- ============================================================================
 
@@ -24,7 +26,13 @@ begin
   n := public.q_insert_recovered(pl, p_rows, p_source);
   perform set_config('billing.guarded', 'off', true);
   -- SOLAR-735: today's kept sums only grow forward. Minutes banked behind them, whatever queued
-  -- the refill and however its step ends, sum today again at once
+  -- the refill and however its step ends, sum today again at once. The build's lock first, so
+  -- no build moves the kept sums past these minutes between this look and the commit; a build
+  -- holds it for well under a second, the 5 s only spares a slow one a refill's retry
+  if n > 0 then
+    perform set_config('lock_timeout', '5s', true);
+    perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(pl::text));
+  end if;
   if n > 0 and exists (
        select 1 from plants.now o, jsonb_array_elements(p_rows) r
         where o.plant = pl and (r->>'ts')::bigint < (o.sums->>'upto')::bigint

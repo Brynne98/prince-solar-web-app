@@ -944,6 +944,9 @@ begin
             (select rr.lane from billing.reading_routes(now()) rr where rr.plant = p limit 1)) returning id into did;
     perform history.bank_minutes(did, c, (select jsonb_agg(jsonb_build_object('ts', m, 'pv_w', 6000, 'load_w', 3000, 'grid_w', 1000, 'batt_w', 0))
       from (select d0 + 7 * 3600 as m union all select generate_series(d0 + 8 * 3600, d0 + 8 * 3600 + 1740, 60)) x), 'invhistory', pg_temp.at(t + 30));
+    perform pg_temp.ok(format('SOLAR-735 %s: the answer counts them as they are banked', w),
+      (select (o.answer->'today'->>'pv')::numeric from plants.now o where o.plant = p) = 9.1,
+      (select o.answer->>'today' from plants.now o where o.plant = p));
     perform history.step_done('day', did, c, r, null, pg_temp.at(t + 60));
     s := pg_temp.st(p, t + 60);
     perform pg_temp.ok(format('SOLAR-735 %s refill of today, step %s: its minutes count (9.1 kWh)', w, r),
