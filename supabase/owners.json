@@ -106,7 +106,6 @@
    "writers": [
     "supabase/schemas/functions/billing/purge_now.sql",
     "supabase/schemas/functions/billing/write_seats.sql",
-    "supabase/schemas/functions/public/poll_commit_batch.sql",
     "supabase/schemas/functions/public/poll_commit_v2.sql"
    ]
   },
@@ -360,8 +359,7 @@
    "writers": [
     "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/gap_record.sql",
-    "supabase/schemas/functions/public/poll_commit.sql",
-    "supabase/schemas/functions/public/poll_commit_batch.sql"
+    "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
   "private.grid_off_progress": {
@@ -431,8 +429,7 @@
    "writers": [
     "supabase/schemas/functions/plants/purge.sql",
     "supabase/schemas/functions/public/meta_upsert.sql",
-    "supabase/schemas/functions/public/poll_commit.sql",
-    "supabase/schemas/functions/public/poll_commit_batch.sql"
+    "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
   "private.notice_reads": {
@@ -521,7 +518,6 @@
     "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/batt_sign_detect.sql",
     "supabase/schemas/functions/public/poll_commit.sql",
-    "supabase/schemas/functions/public/poll_commit_batch.sql",
     "supabase/schemas/functions/public/q_insert_recovered.sql"
    ]
   },
@@ -633,8 +629,7 @@
    "writers": [
     "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/batt_sign_detect.sql",
-    "supabase/schemas/functions/public/poll_commit.sql",
-    "supabase/schemas/functions/public/poll_commit_batch.sql"
+    "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
   "public.readings_5m": {
@@ -649,8 +644,7 @@
    "part": "reading",
    "writers": [
     "supabase/schemas/functions/private/plant_readings_delete.sql",
-    "supabase/schemas/functions/public/poll_commit.sql",
-    "supabase/schemas/functions/public/poll_commit_batch.sql"
+    "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
   "public.strings_5m": {

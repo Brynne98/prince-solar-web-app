@@ -5,6 +5,7 @@
 
 begin;
 set client_min_messages = notice;
+set local track_functions = 'all';   -- SOLAR-716 counts the grid reads of a build
 
 create temp table t_results (n serial, label text, pass boolean, detail text);
 create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)
@@ -69,6 +70,14 @@ create function pg_temp.rd(p bigint, sn text, ts bigint, dev bigint, volt double
   insert into public.readings (plant_id, sn, ts, device_time, status, grid_volt_v, batt_w, carried)
   values (p, sn, ts, case when dev is not null then pg_temp.dt(dev) end, 1, volt, batt, false)
   on conflict do nothing $$;
+-- one reading with watts and charge (SOLAR-716's live sample); a second one in the same minute
+-- replaces it, as a poll's save does
+create function pg_temp.rl(p bigint, sn text, ts bigint, dev bigint, pv double precision, load double precision,
+                           grid double precision, batt double precision, soc double precision) returns void language sql as $$
+  insert into public.readings (plant_id, sn, ts, device_time, status, grid_volt_v, pv_w, load_w, grid_w, batt_w, batt_soc, carried)
+  values (p, sn, ts, case when dev is not null then pg_temp.dt(dev) end, 1, 230, pv, load, grid, batt, soc, false)
+  on conflict (sn, ts) do update set pv_w = excluded.pv_w, load_w = excluded.load_w, grid_w = excluded.grid_w,
+    batt_w = excluded.batt_w, batt_soc = excluded.batt_soc, device_time = excluded.device_time $$;
 create function pg_temp.am(p bigint, ts bigint, pv double precision, load double precision, grid double precision,
                            batt double precision default 0, soc double precision default 50, src text default null)
 returns void language sql as $$
@@ -347,22 +356,19 @@ declare p bigint := pg_temp.plant('990705015'); t bigint := pg_temp.noon(); s js
 begin
   perform pg_temp.inv(p, 'B1');
   update public.plant_config set battery_kwh = 10, battery_reserve_pct = 20 where plant_id = p;
-  perform pg_temp.rd(p, 'B1', t, t - 5, 230, 3);
-  perform pg_temp.am(p, t, 0, 500, 0, 3, 60);
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, 3, 60);
   s := pg_temp.st(p, t);
   perform pg_temp.ok('B1 SunSynk''s sign with no threshold: 3 W is charging', s->'battery'->>'dir' = 'charging', s->>'battery');
   perform pg_temp.ok('B1 per inverter the same', s->'inverters'->'B1'->>'batt' = 'charging', s->>'inverters');
   perform pg_temp.ok('B2 under 200 W: no time to full', s->'battery'->'toFull' = 'null', s->>'battery');
-  delete from public.agg_minute where plant_id = p;
-  perform pg_temp.am(p, t, 0, 500, 0, -2000, 60);
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, -2000, 60);
   s := pg_temp.st(p, t);
   perform pg_temp.ok('B1 -2000 W is discharging', s->'battery'->>'dir' = 'discharging', s->>'battery');
   perform pg_temp.ok('B2 time to empty from charge, reserve and size', (s->'battery'->>'toEmpty')::int = 120, s->>'battery');
   update public.plant_config set battery_kwh = null where plant_id = p;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('B2 no size: no time to empty', s->'battery'->'toEmpty' = 'null', s->>'battery');
-  delete from public.agg_minute where plant_id = p;
-  perform pg_temp.am(p, t, 0, 500, 0, null, 60);
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, null, 60);
   s := pg_temp.st(p, t);
   perform pg_temp.ok('B1 no reading: Not known, never Idle', s->'battery'->>'dir' = 'unknown', s->>'battery');
 end $$;
@@ -858,8 +864,7 @@ begin
   perform pg_temp.ok('G3 nine Off minutes since the last build count nine', (select grid_off_n from plants.now where plant = p) = 9);
   -- B2: a carried reading is not fresh: no time to empty from it
   update public.plant_config set battery_kwh = 10, battery_reserve_pct = 20 where plant_id = p;
-  perform pg_temp.am(p, t, 0, 500, 0, -2000, 60);
-  update public.readings set carried = true where plant_id = p and ts > t - 300;
+  update public.readings set batt_w = -2000, batt_soc = 60, carried = true where plant_id = p and ts > t - 300;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('B2 no time to empty from a carried reading', s->'battery'->'toEmpty' = 'null', s->>'battery');
 end $$;
@@ -887,6 +892,111 @@ begin
     perform pg_temp.ok('G3 only the owner sets Uses the grid', true);
   end;
   perform set_config('request.jwt.claims', '', true);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- SOLAR-716: one live sample in the plant's answer; one grid read; a later stamp never skips a build
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990716001'); t bigint := pg_temp.noon(); s jsonb; u uuid; l jsonb; k bigint;
+begin
+  perform pg_temp.inv(p, 'LM1'); perform pg_temp.inv(p, 'LS1');
+  insert into private.meta (sn, ord, used_strings) values ('LM1', 1, '{}'), ('LS1', 2, '{}')
+    on conflict (sn) do update set ord = excluded.ord;
+  update public.plant_config set battery_kwh = 10, battery_reserve_pct = 20, battery_banks = 'shared' where plant_id = p;
+  -- the newest minute: both inverters, each rounded before the sum
+  perform pg_temp.rl(p, 'LM1', t, t - 5, 1000.4, 600.4, 100.4, -500.4, 70);
+  perform pg_temp.rl(p, 'LS1', t, t - 8, 2000.4, 300.4, 0.4, -800.4, 64);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 live: watts summed over the newest minute, each rounded first',
+    (s->'live'->>'pv')::int = 3000 and (s->'live'->>'load')::int = 900 and (s->'live'->>'grid')::int = 100
+    and (s->'live'->>'batt')::int = -1300 and (s->'live'->>'ts')::bigint = t, s->>'live');
+  perform pg_temp.ok('SOLAR-716 live: a shared pack''s charge is the first inverter''s', (s->'live'->>'soc')::int = 70, s->>'live');
+  perform pg_temp.ok('SOLAR-716 battery from the same sample', s->'battery'->>'dir' = 'discharging'
+    and (s->'battery'->>'w')::int = -1300 and (s->'battery'->>'soc')::int = 70
+    and (s->'battery'->>'toEmpty')::int = round((70 - 20) / 100.0 * 10 / 1.3 * 60)::int, s->>'battery');
+  update public.plant_config set battery_banks = 'per-inverter' where plant_id = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 live: separate packs average', (s->'live'->>'soc')::int = 67, s->>'live');
+  -- under 1 W on each inverter still discharges: the direction from the watts as read (no deadband)
+  perform pg_temp.rl(p, 'LM1', t, t - 5, 1000, 600, 100, -0.4, 70);
+  perform pg_temp.rl(p, 'LS1', t, t - 8, 2000, 300, 0, -0.4, 64);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 -0.4 W twice is discharging, shown as 0 W', s->'battery'->>'dir' = 'discharging'
+    and (s->'live'->>'batt')::int = 0, s->>'battery');
+  -- a slave left out of the newest minute adds nothing (SOLAR-296)
+  perform pg_temp.rl(p, 'LM1', t + 60, t + 55, 1100, 650, 50, 0, 70);
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-716 live: an inverter not in the newest minute adds nothing',
+    (s->'live'->>'pv')::int = 1100 and (s->'live'->>'ts')::bigint = t + 60 and s->'battery'->>'dir' = 'idle', s->>'live');
+  -- the same minute saved again (a second read): the build takes the replacement
+  perform pg_temp.rl(p, 'LM1', t + 60, t + 58, 1200, 650, 50, 400, 71);
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-716 live: the same minute saved again replaces the sample',
+    (s->'live'->>'pv')::int = 1200 and s->'battery'->>'dir' = 'charging' and (s->'live'->>'soc')::int = 71, s->>'live');
+  -- silent 20 min: watts kept as the last sample, the battery Not known; a new reading recovers both
+  s := pg_temp.st(p, t + 60 + 1200);
+  perform pg_temp.ok('SOLAR-716 silent: the last sample stays, its battery Not known',
+    (s->'live'->>'ts')::bigint = t + 60 and s->'battery'->>'dir' = 'unknown' and s->'battery'->'toFull' = 'null', s->>'battery');
+  perform pg_temp.rl(p, 'LM1', t + 1320, t + 1315, 900, 700, 0, -600, 69);
+  perform pg_temp.rl(p, 'LS1', t + 1320, t + 1310, 800, 0, 0, -400, 69);
+  s := pg_temp.st(p, t + 1320);
+  perform pg_temp.ok('SOLAR-716 recovered: the new minute is the sample', (s->'live'->>'ts')::bigint = t + 1320
+    and (s->'live'->>'batt')::int = -1000 and s->'battery'->>'dir' = 'discharging', s->>'live');
+  -- nothing in 2 days: the last sample stays (the overview used to look further back)
+  s := pg_temp.st(p, t + 3 * 86400);
+  perform pg_temp.ok('SOLAR-716 nothing in 2 days: the last sample stays', (s->'live'->>'ts')::bigint = t + 1320, s->>'live');
+
+  -- the race: the job's build, stamped later, takes the lock first and saves before the poll's
+  -- reading is in; then the poll's save at its earlier transaction-start stamp. It builds again,
+  -- at the later moment, with its own reading (it used to skip)
+  delete from plants.now where plant = p;
+  perform plants.now_save(p, pg_temp.at(t + 1390));                        -- the job
+  perform pg_temp.rl(p, 'LM1', t + 1380, t + 1378, 500, 700, 200, 0, 68);  -- the poll's reading
+  s := plants.now_save(p, pg_temp.at(t + 1382));                           -- the poll's save
+  perform pg_temp.ok('SOLAR-716 race: a later-stamped build does not make the poll''s build skip',
+    (s->'live'->>'ts')::bigint = t + 1380 and (s->'live'->>'pv')::int = 500
+    and (select built_at from plants.now where plant = p) = pg_temp.at(t + 1390), s->>'live');
+
+  -- one grid read per build (G1 and G3 together)
+  perform pg_stat_clear_snapshot();
+  k := coalesce((select calls from pg_stat_xact_user_functions where schemaname = 'private' and funcname = 'grid_minutes'), 0);
+  perform pg_temp.st(p, t + 1440);
+  perform pg_stat_clear_snapshot();
+  perform pg_temp.ok('SOLAR-716 one grid read per build',
+    (select calls from pg_stat_xact_user_functions where schemaname = 'private' and funcname = 'grid_minutes') - k = 1,
+    (select calls from pg_stat_xact_user_functions where schemaname = 'private' and funcname = 'grid_minutes')::text);
+
+  -- Equipment's own list: the inverters with their newest rows
+  u := (select user_id from plants.logins where id = pg_temp.login(p));
+  perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  l := public.api_inverters(p);
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.ok('SOLAR-716 api_inverters lists each inverter by order', l->0->>'sn' = 'LM1' and l->1->>'sn' = 'LS1', l::text);
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990716002'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- an outage longer than the grid read's 20 minutes keeps its start (G3) from the last build
+  perform pg_temp.inv(p, 'LO1');
+  perform pg_temp.rd(p, 'LO1', t - 7200, t - 7200, 230);
+  perform pg_temp.st(p, t - 7200);
+  for i in 0 .. 5 loop perform pg_temp.rd(p, 'LO1', t - 6000 + i * 60, t - 6005 + i * 60, 0); end loop;
+  s := pg_temp.st(p, t - 5700);
+  perform pg_temp.ok('SOLAR-716 outage start found in the read', (s->'grid'->>'since')::bigint = t - 6000, s->>'grid');
+  perform pg_temp.rd(p, 'LO1', t, t - 5, 0);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-716 a long outage keeps its start', s->'grid'->>'kind' = 'outage' and (s->'grid'->>'since')::bigint = t - 6000, s->>'grid');
+  update plants.now set built_at = '-infinity' where plant = p;
+  s := plants.now_save(p, pg_temp.at(t), true);
+  perform pg_temp.ok('SOLAR-716 a refill reads the start again', (s->'grid'->>'since')::bigint = t - 6000, s->>'grid');
+  -- the brand's history fills an earlier Off minute late: the next 5-minute slot reads it back
+  insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) values (p, 'LO1', t - 6600, 10);
+  perform pg_temp.rd(p, 'LO1', t + 300, t + 295, 0);
+  s := pg_temp.st(p, t + 300);
+  perform pg_temp.ok('SOLAR-716 a late Off minute moves the start at the next slot', (s->'grid'->>'since')::bigint = t - 6600, s->>'grid');
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

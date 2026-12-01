@@ -86,18 +86,19 @@ select p, sn, ts, false, to_char(to_timestamp(ts) at time zone 'Africa/Johannesb
 do $$
 declare
   p bigint := (select p from fx); t bigint := (select t from fx);
-  ov jsonb; ps jsonb; m jsonb; s jsonb;
+  ov jsonb; iv jsonb; ps jsonb; m jsonb; s jsonb;
 begin
   perform plants.now_save(p, to_timestamp(t));
   ov := public.api_overview(p);
-  perform pg_temp.eq('overview: 2 inverters listed', jsonb_array_length(ov->'inverters'), 2);
-  m := (select i from jsonb_array_elements(ov->'inverters') i where i->>'sn' = 'M555');
-  s := (select i from jsonb_array_elements(ov->'inverters') i where i->>'sn' = 'S555');
+  iv := public.api_inverters(p);   -- Equipment's list (SOLAR-716)
+  perform pg_temp.eq('overview: 2 inverters listed', jsonb_array_length(iv), 2);
+  m := (select i from jsonb_array_elements(iv) i where i->>'sn' = 'M555');
+  s := (select i from jsonb_array_elements(iv) i where i->>'sn' = 'S555');
   perform pg_temp.eq('overview: master readAt is its last row, 12 min old', (m->>'readAt')::bigint, t - 720);
   perform pg_temp.eq('overview: slave readAt is the newest minute', (s->>'readAt')::bigint, t);
   perform pg_temp.eq('overview: master keeps its own load today', (m->'load'->>'today')::numeric, 10.0);
-  perform pg_temp.eq('overview: live solar is the slave alone', (ov->'totals'->>'pv')::numeric, 3000::numeric);
-  perform pg_temp.eq('overview: ghost not listed', (select count(*) from jsonb_array_elements(ov->'inverters') i where i->>'sn' = 'G555')::int, 0);
+  perform pg_temp.eq('overview: live solar is the slave alone', (ov->'state'->'live'->>'pv')::numeric, 3000::numeric);
+  perform pg_temp.eq('overview: ghost not listed', (select count(*) from jsonb_array_elements(iv) i where i->>'sn' = 'G555')::int, 0);
 
   perform set_config('request.jwt.claims', json_build_object('sub', (select u from fx), 'role', 'authenticated')::text, true);
   ps := (select e from jsonb_array_elements(public.api_plant_states()) e where (e->>'id')::bigint = p);
@@ -110,14 +111,15 @@ begin
   p := (select fy.p from fy);
   perform plants.now_save(p, to_timestamp(t));
   ov := public.api_overview(p);
-  m := (select i from jsonb_array_elements(ov->'inverters') i where i->>'sn' = 'Y555');
-  perform pg_temp.eq('since yesterday: 2 inverters listed', jsonb_array_length(ov->'inverters'), 2);
+  iv := public.api_inverters(p);
+  m := (select i from jsonb_array_elements(iv) i where i->>'sn' = 'Y555');
+  perform pg_temp.eq('since yesterday: 2 inverters listed', jsonb_array_length(iv), 2);
   perform pg_temp.eq('since yesterday: readAt is yesterday 23:00', (m->>'readAt')::bigint, (select y from fy));
   perform pg_temp.eq('since yesterday: reads offline (over 15 min old)', (m->>'readAt')::bigint < t - 900, true);
   perform pg_temp.eq('since yesterday: its card made today is none, not yesterday''s (D1)', m->'pv'->>'today', null::text);
   perform pg_temp.eq('since yesterday: its card used today is none', m->'load'->>'today', null::text);
   perform pg_temp.eq('since yesterday: its card charged today is none', m->'battery'->>'todayCharged', null::text);
-  perform pg_temp.eq('since yesterday: live solar is the live inverter alone', (ov->'totals'->>'pv')::numeric, 2000::numeric);
+  perform pg_temp.eq('since yesterday: live solar is the live inverter alone', (ov->'state'->'live'->>'pv')::numeric, 2000::numeric);
   perform set_config('request.jwt.claims', json_build_object('sub', (select u from fy), 'role', 'authenticated')::text, true);
   ps := (select e from jsonb_array_elements(public.api_plant_states()) e where (e->>'id')::bigint = p);
   perform set_config('request.jwt.claims', '', true);
@@ -140,7 +142,7 @@ begin
 end $$;
 
 \set QUIET off
--- the silent inverter's lookup over the 2-day window, as api_overview runs it: one
+-- the silent inverter's lookup over the 2-day window, as api_inverters runs it: one
 -- probe on the sn_ts index
 explain (analyze, costs off, timing off, summary on)
 select rd.ts from public.readings rd, fy

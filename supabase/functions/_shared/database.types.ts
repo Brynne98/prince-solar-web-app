@@ -244,7 +244,7 @@ export type Database = {
                   Relationships: [
                     
                   ]
-                },"readings_y2026m11": {
+                },"readings_y2026m12": {
                   Row: {
                     "batt_chg_today_kwh": number | null,"batt_chg_total_kwh": number | null,"batt_current_a": number | null,"batt_dischg_today_kwh": number | null,"batt_dischg_total_kwh": number | null,"batt_power_w": number | null,"batt_soc": number | null,"batt_temp_c": number | null,"batt_voltage_v": number | null,"batt_w": number | null,"batt2_current_a": number | null,"batt2_power_w": number | null,"batt2_soc": number | null,"batt2_temp_c": number | null,"batt2_voltage_v": number | null,"carried": boolean,"device_time": string | null,"grid_export_today_kwh": number | null,"grid_export_total_kwh": number | null,"grid_freq_hz": number | null,"grid_import_today_kwh": number | null,"grid_import_total_kwh": number | null,"grid_pf": number | null,"grid_relay_status": string | null,"grid_volt_l2_v": number | null,"grid_volt_l3_v": number | null,"grid_volt_v": number | null,"grid_w": number | null,"held": number | null,"load_fetched_ts": number | null,"load_freq_hz": number | null,"load_today_kwh": number | null,"load_total_kwh": number | null,"load_w": number | null,"output_fetched_ts": number | null,"output_freq_hz": number | null,"output_volt_l2_v": number | null,"output_volt_l3_v": number | null,"output_volt_v": number | null,"output_w": number | null,"plant_id": number,"pv_today_kwh": number | null,"pv_total_kwh": number | null,"pv_w": number | null,"sn": string,"status": number | null,"ts": number
                   }
@@ -286,7 +286,7 @@ export type Database = {
                   Relationships: [
                     
                   ]
-                },"strings_y2026m11": {
+                },"strings_y2026m12": {
                   Row: {
                     "current_a": number | null,"no": number,"plant_id": number,"power_w": number | null,"sn": string,"today_kwh": number | null,"ts": number,"volt_v": number | null
                   }
@@ -373,6 +373,9 @@ export type Database = {
                            },
 "api_inverter_history":
 { Args: { "p_date"?: string,"p_plant"?: number }; Returns: Json
+                           },
+"api_inverters":
+{ Args: { "p_plant"?: number }; Returns: Json
                            },
 "api_link_remove":
 { Args: { "p_account": string }; Returns: Json
@@ -692,11 +695,6 @@ export type Database = {
                            },
 "poll_commit":
 { Args: { "p_access": string,"p_account": string,"p_agg": Json,"p_expires": number,"p_inverters": Json,"p_meta": Json,"p_readings": Json,"p_strings": Json,"p_ts": number }; Returns: Json
-                           },
-"poll_commit_batch":
-{ Args: { "p_at"?: string,"p_rows": Json,"p_ts": number }; Returns: {
-              "account": string,"i": number,"result": Json
-            }[]
                            },
 "poll_commit_v2":
 { Args: { "p_access": string,"p_account": string,"p_agg": Json,"p_at"?: string,"p_expires": number,"p_inverters": Json,"p_meta": Json,"p_readings": Json,"p_strings": Json,"p_ts": number,"p_versions": Json }; Returns: Json

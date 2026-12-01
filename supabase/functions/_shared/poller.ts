@@ -91,7 +91,7 @@ const callsSince = (acc: Account, since: number) => brandOf(acc.brand).callCount
 
 
 
-/** One login's minute as poll_commit_batch takes it (0268); poll_commit_v2 takes the same as p_*. */
+/** One login's minute as poll_commit_v2 takes it, as p_*. */
 export type CommitRow = {
   account: string;
   versions: Record<string, number | null>;

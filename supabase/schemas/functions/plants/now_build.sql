@@ -22,7 +22,9 @@ declare
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
   g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; since bigint;
-  b record; batt jsonb; to_empty int; to_full int; fresh bigint;
+  batt jsonb; to_empty int; to_full int; fresh bigint;
+  live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
+  g_lo bigint; g3_lo bigint; offs bigint[];
   t record; today jsonb; base jsonb; cut bigint;
   m record;
   fl double precision[];
@@ -40,26 +42,49 @@ begin
 
   -- R1: each known inverter by its own uploads: when we first saw each new device time. One
   -- with no row in 2 days is a ghost (replaced, removed) and not listed (SOLAR-555).
+  -- L1 (SOLAR-716): the live sample from the same newest rows: the inverters in the newest
+  -- minute summed (one left out of it, SOLAR-296, adds nothing), each rounded first; one shared
+  -- pack's charge from the first inverter by order (every one reads the same BMS), else the mean
+  -- of the ones that read one. Carried rows count, as the poll keeps them (carry/skip).
   for inv in
-    select i.sn, x.dev, x.batt_w, u.seen, u.k, u.first
-      from plants.inverter_info i
-      left join lateral (
-        select case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                    then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev,
-               case when r.ts > now_s - 900 then r.batt_w end as batt_w, r.ts
-          from public.readings r
-         where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
-         order by r.ts desc limit 1) x on true
-      cross join lateral (
-        select max(q.f) as seen, min(q.f) as first, count(*) as k
-          from (select min(r.ts) as f from public.readings r
-                 where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 1800 and r.ts <= now_s
-                   and r.device_time is not null
-                 group by r.device_time) q) u
-     where i.plant_id = p_plant and x.ts is not null
-     order by i.sn
+    select y.*,
+           sum(round(y.pv_w)) filter (where y.ts = y.top) over () as l_pv,
+           sum(round(y.load_w)) filter (where y.ts = y.top) over () as l_load,
+           sum(round(y.grid_w)) filter (where y.ts = y.top) over () as l_grid,
+           sum(round(y.bw)) filter (where y.ts = y.top) over () as l_batt,
+           -- the battery's direction from the watts as read, not rounded: no deadband
+           sum(y.bw) filter (where y.ts = y.top) over () as l_braw,
+           avg(y.soc) filter (where y.soc > 0 and y.ts = y.top) over () as l_avg,
+           first_value(case when y.soc > 0 and y.ts = y.top then y.soc end)
+             over (order by (y.soc > 0 and y.ts = y.top) desc nulls last, y.ord, y.sn
+                   rows between unbounded preceding and unbounded following) as l_first
+      from (select i.sn, x.dev, x.batt_w, x.ts, x.pv_w, x.load_w, x.grid_w, x.bw, x.soc, u.seen, u.k, u.first,
+                   coalesce(mi.ord, 9999) as ord, max(x.ts) over () as top
+              from plants.inverter_info i
+              left join lateral (
+                select case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                            then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev,
+                       case when r.ts > now_s - 900 then r.batt_w end as batt_w, r.ts,
+                       r.pv_w, r.load_w, r.grid_w, r.batt_w as bw, r.batt_soc as soc
+                  from public.readings r
+                 where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
+                 order by r.ts desc limit 1) x on true
+              left join plants.meta_info mi on mi.sn = i.sn
+              cross join lateral (
+                select max(q.f) as seen, min(q.f) as first, count(*) as k
+                  from (select min(r.ts) as f from public.readings r
+                         where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 1800 and r.ts <= now_s
+                           and r.device_time is not null
+                         group by r.device_time) q) u
+             where i.plant_id = p_plant and x.ts is not null) y
+     order by y.sn
   loop
     n_inv := n_inv + 1;
+    if n_inv = 1 then
+      live := jsonb_build_object('ts', inv.top, 'pv', inv.l_pv, 'load', inv.l_load, 'grid', inv.l_grid, 'batt', inv.l_batt,
+        'battSign', sign(inv.l_braw),
+        'soc', round(case when c.battery_banks = 'shared' then inv.l_first else inv.l_avg end));
+    end if;
     -- the learned rhythm: about 60 s for a master, 300 s for a slave; 300 until learned
     rh := case when inv.k >= 2 then least(600, greatest(60, ((inv.seen - inv.first) / (inv.k - 1))::int)) else 300 end;
     -- one device time across the whole half hour: that upload is older than the window
@@ -120,13 +145,25 @@ begin
     due := least(due, now_s + 60);
   end if;
 
-  -- G1: the newest minute of the one grid rule whose evidence is under 10 min old
-  select g.ts, g.present, g.at into m
-    from private.grid_minutes(p_plant, now_s - 1200, now_s + 60) g
-   where g.at >= now_s - 600 order by g.ts desc limit 1;
-  g_ts := m.ts; g_on := m.present;
+  -- G1, G3: one read of the grid minutes (SOLAR-716): the last 20 min, or back to the last
+  -- build's newest minute when that is older (at most a day)
+  g3_lo := greatest(coalesce(o.grid_seen_ts, now_s - 600), now_s - 86400) + 1;
+  g_lo := least(now_s - 1200, g3_lo);
+  with g as materialized (select * from private.grid_minutes(p_plant, g_lo, now_s + 60)),
+  g3 as (select max(g.ts) filter (where g.present) as on_ts, max(g.ts) as last_ts,
+                count(*) filter (where not g.present) as off_all
+           from g where g.ts >= g3_lo)
+  select g1.ts as g1_ts, g1.present as g1_on, g1.at as g1_at, g3.on_ts, g3.last_ts, g3.off_all,
+         (select count(*) from g where g.ts > g3.on_ts and not g.present) as off_after,
+         array(select g.ts from g where not g.present order by g.ts) as offs
+    into m
+    from g3 left join lateral (
+      -- G1: the newest minute of the one grid rule whose evidence is under 10 min old
+      select g.ts, g.present, g.at from g where g.ts >= now_s - 1200 and g.at >= now_s - 600
+       order by g.ts desc limit 1) g1 on true;
+  g_ts := m.g1_ts; g_on := m.g1_on; offs := m.offs;
   g_now := case when g_ts is null then 'unknown' when g_on then 'on' else 'off' end;
-  if g_ts is not null then due := least(due, m.at + 601); end if;
+  if g_ts is not null then due := least(due, m.g1_at + 601); end if;
 
   -- G3: every known minute since the last build is counted once: On ends the Off run, Off adds to it
   n.grid_on_at := coalesce(o.grid_on_at,
@@ -138,13 +175,9 @@ begin
              (select count(*) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s - 600) g where not g.present)));
   n.grid_seen_ts := coalesce(o.grid_seen_ts, now_s - 600);
   n.grid_on_from := o.grid_on_from;
-  select max(g.ts) filter (where g.present) as on_ts, max(g.ts) as last_ts,
-         count(*) filter (where not g.present) as off_all
-    into m
-    from private.grid_minutes(p_plant, greatest(coalesce(o.grid_seen_ts, now_s - 600), now_s - 86400) + 1, now_s + 60) g;
   if m.last_ts is not null then
     if m.on_ts is not null then
-      n.grid_off_n := (select count(*) from private.grid_minutes(p_plant, m.on_ts + 1, now_s + 60) g where not g.present);
+      n.grid_off_n := m.off_after;
       n.grid_on_at := greatest(n.grid_on_at, m.on_ts);
     else
       n.grid_off_n := n.grid_off_n + m.off_all;
@@ -165,30 +198,44 @@ begin
                when uses is null and n.grid_off_n >= 1440 then 'off_grid'
                when g_now = 'off' then 'outage'
                else 'grid' end;
-  -- the outage's start: the first Off minute after the last On (G2)
-  since := case when kind = 'outage' then (select min(g.ts) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s + 60) g where not g.present) end;
+  -- the outage's start: the first Off minute after the last On (G2). From the read above when it
+  -- reaches back to the last On; else the last build's, the last On unchanged, until the plant's
+  -- 5-minute slot, which reads back (a late brand-history minute can move the start); else read back.
+  if kind = 'outage' then
+    if n.grid_on_at + 1 >= g_lo then
+      since := (select min(x) from unnest(offs) x where x > n.grid_on_at);
+    elsif not p_full and extract(epoch from o.built_at) >= slot and o.grid_on_at = n.grid_on_at
+          and o.answer->'grid'->>'since' is not null then
+      since := (o.answer->'grid'->>'since')::bigint;
+    else
+      since := (select min(g.ts) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s + 60) g where not g.present);
+    end if;
+  end if;
   ask := uses is false and g_now = 'on' and n.grid_on_from is not null and now_s - n.grid_on_from >= 7 * 86400
          and (c.grid_ask_at is null or c.grid_ask_at < to_timestamp(n.grid_on_from));
 
-  -- B1, B2: the newest minute's battery, by the brand's sign (+ = charging), no threshold
+  -- B1, B2: the live sample's battery (L1), by the brand's sign (+ = charging), no threshold; none
+  -- when the sample is over 15 min old
   if coalesce(c.has_battery, true) then
-    select a.ts, a.batt_w, a.soc into b from public.agg_minute a
-     where a.plant_id = p_plant and a.ts = last_ts and a.ts > now_s - 900;
+    if (live->>'ts')::bigint > now_s - 900 then
+      l_ts := (live->>'ts')::bigint; l_w := (live->>'batt')::float8; l_soc := (live->>'soc')::float8;
+      l_sign := (live->>'battSign')::int;
+    end if;
     -- fresh: a reading read this time, not carried from an older upload, in the last 3 min
     select max(r.ts) into fresh from public.readings r
      where r.plant_id = p_plant and r.ts > now_s - 180 and r.ts <= now_s and not r.carried;
-    if b.ts is not null and b.batt_w is not null and fresh is not null
-       and abs(b.batt_w) >= 200 and c.battery_kwh > 0 and c.battery_reserve_pct is not null and b.soc is not null then
-      if b.batt_w < 0 then
-        to_empty := round(greatest(b.soc - c.battery_reserve_pct, 0) / 100.0 * c.battery_kwh / (abs(b.batt_w) / 1000.0) * 60);
+    if l_ts is not null and l_w is not null and fresh is not null
+       and abs(l_w) >= 200 and c.battery_kwh > 0 and c.battery_reserve_pct is not null and l_soc is not null then
+      if l_w < 0 then
+        to_empty := round(greatest(l_soc - c.battery_reserve_pct, 0) / 100.0 * c.battery_kwh / (abs(l_w) / 1000.0) * 60);
       else
-        to_full := round(greatest(100 - b.soc, 0) / 100.0 * c.battery_kwh / (b.batt_w / 1000.0) * 60);
+        to_full := round(greatest(100 - l_soc, 0) / 100.0 * c.battery_kwh / (l_w / 1000.0) * 60);
       end if;
     end if;
     batt := jsonb_build_object(
-      'dir', case when b.batt_w is null then 'unknown' when b.batt_w > 0 then 'charging' when b.batt_w < 0 then 'discharging' else 'idle' end,
-      'w', round(b.batt_w), 'soc', round(b.soc), 'toEmpty', to_empty, 'toFull', to_full);
-    if b.ts is not null then due := least(due, b.ts + 901); end if;
+      'dir', case when l_sign is null then 'unknown' when l_sign > 0 then 'charging' when l_sign < 0 then 'discharging' else 'idle' end,
+      'w', l_w, 'soc', l_soc, 'toEmpty', to_empty, 'toFull', to_full);
+    if l_ts is not null then due := least(due, l_ts + 901); end if;
     if to_empty is not null or to_full is not null then due := least(due, fresh + 181); end if;
   end if;
 
@@ -285,6 +332,8 @@ begin
     'status', status, 'reason', reason, 'login', login,
     'brand', (select b2.display_name from plants.brands b2 where b2.code = plants.brand_of(p_plant)),
     'lastTs', last_ts,
+    -- L1: live watts and charge; nothing read in 2 days keeps the last sample
+    'live', coalesce(live, o.answer->'live'),
     'inverters', invs, 'late', n_late, 'notReporting', n_off, 'total', n_inv,
     'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask),
     'battery', batt,

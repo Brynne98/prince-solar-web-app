@@ -22,9 +22,11 @@ begin
     insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
   end if;
   select * into o from plants.now where plant = p_plant;
-  -- an answer built at a later moment is not overwritten by an older one (a job that began
-  -- before a reading's save reaching the plant after it)
-  if o.built_at > p_at then return o.answer; end if;
+  -- a build stamped later is already saved (a job that took the lock first, though this save
+  -- began before it): build again at that moment, never back in time. The lock orders the builds,
+  -- and each reads what was saved before it took the lock, so this one sees all that one saw and
+  -- this save's own readings too; skipping lost them until the next build (SOLAR-716)
+  p_at := greatest(p_at, o.built_at);
   n := plants.now_build(p_plant, o, p_at, p_full, p_trends);
   insert into plants.now values (n.*)
   on conflict (plant) do update set

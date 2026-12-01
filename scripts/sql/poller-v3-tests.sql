@@ -4,8 +4,8 @@
 --   a. accounts_live = account_status on random accounts over 50 days; ends_at never late.
 --   b. plants_read_now = plant_state, write_allowed_set = write_allowed,
 --      reading_routes_set = reading_routes, poll_routes = poll_jobs_v2's pick.
---   c. poll_commit_batch = poll_commit_v2 once per row: same rows, side effects and answers.
---   d. a poison row rolls the whole batch back; saved login by login, only that login fails.
+--   c. poll_commit_v2 once per login: the rows, side effects and answers.
+--   d. saved login by login, a poison row fails only that login.
 --   e. a free week ending by the clock: ends_at, no route after it, nothing written.
 \set QUIET on
 \set ON_ERROR_STOP on
@@ -264,7 +264,7 @@ select pg_temp.ok('a seat closing later carries its closing time',
   exists (select 1 from pr join billing.seats s on s.plant = pr.plant_id and s.closed_at > now() where pr.ends_at <= s.closed_at));
 
 -- ---------------------------------------------------------------------------
--- c. poll_commit_batch = poll_commit_v2 called once per row, in order
+-- c. poll_commit_v2 called once per login, in order
 -- ---------------------------------------------------------------------------
 -- c1..c7: accounts; plants 973000001..
 --   c1 free week, login L1: plants 1, 2 (sn S1, S2), 7 (sent with a stale version), 99 (no such plant)
@@ -272,7 +272,7 @@ select pg_temp.ok('a seat closing later carries its closing time',
 --   c3 week ended, login L3: plant 4 refused; its token is older than the stored one
 --   c4 free week, login L4: also sees plant 1 (a duplicate read of S1, other values)
 --   c5 free week, login L5: plant 5; the login breaks while reading (aborted): refused, token kept
---   c9 a login not in the batch that sees plant 1: its last_ok_at moves
+--   c9 a login not saved this minute that sees plant 1: its last_ok_at moves
 do $$
 declare k int; u uuid; a uuid; l uuid;
 begin
@@ -411,36 +411,8 @@ begin
   end loop;
   return out;
 end $$;
-create function pg_temp.run_batch() returns jsonb language sql as $$
-  select jsonb_agg(b.result order by b.i) from public.poll_commit_batch((select ts from k), (select r from rows_in)) b
-$$;
-create function pg_temp.snap() returns jsonb language sql as $$
-  select jsonb_build_object(
-    'readings', (select jsonb_agg(to_jsonb(r) order by r.ts, r.sn) from public.readings r where r.plant_id between 973000000 and 973000099),
-    'strings',  (select jsonb_agg(to_jsonb(s) order by s.ts, s.sn, s.no) from public.strings s where s.plant_id between 973000000 and 973000099),
-    'agg',      (select jsonb_agg(to_jsonb(a) order by a.plant_id, a.ts) from public.agg_minute a where a.plant_id between 973000000 and 973000099),
-    'gaps',     (select jsonb_agg(to_jsonb(g) order by g.plant_id, g.from_ts) from private.gaps g where g.plant_id between 973000000 and 973000099),
-    'refill',   (select jsonb_agg(jsonb_build_object('plant_id', q.plant, 'day', q.day) order by q.plant, q.day) from history.days q
-                  where q.why = 'gap' and q.status = 'queued' and q.plant between 973000000 and 973000099),
-    'meta',     (select jsonb_agg(to_jsonb(m) order by m.sn) from private.meta m where m.sn in ('S1', 'S2', 'S3', 'S4', 'S5', 'S7', 'S8')),
-    'inverters',(select jsonb_agg(to_jsonb(i) order by i.sn) from private.inverters i where i.sn in ('S1', 'S2', 'S3', 'S4', 'S5', 'S7', 'S8')),
-    'logins',   (select jsonb_agg(jsonb_build_object('u', sa.username, 'tok', sa.access_token, 'exp', sa.access_expires_at,
-                                                     'ok', sa.last_ok_at, 'err', sa.last_error, 'st', sa.status) order by sa.username)
-                   from plants.logins sa where sa.username like 'v3-c%'),
-    'plants',   (select jsonb_agg(jsonb_build_object('id', bp.id, 'v', bp.version, 'purged', (select f.history_purged_at from billing.plant_facts f where f.plant = bp.id)) order by bp.id)
-                   from plants.plants bp where bp.id between 973000000 and 973000099))
-$$;
-
 savepoint before_commit;
-select pg_temp.run_v2() as res_v2 \gset
-select pg_temp.snap() as snap_v2 \gset
-rollback to savepoint before_commit;
-select pg_temp.run_batch() as res_b \gset
-select pg_temp.snap() as snap_b \gset
-
-select pg_temp.eq('batch answers = poll_commit_v2 answers, row by row', :'res_b'::jsonb, :'res_v2'::jsonb);
-select pg_temp.eq('same ' || k || ' after the save', (:'snap_b'::jsonb)->k, (:'snap_v2'::jsonb)->k)
-  from jsonb_object_keys(:'snap_v2'::jsonb) k;
+select pg_temp.run_v2() as res_b \gset
 -- and what those rows are
 select pg_temp.eq('S1 this minute: the later login''s row', (select pv_w from public.readings where sn = 'S1' and ts = (select ts from k)), 150::float8);
 select pg_temp.eq('S1 a minute back: the stored row stays', (select pv_w from public.readings where sn = 'S1' and ts = (select ts - 60 from k)), 111::float8);
@@ -472,7 +444,7 @@ select pg_temp.ok('the other login that sees plant 1 was stamped',
   (select last_ok_at = now() from plants.logins where username = 'v3-c9'));
 
 -- ---------------------------------------------------------------------------
--- d. a poison row: the whole batch rolls back; login by login only that one fails
+-- d. a poison row: saved login by login, only that one fails
 -- ---------------------------------------------------------------------------
 rollback to savepoint before_commit;
 create temp table poison as
@@ -481,24 +453,14 @@ create temp table poison as
     'versions', jsonb_build_object('973000003', (select version from plants.plants where id = 973000003)),
     'readings', jsonb_build_array(jsonb_build_object('carried', false, 'ts', (select ts from k), 'sn', 'S3', 'plant_id', 973000003, 'pv_w', 'not a number')),
     'access', 'bad', 'expires', 1999999999)) as r;
-do $$
-begin
-  begin
-    perform public.poll_commit_batch((select ts from k), (select r from poison));
-    raise exception 'FAIL the poison batch saved';
-  exception when invalid_text_representation then null;
-  end;
-end $$;
-select pg_temp.ok('the poison batch wrote nothing',
-  not exists (select 1 from public.readings where plant_id between 973000000 and 973000099 and ts = (select ts from k))
-  and not exists (select 1 from plants.logins where access_token in ('new-1', 'bad')));
 create temp table split (i int, ok boolean);
 do $$
 declare e record;
 begin
   for e in select x.n::int as n, x.v from jsonb_array_elements((select r from poison)) with ordinality x (v, n) loop
     begin
-      perform public.poll_commit_batch((select ts from k), jsonb_build_array(e.v));
+      perform public.poll_commit_v2(e.v->'versions', (e.v->>'account')::uuid, (select ts from k), e.v->'readings', e.v->'strings',
+                                    e.v->'agg', e.v->'meta', e.v->'inverters', e.v->>'access', (e.v->>'expires')::bigint);
       insert into split values (e.n, true);
     exception when others then
       insert into split values (e.n, false);
@@ -508,7 +470,7 @@ end $$;
 select pg_temp.eq('login by login: only the poison row fails', (select array_agg(i order by i) from split where not ok), '{7}'::int[]);
 select pg_temp.eq('login by login: the other logins saved', (select pv_w from public.readings where sn = 'S1' and ts = (select ts from k)), 150::float8);
 
--- one object sending an inverter twice fails, in poll_commit_v2 and in the batch
+-- one object sending an inverter twice fails
 do $$
 declare r jsonb := jsonb_build_object('account', '00000000-0000-4000-8000-000000000002',
   'inverters', jsonb_build_array(jsonb_build_object('sn', 'S9', 'plant_id', 973000003), jsonb_build_object('sn', 'S9', 'plant_id', 973000003)));
@@ -518,12 +480,7 @@ begin
     raise exception 'FAIL poll_commit_v2 took an inverter twice';
   exception when cardinality_violation then null;
   end;
-  begin
-    perform public.poll_commit_batch((select ts from k), jsonb_build_array(r));
-    raise exception 'FAIL the batch took an inverter twice';
-  exception when cardinality_violation then null;
-  end;
-  raise notice 'PASS  an inverter twice in one row fails in both';
+  raise notice 'PASS  an inverter twice in one row fails';
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -546,13 +503,6 @@ select pg_temp.eq('route carries the week''s end',
   now() + interval '90 seconds');
 select pg_temp.ok('no route after the week ends',
   not exists (select 1 from public.poll_routes(array(select generate_series(0, 59)), now() + interval '91 seconds') where plant_id = 973000006));
-select pg_temp.eq('a save after the end is refused',
-  (select b.result->'refused' from public.poll_commit_batch((select ts from k) + 120, jsonb_build_array(jsonb_build_object(
-     'account', '00000000-0000-4000-8000-000000000006',
-     'versions', jsonb_build_object('973000006', (select version from plants.plants where id = 973000006)),
-     'readings', jsonb_build_array(jsonb_build_object('carried', false, 'ts', (select ts from k) + 120, 'sn', 'S6', 'plant_id', 973000006, 'pv_w', 1)),
-     'agg', jsonb_build_array(jsonb_build_object('plant_id', 973000006, 'pv_w', 1)))), now() + interval '91 seconds') b),
-  '[973000006]'::jsonb);
 select pg_temp.ok('nothing written for it',
   not exists (select 1 from public.readings where plant_id = 973000006)
   and not exists (select 1 from public.agg_minute where plant_id = 973000006));
