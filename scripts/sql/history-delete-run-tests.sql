@@ -3,6 +3,10 @@
 -- at the end. Run by scripts/history-delete-run-test.mjs.
 
 set client_min_messages = warning;
+-- the day partitions of the last week: in the first hour after midnight UTC "an hour ago" is
+-- yesterday, which a fresh database has no partition for
+select count(private.ensure_day_partition(t, d::date)) from unnest(array['readings', 'strings']) t,
+       generate_series(current_date - 7, current_date, interval '1 day') d \g /dev/null
 create temp table t_results (n serial, label text, pass boolean, detail text);
 create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)
 returns void language sql as $$
