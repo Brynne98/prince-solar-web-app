@@ -384,7 +384,8 @@ export async function pushSend(s: PushSend, send: Deliver = deliver): Promise<Pu
   if (!PUSH_HOST.test(s.endpoint)) return { id: s.id, code: 410, error: "bad address" };
   const w = popup(s);
   const msg = JSON.stringify({
-    title: w.title, body: w.body, tag: `${s.plant_id}:${s.kind === "relinked" ? "needs" : s.kind.split("_")[0]}`,
+    // no line: no body at all, or the phone shows "null" (SOLAR-727)
+    title: w.title, body: w.body ?? undefined, tag: `${s.plant_id}:${s.kind === "relinked" ? "needs" : s.kind.split("_")[0]}`,
     // a tap opens the app on Live and marks it read; no page of its own (SOLAR-727)
     data: { id: s.event_id },
   });

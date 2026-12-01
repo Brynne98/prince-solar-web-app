@@ -84,6 +84,7 @@ Web (`public/*.jsx`):
 | `notice_closed`, `notice_action_done` | Account cards on Live and in the bell (`kind` since SOLAR-641: `past_due`, `must_choose`, `trial`, `trial_ends_soon`, `cancel_soon`; `notice_opened` until SOLAR-384: the phone banner's tap) |
 | `free_week_card_shown` | A free-week card shown, once a session each (`stage`: `price` on Live days 1 to 4, `ends_soon` on every page days 5 to 7; SOLAR-553). Its taps and closes are `notice_action_done` and `notice_closed` with `kind` `free_week_price` or `free_week_soon` |
 | `notification_opened` | A pop-up is tapped (`source`: `push`). It opens Live. The bell's rows open nothing since SOLAR-727 (`bell` until then, SOLAR-598). `alerts_page_opened`, `alerts_filter_done`, `alerts_read_all_done` went with the full Notifications page in SOLAR-598 |
+| `alerts_unread_filter_done` | The bell's Unread switch is turned (`on`: true or false, SOLAR-727) |
 | `email_pref_change_done`, `push_pref_change_done`, `push_enabled_done`, `push_disabled_done` | Notification settings |
 | `account_delete_done` | Account deleted |
 
