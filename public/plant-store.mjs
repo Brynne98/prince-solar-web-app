@@ -2,7 +2,8 @@
 // Every ask (the minute, coming back, going online, a plant switch, a page that needs a period,
 // the Refresh button) goes through request(). Asks inside MERGE_MS merge into one update, and an
 // ask made while one is running waits for it and goes next. An update commits all its answers
-// in one change, so a figure worked out from several of them moves once (SOLAR-694).
+// in one change, so a figure worked out from several of them moves once (SOLAR-694); only a
+// plant with nothing on screen yet shows its figures before the rest land (SOLAR-722).
 // Plain JS with its timers and fetches passed in, so scripts/plant-store-test.mjs runs it in node.
 import { minuteMissing, RETRY_MS } from './live-retry.mjs';
 
@@ -136,7 +137,11 @@ export function createPlantStore(io, clock) {
     const my = gen, mine = life, turn = turns, t0 = io.now();
     if (w.spin) set({ busy: s.busy + 1 });
     if (w.live) io.clearTimeout(retry);
-    const [live, day, notifs, states] = await Promise.all([ask(w.live, io.snapshot), ask(w.day, io.day),
+    const liveAsk = ask(w.live, io.snapshot);
+    // Nothing on screen yet (the first load, a plant switch): the figures and the power flow show
+    // as their answer lands, and the graph and the rest follow in the update's one commit (SOLAR-722).
+    if (liveAsk && !s.snap) liveAsk.then(r => { if (r.v && my === gen && !s.snap) set({ snap: r.v, err: null }); });
+    const [live, day, notifs, states] = await Promise.all([liveAsk, ask(w.day, io.day),
       ask(w.notifs, io.notifs), ask(w.states, io.states)]);
     if (w.spin) { const el = io.now() - t0; io.setTimeout(() => { if (mine === life) set({ busy: s.busy - 1 }); }, Math.ceil(el / 800) * 800 - el); }
     // the plant changed while it ran: none of it is this plant's, and the new plant's updates

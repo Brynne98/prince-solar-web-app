@@ -1292,7 +1292,7 @@ function Setup({ links, acct }) {
   const [connecting, setConnecting] = useState(false);
   // Billing's Plan says when the free week ends; it runs from the first plant added.
   const [me, setMe] = useState(null);
-  useEffect(() => { fetchMe().then(setMe).catch(() => {}); }, []);
+  useEffect(() => { (takeMe() || fetchMe()).then(setMe).catch(() => {}); }, []);
   const go = (id) => { setTab(id); setConnecting(false); toTop(); if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
   // No plant is on screen here: a ?plant= left from App (its login removed, its plant
   // stopped) leaves the address. linked() sets it again for the plant a login brings.
@@ -1556,10 +1556,12 @@ function App({ links }) {
 
   const loadMe = useCallback(async () => {
     try {
-      const m = await fetchMe();
+      const early = takeMe();
+      const m = await (early || fetchMe());
       // The free week or the plan ended with the app open: SignedIn reads the account again and
-      // shows the pay screen.
-      const a = await reloadAccount().catch(() => null);
+      // shows the pay screen. The first time, SignedIn has just read it, and an ended account
+      // never opens App (SOLAR-722).
+      const a = early ? null : await reloadAccount().catch(() => null);
       // signed out meanwhile: App is gone
       if (!mounted.current) return;
       if (a && a.state === 'ended') { location.reload(); return; }
@@ -1768,6 +1770,10 @@ if (legalPage === 'terms' || legalPage === 'privacy') {
 // Once per page: signing out and in again reuses the first load. A failed load is tried again
 // on the next sign-in.
 let pages = {}, pagesLoad = null;
+// api_me, asked beside the account's first read rather than after the logins, for the first
+// screen to take (App or Setup); every later ask is its own (SOLAR-722)
+let meEarly = null;
+const takeMe = () => { const p = meEarly; meEarly = null; return p; };
 const loadPages = () => pagesLoad || (pagesLoad = import('./tabs.jsx').then(m => { pages = m; },
   (e) => { pagesLoad = null; throw e; }));
 
@@ -1780,7 +1786,7 @@ export function SignedIn() {
   const [checked, setChecked] = useState(false);
   const [acct, setAcct] = useState(undefined);
   useEffect(() => {
-    checkReturn().then(() => { setChecked(true); return reloadAccount(); })
+    checkReturn().then(() => { setChecked(true); meEarly = fetchMe(); meEarly.catch(() => {}); return reloadAccount(); })
       .then(a => setAcct(a || null), () => setAcct(null));
   }, []);
   // Read again whenever the account is (a login linked, a plan ended): a login whose plants

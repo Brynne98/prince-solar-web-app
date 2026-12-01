@@ -64,7 +64,7 @@ await test('the plant second stays 12-42 s', () => {
   assert.equal(plantSecond(538820), 12000 + (538820 * 7919 % 31) * 1000);
 });
 
-await test('first load: one update with everything, committed once', async () => {
+await test('first load: one update with everything; the figures show first', async () => {
   const t = setup();
   t.store.setPlant(1); t.store.start();
   const before = t.commits();
@@ -73,10 +73,31 @@ await test('first load: one update with everything, committed once', async () =>
   assert.deepEqual([t.asks.snapshot, t.asks.day, t.asks.notifs, t.asks.states], [1, 1, 1, 1]);
   const s = t.store.get();
   assert.ok(s.snap && s.today && s.notifs && s.states, 'all in');
-  // busy up, the answers, busy down: the answers in one commit
-  assert.equal(t.commits() - before, 3);
-  assert.equal(t.seen().filter(x => x.snap && x.today).length > 0 && t.seen().filter(x => !!x.snap !== !!x.today).length, 0, 'snap and today together');
+  // busy up, the figures, the rest, busy down
+  assert.equal(t.commits() - before, 4);
 });
+
+// SOLAR-722: the overview and power flow wait for no other answer when nothing is on screen;
+// a plant already on screen still moves once per update (SOLAR-694).
+await test('SOLAR-722: the figures show before a slow day series, once a plant has them it moves once', async () => {
+  const t = setup();
+  let release;
+  t.io.day = () => new Promise(r => { release = () => r({ points: [1] }); });
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first');
+  await t.env.advance(10);
+  assert.ok(t.store.get().snap, 'figures on screen while the series is on its way');
+  assert.equal(t.store.get().today, null, 'the graph waits for its own answer');
+  release(); await t.env.advance(10);
+  assert.deepEqual(t.store.get().today, { points: [1] });
+  const from = t.seen().length;
+  t.store.request('manual');
+  await t.env.advance(10);
+  assert.equal(t.seen().slice(from).filter(x => x.today && x.snap !== t.seen()[from - 1].snap && x.today === t.seen()[from - 1].today).length, 0,
+    'a refresh never shows new figures beside the old series');
+  release(); await t.env.advance(10);
+});
+
 
 await test('coming back: visibilitychange, online and the woken timer are one update', async () => {
   const t = setup();
