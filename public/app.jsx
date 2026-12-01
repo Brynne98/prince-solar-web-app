@@ -37,20 +37,21 @@ function useNow(ms) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
   return now;
 }
-export { fmtAgo, readAgo, useNow, plantStatus }; // Equipment's reading ages; Solar and Grid's silent plant
+export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
 
 // Header status: one word, coloured, as the server decided it (plants.now, SOLAR-705 R2, R3):
 // Live = every inverter on time; Delayed = an inverter late or not reporting; Offline = none
 // reporting; Setting up or No reading yet before the first reading; Paused when unpaid. With
-// Delayed and Offline (and every refused login), the reason in its place when it says more: the login stopped, the plant
-// gone from the brand, the brand not answering, our side failing, or the login just reconnected.
+// Delayed and Offline (and every refused login), the reason in its place when it says more: the sign-in stopped, the plant
+// gone from the brand, the brand down, our side failing, or the login just reconnected. Settings' login
+// line takes the same words (LOGIN_REASON in tabs.jsx; signed 2 Dec, SOLAR-697).
 // The browser's own failed ask is the one thing worked out here (Couldn't refresh).
 const STATUS_WORD = { live: 'Live', delayed: 'Delayed', offline: 'Offline', setting_up: 'Setting up', no_reading: 'No reading yet', paused: 'Paused' };
 const REASON_WORD = (st) => ({
-  login_refused: 'Login stopped',
+  login_refused: 'Sign-in stopped',
   reconnected: 'Reconnected',
   plant_gone: 'Plant removed',
-  brand_down: (st.brand || 'Inverter cloud') + ' not answering',
+  brand_down: (st.brand || 'Inverter cloud') + ' down',
   our_side: 'Couldn’t refresh',
 })[st.reason];
 // the tone (colour class) for each status; Setting up and Paused read grey
@@ -231,12 +232,13 @@ export function StatusPill({ id }) {
   const now = mine ? ds.snap.updated.getTime() : ds.states.at;
   const s = plantStatus({ state: a, lastReading: a.lastTs ? new Date(a.lastTs * 1000) : null, updated: new Date(now),
     fetchFailed: mine && !!ds.err }, now);
-  // a refused login fetches nothing: no history progress beside "Login stopped" (SOLAR-736)
+  // a refused login fetches nothing: no history progress beside "Sign-in stopped" (SOLAR-736)
   const p = a.reason === 'login_refused' ? null : syncProgress(mine ? ds.snap.sync : row?.sync);
+  // loading history: said in words, so the % is not read as the battery's; a problem's word wins
+  const loading = p != null && (s.status === 'live' || s.status === 'loading');
   return (
-    <span className={'pm-state status-' + s.tone}>
-      {p != null && <span className="sync-arc" aria-hidden="true" />}{s.word}
-      {p != null && <span className="mono pm-pct">{Math.round(100 * p)}%</span>}
+    <span className={'pm-state status-' + (loading ? 'loading' : s.tone)}>
+      {loading ? <><span className="sync-arc" aria-hidden="true" />Loading history<span className="mono pm-pct">{Math.round(100 * p)}%</span></> : s.word}
       {/* the last reading's time only when it is old (SOLAR-558) */}
       {s.status === 'delayed' && s.old && s.last && <span className="mono pm-pct">{fmtTime(s.last)}</span>}
     </span>
@@ -701,12 +703,12 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err, onReconnect }) {
   }
   const s = plantStatus(snap, now);
   const sync = syncProgress(snap.sync), pct = sync == null ? null : Math.round(100 * sync);
-  // Reconnected, Couldn't refresh and Login stopped come from plantStatus, so fullscreen and the menu say the same
+  // Reconnected, Couldn't refresh and Sign-in stopped come from plantStatus, so fullscreen and the menu say the same
   const { tone, word, waiting } = s;
   const st = snap.state || {};
   // an outage, not an off-grid plant: the server's kind (G3)
   const gridOff = st.grid?.kind === 'outage';
-  // a refill queued or running (D5); the first 60 days' import says Fetching history instead
+  // a refill queued or running (D5); the first 60 days' import says Loading history instead
   const refill = sync == null && !!st.fetching;
   return (
     <>
@@ -720,7 +722,7 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err, onReconnect }) {
             arrive in 2-minute rounds (0093). Quiet once both are in (SOLAR-176). */}
         {sync != null && (
           <span className="status-sync">
-            <span className="sync-arc" aria-hidden="true" />Fetching history
+            <span className="sync-arc" aria-hidden="true" />Loading history
             <span className="sync-pct mono">{pct}%</span>
           </span>
         )}
@@ -1482,6 +1484,7 @@ try {
   }
 } catch (e) {}
 const usePlantStore = () => React.useSyncExternalStore(store.subscribe, store.get);
+export { usePlantStore }; // Settings' login line names the brand from its plants' answers
 // signed out from any page (Setup too): nothing of this user is kept
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') store.stop(); });
 export const requestStates = () => store.request('states');

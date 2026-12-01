@@ -399,9 +399,9 @@ export function switchConfirm(s: AccountState, goingIds: number[], comingIds: nu
   return { title, lines, button: going.length && coming.length ? "Switch" : coming.length ? "Read" : "Stop reading", danger: going.some((p) => !p.kept_elsewhere) };
 }
 
-/** A plant's word on the Plants page. */
+/** A plant's word on the Plants page. A refused login: the header's words, not a button's (SOLAR-697). */
 export const plantTag = (s: AccountState, p: PlantState): string | null =>
-  p.deleting ? deletingWord : p.needs_reconnect ? "Reconnect" : p.chosen && p.read_now ? null : p.chosen ? (s.state === "ended" ? "Not read" : null)
+  p.deleting ? deletingWord : p.needs_reconnect ? "Sign-in stopped" : p.chosen && p.read_now ? null : p.chosen ? (s.state === "ended" ? "Not read" : null)
     : p.trial_used_elsewhere && (s.state === "trialing" || s.state === "none") ? "Free week used" : "Locked";
 /** A plant's "kept until", only when it has a delete date. */
 export const plantKept = (s: AccountState, p: PlantState) =>

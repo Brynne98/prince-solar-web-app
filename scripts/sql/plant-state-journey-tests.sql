@@ -305,11 +305,11 @@ begin
   l := pg_temp.login(p);
   perform pg_temp.inv(p, 'L1');
   perform pg_temp.rd(p, 'L1', t - 3600, t - 3600);
-  -- SunSynk not answering for 10 min
+  -- SunSynk down for 10 min
   update plants.logins set last_try = 'vendor', last_try_at = pg_temp.at(t), last_ok_at = pg_temp.at(t - 900) where id = l;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('R4 SunSynk failing for 10 min: Not answering', plants.login_word(l, pg_temp.at(t)) = 'not_answering');
-  perform pg_temp.ok('R3 calls failing 10 min: SunSynk not answering', s->>'reason' = 'brand_down', s->>'reason');
+  perform pg_temp.ok('R4 SunSynk failing for 10 min: SunSynk down', plants.login_word(l, pg_temp.at(t)) = 'not_answering');
+  perform pg_temp.ok('R3 calls failing 10 min: SunSynk down', s->>'reason' = 'brand_down', s->>'reason');
   perform pg_temp.ok('R3 the plant and the login show the same', s->>'login' = 'not_answering', s->>'login');
   update plants.logins set last_ok_at = pg_temp.at(t - 300) where id = l;
   perform pg_temp.ok('R4 under 10 min failing: still OK', plants.login_word(l, pg_temp.at(t)) = 'ok');
@@ -321,7 +321,7 @@ begin
   -- refused
   update plants.logins set status = 'needs_reconnect' where id = l;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('R4 refused: Needs reconnecting', plants.login_word(l, pg_temp.at(t)) = 'needs_reconnect');
+  perform pg_temp.ok('R4 refused: Sign-in stopped', plants.login_word(l, pg_temp.at(t)) = 'needs_reconnect');
   perform pg_temp.ok('R3 every login refused: Login refused', s->>'reason' = 'login_refused', s->>'reason');
   -- reconnected: until the first good reading
   update plants.logins set status = 'ok', last_try = 'ok', last_ok_at = now() where id = l;

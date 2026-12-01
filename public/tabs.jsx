@@ -5,7 +5,7 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
@@ -1530,12 +1530,13 @@ function invTemps(rows) {
   return out;
 }
 
-// A login's state in Settings (R4): the word and its tone; OK shows nothing. The brand not
-// answering is said on the plant, not the login (SOLAR-697).
-export const LOGIN_WORD = {
-  needs_reconnect: ['Needs reconnecting', 'bad'],
-  couldnt_refresh: ['Couldn’t refresh', 'warn'], reconnected: ['Reconnected', 'warn'],
+// A login's state in Settings (R4): the plant reason it stands for, worded as the plant's header
+// words it (REASON_WORD), and its tone; OK shows nothing (SOLAR-697)
+export const LOGIN_REASON = {
+  needs_reconnect: ['login_refused', 'bad'], not_answering: ['brand_down', 'warn'],
+  couldnt_refresh: ['our_side', 'warn'], reconnected: ['reconnected', 'warn'],
 };
+export const loginWord = (word, brand) => LOGIN_REASON[word] && [REASON_WORD({ reason: LOGIN_REASON[word][0], brand }), LOGIN_REASON[word][1]];
 // The battery's direction in words: the server's, by the brand's sign, no threshold (B1)
 const BATT_WORD = { discharging: 'Powering the house', charging: 'Charging', idle: 'Resting' };
 
@@ -2585,6 +2586,9 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   live.forEach(a => (a.plants || []).forEach(p => { plantOk[p.plant_id] = plantOk[p.plant_id] || a.status === 'ok'; }));
   const allPlants = [...new Map(live.flatMap(a => a.plants || []).map(p => [p.plant_id, p])).values()];
   const stateOf = (id) => acct?.plants.find(x => x.plant === Number(id));
+  // the brand's name for "<brand> down", from a plant's answer (the screen's plant's, else the menu's)
+  const ds = usePlantStore();
+  const brandOf = (ps) => ps.map(p => String(ds.plant) === String(p.plant_id) ? ds.snap?.state?.brand : ds.states?.[p.plant_id]?.state?.brand).find(Boolean);
   const [choosing, setChoosing] = useState(false);
   // How each running plant is doing, in the plant menu's words (StatusPill), asked again as the logins change
   React.useEffect(() => { requestStates(); }, [accounts]);
@@ -2600,7 +2604,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
         {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : 'Not in SunSynk'}</span>
           : kept ? <span className="pm-state status-delayed">{kept}</span>
           : tag === 'Locked' || tag === 'Free week used' ? <span className="pm-state"><LockIcon />{tag}</span>
-          : tag ? <span className="pm-state">{tag}</span>
+          : tag ? <span className={'pm-state' + (tag === 'Sign-in stopped' ? ' status-offline' : '')}>{tag}</span>
           /* a login that stopped says so once, on its own line above */
           : !ok && !shared ? null
           : <StatusPill id={p.plant_id} />}
@@ -2643,7 +2647,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
             // from. A login with no plant on is never read, so only a refusal is news there
             // (SOLAR-285, SOLAR-483).
             const read = !noPlan && plants.some(p => stateOf(p.plant_id)?.read_now);
-            const word = LOGIN_WORD[acc.word] && (acc.word === 'needs_reconnect' || read) ? LOGIN_WORD[acc.word] : null;
+            const word = acc.word === 'needs_reconnect' || read ? loginWord(acc.word, brandOf(plants)) : null;
             return (
               <div key={acc.account_id} className={'login-grp plant-logins' +(leaving === acc.account_id ? ' leaving' : '')}>
                 <div className="login-line">

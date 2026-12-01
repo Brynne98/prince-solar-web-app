@@ -332,7 +332,7 @@
   .status-offline .status-word, .status-offline .status-age { color: var(--bad); }
   .status-idle .status-word { color: var(--muted); }
   .status-loading .status-word { color: var(--muted); }
-  /* "Fetching history" beside the status while a fresh plant's 60 days arrive (0048) */
+  /* "Loading history" beside the status while a fresh plant's 60 days arrive (0048) */
   .status-sync { display: inline-flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-sm); color: var(--muted); padding-left: var(--sp-sm); border-left: 1px solid var(--line-2); }
   .sync-arc { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(var(--ink-rgb),0.14); border-top-color: var(--muted); animation: spin 0.9s linear infinite; flex: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -539,8 +539,10 @@
     .plant-menu { min-width: 0; width: calc(100vw - 20px); max-width: 360px; }
     .status-sync { display: none; }
     .refresh, .bell-btn { height: 36px; min-width: 36px; }
-    /* first load: only "Fetching history" and its %, no status word or refresh (SOLAR-182) */
-    .status.fetching .status-word, .status.fetching .status-age, .refresh.fetching { display: none; }
+    /* first load: "Loading history" and its % in place of Live or Setting up and the refresh
+       (SOLAR-182); a problem's word (Offline, SunSynk down) stays (SOLAR-697) */
+    .status.fetching.status-live .status-word, .status.fetching.status-loading .status-word,
+    .status.fetching .status-age, .refresh.fetching { display: none; }
     .status.fetching .status-sync { display: inline-flex; padding-left: 0; border-left: none; }
     /* the plant name needs the room more; the page's banner already says how old the reading is */
     @media (max-width: 359px) { .status-age { display: none; } }
