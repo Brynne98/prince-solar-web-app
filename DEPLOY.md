@@ -212,21 +212,20 @@ accounts in `PAYSTACK_TEST_USERS` can pay (Paystack test cards), everyone else g
    `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`
 2. `supabase secrets set PAYSTACK_SECRET_KEY=<live key>` (paste it yourself).
 3. `supabase secrets unset PAYSTACK_TEST_USERS`
-4. `supabase functions delete mock-sunsynk` (fake SunSynk, SOLAR-270).
-5. Paystack dashboard, live mode → Settings → API Keys & Webhooks: webhook URL
+4. Paystack dashboard, live mode → Settings → API Keys & Webhooks: webhook URL
    `https://pmakzojwhouamawgszrc.supabase.co/functions/v1/billing/webhook`. Test and live
    modes keep separate URLs; without it refunds and disputes never arrive.
 
-Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477): `mock-sunsynk` is
-deployed again, and only user ids in the `TESTER_USERS` secret may link `name@mock`
+Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477). Each function that
+calls SunSynk answers a `name@mock` login itself (`_shared/mock-fetch.mts`, SOLAR-637; the
+`mock-sunsynk` function was deleted in SOLAR-669), and only user ids in the `TESTER_USERS` secret may link `name@mock`
 (`scripts/set-test-users.sh` sets it; today the +test account), or whose confirmed email
 matches the `TESTER_EMAIL_PATTERN` secret (a regular expression; today every
 brynneprince98+testN@gmail.com). Email sign-up must stay confirm-first, or anyone could
 claim a matching address. Everyone else gets
 "SunSynk rejected those credentials". Billing ignores the list: testers pay on the live
 key. To switch it off: `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, then
-`supabase functions delete mock-sunsynk` and the fake-login part of
-`go-live-tester-cleanup.sql`.
+the fake-login part of `go-live-tester-cleanup.sql`.
 
 Tester events (`upgrade_done` and the rest) are in PostHog under the tester's user id;
 filter that id out of sales numbers.

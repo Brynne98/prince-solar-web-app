@@ -1,6 +1,6 @@
-// Fake SunSynk answered inside the calling function (SOLAR-637). A call to the mock-sunsynk
-// function counts toward Supabase's 30 function-to-function calls per run, so a shard with
-// many fake logins had its later readings refused. Same answers as mock-sunsynk/index.ts.
+// Fake SunSynk answered inside the calling function (SOLAR-637). A call to the old mock-sunsynk
+// function (deleted, SOLAR-669) counted toward Supabase's 30 function-to-function calls per run,
+// so a shard with many fake logins had its later readings refused.
 // No Deno APIs: scripts/mock-fetch-test.mjs runs it under Node.
 import { handle } from "./mock-sunsynk.mjs";
 

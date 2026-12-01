@@ -419,10 +419,6 @@ verify_jwt = false
 # Resend's bounce and complaint webhook (SOLAR-679 F13): no session; checks the Svix signature.
 verify_jwt = false
 
-[functions.mock-sunsynk]
-# Fake SunSynk (SOLAR-270): called by our own functions with a fake SunSynk token, not a JWT.
-verify_jwt = false
-
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
