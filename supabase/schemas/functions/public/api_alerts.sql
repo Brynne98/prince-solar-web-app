@@ -31,14 +31,25 @@ AS $function$
        and (not p_unread or not s.is_read)
      order by s.created_at desc, s.id desc
      limit greatest(1, least(p_limit, 200)) + 1),
-  shown as (select * from e order by created_at desc, id desc limit greatest(1, least(p_limit, 200)))
+  shown as (select * from e order by created_at desc, id desc limit greatest(1, least(p_limit, 200))),
+  -- when each "back" kind was first sent, by anyone; Reconnected exists from 0158 on
+  firsts as (select f.kind, min(f.at) at from (
+               select q.kind, q.created_at at from public.email_queue q
+                where q.kind in (select private.alert_back_kind(k.kind) from shown k)
+               union all select 'relinked', timestamptz '2026-11-07 00:00+02') f
+              group by f.kind)
   select jsonb_build_object(
     'more', (select count(*) from e) > greatest(1, least(p_limit, 200)),
     'unread', (select count(*) from a where not is_read),
     'items', coalesce((select jsonb_agg(jsonb_build_object(
         'id', s.id, 'ts', s.created_at, 'kind', s.kind, 'plant', s.plant_id, 'plantName', s.plant_name,
         'read', s.is_read,
-        'ids', s.ids)                                    -- SOLAR-727: no "open"; the list is events
+        'ids', s.ids,
+        'open', coalesce(private.is_alert(private.alert_back_kind(s.kind)), false)
+                and not exists (select 1 from public.email_queue b where b.user_id = auth.uid() and b.pair_key = s.key)
+                and coalesce(s.created_at >= (select f.at from firsts f where f.kind = private.alert_back_kind(s.kind)), false)
+                and not exists (select 1 from public.email_queue l where l.user_id = auth.uid() and l.plant_id = s.plant_id
+                                  and l.kind = s.kind and l.created_at > s.created_at))
         -- the facts; the app writes the words (text.ts alertLine, 0264). 0265: no old words
         || jsonb_build_object('switch', private.alert_group(s.kind),
              'data', private.grid_notice_data(s.plant_id, s.kind, s.data),                                -- 0167

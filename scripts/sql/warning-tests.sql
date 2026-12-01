@@ -130,6 +130,17 @@ do $$ begin
   for k in 3..6 loop perform pg_temp.r(9002, k, 'M', 0.0); perform pg_temp.r(9002, k, 'S', 240.1, -100, 80, 30 + (k - 2) * 60); perform pg_temp.step(k); end loop;
 end $$;
 select pg_temp.eq('grid: a frozen logger at 240 V does not hide a real outage', pg_temp.sent(9002, 'grid_down'), 1);
+-- SOLAR-727: poll steps each minute as it is saved (alerts_now). A minute whose step failed
+-- is stepped first, before the newer one, so a 1-minute outage in it is not passed over.
+do $$ begin
+  perform pg_temp.r(9002, 7, 'M', 240.0); perform pg_temp.r(9002, 7, 'S', 240.1, -100); perform pg_temp.step(7);
+  perform pg_temp.r(9002, 8, 'M', 0.0); perform pg_temp.r(9002, 8, 'S', 0.0, -100);
+  perform pg_temp.r(9002, 9, 'M', 240.0); perform pg_temp.r(9002, 9, 'S', 240.1, -100);
+  insert into public.agg_minute (plant_id, ts) values (pg_temp.pid(9002), pg_temp.t(8)), (pg_temp.pid(9002), pg_temp.t(9));
+  perform public.alerts_now(pg_temp.t(9), array[pg_temp.pid(9002)]);
+end $$;
+select pg_temp.eq('grid: a minute never stepped is stepped before the next: its outage sends Grid off and back',
+  pg_temp.sent(9002, 'grid_down')::text || '/' || pg_temp.sent(9002, 'grid_back'), '2/2');
 
 -- Plant 9003: an inverter that does not sense mains (reads 0 V always) and one that does
 -- (239 V). Which one uploaded last changes minute to minute (on 538820 the slave was the
@@ -192,17 +203,22 @@ do $$ begin
 end $$;
 select pg_temp.eq('hot: 47, 44, 46 °C send no second Battery hot', pg_temp.sent(9004, 'batt_hot'), 1);
 select pg_temp.eq('hot: 44 °C sends no Battery cooled', pg_temp.sent(9004, 'batt_hot_back'), 0);
+-- A part-failed minute without the hot inverter, the other reading 40 °C: not cooled.
 do $$ begin
-  perform pg_temp.r(9004, 9, 'M', 239, 43); perform pg_temp.r(9004, 9, 'S', 239, -100); perform pg_temp.step(9);
+  perform pg_temp.r(9004, 9, 'S', 239, 40); perform pg_temp.step(9);
+end $$;
+select pg_temp.eq('hot: the hot inverter missing for a minute beside one at 40 °C sends no Battery cooled', pg_temp.sent(9004, 'batt_hot_back'), 0);
+do $$ begin
+  perform pg_temp.r(9004, 10, 'M', 239, 43); perform pg_temp.r(9004, 10, 'S', 239, -100); perform pg_temp.step(10);
 end $$;
 select pg_temp.eq('hot: the first minute at 43 °C sends Battery cooled', pg_temp.sent(9004, 'batt_hot_back'), 1);
 select pg_temp.eq('hot: Battery cooled says when it cooled, 43 °C, paired to its alert',
-  (select (data->>'at')::bigint = pg_temp.t(9) and (data->>'tempC')::int = 43 and (data->>'since')::bigint = pg_temp.t(5)
+  (select (data->>'at')::bigint = pg_temp.t(10) and (data->>'tempC')::int = 43 and (data->>'since')::bigint = pg_temp.t(5)
           and pair_key = 'batt_hot:' || pg_temp.pid(9004) || ':' || pg_temp.t(5) || ':1'
      from public.email_queue where plant_id = pg_temp.pid(9004) and kind = 'batt_hot_back'), true);
 do $$ begin
-  for k in 10..12 loop perform pg_temp.r(9004, k, 'M', 239, 30); perform pg_temp.r(9004, k, 'S', 239, -100); perform pg_temp.step(k); end loop;
-  perform pg_temp.r(9004, 13, 'M', 239, 47); perform pg_temp.r(9004, 13, 'S', 239, -100); perform pg_temp.step(13);
+  for k in 11..13 loop perform pg_temp.r(9004, k, 'M', 239, 30); perform pg_temp.r(9004, k, 'S', 239, -100); perform pg_temp.step(k); end loop;
+  perform pg_temp.r(9004, 14, 'M', 239, 47); perform pg_temp.r(9004, 14, 'S', 239, -100); perform pg_temp.step(14);
 end $$;
 select pg_temp.eq('hot: cool minutes send no second Battery cooled', pg_temp.sent(9004, 'batt_hot_back'), 1);
 select pg_temp.eq('hot: hot again after cooling sends a second Battery hot', pg_temp.sent(9004, 'batt_hot'), 2);
@@ -238,6 +254,24 @@ select pg_temp.eq('strings: Panels back says when the voltage came back, paired'
   (select (data->>'at')::bigint = pg_temp.t(24) and data->>'string' = 'String 3'
           and pair_key like 'string_dead:' || pg_temp.pid(9005) || ':9005M:3:%' from public.email_queue
     where plant_id = pg_temp.pid(9005) and kind = 'string_back'), true);
+-- Inverter N: strings 1 and 2 stop together (one email, "Strings 1 and 2"); string 2 has
+-- voltage for a minute while string 1 is still off, then stops again; then both are back.
+create function pg_temp.n(k int, v1 boolean, v2 boolean) returns void language sql as $$
+  select pg_temp.r(9005, k, 'N', 239), pg_temp.r(9005, k, 'M', 239), pg_temp.s(k, 'M', 2, 241.6, 1800),
+         pg_temp.s(k, 'N', 1, case when v1 then 290 else 1.0 end, case when v1 then 2900 else 0 end),
+         pg_temp.s(k, 'N', 2, case when v2 then 290 else 1.0 end, case when v2 then 2900 else 0 end),
+         pg_temp.step(k)
+$$;
+select pg_temp.n(30, true, true), pg_temp.n(31, true, true), pg_temp.n(32, false, false) \g /dev/null
+select pg_temp.eq('strings: an inverter''s strings stopping together send one email',
+  (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9005) and kind = 'string_dead' and key like '%:9005N:%'), 1);
+select pg_temp.n(33, false, true), pg_temp.n(34, false, false) \g /dev/null
+select pg_temp.eq('strings: one back for a minute and off again inside the open email sends no second email',
+  (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9005) and kind = 'string_dead' and key like '%:9005N:%'), 1);
+select pg_temp.n(35, true, true) \g /dev/null
+select pg_temp.eq('strings: both back send one Panels back naming both',
+  (select string_agg(data->>'string', ',') from public.email_queue where plant_id = pg_temp.pid(9005) and kind = 'string_back' and key like '%:9005N:%'),
+  'Strings 1 and 2');
 select pg_temp.gap('strings: an input broken before it ever made power is reported',
   exists (select 1 from public.email_queue where plant_id = pg_temp.pid(9005) and kind = 'string_dead' and key like 'string_dead:' || pg_temp.pid(9005) || ':9005M:1:%'),
   'by design since SOLAR-188: an input that never made 200 W is never checked');
@@ -263,7 +297,7 @@ $$;
 create function pg_temp.dev(ts bigint, n int, stop int) returns bigint language sql as
   $$ select pg_temp.now_k((stop + (greatest((pg_temp.now_k(0) - ts) / 60, stop) - stop + n - 1) / n * n)::int) - 20 $$;
 -- 9001: master every minute until now; slave every 5 minutes, last at 15 minutes back.
--- 9006: master every minute, last 2 minutes back; slave every 5 minutes, last 10 back.
+-- 9006: master every minute, last 4 minutes back; slave every 5 minutes, last 10 back.
 -- 9007: one logger, every minute, last 4 minutes back. Its clock runs 5 minutes behind,
 -- which must not count: the wait runs from when its reading reached us.
 do $$ declare ts bigint; begin
@@ -271,7 +305,7 @@ do $$ declare ts bigint; begin
     ts := pg_temp.now_k(back);
     perform pg_temp.r_at(9001, ts, 'M', 239.3, pg_temp.dev(ts, 1, 0));
     perform pg_temp.r_at(9001, ts, 'S', 238.7, pg_temp.dev(ts, 5, 15));
-    perform pg_temp.r_at(9006, ts, 'M', 239.3, pg_temp.dev(ts, 1, 2));
+    perform pg_temp.r_at(9006, ts, 'M', 239.3, pg_temp.dev(ts, 1, 4));
     perform pg_temp.r_at(9006, ts, 'S', 239.3, pg_temp.dev(ts, 5, 10));
     perform pg_temp.r_at(9007, ts, 'M', 239.3, pg_temp.dev(ts, 1, 4) - 300);
     perform pg_temp.step_at(ts);
@@ -288,7 +322,12 @@ select pg_temp.eq('no readings: a 5-minute slave 15 minutes quiet beside a live 
 select pg_temp.eq('no readings: its email says the slave''s last reading',
   (select (data->>'since')::bigint from public.email_queue where plant_id = pg_temp.pid(9001) and kind = 'logger_stale'), pg_temp.dev(pg_temp.now_k(0), 5, 15));
 select pg_temp.eq('no readings: a live plant sends no plant-wide email', pg_temp.sent(9001, 'logger_stale'), 1);
-select pg_temp.eq('no readings: a 1-minute logger 2 minutes quiet and a 5-minute one 10 minutes quiet send nothing', pg_temp.sent(9006, 'logger_stale'), 0);
+select pg_temp.eq('no readings: a 1-minute logger 4 minutes quiet beside a 5-minute one sends one email for it',
+  (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9006M'), 1);
+select pg_temp.eq('no readings: the plant goes by its slowest logger: no plant-wide email',
+  (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and not data ? 'inverter'), 0);
+select pg_temp.eq('no readings: a 5-minute logger 10 minutes quiet sends nothing',
+  (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9006S'), 0);
 select pg_temp.eq('no readings: a plant whose 1-minute logger is 4 minutes quiet sends one email', pg_temp.sent(9007, 'logger_stale'), 1);
 select pg_temp.eq('no readings: a plant quiet as a whole sends no per-inverter email as well',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9007) and kind = 'logger_stale' and data ? 'inverter'), 0);
@@ -310,8 +349,17 @@ select pg_temp.eq('no readings: the slave''s first new reading sends Readings ba
 select pg_temp.eq('no readings: a whole plant''s first new reading sends one Readings back, paired',
   (select count(*)::int from public.email_queue b join public.email_queue d on d.key = b.pair_key
     where b.plant_id = pg_temp.pid(9007) and b.kind = 'logger_back' and not b.data ? 'inverter'), 1);
-select pg_temp.eq('no readings: a 1-minute slave quiet under 3 minutes never went: no back',
-  pg_temp.sent(9006, 'logger_back'), 0);
+select pg_temp.eq('no readings: the fast logger''s first new reading sends its Readings back',
+  (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_back' and data->>'inverter' = 'Inverter 9006M'), 1);
+-- A clock fix: the slave's next device time only 30 s on. Not its pace: it stays 5 minutes.
+do $$ declare ts bigint := pg_temp.now_k(-2); begin
+  perform pg_temp.r_at(9001, ts, 'M', 239.3, ts - 20);
+  perform pg_temp.r_at(9001, ts, 'S', 238.7, pg_temp.now_k(-1) - 20 + 30);
+  perform pg_temp.step_at(ts);
+end $$;
+select pg_temp.eq('no readings: a 30 s step in device time is a clock fix, not the pace',
+  (select upload_s from private.inverter_alert_state where sn = '9001S'), 300);
+delete from public.email_queue where plant_id = pg_temp.pid(9006) and kind like 'logger%';
 -- SOLAR-458: plant 9006 was stopped (no longer chosen), then chosen again: it gets the same
 -- wait from the start before No readings (billing.readings_start, 0256).
 select billing.set_chosen_plants((select id from billing.accounts where user_id = '00000000-0000-0000-0000-000000009006'),
@@ -339,9 +387,14 @@ update private.plant_alert_state set started_at = started_at - 720 where plant_i
 select public.email_sweep();
 select pg_temp.eq('no readings: a 5-minute slave quiet 12 minutes after the start sends one email',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9006S'), 1);
-update private.plant_alert_state set last_dev = pg_temp.now_k(31), new_ts = pg_temp.now_k(4) where plant_id = pg_temp.pid(9006);
+-- the whole plant: its slowest logger is 5-minute, so 11 minutes
+update private.plant_alert_state set last_dev = pg_temp.now_k(31), new_ts = pg_temp.now_k(10) where plant_id = pg_temp.pid(9006);
 select public.email_sweep();
-select pg_temp.eq('no readings: a plant 4 minutes quiet after the start sends one email, with its last reading',
+select pg_temp.eq('no readings: a plant with a 5-minute logger 10 minutes quiet sends no plant-wide email',
+  (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and not data ? 'inverter'), 0);
+update private.plant_alert_state set new_ts = pg_temp.now_k(12) where plant_id = pg_temp.pid(9006);
+select public.email_sweep();
+select pg_temp.eq('no readings: a plant 12 minutes quiet after the start sends one email, with its last reading',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and not data ? 'inverter'
       and (data->>'since')::bigint = pg_temp.now_k(31)), 1);
 
@@ -349,16 +402,21 @@ select pg_temp.eq('no readings: a plant 4 minutes quiet after the start sends on
 -- SOLAR-727: down after two failed rounds (nothing good for 2 minutes), back on the first
 -- run it is not down. One login failing, the others not tried (as with two users, one down).
 select pg_temp.logins('ok', now() - interval '1 hour', now() - interval '1 hour', '%');  -- every local login, rolled back
-select pg_temp.logins('vendor', now(), now() - interval '1 minute', 'w9001');
+-- A round skipped, so the last good try is 5 minutes old, then one failed round: not down.
+select pg_temp.logins('vendor', now(), now() - interval '5 minutes', 'w9001');
+update plants.logins set vendor_n = 1 where username = 'w9001';
 select public.email_sweep();
-select pg_temp.eq('SunSynk down: one failed round is not down', (select down from plants.brand_state where brand = 'sunsynk'), false);
-select pg_temp.logins('vendor', now(), now() - interval '3 minutes', 'w9001');
+select pg_temp.eq('SunSynk down: one failed round after a skipped one is not down', (select down from plants.brand_state where brand = 'sunsynk'), false);
+select public.login_outcomes(jsonb_build_array(jsonb_build_object('account', id, 'outcome', 'vendor'))) from plants.logins where username = 'w9001';
+select pg_temp.eq('SunSynk down: a second failed round in a row counts two', (select vendor_n from plants.logins where username = 'w9001'), 2);
 select public.email_sweep();
 select pg_temp.eq('SunSynk down: the only login failing two rounds is reported', (select down from plants.brand_state where brand = 'sunsynk'), true);
 select pg_temp.eq('SunSynk down: one SunSynk is down to its owner',
   (select count(*)::int from public.email_queue where kind = 'sunsynk_down' and user_id = '00000000-0000-0000-0000-000000009001'), 1);
 -- Two logins tried, one failing: that login's trouble, not SunSynk's. Back at once.
 select pg_temp.logins('ok', now(), now(), 'w9002');
+select public.login_outcomes(jsonb_build_array(jsonb_build_object('account', id, 'outcome', 'ok'))) from plants.logins where username = 'w9002';
+select pg_temp.eq('SunSynk down: a good round ends the run', (select vendor_n from plants.logins where username = 'w9002'), 0);
 select public.email_sweep();
 select pg_temp.eq('SunSynk down: one of two logins failing is not SunSynk down', (select down from plants.brand_state where brand = 'sunsynk'), false);
 select pg_temp.eq('SunSynk down: one SunSynk is back to the owner told it was down, on the first run not down',

@@ -335,6 +335,9 @@ export type Database = {
 "admin_overview":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"alerts_now":
+{ Args: { "p_plants": (number)[],"p_ts": number }; Returns: Json
+                           },
 "api_account_delete":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },

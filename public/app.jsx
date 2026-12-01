@@ -478,7 +478,11 @@ function PhoneBar({ tabs, tab, onTab }) {
 // ---- Notifications (SOLAR-244, SOLAR-327) ------------------------------------
 // A bell in the header with the unread count. It opens the alerts of the last 30 days
 // (api_alerts): a panel under the bell, a full page on a phone. Closing it marks what it
-// showed as read. One row per alert, a list of events; a row opens nothing (SOLAR-727).
+// showed as read. Each alert is a card laid out as its phone pop-up; a card opens nothing
+// (SOLAR-727). The full page (SOLAR-327) went in SOLAR-598.
+
+// the icon and colour of each alert switch
+const NOTIF_GLYPH = { grid: 'grid', battery: 'battery', panels: 'solar', readings: 'live', sunsynk: 'live' };
 
 // the plant's day, from the server (D1); before any plant is on screen, the plant clock's
 const plantToday = () => plantNow.day || plantDateStr(plantNow.tz);
@@ -626,13 +630,12 @@ function NoticeRows({ pinned, onAct }) {
   ));
 }
 
-// The bell's alerts under day headings, one row per event (SOLAR-727, option A): a red dot when
-// something stopped, green when it is back; what happened, with the plant after it when there
-// are two or more (not on SunSynk and login alerts, which are not one plant); the time it
-// happened at the right; the facts under it, less that time. Unread: a full dot and a heavier
-// title. Not a button: a row opens nothing.
+// Alert cards under day headings in the bell list (SOLAR-598):
+// laid out as a phone pop-up, the kind's icon left, what happened and when, then the numbers.
+// A card opens nothing (SOLAR-727).
+// With two or more plants the plant's name is a line of its own on top, but not on SunSynk
+// and login alerts, which are not one plant (as the pop-up, 0229).
 // from: the day whose heading is already above (the bell's Today over its notices).
-const isBack = (kind) => kind === 'relinked' || kind.endsWith('_back');
 function NotifRows({ items, multi, from = null }) {
   const groups = [];
   items.forEach(it => {
@@ -642,17 +645,22 @@ function NotifRows({ items, multi, from = null }) {
   return groups.map((g, gi) => (
     <React.Fragment key={g.day + gi}>
       {g.day !== from && <div className="nl-day">{notifDay(g.day)}</div>}
-      <ul className="nl-rows">{g.rows.map(it => {
+      <div className="nl-list">{g.rows.map(it => {
         const sunsynk = it.switch === 'sunsynk' || it.kind === 'needs_relink' || it.kind === 'relinked';
         return (
-          <li key={it.id} className={'nl-row ' + (isBack(it.kind) ? 'back' : 'gone') + (it.read ? '' : ' unread')}>
-            <span className="nl-mark" aria-label={it.read ? undefined : 'Unread'} />
-            <span className="nl-what">{it.title}{multi && !sunsynk && <span className="nl-where"> · {it.plantName || 'Plant ' + it.plant}</span>}</span>
-            <span className="nl-time mono">{it.time}</span>
-            {it.rest && <span className="nl-line">{it.rest}</span>}
-          </li>
+          <div key={it.id} className={'nl-card' + (it.read ? '' : ' unread')}>
+            {/* a dead login is red, a plug; its Reconnected keeps SunSynk's grey (SOLAR-380) */}
+            <span className={'nl-glyph g-' + (it.kind === 'needs_relink' ? 'bad' : it.switch)}>
+              <Icon id={it.kind === 'needs_relink' || it.kind === 'relinked' ? 'plug' : NOTIF_GLYPH[it.switch] || 'live'} />
+              {!it.read && <span className="nl-dot" aria-label="Unread" />}
+            </span>
+            {multi && !sunsynk && <span className="nl-plant">{it.plantName || 'Plant ' + it.plant}</span>}
+            <span className="nl-title">{it.title}</span>
+            <span className="nl-time mono">{it.open ? 'Not back yet' : it.time}</span>
+            <span className="nl-body">{it.body}</span>
+          </div>
         );
-      })}</ul>
+      })}</div>
     </React.Fragment>
   ));
 }

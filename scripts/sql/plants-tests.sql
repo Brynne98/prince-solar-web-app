@@ -60,8 +60,8 @@ begin
   insert into auth.users (id, email) values (gen_random_uuid(), 'r17@x.test') returning id into u;
   update plants.logins set last_try = null where true;
   for i in 1..3 loop
-    insert into plants.logins (user_id, account, brand, kind, username, status, last_try, last_try_at, linked_at)
-    values (u, billing.account_of(u), 'mock', 'login', 'r17-' || i || '@mock', 'ok', 'vendor', now(), now() - interval '1 hour');
+    insert into plants.logins (user_id, account, brand, kind, username, status, last_try, vendor_n, last_try_at, linked_at)
+    values (u, billing.account_of(u), 'mock', 'login', 'r17-' || i || '@mock', 'ok', 'vendor', 2, now(), now() - interval '1 hour');
   end loop;
   update plants.brand_state set down = false, clear_since = null, up_at = null;
   perform public.email_sweep();

@@ -18,13 +18,13 @@ declare
 begin
   -- Each brand's cloud on its own (R17): one brand's outage never mutes another's alerts. A
   -- login counts when poll tried it in the last 10 minutes; it is failing when its last try
-  -- was the brand's fault and nothing good came for 2 min, two rounds (SOLAR-727, was 10).
+  -- was the brand's fault two rounds in a row (vendor_n; SOLAR-727, was nothing good for 10 min).
   -- Down: over half failing, and at least 3 of them, or all of them when fewer than 3 were
   -- tried (0119). Back on the first run it is not down (SOLAR-727, was 15 min). Outage ids come from one sequence, so mail keys never meet across brands.
   for b in select * from plants.brand_state order by brand for update loop
     select count(*) filter (where a.last_try_at > now() - interval '10 minutes'),
            count(*) filter (where a.last_try_at > now() - interval '3 minutes' and a.last_try = 'vendor'
-                              and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes')
+                              and a.vendor_n >= 2)
       into tried, failing
       from plants.login_info a where a.status = 'ok' and a.brand = b.brand;
     t_all := t_all + tried; f_all := f_all + failing;
@@ -36,7 +36,7 @@ begin
                          from plants.login_info a
                         where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor'
                           and a.last_try_at > now() - interval '3 minutes'
-                          and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes');
+                          and a.vendor_n >= 2);
     elsif down then
       b.clear_since := null;
     elsif b.down then
@@ -60,7 +60,7 @@ begin
              jsonb_build_object('since', b.down_since, 'brand', b.brand), 0
         from plants.login_info a join plants.user_plants pu on pu.account_id = a.id
        where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor' and a.last_try_at > now() - interval '3 minutes'
-         and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes'
+         and a.vendor_n >= 2
          and private.plant_live(pu.user_id, pu.plant_id)                          -- 0256
        order by pu.user_id, pu.linked_at
       on conflict do nothing;
@@ -117,15 +117,16 @@ begin
   on conflict do nothing;
 
   -- No readings (SOLAR-727): two uploads missed, counted from the minute the newest reading
-  -- reached us (new_ts): 2 x the inverter's upload pace + 1 min for the poll (3 min for a
-  -- 1-minute logger, 11 for a 5-minute one, 11 while the pace is unknown). Was 30 min. Only
+  -- reached us (new_ts): 2 x the upload pace + 1 min for the poll (3 min for a 1-minute
+  -- logger, 11 for a 5-minute one, 11 while the pace is unknown). The whole plant goes by its
+  -- slowest logger; one logger quiet beside the others by its own pace, below. Was 30 min. Only
   -- while poll still tries a login on it (ours not running is not the inverter going quiet),
   -- and not during an outage of the plant's brand (that has its own message) nor for that
   -- long after one. A plant started again gets that long from the start (0174).
   begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
-       cross join lateral (select 2 * coalesce(min(i.upload_s), 300) + 60 as lim
+       cross join lateral (select 2 * coalesce(max(i.upload_s), 300) + 60 as lim
                              from private.inverter_alert_state i where i.plant_id = s.plant_id) w
        where not s.stale and coalesce(s.new_ts, s.last_dev) < now_s - w.lim
          and not coalesce(s.started_at between now_s - w.lim and now_s, false)   -- 0174

@@ -61,25 +61,35 @@ begin
   -- group_no and come back without an email of their own (0231).
   for r in
     with due as (
-      select a.plant_id, a.sn, a.no, coalesce(a.last_alive + 60, p_ts - 900) as since
+      select a.plant_id, a.sn, a.no, coalesce(a.last_alive + 60, p_ts - 900) as since,
+             -- SOLAR-727: back quietly in another string's email that is still open: dies again
+             -- in it, with no email of its own
+             (a.group_no is not null and a.group_no <> a.no and exists (
+                select 1 from private.string_alert_state h
+                 where h.plant_id = a.plant_id and h.sn = a.sn and h.no = a.group_no and h.dead)) as in_open
         from private.string_alert_state a
        where a.plant_id = any (todo) and not a.dead and a.dead_n >= 1
     ), inv as (
       select d.plant_id, d.sn, min(d.no) as first_no, count(*) as n,
              array_agg(d.no order by d.no) as nos
-        from due d group by d.plant_id, d.sn
+        from due d where not d.in_open group by d.plant_id, d.sn
     ), whole as (
       select i.* from inv i
        where i.n >= 2
          and i.n = (select count(*) from private.string_alert_state a
                      where a.plant_id = i.plant_id and a.sn = i.sn and a.made_power and not a.dead)
     )
-    select d.plant_id, d.sn, d.no, d.since, w.first_no, w.nos,
+    select d.plant_id, d.sn, d.no, d.since, d.in_open, w.first_no, w.nos,
            coalesce(nullif(m.alias, ''), 'Inverter ' || d.sn) as inverter
       from due d left join whole w on w.plant_id = d.plant_id and w.sn = d.sn
       left join plants.meta_info m on m.sn = d.sn
      order by d.plant_id, m.ord nulls last, d.sn, d.no
   loop
+    if r.in_open then
+      update private.string_alert_state set dead = true, dead_since = r.since, clear_at = null
+       where plant_id = r.plant_id and sn = r.sn and no = r.no;
+      continue;
+    end if;
     if r.first_no is null or r.first_no = r.no then
       -- strings left pointing here by an older email are free of it now
       update private.string_alert_state set group_no = null
@@ -148,9 +158,13 @@ begin
       insert into private.inverter_alert_state as s (plant_id, sn, last_dev, new_ts) values (r.plant_id, r.sn, r.dev, p_ts)
       on conflict (plant_id, sn) do update set last_dev = greatest(s.last_dev, excluded.last_dev), new_ts = excluded.new_ts;
     elsif r.dev > r.prev then
+      -- the row as it is now, locked: a sweep may have marked it quiet since the read above
+      select a.stale, a.stale_key into r.stale, r.stale_key from private.inverter_alert_state a
+       where a.plant_id = r.plant_id and a.sn = r.sn for update;
       -- SOLAR-727: back on the first new reading (was 15 min of steady readings). new_ts: the
       -- minute it reached us, which the sweep's "No readings" counts from (the inverter's own
-      -- clock can be off). upload_s: the smaller of the last two gaps under 15 min, its upload pace.
+      -- clock can be off). upload_s: the smaller of the last two gaps of 45 s to 15 min, its upload
+      -- pace (a shorter gap is a clock fix).
       if r.stale then
         perform private.email_enqueue_plant(r.plant_id, 'logger_back', 'logger_back:' || substr(r.stale_key, 14),
           jsonb_build_object('since', regexp_replace(r.stale_key, '^.*:', '')::bigint, 'at', r.dev,
@@ -159,8 +173,8 @@ begin
       end if;
       update private.inverter_alert_state a
          set last_dev = r.dev, new_ts = p_ts, stale = false, stale_key = null, clear_at = null,
-             upload_s = case when r.dev - r.prev <= 900 then least(r.dev - r.prev, coalesce(a.gap_s, r.dev - r.prev)) else a.upload_s end,
-             gap_s = case when r.dev - r.prev <= 900 then r.dev - r.prev else a.gap_s end
+             upload_s = case when r.dev - r.prev between 45 and 900 then least(r.dev - r.prev, coalesce(a.gap_s, r.dev - r.prev)) else a.upload_s end,
+             gap_s = case when r.dev - r.prev between 45 and 900 then r.dev - r.prev else a.gap_s end
        where a.plant_id = r.plant_id and a.sn = r.sn;
     end if;
   end loop;
@@ -176,7 +190,12 @@ begin
              'present', (select g.present from private.grid_minutes(c.plant_id, p_ts, p_ts + 60) g where g.ts = p_ts),
              'dev', max(case when rd.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
                              then extract(epoch from (rd.device_time::timestamp at time zone plants.tz(c.plant_id)))::bigint end),
-             'temp', max(rd.batt_temp_c) filter (where rd.batt_temp_c > 0 and rd.batt_temp_c < 80),
+             -- SOLAR-727: each inverter's newest reading of the last 2 minutes, so one missing from
+             -- a part-failed minute does not read as the battery cooling
+             'temp', (select max(t.batt_temp_c) from (
+                        select distinct on (x.sn) x.batt_temp_c from public.readings x
+                         where x.plant_id = c.plant_id and x.ts between p_ts - 120 and p_ts
+                         order by x.sn, x.ts desc) t where t.batt_temp_c > 0 and t.batt_temp_c < 80),
              'spread', case when count(distinct rd.sn) filter (where rd.batt_soc between 1 and 100) >= 2
                             then max(rd.batt_soc) filter (where rd.batt_soc between 1 and 100)
                                - min(rd.batt_soc) filter (where rd.batt_soc between 1 and 100) end,

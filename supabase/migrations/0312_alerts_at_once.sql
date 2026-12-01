@@ -9,22 +9,70 @@
 --   battery hot / cooled     3 min / 15 min        -> the first minute
 --   charge uneven / even     60 min / 15 min       -> the first minute
 --   readings stop / back     30 min / 15 min       -> two uploads missed / the first new reading
---   SunSynk down / back      10 min / 15 min       -> two failed rounds (2 min) / the first run not down
+--   SunSynk down / back      10 min / 15 min       -> two failed rounds in a row / the first run not down
 -- "Readings stop" counts from new_ts, the minute the newest reading reached us, not the
 -- inverter's own clock, and uses the inverter's upload pace (upload_s: the smaller of its last
 -- two gaps under 15 min): 2 x pace + 1 min, 11 min while the pace is unknown.
--- poll steps each login's plants as soon as their minute is saved (was: private.alerts_minute,
--- two minutes behind). alerts_minute stays as the catch-up for a step that failed; stepped_ts
--- keeps a minute from being stepped twice.
+-- poll steps each login's plants as soon as their minute is saved (public.alerts_now; was
+-- private.alerts_minute, two minutes behind), any minute it missed first. alerts_minute stays
+-- as the catch-up for a poll that never answered; stepped_ts keeps a minute from being
+-- stepped twice. SunSynk down counts brand-fault tries in a row (plants.logins.vendor_n). A
+-- string quiet in another string's open email dies again in it, with no email of its own.
+-- Battery heat reads each inverter's newest reading of the last 2 minutes.
 --
--- The bell (api_alerts) loses "open" ("Not back yet"): it lists events, one row each.
---
--- Bodies: the four functions as at 0311, each changed only where marked SOLAR-727.
+-- Bodies: the three functions as at 0311, each changed only where marked SOLAR-727.
 -- ============================================================================
 
 alter table private.plant_alert_state add column if not exists new_ts bigint;
 alter table private.inverter_alert_state add column if not exists new_ts bigint,
   add column if not exists gap_s integer, add column if not exists upload_s integer;
+
+-- SunSynk down needs two failed rounds in a row: each login's run of brand-fault tries.
+alter table plants.logins add column if not exists vendor_n integer not null default 0;
+create or replace view plants.login_info as
+  select id, account, user_id, brand, kind, username, status, linked_at, last_ok_at, last_error, last_try_at, last_try,
+         vendor_n
+    from plants.logins;
+create or replace function public.login_outcomes(p_outcomes jsonb)
+ returns void
+ language sql
+ security definer
+ set search_path to ''
+as $function$
+  update plants.logins a set last_try_at = now(), last_try = o.outcome,
+         -- SOLAR-727: brand-fault tries in a row; a good one ends the run, ours leaves it
+         vendor_n = case o.outcome when 'vendor' then a.vendor_n + 1 when 'ok' then 0 else a.vendor_n end
+    from jsonb_to_recordset(coalesce(p_outcomes, '[]'::jsonb)) as o(account uuid, outcome text)
+   where a.id = o.account and o.outcome in ('ok', 'vendor', 'ours')
+$function$;
+
+-- poll calls this as soon as a login's minute is saved. A minute of these plants that was
+-- never stepped (a step that failed, a lost answer) is stepped first, oldest first and at most
+-- 10 minutes back as alerts_minute does, so a later minute cannot pass over it.
+create or replace function public.alerts_now(p_ts bigint, p_plants bigint[])
+ returns jsonb
+ language plpgsql
+ security definer
+ set search_path to ''
+as $function$
+declare
+  m bigint;
+  r jsonb;
+  failed jsonb := '[]'::jsonb;
+begin
+  for m in
+    select distinct a.ts from public.agg_minute a join private.plant_alert_state s on s.plant_id = a.plant_id
+     where a.plant_id = any (p_plants) and a.ts >= p_ts - 600 and a.ts < p_ts and a.ts > coalesce(s.stepped_ts, 0)
+     order by 1
+  loop
+    r := public.email_poll_step(m, '[]'::jsonb, p_plants);
+    failed := failed || coalesce(r->'failed', '[]'::jsonb);
+  end loop;
+  r := public.email_poll_step(p_ts, '[]'::jsonb, p_plants);
+  return jsonb_build_object('plants', r->'plants', 'failed', failed || coalesce(r->'failed', '[]'::jsonb));
+end $function$;
+revoke all on function public.alerts_now(bigint, bigint[]) from public, anon, authenticated;
+grant execute on function public.alerts_now(bigint, bigint[]) to service_role;
 
 CREATE OR REPLACE FUNCTION public.email_poll_step(p_ts bigint, p_outcomes jsonb, p_plants bigint[])
  RETURNS jsonb
@@ -89,25 +137,35 @@ begin
   -- group_no and come back without an email of their own (0231).
   for r in
     with due as (
-      select a.plant_id, a.sn, a.no, coalesce(a.last_alive + 60, p_ts - 900) as since
+      select a.plant_id, a.sn, a.no, coalesce(a.last_alive + 60, p_ts - 900) as since,
+             -- SOLAR-727: back quietly in another string's email that is still open: dies again
+             -- in it, with no email of its own
+             (a.group_no is not null and a.group_no <> a.no and exists (
+                select 1 from private.string_alert_state h
+                 where h.plant_id = a.plant_id and h.sn = a.sn and h.no = a.group_no and h.dead)) as in_open
         from private.string_alert_state a
        where a.plant_id = any (todo) and not a.dead and a.dead_n >= 1
     ), inv as (
       select d.plant_id, d.sn, min(d.no) as first_no, count(*) as n,
              array_agg(d.no order by d.no) as nos
-        from due d group by d.plant_id, d.sn
+        from due d where not d.in_open group by d.plant_id, d.sn
     ), whole as (
       select i.* from inv i
        where i.n >= 2
          and i.n = (select count(*) from private.string_alert_state a
                      where a.plant_id = i.plant_id and a.sn = i.sn and a.made_power and not a.dead)
     )
-    select d.plant_id, d.sn, d.no, d.since, w.first_no, w.nos,
+    select d.plant_id, d.sn, d.no, d.since, d.in_open, w.first_no, w.nos,
            coalesce(nullif(m.alias, ''), 'Inverter ' || d.sn) as inverter
       from due d left join whole w on w.plant_id = d.plant_id and w.sn = d.sn
       left join plants.meta_info m on m.sn = d.sn
      order by d.plant_id, m.ord nulls last, d.sn, d.no
   loop
+    if r.in_open then
+      update private.string_alert_state set dead = true, dead_since = r.since, clear_at = null
+       where plant_id = r.plant_id and sn = r.sn and no = r.no;
+      continue;
+    end if;
     if r.first_no is null or r.first_no = r.no then
       -- strings left pointing here by an older email are free of it now
       update private.string_alert_state set group_no = null
@@ -176,9 +234,13 @@ begin
       insert into private.inverter_alert_state as s (plant_id, sn, last_dev, new_ts) values (r.plant_id, r.sn, r.dev, p_ts)
       on conflict (plant_id, sn) do update set last_dev = greatest(s.last_dev, excluded.last_dev), new_ts = excluded.new_ts;
     elsif r.dev > r.prev then
+      -- the row as it is now, locked: a sweep may have marked it quiet since the read above
+      select a.stale, a.stale_key into r.stale, r.stale_key from private.inverter_alert_state a
+       where a.plant_id = r.plant_id and a.sn = r.sn for update;
       -- SOLAR-727: back on the first new reading (was 15 min of steady readings). new_ts: the
       -- minute it reached us, which the sweep's "No readings" counts from (the inverter's own
-      -- clock can be off). upload_s: the smaller of the last two gaps under 15 min, its upload pace.
+      -- clock can be off). upload_s: the smaller of the last two gaps of 45 s to 15 min, its upload
+      -- pace (a shorter gap is a clock fix).
       if r.stale then
         perform private.email_enqueue_plant(r.plant_id, 'logger_back', 'logger_back:' || substr(r.stale_key, 14),
           jsonb_build_object('since', regexp_replace(r.stale_key, '^.*:', '')::bigint, 'at', r.dev,
@@ -187,8 +249,8 @@ begin
       end if;
       update private.inverter_alert_state a
          set last_dev = r.dev, new_ts = p_ts, stale = false, stale_key = null, clear_at = null,
-             upload_s = case when r.dev - r.prev <= 900 then least(r.dev - r.prev, coalesce(a.gap_s, r.dev - r.prev)) else a.upload_s end,
-             gap_s = case when r.dev - r.prev <= 900 then r.dev - r.prev else a.gap_s end
+             upload_s = case when r.dev - r.prev between 45 and 900 then least(r.dev - r.prev, coalesce(a.gap_s, r.dev - r.prev)) else a.upload_s end,
+             gap_s = case when r.dev - r.prev between 45 and 900 then r.dev - r.prev else a.gap_s end
        where a.plant_id = r.plant_id and a.sn = r.sn;
     end if;
   end loop;
@@ -204,7 +266,12 @@ begin
              'present', (select g.present from private.grid_minutes(c.plant_id, p_ts, p_ts + 60) g where g.ts = p_ts),
              'dev', max(case when rd.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
                              then extract(epoch from (rd.device_time::timestamp at time zone plants.tz(c.plant_id)))::bigint end),
-             'temp', max(rd.batt_temp_c) filter (where rd.batt_temp_c > 0 and rd.batt_temp_c < 80),
+             -- SOLAR-727: each inverter's newest reading of the last 2 minutes, so one missing from
+             -- a part-failed minute does not read as the battery cooling
+             'temp', (select max(t.batt_temp_c) from (
+                        select distinct on (x.sn) x.batt_temp_c from public.readings x
+                         where x.plant_id = c.plant_id and x.ts between p_ts - 120 and p_ts
+                         order by x.sn, x.ts desc) t where t.batt_temp_c > 0 and t.batt_temp_c < 80),
              'spread', case when count(distinct rd.sn) filter (where rd.batt_soc between 1 and 100) >= 2
                             then max(rd.batt_soc) filter (where rd.batt_soc between 1 and 100)
                                - min(rd.batt_soc) filter (where rd.batt_soc between 1 and 100) end,
@@ -387,13 +454,13 @@ declare
 begin
   -- Each brand's cloud on its own (R17): one brand's outage never mutes another's alerts. A
   -- login counts when poll tried it in the last 10 minutes; it is failing when its last try
-  -- was the brand's fault and nothing good came for 2 min, two rounds (SOLAR-727, was 10).
+  -- was the brand's fault two rounds in a row (vendor_n; SOLAR-727, was nothing good for 10 min).
   -- Down: over half failing, and at least 3 of them, or all of them when fewer than 3 were
   -- tried (0119). Back on the first run it is not down (SOLAR-727, was 15 min). Outage ids come from one sequence, so mail keys never meet across brands.
   for b in select * from plants.brand_state order by brand for update loop
     select count(*) filter (where a.last_try_at > now() - interval '10 minutes'),
            count(*) filter (where a.last_try_at > now() - interval '3 minutes' and a.last_try = 'vendor'
-                              and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes')
+                              and a.vendor_n >= 2)
       into tried, failing
       from plants.login_info a where a.status = 'ok' and a.brand = b.brand;
     t_all := t_all + tried; f_all := f_all + failing;
@@ -405,7 +472,7 @@ begin
                          from plants.login_info a
                         where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor'
                           and a.last_try_at > now() - interval '3 minutes'
-                          and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes');
+                          and a.vendor_n >= 2);
     elsif down then
       b.clear_since := null;
     elsif b.down then
@@ -429,7 +496,7 @@ begin
              jsonb_build_object('since', b.down_since, 'brand', b.brand), 0
         from plants.login_info a join plants.user_plants pu on pu.account_id = a.id
        where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor' and a.last_try_at > now() - interval '3 minutes'
-         and coalesce(a.last_ok_at, a.linked_at) < now() - interval '2 minutes'
+         and a.vendor_n >= 2
          and private.plant_live(pu.user_id, pu.plant_id)                          -- 0256
        order by pu.user_id, pu.linked_at
       on conflict do nothing;
@@ -486,15 +553,16 @@ begin
   on conflict do nothing;
 
   -- No readings (SOLAR-727): two uploads missed, counted from the minute the newest reading
-  -- reached us (new_ts): 2 x the inverter's upload pace + 1 min for the poll (3 min for a
-  -- 1-minute logger, 11 for a 5-minute one, 11 while the pace is unknown). Was 30 min. Only
+  -- reached us (new_ts): 2 x the upload pace + 1 min for the poll (3 min for a 1-minute
+  -- logger, 11 for a 5-minute one, 11 while the pace is unknown). The whole plant goes by its
+  -- slowest logger; one logger quiet beside the others by its own pace, below. Was 30 min. Only
   -- while poll still tries a login on it (ours not running is not the inverter going quiet),
   -- and not during an outage of the plant's brand (that has its own message) nor for that
   -- long after one. A plant started again gets that long from the start (0174).
   begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
-       cross join lateral (select 2 * coalesce(min(i.upload_s), 300) + 60 as lim
+       cross join lateral (select 2 * coalesce(max(i.upload_s), 300) + 60 as lim
                              from private.inverter_alert_state i where i.plant_id = s.plant_id) w
        where not s.stale and coalesce(s.new_ts, s.last_dev) < now_s - w.lim
          and not coalesce(s.started_at between now_s - w.lim and now_s, false)   -- 0174
@@ -563,52 +631,3 @@ begin
                             'tried', t_all, 'failing', f_all,
                             'stale', n_stale, 'reports', n_rep);
 end $function$;
-
-CREATE OR REPLACE FUNCTION public.api_alerts(p_from timestamp with time zone DEFAULT NULL::timestamp with time zone, p_switch text DEFAULT NULL::text, p_unread boolean DEFAULT false, p_before bigint DEFAULT NULL::bigint, p_before_ts timestamp with time zone DEFAULT NULL::timestamp with time zone, p_limit integer DEFAULT 50)
- RETURNS jsonb
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-  with raw as (
-    -- every alert the user can still see: plants still linked, and readable (0204)
-    select q.id, q.kind, q.key, q.plant_id, pu.plant_name, q.read_at, q.created_at, q.data, q.status,
-           -- one login stopping (or coming back) writes a row per plant: one group (0232)
-           -- (rows from before 0158 have no since: each stays its own)
-           coalesce(case when q.kind in ('needs_relink', 'relinked') and q.data ? 'since'
-                         then q.kind || ':' || coalesce(q.data->>'account', '') || ':' || (q.data->>'since') end,
-                    q.id::text) grp
-      from public.email_queue q
-      join plants.user_plants pu on pu.user_id = q.user_id and pu.plant_id = q.plant_id
-     where q.user_id = auth.uid() and private.is_alert(q.kind)
-       and q.plant_id in (select public.my_plant_ids())),
-  a as (
-    -- each group shows once, on its emailed row when readable; read when every row is
-    select z.* from (
-      select r.*, jsonb_agg(r.id) over w ids, bool_and(r.read_at is not null) over w is_read,
-             row_number() over (partition by r.grp order by r.status = 'skipped', r.id) rn
-        from raw r window w as (partition by r.grp)) z
-     where z.rn = 1),
-  e as (
-    select s.* from a s
-     where (p_from is null or s.created_at >= p_from)
-       and (p_switch is null or private.alert_group(s.kind) = p_switch)
-       and (p_before is null or (s.created_at, s.id) < (p_before_ts, p_before))
-       and (not p_unread or not s.is_read)
-     order by s.created_at desc, s.id desc
-     limit greatest(1, least(p_limit, 200)) + 1),
-  shown as (select * from e order by created_at desc, id desc limit greatest(1, least(p_limit, 200)))
-  select jsonb_build_object(
-    'more', (select count(*) from e) > greatest(1, least(p_limit, 200)),
-    'unread', (select count(*) from a where not is_read),
-    'items', coalesce((select jsonb_agg(jsonb_build_object(
-        'id', s.id, 'ts', s.created_at, 'kind', s.kind, 'plant', s.plant_id, 'plantName', s.plant_name,
-        'read', s.is_read,
-        'ids', s.ids)                                    -- SOLAR-727: no "open"; the list is events
-        -- the facts; the app writes the words (text.ts alertLine, 0264). 0265: no old words
-        || jsonb_build_object('switch', private.alert_group(s.kind),
-             'data', private.grid_notice_data(s.plant_id, s.kind, s.data),                                -- 0167
-             'created', extract(epoch from s.created_at), 'tz', public.plant_tz(s.plant_id))
-        order by s.created_at desc, s.id desc) from shown s),
-      '[]'::jsonb));
-$function$;
