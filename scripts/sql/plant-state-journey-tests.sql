@@ -24,7 +24,9 @@ create function pg_temp.dt(p bigint) returns text language sql as $$
 
 -- day partitions for the days used (as cron-gate does); rolled back with the rest
 do $$ declare d date; t text; lo bigint; begin
-  for d in select generate_series(public.today_tz('Africa/Johannesburg') - 8, public.today_tz('Africa/Johannesburg') + 1, interval '1 day')::date loop
+  -- and 40 days back, for SOLAR-732's rolled-up day
+  for d in select generate_series(public.today_tz('Africa/Johannesburg') - 8, public.today_tz('Africa/Johannesburg') + 1, interval '1 day')::date
+           union select public.today_tz('Africa/Johannesburg') - x from generate_series(40, 41) x loop
     foreach t in array array['readings', 'strings'] loop
       lo := extract(epoch from d::timestamp)::bigint;
       if not exists (select 1 from pg_inherits i join pg_class c on c.oid = i.inhrelid
@@ -737,11 +739,20 @@ begin
 end $$;
 
 -- SOLAR-732: a rolled-up day credits each inverter with its own minutes and the brand's refill,
--- never with another inverter's. A reads minutes 0-1, B minutes 2-3, the brand refills minute 4
+-- never with another inverter's. A reads minutes 0-1, B minutes 2-3, the brand refills minute 4.
+-- Then the same, but A also read minute 4 before the refill replaced it: A has it once
 do $$
 declare lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 40, (select tz.z from tz));
-        p bigint := pg_temp.plant('990732001', 'Rolled'); c jsonb;
+        p bigint := pg_temp.plant('990732001', 'Rolled'); q bigint := pg_temp.plant('990732002', 'Overlap'); c jsonb;
 begin
+  perform pg_temp.inv(q, 'YA'); perform pg_temp.inv(q, 'YB');
+  perform pg_temp.rd(q, 'YA', m, null) from unnest(array[lo, lo + 60, lo + 240]) m;
+  perform pg_temp.rd(q, 'YB', m, null) from unnest(array[lo + 120, lo + 180]) m;
+  insert into public.readings_5m (plant_id, sn, ts, n) values (q, 'YA', lo, 3), (q, 'YB', lo, 2);
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
+  values (q, lo, 1000, 500, 0, 'poller_partial'), (q, lo + 60, 1000, 500, 0, 'poller_partial'),
+         (q, lo + 120, 1000, 500, 0, 'poller_partial'), (q, lo + 180, 1000, 500, 0, 'poller_partial'),
+         (q, lo + 240, 1000, 500, 0, 'invhistory');
   perform pg_temp.inv(p, 'XA'); perform pg_temp.inv(p, 'XB');
   insert into public.readings_5m (plant_id, sn, ts, n) values (p, 'XA', lo, 2), (p, 'XB', lo, 2);
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
@@ -754,6 +765,11 @@ begin
   select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 299) x;
   perform pg_temp.ok('SOLAR-732 each inverter: its own 2 minutes and the refilled one, 3 of 5',
     (c->>'XA')::float8 = 3 and (c->>'XB')::float8 = 3, c::text);
+  -- the minute readings rolled up as rollup_old_days does, a day later
+  delete from public.readings where plant_id = q;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(q, lo, lo + 299) x;
+  perform pg_temp.ok('SOLAR-732 a refilled minute the inverter had read counts once: 3 and 3, not 4 and 3',
+    (c->>'YA')::float8 = 3 and (c->>'YB')::float8 = 3, c::text);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -1010,19 +1026,18 @@ begin
   end loop;
 end $$;
 
--- SOLAR-737: a battery sign decision that turns the stored watts round sums today again and
--- rebuilds the day rows built before it. Today's charge and discharge, and the past days', kept
--- the old sign until midnight (today) or for good (the day rows)
+-- SOLAR-737: a battery sign decision that turns the stored watts round: the next build sums today
+-- again and the day job builds the day rows again. Today's charge and discharge, and the past
+-- days', kept the old sign until midnight (today) or for good (the day rows)
 do $$
-declare p bigint := pg_temp.plant('990737001'); d0 bigint := (select d0 from tz); y bigint := d0 - 86400;
-        d date := public.today_tz('Africa/Johannesburg'); r jsonb; i int;
+declare p bigint := pg_temp.plant('990737001'); d0 bigint := (select d0 from tz); y bigint := d0 - 86400; t bigint := pg_temp.noon();
+        d date := public.today_tz('Africa/Johannesburg'); r jsonb; s jsonb; i int;
 begin
   -- stored as charging (+): 2 kWh today 00:00-00:59, 1 kWh yesterday 00:00-00:59
   perform pg_temp.am(p, m, 0, 500, 0, 2000, 50, 'poller') from generate_series(d0, d0 + 3540, 60) m;
   perform pg_temp.am(p, m, 0, 500, 0, 1000, 50, 'poller') from generate_series(y, y + 3540, 60) m;
   insert into plants.day_energy select f.* from plants.day_figures(p, d - 1) f;
-  update plants.day_energy set built_at = now() - interval '1 hour' where plant_id = p;
-  perform plants.now_save(p, clock_timestamp(), true);
+  perform pg_temp.st(p, t);
   perform pg_temp.ok('SOLAR-737 before the decision: 2 kWh charged today',
     (select (o.answer->'today'->>'chg')::numeric = 2 and (o.answer->'today'->>'dischg')::numeric = 0 from plants.now o where o.plant = p),
     (select o.answer->>'today' from plants.now o where o.plant = p));
@@ -1033,9 +1048,10 @@ begin
   end loop;
   r := public.batt_sign_detect(p, 'charging');
   perform pg_temp.ok('SOLAR-737 the decision turns the sign', (r->>'detected') = 'discharging' and (r->'flipped'->>'agg')::int > 0, r::text);
-  perform pg_temp.ok('SOLAR-737 today sums again at once: 2 kWh discharged, none charged',
-    (select (o.answer->'today'->>'chg')::numeric = 0 and (o.answer->'today'->>'dischg')::numeric = 2 from plants.now o where o.plant = p),
-    (select o.answer->>'today' from plants.now o where o.plant = p));
+  -- the next build, a minute on: its kept sums are of the old sign
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-737 the next build sums today again: 2 kWh discharged, none charged',
+    (s->'today'->>'chg')::numeric = 0 and (s->'today'->>'dischg')::numeric = 2, s->>'today');
   perform plants.day_energy_run();
   perform pg_temp.ok('SOLAR-737 yesterday''s day row is built again with the new sign',
     (select e.chg = 0 and e.dischg = 1 from plants.day_energy e where e.plant_id = p and e.day = d - 1),

@@ -34,8 +34,12 @@ declare
   slot bigint := ((now_s - p_plant % 300) / 300) * 300 + p_plant % 300;
   tick boolean;
   fig jsonb;
+  sgn text;
 begin
   select * into c from public.plant_config x where x.plant_id = p_plant;
+  -- the battery sign decision, read before the minutes: kept sums and flows of another decision
+  -- (it may have turned the minutes round) are summed again (SOLAR-737)
+  sgn := extract(epoch from c.batt_sign_updated_at)::text;
   n.plant := p_plant;
   n.built_at := p_at;
   select max(a.ts) into last_ts from public.agg_minute a where a.plant_id = p_plant;
@@ -247,8 +251,9 @@ begin
   -- summed each time, as a minute can still change there. A refill (p_full) or a new day sums
   -- the whole day again.
   cut := greatest(lo, (now_s / 60) * 60 - 600);
-  base := case when not p_full and o.sums->>'day' = d::text and (o.sums->>'upto')::bigint <= cut then o.sums end;
-  select jsonb_build_object('day', d, 'upto', cut,
+  base := case when not p_full and o.sums->>'day' = d::text and (o.sums->>'upto')::bigint <= cut
+                     and o.sums->>'sign' is not distinct from sgn then o.sums end;
+  select jsonb_build_object('day', d, 'upto', cut, 'sign', sgn,
            'k', coalesce((base->>'k')::bigint, 0) + count(*),
            'pv', coalesce((base->>'pv')::float8, 0) + coalesce(sum(a.pv_w), 0),
            'load', coalesce((base->>'load')::float8, 0) + coalesce(sum(a.load_w), 0),
@@ -274,8 +279,8 @@ begin
           and (p_trends or o.trends_at is null or (o.trends_at at time zone tz)::date <> d);
   -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
   -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
-  if p_full or o.flows is null or o.flows->>'day' <> d::text or tick then
-    n.flows := jsonb_build_object('day', d, 'f', to_jsonb(plants.day_flows_raw(p_plant, d)));
+  if p_full or o.flows is null or o.flows->>'day' <> d::text or o.flows->>'sign' is distinct from sgn or tick then
+    n.flows := jsonb_build_object('day', d, 'sign', sgn, 'f', to_jsonb(plants.day_flows_raw(p_plant, d)));
   else
     n.flows := o.flows;
   end if;

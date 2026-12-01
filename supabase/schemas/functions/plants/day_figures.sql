@@ -10,6 +10,9 @@ declare
   h record;
   f double precision[];
 begin
+  -- the battery sign decision the minutes below were saved under, read before them: a decision
+  -- that commits while they are read leaves a stamp that differs, and the day is built again (SOLAR-737)
+  r.sign_at := (select pc.batt_sign_updated_at from public.plant_config pc where pc.plant_id = p_plant);
   -- the brand's finished day row (synced after the day ended); else, within the fortnight before
   -- today, the minute rows' totals; else none
   select pe.pv_kwh, pe.load_kwh, pe.imp_kwh, pe.exp_kwh, pe.chg_kwh, pe.dischg_kwh into e

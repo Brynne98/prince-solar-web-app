@@ -35,8 +35,8 @@ begin
                            or (row(pe.pv_kwh, pe.load_kwh, pe.imp_kwh, pe.exp_kwh, pe.chg_kwh, pe.dischg_kwh) is distinct from
                                row(d.pv, d.load, d.imp, d.exp, d.chg, d.dischg) and d.final)
                            or (not d.final and pe.synced_at >= to_timestamp(public.day_start_epoch_tz(c.day + 1, plants.tz(c.plant))))))
-        -- built before the plant's battery sign was decided, which may have turned its minutes round (SOLAR-737)
-        or d.built_at < (select pc.batt_sign_updated_at from public.plant_config pc where pc.plant_id = c.plant)
+        -- built under another battery sign decision, which may have turned its minutes round (SOLAR-737)
+        or d.sign_at is distinct from (select pc.batt_sign_updated_at from public.plant_config pc where pc.plant_id = c.plant)
         or exists (select 1 from history.days h where h.plant = c.plant and h.day = c.day and h.kind = 'minutes'
                       and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity'))
      order by c.day desc
@@ -51,7 +51,7 @@ begin
       batt_grid = excluded.batt_grid, grid_home = excluded.grid_home, grid_batt = excluded.grid_batt,
       measured = excluded.measured, independence = excluded.independence, final = excluded.final,
       src_synced = excluded.src_synced, src_refill = excluded.src_refill, has_batt = excluded.has_batt,
-      has_grid = excluded.has_grid, built_at = excluded.built_at;
+      has_grid = excluded.has_grid, built_at = excluded.built_at, sign_at = excluded.sign_at;
     n := n + 1;
     exit when clock_timestamp() - t0 > interval '40 seconds';
   end loop;

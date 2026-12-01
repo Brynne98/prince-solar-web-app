@@ -27,15 +27,19 @@ AS $function$
                         where r.sn = i.sn and r.plant_id = p_plant
                           and r.ts >= a.ts - a.ts % 60 and r.ts < a.ts - a.ts % 60 + 60)
      group by 1, 2),
-  -- the brand's refill minutes of five, as the rollup counted them (SOLAR-732); a row rolled up
-  -- before it did: the minutes neither the poller nor the busiest inverter account for
+  -- the brand's refill minutes of five as the rollup counted them, less the ones an inverter had
+  -- read itself (SOLAR-732); a row rolled up before 0319 (n_refill null): the minutes neither the
+  -- poller nor the busiest inverter account for
   frec as (
-    select f.ts as b, coalesce(f.n_refill, greatest(f.n - greatest(coalesce(f.n_poller, 0), coalesce(o.n, 0)), 0))::double precision as n
+    select f.ts as b, f.refill_read as rr, f.n_refill is not null as exact,
+           coalesce(f.n_refill, greatest(f.n - greatest(coalesce(f.n_poller, 0), coalesce(o.n, 0)), 0))::double precision as n
       from public.agg_5m f
       left join (select o.b, max(greatest(o.mn, o.fn)) as n from own o group by 1) o on o.b = f.ts
      where f.plant_id = p_plant and f.ts >= p_lo and f.ts <= p_cut),
   per as (
-    select k.sn, least(greatest(coalesce(o.mn, 0), coalesce(o.fn, 0) * z.fr) + greatest(coalesce(m.n, 0), coalesce(f.n, 0) * z.fr),
+    select k.sn, least(greatest(coalesce(o.mn, 0), coalesce(o.fn, 0) * z.fr)
+                       + greatest(coalesce(m.n, 0), coalesce(case when f.exact then greatest(f.n - coalesce((f.rr->>k.sn)::double precision, 0), 0)
+                                                                  else f.n end, 0) * z.fr),
                        5 * z.fr) as n
       from (select o.sn, o.b from own o
             union select m.sn, m.b from mrec m
