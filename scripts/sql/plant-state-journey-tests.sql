@@ -736,6 +736,26 @@ begin
     (c->>'TA')::float8 = 10 and (c->>'TB')::float8 = 10, c::text);
 end $$;
 
+-- SOLAR-732: a rolled-up day credits each inverter with its own minutes and the brand's refill,
+-- never with another inverter's. A reads minutes 0-1, B minutes 2-3, the brand refills minute 4
+do $$
+declare lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 40, (select tz.z from tz));
+        p bigint := pg_temp.plant('990732001', 'Rolled'); c jsonb;
+begin
+  perform pg_temp.inv(p, 'XA'); perform pg_temp.inv(p, 'XB');
+  insert into public.readings_5m (plant_id, sn, ts, n) values (p, 'XA', lo, 2), (p, 'XB', lo, 2);
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
+  values (p, lo, 1000, 500, 0, 'poller_partial'), (p, lo + 60, 1000, 500, 0, 'poller_partial'),
+         (p, lo + 120, 1000, 500, 0, 'poller_partial'), (p, lo + 180, 1000, 500, 0, 'poller_partial'),
+         (p, lo + 240, 1000, 500, 0, 'invhistory');
+  perform private.agg_minute_rollup(31);
+  perform pg_temp.ok('SOLAR-732 the minutes are rolled up', not exists (select 1 from public.agg_minute a where a.plant_id = p)
+    and exists (select 1 from public.agg_5m f where f.plant_id = p and f.ts = lo));
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 299) x;
+  perform pg_temp.ok('SOLAR-732 each inverter: its own 2 minutes and the refilled one, 3 of 5',
+    (c->>'XA')::float8 = 3 and (c->>'XB')::float8 = 3, c::text);
+end $$;
+
 -- ---------------------------------------------------------------------------------------------
 -- SOLAR-715 (a): a day's flows worked out once on the server, as the screens work them out
 -- ---------------------------------------------------------------------------------------------
