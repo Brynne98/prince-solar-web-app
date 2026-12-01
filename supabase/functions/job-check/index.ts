@@ -123,7 +123,10 @@ export function judge(i: Inputs): Verdict[] {
   for (const j of i.jobs) {
     if (!j.active) continue;
     const due = lastFire(j.schedule, now - CRON_GRACE_MS);
-    const missed = due != null && j.last_start != null && Date.parse(j.last_start) < due - 30_000;
+    // missed: no start at its last two fires, so one late start isn't an alarm (SOLAR-711) and a
+    // schedule moved since its last start (a fire that never existed) isn't one either
+    const prev = due == null ? null : lastFire(j.schedule, due - 60_000);
+    const missed = prev != null && j.last_start != null && Date.parse(j.last_start) < prev - 30_000;
     const failed = j.last_status === "failed";
     // one failed run keeps the state; the next one failing too fails the check (SOLAR-711)
     out.push({ name: `cron:${j.job}`, job: j.job, failing: missed || (failed ? (j.prev_status === "failed" ? true : null) : false),

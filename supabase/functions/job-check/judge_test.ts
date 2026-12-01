@@ -99,3 +99,11 @@ Deno.test("a timed job fails its check only when its next run fails too (SOLAR-7
   eq(pick(judge({ ...base, jobs: [{ ...job, last_start: "2026-11-10T20:50:00Z", last_status: "succeeded", prev_status: "succeeded" }] }),
      "cron:billing-delete")?.failing, true, "missed: past its limit");
 });
+
+Deno.test("a moved schedule's first new fire isn't a miss; two missed fires are (SOLAR-711)", () => {
+  // billing-run moved from */5 4-5 to 3-59/5 4-5: its last start 05:55 under the old schedule, the new one's last fire 05:58
+  const job = { job: "billing-run", schedule: "3-59/5 4-5 * * *", active: true, last_start: "2026-11-10T05:55:00Z",
+                last_status: "succeeded", prev_status: "succeeded", last_end: "2026-11-10T05:55:01Z", message: "" };
+  eq(pick(judge({ ...base, now: "2026-11-10T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, false, "moved");
+  eq(pick(judge({ ...base, now: "2026-11-11T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, true, "a day of missed fires");
+});
