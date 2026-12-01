@@ -132,7 +132,7 @@ async function buildHistory(p: Plant): Promise<History | null> {
 
 /** The finished week, month or year before `today`, against the one before it. Null when it has no readings.
  *  Counts every day the plant has data, as the app's periods do: a login linked again partway
- *  through cuts nothing (SOLAR-723). reports_due still holds back a plant linked too few days ago. */
+ *  through cuts nothing (SOLAR-723). reports_due holds back a plant with too few days of data (SOLAR-725). */
 async function buildReport(p: Plant, period: Period, today: string): Promise<Report | null> {
   let from: string, to: string, pFrom: string, pTo: string, label: string, prevLabel: string;
   const [y, m] = today.split("-").map(Number);

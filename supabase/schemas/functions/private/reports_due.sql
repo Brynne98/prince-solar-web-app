@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION private.reports_due(p_now timestamp with time zone)
 AS $function$
   with loc as (
     select pu.user_id, pu.plant_id, timezone(public.plant_tz(pu.plant_id), p_now) as t,
-           timezone(public.plant_tz(pu.plant_id), pu.linked_at)::date as linked_on
+           (select min(de.day) from plants.day_energy de where de.plant_id = pu.plant_id) as first_day
       from plants.user_plants pu
   )
   select l.user_id, l.plant_id, l.t::date, p.period
@@ -15,6 +15,6 @@ AS $function$
      and case p.period when 'week'  then extract(isodow from l.t) = 1
                        when 'month' then extract(day from l.t) = 1
                        else extract(day from l.t) = 1 and extract(month from l.t) = 1 end
-     -- the days from linked_on to the day before the report: at least min_days
-     and l.linked_on <= l.t::date - p.min_days
+     -- the days from the first data day to the day before the report: at least min_days
+     and l.first_day <= l.t::date - p.min_days
 $function$;
