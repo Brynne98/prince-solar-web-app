@@ -132,7 +132,8 @@ if (mode === 'time') {
     for (const [name, sql] of [['old', OLD], ['new', NEW]]) {
       const text = sql(p.plant, day, p.tz, p.today);
       const ms = [];
-      for (let i = 0; i < 5; i++) ms.push(q(`explain (analyze, format json) ${text}`)[0]['QUERY PLAN'][0]['Execution Time']);
+      // planning counts: a SQL function's statements are planned on every call
+      for (let i = 0; i < 5; i++) { const e = q(`explain (analyze, format json) ${text}`)[0]['QUERY PLAN'][0]; ms.push(e['Execution Time'] + e['Planning Time']); }
       ms.sort((x, y) => x - y);
       const body = q(`select (${text.replace(/\) as r$/, ')')})::text as t from (select 1) z`);
       row[name] = { ms: ms[2].toFixed(1), raw: Buffer.byteLength(body[0].t), gzip: zlib.gzipSync(body[0].t).length };
