@@ -48,8 +48,8 @@ More runs:
 
 | Branch | Fault | State |
 |---|---|---|
-| refund-claims-alerts (765) | Old billing function on the new database: the refund job list no longer carries the sum, so a part refund would go out whole. Only in the minutes between migration and function deploy, and only if billing-run runs then (06:01-07:58 SAST), or after a function rollback | Not fixed. Release outside 05:45-08:15 SAST. No run until the function is live |
-| refund-claims-alerts (766) | In those minutes the old billing function also sends a refund at once, with no dispute hold | Same as live today. Not worse |
+| refund-claims-alerts (765) | Old billing function on the new database could send a part refund whole, or one already sent again | Fixed on this branch (3 Dec, below) |
+| refund-claims-alerts (766) | In those minutes the old billing function sent a refund at once, with no dispute hold | Fixed by the same change: held |
 | refund-claims-alerts (761) | Old page, new backend: monthly to yearly on the same plan is refused until the page reloads | Not fixed, minutes |
 | document-rollback (751) with 766 | Restore runbook: dispute put back before the refund_due line loses the dispute hold | Fixed in f4ac2475 |
 | document-rollback (760) | JOBS_OFF does nothing until the new functions are deployed. During that gap old job-check renews the lease | No restore during the release |
@@ -57,7 +57,7 @@ More runs:
 | solar-launch-retention (757) | Its delete job not held on a restored copy | Fixed in 0339 |
 | solar-747 | figures-same.mjs uses the real clock: run it clear of midnight and of 00:15. It also can't compare across release 6 (it drops a trigger's function). Near 23:56 and 00:15 it gave false differences | Not fixed |
 | purge-unkept (749) | History part of DEPLOY.md (billing switch-over) names the dropped purge function | Left: history only |
-| solar-748 | Says "Infobip or Resend delivers sign-up and password emails", and its own reports/solar-658 patch expects other text | Question A |
+| solar-748 | Named Infobip as sending sign-up mail | Fixed: Resend alone (privacy and PAIA pages; terms never named it; English only). reports/solar-658-infobip-pages.patch is not on the branch, so it has to be written again for SOLAR-658. reuse-check fails while a page names Infobip: drop that rule then |
 
 ## Migration time and locks
 
@@ -81,7 +81,7 @@ Local, so the Mac's disk and this data. Live times differ.
 
 ## Releases
 
-Every release: bump both versions, `npm run release` (backend first, page second). Never during 05:45-08:15 SAST for 5. A function rollback = deploy the older commit (DEPLOY.md, Rolling back).
+Every release: bump both versions, `npm run release` (backend first, page second). 5 is best outside 05:45-08:15 SAST (renewals), no longer for refunds. A function rollback = deploy the older commit (DEPLOY.md, Rolling back).
 
 ### 1 (SOLAR-745, 744)
 - Ships: "ever had a reading" read from its own index. A test fix. Owner sees nothing.
@@ -117,12 +117,14 @@ Every release: bump both versions, `npm run release` (backend first, page second
 
 ### 5 (SOLAR-755, 758, 759, 761-766)
 - Ships: billing rules, refund claim, alerts by name.
-- Order: backend, then functions, then page, outside 05:45-08:15 SAST. Functions: billing, job-check, error-alert, notify (email, text, heartbeat): let release deploy all.
+- Order: backend, then functions, then page, best outside 05:45-08:15 SAST. Functions: billing, job-check, error-alert, notify (email, text, heartbeat): let release deploy all.
 - Old page + new backend: pays, upgrades, cancels; monthly to yearly on the same plan is refused. No double charge (93 of 96 on main's function). New page + old backend: the sum shown is ignored; a same-plan yearly tap is refused plainly; nothing charged.
-- Old function + new database: the two faults above.
+- Old function + new database (gap or rollback): safe for refunds. It is given one refund a run, claimed for it, and only when our record says the sum. The rest wait for the new function; each is alerted after 26 h, or at once if failed. New function + old database: sends no refund.
+- In the gap a refund that was due before the migration waits 10 minutes, as an old function may be sending it.
+- Before it, read only: `select r.reference, r.amount_minor, pa.amount_minor from billing.refunds r join billing.payment_attempts pa on pa.id = r.attempt where r.reason not in ('manual', 'card_check', 'reversed') and r.status = 'processed' and r.amount_minor < pa.amount_minor`. A row: compare with Paystack. Main's webhook can take a part refund made by hand for ours, and the rest was never sent; 0335 stops it but mends no old row.
 - Migration: 0330-0337: 31, 35, 39, 39, 33, 58, 35, 65 ms. **Dump: yes** (0335 rewrites refund rows): billing.*, auth.users, config, logins.
 - Check: `select * from billing.refunds where status not in ('processed', 'closed')`; billing.alerts(); one job-check heartbeat; admin@ gets one mail per failing check (many_switches is already open); webhook log 200; no new charges.
-- Roll back: functions and page to the older commit work on the new database, but stop billing-run first (the part-refund fault). Database: fix forward.
+- Roll back: functions and page to the older commit work on the new database. Refunds: no need to stop billing-run. While rolled back, a refund that was tried, disputed or partly refunded by hand since waits; go forward soon. Never put back an older billing.run or billing_v2 body. Database: fix forward.
 
 ### 6 (SOLAR-750, 756, 757)
 - Ships: error reports over 364 days deleted nightly (04:48 UTC); a login's token goes with it; clean-up script (not run); DEPLOY text.
@@ -157,6 +159,27 @@ Every release: bump both versions, `npm run release` (backend first, page second
 | 5 | Yearly mail 60 days before; same plan monthly to yearly is paid now; changed sum shown before Pay; late yearly payment honoured; refund waits on a dispute; Brynne: a mail per failing check and money fault |
 | 6 | Nothing |
 | 7 | Nothing |
+
+## Two fixes decided 3 Dec
+
+Commit 35a345ca, then the review fixes. Migration numbers unchanged: 0335 and 0337 edited. B is in billing_v2, the one door every refund path passes. A function that claims says so (`claims`); one that doesn't is given a refund only by billing.refund_unclaimed.
+- 0335: names no refund (0337 does); every refund not yet sent is held 10 minutes; record_refund drops an old answer after a newer claim, and never undoes a failure.
+- 0337: the job list keeps the sum; refund_unclaimed; billing_v2.
+- billing/index.ts: `claims: true` on run and apply_payment.
+
+| Check | Result |
+|---|---|
+| npm test, test:state, test:deno, fresh database, final code | 0 / 0 / 0 |
+| Billing mock, new function and database | exit 0, 122 of 122 |
+| Refund gap: old function, new database | exit 0, 4 of 4 |
+| Refund gap: new function, old database, then migrated | exit 0, 8 of 8 |
+| Refund gap: old function, acab2ab6's database | exit 1, 3 of 4 fail (part refund sent whole, one sent twice) |
+| RG checks in billing-state-tests on acab2ab6's database (as first written, before the review fixes) | exit 1, 27 fail |
+| main's own mock on main's function, new database | 93 of 96: the known booked yearly switch |
+| Page rule on acab2ab6's pages | exit 1, 2 findings |
+
+Left to Paystack's own refusal, as today: a payment answer an old function is working on at the second 0335 lands; a hand refund made while an old function's job holds a whole one.
+Not run again: billing stress, midnight load, staging, migration timing.
 
 ## Not proven
 
