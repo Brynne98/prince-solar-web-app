@@ -52,6 +52,7 @@ declare
   r billing.refunds;
   back bigint;
   stuck boolean;
+  done boolean;
   mine record;
 begin
   -- What the card service holds for the payment (paid: the sum; listed: its refunds, {id, amount, status}).
@@ -60,10 +61,13 @@ begin
   select * into r from billing.refunds where id = p_refund for update;
   if not found or r.status <> 'sending' or r.tries <> p_try then return '{}'; end if;
   -- only a failed refund's money stays here; needs-attention still goes out once its details are in
-  select coalesce(sum(x.amount), 0), coalesce(bool_or(x.status = 'needs-attention'), false) into back, stuck from jsonb_to_recordset(p_listed) x(amount bigint, status text) where x.status <> 'failed';
+  select coalesce(sum(x.amount), 0), coalesce(bool_or(x.status = 'needs-attention'), false),
+         coalesce(bool_and(x.status = 'processed'), true) into back, stuck, done from jsonb_to_recordset(p_listed) x(amount bigint, status text) where x.status <> 'failed';
   if back < p_paid then
     update billing.refunds set amount_minor = p_paid - back, provider_refund_id = null,
-                               failed_ids = array_remove(failed_ids || provider_refund_id, null) where id = r.id;
+                               failed_ids = array(select x.id from jsonb_to_recordset(p_listed) x(id text, status text) where x.status = 'failed'
+                                 and not exists (select 1 from billing.refunds o where o.provider_refund_id = x.id and o.id <> r.id))
+     where id = r.id;
     return jsonb_build_object('send', p_paid - back);
   end if;
   select x.* into mine from jsonb_to_recordset(p_listed) x(id text, amount bigint, status text)
@@ -71,11 +75,12 @@ begin
      and not exists (select 1 from billing.refunds o where o.provider_refund_id = x.id and o.id <> r.id)
    order by (x.id = r.provider_refund_id) desc nulls last, x.id::bigint desc limit 1;
   update billing.refunds
-     -- any part of it that needs attention keeps it open (alerted)
-     set status = case when stuck then 'failed' when mine.id is null or mine.status = 'processed' then 'processed' else 'pending' end,
+     -- any part of it that needs attention keeps it open (alerted); all by hand but not all there yet: asked again
+     set status = case when stuck then 'failed' when mine.id is null and not done then 'due'
+                       when mine.id is null or mine.status = 'processed' then 'processed' else 'pending' end,
          last_error = case when stuck then 'needs attention at the card service' when mine.id is null then 'refunded by hand' end,
          provider_refund_id = coalesce(mine.id, provider_refund_id), amount_minor = coalesce(mine.amount, amount_minor),
-         claimed_until = null, next_try_at = case when stuck then p_at + interval '1 hour' end, updated_at = p_at
+         claimed_until = null, next_try_at = case when stuck or (mine.id is null and not done) then p_at + interval '1 hour' end, updated_at = p_at
    where id = r.id;
   return '{}';
 end $function$;
@@ -92,19 +97,16 @@ begin
   -- p_try: the claim's own try, so an answer that comes after another claim changes nothing.
   -- Refused or no answer: failed, and the card service is asked before it is sent again (claim_refund). The
   -- claim then runs out on its own, so nothing is sent while the lost request may still be on its way.
-  -- The card service's notice that this refund failed can come before its answer is recorded: that stands.
+  -- A notice that it failed can come before the answer is recorded: that stands, and is looked up.
   select * into r from billing.refunds where id = p_refund for update;
-  if r.status = 'failed' and p_error is null and r.provider_refund_id = p_provider_id then
-    update billing.refunds set claimed_until = null where id = p_refund returning * into r;
-    return to_jsonb(r);
-  end if;
   update billing.refunds
-     set status = case when p_error is null then 'pending' else 'failed' end,
-         last_error = p_error,
+     set status = case when p_error is null and (p_try is null or status <> 'failed') then 'pending' else 'failed' end,
+         last_error = case when p_error is null and p_try is not null and status = 'failed' then last_error else p_error end,
          provider_refund_id = case when exists (select 1 from billing.refunds x where x.provider_refund_id = p_provider_id and x.id <> p_refund)
                                    then provider_refund_id else coalesce(p_provider_id, provider_refund_id) end,
          claimed_until = case when p_error is null then null else claimed_until end,
-         next_try_at = case when p_error is null then null else p_at + interval '1 hour' end,
+         next_try_at = case when p_error is not null then p_at + interval '1 hour'
+                            when p_try is not null and status = 'failed' then next_try_at end,
          updated_at = p_at
    where id = p_refund and status in ('due', 'sending', 'failed') and (p_try is null or tries = p_try)
   returning * into r;
@@ -166,27 +168,29 @@ declare
   att billing.payment_attempts;
   acc uuid;
 begin
+  -- a late notice of a try that failed and was sent again
+  select * into r from billing.refunds where p_provider_id = any(failed_ids);
+  if found then return to_jsonb(r); end if;
   -- events arrive out of order: processed is final, and a late pending does not undo failed
   update billing.refunds
-     set status = case when status = 'processed' or (st = 'pending' and status = 'failed') then status else st end,
+     set status = case when status = 'processed' or (st = 'pending' and status in ('failed', 'sending')) then status else st end,
          provider_refund_id = coalesce(provider_refund_id, p_provider_id, p_provider_ref),
          amount_minor = coalesce(amount_minor, p_amount),
          last_error = case when st = 'failed' and status <> 'processed' then p_reason else last_error end,
          next_try_at = case when status = 'processed' then null
                             -- 10 minutes: the check that mails it runs every 5 (SOLAR-759)
                             when st = 'failed' and reason <> 'manual' then p_at + interval '10 minutes'
-                            when st = 'pending' and status = 'failed' then next_try_at else null end,
+                            when st = 'pending' and status in ('failed', 'sending') then next_try_at else null end,
          updated_at = p_at
    where (p_provider_id is not null and provider_refund_id = p_provider_id)
       or (p_provider_id is null and p_provider_ref is not null and provider_refund_id = p_provider_ref)
       or (reference = p_reference and reason <> 'manual' and (provider_refund_id is null or p_provider_id is null)
+          and not exists (select 1 from billing.refunds x where x.provider_refund_id = coalesce(p_provider_id, p_provider_ref))
           -- a part refund made by hand is not ours: ours is the whole payment, or the rest
           and (p_amount is null
-               or case when reason in ('wrong_amount', 'unknown_account') then status <> 'due'
+               or case when reason in ('wrong_amount', 'unknown_account') then status in ('sending', 'pending')
                        else p_amount = coalesce(amount_minor, (select pa.amount_minor from billing.payment_attempts pa where pa.id = refunds.attempt), p_amount) end))
   returning * into r;
-  if found then return to_jsonb(r); end if;
-  select * into r from billing.refunds where p_provider_id = any(failed_ids);
   if found then return to_jsonb(r); end if;
   select * into att from billing.payment_attempts where reference = p_reference;
   select i.account into acc from billing.invoices i where i.id = att.invoice;
@@ -298,7 +302,8 @@ begin
   if rid is not null and p_reason <> 'wrong_amount' and left_minor < p_att.amount_minor then
     if left_minor > 0 then
       update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
-    else
+    -- not all of it there yet: left due, the claim asks the card service
+    elsif not exists (select 1 from billing.refunds rf where rf.attempt = p_att.id and rf.reason = 'manual' and rf.status = 'pending') then
       update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
        where id = rid and status = 'due';
       rid := null;

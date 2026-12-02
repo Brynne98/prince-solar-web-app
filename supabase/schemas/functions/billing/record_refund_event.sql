@@ -11,27 +11,29 @@ declare
   att billing.payment_attempts;
   acc uuid;
 begin
+  -- a late notice of a try that failed and was sent again
+  select * into r from billing.refunds where p_provider_id = any(failed_ids);
+  if found then return to_jsonb(r); end if;
   -- events arrive out of order: processed is final, and a late pending does not undo failed
   update billing.refunds
-     set status = case when status = 'processed' or (st = 'pending' and status = 'failed') then status else st end,
+     set status = case when status = 'processed' or (st = 'pending' and status in ('failed', 'sending')) then status else st end,
          provider_refund_id = coalesce(provider_refund_id, p_provider_id, p_provider_ref),
          amount_minor = coalesce(amount_minor, p_amount),
          last_error = case when st = 'failed' and status <> 'processed' then p_reason else last_error end,
          next_try_at = case when status = 'processed' then null
                             -- 10 minutes: the check that mails it runs every 5 (SOLAR-759)
                             when st = 'failed' and reason <> 'manual' then p_at + interval '10 minutes'
-                            when st = 'pending' and status = 'failed' then next_try_at else null end,
+                            when st = 'pending' and status in ('failed', 'sending') then next_try_at else null end,
          updated_at = p_at
    where (p_provider_id is not null and provider_refund_id = p_provider_id)
       or (p_provider_id is null and p_provider_ref is not null and provider_refund_id = p_provider_ref)
       or (reference = p_reference and reason <> 'manual' and (provider_refund_id is null or p_provider_id is null)
+          and not exists (select 1 from billing.refunds x where x.provider_refund_id = coalesce(p_provider_id, p_provider_ref))
           -- a part refund made by hand is not ours: ours is the whole payment, or the rest
           and (p_amount is null
-               or case when reason in ('wrong_amount', 'unknown_account') then status <> 'due'
+               or case when reason in ('wrong_amount', 'unknown_account') then status in ('sending', 'pending')
                        else p_amount = coalesce(amount_minor, (select pa.amount_minor from billing.payment_attempts pa where pa.id = refunds.attempt), p_amount) end))
   returning * into r;
-  if found then return to_jsonb(r); end if;
-  select * into r from billing.refunds where p_provider_id = any(failed_ids);
   if found then return to_jsonb(r); end if;
   select * into att from billing.payment_attempts where reference = p_reference;
   select i.account into acc from billing.invoices i where i.id = att.invoice;

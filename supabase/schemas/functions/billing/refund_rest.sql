@@ -18,7 +18,8 @@ begin
   if rid is not null and p_reason <> 'wrong_amount' and left_minor < p_att.amount_minor then
     if left_minor > 0 then
       update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
-    else
+    -- not all of it there yet: left due, the claim asks the card service
+    elsif not exists (select 1 from billing.refunds rf where rf.attempt = p_att.id and rf.reason = 'manual' and rf.status = 'pending') then
       update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
        where id = rid and status = 'due';
       rid := null;

@@ -18,7 +18,7 @@ AS $function$
     select jsonb_build_object('kind', 'refund_failed', 'ref', r.reference, 'id', r.id, 'tries', r.tries, 'error', r.last_error)
       from billing.refunds r
      -- one being sent again is still the failed one (SOLAR-759); owed over a day: the job never sent it
-     where r.status = 'failed' or (r.status = 'sending' and r.tries > 1)
+     where r.status = 'failed' or (r.status = 'sending' and (r.tries > 1 or r.last_error is not null))
         or (r.status in ('due', 'sending') and r.created_at <= p_at - interval '26 hours')
     union all
     -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry

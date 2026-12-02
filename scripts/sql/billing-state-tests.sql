@@ -2273,6 +2273,17 @@ begin
   perform pg_temp.eq('RC4 all by hand: nothing sent', billing.refund_checked(rf, 1, 4900, '[{"id":"76506","amount":1000,"status":"processed"},{"id":"76507","amount":3900,"status":"processed"}]', t0)::text, '{}');
   perform pg_temp.eq('RC4 ... closed', (select status || last_error from billing.refunds where id = rf), 'processedrefunded by hand');
 
+  -- 4b: all by hand but one still on its way: not closed yet, asked again; a later failure sends that part
+  update billing.refunds set status = 'due', tries = 1, claimed_until = null where id = rf;
+  perform billing.claim_refund(rf, t0);
+  perform billing.refund_checked(rf, 2, 4900, '[{"id":"76506","amount":1000,"status":"processed"},{"id":"76507","amount":3900,"status":"pending"}]', t0);
+  perform pg_temp.eq('RC4 a hand refund on its way: ours waits', (select status from billing.refunds where id = rf), 'due');
+  perform billing.claim_refund(rf, t0 + interval '2 hours');
+  perform pg_temp.eq('RC4 ... it failed: that part is sent', billing.refund_checked(rf, 3, 4900, '[{"id":"76506","amount":1000,"status":"processed"},{"id":"76507","amount":3900,"status":"failed"}]', t0)->>'send', '3900');
+  -- 4c: a late "pending" notice does not end a send under way
+  perform billing.record_refund_event(ref, 'pending', null, 3900, null, t0, 'RFREF_rc4');
+  perform pg_temp.eq('RC4 a late pending notice: still being sent', (select status from billing.refunds where id = rf), 'sending');
+
   -- 5: needs attention at Paystack: never sent again, still alerted
   rf := ids[5]; ref := (select reference from billing.refunds where id = rf);
   perform billing.claim_refund(rf, t0);
@@ -2289,7 +2300,7 @@ begin
   -- 6: the notice that it failed comes before Paystack's answer is recorded
   rf := ids[6]; ref := (select reference from billing.refunds where id = rf);
   perform billing.claim_refund(rf, t0);
-  perform billing.record_refund_event(ref, 'failed', '76509', 4900, 'x', t0);
+  perform billing.record_refund_event(ref, 'failed', null, 4900, 'x', t0, 'RFREF_rc6');   -- no id, only its reference
   perform billing.record_refund(rf, null, '76509', t0, 1);
   perform pg_temp.eq('RC6 the failure stands', (select status from billing.refunds where id = rf), 'failed');
   perform pg_temp.ok('RC6 ... and it is sent again', (billing.claim_refund(rf, t0 + interval '11 minutes')->>'ask')::boolean);
