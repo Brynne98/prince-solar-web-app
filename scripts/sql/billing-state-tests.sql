@@ -38,9 +38,18 @@ end $$;
 -- SOLAR-659 (0277): a removed plant's rows go in a background run (private.history_delete_run),
 -- which commits, so it can't run inside this transaction. Here it finishes at once, as the
 -- delete did before; the H block turns this off to test the wait.
+create function private.t659_rows(p bigint) returns void language plpgsql as $$
+declare t text;
+begin
+  foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'public.inverter_history', 'public.readings_5m',
+                           'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
+                           'private.gaps', 'private.grid_off_progress', 'plants.day_energy'] loop
+    execute format('delete from %s where plant_id = $1', t) using p;
+  end loop;
+end $$;
 create function private.t659_drain() returns trigger language plpgsql as $$
 begin
-  perform private.plant_readings_delete(new.plant_id);
+  perform private.t659_rows(new.plant_id);
   delete from private.history_delete_queue where plant_id = new.plant_id;
   return null;
 end $$;
@@ -3483,8 +3492,8 @@ begin
 exception when others then perform pg_temp.ok('W13 runs', false, sqlerrm);
 end $$;
 
--- X1 after the switch the old plant wipe does nothing: a plant another account holds, or one
---    with a payment on its way, keeps its history through a share release and a relink (verify 3 fix 1).
+-- X1 a plant another account holds, or one with a payment on its way, keeps its history through a
+--    share release and a relink (verify 3 fix 1).
 --    The direct releases run in a block that is rolled back; then the owners remove the share
 --    through the app (api_link_remove): their seats close and the history still stays.
 do $$
@@ -3514,15 +3523,9 @@ begin
   begin
     perform plants.unclaim(a, array[pg_temp.pid(990120101)]);
     perform plants.unclaim(c, array[pg_temp.pid(990120102)]);
-    res := res || jsonb_build_object('l', 'X1 share release queues no old wipe',
-      'p', not exists (select 1 from private.plant_purge where plant_id in (pg_temp.pid(990120101), pg_temp.pid(990120102))));
-    -- a tombstone left from before the switch is not acted on either
-    insert into private.plant_purge (plant_id) values (pg_temp.pid(990120101)), (pg_temp.pid(990120102)) on conflict do nothing;
     perform plants.list_seen(lb, '[{"id": 990120101, "name": "Gran"}, {"id": 990120102, "name": "Aunt"}]', now(), 'relink');
     res := res || jsonb_build_object('l', 'X1 relink: B''s plant keeps its history', 'p', pg_temp.has_agg(pg_temp.pid(990120101)));
     res := res || jsonb_build_object('l', 'X1 relink: the plant being paid for keeps its history', 'p', pg_temp.has_agg(pg_temp.pid(990120102)));
-    res := res || jsonb_build_object('l', 'X1 the old purge does nothing',
-      'p', private.purge_plant(pg_temp.pid(990120102)) is null and pg_temp.has_agg(pg_temp.pid(990120102)));
     raise exception 'x1 undo';
   exception when others then
     if sqlerrm <> 'x1 undo' then res := res || jsonb_build_object('l', 'X1 direct releases run', 'p', false, 'd', sqlerrm); end if;
@@ -3977,7 +3980,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
   perform pg_temp.ok('H3 ... its old rows not shown', pg_temp.pid(990065901) not in (select public.my_plant_ids()));
   -- the run finishes
-  perform private.plant_readings_delete(pg_temp.pid(990065901));
+  perform private.t659_rows(pg_temp.pid(990065901));
   delete from private.history_delete_queue where plant_id = pg_temp.pid(990065901);
   perform pg_temp.ok('H4 off the list: read again', (billing.plant_state(pg_temp.pid(990065901), pg_temp.t(40.5))->>'read_now')::boolean);
   perform pg_temp.ok('H4 ... shown again', pg_temp.pid(990065901) in (select public.my_plant_ids()));

@@ -11,6 +11,7 @@ declare
   emptied bigint[] := '{}';
   held bigint[] := '{}';
   busy bigint[] := '{}';
+  let_go bigint[] := '{}';
   counts jsonb;
   out jsonb;
   now_at timestamptz;
@@ -37,8 +38,20 @@ begin
     if exists (select 1 from jsonb_each_text(counts) c where c.value::bigint > 0) then deleted := deleted || p.id;
     else emptied := emptied || p.id; end if;
   end loop;
+  -- SOLAR-749: a plant whose readings went earlier and that nobody keeps now (its last login, share
+  -- or account is gone) goes through the same run, which deletes its settings. Under the plant's
+  -- lock, as above: a plant with a link or a choice under way is left for the next run.
+  for p in select u as id from plants.unkept() u
+            where coalesce(public.cfg('LET_GO_ON'), 0) = 1 and not private.history_deleting(u) order by 1 loop
+    perform 1 from plants.plant_info where id = p.id for update skip locked;
+    if not found then busy := busy || p.id; continue; end if;
+    continue when not exists (select 1 from plants.unkept(p.id));
+    insert into private.history_delete_queue (plant_id, queued_at) values (p.id, clock_timestamp())
+    on conflict (plant_id) do nothing;
+    let_go := let_go || p.id;
+  end loop;
   out := jsonb_build_object('deleted', to_jsonb(deleted), 'empty', cardinality(emptied),
-                            'held', to_jsonb(held), 'busy', to_jsonb(busy));
+                            'held', to_jsonb(held), 'busy', to_jsonb(busy), 'let_go', to_jsonb(let_go));
   perform billing.heartbeat('delete', p_at, out);
   return out;
 end $function$;
