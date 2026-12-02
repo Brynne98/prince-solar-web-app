@@ -6223,6 +6223,103 @@ begin
 exception when others then perform pg_temp.ok('GB8 runs', false, sqlerrm);
 end $$;
 
+-- GB9 the first charge after a free plan refused: cancelled at once; not while a try is open; nothing owed; deleted after.
+-- The free plan ended that moment. Every other past-due plan stays as it is.
+create function pg_temp.refused(p_name text, p_id bigint, p_at timestamptz default pg_temp.t(180)) returns uuid language plpgsql as $$
+declare a uuid;
+begin
+  a := pg_temp.freed(p_name, array[p_id]::text, p_at);
+  perform pg_temp.book(a, 'home', 'month', array[p_id]::text, pg_temp.t(10));
+  perform pg_temp.job(a, p_at, 'fail');
+  return a;
+end $$;
+do $$
+declare a uuid; b uuid; c uuid; pe timestamptz := pg_temp.t(180); x timestamptz := pg_temp.t(182); r jsonb; ref text; ref2 text; v bigint; inv uuid; n int;
+begin
+  a := pg_temp.refused('gb9', 990768901);
+  perform pg_temp.eq('GB9 past due: may cancel', billing.screen_state(a, x)->>'may_cancel_unpaid', 'true');
+  perform pg_temp.eqt('GB9 the date shown: 30 days from now', billing.screen_state(a, x)->>'if_cancelled_delete_at', x + interval '30 days');
+  r := billing.cancel(a, x, p_unpaid => true);
+  perform pg_temp.eq('GB9 ended at once', r->>'state', 'ended');
+  perform pg_temp.eqt('GB9 the free plan ended that moment', r->>'access_ended_at', x);
+  perform pg_temp.eq('GB9 shown as the free plan', billing.screen_state(a, x + interval '1 hour')->>'grant_ended', 'true');
+  perform pg_temp.eqt('GB9 history kept 30 days', pg_temp.pp(a, x + interval '1 hour', pg_temp.pid(990768901), 'delete_at'), x + interval '30 days');
+  perform pg_temp.ok('GB9 nothing owed, no open bill', r->>'owed_minor' = '0' and not exists (select 1 from billing.invoices where account = a and status = 'open'));
+  perform pg_temp.ok('GB9 no retry', pg_temp.job(a, pe + interval '3 days') is null and pg_temp.job(a, pe + interval '14 days') is null);
+  perform pg_temp.fails('GB9 Pay now: nothing to pay', format('select billing.pay_now(%L, %L)', a, x + interval '1 hour'), 'nothing to pay');
+  perform pg_temp.ok('GB9 the unpaid emails stop', not exists (select 1 from pg_temp.bo o where o.account = a and o.key in ('payment_failed', 'payment_reminder', 'plan_ended')
+    and billing.outbox_guard(pg_temp.mail(o.id), x + interval '1 hour') is null));
+  perform billing.outbox_sweep(x + interval '1 hour');
+  perform pg_temp.eq('GB9 the free plan''s end email goes', pg_temp.guard(a, 'free_ended', x + interval '1 hour'), 'send');
+  perform pg_temp.eq('GB9 the launch price is still theirs', billing.offer_for(a, x), billing.offer_for(gen_random_uuid(), x));
+  v := (select version from billing.accounts where id = a);
+  r := billing.cancel(a, x + interval '1 minute', p_unpaid => true);
+  perform pg_temp.ok('GB9 a second tap changes nothing', r->>'state' = 'ended' and (select version = v from billing.accounts where id = a));
+  perform pg_temp.eqt('GB9 ... nor the end', r->>'access_ended_at', x);
+  -- a success heard after it (a late notice on the refused try): money back, no plan
+  ref := (select reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a and i.kind = 'renewal');
+  r := pg_temp.answer(ref, 'ok', x + interval '2 hours', 'AUTH_gb9');
+  perform pg_temp.ok('GB9 a late success: sent back', r->>'action' = 'refund' and (pg_temp.sub(a)).id is null, r::text);
+  perform pg_temp.eq('GB9 still ended', pg_temp.st(a, x + interval '3 hours', 'state'), 'ended');
+  perform pg_temp.eq('GB9 may delete', pg_temp.st(a, x + interval '3 hours', 'may_delete'), 'true');
+  r := billing.delete_account(a, x + interval '3 hours');
+  perform pg_temp.eq('GB9 deleted straight after', r->>'deleted', 'true');
+
+  -- a try open: the job's retry, a card page, one with no answer
+  b := pg_temp.refused('gb9b', 990768902);
+  ref := pg_temp.job(b, pe + interval '3 days');
+  perform pg_temp.eq('GB9 a retry at the bank: not offered', billing.screen_state(b, pe + interval '3 days')->>'may_cancel_unpaid', 'false');
+  perform pg_temp.fails('GB9 a retry at the bank: refused', format('select billing.cancel(%L, %L, p_unpaid => true)', b, pe + interval '3 days'), 'in progress');
+  perform pg_temp.answer(ref, 'unknown', pe + interval '3 days');
+  perform pg_temp.fails('GB9 no answer yet: refused', format('select billing.cancel(%L, %L, p_unpaid => true)', b, pe + interval '3 days'), 'in progress');
+  perform pg_temp.answer(ref, 'fail', pe + interval '3 days');
+  ref2 := billing.begin_attempt((billing.pay_now(b, pe + interval '4 days')->>'invoice')::uuid, 'card_page', pe + interval '4 days')->>'reference';
+  perform pg_temp.fails('GB9 a card page open: refused', format('select billing.cancel(%L, %L, p_unpaid => true)', b, pe + interval '4 days'), 'in progress');
+  perform pg_temp.fails('GB9 ... long left but not answered: refused', format('select billing.cancel(%L, %L, p_unpaid => true)', b, pe + interval '5 days'), 'in progress');
+  perform pg_temp.answer(ref2, 'ok', pe + interval '4 days', 'AUTH_gb9p');
+  perform pg_temp.fails('GB9 paid meanwhile: refused, the plan runs on', format('select billing.cancel(%L, %L, p_unpaid => true)', b, pe + interval '5 days'), 'already been made');
+  perform pg_temp.ok('GB9 ... not booked to end either', (pg_temp.sub(b)).status = 'active' and not (pg_temp.sub(b)).cancel_at_period_end);
+  -- a renewal after a paid period: as before
+  perform pg_temp.job(b, (pg_temp.sub(b)).period_end, 'fail');
+  x := (pg_temp.sub(b)).period_end + interval '1 hour';
+  perform pg_temp.eq('GB9 a later renewal refused: not offered', billing.screen_state(b, x)->>'may_cancel_unpaid', 'false');
+  perform pg_temp.fails('GB9 ... not cancelled', format('select billing.cancel(%L, %L)', b, x), 'no running plan');
+  perform pg_temp.fails('GB9 ... nor asked for as unpaid', format('select billing.cancel(%L, %L, p_unpaid => true)', b, x), 'already been made');
+  perform pg_temp.fails('GB9 ... nor deleted', format('select billing.delete_account(%L, %L)', b, x), 'cancel it first');
+
+  -- its day, the first try at the bank: refused, not booked to end
+  c := pg_temp.freed('gb9c', '{990768903}', pe);
+  perform pg_temp.book(c, 'home', 'month', '{990768903}', pg_temp.t(10));
+  ref := pg_temp.job(c, pe);
+  perform pg_temp.fails('GB9 the first try at the bank: refused', format('select billing.cancel(%L, %L)', c, pe + interval '1 minute'), 'in progress');
+  perform pg_temp.ok('GB9 ... the plan is not ending', not (pg_temp.sub(c)).cancel_at_period_end);
+  -- a paid plan past due, never on a free plan
+  a := pg_temp.acct('gb9d'); perform pg_temp.member(a, 'gb9d', 990768904);
+  perform pg_temp.job(a, (pg_temp.sub(a)).period_end, 'fail');
+  perform pg_temp.fails('GB9 another past-due plan: as before', format('select billing.cancel(%L, %L)', a, (pg_temp.sub(a)).period_end + interval '1 hour'), 'no running plan');
+
+  -- money owed and a dispute from before: cancelled; the money stays owed, no account delete
+  a := pg_temp.refused('gb9e', 990768905);
+  insert into billing.invoices (account, subscription, kind, plan, interval, amount_minor, currency, period_key, created_at)
+  values (a, (pg_temp.sub(a)).id, 'owed', 'home', 'month', 4900, 'ZAR', 'owed:gb9', pg_temp.t(11));
+  perform billing.cancel(a, pg_temp.t(182), p_unpaid => true);
+  perform pg_temp.eq('GB9 money owed from before stays owed', pg_temp.st(a, pg_temp.t(182.1), 'state') || pg_temp.st(a, pg_temp.t(182.1), 'owed_minor'), 'ended4900');
+  perform pg_temp.fails('GB9 ... no delete', format('select billing.delete_account(%L, pg_temp.t(182.1))', a), 'money is owed');
+  perform pg_temp.ok('GB9 ... and no charge for it on its own', pg_temp.job(a, pg_temp.t(183)) is null);
+  ref := billing.begin_attempt((billing.pay_now(a, pg_temp.t(183))->>'invoice')::uuid, 'card_page', pg_temp.t(183))->>'reference';
+  perform pg_temp.answer(ref, 'ok', pg_temp.t(183), 'AUTH_gb9e2');
+  perform pg_temp.eq('GB9 ... paid: no plan starts', pg_temp.st(a, pg_temp.t(183.1), 'state') || pg_temp.st(a, pg_temp.t(183.1), 'owed_minor'), 'ended0');
+  a := pg_temp.refused('gb9f', 990768906);
+  insert into billing.invoices (account, kind, status, plan, interval, amount_minor, currency, paid_at, created_at)
+  values (a, 'purchase', 'paid', 'home', 'month', 4900, 'ZAR', pg_temp.t(-40), pg_temp.t(-40)) returning id into inv;
+  insert into billing.payment_attempts (invoice, reference, provider, channel, amount_minor, currency, status, created_at, settled_at, dispute_open)
+  values (inv, 'psh_gb9f', 'paystack', 'card_page', 4900, 'ZAR', 'success', pg_temp.t(-40), pg_temp.t(-40), true);
+  r := billing.cancel(a, pg_temp.t(182), p_unpaid => true);
+  perform pg_temp.eq('GB9 a dispute open on an old payment: cancelled', r->>'state', 'ended');
+  perform pg_temp.fails('GB9 ... no delete until it is settled', format('select billing.delete_account(%L, pg_temp.t(182.1))', a), 'dispute');
+exception when others then perform pg_temp.ok('GB9 runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;

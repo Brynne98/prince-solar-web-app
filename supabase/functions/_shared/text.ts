@@ -45,7 +45,7 @@ export type AccountState = {
   time_zone: string; locale: string; last_plan: string | null; last_plan_name: string | null; had_plan: boolean;
   /** Free plan (a grant): its end (null: none), 14 or 2 in its last days, and where a cancelled paid plan
    *  leaves it running on past it. booked: the plan picked for its end (SOLAR-767). */
-  free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null } | null;
+  may_cancel_unpaid?: boolean; free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null } | null;
   booked?: { plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number; from: Iso } | null;
   /** Ended on a free plan (a grant ended last). */
   grant_ended?: boolean;
@@ -272,7 +272,10 @@ export const billing = {
 /** Cancel plan pop-up. */
 export const cancelDialog = (s: AccountState) => ({
   title: `Cancel ${s.plan_name}?`,
-  steps: [
+  // a first charge never paid: it ends at once (SOLAR-767)
+  steps: s.may_cancel_unpaid ? [[`On ${day(s, s.at)}`, s.if_cancelled_delete_at
+      ? `Nothing more is charged. Readings stop. History is kept until ${day(s, s.if_cancelled_delete_at)}, then deleted.`
+      : "Nothing more is charged. Readings stop."]] : [
     [`Until ${day(s, s.period_end)}`, "Nothing changes. Nothing more is charged."],
     [`On ${day(s, s.period_end)}`, s.free_after ? `${s.plan_name} ends. ${freeGoesOn(s)}` : s.if_cancelled_delete_at
       ? `Readings stop. History is kept until ${day(s, s.if_cancelled_delete_at)}, then deleted.`
@@ -282,6 +285,8 @@ export const cancelDialog = (s: AccountState) => ({
   keep: `Keep ${s.plan_name}`,
 });
 
+const cancelFirst = (s: AccountState) => ({ title: "Cancel your plan first",
+  text: `Your ${s.plan_name} plan is still running. Cancel it in Billing, then you can delete your account.`, action: "Go to cancel plan", to: "cancel" as const });
 /** Delete account refused (may_delete false): why, and where to go. to: where the button
  *  leads, never a section the page does not show; null: Close only. */
 export function deleteBlocked(s: AccountState): { title: string; text: string; action: string | null; to: "billing" | "cancel" | null } | null {
@@ -289,10 +294,11 @@ export function deleteBlocked(s: AccountState): { title: string; text: string; a
   if (s.dispute_open) return { title: "A payment is in dispute", text: "You can delete your account once it's settled.", action: null, to: null };
   // the bank is still answering a renewal: nothing to pay, and a paid one may leave a running plan
   if (s.state === "past_due" && s.past_due_reason === "checking") return { title: "We're checking a payment", text: "Try again once the check is done.", action: null, to: null };
+  if (s.state === "past_due" && s.may_cancel_unpaid) return cancelFirst(s);
   if (s.state === "past_due") return { title: "Pay the overdue payment first", text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
   if (s.owed_minor > 0) return { title: `${money(s.owed_minor, s.currency, s.locale)} is owed`, text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
   if (s.charge_open) return { title: "A payment is going through", text: "Try again once it's done.", action: null, to: null };
-  if (s.plan_name) return { title: "Cancel your plan first", text: `Your ${s.plan_name} plan is still running. Cancel it in Billing, then you can delete your account.`, action: "Go to cancel plan", to: "cancel" };
+  if (s.plan_name) return cancelFirst(s);
   return { title: "A payment is going through", text: "Try again once it's done.", action: null, to: null };
 }
 

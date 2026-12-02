@@ -361,7 +361,7 @@ serve("billing", async (req) => {
       const state = action === "downgrade"
         ? await bill("downgrade", { user: user.id, plan: body.plan, drop: ids(body.drop) ?? [], interval: interval(body.period) })
         : action === "interval" ? await bill("switch_interval", { user: user.id, interval: interval(body.period) })
-        : action === "cancel" ? await bill("cancel", { user: user.id })
+        : action === "cancel" ? await bill("cancel", { user: user.id, unpaid: body.unpaid === true })
         : action === "undo_cancel" ? await bill("undo_cancel", { user: user.id })
         : null;
       if (!state) return json({ error: "unknown change" }, 400, cors);

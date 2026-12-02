@@ -654,6 +654,14 @@ T.booked = async () => {
   check('BK6', 'a saved card books at once, no try written', pb2.status === 'applied' && pb2.booked === true && (L.rows(b).tries || []).length === 0, pb2);
   setAuth(b, 'AUTH_soft'); toEnd(b); await runFor();
   check('BK7', 'declined on its day: past due, plants read, the email', L.state(b).state === 'past_due' && L.state(b).plants.every((x) => x.read_now) && count(mails(b), 'payment_failed') === 1, { st: L.state(b).state, m: mails(b) });
+  const pg = await L.pay(b, { settle: true, newCard: true });
+  const no = await L.change(b, { action: 'cancel', unpaid: true });
+  check('BK11', 'a card page open: cancel refused', !!pg.url && no.status >= 400 && /in progress/.test(no.error || ''), { pg, no });
+  await mock('/settle', { reference: pg.reference, status: 'failed', auth: `AUTH_soft_pg_${b}` }); await L.verify(b, pg.reference);
+  const yes = await L.change(b, { action: 'cancel', unpaid: true }), again = await L.change(b, { action: 'cancel', unpaid: true });
+  check('BK12', 'answered: cancelled at once, a second tap is fine', yes.status === 200 && again.status === 200 && L.state(b).state === 'ended' && L.state(b).owed_minor === 0, { yes: yes.error, again: again.error, st: L.state(b) });
+  L.shift(b, '3 days'); await runFor();
+  check('BK13', 'no retry after it, then the account is deleted', !(L.rows(b).tries || []).some((t) => t.st === 'success') && (L.rows(b).tries || []).length === 2 && (await L.del(b)).status === 200, L.rows(b).tries);
   const c = await start('bk-c', 1);
   card(c);
   await L.pay(c, { plan: 'family', period: 'monthly', plants: L.plantIds(c) });

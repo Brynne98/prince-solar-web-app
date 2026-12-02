@@ -153,6 +153,15 @@ test('cancelling a paid plan while a longer free one runs', () => {
 });
 test('a free tester may delete the account', () => eq(A().deleteBlocked(free()), null));
 
+test('a first charge refused: cancelled at once, in lines that exist', () => {
+  const s = free({ state: 'past_due', plan: 'home', plan_name: 'Home', free_until: null, may_delete: false, may_cancel_unpaid: true, at: '2027-06-05T10:00:00Z',
+    period_end: '2027-06-03T10:00:00Z', if_cancelled_delete_at: '2027-07-05T10:00:00Z' });
+  eq([A().cancelDialog(s).title, A().cancelDialog(s).steps, A().cancelDialog(s).button], ['Cancel Home?',
+    [['On 5 Jun 2027', 'Nothing more is charged. Readings stop. History is kept until 5 Jul 2027, then deleted.']], 'Cancel plan']);
+  eq([A().deleteBlocked(s).title, A().deleteBlocked(s).to], ['Cancel your plan first', 'cancel']);
+  eq(A().deleteBlocked({ ...s, may_cancel_unpaid: false }).title, 'Pay the overdue payment first');
+});
+
 // ---- 17: removing the shared group names its plants --------------------------------------
 test('remove the shared group: its claimed plants go (fix 17)', () => {
   const a = acct({ plants: [plant(7, { name: 'Gran', logins: [], claimed: true, shared: true, chosen: true }), plant(1, { chosen: true })] });

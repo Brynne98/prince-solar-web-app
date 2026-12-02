@@ -45,7 +45,7 @@ begin
                                    array(select jsonb_array_elements_text(coalesce(p_args->'drop', '[]'))::bigint),
                                    p_interval => p_args->>'interval')
     when 'switch_interval'  then billing.switch_interval(acc, p_args->>'interval')
-    when 'cancel'           then billing.cancel(acc)
+    when 'cancel'           then billing.cancel(acc, p_unpaid => coalesce((p_args->>'unpaid')::boolean, false))
     when 'undo_cancel'      then billing.undo_cancel(acc)
     when 'pay_now'          then billing.pay_now(acc)
     when 'start_card_check' then billing.start_card_check(acc)

@@ -11,6 +11,7 @@ declare
   sub billing.subscriptions;
   last_sub billing.subscriptions;
   next_places int;
+  first boolean := false;
   free timestamptz;           -- the free plan's end
   cancel_end timestamptz;     -- when a cancel would stop readings: a given plan may go on past the paid one
   prices jsonb;
@@ -34,6 +35,9 @@ begin
                    + coalesce(sub.next_extra_places, sub.extra_places) + billing.grant_places(p_account, p_at);
     select greatest(sub.period_end, coalesce(max(coalesce(g.ends_at, 'infinity')), '-infinity')) into cancel_end
       from billing.grants g where g.account = p_account and g.starts_at <= sub.period_end;
+    -- its first charge never paid: a cancel ends it at once
+    first := coalesce(billing.first_charge_unpaid(p_account, p_at) = sub.id, false);
+    if first then cancel_end := p_at; end if;
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -85,6 +89,8 @@ begin
     'grant_ended', s->>'state' = 'ended' and exists (select 1 from billing.grants g where g.account = p_account
                       and g.ends_at = (s->>'access_ended_at')::timestamptz),
     'free_until', free,
+    -- past due on the first charge after a free plan: cancelled at once, unless a charge is open
+    'may_cancel_unpaid', first and s->>'state' = 'past_due' and not billing.try_open(p_account),
     -- the free plan's last 14 and last 2 days, with no plan booked after it
     'free_ends_soon', case when s->'booked' <> 'null' then null when free - p_at <= interval '2 days' then 2
                            when free - p_at <= interval '14 days' then 14 end,
