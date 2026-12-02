@@ -5784,6 +5784,79 @@ begin
 exception when others then perform pg_temp.ok('RN5 runs', false, sqlerrm);
 end $$;
 
+-- RG SOLAR-765 a billing function from before the claim (deploy gap, rollback): it names no 'claims',
+-- sends what it is given, whole where no sum is named. Each case: what the job gives it, then the new function.
+do $$
+declare
+  t record; a uuid; rf uuid; ref text; paid int; o jsonb; w jsonb; i int := 0; inv uuid;
+begin
+  for t in select * from (values
+      ('RGa whole', '', 'whole'),
+      ('RGb rest after a hand refund', 'hand', 'rest'),
+      ('RGc hand refund after it was owed', 'late_hand', 'wait'),
+      ('RGd hand refund failed since', 'hand_failed', 'wait'),
+      ('RGe second hand refund since', 'hand_twice', 'wait'),
+      ('RGf another sum taken, part by hand', 'wrong', 'wait'),
+      ('RGg tried before', 'tried', 'wait'),
+      ('RGh sending, its claim ran out', 'sending', 'wait'),
+      ('RGi a dispute won', 'won', 'wait'),
+      ('RGj the bank took part', 'bank', 'wait'),
+      ('RGk a dispute open', 'open', 'none'),
+      ('RGl hand refund of no known sum', 'hand_null', 'wait'),
+      ('RGm sent, in flight', 'in_flight', 'none')) v(label, what, expect) loop
+    i := i + 1;
+    a := pg_temp.acct('rg' || i); perform pg_temp.member(a, 'rg' || i, 990076700 + i); ref := pg_temp.buy_ref(a);
+    paid := (select amount_minor from billing.payment_attempts where reference = ref);
+    if t.what in ('hand', 'hand_failed', 'hand_twice', 'wrong') then
+      perform billing.record_refund_event(ref, 'processed', '7670' || i, 1000, null, now());
+    end if;
+    select billing.refund_rest(pa, a, case when t.what = 'wrong' then 'wrong_amount' else 'stale' end, now()) into rf from billing.payment_attempts pa where pa.reference = ref;
+    if t.what in ('late_hand', 'hand_null') then perform billing.record_refund_event(ref, 'processed', '7671' || i, 1000, null, now()); end if;
+    if t.what = 'hand_null' then update billing.refunds set amount_minor = null where reference = ref and reason = 'manual'; end if;
+    if t.what = 'hand_failed' then update billing.refunds set status = 'failed' where reference = ref and reason = 'manual'; end if;
+    if t.what = 'hand_twice' then perform billing.record_refund_event(ref, 'processed', '7672' || i, 500, null, now()); end if;
+    if t.what = 'tried' then update billing.refunds set status = 'failed', tries = 1, next_try_at = now() - interval '1 minute' where id = rf; end if;
+    if t.what = 'sending' then update billing.refunds set status = 'sending', tries = 1, claimed_until = now() - interval '1 minute' where id = rf; end if;
+    if t.what = 'in_flight' then update billing.refunds set status = 'sending', tries = 1, claimed_until = now() + interval '9 minutes' where id = rf; end if;
+    if t.what in ('won', 'open', 'bank') then perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, now(), 'RG' || i); end if;
+    if t.what = 'won' then perform billing.record_dispute(ref, 'charge.dispute.resolve', 'won', false, null, now(), 'RG' || i); end if;
+    if t.what = 'bank' then perform pg_temp.lose(ref, now(), 'RG' || i, 300); end if;
+    -- what the old function's job gets
+    select x into o from jsonb_array_elements(public.billing_v2('run')->'refunds') x where (x->>'refund')::uuid = rf;
+    perform pg_temp.eq(t.label || ': the old function sends', case when o is null then 'nothing' when o->>'amount_minor' is null then 'whole' else o->>'amount_minor' end,
+      case t.expect when 'whole' then 'whole' when 'rest' then (paid - 1000)::text else 'nothing' end);
+    -- and the next job, its own or the new one, never while that may be on its way
+    perform pg_temp.ok(t.label || ': the old function is given it once',
+      not exists (select 1 from jsonb_array_elements(public.billing_v2('run')->'refunds') x where (x->>'refund')::uuid = rf));
+    select x into w from jsonb_array_elements(public.billing_v2('run', '{"claims": true}')->'refunds') x where (x->>'refund')::uuid = rf;
+    perform pg_temp.ok(t.label || ': the new function ' || case t.expect when 'wait' then 'has it at once' else 'does not' end, (w is not null) = (t.expect = 'wait'), w::text);
+    if t.expect in ('whole', 'rest') then
+      -- it died before its answer: the new function asks first; else its answer, with no try, is taken
+      update billing.refunds set claimed_until = now() - interval '1 minute' where id = rf;
+      perform pg_temp.ok(t.label || ': died: the new function asks first', (billing.claim_refund(rf, now())->>'ask')::boolean);
+      perform public.billing_v2('record_refund', jsonb_build_object('refund', rf, 'error', null, 'provider_id', '7679' || i));
+      perform pg_temp.eq(t.label || ': its answer counts', (select status from billing.refunds where id = rf), 'pending');
+    elsif t.expect = 'wait' then
+      perform pg_temp.ok(t.label || ': the new function asks first', (billing.claim_refund(rf, now())->>'ask')::boolean);
+    end if;
+  end loop;
+  -- at once with a payment: the old function is given the sum and the claim; a second report gives nothing
+  a := pg_temp.acct('rgp'); perform pg_temp.member(a, 'rgp', 990076720);
+  inv := (billing.start_card_check(a, now())->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', now())->>'reference';
+  o := jsonb_build_object('reference', ref, 'tx', jsonb_build_object('status', 'success', 'reference', ref, 'amount', 100, 'currency', 'ZAR', 'paid_at', now(),
+         'customer', jsonb_build_object('email', 'rgp@x.test'), 'authorization', jsonb_build_object('authorization_code', 'AUTH_rgp', 'reusable', true, 'card_type', 'visa', 'last4', '4081', 'exp_month', '12', 'exp_year', '2035')));
+  w := public.billing_v2('apply_payment', o);
+  perform pg_temp.ok('RGp at once: claimed for the old function', w->>'refund' is not null and (select status = 'sending' and tries = 1 from billing.refunds where id = (w->>'refund')::uuid), w::text);
+  perform pg_temp.ok('RGp ... the new function can''t send it too', billing.claim_refund((w->>'refund')::uuid, now()) is null);
+  -- the old list, unclaimed, still names the sum (SOLAR-765)
+  a := pg_temp.acct('rgl'); perform pg_temp.member(a, 'rgl', 990076721); ref := pg_temp.buy_ref(a);
+  perform billing.record_refund_event(ref, 'processed', '76799', 1000, null, now());
+  select billing.refund_rest(pa, a, 'stale', now()) into rf from billing.payment_attempts pa where pa.reference = ref;
+  perform pg_temp.ok('RGn the job list names the sum', billing.run(now())->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf, 'amount_minor', (select amount_minor from billing.refunds where id = rf))));
+exception when others then perform pg_temp.ok('RG runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;
