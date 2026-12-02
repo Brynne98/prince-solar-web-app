@@ -4951,6 +4951,126 @@ create function pg_temp.pay_page(p_inv uuid, p_at timestamptz, p_how text defaul
 declare ref text := billing.begin_attempt(p_inv, 'card_page', p_at)->>'reference';
 begin return pg_temp.answer(ref, p_how, p_at) || jsonb_build_object('reference', ref); end $$;
 
+-- SOLAR-766 a refund owed on a disputed payment: waits, goes when won, not when lost
+create function pg_temp.owed_refund(p_acc uuid, p_name text, p_plant bigint) returns uuid language plpgsql as $$
+declare rf uuid;
+begin
+  -- a paid renewal's payment made a refund: the shape refund_rest leaves after SOLAR-762
+  perform pg_temp.member(p_acc, p_name, p_plant);
+  select billing.refund_rest(pa, p_acc, 'stale', pg_temp.t(0)) into rf from billing.payment_attempts pa where pa.reference = pg_temp.buy_ref(p_acc);
+  return rf;
+end $$;
+do $$
+declare a uuid; b uuid := pg_temp.acct('rh0'); rf uuid; other uuid; ref text; c jsonb; t0 timestamptz := pg_temp.t(0); paid int; bill uuid; r jsonb; chk uuid;
+  list text := '[]';
+begin
+  -- 1 open: held on every path, alerted once as held; the same owner's other payments are not
+  a := pg_temp.acct('rh1'); rf := pg_temp.owed_refund(a, 'rh1', 990076601); ref := pg_temp.buy_ref(a);
+  other := pg_temp.owed_refund(b, 'rh0', 990076600);
+  paid := (select amount_minor from billing.payment_attempts where reference = ref);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, t0, 'RH1');
+  perform pg_temp.ok('RH1 open: no claim', billing.claim_refund(rf, t0) is null);
+  perform pg_temp.ok('RH1 ... the job does not name it', not (billing.run(t0)->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf))));
+  perform pg_temp.ok('RH1 ... alerted as held', pg_temp.alert('refund_held', ref, t0));
+  perform pg_temp.ok('RH1 ... and only as held, however long', not pg_temp.alert('refund_failed', ref, t0 + interval '60 days') and pg_temp.alert('refund_held', ref, t0 + interval '60 days'));
+  perform pg_temp.ok('RH1 ... still held with no final notice', billing.claim_refund(rf, t0 + interval '60 days') is null);
+  perform pg_temp.ok('RH1 another payment''s refund is not held', billing.claim_refund(other, t0) is not null);
+  chk := (pg_temp.answer(billing.begin_attempt((billing.start_card_check(a, t0)->>'invoice')::uuid, 'card_page', t0)->>'reference', 'ok', t0, 'AUTH_rh')->>'refund')::uuid;
+  perform billing.record_dispute((select reference from billing.refunds where id = chk), 'charge.dispute.create', 'x', false, null, t0, 'RHC');
+  perform pg_temp.ok('RH1 a card check is never held', billing.claim_refund(chk, t0) is not null);
+  -- won: it goes, after a look at what is held
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'won', false, null, t0 + interval '1 day', 'RH1');
+  c := billing.claim_refund(rf, t0 + interval '1 day');
+  perform pg_temp.ok('RH1 won: claimed, asked first', (c->>'ask')::boolean);
+  perform pg_temp.eq('RH1 ... sent whole', billing.refund_checked(rf, 1, paid, '[]', t0)->>'send', paid::text);
+  perform billing.record_refund(rf, null, '766001', t0, 1);
+  perform pg_temp.ok('RH1 ... no longer alerted', not pg_temp.alert('refund_held', ref, t0));
+
+  -- 2 lost: not sent, closed, nothing owed for it
+  a := pg_temp.acct('rh2'); rf := pg_temp.owed_refund(a, 'rh2', 990076602); ref := pg_temp.buy_ref(a);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, t0, 'RH2');
+  -- the bank's refund is told as a refund too: not taken for ours
+  perform billing.record_refund_event(ref, 'processed', '766002', paid, null, t0);
+  perform pg_temp.eq('RH2 the bank''s own refund is not ours', (select status from billing.refunds where id = rf), 'due');
+  r := pg_temp.lose(ref, t0 + interval '1 day', 'RH2', paid);
+  perform pg_temp.eq('RH2 lost: counted towards the refund', r->>'action', 'refund_counted');
+  perform pg_temp.ok('RH2 ... nothing owed, plan runs', pg_temp.owed(a) is null and billing.account_state(a, t0 + interval '1 day')->>'state' = 'active');
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  perform pg_temp.eq('RH2 ... nothing sent', billing.refund_checked(rf, 1, paid, jsonb_build_array(jsonb_build_object('id', '766002', 'amount', paid, 'status', 'processed', 'dispute', true)), t0)::text, '{}');
+  perform pg_temp.eq('RH2 ... closed', (select status || ': ' || last_error from billing.refunds where id = rf), 'closed: paid back by the bank');
+  perform pg_temp.ok('RH2 ... for good, no alert, no refund email', billing.claim_refund(rf, t0 + interval '90 days') is null
+    and not pg_temp.alert('refund_held', ref, t0 + interval '90 days') and not pg_temp.alert('refund_failed', ref, t0 + interval '90 days')
+    and not exists (select 1 from public.email_queue where key = 'refund:' || rf));
+  perform billing.record_refund_event(ref, 'failed', '766003', paid, 'late', t0);
+  perform pg_temp.eq('RH2 ... a late failure does not open it', (select status from billing.refunds where id = rf), 'closed');
+  perform pg_temp.lose(ref, t0 + interval '2 days', 'RH2', paid);
+  perform pg_temp.ok('RH2 ... told again: nothing owed', pg_temp.owed(a) is null);
+
+  -- 3 a part lost: the rest goes, nothing owed
+  a := pg_temp.acct('rh3'); rf := pg_temp.owed_refund(a, 'rh3', 990076603); ref := pg_temp.buy_ref(a);
+  perform pg_temp.lose(ref, t0, 'RH3', 1000);
+  perform billing.claim_refund(rf, t0);
+  perform pg_temp.eq('RH3 a part lost: the rest is sent', billing.refund_checked(rf, 1, paid, '[]', t0)->>'send', (paid - 1000)::text);
+  perform billing.record_refund(rf, null, '766004', t0, 1);
+  perform billing.record_refund_event(ref, 'processed', '766004', paid - 1000, null, t0);
+  perform pg_temp.ok('RH3 ... and done, nothing owed', (select status = 'processed' from billing.refunds where id = rf) and pg_temp.owed(a) is null);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH3b', 500);
+  perform pg_temp.eq('RH3 a second loss after it went is owed', (select amount_minor::text from billing.invoices where id = pg_temp.owed(a)), '500');
+
+  -- 4 sent, then disputed and lost: asked how it ended
+  a := pg_temp.acct('rh4'); rf := pg_temp.owed_refund(a, 'rh4', 990076604); ref := pg_temp.buy_ref(a);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, null, '766005', t0, 1);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, t0, 'RH4');
+  perform pg_temp.ok('RH4 sent, then disputed: not asked about while open', billing.claim_refund(rf, t0 + interval '1 day') is null);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH4', paid);
+  perform pg_temp.ok('RH4 lost: nothing owed until it is known', pg_temp.owed(a) is null);
+  perform pg_temp.ok('RH4 ... the job asks', billing.run(t0 + interval '1 day')->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf)));
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  list := jsonb_build_array(jsonb_build_object('id', '766005', 'amount', paid, 'status', 'pending'))::text;
+  perform billing.refund_checked(rf, 2, paid, list::jsonb, t0 + interval '1 day');
+  perform pg_temp.eq('RH4 ... under way: waits an hour', (select status || (next_try_at = t0 + interval '25 hours')::text from billing.refunds where id = rf), 'pendingtrue');
+  perform billing.record_refund_event(ref, 'processed', '766005', paid, null, t0 + interval '2 days');
+  perform pg_temp.eq('RH4 both went: the second is owed', (select amount_minor::text from billing.invoices where id = pg_temp.owed(a)), paid::text);
+  perform billing.record_refund_event(ref, 'processed', '766005', paid, null, t0 + interval '2 days');
+  perform pg_temp.lose(ref, t0 + interval '3 days', 'RH4', paid);
+  perform pg_temp.eq('RH4 ... once', (select count(*)::text from billing.invoices where account = a and kind = 'owed'), '1');
+  -- ... and when it failed there instead
+  a := pg_temp.acct('rh5'); rf := pg_temp.owed_refund(a, 'rh5', 990076605); ref := pg_temp.buy_ref(a);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, null, '766006', t0, 1);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH5', paid);
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  perform billing.refund_checked(rf, 2, paid, jsonb_build_array(jsonb_build_object('id', '766006', 'amount', paid, 'status', 'failed')), t0);
+  perform pg_temp.ok('RH5 it failed: closed, not sent again, nothing owed', (select status = 'closed' from billing.refunds where id = rf) and pg_temp.owed(a) is null);
+
+  -- 6 lost and billed before the refund was owed: waits for that bill, then goes
+  a := pg_temp.acct('rh6'); perform pg_temp.member(a, 'rh6', 990076606); ref := pg_temp.buy_ref(a);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH6', paid);
+  bill := pg_temp.owed(a);
+  select billing.refund_rest(pa, a, 'stale', t0 + interval '1 day') into rf from billing.payment_attempts pa where pa.reference = ref;
+  perform pg_temp.ok('RH6 billed already: held, alerted', billing.claim_refund(rf, t0 + interval '1 day') is null and pg_temp.alert('refund_held', ref, t0 + interval '1 day'));
+  perform pg_temp.pay_page(bill, t0 + interval '2 days');
+  perform billing.claim_refund(rf, t0 + interval '2 days');
+  perform pg_temp.eq('RH6 ... the bill paid: it goes whole', billing.refund_checked(rf, 1, paid, jsonb_build_array(jsonb_build_object('id', '766007', 'amount', paid, 'status', 'processed', 'dispute', true)), t0)->>'send', paid::text);
+
+  -- 7 a dispute took money and no notice said so: nothing sent, alerted
+  a := pg_temp.acct('rh7'); rf := pg_temp.owed_refund(a, 'rh7', 990076607); ref := pg_temp.buy_ref(a);
+  update billing.refunds set tries = 1 where id = rf;
+  perform billing.claim_refund(rf, t0);
+  perform pg_temp.eq('RH7 no notice: nothing sent', billing.refund_checked(rf, 2, paid, jsonb_build_array(jsonb_build_object('id', '766008', 'amount', paid, 'status', 'processed', 'dispute', true)), t0)::text, '{}');
+  perform pg_temp.ok('RH7 ... alerted', pg_temp.alert('refund_failed', ref, t0));
+
+  -- 8 a payment of no account we hold
+  insert into billing.refunds (reference, reason, status, created_at, updated_at) values ('psh_rh8', 'unknown_account', 'due', t0, t0) returning id into rf;
+  perform billing.record_dispute('psh_rh8', 'charge.dispute.create', 'x', false, null, t0, 'RH8');
+  perform pg_temp.ok('RH8 no account: held too', billing.claim_refund(rf, t0) is null and pg_temp.alert('refund_held', 'psh_rh8', t0));
+  perform billing.record_dispute('psh_rh8', 'charge.dispute.resolve', 'lost', true, 4900, t0, 'RH8');
+  perform billing.claim_refund(rf, t0);
+  perform billing.refund_checked(rf, 1, 4900, '[]', t0);
+  perform pg_temp.eq('RH8 ... lost: closed', (select status from billing.refunds where id = rf), 'closed');
+end $$;
+
 -- LG1 (Sol 1) a renewal paid while money taken back is unpaid does not end past due
 do $$
 declare a uuid := pg_temp.acct('lg1'); pe timestamptz; ren text; r jsonb;

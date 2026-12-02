@@ -334,6 +334,26 @@ T.refundClaim = async () => {
     const h = await mock('/hand-refund', { reference: ref, amount: 30 });
     await L.hook({ event: 'refund.processed', data: { id: h.id, status: 'processed', amount: '30', transaction_reference: ref } });
     await L.verify(e, ref);
+    // SOLAR-766: an owed refund while its payment is in a dispute, through the notices
+    const dsp = (ref, id, status, amount, evn) => L.hook({ event: evn, data: { id, status, refund_amount: amount, currency: 'ZAR', transaction: { reference: ref, amount: 4900 } } });
+    const owedOn = async (s) => {          // a bill paid twice: the second payment is owed back, its first send lost before it left
+      const n = await paid(s);
+      const r2 = L.rows(n).tries[0].ref;
+      q(`select billing.refund_rest(pa, '${L.acc(n)}', 'stale', now()) from billing.payment_attempts pa where pa.reference = '${r2}'`);
+      return [n, r2, 660000 + ++plantSeq];
+    };
+    const [w, wref, wid] = await owedOn('rf-won');
+    await dsp(wref, wid, 'awaiting-merchant-feedback', 0, 'charge.dispute.create');
+    await runFor();
+    check('RF6', 'dispute open: not sent', (await held(wref)).length === 0 && row(w).st === 'due', { held: await held(wref), row: row(w) });
+    await dsp(wref, wid, 'won', 0, 'charge.dispute.resolve');
+    await runFor();
+    check('RF6b', 'won: sent, once', (await held(wref)).length === 1 && row(w).st === 'pending', { held: await held(wref), row: row(w) });
+    const [l, lref, lid] = await owedOn('rf-bank');
+    await dsp(lref, lid, 'awaiting-merchant-feedback', 0, 'charge.dispute.create');
+    await dsp(lref, lid, 'lost', 4900, 'charge.dispute.resolve');
+    await runFor();
+    check('RF7', 'lost: not sent, closed, nothing owed', (await held(lref)).length === 0 && row(l).st === 'closed' && !(L.rows(l).inv || []).some((i) => i.kind === 'owed'), { held: await held(lref), row: row(l), inv: L.rows(l).inv });
     check('RF5', 'a part sent back by hand first: only the rest goes', (await held(ref)).map((x) => x.amount).join() === `30,${all - 30}`, await held(ref));
   } finally { await mock('/control', { refundTwice: false, refundMs: 0, refundDrop: 0, list5xx: 0 }); }
 };

@@ -35,7 +35,7 @@ begin
   -- refunds still to send: only named here, each claimed just before it is sent (claim_refund)
   select coalesce(jsonb_agg(jsonb_build_object('refund', id, 'reference', reference)), '[]') into refunds from (
     select r2.id, r2.reference from billing.refunds r2
-     where r2.status in ('due', 'failed', 'sending') and billing.refund_sendable(r2, p_at)
+     where (r2.status in ('due', 'failed', 'sending') or (r2.status = 'pending' and r2.bank_back <> '{}')) and billing.refund_sendable(r2, p_at)
      order by r2.next_try_at nulls first, r2.created_at limit 200) x;
   return jsonb_build_object('verify', verify, 'charges', charges, 'refunds', refunds, 'steps', steps);
 end $function$;

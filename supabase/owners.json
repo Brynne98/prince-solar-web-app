@@ -118,6 +118,7 @@
    "writers": [
     "supabase/schemas/functions/billing/apply_payment.sql",
     "supabase/schemas/functions/billing/claim_refund.sql",
+    "supabase/schemas/functions/billing/record_dispute.sql",
     "supabase/schemas/functions/billing/record_refund.sql",
     "supabase/schemas/functions/billing/record_refund_event.sql",
     "supabase/schemas/functions/billing/refund_checked.sql",

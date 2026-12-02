@@ -445,3 +445,17 @@ does not change with the site's domain.
 | `.github/workflows/secrets-guard.yml` + `.gitleaks.toml` | fails if a secret is anywhere in the repo or its history |
 
 Project ref `pmakzojwhouamawgszrc` · app https://app.princesolarhub.com, showcase https://princesolarhub.com, on Cloudflare Pages (SOLAR-86, SOLAR-116) · GitHub Pages switched off (SOLAR-110)
+
+## A refund held by a dispute with no final notice (SOLAR-766)
+
+The refund waits and the `refund_held` check stays open (mailed once) until the dispute's end is
+known. It never ends on its own. If Paystack's notice never comes, look the dispute up in the Paystack
+dashboard and record how it ended, under its own id (`lost` true only when the bank took the money;
+amount in cents):
+
+```sql
+select billing.record_dispute('<payment reference>', 'charge.dispute.resolve', 'won', false, null, now(), '<dispute id>');
+select billing.record_dispute('<payment reference>', 'charge.dispute.resolve', 'lost', true, <amount>, now(), '<dispute id>');
+```
+
+Won: the next daily run sends the refund. Lost: it sends the rest, or closes it.

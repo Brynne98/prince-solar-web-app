@@ -132,7 +132,7 @@ Deno.test("each new failed refund or stuck payment is a check of its own, with n
   const open = { [one[0]]: { failing: true, since: base.now } };
   eq(pick(judge({ ...base, billing: [], checks: open }), one[0])?.failing, false, "cleared");
   eq(pick(judge({ ...base, billing: null, checks: open }), one[0]), undefined, "not read: kept");
-  for (const kind of ["attempt_pending", "event_unprocessed", "offer_over_cap", "job_quiet"]) {
+  for (const kind of ["refund_held", "attempt_pending", "event_unprocessed", "offer_over_cap", "job_quiet"]) {
     eq(names(judge({ ...base, billing: [{ kind, ref: "a" }, { kind, ref: "b" }] })).length, 2, kind);
   }
 });

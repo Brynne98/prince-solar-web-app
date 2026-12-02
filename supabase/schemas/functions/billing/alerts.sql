@@ -12,8 +12,13 @@ AS $function$
     select jsonb_build_object('kind', 'refund_failed', 'ref', r.reference, 'id', r.id, 'tries', r.tries, 'error', r.last_error)
       from billing.refunds r
      -- one being sent again is still the failed one (SOLAR-759); owed over a day: the job never sent it
-     where r.status = 'failed' or (r.status = 'sending' and (r.tries > 1 or r.last_error is not null))
-        or (r.status in ('due', 'sending') and r.created_at <= p_at - interval '26 hours')
+     where (r.status = 'failed' or (r.status = 'sending' and (r.tries > 1 or r.last_error is not null))
+            or (r.status in ('due', 'sending') and r.created_at <= p_at - interval '26 hours'))
+       and not billing.refund_held(r)
+    union all
+    -- owed, and held by a dispute on its payment (SOLAR-766)
+    select jsonb_build_object('kind', 'refund_held', 'ref', r.reference, 'id', r.id, 'since', r.created_at)
+      from billing.refunds r where r.status in ('due', 'failed', 'sending') and billing.refund_held(r)
     union all
     -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry
     -- moves not_before on, so a row that keeps failing would never look an hour late. A "back"

@@ -64,7 +64,8 @@ Deno.test("the daily run charges 5,000+ renewals at 7.5 s a charge", async () =>
 Deno.test("a refund look-up that can't be trusted throws: nothing is sent on it (SOLAR-765)", () => {
   const tx = { id: 9, reference: "psh_a", amount: 4900 };
   const r = { id: 1, transaction: 9, amount: 4900, status: "Pending" };
-  assertEquals(heldRefunds("psh_a", tx, [r]), { paid: 4900, listed: [{ id: "1", amount: 4900, status: "pending" }] });
+  assertEquals(heldRefunds("psh_a", tx, [r]), { paid: 4900, listed: [{ id: "1", amount: 4900, status: "pending", dispute: false }] });
+  assertEquals(heldRefunds("psh_a", tx, [{ ...r, dispute: 20 }]).listed[0].dispute, true);
   assertEquals(heldRefunds("psh_a", tx, []).listed, []);
   const bad: [Record<string, unknown>, unknown][] = [
     [{ ...tx, reference: "psh_b" }, []], [{ ...tx, id: undefined }, []], [{ ...tx, amount: 0 }, []], [tx, null],

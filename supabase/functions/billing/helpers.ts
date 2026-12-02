@@ -62,7 +62,8 @@ export function heldRefunds(reference: string, tx: Record<string, unknown>, list
     const amount = whole(x?.amount), id = whole(x?.id);
     if (String(x?.transaction?.id ?? x?.transaction) !== String(txId)) throw bad("a refund of another payment");
     if (!amount || !id || typeof x.status !== "string") throw bad("a refund with no sum, id or status");
-    return { id: String(id), amount, status: x.status.toLowerCase() };
+    // made by a dispute (the bank's money back), not by us
+    return { id: String(id), amount, status: x.status.toLowerCase(), dispute: !!x.dispute };
   });
   return { paid, listed };
 }

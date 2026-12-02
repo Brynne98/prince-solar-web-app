@@ -47,7 +47,7 @@ export const MSG_STUCK_MS = 5 * 60_000;
 type BillingAlert = { kind: string; ref: string } & Record<string, unknown>;
 // Money lists, and the jobs: each item listed is a check of its own, so a new one is mailed while older
 // ones are open (SOLAR-759). Named by a hash: payment references and ids stay out of the email.
-export const BY_ITEM = ["attempt_pending", "refund_failed", "event_unprocessed", "offer_over_cap", "job_quiet"];
+export const BY_ITEM = ["attempt_pending", "refund_failed", "refund_held", "event_unprocessed", "offer_over_cap", "job_quiet"];
 const itemCheck = (a: BillingAlert) =>
   `billing:${a.kind}#${createHash("sha256").update(String(a.id ?? a.ref)).digest("hex").slice(0, 16)}`;
 // Every other kind billing.alerts() can list, so each one also recovers when its list empties.
