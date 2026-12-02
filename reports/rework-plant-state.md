@@ -86,7 +86,7 @@ The plant and the login show the same reason.
 - No screen uses the viewer's clock. The `localDateStr` uses are removed.
 
 **D2. Midnight**
-- At the plant's midnight, today's figures show a dash at once, then real values from the first reading.
+- At the plant's midnight the figures show the loading bar at once, then real values from the first reading (SOLAR-753; a dash before). A plant that isn't sending shows a dash once its new day's answer is in.
 - The today graph shows an empty 00:00 to 24:00 day at once: no skeleton, no "Collecting".
 
 **D3. Today's figures**

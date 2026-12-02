@@ -205,6 +205,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `EqSpark` | A small day chart in a tile: `vals` as `[minute, value]`, `lo`/`hi`, a `stroke` (with `fill` for an area) or `heat` for the temperature shading, `outages` shaded red (SOLAR-397). |
 | `EqMore` | Rows folded under "More detail" (a native `details`); rows with no value are left out. |
 | `scaleParts`, `totalTile`, `changePct`, `PERIODS` | Shared maths and pieces behind the Solar, Home and Grid tabs. |
+| `todayComing(snap)` | Today's figures are on their way: show the loading bar, not a dash (SOLAR-753). |
 
 ## Edge function sending (`supabase/functions/_shared`)
 

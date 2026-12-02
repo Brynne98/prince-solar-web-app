@@ -1428,12 +1428,12 @@ function Setup({ links, acct }) {
 }
 
 // The snapshot as it reads the moment the plant's day turns, before the new day's first answer
-// (D2): no figures for today and no trends.
+// (D2): no figures and no trends; the cards show their loading bar until that answer (SOLAR-753).
 const TODAY_KEYS = ['pvToday', 'loadToday', 'gridFromToday', 'gridToToday', 'battChgToday', 'battDischgToday', 'savedToday', 'independenceToday'];
-function dayTurned(s) {
+export function dayTurned(s) {
   const a = { ...s.aggregate };
   TODAY_KEYS.forEach(k => { a[k] = null; });
-  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null } };
+  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null, figures: null } };
 }
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
@@ -1515,7 +1515,7 @@ function App({ links }) {
   // every login of the plant refused: the server's reason (SOLAR-705 R3). Nothing is fetched,
   // so its history load is not "in progress" (SOLAR-373).
   const loginCut = rawSnap?.state?.reason === 'login_refused';
-  // the plant's midnight passed and its answer is still yesterday's: a dash at once (D2); a
+  // the plant's midnight passed and its answer is still yesterday's: the loading bar at once (D2); a
   // failed refresh rides on the snapshot, so every status line reads it (SOLAR-603)
   const snap = React.useMemo(() => {
     if (!rawSnap) return rawSnap;

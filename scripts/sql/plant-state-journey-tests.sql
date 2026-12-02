@@ -1043,6 +1043,42 @@ begin
     and (s->'figures'->'year'->>'pv')::numeric >= 300 and (s->'figures'->'week'->>'pv')::numeric < 300, s->>'figures');
 end $$;
 
+-- SOLAR-753
+do $$
+declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); d date := public.today_tz((select tz.z from tz)); s jsonb;
+        m0 date := date_trunc('month', d)::date; p bigint := pg_temp.plant('990753001', 'Month'); q bigint := pg_temp.plant('990753002', 'Turn');
+        was numeric;
+begin
+  -- an older month's row corrected with a stamp older than the newest month's
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+  values (p, 'month', (m0 - interval '1 month')::date, 300, 200, 50, 0, 0, 0, pg_temp.at(t)),
+         (p, 'month', (m0 - interval '2 months')::date, 300, 200, 50, 0, 0, 0, pg_temp.at(t - 90000));
+  s := pg_temp.st(p, t);
+  was := (s->'figures'->'lifetime'->>'pv')::numeric;
+  update public.plant_energy set pv_kwh = 340, synced_at = pg_temp.at(t - 3600)
+   where plant_id = p and bucket = 'month' and period = (m0 - interval '2 months')::date;
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-753 an older month''s correction reaches lifetime', was = 600 and (s->'figures'->'lifetime'->>'pv')::numeric = 640,
+    format('%s then %s', was, s->'figures'->'lifetime'->>'pv'));
+  -- a save begun before midnight waits for the plant's lock; the job has built the new day, with
+  -- nothing read yesterday yet. The save brings yesterday's minutes and is built at the job's
+  -- moment: it is the new day's build, so yesterday's row is its to make
+  delete from plants.now where plant = q;
+  perform plants.now_save(q, pg_temp.at(d0 + 5));                         -- the job
+  perform pg_temp.am(q, m, 6000, 3000, 0) from generate_series(d0 - 3600, d0 - 60, 60) m;
+  s := plants.now_save(q, pg_temp.at(d0 - 2), false, false);               -- the save begun at 23:59:58
+  perform pg_temp.ok('SOLAR-753 a save begun before midnight and built after it has yesterday''s row',
+    s->>'day' = d::text and (s->'figures'->'days'->0->>1)::numeric = 6, (s->'figures'->>'days'));
+  if extract(isodow from d) > 1 then
+    perform pg_temp.ok('SOLAR-753 ... and yesterday in the week', (s->'figures'->'week'->>'pv')::numeric = 6, s->'figures'->>'week');
+  end if;
+  -- built before midnight, so no new day yet: yesterday's row is left until the day turns
+  delete from plants.day_energy where plant_id = q; delete from plants.now where plant = q;
+  s := plants.now_save(q, pg_temp.at(d0 - 2));
+  perform pg_temp.ok('SOLAR-753 a build before midnight makes no row for the day it is in',
+    s->>'day' = (d - 1)::text and not exists (select 1 from plants.day_energy e where e.plant_id = q and e.day = d - 1));
+end $$;
+
 -- ---------------------------------------------------------------------------------------------
 -- D5: missing readings
 -- ---------------------------------------------------------------------------------------------

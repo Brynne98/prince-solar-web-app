@@ -13,6 +13,7 @@ import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount,
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
+import { todayBehind } from './plant-store.mjs';
 
 
 const FsEnterIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" /></svg>;
@@ -308,13 +309,14 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const isAgg = period === 'week' || period === 'month' || period === 'year' || period === 'lifetime';
   // a week to a lifetime: the server's figures, as the Solar, Home and Grid tabs show them (SOLAR-715)
   const heavy = isAgg ? figs(snap)?.[period] || null : null;
-  const pending = isAgg && !heavy;
+  const pending = isAgg ? !heavy : todayComing(snap);
   const rate = snap.config?.tariffImport ?? 0;
   const rateExp = snap.config?.tariffExport ?? 0;
   // remembered for the skeleton, which draws before the plant's settings arrive
   React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 || rateExp > 0 ? '1' : '0'); } catch (e) {} }, [rate, rateExp]);
   let pPv, pLoad, pImp, pExp;
-  // today's figures are the server's (D3); null before the day's first reading, a dash (D2)
+  // today's figures are the server's (D3); null before the day's first reading: a dash, or the
+  // loading bar while the plant is sending (SOLAR-753)
   if (period === 'today') { pPv = a.pvToday; pLoad = a.loadToday; pImp = hasGrid ? a.gridFromToday : 0; pExp = hasGrid ? a.gridToToday : 0; }
   // stored import even when the grid is off now: a year or lifetime still holds the
   // months it was on (SOLAR-418)
@@ -502,6 +504,8 @@ function kwhPair(a, b, sep) {
 // SOLAR-715: every energy figure is the server's, from one function (plants.now_figures, in
 // the plant's answer): a period's totals, flows, saved and independence, and the last 30 days.
 const figs = (snap) => snap.state?.figures || null;
+// today's figures are on their way: the new day's answer has not come (App's dayTurned), or it has no reading yet
+const todayComing = (snap) => !figs(snap) || todayBehind(snap.state);
 // a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer
 const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, figs(snap)?.[k]?.[key] ?? null]));
 const FIG_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
@@ -618,11 +622,12 @@ const HIST_LOADING = 'Still loading history';
 const histLoading = () => syncProgress(plantNow.sync) != null;
 const PAST_TODAY = ['THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME'];
 // none: no reading yet, so a missing figure is a dash, not a load that never ends (SOLAR-623).
-// TODAY with no figure has no reading today yet: a dash too, not a shimmer all day (SOLAR-648).
+// TODAY with no figure has no reading today yet: a dash too, not a shimmer all day (SOLAR-648),
+// unless it is on its way (coming: todayComing).
 // The other periods are null only while their days load.
-const totalTile = (accent) => (label, v, sub, none, info) => {
+const totalTile = (accent, coming) => (label, v, sub, none, info) => {
   const [n, u] = fmtEnergyParts(v);
-  const noToday = v == null && label === 'TODAY';
+  const noToday = v == null && label === 'TODAY' && !coming;
   return <StatTile label={label} info={info} value={n} unit={u} accent={accent} loading={v == null && !none && !noToday}
     sub={none && v == null ? WAITING : noToday ? 'No readings today' : PAST_TODAY.includes(label) && histLoading() ? HIST_LOADING : sub || NBSP} />;
 };
@@ -1121,7 +1126,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   const tot = periodFig(snap, 'pv');
   // Every tile keeps its second line, empty or not: the trends and the since-date land after
   // the totals, and a row whose tiles had none yet was 29px short until they did.
-  const tile = totalTile(CC.pv);
+  const tile = totalTile(CC.pv, todayComing(snap));
   const trend = (k, word) => periodTrend(snap, k, 'pv', word);
   const kwp = cfg.systemKwp;
   React.useEffect(() => { try { localStorage.setItem('synsynk.kwpSet', kwp > 0 ? '1' : '0'); } catch (e) {} }, [kwp]);
@@ -1226,7 +1231,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
   const tot = periodFig(snap, 'load');
-  const tile = totalTile(CC.load);
+  const tile = totalTile(CC.load, todayComing(snap));
   // less used is better, as on Grid
   const trend = (k, word) => periodTrend(snap, k, 'load', word, true);
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
@@ -1334,7 +1339,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // Today is the logger's own integral, as Live's Imported tile uses: one inverter's CT on a
   // two-inverter plant reads nothing, so the inverters' own counters undercount.
   const tot = periodFig(snap, 'imp');
-  const tile = totalTile(CC.grid);
+  const tile = totalTile(CC.grid, todayComing(snap));
   const trend = (k, word) => periodTrend(snap, k, 'imp', word, true);
   // Any power out is exporting, as Live's Grid box says (no deadband, 2026-11-07; SOLAR-628)
   const exporting = a.gridPower < 0;
@@ -3421,4 +3426,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
+export { totalTile, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
