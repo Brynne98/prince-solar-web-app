@@ -113,7 +113,8 @@ function sharedAsk(name, ms, rk, ask) {
 // user's first loads asked for the last user's plant and got 403s (SOLAR-442).
 sb.auth.onAuthStateChange((event) => {
   if (event !== 'SIGNED_OUT') return;
-  window.CURRENT_PLANT = null; plantNow.currency = 'ZAR'; plantNow.tz = null; plantTurn += 1;
+  window.CURRENT_PLANT = null; plantTurn += 1;
+  Object.assign(plantNow, { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [] });
   for (const k in shared) delete shared[k];
 });
 const MIN5 = 5 * 60000;
@@ -411,7 +412,13 @@ async function fetchMe() {
 // ---- the account (SOLAR-641) ------------------------------------------------
 // Its state, plans, prices, plants chosen and bills, all worked out on the server
 // (api_account_state, 0247). Screens read it through useAccount (link.jsx).
-const fetchAccountState = () => must(sb.rpc('api_account_state'), null, 'RPC api_account_state failed');
+// Its stamp is the first server time the page hears (SOLAR-769), before any plant's answer.
+const fetchAccountState = async () => {
+  const sent = Date.now();
+  const a = await must(sb.rpc('api_account_state'), null, 'RPC api_account_state failed');
+  serverClock.heard(Date.parse(a?.at), sent, Date.now());
+  return a;
+};
 // The whole list of chosen plants; the server checks the places, the free week and the plan.
 const saveChosenPlants = (ids) => must(sb.rpc('api_choose_plants', { p_plants: ids }), null, 'RPC api_choose_plants failed')
   .then(a => { if (a) reloadAccount(); return a; });

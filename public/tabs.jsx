@@ -1389,7 +1389,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // band was (SOLAR-432). A refresh of the same day doesn't fade.
   const shownChart = React.useRef(null);
   const newDay = !!day && pick.isToday && !points.length; // nothing read yet: no band to wait for (SOLAR-769)
-  if (day && !dim['aria-busy'] && (!offPending || newDay)) shownChart.current = { date: pick.date, word: dayWord, points: noReadings ? [] : points, outages, noReadings, blank: newDay && !noReadings };
+  if (day && !dim['aria-busy'] && (!offPending || newDay)) shownChart.current = { date: pick.date, word: dayWord, points: noReadings ? [] : points, outages: newDay ? [] : outages, noReadings, blank: newDay && !noReadings };
   const chart = shownChart.current;
   const chartFaded = chart && chart.date !== pick.date;
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
@@ -2018,6 +2018,8 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
   }, [refreshKey, plantNow.day]);
+  // the plant's midnight: yesterday's are not today's while the new day's load
+  React.useEffect(() => () => { setHist(null); setGridDay(null); }, [plantNow.day]);
   // Simple or Detailed is this viewer's own choice, kept across visits
   const [view, setView] = React.useState(() => { try { return localStorage.getItem('synsynk.eqView') === 'detailed' ? 'detailed' : 'simple'; } catch (e) { return 'simple'; } });
   const pickView = (v) => { setView(v); try { localStorage.setItem('synsynk.eqView', v); } catch (e) {} };

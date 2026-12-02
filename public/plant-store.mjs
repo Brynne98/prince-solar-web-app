@@ -165,8 +165,8 @@ export function createPlantStore(io, clock) {
     const failed = live?.e && !io.isStale(live.e);
     if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; io.saved(live.v); }
     else if (failed) { fails += 1; if (w.spin || fails >= 2) patch.err = live.e.message || 'failed'; }
-    // a series asked for before the plant's midnight is yesterday's
-    const series = day?.v && turn === turns ? day.v : null;
+    // a series shows only on its own day (dayPatch); one with no date, only with no midnight since its ask
+    const series = day?.v && (day.v.date || turn === turns) ? day.v : null;
     if (live?.v || s.snap) Object.assign(patch, dayPatch(live?.v || s.snap, series));
     else if (series) patch.today = series;
     if (notifs?.v) patch.notifs = notifs.v;
@@ -199,7 +199,7 @@ export function createPlantStore(io, clock) {
     const fit = [series, s.today].find(d => d && (!day || !d.date || d.date === day));
     const empty = day && (series || s.today || past || todayBehind(st));
     if (day !== shown) { shown = day; io.setDay(day); }
-    return { turned: past ? st.nextMidnight : s.turned, today: fit || (empty ? io.emptyDay(day) : null) };
+    return { turned: past ? st.nextMidnight : null, today: fit || (empty ? io.emptyDay(day) : null) };
   }
   // The plant's midnight: looked at again every 10 s, as a timer stops while the device sleeps and
   // its clock can be moved, and at the midnight itself.
