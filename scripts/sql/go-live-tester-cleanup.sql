@@ -13,7 +13,7 @@
 -- Refuses as a whole, and says why, when a pick or its effect touches plants 538820 or 495944 or logins
 -- d0adadfe, ac230374, 8b2d208c; when a test login is not on a test account, or lists a real plant;
 -- when anything else still reaches a test plant; when a picked account has a payment under way, money
--- owed, an open dispute, or a plan that renews.
+-- owed, an open dispute, or a paid plan running (also one cancelled that has days left).
 --
 -- One statement, so all or nothing. The DRY RUN is the default: it does the whole job, then ends with
 -- the error "DRY RUN, nothing changed", which undoes it and shows the report. For real, on a say-so only:
@@ -47,6 +47,7 @@ declare
   kept_before text;
   kept_after text;
   logins uuid[];
+  accounts uuid[];
   plant_ids bigint[];
   bad text;
   code text;
@@ -68,10 +69,18 @@ begin
   -- a billing run waits, so no plan or payment changes between the checks and the deletes
   perform pg_advisory_xact_lock_shared(3, 0);
 
-  -- each login's lock before any account's, in id order, as the app takes them
+  -- locked before anything is read, in the app's order (logins, accounts, plants, each by id): a link,
+  -- a claim or a choice under way ends first, and a new one waits until this is over
   for r in select l.id from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock' order by l.id loop
     perform pg_advisory_xact_lock(1, hashtext(r.id::text));
   end loop;
+  accounts := array(select a.id from billing.accounts a
+                     where a.id in (select l.account from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock')
+                        or a.id in (select s.account from billing.seats s join plants.plants p on p.id = s.plant where p.brand = 'mock' and s.closed_at is null)
+                     order by a.id);
+  for r in select x.id from unnest(accounts) x(id) loop perform billing.lock_account(r.id); end loop;
+  perform billing.lock_plants(array(select p.id from plants.plants p where p.brand = 'mock'));
+
   logins := array(select l.id from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock' order by l.id);
   execute todo_sql into plant_ids;
   if cardinality(logins) = 0 and cardinality(plant_ids) = 0 then
@@ -97,24 +106,22 @@ begin
       where lp.login = any (logins) and p.brand <> 'mock'
     union all select 'test plant ' || lp.plant || ' is on another login, ' || lp.login from plants.login_plants lp join plants.plants p on p.id = lp.plant
       where p.brand = 'mock' and not (lp.login = any (logins))
+    union all select 'login ' || i.account_id || ' is on an inverter of plant ' || coalesce(i.plant_id::text, '?') from private.inverters i
+      where i.account_id = any (logins) and i.plant_id not in (select p.id from plants.plants p where p.brand = 'mock')
+    union all select 'a login is new: do it again' where exists (select 1 from plants.logins l where l.id = any (logins) and not (l.account = any (accounts)))
     union all select 'test plant ' || c.plant || ' is claimed' from plants.claims c join plants.plants p on p.id = c.plant where p.brand = 'mock'
     ) x);
   if bad is not null then raise exception 'REFUSED, nothing changed: %', bad; end if;
 
-  -- each account in id order, as the app locks them; then what its money says
-  for r in select distinct a.id from billing.accounts a
-            where a.id in (select l.account from plants.logins l where l.id = any (logins))
-               or a.id in (select s.account from billing.seats s join plants.plants p on p.id = s.plant where p.brand = 'mock' and s.closed_at is null)
-            order by a.id loop
-    perform billing.lock_account(r.id);
+  -- what each account's money says
+  for r in select x.id from unnest(accounts) x(id) loop
     bad := concat_ws('; ', bad,
       case when billing.charge_open(r.id, now()) then 'account ' || r.id || ': a payment is under way' end,
       case when exists (select 1 from billing.invoices i where i.account = r.id and i.kind = 'owed' and i.status = 'open')
            then 'account ' || r.id || ': money is owed' end,
       case when exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = r.id and pa.dispute_open)
            then 'account ' || r.id || ': a dispute is open' end,
-      case when exists (select 1 from billing.subscriptions s where s.account = r.id and s.status in ('active', 'past_due') and not s.cancel_at_period_end)
-           then 'account ' || r.id || ': a plan renews, cancel it first' end);
+      case when (billing.account_status(r.id, now())).sub is not null then 'account ' || r.id || ': a paid plan is running' end);
     bad := nullif(bad, '');
   end loop;
   if bad is not null then raise exception 'REFUSED, nothing changed: %', bad; end if;
@@ -135,7 +142,6 @@ begin
   bad := (select string_agg('test plant ' || s.plant || ' is still chosen by account ' || s.account, '; ')
             from billing.seats s join plants.plants p on p.id = s.plant where p.brand = 'mock' and s.closed_at is null);
   if bad is not null then raise exception 'REFUSED, nothing changed: %', bad; end if;
-  perform billing.lock_plants(plant_ids);
   for r in select x.id from unnest(plant_ids) x(id) order by x.id loop
     perform billing.purge_now(r.id, clock_timestamp());
     perform plants.purge(r.id);

@@ -7,7 +7,8 @@
 // Exit 0: every check passed. Exit 1: a check failed or the SQL broke.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { REPO, psql } from './local-db.mjs';
+import { spawn } from 'node:child_process';
+import { REPO, psql, PSQL, DB_ARGS, ENV } from './local-db.mjs';
 
 const SCRIPT = readFileSync(path.join(REPO, 'scripts/sql/go-live-tester-cleanup.sql'), 'utf8');
 let failed = 0;
@@ -124,9 +125,9 @@ function seed() {
      where l.user_id = any (${USERS}) on conflict do nothing;
     update billing.accounts set trial_started_at = now() - interval '1 hour', trial_ends_at = now() + interval '6 days' where user_id in ('${U(5)}', '${U(2)}');
     update billing.accounts set trial_started_at = now() - interval '40 days', trial_ends_at = now() - interval '33 days' where user_id = '${U(1)}';
-    -- the paying account, with its bill and payment; a test account with a cancelled plan and its own payment
+    -- the paying account, with its bill and payment; a test account whose cancelled plan is over, with its own payment
     with s as (insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end, cancel_at_period_end)
-        select billing.account_of(u), 'home', 'ZAR', 'month', 9900, 'active', now() - interval '3 days', 1, now() - interval '3 days', now() + interval '27 days', c
+        select billing.account_of(u), 'home', 'ZAR', 'month', 9900, 'active', now() - interval '40 days', 1, now() - case when c then interval '40 days' else interval '3 days' end, now() + case when c then interval '-10 days' else interval '27 days' end, c
           from (values ('${U(4)}'::uuid, false), ('${U(3)}'::uuid, true)) v(u, c) returning id, account),
       i as (insert into billing.invoices (account, subscription, kind, status, plan, interval, amount_minor, currency, created_at, paid_at)
         select account, id, 'purchase', 'paid', 'home', 'month', 9900, 'ZAR', now() - interval '3 days', now() - interval '3 days' from s returning id, account),
@@ -164,7 +165,9 @@ refuses('a test login that lists a real plant', `insert into plants.login_plants
 refuses('a test plant on a real login', `insert into plants.login_plants (login, plant) select '${REAL[0]}', id from plants.plants where vendor_id = 't750-mock-1'`, /is on another login/);
 refuses('a claimed test plant', `insert into plants.claims (account, plant) select billing.account_of('${U(5)}'), id from plants.plants where vendor_id = 't750-mock-1'`, /is claimed/);
 refuses('a test plant chosen with no login', `insert into billing.seats (account, plant, chosen_at) select billing.account_of('${U(5)}'), id, now() from plants.plants where vendor_id = 't750-mock-1'`, /is still chosen/);
-refuses('a tester\'s plan that renews', `update billing.subscriptions set cancel_at_period_end = false where account = billing.account_of('${U(3)}')`, /a plan renews/);
+refuses('a tester\'s plan that renews', `update billing.subscriptions set cancel_at_period_end = false, period_end = now() + interval '5 days' where account = billing.account_of('${U(3)}')`, /a paid plan is running/);
+refuses('a tester\'s cancelled plan with days left', `update billing.subscriptions set period_end = now() + interval '5 days' where account = billing.account_of('${U(3)}')`, /a paid plan is running/);
+refuses('a test login on a real plant\'s inverter', `update private.inverters set account_id = ${mockLogin} where plant_id = 990750003`, /is on an inverter of plant 990750003/);
 refuses('a tester\'s payment under way', `update billing.payment_attempts set status = 'unknown', channel = 'saved_card', created_at = now()
   where invoice in (select id from billing.invoices where account = billing.account_of('${U(3)}'))`, /a payment is under way/);
 refuses('a tester\'s open dispute', `update billing.payment_attempts set dispute_open = true
@@ -199,6 +202,21 @@ const again = cleanup();
 check(again.ok && /Nothing to do/.test(again.text) && all() === all2, 'a second run does nothing', again.text.slice(0, 200));
 const againCode = cleanup(dry.code);
 check(againCode.ok && /Nothing to do/.test(againCode.text) && all() === all2, '... also with the old code');
+
+// ---- a link under way when the clean-up starts: it waits for the link, then refuses (the plant is on a new login)
+seed();
+const before = all();
+const linking = spawn(PSQL, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', ...DB_ARGS], { env: ENV });
+const linked = new Promise((ok) => linking.on('close', ok));
+linking.stdin.end(`begin; select id from plants.plants where vendor_id = 't750-mock-1' for update;
+  insert into plants.logins (id, account, user_id, brand, username) values ('00000750-0000-4000-8000-0000000000bb', billing.account_of('${U(5)}'), '${U(5)}', 'mock', 'late@mock');
+  insert into plants.login_plants (login, plant) select '00000750-0000-4000-8000-0000000000bb', id from plants.plants where vendor_id = 't750-mock-1';
+  select pg_sleep(2); commit;`);
+await new Promise((ok) => setTimeout(ok, 700));
+const raced = cleanup();
+await linked;
+check(!raced.ok && /REFUSED/.test(raced.text) && /a login is new|not on a test account/.test(raced.text), 'a link under way: the clean-up waits for it, then refuses', raced.text.slice(0, 300));
+check(before !== all() && q(`select count(*) from private.history_delete_queue q where q.plant_id in ${IDS.plant('mock')}`) === '0', '... no reading is listed for delete');
 
 clean();
 setLetGo(letGo);

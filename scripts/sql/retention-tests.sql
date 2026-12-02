@@ -35,14 +35,17 @@ select case when :'job' = '' then 'select 1' else :'job' end as job \gset
 :job ;
 select pg_temp.ok('E1 rows over 364 days go, newer rows stay', pg_temp.left_errors() = 'd-keep e-keep', pg_temp.left_errors());
 
--- E2: more rows than one batch: all go; a second run changes nothing; no browser role can run it
+-- E2: more rows than one batch: all go in one run; a second run changes nothing; no browser role can run it
 call pg_temp.many();
 select to_regprocedure('private.client_errors_trim(integer)') is not null as has_trim \gset
 \if :has_trim
   call private.client_errors_trim(7);
-  call private.client_errors_trim(7);
 \endif
 select pg_temp.ok('E2 four batches of 7: none left, newer rows stay', pg_temp.left_errors() = 'd-keep e-keep', pg_temp.left_errors());
+\if :has_trim
+  call private.client_errors_trim(7);
+\endif
+select pg_temp.ok('E2 a second run changes nothing', pg_temp.left_errors() = 'd-keep e-keep', pg_temp.left_errors());
 select pg_temp.ok('E2 no browser role can run it', :'has_trim'::boolean
   and not has_function_privilege('anon', to_regprocedure('private.client_errors_trim(integer)'), 'execute')
   and not has_function_privilege('authenticated', to_regprocedure('private.client_errors_trim(integer)'), 'execute'));
