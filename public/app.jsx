@@ -34,8 +34,8 @@ const readAgo = (t, now) => now - t > 36 * 3600e3
   ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: plantNow.tz || undefined }) + ', ' + fmtTime(new Date(t))
   : fmtTime(new Date(t));
 function useNow(ms) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
+  const [now, setNow] = useState(serverClock.now()); // an age is the same on every device (SOLAR-769)
+  useEffect(() => { const t = setInterval(() => setNow(serverClock.now()), ms); return () => clearInterval(t); }, [ms]);
   return now;
 }
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
@@ -1708,7 +1708,8 @@ function App({ links }) {
     store.start();
     loadMe().then(() => { store.request('first'); pushResync().catch(() => {}); });
     const off = pageClock.on(() => { if (store.get().plant == null) loadMe().then(() => store.request('first')); });
-    return () => { mounted.current = false; off(); store.stop(); };
+    // Setup takes over with no plant on screen: not the last one's day (SOLAR-769)
+    return () => { mounted.current = false; off(); store.stop(); setCurrentPlant(null); };
   }, []);
 
   // A login removed on another device takes its plants with it, and that device's re-read of

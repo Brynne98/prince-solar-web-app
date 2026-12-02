@@ -216,7 +216,7 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
 // a clock moved forward just before midnight and put back: yesterday again until its midnight, with its figures
 {
   const d = await device({ midnight: JHB, start: -10 * MIN });
-  d.lead(20 * MIN); await d.advance(100); d.lead(0); await d.advance(2 * MIN);
+  d.lead(20 * MIN); await d.advance(15000); d.lead(0); await d.advance(2 * MIN);
   eq('a clock moved and put back: yesterday, with its figures', [d.shown().day, d.shown().pv], [d.days.before, 30]);
 }
 // signed out: the last plant's day goes
@@ -225,6 +225,14 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   const d = await device({ midnight: JHB, onAuth: (f) => { const p = out; out = (e) => { p?.(e); f(e); }; } });
   out('SIGNED_OUT');
   eq('signed out: no day kept', d.app.plantNow.day, null);
+  // the last plant gone with the account still signed in (App's cleanup): the same
+  d.app.setCurrentPlant(900001, 'ZAR', 'Africa/Johannesburg'); d.app.setCurrentPlant(null);
+  eq('no plant on screen: no day and no zone kept', [d.app.plantNow.day, d.app.plantNow.tz], [null, null]);
+  // a grid answer asked just before midnight and worked out after it stays the day's it was asked for
+  const g = await device({ midnight: JHB });
+  await g.to(-10);
+  const r = g.app.fetchGridToday(0); await g.advance(500);
+  eq('grid-off minutes asked just before midnight are that day\'s', [(await r).day, (await r).offMinutes], ['2026-12-02', 25]);
 }
 // Equipment: its tiles and its two charts, at midnight, from the first frame
 {

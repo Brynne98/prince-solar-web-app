@@ -402,7 +402,7 @@ async function fetchStringHealth() {
 // today's is kept under its day and carries it (day), so the new day never shows yesterday's (SOLAR-769).
 async function fetchGridToday(rk, date) {
   const day = date || plantToday();
-  return sharedAsk('gridtoday:' + day, MIN5, rk, () => getJSON('/api/grid/today' + (date ? '?date=' + date : '')).then(r => ({ ...r, day })));
+  return sharedAsk('gridtoday:' + day, MIN5, rk, () => getJSON('/api/grid/today?date=' + day).then(r => ({ ...r, day })));
 }
 
 // ---- me: plan, preferences, plants -----------------------------------------
