@@ -43,7 +43,9 @@
     "supabase/schemas/functions/billing/record_dispute.sql",
     "supabase/schemas/functions/billing/start_card_check.sql",
     "supabase/schemas/functions/billing/start_checkout.sql",
-    "supabase/schemas/functions/billing/upgrade.sql"
+    "supabase/schemas/functions/billing/upgrade.sql",
+    "supabase/schemas/functions/billing/book_plan.sql",
+    "supabase/schemas/functions/billing/cancel.sql"
    ]
   },
   "billing.job_heartbeats": {
@@ -137,7 +139,10 @@
     "supabase/schemas/functions/billing/downgrade.sql",
     "supabase/schemas/functions/billing/write_seats.sql",
     "supabase/schemas/functions/plants/remove_login.sql",
-    "supabase/schemas/functions/plants/unclaim.sql"
+    "supabase/schemas/functions/plants/unclaim.sql",
+    "supabase/schemas/functions/billing/book_plan.sql",
+    "supabase/schemas/functions/billing/cancel.sql",
+    "supabase/schemas/functions/billing/apply_purchase.sql"
    ]
   },
   "billing.subscriptions": {
@@ -154,7 +159,9 @@
     "supabase/schemas/functions/billing/money_back.sql",
     "supabase/schemas/functions/billing/run_one.sql",
     "supabase/schemas/functions/billing/switch_interval.sql",
-    "supabase/schemas/functions/billing/undo_cancel.sql"
+    "supabase/schemas/functions/billing/undo_cancel.sql",
+    "supabase/schemas/functions/billing/book_plan.sql",
+    "supabase/schemas/functions/billing/given_plan.sql"
    ]
   },
   "billing.switch_over": {

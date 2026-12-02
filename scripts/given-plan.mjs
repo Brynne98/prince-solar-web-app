@@ -50,8 +50,8 @@ const ids = query(`select coalesce(json_agg(a.id), '[]') as out from auth.users 
 if (ids.length !== 1) stop(`${masked}: ${ids.length} accounts. They sign up and open the app once first.`);
 const acct = text(ids[0]);
 const ends = action === 'end' ? 'null'
-  : action === 'give' ? `now() + interval '${v.months} months'`
-  : `(select g.ends_at + interval '${v.months} months' from billing.grants g where g.account = ${acct} and g.starts_at <= now() and g.ends_at > now()
+  : action === 'give' ? `billing.given_end(${acct}, ${v.months})`
+  : `(select billing.given_end(${acct}, ${v.months}, g.ends_at) from billing.grants g where g.account = ${acct} and g.starts_at <= now() and g.ends_at > now()
         order by g.ends_at desc limit 1)`;
 const call = (dry) => query(`select billing.given_plan(${acct}::uuid, '${action}', ${ends}, ${v.places || 5}, ${text(v.reason || 'launch tester')}, ${dry}) as out`, !dry);
 

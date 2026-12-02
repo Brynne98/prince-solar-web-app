@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION billing.start_checkout(p_account uuid, p_plan text, p_interval text, p_extra_places integer, p_plants bigint[], p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text, p_due integer DEFAULT NULL::integer)
+CREATE OR REPLACE FUNCTION billing.start_checkout(p_account uuid, p_plan text, p_interval text, p_extra_places integer, p_plants bigint[], p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text, p_due integer DEFAULT NULL::integer, p_book boolean DEFAULT NULL::boolean)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -24,6 +24,8 @@ begin
   if billing.free_until(p_account, p_at) is not null then
     return billing.book_plan(p_account, p_plan, p_interval, p_plants, p_at, p_actor, p_due);
   end if;
+  -- shown as booked, and the free plan ended meanwhile: shown again as a payment, never charged unseen
+  if p_book then raise exception 'price changed' using errcode = '22023'; end if;
   -- no new plan while money taken back is owed (B19): it is paid first
   if exists (select 1 from billing.invoices where account = p_account and kind = 'owed' and status = 'open') then
     raise exception 'money is owed: pay it first' using errcode = '22023';

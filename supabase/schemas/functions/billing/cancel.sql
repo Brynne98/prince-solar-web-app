@@ -9,8 +9,13 @@ begin
   perform billing.lock_account(p_account);
   st := billing.account_status(p_account, p_at);
   -- a plan booked for the free plan's end: gone, nothing was charged
-  gone := billing.booked_sub(p_account, p_at);
-  if st.sub is null and gone.id is not null then
+  -- (or its day has come and nothing was tried yet: the same)
+  select * into gone from billing.subscriptions sb
+   where sb.account = p_account and sb.status = 'active' and sb.started_at = sb.period_end
+     and (sb.started_at > p_at or not exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
+                                               where i.subscription = sb.id));
+  if st.state = 'active' and gone.id is not null then
+    update billing.invoices set status = 'void' where subscription = gone.id and kind = 'renewal' and status = 'open';
     delete from billing.subscriptions where id = gone.id;
     update billing.seats set drop_at_period_end = false where account = p_account and closed_at is null;
     perform billing.bump(p_account);

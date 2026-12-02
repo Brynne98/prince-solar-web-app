@@ -381,7 +381,7 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
       r = null;
       try {
         // the sum shown goes along: another one now is not charged, its quote comes back (SOLAR-763)
-        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(booked ? { due: q.next_amount_minor } : saved ? { due: q.due_minor } : {}) }, PAY_WAIT)
+        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(booked ? { due: q.next_amount_minor, book: true } : saved ? { due: q.due_minor } : {}) }, PAY_WAIT)
           .catch(e => (e.message === 'timed out' ? payLanded(before) : Promise.reject(e)));
         if (r.status === 'failed') {
           toast(AT.pay.declined, { error: true });

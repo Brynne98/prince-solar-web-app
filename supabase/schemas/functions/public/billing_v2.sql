@@ -37,7 +37,8 @@ begin
   end if;
   return case p_cmd
     when 'account_state'    then billing.account_state(acc)
-    when 'start_checkout'   then billing.start_checkout(acc, p_args->>'plan', p_args->>'interval', null, plant_list, p_due => (p_args->>'due')::int)
+    when 'start_checkout'   then billing.start_checkout(acc, p_args->>'plan', p_args->>'interval', null, plant_list, p_due => (p_args->>'due')::int,
+                                   p_book => (p_args->>'book')::boolean)
     when 'upgrade'          then billing.upgrade(acc, p_args->>'plan', null, plant_list, p_interval => p_args->>'interval', p_due => (p_args->>'due')::int)
     when 'quote'            then billing.quote(acc, p_args->>'plan', p_args->>'interval')
     when 'downgrade'        then billing.downgrade(acc, p_args->>'plan', null,

@@ -37,12 +37,10 @@ begin
   select * into pl from billing.plans where code = p_plan;
   if not found then raise exception 'no such plan' using errcode = '22023'; end if;
   if p_interval is null or p_interval not in ('month', 'year') then raise exception 'monthly or yearly' using errcode = '22023'; end if;
-  off := billing.offer_for(p_account, p_at);
-  if off is not null then pr := billing.price_for(p_plan, a.market, p_interval, off, p_at); end if;
-  if pr.id is null then
-    off := null;
-    pr := billing.price_for(p_plan, a.market, p_interval, null, p_at);
-  end if;
+  -- picked again: the offer it was booked at is kept, as on a running plan (price_shown)
+  old := billing.booked_sub(p_account, p_at);
+  pr := billing.price_shown(p_account, p_plan, p_interval, p_at);
+  off := pr.offer;
   if pr.id is null then raise exception 'no price for % %', p_plan, p_interval using errcode = '22023'; end if;
   if p_due <> pr.amount_minor then raise exception 'price changed' using errcode = '22023'; end if;
   -- the plants it keeps, of the ones chosen: the rest go when it is paid (as a booked smaller plan)
@@ -68,7 +66,6 @@ begin
   end if;
 
   given := billing.grant_places(p_account, p_at);
-  old := billing.booked_sub(p_account, p_at);
   if old.id is not null then delete from billing.subscriptions where id = old.id; end if;
   -- its first charge is a renewal due the day it starts. Until that is paid it keeps the free plan's
   -- places, so no plant stops over a payment being tried again.

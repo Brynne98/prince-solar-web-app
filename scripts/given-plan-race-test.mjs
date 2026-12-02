@@ -100,6 +100,12 @@ const races = {
     if (s.code !== 0) throw new Error(s.err);
     is(`select count(*) from billing.subscriptions where account = '${a}'`, '0');
   },
+  'cancelled under the job: the run goes on': async () => {
+    const a = account(true); started(a); sql(checkout(a));
+    const id = sql(`select id from billing.subscriptions where account = '${a}'`);
+    const s = await overlap(`select billing.cancel('${a}');`, `select billing.run_one('${id}', now());`);
+    if (s.code !== 0) throw new Error(s.err);
+  },
   'the job starts it while the owner cancels: one or the other': async () => {
     const a = account(true); started(a); sql(checkout(a));
     sql(`update billing.grants set ends_at = now() - interval '1 second' where account = '${a}'; update billing.subscriptions set started_at = now() - interval '1 second', period_start = now() - interval '1 day', period_end = now() - interval '1 second' where account = '${a}' returning 1`);

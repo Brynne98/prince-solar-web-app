@@ -6160,6 +6160,68 @@ begin
 exception when others then perform pg_temp.ok('GB6 runs', false, sqlerrm);
 end $$;
 
+-- GB7 (Sol) money owed is not charged before the free plan ends; a booking gone from under the job; a booking shown
+-- and confirmed after the end is shown again, never charged; the end is a midnight of the owner's clock
+do $$
+declare a uuid; b uuid; pe timestamptz := pg_temp.t(180); id uuid; r jsonb;
+begin
+  a := pg_temp.freed('gb7', '{990768701}', pe);
+  perform pg_temp.book(a, 'home', 'month', '{990768701}', pg_temp.t(10));
+  insert into billing.invoices (account, kind, plan, interval, amount_minor, currency, period_key, created_at)
+  values (a, 'owed', 'home', 'month', 4900, 'ZAR', 'owed:gb7', pg_temp.t(11));
+  perform pg_temp.ok('GB7 money owed: nothing charged on the free plan', pg_temp.job(a, pg_temp.t(12)) is null
+    and not exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a));
+  id := (pg_temp.sub(a)).id;
+  perform pg_temp.ok('GB7 the job asked for one not started: nothing', billing.run_one(id, pg_temp.t(12)) is null);
+  perform billing.cancel(a, pg_temp.t(13));
+  perform pg_temp.ok('GB7 the job asked for one cancelled meanwhile: nothing, no error', billing.run_one(id, pg_temp.t(13)) is null);
+  b := pg_temp.freed('gb7b', '{990768702}', pe);
+  perform pg_temp.fails('GB7 confirmed after the end: shown again', format('select billing.start_checkout(%L, ''home'', ''month'', 0, pg_temp.pids(''{990768702}''), %L, p_due => 4900, p_book => true)', b, pe + interval '1 minute'), 'price changed');
+  perform pg_temp.eqt('GB7 6 months end at the next midnight', billing.given_end(b, 6, '2026-12-02 21:30+00')::text, '2027-06-03 00:00+02');
+  perform pg_temp.eqt('GB7 from a midnight: no day added', billing.given_end(b, 6, '2027-06-03 00:00+02')::text, '2027-12-03 00:00+02');
+  perform pg_temp.eqt('GB7 31 Aug: the end of February', billing.given_end(b, 6, '2026-08-31 10:00+02')::text, '2027-03-01 00:00+02');
+  update billing.accounts set time_zone = 'Pacific/Auckland' where accounts.id = b;
+  perform pg_temp.eqt('GB7 the owner''s own clock', billing.given_end(b, 6, '2026-12-02 21:30+00')::text, '2027-06-04 00:00+12');
+exception when others then perform pg_temp.ok('GB7 runs', false, sqlerrm);
+end $$;
+
+-- GB8 (Neon) a drop booked on a plan that ended unpaid is not the next plan's; cancelled on its day before anything was
+-- tried: gone, no plan ended, the launch price still theirs; picked again after the offer closed: its price kept
+do $$
+declare a uuid; b uuid; c uuid; pe timestamptz := pg_temp.t(180); x timestamptz; am int; r jsonb;
+begin
+  a := pg_temp.freed('gb8', '{990768801,990768802,990768803}', pe);
+  perform pg_temp.book(a, 'home', 'month', '{990768801,990768802}', pg_temp.t(10));
+  perform pg_temp.job(a, pe, 'fail');
+  perform billing.run(pg_temp.cut(pe) + interval '1 minute');
+  x := pg_temp.cut(pe) + interval '1 day';
+  perform pg_temp.buy(a, 'family', 'month', pg_temp.pids('{990768801,990768802,990768803}'), x, 'AUTH_gb8n');
+  perform pg_temp.job(a, (pg_temp.sub(a)).period_end, 'ok');
+  perform pg_temp.eq('GB8 no plant dropped on the later plan', (select count(*)::text from billing.seats where account = a and closed_at is null), '3');
+  b := pg_temp.freed('gb8b', '{990768811}', pe);
+  perform pg_temp.book(b, 'home', 'month', '{990768811}', pg_temp.t(10));
+  r := billing.cancel(b, pe + interval '5 minutes');
+  perform pg_temp.eq('GB8 cancelled on its day, nothing tried: the free plan ended', r->>'state', 'ended');
+  perform pg_temp.ok('GB8 ... no plan, the launch price still theirs', (pg_temp.sub(b)).id is null and billing.offer_for(b, pe + interval '1 hour') is not distinct from billing.offer_for(gen_random_uuid(), pe + interval '1 hour'));
+  c := pg_temp.freed('gb8c', '{990768821}', pe);
+  perform pg_temp.book(c, 'home', 'month', '{990768821}', pg_temp.t(10));
+  perform pg_temp.eq('GB8 booked at the launch price', (pg_temp.sub(c)).offer, 'launch');
+  update billing.offers set valid_until = pg_temp.t(11) where code = 'launch';
+  perform pg_temp.eq('GB8 the offer closed: the shown price is still the launch one', billing.quote(c, 'family', 'year', pg_temp.t(12))->>'offer', 'launch');
+  perform pg_temp.book(c, 'family', 'year', '{990768821}', pg_temp.t(12), (billing.quote(c, 'family', 'year', pg_temp.t(12))->>'next_amount_minor')::int);
+  perform pg_temp.eq('GB8 ... and booked', (pg_temp.sub(c)).plan || (pg_temp.sub(c)).offer, 'familylaunch');
+  update billing.offers set valid_until = null where code = 'launch';
+  -- money owed and no card on its day: past due, not free for ever
+  c := pg_temp.freed('gb8d', '{990768831}', pe);
+  perform pg_temp.book(c, 'home', 'month', '{990768831}', pg_temp.t(10));
+  insert into billing.invoices (account, kind, plan, interval, amount_minor, currency, period_key, created_at)
+  values (c, 'owed', 'home', 'month', 4900, 'ZAR', 'owed:gb8', pg_temp.t(11));
+  update billing.payment_methods set active = false, disabled_reason = 'dispute' where account = c;
+  perform billing.run(pe); perform billing.run(pe + interval '1 day');
+  perform pg_temp.eq('GB8 money owed, no card: past due from its day', pg_temp.st(c, pe + interval '1 day 1 hour', 'state'), 'past_due');
+exception when others then perform pg_temp.ok('GB8 runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;

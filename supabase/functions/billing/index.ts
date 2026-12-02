@@ -401,7 +401,7 @@ serve("billing", async (req) => {
           // a money-back page paid instead (it holds the plan too): owed no more, the new plan goes ahead
           if (r?.action === "applied" && r.kind === "renewal") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
         }
-        inv = await bill("start_checkout", { ...args, interval: interval(body.period) ?? "month" });
+        inv = await bill("start_checkout", { ...args, interval: interval(body.period) ?? "month", book: body.book === true });
       }
     }
   } catch (e) {
