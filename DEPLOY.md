@@ -210,9 +210,10 @@ Test and live modes keep separate webhook URLs; live's is
 disputes never arrive. Left for launch, in this order:
 
 1. `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, or a tester can link again.
-2. Remove every fake SunSynk login (`name@mock`, SOLAR-270) with its fake plants (a tester's
-   account, bills and real plants stay): `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`.
-   That is the dry run; the top of the file says how to run it for real (SOLAR-750).
+2. Remove the test accounts, every fake SunSynk login (`name@mock`, SOLAR-270) and its fake plants
+   (an account with a real login or plant stays, and so does every bill and payment):
+   `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`.
+   That is the dry run: it lists each account. The top of the file says how to run it for real (SOLAR-750).
 
 Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477). Each function that
 calls SunSynk answers a `name@mock` login itself (`_shared/mock-fetch.mts`, SOLAR-637; the
