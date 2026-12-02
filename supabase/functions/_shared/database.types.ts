@@ -569,6 +569,9 @@ export type Database = {
 "job_check_save":
 { Args: { "p_changes": Json }; Returns: undefined
                            },
+"jobs_renew":
+{ Args: Record<PropertyKey, never>; Returns: undefined
+                           },
 "link_attempt":
 { Args: { "p_user": string }; Returns: boolean
                            },

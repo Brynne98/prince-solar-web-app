@@ -218,6 +218,11 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
     // noted here; its own errors are reported as before.
     // only for the server's own calls: a caller from outside cannot turn a public function into a
     // background run
+    // JOBS_OFF=1: set before a restore (DEPLOY.md), outside the database, so no cron job of a restored
+    // database does anything, and job-check does not turn its jobs on (0339). Whatever key the call carries.
+    if (req.headers.get("x-run-background") === "1" && Deno.env.get("JOBS_OFF") === "1") {
+      return new Response(JSON.stringify({ error: "jobs off" }), { status: 503, headers: { "Content-Type": "application/json" } });
+    }
     const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (req.headers.get("x-run-background") === "1" && key && req.headers.get("Authorization") === `Bearer ${key}`) {
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();

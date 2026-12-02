@@ -6,6 +6,9 @@ CREATE OR REPLACE FUNCTION private.call_fn(p_path text, p_body jsonb DEFAULT '{}
 AS $function$
 declare rid bigint;
 begin
+  -- a restored or cloned database calls nothing until our functions answer it (private.jobs_on, 0339);
+  -- job-check still goes out: the functions' answer to it is what turns the jobs on
+  if p_path <> 'job-check' and not private.jobs_on() then return null; end if;
   -- The function answers at once (x-run-background, serve() in errors.ts) and works on in the
   -- background, and no call waits more than 5 s: pg_net held a minute's other requests behind one
   -- that hung for its 60 s timeout, and the reader's groups with them (29 Nov 01:47 SAST, SOLAR-690).

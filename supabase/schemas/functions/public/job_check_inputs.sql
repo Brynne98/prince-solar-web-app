@@ -45,6 +45,8 @@ begin
     fn_calls_state := private.fn_call_states();
   end if;
 
+  -- a function reached this database: its jobs may run (0339). Last, so the row is not held through the scans
+  perform public.jobs_renew();
   return jsonb_build_object(
     'now', now(),
     'shards', (select coalesce(jsonb_agg(jsonb_build_object('shard', s.shard,

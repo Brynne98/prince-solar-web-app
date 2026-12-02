@@ -17,6 +17,7 @@ declare
   now_at timestamptz;
 begin
   if not billing.is_live() then return jsonb_build_object('live', false); end if;
+  if not private.jobs_on() then return jsonb_build_object('off', true); end if;   -- a restored copy deletes nothing (0339)
   if not pg_try_advisory_xact_lock(hashtext('billing.delete_due')) then return jsonb_build_object('busy', true); end if;
   for p in select pp.id from plants.plant_info pp left join billing.plant_facts f on f.plant = pp.id
             where f.history_purged_at is null order by pp.id loop

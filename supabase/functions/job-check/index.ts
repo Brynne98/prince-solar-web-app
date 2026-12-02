@@ -224,6 +224,8 @@ const rpc = async (fn: string, args: Record<string, unknown> = {}) => {
 if (import.meta.main) serve("job-check", async (req) => {
   const denied = denyUnlessServer(req);
   if (denied) return denied;
+  // first and on its own, so a failing check never keeps the jobs off (0339)
+  await rpc("jobs_renew").catch((e) => noteError("jobs_renew", e, { hourly: true }));
   const i = await rpc("job_check_inputs") as Inputs;
   i.signin = await signinMail(Date.parse(i.now));
   i.billing = await rpc("billing_jobs", { p_cmd: "alerts" }).catch((e) => {
