@@ -16,11 +16,11 @@ const P0 = 739000000, P = P0 + 4, DAYS = 16;
 const sql = (q) => psql(q, ['-At']);
 const KIDS = "select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'public.strings'::regclass order by 1";
 const kids = () => sql(KIDS).stdout.trim().split('\n').filter(Boolean);
-const before = kids();
+const made = [];
 // its rows, and the day tables it made
 const clean = () => {
   const r = sql(`delete from public.strings where plant_id between ${P0} and ${P0 + 9};
-    ${kids().filter((k) => !before.includes(k)).map((k) => `drop table public.${k};`).join(' ')}`);
+    ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
 const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
@@ -28,8 +28,10 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed++; };
 
 clean();
-must(sql(`select private.ensure_day_partition('strings', ((now() at time zone 'UTC')::date - g)) from generate_series(0, ${DAYS}) g;
-  select private.ensure_day_partition('strings', '2040-01-01');
+made.push(...must(sql(`select 'strings_d' || to_char(d, 'YYYYMMDD') from (
+    select (now() at time zone 'UTC')::date - g as d from generate_series(0, ${DAYS}) g union all select '2040-01-01') x
+  where private.ensure_day_partition('strings', d)`), 'day tables').split('\n').filter(Boolean));
+must(sql(`
   set session_replication_role = replica; -- made-up plants: past the guard that drops rows of a plant nobody has
   insert into public.strings (ts, sn, no, volt_v, current_a, power_w, today_kwh, plant_id)
   select m, 'sh' || p, s, 300, 1, case when m % 86400 between 21600 and 57600 then 100 * s + p else 0 end, 0, ${P0} + p

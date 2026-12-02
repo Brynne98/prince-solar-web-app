@@ -46,6 +46,15 @@ end $function$;
 do $$
 declare r record; v_try int; v_ok boolean;
 begin
+  -- the rollup's and the history delete's key, kept across the commits: no day table is dropped and
+  -- no plant's rows are deleted while this runs. Both wait or come back on their next turn
+  for v_try in 1..60 loop
+    v_ok := pg_try_advisory_lock(8, 651);
+    exit when v_ok;
+    perform pg_sleep(1);
+  end loop;
+  if not v_ok then raise exception 'the rollup or a history delete held its key for a minute: run again'; end if;
+
   for r in
     with p as (select c.relname::text as t from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'public.strings'::regclass),
     -- without one yet: a day made since a stopped run has the new index already, attached
@@ -82,4 +91,5 @@ begin
     end loop;
     if not v_ok then raise exception 'never had its lock: %', r.cmd; end if;
   end loop;
+  perform pg_advisory_unlock(8, 651);
 end $$;
