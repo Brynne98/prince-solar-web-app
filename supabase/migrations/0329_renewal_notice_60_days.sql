@@ -60,6 +60,7 @@ begin
          where q.user_id = (select x.user_id from billing.accounts x where x.id = a.id)
            and (q.key = notice or starts_with(q.key, notice || ':'))
            and o.status = 'dropped' and o.drop_reason = 'not renewing'
+           and o.batch_key is null                  -- never handed to the mail service
          order by q.id desc limit 1;
         perform billing.outbox_put(a.id, 'renewal_soon', null, st.sub::text,
           notice || coalesce(':' || again, ''), p_at, st.period_end, p_at);

@@ -699,7 +699,7 @@ export function mail(m: MailInput): Mail | null {
     case "renewal_soon": {
       // a change booked for that day is what is charged: named as change_booked names it (SOLAR-755)
       const on = day(s, s.next_charge_at);
-      const booked = s.next_plan !== s.plan ? `You move to ${s.next_plan_name} on ${on}`
+      const booked = s.next_plan !== s.plan ? `You move to ${s.next_plan_name}${s.next_interval === "month" ? ", paid monthly," : ""} on ${on}`
         : s.next_interval === "month" ? `${s.plan_name} is paid monthly from ${on}` : null;
       return { subject: booked ?? `Your yearly ${s.plan_name} plan renews on ${on}`, title: booked ?? `${s.plan_name} renews on ${on}`,
         parts: [{ hero: { label: "We charge", value: $(s.next_amount_minor), sub: `on ${on}` }, rows: s.card ? [["Card", cardLine(s) ?? ""]] : [] },

@@ -5061,15 +5061,18 @@ end $$;
 
 -- RN2 first swept inside the 60 days (the release): once, unless the old 7-day notice went
 do $$
-declare a uuid := pg_temp.yearly('rn2', 990075502); b uuid := pg_temp.yearly('rn2b', 990075503); pe timestamptz; s billing.subscriptions;
+declare a uuid := pg_temp.yearly('rn2', 990075502); b uuid; pe timestamptz; s billing.subscriptions;
 begin
   s := pg_temp.sub(a); pe := s.period_end;
   perform billing.outbox_sweep(pe - interval '30 days');
   perform billing.outbox_sweep(pe - interval '29 days');
   perform pg_temp.eq('RN2 already inside 60 days: once', pg_temp.notices(a), '1');
+  -- made after those sweeps, so its first notice is the old one
+  b := pg_temp.yearly('rn2b', 990075503);
   s := pg_temp.sub(b);
   perform billing.outbox_put(b, 'renewal_soon', null, s.id::text,
     'renewal_soon:' || s.id || ':' || extract(epoch from s.period_end)::bigint, pe - interval '7 days', pe, pe - interval '7 days');
+  perform pg_temp.eqt('RN2 the old notice is the one queued', (pg_temp.ob(b, 'renewal_soon')).not_before::text, pe - interval '7 days');
   perform pg_temp.notice_try(b, pe - interval '7 days');
   perform billing.outbox_sweep(pe - interval '6 days');
   perform pg_temp.eq('RN2 the 7-day notice went: no second', pg_temp.notices(b), '1');
@@ -5078,7 +5081,7 @@ end $$;
 
 -- RN3 a cancelled plan gets none; cancelled before it was sent, then kept: it goes after all, once
 do $$
-declare a uuid := pg_temp.yearly('rn3', 990075504); b uuid := pg_temp.yearly('rn3b', 990075505); pe timestamptz;
+declare a uuid := pg_temp.yearly('rn3', 990075504); b uuid := pg_temp.yearly('rn3b', 990075505); c uuid; pe timestamptz;
 begin
   pe := (pg_temp.sub(a)).period_end;
   perform billing.cancel(a, pe - interval '100 days');
@@ -5103,6 +5106,16 @@ begin
   perform billing.outbox_sweep(pe - interval '57 days');
   perform pg_temp.eq('RN3 sent once', (select count(*)::text from pg_temp.bo where account = b and key = 'renewal_soon' and status = 'sent'), '1');
   perform pg_temp.eq('RN3 no third row', pg_temp.notices(b), '2');
+  -- c: handed to the mail service and its answer lost (the row holds its call's key): it may have
+  -- gone, so a cancel and its undo send no second
+  c := pg_temp.yearly('rn3c', 990075508);
+  perform billing.outbox_sweep(pe - interval '60 days');
+  update msg.outbox set batch_key = 'ms-rn3c' where event_id = (pg_temp.ob(c, 'renewal_soon')).id and channel = 'email';
+  perform billing.cancel(c, pe - interval '60 days' + interval '1 minute');
+  perform pg_temp.eq('RN3 cancelled after it may have gone: dropped', pg_temp.notice_try(c, pe - interval '60 days' + interval '2 minutes'), 'not renewing');
+  perform billing.undo_cancel(c, pe - interval '58 days');
+  perform billing.outbox_sweep(pe - interval '58 days');
+  perform pg_temp.eq('RN3 kept: no second', pg_temp.notices(c), '1');
 exception when others then perform pg_temp.ok('RN3 runs', false, sqlerrm);
 end $$;
 
