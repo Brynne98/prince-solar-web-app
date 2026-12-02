@@ -72,9 +72,9 @@ AS $function$
   with pl as materialized (
     select p.id, z.tz, (p_at at time zone z.tz)::date as today, h.batt, h.grid,
            exists (select 1 from private.history_delete_queue q where q.plant_id = p.id) as deleting,
-           least((select min(pe.period) from public.plant_energy pe where pe.plant_id = p.id and pe.bucket = 'day'),
+           case when p_day is null then least((select min(pe.period) from public.plant_energy pe where pe.plant_id = p.id and pe.bucket = 'day'),
                  (select (to_timestamp(min(f.ts)) at time zone z.tz)::date from public.agg_5m f where f.plant_id = p.id),
-                 (select (to_timestamp(min(a.ts)) at time zone z.tz)::date from public.agg_minute a where a.plant_id = p.id)) as first
+                 (select (to_timestamp(min(a.ts)) at time zone z.tz)::date from public.agg_minute a where a.plant_id = p.id)) end as first
       from plants.plants p cross join lateral (select plants.tz(p.id) as tz) z cross join lateral plants.day_has(p.id) h
      where p_plant is null or p.id = p_plant)
   select pl.id, c.day, m.any,
@@ -95,8 +95,8 @@ AS $function$
          or exists (select 1 from history.days h where h.plant = pl.id and h.day = c.day and h.kind = 'minutes'
                        and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity')))
     from pl
-    cross join lateral generate_series(coalesce(p_day, pl.first), coalesce(p_day, pl.today - 1), interval '1 day') g
-    cross join lateral (select g::date as day, public.day_start_epoch_tz(g::date + 1, pl.tz) as hi) x
+    cross join lateral unnest(case when p_day is null then array(select pl.first + i from generate_series(0, pl.today - 1 - pl.first) i) else array[p_day] end) g(day)
+    cross join lateral (select g.day, public.day_start_epoch_tz(g.day + 1, pl.tz) as hi) x
     cross join lateral (select x.day, to_timestamp(x.hi) as ended) c
     left join plants.day_energy d on d.plant_id = pl.id and d.day = c.day
     left join public.plant_energy b on b.plant_id = pl.id and b.bucket = 'day' and b.period = c.day and b.pv_kwh is not null
@@ -242,12 +242,14 @@ CREATE OR REPLACE FUNCTION plants.slice_energy(p_plant bigint, p_lo bigint, p_cu
 AS $function$
 begin
   -- the minutes; a five-minute row that holds more of them takes the place of the minutes in its
-  -- five. plpgsql: the plan is kept between calls (SOLAR-746)
-  select coalesce(sum(z.pv), 0) / 60000, coalesce(sum(z.load), 0) / 60000, coalesce(sum(z.imp), 0) / 60000 into pv, load, imp
-    from (select s.pv, s.load, s.imp from plants.minute_sums(p_plant, p_lo, p_cut + 1) s
+  -- five (whole watts come off whole watts, so nothing is lost; f_*: the rows'). plpgsql: the plan
+  -- is kept between calls (SOLAR-746)
+  select (coalesce(sum(z.pv), 0) + coalesce(sum(z.f_pv), 0)) / 60000, (coalesce(sum(z.load), 0) + coalesce(sum(z.f_load), 0)) / 60000,
+         (coalesce(sum(z.imp), 0) + coalesce(sum(z.f_imp), 0)) / 60000 into pv, load, imp
+    from (select s.pv, s.load, s.imp, null::double precision as f_pv, null::double precision as f_load, null::double precision as f_imp
+            from plants.minute_sums(p_plant, p_lo, p_cut + 1) s
           union all
-          select coalesce(f.pv_w_avg * x.n, 0) - coalesce(s.pv, 0), coalesce(f.load_w_avg * x.n, 0) - coalesce(s.load, 0),
-                 coalesce(f.grid_in_w_avg * x.n, 0) - coalesce(s.imp, 0)
+          select -s.pv, -s.load, -s.imp, f.pv_w_avg * x.n, f.load_w_avg * x.n, f.grid_in_w_avg * x.n
             from public.agg_5m f
             cross join lateral (select f.n * least(1.0, (p_cut - p_cut % 60 - f.ts + 60) / 300.0)::double precision as n) x
             cross join lateral plants.minute_sums(p_plant, f.ts, least(f.ts + 300, p_cut + 1)) s
@@ -679,9 +681,9 @@ begin
   -- D1, D2, D3: today from the minute data, from minute 1; none before the day's first reading
   -- The sums up to 10 min ago are kept (n.sums) and grow by the minutes since; the last 10 min are
   -- summed each time, as a minute can still change there. What sums the whole day again: a new day
-  -- (its first second: the plant's time zone changed too), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
+  -- (or the same one in another time zone), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
   -- a refill's end).
-  newday := (o.answer->>'dayStart')::bigint is distinct from lo;
+  newday := o.answer->>'day' is distinct from d::text or (o.answer->>'dayStart')::bigint is distinct from lo;
   cut := greatest(lo, (now_s / 60) * 60 - 600);
   again := p_full or newday or o.sums->>'sign' is distinct from sgn or coalesce((o.sums->>'upto')::bigint > cut, true);
   kept := case when not again then o.sums end;
@@ -852,7 +854,7 @@ CREATE OR REPLACE FUNCTION public.day_rows_ready(p_plant bigint, p_day date)
  SET search_path TO ''
 AS $function$
   -- a report waits until the day rows it sums hold p_day's last uploads (SOLAR-715)
-  select coalesce((select x.ready from plants.past_days(p_plant, p_day) x), true)
+  select p_plant is null or p_day is null or coalesce((select x.ready from plants.past_days(p_plant, p_day) x), true)
 $function$;
 
 revoke all on function plants.minute_sums(bigint, bigint, bigint, jsonb), plants.day_final(timestamptz, timestamptz),

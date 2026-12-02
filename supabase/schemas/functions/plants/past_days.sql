@@ -11,9 +11,9 @@ AS $function$
   with pl as materialized (
     select p.id, z.tz, (p_at at time zone z.tz)::date as today, h.batt, h.grid,
            exists (select 1 from private.history_delete_queue q where q.plant_id = p.id) as deleting,
-           least((select min(pe.period) from public.plant_energy pe where pe.plant_id = p.id and pe.bucket = 'day'),
+           case when p_day is null then least((select min(pe.period) from public.plant_energy pe where pe.plant_id = p.id and pe.bucket = 'day'),
                  (select (to_timestamp(min(f.ts)) at time zone z.tz)::date from public.agg_5m f where f.plant_id = p.id),
-                 (select (to_timestamp(min(a.ts)) at time zone z.tz)::date from public.agg_minute a where a.plant_id = p.id)) as first
+                 (select (to_timestamp(min(a.ts)) at time zone z.tz)::date from public.agg_minute a where a.plant_id = p.id)) end as first
       from plants.plants p cross join lateral (select plants.tz(p.id) as tz) z cross join lateral plants.day_has(p.id) h
      where p_plant is null or p.id = p_plant)
   select pl.id, c.day, m.any,
@@ -34,8 +34,8 @@ AS $function$
          or exists (select 1 from history.days h where h.plant = pl.id and h.day = c.day and h.kind = 'minutes'
                        and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity')))
     from pl
-    cross join lateral generate_series(coalesce(p_day, pl.first), coalesce(p_day, pl.today - 1), interval '1 day') g
-    cross join lateral (select g::date as day, public.day_start_epoch_tz(g::date + 1, pl.tz) as hi) x
+    cross join lateral unnest(case when p_day is null then array(select pl.first + i from generate_series(0, pl.today - 1 - pl.first) i) else array[p_day] end) g(day)
+    cross join lateral (select g.day, public.day_start_epoch_tz(g.day + 1, pl.tz) as hi) x
     cross join lateral (select x.day, to_timestamp(x.hi) as ended) c
     left join plants.day_energy d on d.plant_id = pl.id and d.day = c.day
     left join public.plant_energy b on b.plant_id = pl.id and b.bucket = 'day' and b.period = c.day and b.pv_kwh is not null

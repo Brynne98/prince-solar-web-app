@@ -248,9 +248,9 @@ begin
   -- D1, D2, D3: today from the minute data, from minute 1; none before the day's first reading
   -- The sums up to 10 min ago are kept (n.sums) and grow by the minutes since; the last 10 min are
   -- summed each time, as a minute can still change there. What sums the whole day again: a new day
-  -- (its first second: the plant's time zone changed too), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
+  -- (or the same one in another time zone), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
   -- a refill's end).
-  newday := (o.answer->>'dayStart')::bigint is distinct from lo;
+  newday := o.answer->>'day' is distinct from d::text or (o.answer->>'dayStart')::bigint is distinct from lo;
   cut := greatest(lo, (now_s / 60) * 60 - 600);
   again := p_full or newday or o.sums->>'sign' is distinct from sgn or coalesce((o.sums->>'upto')::bigint > cut, true);
   kept := case when not again then o.sums end;
