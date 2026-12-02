@@ -15,8 +15,7 @@
 import React from 'react';
 import { usePopover } from './app.jsx';
 import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtPower, shiftDate } from './components.jsx';
-import { dayFor, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
-import { serverClock } from './plant-day.mjs';
+import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
   const ref = React.useRef(null);
@@ -171,8 +170,8 @@ export function DateBar({ pick, earliest, locked, children }) {
       <div className={'hv-datebox' + (open ? ' open' : '')} ref={box}>
         <button type="button" className="hv-datepick" disabled={locked} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(o => !o)}>
           <CalIcon />
-          {/* loading, no server time yet: the date's room, not the device's date (SOLAR-769) */}
-          <span className="hv-dateface" style={locked && !serverClock.known() ? { visibility: 'hidden' } : undefined}>{dayFace(date, todayStr)}</span>
+          {/* the plant's day not known yet: the date's room, never the device's date (SOLAR-769) */}
+          <span className="hv-dateface" style={!dayKnown() ? { visibility: 'hidden' } : undefined}>{dayFace(date, todayStr)}</span>
         </button>
         <button className="hv-today hv-today-in" disabled={!toLatest} onClick={() => toLatest && setDate(latest)}>Today</button>
         {open && <CalendarPop date={date} todayStr={todayStr} earliest={earliest} days={days} onPick={setDate} onClose={close} />}
@@ -342,8 +341,12 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const ownPick = useDayPicker(earliest);
   const pick = dayPick || ownPick;
   const { date, isToday } = pick;
-  const [invs, setInvs] = React.useState(null); // null = loading
-  const dayWas = React.useRef(pick.todayStr);
+  // the plant's midnight: today's own empty note at once, no skeleton, nor yesterday's lines (SOLAR-769)
+  const [was, setWas] = React.useState(pick.todayStr);
+  const [turned, setTurned] = React.useState(null);
+  if (was !== pick.todayStr) { setWas(pick.todayStr); setTurned(pick.todayStr); }
+  const [got, setGot] = React.useState(null); // { date, rows }
+  const invs = got && got.date === date ? got.rows : turned === date ? [] : null; // null = loading
   const [hover, setHover] = React.useState(null);
   const [ref, width, height] = useChartSize([220, 300]);
   const gradId = React.useId().replace(/:/g, ''); // the heat gradients' ids, unique per chart (SOLAR-396)
@@ -351,17 +354,15 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
 
   React.useEffect(() => {
     let alive = true;
-    // the plant's midnight: today's own empty note at once, no skeleton (SOLAR-769)
-    const turned = isToday && dayWas.current !== pick.todayStr;
-    dayWas.current = pick.todayStr;
-    setInvs(turned ? [] : null); setHover(null);
+    setGot(null); setHover(null);
     fetchInverterHistory(date, refreshKey)
-      .then(r => { if (alive) setInvs(r); })
-      .catch(() => { if (alive) setInvs([]); });
+      .then(r => { if (alive) setGot({ date, rows: r }); })
+      .catch(() => { if (alive) setGot({ date, rows: [] }); });
     return () => { alive = false; };
   }, [date, refreshKey]);
   // the grid's off runs and minutes: the server's, as the Grid tab and the notices (SOLAR-430, G2)
-  const [gridDay, setGridDay] = React.useState(null);
+  const [gridGot, setGridDay] = React.useState(null);
+  const gridDay = gridGot && gridGot.day === date ? gridGot : null;
   React.useEffect(() => {
     let alive = true;
     setGridDay(null);

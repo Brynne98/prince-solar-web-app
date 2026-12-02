@@ -21,10 +21,11 @@ export function createServerClock(device) {
 }
 export const serverClock = createServerClock(() => Date.now());
 
-// YYYY-MM-DD at the plant; the device's zone when the plant's isn't known.
+// YYYY-MM-DD at the plant; UTC's when its zone isn't known, never the device's (the screens show no
+// date then: dayKnown, data.jsx).
 export function plantDateStr(tz, d = new Date()) {
-  try { if (tz) return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) {}
-  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const f = (timeZone) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  try { return f(tz || 'UTC'); } catch (e) { return f('UTC'); }
 }
 // The plant's day at server time `at` (epoch ms), from the server's answer { day, nextMidnight, tz }:
 // its day until its midnight, then the plant's own date, however long the device slept. null: no answer.
