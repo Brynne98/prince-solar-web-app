@@ -19,5 +19,9 @@ begin
     child, p_parent, lo, lo + 86400);
   execute format('alter table public.%I enable row level security', child);
   execute format('revoke all on public.%I from anon, authenticated', child);
+  -- vacuumed early, so the string check reads it from its index alone (SOLAR-739)
+  if p_parent = 'strings' then
+    execute format('alter table public.%I set (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02)', child);
+  end if;
   return true;
 end $function$;
