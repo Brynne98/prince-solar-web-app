@@ -738,6 +738,33 @@ begin
     (c->>'TA')::float8 = 10 and (c->>'TB')::float8 = 10, c::text);
 end $$;
 
+-- SOLAR-743: coverage reads only the readings of its slice's days. 538820, 2 Dec: the refill
+-- minutes' own-reading check read all 14 kept days (55,499 rows, 2.4 s a trend, 46 s a run)
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare zn text := (select tz.z from tz); d date := public.today_tz((select tz.z from tz));
+        lo bigint := public.day_start_epoch_tz(d - 2, (select tz.z from tz));
+        p bigint := pg_temp.plant('990742001', 'Slice'); part regclass; n0 bigint; c jsonb;
+begin
+  perform pg_temp.inv(p, 'SL1');
+  -- a reading 5 days back, in a day's partition of its own
+  perform pg_temp.rd(p, 'SL1', public.day_start_epoch_tz(d - 5, zn) + 43200, null);
+  part := (select r.tableoid::regclass from public.readings r where r.plant_id = p and r.sn = 'SL1');
+  -- the slice: its first half hour read, the brand's refill for the second
+  perform pg_temp.rd(p, 'SL1', m, null) from generate_series(lo, lo + 1740, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
+  select p, m, 1000, 500, 0, 'invhistory' from generate_series(lo + 1800, lo + 3540, 60) m;
+  -- the plan the production planner chose for a plant with many days kept
+  set local enable_nestloop = off;
+  n0 := pg_stat_get_xact_numscans(part);
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 3540) x;
+  reset enable_nestloop;
+  perform pg_temp.ok('SOLAR-743 coverage of a slice reads no other day''s readings',
+    pg_stat_get_xact_numscans(part) = n0 and part::text <> (select r.tableoid::regclass::text from public.readings r where r.plant_id = p and r.ts = lo),
+    format('%s scans of %s', pg_stat_get_xact_numscans(part) - n0, part));
+  perform pg_temp.ok('SOLAR-743 ... and still counts the read and the refilled minutes', (c->>'SL1')::float8 = 60, c::text);
+end $$;
+
 -- SOLAR-732: a rolled-up day credits each inverter with its own minutes and the brand's refill,
 -- never with another inverter's. A reads minutes 0-1, B minutes 2-3, the brand refills minute 4.
 -- Then the same, but A also read minute 4 before the refill replaced it: A has it once

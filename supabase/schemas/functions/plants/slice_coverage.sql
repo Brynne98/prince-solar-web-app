@@ -25,6 +25,9 @@ AS $function$
      where i.plant_id = p_plant
        and not exists (select 1 from public.readings r
                         where r.sn = i.sn and r.plant_id = p_plant
+                          -- the slice's own bounds as well, so only its days' readings are read: a
+                          -- bound from the outer row alone read every day kept (SOLAR-743)
+                          and r.ts >= p_lo - p_lo % 60 and r.ts < p_cut - p_cut % 60 + 60
                           and r.ts >= a.ts - a.ts % 60 and r.ts < a.ts - a.ts % 60 + 60)
      group by 1, 2),
   -- the brand's refill minutes of five as the rollup counted them, less the ones an inverter had
