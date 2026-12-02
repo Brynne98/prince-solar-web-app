@@ -18,7 +18,7 @@ AS $function$
     union all
     -- owed, and held by a dispute on its payment (SOLAR-766)
     select jsonb_build_object('kind', 'refund_held', 'ref', r.reference, 'id', r.id, 'since', r.created_at)
-      from billing.refunds r where r.status in ('due', 'failed', 'sending') and billing.refund_held(r)
+      from billing.refunds r where r.status in ('due', 'failed', 'sending', 'pending') and billing.refund_held(r)
     union all
     -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry
     -- moves not_before on, so a row that keeps failing would never look an hour late. A "back"

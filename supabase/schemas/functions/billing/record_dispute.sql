@@ -22,7 +22,7 @@ begin
       -- a payment of no account we hold, owed back (unknown_account): the refund itself keeps the dispute
       update billing.refunds set dispute_open = not resolve, updated_at = p_at,
              bank_back = case when resolve and p_lost and coalesce(p_amount, amount_minor) is not null
-                              then bank_back || jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, amount_minor)) else bank_back end
+                              then (bank_back - 'dispute') || jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, amount_minor)) else bank_back end
        where reference = p_reference and reason not in ('manual', 'card_check', 'reversed') and attempt is null;
       return jsonb_build_object('action', case when found then 'recorded' else 'ignored' end);
     end if;
@@ -77,8 +77,10 @@ begin
   -- towards it, nothing is owed. refund_checked sends the rest or closes it; one that went out after
   -- all is billed then (refund_over).
   select * into rf from billing.refunds where reference = p_reference and reason not in ('manual', 'card_check', 'reversed') for update;
+  -- told with no id and with one: one loss
+  if p_dispute_id is null and rf.bank_back <> '{}' then return jsonb_build_object('action', 'again'); end if;
   if found and (rf.bank_back ? coalesce(p_dispute_id, 'dispute') or rf.status not in ('processed', 'closed')) then
-    update billing.refunds set bank_back = jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, att.amount_minor)) || bank_back,
+    update billing.refunds set bank_back = jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, att.amount_minor)) || (bank_back - 'dispute'),
                                next_try_at = null, updated_at = p_at
      where id = rf.id and status not in ('processed', 'closed');
     return jsonb_build_object('action', 'refund_counted');

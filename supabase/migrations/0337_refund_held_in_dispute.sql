@@ -10,8 +10,7 @@ alter table billing.refunds add constraint refunds_status_check
   check (status in ('due', 'sending', 'pending', 'processed', 'failed', 'closed'));
 alter table billing.refunds
   add column dispute_open boolean not null default false,   -- only with no attempt to carry it (unknown_account)
-  add column bank_back    jsonb not null default '{}',      -- dispute id: what the bank took back before this was known to have gone
-  add column paid_minor   bigint;                           -- what the card service says was paid
+  add column bank_back    jsonb not null default '{}';      -- dispute id: what the bank took back before this was known to have gone
 create index refunds_bank_back on billing.refunds (next_try_at) where status = 'pending' and bank_back <> '{}';
 
 CREATE OR REPLACE FUNCTION billing.refund_held(r billing.refunds)
@@ -42,27 +41,6 @@ AS $function$
                                    and (r.next_try_at is null or r.next_try_at <= p_at)))
      and not billing.refund_held(r)
 $function$;
-
-CREATE OR REPLACE FUNCTION billing.refund_over(r billing.refunds, p_at timestamp with time zone)
- RETURNS void
- LANGUAGE plpgsql
- SET search_path TO 'billing', 'pg_temp'
-AS $function$
-declare
-  att billing.payment_attempts;
-  inv billing.invoices;
-  bank bigint := (select coalesce(sum(v::bigint), 0) from jsonb_each_text(r.bank_back) e(k, v));
-  over bigint;
-begin
-  -- The refund went out after all and the bank took money back too: what the owner got over the
-  -- payment is owed, once. The caller holds the account's lock.
-  if bank = 0 or r.status <> 'processed' or r.attempt is null then return; end if;
-  select * into att from billing.payment_attempts where id = r.attempt;
-  select * into inv from billing.invoices where id = att.invoice;
-  over := least(bank, coalesce(r.amount_minor, att.amount_minor) + bank
-                      - coalesce(r.paid_minor, case when r.reason = 'wrong_amount' then r.amount_minor end, att.amount_minor));
-  if over > 0 then perform billing.money_back(att, inv, over::int, 'dispute_lost', 'refund:' || r.id, p_at); end if;
-end $function$;
 
 CREATE OR REPLACE FUNCTION billing.claim_refund(p_refund uuid, p_at timestamp with time zone DEFAULT now())
  RETURNS jsonb
@@ -98,6 +76,8 @@ declare
   stuck boolean;
   done boolean;
   bank bigint;     -- what the bank took back (record_dispute)
+  att billing.payment_attempts;
+  inv billing.invoices;
   tagged bigint;   -- the list's refunds made by a dispute
   mine record;
 begin
@@ -112,6 +92,11 @@ begin
          coalesce(sum(x.amount) filter (where x.dispute), 0), coalesce(bool_or(x.status = 'needs-attention'), false),
          coalesce(bool_and(x.status = 'processed'), true) into back, tagged, stuck, done
     from jsonb_to_recordset(p_listed) x(amount bigint, status text, dispute boolean) where x.status <> 'failed';
+  -- a dispute opened while the card service was asked: back to waiting
+  if billing.refund_held(r) then
+    update billing.refunds set status = case when provider_refund_id is null then 'due' else 'pending' end, claimed_until = null, updated_at = p_at where id = r.id;
+    return '{}';
+  end if;
   bank := (select coalesce(sum(v::bigint), 0) from jsonb_each_text(r.bank_back) e(k, v));
   -- money a dispute took that no notice told us of: nothing is sent on it
   if tagged > bank + (select coalesce(sum(i.amount_minor), 0) from billing.invoices i
@@ -120,7 +105,6 @@ begin
                                next_try_at = p_at + interval '1 hour', updated_at = p_at where id = r.id;
     return '{}';
   end if;
-  update billing.refunds set paid_minor = p_paid where id = r.id;
   if back + bank < p_paid then
     update billing.refunds set amount_minor = p_paid - back - bank, provider_refund_id = null,
                                failed_ids = array(select x.id from jsonb_to_recordset(p_listed) x(id text, status text) where x.status = 'failed'
@@ -136,12 +120,18 @@ begin
      -- any part of it that needs attention keeps it open (alerted); all by hand but not all there yet: asked again
      set status = case when stuck then 'failed' when mine.id is null and not done then 'due'
                        when mine.id is null and back < p_paid then 'closed'
+                       when bank > 0 and not done then 'pending'
                        when mine.id is null or mine.status = 'processed' then 'processed' else 'pending' end,
          last_error = case when stuck then 'needs attention at the card service' when mine.id is null and back < p_paid then 'paid back by the bank' when mine.id is null then 'refunded by hand' end,
          provider_refund_id = coalesce(mine.id, provider_refund_id), amount_minor = coalesce(mine.amount, amount_minor),
-         claimed_until = null, next_try_at = case when stuck or (mine.id is null and not done) or (bank > 0 and mine.status <> 'processed') then p_at + interval '1 hour' end, updated_at = p_at
+         claimed_until = null, next_try_at = case when stuck or (mine.id is null and not done) or (bank > 0 and (not done or mine.status <> 'processed')) then p_at + interval '1 hour' end, updated_at = p_at
    where id = r.id returning * into r;
-  perform billing.refund_over(r, p_at);
+  -- it went out after all and the bank took money back too: what went over the payment is owed, once
+  if r.status = 'processed' and bank > 0 and back + bank > p_paid then
+    select * into att from billing.payment_attempts where id = r.attempt;
+    select * into inv from billing.invoices where id = att.invoice;
+    if found then perform billing.money_back(att, inv, least(bank, back + bank - p_paid)::int, 'dispute_lost', 'refund:' || r.id, p_at); end if;
+  end if;
   return '{}';
 end $function$;
 
@@ -166,8 +156,11 @@ begin
   -- events arrive out of order: processed is final, and a late pending does not undo failed
   update billing.refunds
      set status = case when status = 'processed' or (st = 'pending' and status in ('failed', 'sending'))
-                            or (st = 'failed' and status = 'closed') then status else st end,
-         provider_refund_id = coalesce(provider_refund_id, p_provider_id, p_provider_ref),
+                            or (st = 'failed' and status = 'closed') then status
+                       -- the bank took money back too: the job asks what went, then settles both (refund_checked)
+                       when st = 'processed' and bank_back <> '{}' then 'pending' else st end,
+         provider_refund_id = case when provider_refund_id = p_provider_ref then coalesce(p_provider_id, p_provider_ref)
+                                   else coalesce(provider_refund_id, p_provider_id, p_provider_ref) end,
          amount_minor = coalesce(amount_minor, p_amount),
          last_error = case when st = 'failed' and status not in ('processed', 'closed') then p_reason else last_error end,
          next_try_at = case when status = 'processed' or (st = 'failed' and status = 'closed') then null
@@ -176,20 +169,18 @@ begin
                             when st = 'pending' and status in ('failed', 'sending') then next_try_at else null end,
          updated_at = p_at
    where (p_provider_id is not null and provider_refund_id = p_provider_id)
-      or (p_provider_id is null and p_provider_ref is not null and provider_refund_id = p_provider_ref)
+      -- told by its reference before its id: the same refund
+      or (p_provider_ref is not null and provider_refund_id = p_provider_ref)
       or (reference = p_reference and reason <> 'manual' and (provider_refund_id is null or p_provider_id is null)
           and not exists (select 1 from billing.refunds x where x.provider_refund_id = coalesce(p_provider_id, p_provider_ref))
           -- one not sent while its payment is disputed: it can be the dispute's own money back
-          and (status <> 'due' or not exists (select 1 from billing.payment_attempts pa where pa.id = refunds.attempt and pa.dispute_status is not null))
+          and (status = 'pending' or not exists (select 1 from billing.payment_attempts pa where pa.id = refunds.attempt and pa.dispute_status is not null))
           -- a part refund made by hand is not ours: ours is the whole payment, or the rest
           and (p_amount is null
                or case when reason in ('wrong_amount', 'unknown_account') then status in ('sending', 'pending')
                        else p_amount = coalesce(amount_minor, (select pa.amount_minor from billing.payment_attempts pa where pa.id = refunds.attempt), p_amount) end))
   returning * into r;
-  if found then
-    perform billing.refund_over(r, p_at);
-    return to_jsonb(r);
-  end if;
+  if found then return to_jsonb(r); end if;
   select * into att from billing.payment_attempts where reference = p_reference;
   select i.account into acc from billing.invoices i where i.id = att.invoice;
   insert into billing.refunds (attempt, reference, account, amount_minor, currency, reason, status, last_error,
@@ -224,7 +215,7 @@ begin
       -- a payment of no account we hold, owed back (unknown_account): the refund itself keeps the dispute
       update billing.refunds set dispute_open = not resolve, updated_at = p_at,
              bank_back = case when resolve and p_lost and coalesce(p_amount, amount_minor) is not null
-                              then bank_back || jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, amount_minor)) else bank_back end
+                              then (bank_back - 'dispute') || jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, amount_minor)) else bank_back end
        where reference = p_reference and reason not in ('manual', 'card_check', 'reversed') and attempt is null;
       return jsonb_build_object('action', case when found then 'recorded' else 'ignored' end);
     end if;
@@ -279,8 +270,10 @@ begin
   -- towards it, nothing is owed. refund_checked sends the rest or closes it; one that went out after
   -- all is billed then (refund_over).
   select * into rf from billing.refunds where reference = p_reference and reason not in ('manual', 'card_check', 'reversed') for update;
+  -- told with no id and with one: one loss
+  if p_dispute_id is null and rf.bank_back <> '{}' then return jsonb_build_object('action', 'again'); end if;
   if found and (rf.bank_back ? coalesce(p_dispute_id, 'dispute') or rf.status not in ('processed', 'closed')) then
-    update billing.refunds set bank_back = jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, att.amount_minor)) || bank_back,
+    update billing.refunds set bank_back = jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, att.amount_minor)) || (bank_back - 'dispute'),
                                next_try_at = null, updated_at = p_at
      where id = rf.id and status not in ('processed', 'closed');
     return jsonb_build_object('action', 'refund_counted');
@@ -350,7 +343,7 @@ AS $function$
     union all
     -- owed, and held by a dispute on its payment (SOLAR-766)
     select jsonb_build_object('kind', 'refund_held', 'ref', r.reference, 'id', r.id, 'since', r.created_at)
-      from billing.refunds r where r.status in ('due', 'failed', 'sending') and billing.refund_held(r)
+      from billing.refunds r where r.status in ('due', 'failed', 'sending', 'pending') and billing.refund_held(r)
     union all
     -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry
     -- moves not_before on, so a row that keeps failing would never look an hour late. A "back"
@@ -415,6 +408,63 @@ AS $function$
   ) x
 $function$;
 
-revoke all on function billing.refund_held(billing.refunds), billing.refund_over(billing.refunds, timestamptz) from public, anon, authenticated;
+CREATE OR REPLACE FUNCTION billing.refund_rest(p_att billing.payment_attempts, p_account uuid, p_reason text, p_at timestamp with time zone)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare rid uuid; left_minor bigint;
+begin
+  -- The refund a payment is owed; null when there is nothing to send. A refund of ours already on
+  -- record for this try is the one (one made by hand is not: the rest goes back too): never a
+  -- second, and no refund id back, so the caller sends nothing (one still owed goes with the
+  -- daily job's refunds)
+  rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = p_att.id and rf.reason <> 'manual')
+              then billing.refund_due(p_att.id, p_att.reference, p_account, p_att.currency, p_reason, p_at) end;
+  -- what a hand refund already sent back is not asked for twice: the rest, or nothing
+  left_minor := p_att.amount_minor - (select coalesce(sum(rf.amount_minor), 0) from billing.refunds rf
+                                       where rf.attempt = p_att.id and rf.reason = 'manual' and rf.status <> 'failed');
+  -- (another sum was taken than asked: left whole, the claim asks the card service what is left)
+  if rid is not null and p_reason <> 'wrong_amount' and left_minor < p_att.amount_minor then
+    if left_minor > 0 then
+      update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
+    -- not all of it there yet: left due, the claim asks the card service
+    -- (disputed: what reads as by hand can be the bank's)
+    elsif p_att.dispute_status is null
+          and not exists (select 1 from billing.refunds rf where rf.attempt = p_att.id and rf.reason = 'manual' and rf.status = 'pending') then
+      update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
+       where id = rid and status = 'due';
+      rid := null;
+    end if;
+  end if;
+  return rid;
+end $function$;
+
+CREATE OR REPLACE FUNCTION billing.refund_due(p_attempt uuid, p_reference text, p_account uuid, p_currency text, p_reason text, p_at timestamp with time zone)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare rid uuid; e record;
+begin
+  insert into billing.refunds (attempt, reference, account, currency, reason, status, created_at, updated_at)
+  values (p_attempt, p_reference, p_account, p_currency, p_reason, 'due', p_at, p_at)
+  on conflict (reference) where reason <> 'manual' do nothing
+  returning refunds.id into rid;
+  -- a payment of no account we hold: a dispute told before it was owed back found nothing to keep it on
+  if rid is not null and p_attempt is null then
+    for e in select * from billing.payment_events pe where pe.event_type like 'charge.dispute.%'
+                and pe.payload->'data'->'transaction'->>'reference' = p_reference order by pe.id loop
+      perform billing.record_dispute(p_reference, e.event_type, e.status,
+        e.event_type = 'charge.dispute.resolve' and (e.payload->'data'->>'status' = 'lost' or e.payload->'data'->>'resolution' = 'merchant-accepted'
+          or coalesce((e.payload->'data'->>'refund_amount')::numeric, 0) > 0),
+        nullif((e.payload->'data'->>'refund_amount')::numeric, 0)::int, p_at, e.payload->'data'->>'id');
+    end loop;
+  end if;
+  if rid is null then select r.id into rid from billing.refunds r where r.reference = p_reference and r.reason <> 'manual'; end if;
+  return rid;
+end $function$;
+
+revoke all on function billing.refund_held(billing.refunds) from public, anon, authenticated;
 
 commit;
