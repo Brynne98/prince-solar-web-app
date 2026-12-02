@@ -400,7 +400,7 @@ for an hour or two.
   at those sizes. The monthly credit is already used by production. The screen shows the price before it starts: over $1, stop.
 - **Loads production**: the restore reads stored backup files, not the database. But the clone **copies Vault's key and the cron jobs**, and its
   `functions_url` points at production. Until they are stopped each clone job calls production's functions with a good key.
-  Nothing in the docs lets a clone start with cron off. What a second call does, from the code: the reader's minute is claimed once (`poll_run_started`), a renewal's try is written under a lock before it is charged, mail rows are leased. So it repeats production's own jobs, on production's own rows; not proven with the live functions. **That is a risk to accept, not one removed: question A.**
+  Nothing in the docs lets a clone start with cron off. What a second call does, from the code: the reader's minute is claimed once (`poll_run_started`), a renewal's try is written under a lock before it is charged, mail rows are leased. So it repeats production's own jobs, on production's own rows; not proven with the live functions. **That is a risk to accept, not one removed: Brynne decides before it is made.**
   So: not 03:30 to 06:30 UTC, not on a release, stop within a minute, and read production's `job-check` afterwards.
 - **Say-so**: create, every query on the clone, and the delete. [B] presses create and delete.
 
