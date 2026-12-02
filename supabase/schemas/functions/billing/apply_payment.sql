@@ -19,7 +19,8 @@ declare
   made timestamptz;
   year boolean;      -- an upgrade that starts a year at the payment (billing.year_now)
   renewals int := 0; -- what the renewal did to the account's version since that upgrade's bill
-  ren record;
+  ren billing.invoices;
+  sent billing.payment_attempts;
   back jsonb := '[]';
   msg text := coalesce(p_tx->>'gateway_response', p_tx->>'message', p_tx->>'status');
 begin
@@ -56,6 +57,10 @@ begin
   if inv.subscription is not null then select * into s from billing.subscriptions where id = inv.subscription for update; end if;
 
   if att.status in ('success', 'not_applied', 'reversed') then
+    -- a renewal we sent back (SOLAR-762) reads as reversed at Paystack: that refund, not money taken back
+    if txs = 'reversed' and inv.kind = 'renewal' and exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason = 'stale') then
+      return jsonb_build_object('action', 'again', 'status', att.status, 'kind', inv.kind);
+    end if;
     if txs = 'reversed' and att.status = 'success' then
       update billing.payment_attempts set status = 'reversed', gateway_response = msg where id = att.id;
       insert into billing.refunds (attempt, reference, account, amount_minor, currency, reason, status, created_at, updated_at)
@@ -110,7 +115,8 @@ begin
     year := inv.kind = 'upgrade' and inv.period_key like '%@%';
     if year then
       select count(*) into renewals from billing.account_events e
-       where e.account = a.id
+       where e.account = a.id and exists (select 1 from billing.invoices x where x.id::text = e.after->>'invoice'
+                and x.subscription = s.id and x.kind = 'renewal' and x.period_start >= inv.period_end)
          and e.id > (select max(u.id) from billing.account_events u
                       where u.account = a.id and u.kind = 'upgrade' and u.after->>'invoice' = inv.id::text)
          and (e.kind in ('renewal_failed', 'renewal_pending')
@@ -181,11 +187,14 @@ begin
             perform billing.replace_card_pages(array[ren.id], p_at);
             update billing.invoices set status = 'void' where id = ren.id;
           else
-            back := back || (select coalesce(jsonb_agg(jsonb_build_object('refund', z.rid, 'reference', z.reference,
-                                      'amount_minor', (select amount_minor from billing.refunds where id = z.rid))), '[]')
-                               from (select pa.reference, billing.refund_rest(pa, a.id, 'stale', p_at) as rid
-                                       from billing.payment_attempts pa where pa.invoice = ren.id and pa.status = 'success') z
-                              where z.rid is not null);
+            for sent in select * from billing.payment_attempts pa where pa.invoice = ren.id and pa.status = 'success' loop
+              rid := billing.refund_rest(sent, a.id, 'stale', p_at);
+              if rid is not null then
+                back := back || jsonb_build_object('refund', rid, 'reference', sent.reference,
+                          'amount_minor', (select amount_minor from billing.refunds where id = rid));
+              end if;
+            end loop;
+            rid := null;
             perform billing.log_event(a.id, p_at, 'paystack', 'payment_refunded', null,
                                       jsonb_build_object('invoice', ren.id), 'the year was paid first');
           end if;

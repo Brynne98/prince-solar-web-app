@@ -1569,6 +1569,22 @@ begin
    end loop;
   end loop;
 
+  -- part of the month refunded by hand first: only the rest goes back; Paystack's "reversed" on it
+  -- later (a refunded payment reads so) owes nothing
+  a := pg_temp.acct('s762k'); perform pg_temp.link(a, 's762k', '{990762921}', pg_temp.t(0)); ids := pg_temp.pids('{990762921}');
+  perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s762k');
+  pe := (pg_temp.sub(a)).period_end; t := pe - interval '2 minutes';
+  ref := billing.begin_attempt((billing.upgrade(a, 'home', null, ids, t, p_interval => 'year')->>'invoice')::uuid, 'card_page', t)->>'reference';
+  perform pg_temp.answer(ref, 'abandoned', pe + interval '2 minutes');
+  rref := pg_temp.job(a, pe + interval '2 hours', 'ok');
+  perform billing.record_refund_event(rref, 'processed', 'hand-1', 1900, null, pe + interval '3 hours');
+  r := pg_temp.paid_at(ref, t + interval '1 minute', pe + interval '4 hours');
+  perform pg_temp.ok('Y6 hand refund: the rest only', r->>'action' = 'applied' and jsonb_array_length(r->'refund_also') = 1
+    and (r->'refund_also'->0->>'amount_minor')::int = 3000, r::text);
+  perform billing.apply_payment(rref, jsonb_build_object('status', 'reversed', 'reference', rref), pe + interval '5 hours');
+  perform pg_temp.ok('Y6 the sent-back month read as reversed: nothing owed, the year runs', (pg_temp.sub(a)).status = 'active'
+    and not exists (select 1 from billing.invoices where account = a and kind = 'owed'));
+
   -- a bigger plan on the same interval, same boundary: honoured, the renewal at the new price
   a := pg_temp.acct('s762i'); perform pg_temp.link(a, 's762i', '{990762901}', pg_temp.t(0)); ids := pg_temp.pids('{990762901}');
   perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s762i');
