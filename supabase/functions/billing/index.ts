@@ -84,15 +84,17 @@ async function bill<T>(cmd: string, args: Record<string, unknown> = {}, door = "
   return data as T;
 }
 
-/** What Paystack holds for a payment: the sum paid and every refund of it. Throws when it can't say. */
+const verifyTx = (reference: string) => paystack<Tx>("GET", `/transaction/verify/${encodeURIComponent(reference)}`);
+
+/** What the provider holds for a payment: the sum paid and every refund of it. Throws when it can't say. */
 async function refundsHeld(reference: string) {
-  const tx = await paystack<Tx>("GET", `/transaction/verify/${encodeURIComponent(reference)}`);
+  const tx = await verifyTx(reference);
   return heldRefunds(reference, tx, await paystack("GET", `/refund?transaction=${tx.id}&perPage=${REFUND_PAGE}`));
 }
 
-/** Send a refund the database says is owed, and record Paystack's answer. Every request, at once or
+/** Send a refund the database says is owed, and record the answer. Every request, at once or
  *  from the daily job, takes the one claim first (SOLAR-765); nothing is sent without it. A refund
- *  tried before is looked up at Paystack, and only what is not on its way back is sent. No answer to
+ *  tried before is looked up, and only what is not on its way back is sent. No answer to
  *  the look-up, or to the send: failed (alerted), looked up on the daily job's next go. */
 async function sendRefund(refund: string) {
   const c = await bill<{ reference: string; amount_minor: number | null; try: number; ask: boolean } | null>("claim_refund", { refund });
@@ -110,7 +112,7 @@ async function sendRefund(refund: string) {
     id = r?.id != null ? String(r.id) : null;
   } catch (e) {
     err = e instanceof Error ? e.message : String(e);
-    // "already exist": sent before, if Paystack's list says so too
+    // "already exist": sent before, if the provider's list says so too
     if (/already/i.test(err) && !await left().catch(() => 1)) return;
     noteError("refund_refused", e, { ref: c.reference });
   }
@@ -152,7 +154,7 @@ async function report(reference: string, tx: Tx): Promise<Applied> {
  *  hours after the plan ended the database fails the page instead, answered here as failed). */
 async function verify(reference: string): Promise<Applied | null> {
   try {
-    return await report(reference, await paystack<Tx>("GET", `/transaction/verify/${encodeURIComponent(reference)}`));
+    return await report(reference, await verifyTx(reference));
   } catch (e) {
     if (e instanceof PaystackError && notFound(e.status, e.message)) return await report(reference, { status: "not_found" });
     if (e instanceof PaystackError) {
@@ -179,7 +181,7 @@ async function charge(c: Charge): Promise<Applied> {
     err = e;
   }
   try {
-    return await report(c.reference, await paystack<Tx>("GET", `/transaction/verify/${encodeURIComponent(c.reference)}`));
+    return await report(c.reference, await verifyTx(c.reference));
   } catch (e) {
     if (!(e instanceof PaystackError)) throw e;
     // Not found after Paystack refused the charge with a 400 (a dead card, "Email does not

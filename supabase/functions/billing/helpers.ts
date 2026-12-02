@@ -49,7 +49,7 @@ export function refundIds(d: Record<string, unknown>): { provider_id: string | n
 
 export const REFUND_PAGE = 100;
 
-/** Paystack's list of a payment's refunds, for billing.refund_checked. Throws when the list can't be
+/** The provider's list of a payment's refunds, for billing.refund_checked. Throws when the list can't be
  *  trusted to be this payment's and whole (another payment's refund, a full page, an odd sum): a
  *  refund missing from it would be sent twice. */
 export function heldRefunds(reference: string, tx: Record<string, unknown>, list: unknown) {
