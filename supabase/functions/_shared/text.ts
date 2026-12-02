@@ -273,14 +273,14 @@ export const billing = {
 export const cancelDialog = (s: AccountState) => ({
   title: `Cancel ${s.plan_name}?`,
   // a first charge never paid: it ends at once (SOLAR-767)
-  steps: s.may_cancel_unpaid ? [[`On ${day(s, s.at)}`, s.if_cancelled_delete_at
+  steps: (s.may_cancel_unpaid ? [[`On ${day(s, s.at)}`, s.if_cancelled_delete_at
       ? `Nothing more is charged. Readings stop. History is kept until ${day(s, s.if_cancelled_delete_at)}, then deleted.`
       : "Nothing more is charged. Readings stop."]] : [
     [`Until ${day(s, s.period_end)}`, "Nothing changes. Nothing more is charged."],
     [`On ${day(s, s.period_end)}`, s.free_after ? `${s.plan_name} ends. ${freeGoesOn(s)}` : s.if_cancelled_delete_at
       ? `Readings stop. History is kept until ${day(s, s.if_cancelled_delete_at)}, then deleted.`
       : "Readings stop."],
-  ] as [string, string][],
+  ]) as [string, string][],
   button: "Cancel plan",
   keep: `Keep ${s.plan_name}`,
 });
