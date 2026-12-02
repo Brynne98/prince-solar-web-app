@@ -266,7 +266,6 @@
    "writers": [
     "supabase/schemas/functions/plants/day_energy_run.sql",
     "supabase/schemas/functions/plants/now_save.sql",
-    "supabase/schemas/functions/plants/now_banked.sql",
     "supabase/schemas/functions/private/history_delete_run.sql",
     "supabase/schemas/functions/private/plant_readings_delete.sql"
    ]
