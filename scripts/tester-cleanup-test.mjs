@@ -57,6 +57,10 @@ function clean() {
     .filter(([t]) => t !== 'billing.accounts' && t !== 'plants.logins');
   const r = run(`begin; set local session_replication_role = replica;
     delete from vault.secrets where id in (select refresh_secret_id from plants.logins where user_id = any (${USERS}));
+    delete from billing.invoices where id in (select invoice from billing.payment_attempts where reference like 't750-%');
+    delete from billing.payment_attempts where reference like 't750-%';
+    delete from billing.payment_methods where auth_ref like 't750-%';
+    delete from public.email_queue where key like '%00000750-%';
     delete from billing.payment_attempts where invoice in (select id from billing.invoices where account in ${IDS.account('')});
     ${dels.map(([t, c, k]) => `delete from ${t} where ${c} in ${IDS[k]('')};`).join('\n')}
     delete from plants.logins where user_id = any (${USERS});
