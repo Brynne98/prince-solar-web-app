@@ -5821,6 +5821,8 @@ begin
     if t.what in ('won', 'open', 'bank') then perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, now(), 'RG' || i); end if;
     if t.what = 'won' then perform billing.record_dispute(ref, 'charge.dispute.resolve', 'won', false, null, now(), 'RG' || i); end if;
     if t.what = 'bank' then perform pg_temp.lose(ref, now(), 'RG' || i, 300); end if;
+    -- (one a run: this case's is the only one to send)
+    update billing.refunds set next_try_at = now() + interval '1 year' where id <> rf and status in ('due', 'failed');
     -- what the old function's job gets
     select x into o from jsonb_array_elements(public.billing_v2('run')->'refunds') x where (x->>'refund')::uuid = rf;
     perform pg_temp.eq(t.label || ': the old function sends', case when o is null then 'nothing' when o->>'amount_minor' is null then 'whole' else o->>'amount_minor' end,
@@ -5831,15 +5833,31 @@ begin
     select x into w from jsonb_array_elements(public.billing_v2('run', '{"claims": true}')->'refunds') x where (x->>'refund')::uuid = rf;
     perform pg_temp.ok(t.label || ': the new function ' || case t.expect when 'wait' then 'has it at once' else 'does not' end, (w is not null) = (t.expect = 'wait'), w::text);
     if t.expect in ('whole', 'rest') then
-      -- it died before its answer: the new function asks first; else its answer, with no try, is taken
-      update billing.refunds set claimed_until = now() - interval '1 minute' where id = rf;
-      perform pg_temp.ok(t.label || ': died: the new function asks first', (billing.claim_refund(rf, now())->>'ask')::boolean);
-      perform public.billing_v2('record_refund', jsonb_build_object('refund', rf, 'error', null, 'provider_id', '7679' || i));
-      perform pg_temp.eq(t.label || ': its answer counts', (select status from billing.refunds where id = rf), 'pending');
+      if t.expect = 'whole' then
+        perform public.billing_v2('record_refund', jsonb_build_object('refund', rf, 'error', null, 'provider_id', '7679' || i));
+        perform pg_temp.eq(t.label || ': its answer counts', (select status from billing.refunds where id = rf), 'pending');
+      else
+        -- it died before its answer: the new function asks first, and a late answer of the old one changes nothing
+        update billing.refunds set claimed_until = now() - interval '1 minute' where id = rf;
+        perform pg_temp.ok(t.label || ': died: the new function asks first', (billing.claim_refund(rf, now())->>'ask')::boolean);
+        perform public.billing_v2('record_refund', jsonb_build_object('refund', rf, 'error', null, 'provider_id', '7679' || i));
+        perform pg_temp.eq(t.label || ': ... the old one''s late answer is not its', (select status || tries from billing.refunds where id = rf), 'sending2');
+      end if;
     elsif t.expect = 'wait' then
       perform pg_temp.ok(t.label || ': the new function asks first', (billing.claim_refund(rf, now())->>'ask')::boolean);
     end if;
   end loop;
+  -- one a run; its failure told before its answer stands
+  a := pg_temp.acct('rgq'); perform pg_temp.member(a, 'rgq', 990076722); ref := pg_temp.buy_ref(a);
+  select billing.refund_rest(pa, a, 'stale', now()) into rf from billing.payment_attempts pa where pa.reference = ref;
+  a := pg_temp.acct('rgr'); perform pg_temp.member(a, 'rgr', 990076723);
+  perform billing.refund_rest(pa, a, 'stale', now()) from billing.payment_attempts pa where pa.reference = pg_temp.buy_ref(a);
+  o := public.billing_v2('run')->'refunds';
+  perform pg_temp.eq('RGq one refund a run', jsonb_array_length(o)::text, '1');
+  rf := (o->0->>'refund')::uuid;
+  perform billing.record_refund_event(o->0->>'reference', 'failed', '767990', null, 'x', now());
+  perform public.billing_v2('record_refund', jsonb_build_object('refund', rf, 'error', null, 'provider_id', '767990'));
+  perform pg_temp.eq('RGq a failure told before the old answer stands', (select status from billing.refunds where id = rf), 'failed');
   -- at once with a payment: the old function is given the sum and the claim; a second report gives nothing
   a := pg_temp.acct('rgp'); perform pg_temp.member(a, 'rgp', 990076720);
   inv := (billing.start_card_check(a, now())->>'invoice')::uuid;
