@@ -75,6 +75,8 @@ begin
                              group by q.kind) u),
     -- reader groups called again by reader_watch in the last hour (SOLAR-690)
     'reader_recalls', (select count(*) from private.reader_starts r where r.recalled_at > now() - interval '1 hour'),
+    -- the check longest due for its email and not sent (SOLAR-758); error-alert mails every minute
+    'mail_due', (select min(due_at) from private.checks_due(now())),
     'checks', (select coalesce(jsonb_object_agg(name, jsonb_build_object('failing', failing, 'since', since)), '{}')
                  from private.job_checks));
 end $function$;

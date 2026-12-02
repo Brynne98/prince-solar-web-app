@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION billing.start_checkout(p_account uuid, p_plan text, p_interval text, p_extra_places integer, p_plants bigint[], p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text)
+CREATE OR REPLACE FUNCTION billing.start_checkout(p_account uuid, p_plan text, p_interval text, p_extra_places integer, p_plants bigint[], p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text, p_due integer DEFAULT NULL::integer)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -43,6 +43,9 @@ begin
     pr := billing.price_for(p_plan, a.market, p_interval, null, p_at);
   end if;
   if pr.id is null then raise exception 'no price for % %', p_plan, p_interval using errcode = '22023'; end if;
+
+  -- the sum the owner was shown: never another one (SOLAR-763)
+  if p_due <> pr.amount_minor + extras * pr.extra_place_minor then raise exception 'price changed' using errcode = '22023'; end if;
 
   want := billing.final_choice(p_account, p_plants, pl.places + extras + billing.grant_places(p_account, p_at));
   -- one open purchase bill per account: the same checkout again gets the same bill; another

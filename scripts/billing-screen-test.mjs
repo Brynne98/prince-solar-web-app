@@ -87,6 +87,22 @@ test('a move monthly to yearly says the year starts now; yearly to monthly says 
   eq(ctx.AccountText.quoteReview(s, { ...q, interval: 'month', starts_now: false, due_minor: 36301, next_amount_minor: 9900,
     next_at: '2027-12-01T08:00:00Z' }).lines, ['For the days left until your next payment.', 'Then R99 a month from 1 Dec 2027.']);
 });
+test('the same plan: monthly to yearly is paid now with no pick, yearly to monthly is booked (SOLAR-761)', () => {
+  const year = ctx.planRows(acct(), 'year').find(r => r.plan === acct().plan), month = ctx.planRows(acct(), 'month').find(r => r.plan === acct().plan);
+  eq(ctx.planStep(acct({ interval: 'month' }), year), { mode: 'year', pick: false });
+  eq(ctx.planStep(acct({ interval: 'year' }), month), { mode: 'interval', pick: false });
+});
+test('the same plan yearly: the upgrade wording, never "Move to" the plan it has (SOLAR-761)', () => {
+  const s = { ...acct({ plan: 'home', interval: 'month' }), time_zone: 'Africa/Johannesburg', locale: 'en-ZA' };
+  const r = ctx.AccountText.quoteReview(s, { kind: 'upgrade', plan: 'home', plan_name: 'Home', places: 2, currency: 'ZAR', offer: 'launch',
+    interval: 'year', starts_now: true, due_minor: 45681, next_amount_minor: 49000, next_at: '2027-12-11T08:00:00Z' });
+  eq([r.title, r.due, r.button], ['Pay yearly', 'R456.81', 'Pay']);
+  eq(r.lines, ['A year from today, less the unused days of your plan.', 'Then R490 a year from 11 Dec 2027.']);
+  const bill = { kind: 'upgrade', plan: 'home', plan_name: 'Home', interval: 'year', amount_minor: 45681, currency: 'ZAR',
+    paid_at: '2026-12-11T08:00:00Z', refunded_minor: 0 };
+  eq(ctx.AccountText.billRow(s, { ...bill, starts_now: true }).what, 'Home, yearly');
+  eq(ctx.AccountText.billRow(s, { ...bill, plan_name: 'Family', starts_now: false }).what, 'Family, upgrade');
+});
 test('no plan running: the view decides every row', () => {
   eq(ctx.planRows(acct({ state: 'ended', plan: null }), 'year').map(r => r.plan + ':' + r.interval), ['home:year', 'family:year']);
 });

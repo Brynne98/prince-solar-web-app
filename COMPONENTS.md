@@ -216,7 +216,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `sendEmail`, `EMAIL_URL`, `EMAIL_READY` (`outbox.ts`) | The one email sender (SOLAR-682): every email goes through it. The service behind it is `_shared/resend.ts`; a second service is a second file of that shape. |
 | `sendOutboxOne` (`outbox.ts`) | One email call under its rows' own key (`msgKey` gives `ms-<id>` for `msg.outbox` emails); a 409 for a key already sent counts as sent. |
 | `billing.outbox_put` | Billing says "send this" (SOLAR-682): an `email_queue` event, sent by the one queue. `billing.mail_check` holds or drops it at send, `billing.mail_facts` gives what it says. A new billing email kind is a row in `billing.outbox_kinds` and `msg.kinds`. |
-| `errorMail` (`email.ts`), `error_notes_add`, `error_mail_take` | Error emails to admin@ by the 28 Nov rules (SOLAR-682 E1-E6): errors.ts counts every note, `error_mail_take` says which email is due, `error-alert` sends it. A new outside-service error kind follows `private.error_outside`'s names. |
+| `errorMail` (`email.ts`), `error_notes_add`, `error_mail_take` | Error emails to admin@ by the 28 Nov rules (SOLAR-682 E1-E6): errors.ts counts every note, `error_mail_take` says which email is due, `error-alert` sends it. A failing job check goes the same way, once per failure (`private.checks_due`, SOLAR-758). A new outside-service error kind follows `private.error_outside`'s names. |
 
 ## CSS
 

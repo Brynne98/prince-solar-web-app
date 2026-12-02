@@ -356,7 +356,7 @@ const askReview = (r, card) => new Promise(resolve => {
   close = mountNode(<PayReview r={r} card={card} onDone={done} />);
 });
 
-// A first plan, a restart or an upgrade. plants: the final choice (the checkout asked for it
+// A first plan, a restart, an upgrade or the same plan yearly. plants: the final choice (the checkout asked for it
 // first). The price comes from the server's quote; with a saved card it is shown before the
 // charge. paidEvent: sent once paid.
 export async function startPlan(acct, plan, interval, plants, { newCard = false, paidEvent = null } = {}) {
@@ -364,25 +364,32 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
   paying = true;
   try {
     const stop0 = working(AT.pay.checking);
-    let q;
+    let q, r;
     try { q = await fetchPlanQuote(plan, interval); } finally { stop0(); }
     const saved = !!acct.card && !newCard;
-    if (saved) {
-      const ok = await askReview(AT.quoteReview(acct, q), AT.cardLine(acct));
-      window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
-      if (!ok) return;
-    }
-    const stop = working(saved ? AT.pay.taking : AT.pay.opening);
-    const before = fetchAccountState().catch(() => null);
-    let r;
-    try {
-      r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved }, PAY_WAIT)
-        .catch(e => (e.message === 'timed out' ? payLanded(before) : Promise.reject(e)));
-      if (r.status === 'failed') {
-        toast(AT.pay.declined, { error: true });
-        r = await billingCall('pay', { plan, period: interval, plants, newCard: true });
+    for (;;) {
+      // the plan changed in another tab, so this isn't a payment any more: show how things stand
+      if (q.kind !== 'purchase' && q.kind !== 'upgrade') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
+      if (saved) {
+        const ok = await askReview(AT.quoteReview(acct, q), AT.cardLine(acct));
+        window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
+        if (!ok) return;
       }
-    } finally { if (!r?.url && r?.status !== 'applied') stop(); }   // a new page is on its way: keep it up
+      const stop = working(saved ? AT.pay.taking : AT.pay.opening);
+      const before = fetchAccountState().catch(() => null);
+      r = null;
+      try {
+        // the sum shown goes along: another one now is not charged, its quote comes back (SOLAR-763)
+        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(saved ? { due: q.due_minor } : {}) }, PAY_WAIT)
+          .catch(e => (e.message === 'timed out' ? payLanded(before) : Promise.reject(e)));
+        if (r.status === 'failed') {
+          toast(AT.pay.declined, { error: true });
+          r = await billingCall('pay', { plan, period: interval, plants, newCard: true });
+        }
+      } finally { if (!r?.url && r?.status !== 'applied') stop(); }   // a new page is on its way: keep it up
+      if (!r.quote) break;
+      q = r.quote;
+    }
     if (r.url) {
       window.track('checkout_opened', { plan, period: interval });
       try { paidEvent ? sessionStorage.setItem(PAID_EVENT, JSON.stringify(paidEvent)) : sessionStorage.removeItem(PAID_EVENT); } catch (e) {}

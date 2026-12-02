@@ -19,7 +19,7 @@ begin
   -- Nothing is failed here without asking Paystack: a try with no answer is verified (below), and
   -- only the card service's final answer settles a saved-card charge, however long (B16; alerted
   -- as attempt_pending). Every change to a try goes through apply_payment under its account lock.
-  -- tries whose lease ran out: Paystack is asked before anything new is charged
+  -- tries whose lease ran out: the card service is asked before anything new is charged
   select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at), '[]') into verify from (
     select reference, created_at, verify_unanswered_at from billing.payment_attempts
      where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
@@ -32,12 +32,10 @@ begin
     steps := jsonb_set(steps, array[one->>'step'], to_jsonb(coalesce((steps->>(one->>'step'))::int, 0) + 1));
     if one ? 'charge' then charges := charges || jsonb_build_array(one->'charge'); end if;
   end loop;
-  with c as (
-    update billing.refunds set status = 'sending', claimed_until = p_at + interval '10 minutes', tries = tries + 1, updated_at = p_at
-     where (status in ('due', 'failed') and reason <> 'manual' and (next_try_at is null or next_try_at <= p_at))
-        or (status = 'sending' and claimed_until <= p_at)
-    returning id, reference, amount_minor)
-  select coalesce(jsonb_agg(jsonb_build_object('refund', id, 'reference', reference, 'amount_minor', amount_minor)), '[]')
-    into refunds from c;
+  -- refunds still to send: only named here, each claimed just before it is sent (claim_refund)
+  select coalesce(jsonb_agg(jsonb_build_object('refund', id, 'reference', reference)), '[]') into refunds from (
+    select r2.id, r2.reference from billing.refunds r2
+     where (r2.status in ('due', 'failed', 'sending') or (r2.status = 'pending' and r2.bank_back <> '{}')) and billing.refund_sendable(r2, p_at)
+     order by r2.next_try_at nulls first, r2.created_at limit 200) x;
   return jsonb_build_object('verify', verify, 'charges', charges, 'refunds', refunds, 'steps', steps);
 end $function$;

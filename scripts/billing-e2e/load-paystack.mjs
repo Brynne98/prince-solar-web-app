@@ -3,7 +3,9 @@
 // test-mode answers by `stress.mjs --compare`). Settings change at run time: POST /control {..}.
 //   node scripts/billing-e2e/load-paystack.mjs [--port 4700]
 // Settings: latency (ms, mean), jitter (0-1), p5xx, p429, pHang (answer after hangMs, charge taken),
-// pDrop (charge taken, connection cut), pDecline (soft decline), verify5xx.
+// pDrop (charge taken, connection cut), pDecline (soft decline), verify5xx; refunds: refundDrop (taken,
+// connection cut), refundMs (answer late), list5xx (the list of refunds). GET /refund?transaction=<id> lists a
+// payment's refunds; POST /hand-refund {reference, amount} makes one by hand, POST /refund-status sets one's status.
 // Card behaviour by authorization code: AUTH_ok* pays, AUTH_soft* declines "Insufficient Funds",
 // AUTH_hard* is refused 400 "Authorization code is invalid", AUTH_later* pays once then declines,
 // AUTH_pending* stays "pending" until POST /settle {reference, status}.
@@ -13,7 +15,7 @@ import http from 'node:http';
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? Number(process.argv[i + 1]) : d; };
 const PORT = arg('port', 4700);
-const cfg = { latency: 0, jitter: 0.3, p5xx: 0, p429: 0, pHang: 0, hangMs: 35000, pDrop: 0, pDecline: 0, verify5xx: 0 };
+const cfg = { latency: 0, jitter: 0.3, p5xx: 0, p429: 0, pHang: 0, hangMs: 35000, pDrop: 0, pDecline: 0, verify5xx: 0, refundDrop: 0, refundMs: 0, list5xx: 0 };
 let seed = 1;
 const rnd = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -48,6 +50,13 @@ http.createServer(async (req, res) => {
     t.paid_at = now(); if (t.status === 'success') { take(t.reference); const code = body.auth || 'AUTH_ok_page_' + t.reference.slice(-8); t.authorization = card(code); authUses.set(code, (authUses.get(code) || 0) + 1); }
     return send(res, 200, { status: true, data: t });
   }
+  if (url.pathname === '/hand-refund') {
+    const t = tx.get(body.reference), r = { id: ++id, transaction: { id: t.id, reference: body.reference }, amount: body.amount, status: body.status || 'processed' };
+    refunds.set(body.reference, [...(refunds.get(body.reference) || []), r]);
+    return send(res, 200, r);
+  }
+  if (url.pathname === '/refund-status') { const r = refunds.get(body.reference).at(-1); r.status = body.status; return send(res, 200, r); }
+  if (url.pathname === '/refunds') return send(res, 200, refunds.get(url.searchParams.get('reference')) || []);
   stats.calls++; stats.inFlight++; stats.maxInFlight = Math.max(stats.maxInFlight, stats.inFlight);
   try {
     if (cfg.latency) await sleep(cfg.latency * (1 - cfg.jitter + 2 * cfg.jitter * rnd()));
@@ -87,12 +96,24 @@ http.createServer(async (req, res) => {
       return send(res, 200, { status: true, message: 'Verification successful', data: t });
     }
     if (req.method === 'POST' && url.pathname === '/refund') {
-      if (refunds.has(body.transaction)) return send(res, 400, { status: false, message: 'A refund already exist for this transaction' });
+      stats.refundPosts = (stats.refundPosts || 0) + 1;
       const t = tx.get(body.transaction);
       if (!t) return send(res, 400, { status: false, message: 'Transaction reference not found.' });
-      const r = { id: ++id, transaction: { reference: body.transaction }, amount: body.amount ?? t.amount, status: 'pending' };
-      refunds.set(body.transaction, r); stats.refunds++;
+      const held = refunds.get(body.transaction) || [], amount = body.amount ?? t.amount;
+      // real Paystack refuses the second refund; refundTwice stands in for it taking both
+      if (!cfg.refundTwice && held.filter((x) => x.status !== 'failed').reduce((a, x) => a + x.amount, amount) > t.amount)
+        return send(res, 400, { status: false, message: 'A refund already exist for this transaction' });
+      const r = { id: ++id, transaction: { id: t.id, reference: body.transaction }, amount, status: 'pending' };
+      refunds.set(body.transaction, [...held, r]); stats.refunds++;
+      if (cfg.refundMs) await sleep(cfg.refundMs);
+      if (cfg.refundDrop) return req.socket.destroy();
       return send(res, 200, { status: true, message: 'Refund has been queued for processing', data: r });
+    }
+    if (req.method === 'GET' && url.pathname === '/refund') {
+      if (cfg.list5xx) return send(res, 503, { status: false, message: 'Service unavailable' });
+      const tid = url.searchParams.get('transaction');
+      return send(res, 200, { status: true, data: [...refunds.values()].flat().filter((x) => String(x.transaction.id) === tid)
+        .map((x) => ({ ...x, transaction: x.transaction.id })) });
     }
     send(res, 404, { status: false, message: 'not here' });
   } finally { stats.inFlight--; }

@@ -52,7 +52,8 @@ T.renewal = async () => {
     check(`R3.${want}`, `retry count after +${d} days`, tries() === want, { tries: tries(), want });
   }
   check('R3m', 'one payment failed email per failed retry (B23)', count(mails(b), 'payment_failed') === 4, mails(b));
-  L.shift(b, '1 day 1 hour'); await runFor(); await runFor();
+  // the plan ends at the end of the local day 15 (past_due_cutoff): 16 days on, whatever the hour
+  L.shift(b, '2 days 1 hour'); await runFor(); await runFor();
   st = L.state(b);
   check('R4', 'day 15 ends the plan as if cancelled (B13)', st.state === 'ended' && sub(b).st === 'ended', { state: st.state, sub: sub(b) });
   await L.mail();
@@ -115,7 +116,8 @@ T.pending = async () => {
   const al = q(`select public.billing_jobs('alerts','{}'::jsonb)`);
   check('P3c', 'pending past 24 h alerts attempt_pending (B16)', al.includes('attempt_pending') && al.includes(ref), al.slice(0, 300));
   const charges0 = (await mock('/stats')).charges;
-  L.shift(a, '15 days'); await runFor(); await runFor();
+  // the pending charge holds the plan 24 h past the end of day 15 (renewal_hold): 17 days on, whatever the hour
+  L.shift(a, '16 days'); await runFor(); await runFor();
   check('P3d', 'day 15 still ends the plan while the charge is pending (B16)', L.state(a).state === 'ended', { st: L.state(a).state, s: sub(a) });
   // the late success of a charge made before the end brings the plan back, with no second charge
   await mock('/settle', { reference: ref, status: 'success' });
@@ -163,10 +165,18 @@ T.changes = async () => {
   check('C4b', 'the dropped plant is not chosen after the change', L.state(c).plants.filter((p) => p.chosen).length === 2, L.state(c).plants);
 
   const e = await paid('iv');
+  L.shift(e, '10 days');
   const sw = await L.change(e, { action: 'interval', period: 'yearly' });
-  check('C5', 'monthly to yearly on the same plan is booked (B9)', sw.status === 200 && sub(e).iv === 'month', { sw: sw.status, s: sub(e) });
-  monthOn(e); await runFor();
-  check('C5b', 'next charge is the yearly price', lastInv(e).amt === 49000 && sub(e).iv === 'year', { i: lastInv(e), s: sub(e) });
+  check('C5', 'monthly to yearly on the same plan is never booked (SOLAR-761)', sw.status >= 400 && !sub(e).next_price, { sw: sw.status, s: sub(e) });
+  const before5 = L.state(e).plants.filter((p) => p.chosen).length;
+  const [y1, y2] = await Promise.all([L.pay(e, { plan: 'home', period: 'yearly', plants: [] }), L.pay(e, { plan: 'home', period: 'yearly', plants: [] })]);
+  const s5 = sub(e), i5 = lastInv(e);
+  check('C5b', 'same plan yearly: the year now, less the unused month; two taps, one charge', [y1, y2].some((x) => x.status === 'applied')
+    && s5.iv === 'year' && Math.abs(new Date(s5.pe) - Date.now() - 365 * 864e5) < 2 * 864e5 && i5.amt < 49000 && i5.amt > 49000 - 4900
+    && L.rows(e).inv.filter((x) => x.kind === 'upgrade' && x.st === 'paid').length === 1, { y1, y2, s5, i5 });
+  check('C5c', 'the plants stay', L.state(e).plants.filter((p) => p.chosen).length === before5, { before5 });
+  await runFor();
+  check('C5d', 'nothing charged on the old billing date', !L.rows(e).inv.some((x) => x.kind === 'renewal'), L.rows(e).inv);
 
   const f = await paid('down-up', 'family', 'monthly', 1);
   await L.change(f, { action: 'downgrade', plan: 'home', drop: [] });
@@ -176,6 +186,36 @@ T.changes = async () => {
   await L.mail();
   check('C6m', 'change undone email once', count(mails(f), 'change_undone') === 1, mails(f));
   check('C6', 'booking the current plan again undoes a booked downgrade (app: undo)', !sub(f).next_price, { up, before: sv, after: sub(f) });
+
+  // the sum shown and another one now: nothing charged, the new quote back, on the same plan and a bigger one (SOLAR-763)
+  for (const [k, plan] of [['same', 'home'], ['bigger', 'family']]) {
+    const s7 = await paid('sum-' + k);
+    L.shift(s7, '10 days');
+    const body = { plan, period: 'yearly', plants: L.plantIds(s7) }, shown = L.quote(s7, plan, 'year').due_minor;
+    const charges0 = (await mock('/stats')).charges;
+    L.shift(s7, '1 day');       // midnight
+    const r7 = await L.pay(s7, { ...body, due: shown });
+    check(`S763.${k}`, 'another sum than shown: the new quote, no bill, no charge', r7.status === 200 && r7.quote?.due_minor > shown
+      && sub(s7).iv === 'month' && !L.rows(s7).inv.some((x) => x.kind === 'upgrade') && (await mock('/stats')).charges === charges0, { r7, shown });
+    const r8 = await L.pay(s7, { ...body, due: r7.quote?.due_minor });
+    check(`S763.${k}b`, 'the new sum shown, then paid: charged exactly that', r8.status === 'applied' && lastInv(s7).amt === r7.quote?.due_minor, { r8, i: lastInv(s7) });
+  }
+  // a year paid in the month and heard after the renewal went: the renewal goes back at once (SOLAR-762)
+  const h7 = await paid('late');
+  const pe7 = () => q(`select extract(epoch from period_end) from billing.subscriptions where account='${L.acc(h7)}'`);
+  L.shift(h7, '1 month'); q(`update billing.subscriptions set period_end = now() + interval '3 seconds' where account='${L.acc(h7)}'`);
+  const pg7 = await L.pay(h7, { plan: 'home', period: 'yearly', plants: [], newCard: true });
+  const paidAt = new Date().toISOString();
+  await L.run();
+  while (Number(pe7()) * 1000 > Date.now()) await new Promise((r) => setTimeout(r, 300));
+  q(`update billing.payment_attempts set claimed_until = now() - interval '1 minute' where reference='${pg7.reference}'`);
+  await L.verify(h7, pg7.reference); await runFor();         // the page says abandoned; the month is charged
+  const month7 = L.rows(h7).inv.find((x) => x.kind === 'renewal');
+  const h8 = await L.hook({ event: 'charge.success', data: { ...(await mock('/settle', { reference: pg7.reference, auth: `AUTH_ok_${h7}` })).data, paid_at: paidAt } });
+  const rf7 = L.rows(h7).refunds || [];
+  check('S762', 'the year is honoured from its payment; the month charged meanwhile is refunded, once', h8.status === 200 && month7?.st === 'paid'
+    && sub(h7).iv === 'year' && sub(h7).st === 'active' && new Date(sub(h7).ps).getTime() === new Date(paidAt).getTime()
+    && rf7.length === 1 && rf7[0].amt == null && rf7[0].st !== 'due', { h8, month7, s: sub(h7), rf7 });
 
   // stale quote: an upgrade page opened, then the plants change, then the page is paid
   const g = await paid('stale', 'home', 'monthly', 2);
@@ -230,6 +270,92 @@ T.cancel = async () => {
   const r = await L.pay(n, { plan: 'home', period: 'monthly', plants: L.plantIds(n) });
   const charged = r.url ? (await mock('/settle', { reference: r.reference, auth: `AUTH_ok_back_${n}` }), await L.verify(n, r.reference)) : r;
   check('D7', 'restart after the plan ended pays list price (B5)', lastInv(n).amt === 9900, { r, charged, inv: lastInv(n) });
+};
+
+// SOLAR-765: one refund, every way it can be sent twice or lost. The stand-in takes a second refund
+// (refundTwice), so nothing here rests on Paystack refusing it.
+T.refundClaim = async () => {
+  const held = (ref) => mock('/refunds?reference=' + ref);
+  const row = (n) => (L.rows(n).refunds || [])[0] || {};
+  const later = (n) => q(`update billing.refunds set next_try_at=now()-interval '1 minute', claimed_until=now()-interval '1 minute' where account='${L.acc(n)}' and next_try_at is not null or account='${L.acc(n)}' and status='sending'`);
+  // a card check on a new card is refunded at once; its page is paid in the stand-in
+  const page = async (n) => { const p = await L.pay(n, { card: true }); await mock('/settle', { reference: p.reference, auth: 'AUTH_ok_rf_' + n }); return p.reference; };
+  await mock('/control', { refundTwice: true });
+  try {
+    const a = await paid('rf-two');
+    let ref = await page(a);
+    await mock('/control', { refundMs: 4000 });
+    const first = L.verify(a, ref);
+    for (let k = 0; k < 100 && !row(a).st; k++) await L.sleep(50);
+    await Promise.all([first, L.run(), L.hookSuccess(ref), L.run()]);
+    await mock('/control', { refundMs: 0 });
+    check('RF1', 'the refund sent at once and the daily job together: one request', (await held(ref)).length === 1, { held: await held(ref), row: row(a) });
+
+    const b = await paid('rf-lost');
+    ref = await page(b);
+    await mock('/control', { refundDrop: 1 });
+    await L.verify(b, ref);
+    await mock('/control', { refundDrop: 0 });
+    check('RF2', 'a lost answer is failed (alerted), not called sent', row(b).st === 'failed', row(b));
+    await runFor();
+    check('RF2b', '... and waits', (await held(ref)).length === 1 && row(b).st === 'failed', row(b));
+    later(b); await mock('/control', { list5xx: 1 }); await runFor(); await mock('/control', { list5xx: 0 });
+    check('RF2c', 'Paystack cannot be asked: nothing sent, still failed', (await held(ref)).length === 1 && row(b).st === 'failed', row(b));
+    later(b); await runFor();
+    check('RF2d', 'looked up: it went, so it is not sent again', (await held(ref)).length === 1 && row(b).st === 'pending' && row(b).pid === String((await held(ref))[0].id), { row: row(b), held: await held(ref) });
+
+    const c = await paid('rf-crash');
+    ref = await page(c);
+    await mock('/control', { refundMs: 60000 });
+    const cut = L.verify(c, ref).catch(() => null);          // cut off by the 30 s limit; the stand-in has taken it
+    for (let k = 0; k < 100 && row(c).st !== 'sending'; k++) await L.sleep(50);
+    for (let k = 0; k < 100 && !(await held(ref)).length; k++) await L.sleep(50);
+    await mock('/control', { refundMs: 0 });
+    later(c); await runFor();                                 // its claim ran out as if the function had died
+    check('RF3', 'a function that died after the request: looked up, one refund', (await held(ref)).length === 1 && row(c).st === 'pending', { row: row(c), held: await held(ref) });
+    await cut;
+    check('RF3b', '... its own late answer changes nothing', row(c).st === 'pending', row(c));
+
+    const d = await paid('rf-fail');
+    ref = await page(d);
+    await L.verify(d, ref);
+    await mock('/refund-status', { reference: ref, status: 'failed' });
+    await L.hook({ event: 'refund.failed', data: { id: (await held(ref))[0].id, status: 'failed', amount: String(row(d).amt ?? 100), transaction_reference: ref } });
+    await runFor();
+    check('RF4a', 'a refund that just failed waits, so its mail goes', (await held(ref)).length === 1 && row(d).st === 'failed', row(d));
+    later(d); await runFor();
+    check('RF4', 'a refund that failed is sent again, once', (await held(ref)).length === 2 && row(d).st === 'pending', { row: row(d), held: await held(ref) });
+    await runFor();
+    check('RF4b', '... and no more', (await held(ref)).length === 2, await held(ref));
+
+    const e = await paid('rf-hand');
+    ref = await page(e);
+    const all = (await L.ps('GET', '/transaction/verify/' + ref)).data.amount;
+    const h = await mock('/hand-refund', { reference: ref, amount: 30 });
+    await L.hook({ event: 'refund.processed', data: { id: h.id, status: 'processed', amount: '30', transaction_reference: ref } });
+    await L.verify(e, ref);
+    // SOLAR-766: an owed refund while its payment is in a dispute, through the notices
+    const dsp = (ref, id, status, amount, evn) => L.hook({ event: evn, data: { id, status, refund_amount: amount, currency: 'ZAR', transaction: { reference: ref, amount: 4900 } } });
+    const owedOn = async (s) => {          // a bill paid twice: the second payment is owed back, its first send lost before it left
+      const n = await paid(s);
+      const r2 = L.rows(n).tries[0].ref;
+      q(`select billing.refund_rest(pa, '${L.acc(n)}', 'stale', now()) from billing.payment_attempts pa where pa.reference = '${r2}'`);
+      return [n, r2, 660000 + ++plantSeq];
+    };
+    const [w, wref, wid] = await owedOn('rf-won');
+    await dsp(wref, wid, 'awaiting-merchant-feedback', 0, 'charge.dispute.create');
+    await runFor();
+    check('RF6', 'dispute open: not sent', (await held(wref)).length === 0 && row(w).st === 'due', { held: await held(wref), row: row(w) });
+    await dsp(wref, wid, 'won', 0, 'charge.dispute.resolve');
+    await runFor();
+    check('RF6b', 'won: sent, once', (await held(wref)).length === 1 && row(w).st === 'pending', { held: await held(wref), row: row(w) });
+    const [l, lref, lid] = await owedOn('rf-bank');
+    await dsp(lref, lid, 'awaiting-merchant-feedback', 0, 'charge.dispute.create');
+    await dsp(lref, lid, 'lost', 4900, 'charge.dispute.resolve');
+    await runFor();
+    check('RF7', 'lost: not sent, closed, nothing owed', (await held(lref)).length === 0 && row(l).st === 'closed' && !(L.rows(l).inv || []).some((i) => i.kind === 'owed'), { held: await held(lref), row: row(l), inv: L.rows(l).inv });
+    check('RF5', 'a part sent back by hand first: only the rest goes', (await held(ref)).map((x) => x.amount).join() === `30,${all - 30}`, await held(ref));
+  } finally { await mock('/control', { refundTwice: false, refundMs: 0, refundDrop: 0, list5xx: 0 }); }
 };
 
 // B17-B20 through signed notices: duplicates, out of order, a hand refund, part refund, reversal, a missed notice.
@@ -362,9 +488,12 @@ T.emails = async () => {
   check('E4', 'payment failed: amount, pay-by day 15, next try day 3', pf.length === 1 && /R49/.test(pf[0].text) && pf[0].text.includes(day(cut)) && [3, 4].some((k) => pf[0].text.includes(day(new Date(new Date(sub(b).pds).getTime() + k * 864e5)))),
     { pds: sub(b).pds, cut: day(cut), t: pf.map((m) => m.text.slice(0, 200)) });
   const c = await paid('mail-iv');
-  await L.change(c, { action: 'interval', period: 'yearly' }); await L.mailNow();
-  const iv = got(c).filter((m) => /yearly/.test(m.subject));
-  check('E5', 'interval booked: yearly from the billing date, yearly price', iv.length === 1 && iv[0].text.includes(day(sub(c).pe)) && /R490/.test(iv[0].text), { pe: day(sub(c).pe), t: iv.map((m) => m.text.slice(0, 200)) });
+  const y5 = await L.pay(c, { plan: 'home', period: 'yearly', plants: L.plantIds(c) }); await L.mailNow();
+  const iv = got(c).filter((m) => /Payment received/.test(m.subject) && /yearly/.test(m.text));
+  check('E5', 'same plan yearly: one receipt, the year and the next payment (SOLAR-761)', y5.status === 'applied' && iv.length === 1 && iv[0].text.includes(day(sub(c).pe)) && /R490/.test(iv[0].text), { pe: day(sub(c).pe), t: iv.map((m) => m.text.slice(0, 200)) });
+  await L.change(c, { action: 'interval', period: 'monthly' }); await L.mailNow();
+  const mo = got(c).filter((m) => /paid monthly from/.test(m.subject));
+  check('E5b', 'yearly to monthly booked: from the year\'s end', mo.length === 1 && mo[0].subject.includes(day(sub(c).pe)), { t: mo.map((m) => m.subject) });
   const again = await L.mailNow();
   const twice = q(`select coalesce(string_agg(dedupe_key || ' x' || n, ', '), '') from (select dedupe_key, count(*) n from msg.outbox o join auth.users u on u.id = o.user_id
     where u.email like 'e2e-%' and o.status = 'sent' group by dedupe_key having count(*) > 1) x`);

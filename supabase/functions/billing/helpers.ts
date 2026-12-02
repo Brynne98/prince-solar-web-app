@@ -47,6 +47,27 @@ export function refundIds(d: Record<string, unknown>): { provider_id: string | n
   return { provider_id: str(d.id), provider_ref: str(d.refund_reference) };
 }
 
+export const REFUND_PAGE = 100;
+
+/** The provider's list of a payment's refunds, for billing.refund_checked. Throws when the list can't be
+ *  trusted to be this payment's and whole (another payment's refund, a full page, an odd sum): a
+ *  refund missing from it would be sent twice. */
+export function heldRefunds(reference: string, tx: Record<string, unknown>, list: unknown) {
+  const whole = (v: unknown) => v != null && v !== "" && Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : null;
+  const paid = whole(tx.amount), txId = whole(tx.id);
+  const bad = (why: string) => new Error(`refund look-up: ${why}`);
+  if (tx.reference !== reference || !paid || !txId) throw bad("the payment does not match");
+  if (!Array.isArray(list) || list.length >= REFUND_PAGE) throw bad("not a whole list");
+  const listed = list.map((x: Record<string, any>) => {
+    const amount = whole(x?.amount), id = whole(x?.id);
+    if (String(x?.transaction?.id ?? x?.transaction) !== String(txId)) throw bad("a refund of another payment");
+    if (!amount || !id || typeof x.status !== "string") throw bad("a refund with no sum, id or status");
+    // made by a dispute (the bank's money back), not by us
+    return { id: String(id), amount, status: x.status.toLowerCase(), dispute: !!x.dispute };
+  });
+  return { paid, listed };
+}
+
 /** A failed billing command's answer. 22023 and P0002: a refusal the owner reads ("pay the
  *  failed payment first"), 409, not reported. Anything else (a lock clash, 40P01, or another
  *  database fault): 500, and reported, so a repeated one shows in error tracking. */

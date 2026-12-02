@@ -9,6 +9,7 @@ declare
   inv billing.invoices;
   o billing.old_references;
   resolve boolean := p_event = 'charge.dispute.resolve';
+  rf billing.refunds;
 begin
   select * into att from billing.payment_attempts where reference = p_reference;
   if not found then
@@ -17,7 +18,14 @@ begin
     -- is owed. No plan link: the period it paid for is long over.
     select * into o from billing.old_references where reference = p_reference and status = 'paid' and account is not null
        and kind is not null and amount_minor is not null and (kind = 'card_check' or plan is not null);
-    if not found then return jsonb_build_object('action', 'ignored'); end if;
+    if not found then
+      -- a payment of no account we hold, owed back (unknown_account): the refund itself keeps the dispute
+      update billing.refunds set dispute_open = not resolve, updated_at = p_at,
+             bank_back = case when resolve and p_lost and coalesce(p_amount, amount_minor) is not null
+                              then (bank_back - 'dispute') || jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, amount_minor)) else bank_back end
+       where reference = p_reference and reason not in ('manual', 'card_check', 'reversed') and attempt is null;
+      return jsonb_build_object('action', case when found then 'recorded' else 'ignored' end);
+    end if;
     perform billing.lock_account(o.account);
     select * into att from billing.payment_attempts where reference = p_reference;
     if not found then
@@ -65,5 +73,17 @@ begin
     returning * into att;
   end if;
   if not (resolve and coalesce(p_lost, false)) then return jsonb_build_object('action', 'recorded'); end if;
+  -- A refund of this payment is owed and not known to have gone (SOLAR-766): the bank's money counts
+  -- towards it, nothing is owed. refund_checked sends the rest or closes it; one that went out after
+  -- all is billed then (refund_over).
+  select * into rf from billing.refunds where reference = p_reference and reason not in ('manual', 'card_check', 'reversed') for update;
+  -- told with no id and with one: one loss
+  if p_dispute_id is null and rf.bank_back <> '{}' then return jsonb_build_object('action', 'again'); end if;
+  if found and (rf.bank_back ? coalesce(p_dispute_id, 'dispute') or rf.status not in ('processed', 'closed')) then
+    update billing.refunds set bank_back = jsonb_build_object(coalesce(p_dispute_id, 'dispute'), coalesce(p_amount, att.amount_minor)) || (bank_back - 'dispute'),
+                               next_try_at = null, updated_at = p_at
+     where id = rf.id and status not in ('processed', 'closed');
+    return jsonb_build_object('action', 'refund_counted');
+  end if;
   return billing.money_back(att, inv, p_amount, 'dispute_lost', coalesce(p_dispute_id, 'dispute'), p_at);
 end $function$;

@@ -5,7 +5,7 @@
 //   this (app_version, a cached copy) as a note that is never mailed on its own (SOLAR-711). A function's issue is counted
 //   already, by errors.ts, before PostHog's hourly cap.
 // - cron (error-mail, every minute, the service key): sends the one email error_mail_take says is
-//   due. Directly through the email sender, not the owner queue, so a stuck queue can't hide its
+//   due, a failing job check's first (SOLAR-758). Directly through the email sender, not the owner queue, so a stuck queue can't hide its
 //   own errors. Nothing is sent unless NOTIFY_LIVE is "1" and RESEND_API_KEY is set.
 import { timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
@@ -13,6 +13,7 @@ import { noteError, olderRelease, serve } from "../_shared/errors.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
 import { errorMail, type ErrorItem, FROM_ALERTS } from "../_shared/email.ts";
+import { heartbeat } from "../_shared/heartbeat.ts";
 import { EMAIL_READY, EMAIL_URL, sendEmail, sendOutboxOne } from "../_shared/outbox.ts";
 
 const KEY = Deno.env.get("ERROR_ALERT_KEY") ?? "";
@@ -68,7 +69,10 @@ serve("error-alert", async (req) => {
     noteError(`mail_service_${res.status || "network"}`, new Error(res.error), { hourly: true });
     return reply(200, { live: true, sent: null, again: due.key });
   }
-  if (refused) console.error(`error-alert: ${due.key} refused: ${res.error}`);
+  if (refused) {
+    console.error(`error-alert: ${due.key} refused: ${res.error}`);
+    await heartbeat("job_check", false);   // given up, so nobody reads it: Better Stack says it (SOLAR-758)
+  }
   await rpc("error_mail_done", { p_key: due.key });
   return reply(200, { live: true, sent: refused ? null : due.key, ...(refused ? { refused: due.key } : {}) });
 });

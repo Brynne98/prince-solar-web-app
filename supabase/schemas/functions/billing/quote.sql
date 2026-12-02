@@ -14,6 +14,7 @@ declare
   npr billing.prices;
   cur_places int;
   due int;
+  ex int;
   iv text;
   nxt text;
 begin
@@ -33,16 +34,17 @@ begin
   end if;
   s := billing.live_sub(p_account);
   cur_places := (select places from billing.plans where code = s.plan) + s.extra_places;
-  if pl.places > cur_places then
-    iv := case when p_interval = 'year' and s.interval = 'month' and p_plan <> s.plan then 'year' else s.interval end;
+  if pl.places > cur_places or (p_plan = s.plan and billing.year_now(s, p_interval)) then
+    iv := case when billing.year_now(s, p_interval) then 'year' else s.interval end;
+    ex := case when p_plan = s.plan then s.extra_places else 0 end;    -- as upgrade
     nxt := case when iv = s.interval then p_interval end;
     pr := billing.price_keeping_offer(p_plan, a.market, iv, s.offer, p_at);
     if nxt is not null then npr := billing.price_keeping_offer(p_plan, a.market, nxt, s.offer, p_at); end if;
-    due := billing.upgrade_due(s, m, pr.amount_minor, iv, p_at);
+    due := billing.upgrade_due(s, m, pr.amount_minor + ex * pr.extra_place_minor, iv, p_at);
     return jsonb_build_object('kind', 'upgrade', 'plan', p_plan, 'plan_name', pl.name, 'places', pl.places,
       'interval', coalesce(nxt, iv), 'starts_now', iv <> s.interval,
       'due_minor', case when due < m.min_charge_minor then 0 else due end,
-      'next_amount_minor', coalesce(npr.amount_minor, pr.amount_minor),
+      'next_amount_minor', coalesce(npr.amount_minor + ex * npr.extra_place_minor, pr.amount_minor + ex * pr.extra_place_minor),
       'next_at', case when iv <> s.interval
                       then billing.add_period(p_at, iv, extract(day from p_at at time zone m.default_time_zone)::int, m.default_time_zone)
                       else s.period_end end,
