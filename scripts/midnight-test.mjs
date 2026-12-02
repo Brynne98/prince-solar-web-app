@@ -49,9 +49,11 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
     return { date: day, ...(k ? { pv: Array(k).fill(1), load: Array(k).fill(1), peak: {} } : { approx: true }) };
   };
   globalThis.sbStub = { auth: { onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
-    rpc: (fn) => new Promise((res) => {
+    rpc: (fn, p) => new Promise((res) => {
       env.asks.push(fn);
-      const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
+      const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', points: Array(288).fill({ ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 }) }] : [] }
+          : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offMinutes: 25, asOf: t / 1000 } : { buckets: [], offMinutes: 0, asOf: t / 1000 })
+          : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };
       if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, env.net.wait);
     }) };
@@ -94,6 +96,20 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
   env.graphs.clear();
   return env;
 }
+// A component drawn with React's hooks kept between draws: draw() returns its element, with the first
+// frame after a change (before its effects) in first().
+function mount(Comp, props) {
+  const slots = []; let i = 0, dirty = false, queue = [];
+  const same = (a, b) => a && b && a.length === b.length && a.every((x, k) => Object.is(x, b[k]));
+  const slot = (init) => { if (i >= slots.length) slots.push(init()); return slots[i++]; };
+  const hooks = { useState: (v) => { const s = slot(() => { const o = { v: typeof v === 'function' ? v() : v }; o.set = (x) => { const n = typeof x === 'function' ? x(o.v) : x; if (!Object.is(n, o.v)) { o.v = n; dirty = true; } }; return o; }); return [s.v, s.set]; },
+    useRef: (v) => slot(() => ({ current: v })), useId: () => 'id', useCallback: (f) => f, useLayoutEffect() {}, useSyncExternalStore: (a, get) => get(),
+    useMemo: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) Object.assign(s, { d, v: f() }); return s.v; },
+    useEffect: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) queue.push(() => { s.d = d; s.off?.(); s.off = f(); }); } };
+  const pass = () => { globalThis.reactStub = hooks; try { let el; do { dirty = false; i = 0; queue = []; el = Comp(props()); } while (dirty); return el; } finally { delete globalThis.reactStub; } };
+  return { first: pass, draw() { let el, q; do { el = pass(); q = queue; queue = []; dirty = false; q.forEach(f => f()); } while (dirty); return el; } };
+}
+const find = (el, ok) => { if (Array.isArray(el)) { for (const x of el) { const r = find(x, ok); if (r) return r; } return null; } return !el?.props ? null : ok(el) ? el : find(el.props.children, ok); };
 const JHB = RealDate.UTC(2026, 11, 2, 22), plain = { day: '2026-12-03', pv: 0, graph: 'empty' };
 // 23:59:50 yesterday; from 00:00:00.5 the new day, 0 and the empty graph; by 00:02 the first reading and its line
 async function over(name, opts = {}, { day = '2026-12-03' } = {}) {
@@ -209,6 +225,44 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   const d = await device({ midnight: JHB, onAuth: (f) => { const p = out; out = (e) => { p?.(e); f(e); }; } });
   out('SIGNED_OUT');
   eq('signed out: no day kept', d.app.plantNow.day, null);
+}
+// Equipment: its tiles and its two charts, at midnight, from the first frame
+{
+  const d = await device({ midnight: JHB }), si = globalThis.setInterval;
+  globalThis.setInterval = () => 0;
+  await d.to(-60000);
+  const { InvertersTab, InverterHistoryChart, GridTab } = d.app;
+  const tab = mount(InvertersTab, () => ({ snap: d.store.get().snap, today: d.store.get().today, refreshKey: 0 }));
+  const charts = ['temp', 'ac'].map(kind => mount(InverterHistoryChart, () => ({ kind, refreshKey: 0 })));
+  const eq1 = (el) => { const p = find(el, e => e.props.hist !== undefined)?.props; return p && [p.hist?.length || 0, p.gridDay?.offMinutes ?? null]; };
+  const ch = (el) => [el.props.loading ? 'skeleton' : el.props.plot ? 'lines' : el.props.empty, el.props.today];
+  const all = (f) => [eq1(tab[f]()), ...charts.map(c => ch(c[f]()))];
+  all('draw'); await d.advance(300); all('draw'); await d.advance(300);
+  eq('Equipment 1 min before: yesterday\'s', all('draw'), [[1, 25], ['lines', true], ['lines', true]]);
+  await d.to(60);
+  const note = 'Today’s readings arrive every 10 minutes.';
+  eq('Equipment at midnight, first frame: nothing of yesterday\'s, no skeleton', all('first'), [[0, null], [note, true], [note, true]]);
+  const n0 = d.asks.length; all('draw');
+  eq('... the new day is asked', ['api_inverter_history', 'api_grid_today'].map(f => d.asks.slice(n0).includes(f)), [true, true]);
+  await d.advance(300);
+  eq('... and answered', all('draw'), [[0, 0], [note, true], [note, true]]);
+  // the same replies failing: still nothing of yesterday's
+  const f = await device({ midnight: JHB }), t2 = mount(f.app.InvertersTab, () => ({ snap: f.store.get().snap, today: f.store.get().today, refreshKey: 0 }));
+  await f.to(-60000); t2.draw(); await f.advance(300); t2.draw(); await f.advance(300);
+  f.net.fail = true; await f.to(60); t2.draw(); await f.advance(5000);
+  eq('Equipment, replies fail at midnight: nothing of yesterday\'s', eq1(t2.draw()), [0, null]);
+  globalThis.setInterval = si;
+}
+// loading, before the plant's zone or the server's time: a blank date, never the device's
+{
+  const shown = (app) => { const el = mount(app.DateBar, () => ({ pick: app.useDayPicker ? { date: '2026-12-02', todayStr: '2026-12-02', setDate() {} } : null, earliest: null, locked: true })).first(); return find(el, e => e.props.className === 'hv-dateface').props.style?.visibility !== 'hidden'; };
+  const d = await device({ midnight: JHB, zone: 'Pacific/Auckland', start: -10 * MIN });
+  eq('the plant\'s day known: its date shows', shown(d.app), true);
+  d.app.setCurrentPlant(null);
+  eq('no zone yet: blank', shown(d.app), false);
+  eq('... and not the device\'s date underneath', d.app.plantToday?.(), '2026-12-02');
+  d.app.setCurrentPlant(900002, 'ZAR', 'Africa/Johannesburg');
+  eq('its zone and the server\'s time known: shows', shown(d.app), true);
 }
 // yesterday's holes do not draw on the new day's empty graph
 {

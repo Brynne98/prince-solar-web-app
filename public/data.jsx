@@ -36,6 +36,8 @@ export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, day
 // The plant's today: the day on screen (the store's, SOLAR-769); before the plant's answer names
 // one, its date at the server's time. Never the viewer's clock.
 export const plantToday = (tz = plantNow.tz) => plantNow.day || plantDateStr(tz, new Date(serverClock.now()));
+// false until the plant's answer, or its zone and the server's time, is in: a date shows blank then
+export const dayKnown = () => !!plantNow.day || (!!plantNow.tz && serverClock.known());
 // plantTurn counts plant changes. An answer asked for in an earlier turn is refused, even when
 // the plant is the same again (A, B, A): a late reply would overwrite the newer one (SOLAR-646).
 let plantTurn = 0;
@@ -397,9 +399,10 @@ async function fetchStringHealth() {
 // a day's grid from our own minute readings, SunSynk's history filling their gaps: volts and off
 // per 5-minute step, off minutes (0159, SOLAR-398, 0166). date: a past day; none is today.
 // Shared: Equipment's Grid tile and the Grid tab's day chart ask for the same answer (SOLAR-421);
-// today's is kept under its day, so the new day never shows yesterday's (SOLAR-769).
+// today's is kept under its day and carries it (day), so the new day never shows yesterday's (SOLAR-769).
 async function fetchGridToday(rk, date) {
-  return sharedAsk('gridtoday:' + (date || plantNow.day || ''), MIN5, rk, () => getJSON('/api/grid/today' + (date ? '?date=' + date : '')));
+  const day = date || plantToday();
+  return sharedAsk('gridtoday:' + day, MIN5, rk, () => getJSON('/api/grid/today' + (date ? '?date=' + date : '')).then(r => ({ ...r, day })));
 }
 
 // ---- me: plan, preferences, plants -----------------------------------------

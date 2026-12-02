@@ -9,7 +9,7 @@ import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickM
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
+import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { serverClock } from './plant-day.mjs';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
@@ -1370,11 +1370,12 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const peak = importPeak(day);
   // grid-down runs for the day: the server's minutes (api_grid_today, SOLAR-705 G2), as
   // Equipment's Grid tile and supply chart shade them
-  const [gridDay, setGridDay] = React.useState(null);
+  const [gridGot, setGridDay] = React.useState(null);
+  const gridDay = gridGot && gridGot.day === pick.date ? gridGot : null;
   React.useEffect(() => {
     let alive = true;
     setGridDay(null);
-    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [] }); });
+    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [], day: pick.date }); });
     return () => { alive = false; };
   }, [pick.date, pick.isToday, refreshKey]);
   // the band is the server's minutes only: unknown minutes are never drawn off (G2)
@@ -2010,20 +2011,22 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   React.useEffect(loadHealth, [refreshKey]);
   useUpdates((w) => { if (w.wake || Date.now() - healthAt.current >= 600000) loadHealth(); });
   // Today's temperatures: the same answer the Temperature chart asks for, shared, so no extra call
-  const [hist, setHist] = React.useState(null);
-  const [gridDay, setGridDay] = React.useState(null); // today's grid from our own readings (SOLAR-398)
+  // (each with its day, so the plant's midnight never shows yesterday's as today's, SOLAR-769)
+  const [histGot, setHist] = React.useState(null);
+  const hist = histGot && histGot.day === plantDayNow() ? histGot.rows : null;
+  const [gridGot, setGridDay] = React.useState(null); // today's grid from our own readings (SOLAR-398)
   React.useEffect(() => {
     let alive = true;
-    fetchInverterHistory(plantNow.day, refreshKey).then(r => { if (alive) setHist(r); }).catch(() => {});
+    const day = plantDayNow();
+    fetchInverterHistory(day, refreshKey).then(r => { if (alive) setHist({ day, rows: r }); }).catch(() => {});
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
-  }, [refreshKey, plantNow.day]);
-  // the plant's midnight: yesterday's are not today's while the new day's load
-  React.useEffect(() => () => { setHist(null); setGridDay(null); }, [plantNow.day]);
+  }, [refreshKey, plantDayNow()]);
   // Simple or Detailed is this viewer's own choice, kept across visits
   const [view, setView] = React.useState(() => { try { return localStorage.getItem('synsynk.eqView') === 'detailed' ? 'detailed' : 'simple'; } catch (e) { return 'simple'; } });
   const pickView = (v) => { setView(v); try { localStorage.setItem('synsynk.eqView', v); } catch (e) {} };
 
+  const gridDay = gridGot && gridGot.day === plantDayNow() ? gridGot : null;
   const temps = React.useMemo(() => invTemps(hist), [hist]);
   const mine = list && list.p === window.CURRENT_PLANT ? list.l : null;
   const snap = React.useMemo(() => mine == null ? null : withInverters(plant, mine), [plant, mine]);
@@ -2946,14 +2949,14 @@ function PasswordRow({ email }) {
 }
 
 // One end of a range: a field-sized button reading "Fri 2 Oct" that opens the app's calendar.
-function DayField({ id, value, todayStr, earliest, latest, bad, onPick }) {
+function DayField({ id, value, todayStr, earliest, latest, bad, blank, onPick }) {
   const [open, setOpen, ref] = usePopover();
   const close = React.useCallback(() => setOpen(false), []);
   return (
     <div className="pick" ref={ref}>
-      <button type="button" id={id} className={'fs-in pick-btn' + (bad ? ' bad' : '')} aria-haspopup="dialog" aria-expanded={open}
+      <button type="button" id={id} disabled={blank} className={'fs-in pick-btn' + (bad ? ' bad' : '')} aria-haspopup="dialog" aria-expanded={open}
               onClick={() => setOpen(o => !o)} {...invalidProps(id, bad, 'dl-err')}>
-        <CalIcon /><span className="pick-val day-face">{dayFace(value, todayStr)}</span>
+        <CalIcon /><span className="pick-val day-face" style={blank ? { visibility: 'hidden' } : undefined}>{dayFace(value, todayStr)}</span>
       </button>
       {open && <CalendarPop date={value} todayStr={todayStr} earliest={earliest} latest={latest} allDays onPick={onPick} onClose={close} />}
     </div>
@@ -2965,13 +2968,15 @@ function DayField({ id, value, todayStr, earliest, latest, bad, onPick }) {
 // On Account, so it picks its own plant, starting on the one on screen; one plant, no picker.
 function DownloadSection({ plants, plantId, ready }) {
   const { useState } = React;
-  const today = plantDayNow();
-  const weekAgo = shiftDate(today, -6);
   // The plant on screen until one is picked; it's still loading when a reload opens Account.
   const [picked, setPlant] = useState(null);
   const plant = plants.some(p => p.id === picked) ? picked : plants.some(p => p.id === plantId) ? plantId : plants[0].id;
-  const [from, setFrom] = useState(weekAgo);
-  const [to, setTo] = useState(today);
+  // the picked plant's day: another than the one on screen has its own zone (SOLAR-769)
+  const tz = plants.find(p => p.id === plant).tz;
+  const today = plant === plantId ? plantDayNow() : plantDateStr(tz, new Date(serverClock.now()));
+  const known = ready && (plant === plantId ? dayKnown() : !!tz && serverClock.known());
+  const [pickFrom, setFrom] = useState(null), [pickTo, setTo] = useState(null); // null: the last week
+  const from = pickFrom ?? shiftDate(pickTo ?? today, -6), to = pickTo ?? today;
   const [bad, setBad] = useState(null);
   const [busy, setBusy] = useState(false);
   const days = (a, b) => Math.round((+new Date(b) - +new Date(a)) / 86400000);
@@ -3006,7 +3011,7 @@ function DownloadSection({ plants, plantId, ready }) {
   const field = (id, text, value, set, earliest, latest) => (
     <div className="dl-field">
       <label htmlFor={id} className="conn-meta">{text}</label>
-      <DayField id={id} value={value} todayStr={today} earliest={earliest} latest={latest} bad={bad}
+      <DayField id={id} value={value} todayStr={today} earliest={earliest} latest={latest} bad={bad} blank={!known}
                 onPick={(k) => { set(k); setBad(null); }} />
     </div>
   );
@@ -3029,7 +3034,7 @@ function DownloadSection({ plants, plantId, ready }) {
       {bad && <p className="sset-err" id="dl-err" role="alert">{bad}</p>}
       <div className="conn-form-actions">
         {/* api_me hasn't answered yet, so the plants it may read aren't known: the button's place shimmers */}
-        {!ready ? <Skeleton w={104} h={41} r={9} style={{ flex: 'none' }} />
+        {!known ? <Skeleton w={104} h={41} r={9} style={{ flex: 'none' }} />
           : <BusyButton className="save-btn" onClick={submit} busy={busy} busyText="Preparing…">Download</BusyButton>}
       </div>
     </SettingsSection>
@@ -3322,7 +3327,8 @@ function SettingsArea({ page, onPage, me, plantId, onPlantConfigSaved, links, fl
   const plants = [...new Map(live.flatMap(a => a.plants || []).map(p => [p.plant_id, p])).values()];
   // Account's Your data: the chosen plants, from the logins, which are here before api_me answers.
   // With no plan nothing is read, so none.
-  const onPlants = acct?.state === 'ended' ? [] : plants.filter(p => !p.paused).map(p => ({ id: Number(p.plant_id), name: p.plant_name }));
+  const onPlants = acct?.state === 'ended' ? [] : plants.filter(p => !p.paused).map(p => ({ id: Number(p.plant_id), name: p.plant_name,
+    tz: (me?.plants || []).find(m => m.id === Number(p.plant_id))?.config?.timezone || null }));
   // A dead login marks Plants, as a failed payment marks Billing.
   const relink = live.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   // a payment the bank is still answering needs nothing from the owner: no dot
