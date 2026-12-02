@@ -358,6 +358,30 @@ T.refundClaim = async () => {
   } finally { await mock('/control', { refundTwice: false, refundMs: 0, refundDrop: 0, list5xx: 0 }); }
 };
 
+// SOLAR-765: the job's refunds beside a function from before the claim (E2E_OLD_FN=1: main's, through the deploy
+// gap or a rollback) and the new one. The stand-in takes any refund, so nothing rests on Paystack refusing one.
+T.refundGap = async () => {
+  const OLD = process.env.E2E_OLD_FN === '1';
+  const sums = async (ref) => (await mock('/refunds?reference=' + ref)).map((x) => x.amount).join();
+  const owe = (n, ref) => q(`select billing.refund_rest(pa, '${L.acc(n)}', 'stale', now()) from billing.payment_attempts pa where pa.reference = '${ref}'`);
+  const hand = async (ref, amount) => { const h = await mock('/hand-refund', { reference: ref, amount });
+    await L.hook({ event: 'refund.processed', data: { id: h.id, status: 'processed', amount: String(amount), transaction_reference: ref } }); };
+  await mock('/control', { refundTwice: true });
+  try {
+    const a = await paid('gap-whole'), ar = L.rows(a).tries[0].ref; owe(a, ar);
+    const b = await paid('gap-rest'), br = L.rows(b).tries[0].ref; await hand(br, 1000); owe(b, br);
+    const c = await paid('gap-late'), cr = L.rows(c).tries[0].ref; owe(c, cr); await hand(cr, 1000);
+    const d = await paid('gap-tried'), dr = L.rows(d).tries[0].ref; owe(d, dr);
+    await mock('/hand-refund', { reference: dr, amount: 4900 });     // ours went, its answer was lost
+    q(`update billing.refunds set status='failed', tries=1, next_try_at=now() - interval '1 minute' where account='${L.acc(d)}'`);
+    await runFor(); await runFor();
+    check('RG1', 'owed whole: sent whole, once', (await sums(ar)) === '4900', await sums(ar));
+    check('RG2', 'part sent back by hand: only the rest, once', (await sums(br)) === '1000,3900', await sums(br));
+    check('RG3', 'part by hand after it was owed: never the whole', (await sums(cr)) === (OLD ? '1000' : '1000,3900'), await sums(cr));
+    check('RG4', 'tried before and gone: not sent again', (await sums(dr)) === '4900', await sums(dr));
+  } finally { await mock('/control', { refundTwice: false }); }
+};
+
 // B17-B20 through signed notices: duplicates, out of order, a hand refund, part refund, reversal, a missed notice.
 T.notices = async () => {
   const a = await paid('dup');

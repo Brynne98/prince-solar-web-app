@@ -10,6 +10,7 @@ declare
   plant_list bigint[];
   mk text;
   out jsonb;
+  one jsonb;
 begin
   if p_args ? 'user' then
     select id into acc from billing.accounts where user_id = (p_args->>'user')::uuid;
@@ -27,6 +28,10 @@ begin
   if p_cmd = 'apply_payment' then
     -- for the billing function's counts: the user id, and for a first plan whether it is a return
     out := billing.apply_payment(p_args->>'reference', p_args->'tx');
+    if p_args->'claims' is null and out->>'refund' is not null and (out->>'action' = 'refund' or out->>'kind' = 'card_check') then
+      one := billing.refund_unclaimed((out->>'refund')::uuid);
+      out := out || jsonb_build_object('refund', one->'refund', 'refund_minor', one->'amount_minor');
+    end if;
     select a.user_id, a.id into uid, acc from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
       join billing.accounts a on a.id = i.account where pa.reference = p_args->>'reference';
     if out->>'action' = 'applied' and out->>'kind' = 'purchase' then
@@ -34,6 +39,14 @@ begin
         (select extract(day from now() - max(ended_at))::int from billing.subscriptions where account = acc and status = 'ended'));
     end if;
     return out || jsonb_build_object('user', uid);
+  end if;
+  if p_cmd = 'run' then
+    out := billing.run();
+    if p_args->'claims' is null and out ? 'refunds' then
+      out := out || jsonb_build_object('refunds', (select coalesce(jsonb_agg(u.one), '[]') from (
+        select billing.refund_unclaimed((x->>'refund')::uuid) as one from jsonb_array_elements(out->'refunds') x) u where u.one is not null));
+    end if;
+    return out;
   end if;
   return case p_cmd
     when 'account_state'    then billing.account_state(acc)
@@ -62,7 +75,6 @@ begin
                                    (p_args->>'lost')::boolean, (p_args->>'amount')::int, now(), p_args->>'dispute_id')
     when 'event_begin'      then billing.event_begin(p_args->>'provider', p_args->>'type', p_args->>'entity', p_args->>'status', p_args->'payload')
     when 'event_done'       then (select '{}'::jsonb from (select billing.event_done((p_args->>'id')::bigint, p_args->>'error')) x)
-    when 'run'              then billing.run()
     when 'events_to_replay' then billing.events_to_replay()
     -- who opened the try, and the bill it pays (the paid message and its count)
     when 'attempt_user'     then (select jsonb_build_object('user', a.user_id, 'kind', i.kind, 'plan', i.plan,

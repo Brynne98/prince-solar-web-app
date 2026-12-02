@@ -308,6 +308,10 @@ for (const f of jsx) {
       problems.push(`supabase/migrations/${f}: pg_get_functiondef patches a function's text: write the whole function (supabase/schemas/functions/)`);
 }
 
+// Sign-in mail goes through Resend; the legal pages name Infobip only from the day it sends (SOLAR-658)
+for (const f of fs.readdirSync(PUB).filter(f => f.endsWith('.html')))
+  if (/infobip/i.test(fs.readFileSync(path.join(PUB, f), 'utf8'))) problems.push(`public/${f}: names Infobip, which sends no mail yet (SOLAR-658)`);
+
 // ---- 5. market and vendor names stay in their own files (SOLAR-679 F20) ----
 // A new place that names the time zone, the currency or a vendor makes the next market or
 // vendor harder. Code only: app scripts, edge functions (not tests) and the function files

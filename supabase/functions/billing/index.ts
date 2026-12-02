@@ -121,7 +121,7 @@ async function sendRefund(refund: string) {
 
 /** Hand one Paystack answer to apply_payment; send any refund it owes; count it (user id only). */
 async function report(reference: string, tx: Tx): Promise<Applied> {
-  const r = await bill<Applied>("apply_payment", { reference, tx });
+  const r = await bill<Applied>("apply_payment", { reference, tx, claims: true });
   if (r.refund && (r.action === "refund" || r.kind === "card_check")) {
     if (r.action === "refund") {
       console.error(`billing ${reference}: not applied (${r.reason}): refunding`);
@@ -291,7 +291,7 @@ serve("billing", async (req) => {
     const deny = denyUnlessServer(req);
     if (deny) return deny;
     const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string }[];
-      steps: Record<string, number> }>("run");
+      steps: Record<string, number> }>("run", { claims: true });   // claims: each refund is claimed before it is sent
     if (r.busy) return json({ busy: true }, 200);
     const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0, replayed: 0, replay_left: 0 };
     // Unanswered tries first, on their own budget, so a slow Paystack cannot eat the charges'.
