@@ -5737,6 +5737,200 @@ begin
 exception when others then perform pg_temp.ok('RN5 runs', false, sqlerrm);
 end $$;
 
+-- ===========================================================================
+-- SOLAR-767: a given plan, start to end (billing.given_plan)
+-- ===========================================================================
+create function pg_temp.give(a uuid, p_action text, p_at timestamptz, p_ends timestamptz default null, p_places int default 5,
+                             p_dry boolean default false) returns jsonb language sql as $$
+  select billing.given_plan(a, p_action, p_ends, p_places, 'launch tester', p_dry, p_at)
+$$;
+create function pg_temp.others(a uuid) returns text language sql as $$
+  select md5(string_agg(x, '|' order by x)) from (
+    select ac::text x from billing.accounts ac where id <> a union all select g::text from billing.grants g where account <> a
+    union all select s::text from billing.seats s where account <> a union all select s::text from billing.subscriptions s) y
+$$;
+
+-- GP1 given before any plant is linked: dry run writes nothing; five places; no free week used; logged, versioned
+do $$
+declare a uuid := pg_temp.acct('gp1'); r jsonb; v0 bigint; ev billing.account_events; o text;
+begin
+  v0 := (select version from billing.accounts where id = a); o := pg_temp.others(a);
+  r := pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(182), 5, true);
+  perform pg_temp.eq('GP1 dry: says so', r->>'dry', 'true');
+  perform pg_temp.eq('GP1 dry: nothing written', (select count(*)::text from billing.grants where account = a), '0');
+  perform pg_temp.ok('GP1 dry: no version, no event', (select version = v0 from billing.accounts where id = a)
+    and not exists (select 1 from billing.account_events where account = a));
+  r := pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(182));
+  perform pg_temp.eq('GP1 active', r->'account'->>'state', 'active');
+  perform pg_temp.eq('GP1 five places', pg_temp.st(a, pg_temp.t(1), 'places'), '5');
+  perform pg_temp.ok('GP1 version up by one', (select version = v0 + 1 from billing.accounts where id = a));
+  select * into ev from billing.account_events where account = a and kind = 'given_plan_give';
+  perform pg_temp.ok('GP1 logged: who, why, until', ev.actor = 'support' and ev.reason = 'launch tester'
+    and (ev.after->>'ends')::timestamptz = pg_temp.t(182) and ev.before->>'state' = 'none', ev::text);
+  perform pg_temp.eq('GP1 no other account changed', pg_temp.others(a), o);
+  perform pg_temp.link(a, 'gp1', '{990767101,990767102,990767103,990767104,990767105,990767106}', pg_temp.t(1));
+  perform pg_temp.choose(a, pg_temp.pids('{990767101,990767102,990767103,990767104,990767105}'), pg_temp.t(1));
+  perform pg_temp.fails('GP1 a sixth plant refused', format('select pg_temp.choose(%L, pg_temp.pids(''{990767101,990767102,990767103,990767104,990767105,990767106}''), %L)', a, pg_temp.t(1)), '5 places');
+  perform pg_temp.ok('GP1 no free week started', (select trial_started_at is null from billing.accounts where id = a));
+  perform pg_temp.eq('GP1 read', pg_temp.pp(a, pg_temp.t(2), pg_temp.pid(990767101), 'read_now'), 'true');
+  perform pg_temp.eq('GP1 no date on the state', coalesce(pg_temp.st(a, pg_temp.t(2), 'plan_ends_at'), 'none'), 'none');
+  -- the end, the days kept, the delete
+  perform billing.outbox_sweep(pg_temp.t(181));
+  perform pg_temp.eq('GP1 no email before the end', (select count(*)::text from pg_temp.bo where account = a and key <> 'receipt'), '0');
+  perform pg_temp.eq('GP1 ended', pg_temp.st(a, pg_temp.t(182), 'state'), 'ended');
+  perform pg_temp.eq('GP1 ended: not read', pg_temp.pp(a, pg_temp.t(182), pg_temp.pid(990767101), 'read_now'), 'false');
+  perform pg_temp.eq('GP1 ended: from us', billing.screen_state(a, pg_temp.t(183))->>'grant_ended', 'true');
+  perform pg_temp.eqt('GP1 kept 30 days', pg_temp.pp(a, pg_temp.t(183), pg_temp.pid(990767101), 'delete_at'), pg_temp.t(212));
+  perform billing.outbox_sweep(pg_temp.t(182.1));
+  perform pg_temp.eq('GP1 no email at the end', (select count(*)::text from pg_temp.bo where account = a), '0');
+  perform billing.outbox_sweep(pg_temp.t(196));
+  perform pg_temp.eq('GP1 delete warning on day 14', (select count(*)::text from pg_temp.bo where account = a and key = 'history_delete_soon'), '1');
+  perform billing.outbox_sweep(pg_temp.t(209));
+  perform pg_temp.eq('GP1 delete warning on day 27', (select count(*)::text from pg_temp.bo where account = a and key = 'history_delete_soon'), '2');
+  perform pg_temp.eq('GP1 after it ended: the launch price is still offered', billing.offer_for(a, pg_temp.t(200)), billing.offer_for(gen_random_uuid(), pg_temp.t(200)));
+exception when others then perform pg_temp.ok('GP1 runs', false, sqlerrm);
+end $$;
+
+-- GP2 what it refuses
+do $$
+declare a uuid := pg_temp.acct('gp2'); b uuid := pg_temp.acct('gp2b'); c uuid := pg_temp.acct('gp2c'); d uuid := pg_temp.acct('gp2d'); e uuid;
+        q text;
+begin
+  q := 'select pg_temp.give(%L, %L, pg_temp.t(0), %s, %s)';
+  perform pg_temp.fails('GP2 a past end', format(q, a, 'give', 'pg_temp.t(-1)', '5'), 'must be ahead');
+  perform pg_temp.fails('GP2 an end now', format(q, a, 'give', 'pg_temp.t(0)', '5'), 'must be ahead');
+  perform pg_temp.fails('GP2 no end', format(q, a, 'give', 'null', '5'), 'must be ahead');
+  perform pg_temp.fails('GP2 for ever', format(q, a, 'give', '''infinity''', '5'), 'must be ahead');
+  perform pg_temp.fails('GP2 too far', format(q, a, 'give', 'pg_temp.t(400)', '5'), '13 months');
+  perform pg_temp.fails('GP2 no places', format(q, a, 'give', 'pg_temp.t(90)', 'null'), 'those of a plan');
+  perform pg_temp.fails('GP2 3 places', format(q, a, 'give', 'pg_temp.t(90)', '3'), 'those of a plan');
+  perform pg_temp.fails('GP2 -1 places', format(q, a, 'give', 'pg_temp.t(90)', '-1'), 'those of a plan');
+  perform pg_temp.fails('GP2 another word', format(q, a, 'gift', 'pg_temp.t(90)', '5'), 'give, extend or end');
+  perform pg_temp.fails('GP2 no account', format(q, gen_random_uuid(), 'give', 'pg_temp.t(90)', '5'), 'no such account');
+  perform pg_temp.fails('GP2 nothing to extend', format(q, a, 'extend', 'pg_temp.t(90)', '5'), 'no given plan');
+  perform pg_temp.fails('GP2 nothing to end', format(q, a, 'end', 'null', '5'), 'no given plan');
+  perform pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(90));
+  perform pg_temp.fails('GP2 given twice', format(q, a, 'give', 'pg_temp.t(90)', '5'), 'already running');
+  perform pg_temp.fails('GP2 extended to an earlier date', format(q, a, 'extend', 'pg_temp.t(80)', '5'), 'until then');
+  perform pg_temp.fails('GP2 ended with a date', format(q, a, 'end', 'pg_temp.t(80)', '5'), 'no date');
+  perform pg_temp.member(b, 'gp2b', 990767201);
+  perform pg_temp.fails('GP2 a payer', format(q, b, 'give', 'pg_temp.t(90)', '5'), 'paid plan');
+  perform pg_temp.link(c, 'gp2c', '{990767202,990767203,990767204}', pg_temp.t(0));
+  perform pg_temp.choose(c, pg_temp.pids('{990767202,990767203,990767204}'), pg_temp.t(0));
+  perform pg_temp.fails('GP2 fewer places than plants chosen', format(q, c, 'give', 'pg_temp.t(90)', '2'), '3 plants are chosen');
+  -- a card page open now: the payment is answered first
+  perform billing.begin_attempt((billing.start_checkout(c, 'family', 'month', 0, pg_temp.pids('{990767202}'), pg_temp.t(0))->>'invoice')::uuid, 'card_page', pg_temp.t(0));
+  perform pg_temp.fails('GP2 a payment under way', format(q, c, 'give', 'pg_temp.t(90)', '5'), 'in progress');
+  -- the protected plants and logins, linked or only held
+  perform pg_temp.link(d, 'gp2d', '{538820}', pg_temp.t(0));
+  perform pg_temp.fails('GP2 a protected plant', format(q, d, 'give', 'pg_temp.t(90)', '5'), 'protected');
+  perform pg_temp.fails('GP2 a protected plant, dry', format('select pg_temp.give(%L, ''give'', pg_temp.t(0), pg_temp.t(90), 5, true)', d), 'protected');
+  insert into auth.users (id, email) values ('d0adadfe-0000-4000-8000-000000000767', 'gp2f@state.test');
+  insert into billing.accounts (user_id, market) values ('d0adadfe-0000-4000-8000-000000000767', 'ZA') returning id into e;
+  perform pg_temp.fails('GP2 a protected login', format(q, e, 'give', 'pg_temp.t(90)', '5'), 'protected');
+  perform pg_temp.eq('GP2 none of them has a plan from us', (select count(*)::text from billing.grants where account in (b, c, d, e)), '0');
+  perform pg_temp.ok('GP2 not for a signed-in user', not has_function_privilege('authenticated', 'billing.given_plan(uuid,text,timestamptz,int,text,boolean,timestamptz,text)', 'execute')
+    and not has_function_privilege('anon', 'billing.given_plan(uuid,text,timestamptz,int,text,boolean,timestamptz,text)', 'execute'));
+exception when others then perform pg_temp.ok('GP2 runs', false, sqlerrm);
+end $$;
+
+-- GP3 in the free week; extended; ended by hand in it: the week goes on
+do $$
+declare a uuid := pg_temp.acct('gp3'); r jsonb;
+begin
+  perform pg_temp.link(a, 'gp3', '{990767301,990767302,990767303}', pg_temp.t(0));
+  perform pg_temp.choose(a, pg_temp.pids('{990767301,990767302,990767303}'), pg_temp.t(0));
+  perform pg_temp.give(a, 'give', pg_temp.t(2), pg_temp.t(180));
+  perform pg_temp.eq('GP3 not the free week any more', pg_temp.st(a, pg_temp.t(2), 'state'), 'active');
+  perform pg_temp.eq('GP3 the same plants are read', pg_temp.st(a, pg_temp.t(2), 'chosen'), '3');
+  perform billing.outbox_sweep(pg_temp.t(5.5)); perform billing.outbox_sweep(pg_temp.t(7.5));
+  perform pg_temp.eq('GP3 no free-week emails', (select count(*)::text from pg_temp.bo where account = a), '0');
+  perform pg_temp.eq('GP3 the week ends unseen', pg_temp.pp(a, pg_temp.t(8), pg_temp.pid(990767301), 'read_now'), 'true');
+  perform pg_temp.give(a, 'extend', pg_temp.t(100), pg_temp.t(360));
+  perform pg_temp.eq('GP3 extended: runs past its first end', pg_temp.st(a, pg_temp.t(200), 'state'), 'active');
+  perform pg_temp.eq('GP3 extended: still one, five places', pg_temp.st(a, pg_temp.t(200), 'places'), '5');
+  perform pg_temp.ok('GP3 extend logged with the old end', exists (select 1 from billing.account_events where account = a
+    and kind = 'given_plan_extend' and (before->>'ends')::timestamptz = pg_temp.t(180)));
+  r := pg_temp.give(a, 'end', pg_temp.t(210));
+  perform pg_temp.eq('GP3 ended by hand', r->'account'->>'state', 'ended');
+  perform pg_temp.eqt('GP3 ended by hand: that moment', pg_temp.st(a, pg_temp.t(211), 'access_ended_at'), pg_temp.t(210));
+  perform pg_temp.fails('GP3 ended twice', format('select pg_temp.give(%L, ''end'', pg_temp.t(211))', a), 'no given plan');
+exception when others then perform pg_temp.ok('GP3 runs', false, sqlerrm);
+end $$;
+do $$
+declare a uuid := pg_temp.acct('gp3b'); r jsonb;
+begin
+  perform pg_temp.link(a, 'gp3b', '{990767311}', pg_temp.t(0));
+  perform pg_temp.choose(a, pg_temp.pids('{990767311}'), pg_temp.t(0));
+  perform pg_temp.give(a, 'give', pg_temp.t(2), pg_temp.t(180));
+  r := pg_temp.give(a, 'end', pg_temp.t(3));
+  perform pg_temp.eq('GP3 ended inside the week: back on it', r->'account'->>'state', 'trialing');
+exception when others then perform pg_temp.ok('GP3b runs', false, sqlerrm);
+end $$;
+
+-- GP4 given after the free week ended, and after the history was deleted: read again, the days missed asked for
+do $$
+declare a uuid := pg_temp.acct('gp4'); b uuid := pg_temp.acct('gp4b');
+begin
+  perform pg_temp.link(a, 'gp4', '{990767401}', pg_temp.t(0));
+  perform pg_temp.choose(a, pg_temp.pids('{990767401}'), pg_temp.t(0));
+  perform pg_temp.eq('GP4 the week ended', pg_temp.st(a, pg_temp.t(9), 'state'), 'ended');
+  perform pg_temp.give(a, 'give', pg_temp.t(9), pg_temp.t(190));
+  perform pg_temp.eq('GP4 read again', pg_temp.pp(a, pg_temp.t(9), pg_temp.pid(990767401), 'read_now'), 'true');
+  perform pg_temp.eq('GP4 no delete date', pg_temp.pp(a, pg_temp.t(9), pg_temp.pid(990767401), 'delete_at'), null);
+  perform pg_temp.ok('GP4 the days missed are asked for', exists (select 1 from billing.account_events
+    where account = a and kind = 'history_fetch' and at = pg_temp.t(9)));
+  perform pg_temp.link(b, 'gp4b', '{990767402}', pg_temp.t(0));
+  perform pg_temp.choose(b, pg_temp.pids('{990767402}'), pg_temp.t(0));
+  update billing.plant_facts set history_purged_at = pg_temp.t(37) where plant = pg_temp.pid(990767402);
+  perform pg_temp.give(b, 'give', pg_temp.t(40), pg_temp.t(220));
+  perform pg_temp.ok('GP4 a deleted plant gathers history again', pg_temp.purged(pg_temp.pid(990767402)) is null);
+exception when others then perform pg_temp.ok('GP4 runs', false, sqlerrm);
+end $$;
+
+-- GP5 paying during it: charged now, places add up until it ends; over the paid places then: nothing read until
+-- the owner picks. Cancelling then: the date the history goes is the given plan's end plus 30 days.
+do $$
+declare a uuid := pg_temp.acct('gp5'); b uuid := pg_temp.acct('gp5b'); c uuid := pg_temp.acct('gp5c'); pe timestamptz;
+begin
+  perform pg_temp.link(a, 'gp5', '{990767501,990767502,990767503}', pg_temp.t(0));
+  perform pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(180));
+  perform pg_temp.choose(a, pg_temp.pids('{990767501,990767502,990767503}'), pg_temp.t(0));
+  perform pg_temp.eq('GP5 paid', pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990767501,990767502,990767503}'), pg_temp.t(10))->>'action', 'applied');
+  pe := (pg_temp.sub(a)).period_end;
+  perform pg_temp.eqt('GP5 the paid month starts at the payment', (pg_temp.sub(a)).period_start::text, pg_temp.t(10));
+  perform pg_temp.eq('GP5 2 + 5 places', pg_temp.st(a, pg_temp.t(10), 'places'), '7');
+  perform billing.cancel(a, pg_temp.t(11));
+  perform pg_temp.eqt('GP5 cancelled: history goes 30 days after the given plan''s end', billing.screen_state(a, pg_temp.t(11))->>'if_cancelled_delete_at', pg_temp.t(210));
+  perform pg_temp.eq('GP5 cancelled, past the paid month: still active', pg_temp.st(a, pe + interval '1 day', 'state'), 'active');
+  perform billing.undo_cancel(a, pg_temp.t(12));
+  -- renewed monthly until then: move the paid period over the end
+  update billing.subscriptions set period_start = pg_temp.t(170), period_end = pg_temp.t(200) where account = a;
+  perform pg_temp.eqt('GP5 the given plan ends first: the paid end counts', billing.screen_state(a, pg_temp.t(175))->>'if_cancelled_delete_at', pg_temp.t(230));
+  perform pg_temp.eq('GP5 the given plan ended: 3 plants on 2 places', pg_temp.st(a, pg_temp.t(181), 'must_choose'), 'true');
+  perform pg_temp.eq('GP5 ... nothing read until the owner picks', pg_temp.pp(a, pg_temp.t(181), pg_temp.pid(990767501), 'read_now'), 'false');
+  -- no end at all (a plan from us from before): no date
+  pe := pg_temp.member(b, 'gp5b', 990767511);
+  insert into billing.grants (account, places, reason, starts_at) values (b, 2, 'comped', pg_temp.t(0));
+  perform pg_temp.eq('GP5 no end date: no delete date', billing.screen_state(b, pg_temp.t(1))->>'if_cancelled_delete_at', null);
+  pe := pg_temp.member(c, 'gp5c', 990767521);
+  perform pg_temp.eqt('GP5 no given plan: as before', billing.screen_state(c, pg_temp.t(1))->>'if_cancelled_delete_at', pe + interval '30 days');
+exception when others then perform pg_temp.ok('GP5 runs', false, sqlerrm);
+end $$;
+
+-- GP6 the app does not offer to delete the account while it runs (an email to us ends it first); after it, it goes
+do $$
+declare a uuid := pg_temp.acct('gp6'); r jsonb;
+begin
+  perform pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(180));
+  perform pg_temp.ok('GP6 the app does not offer it', pg_temp.st(a, pg_temp.t(1), 'may_delete') is distinct from 'true');
+  perform pg_temp.give(a, 'end', pg_temp.t(2));
+  r := billing.delete_account(a, pg_temp.t(3));
+  perform pg_temp.eq('GP6 ended: deleted', r->>'deleted', 'true');
+  perform pg_temp.eq('GP6 the log outlives it', (select count(*)::text from billing.account_events where account = a and kind like 'given_plan%'), '2');
+exception when others then perform pg_temp.ok('GP6 runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;

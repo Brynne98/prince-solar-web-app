@@ -25,7 +25,9 @@
   },
   "billing.grants": {
    "part": "billing",
-   "writers": []
+   "writers": [
+    "supabase/schemas/functions/billing/given_plan.sql"
+   ]
   },
   "billing.invoices": {
    "part": "billing",

@@ -11,6 +11,7 @@ declare
   sub billing.subscriptions;
   last_sub billing.subscriptions;
   next_places int;
+  cancel_end timestamptz;     -- when a cancel would stop readings: a given plan may go on past the paid one
   prices jsonb;
   plant_list jsonb;
 begin
@@ -26,6 +27,8 @@ begin
                               where pr.id = sub.next_price),
                             (select places from billing.plans where code = sub.plan))
                    + coalesce(sub.next_extra_places, sub.extra_places) + billing.grant_places(p_account, p_at);
+    select greatest(sub.period_end, coalesce(max(coalesce(g.ends_at, 'infinity')), '-infinity')) into cancel_end
+      from billing.grants g where g.account = p_account and g.starts_at <= sub.period_end;
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -84,12 +87,12 @@ begin
     -- what a cancel (booked now, or already booked) means: this account's deadline, shown when
     -- it is the one that decides for a chosen plant, that is no other account would keep that
     -- plant's history longer on what is booked now. Null: no such plant.
-    'if_cancelled_delete_at', case when sub.id is not null
+    'if_cancelled_delete_at', case when sub.id is not null and cancel_end <> 'infinity'
                                     and exists (select 1 from jsonb_array_elements(plant_list) p
                                                  where (p->>'chosen')::boolean and not (p->>'purged')::boolean
                                                    and coalesce(billing.kept_by_others_until(p_account, (p->>'plant')::bigint, p_at),
-                                                                '-infinity') <= sub.period_end + make_interval(days => m.retention_days))
-                                   then sub.period_end + make_interval(days => m.retention_days) end,
+                                                                '-infinity') <= cancel_end + make_interval(days => m.retention_days))
+                                   then cancel_end + make_interval(days => m.retention_days) end,
     -- the earliest "kept until" among the chosen plant_list (null: nothing waits to be deleted)
     'history_kept_until', (select min((p->>'delete_at')::timestamptz) from jsonb_array_elements(plant_list) p
                             where (p->>'chosen')::boolean and (p->>'delete_at')::timestamptz > p_at),
