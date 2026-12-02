@@ -532,6 +532,128 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- SOLAR-754: Saved's % comes from the shown kWh, before its rand are rounded, so with no grid use
+-- it is Home's %, and both go over to an amount together. Its amount and earlier figure stay the
+-- whole rand the card prints. 495944 on 2 Dec: Home 38%, Saved 37%.
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare t jsonb; bad text; i int; a float8; b float8; ia float8; ib float8; r float8;
+        p bigint := pg_temp.plant('990754001', 'Saved'); d date := public.today_tz((select z from tz));
+begin
+  t := plants.figure_trends(array[60, 51.3, 0], array[60, 37.3, 0], 3.4);
+  perform pg_temp.ok('SOLAR-754 37.3 to 51.3 kWh, no grid: 37.5% on Home and Saved',
+    (t->'load'->>'pct')::numeric = 37.5 and (t->'saved'->>'pct')::numeric = 37.5 and t->'saved'->>'as' = 'pct', t::text);
+  -- R 127 (126.82) and R 174 (174.42) on the cards
+  perform pg_temp.ok('SOLAR-754 ... its amount and earlier figure the whole rand shown',
+    (t->'saved'->>'prev')::numeric = 127 and (t->'saved'->>'delta')::numeric = 47, t::text);
+  perform pg_temp.ok('SOLAR-754 ... Home as before',
+    t->'load' = jsonb_build_object('as', 'pct', 'pct', 37.5, 'delta', 14, 'prev', 37.3), t::text);
+
+  -- no grid use: the same % and the same way of showing it, for any kWh, MWh and rate
+  bad := null;
+  for i in 1..20000 loop
+    a := random() * power(10, random() * 6 - 1); b := random() * power(10, random() * 6 - 1);
+    -- shown kWh close to each other, and on the 200% edge, where a float would tip it
+    if i % 4 = 1 then b := a * (0.9 + random() * 0.2); elsif i % 4 = 2 then b := round(a::numeric, 1); a := b * 3; end if;
+    r := case when i % 3 = 0 then round((0.01 + random() * 9)::numeric, 2) when i % 3 = 1 then 3.4 else random() * 5 + 0.001 end;
+    -- an import that prints 0.0 is none
+    t := plants.figure_trends(array[0, a, random() * 0.04], array[0, b, 0], r);
+    if t->'load'->'as' is distinct from t->'saved'->'as' or t->'load'->'pct' is distinct from t->'saved'->'pct' then
+      bad := format('%s to %s at %s: %s', b, a, r, t); exit;
+    end if;
+    -- the amount is the difference of the two rand figures as printed, never against the %
+    if (t->'saved'->>'prev')::float8 is distinct from (plants.day_ratios(b, 0, r)).saved
+       or (t->'saved'->>'delta')::float8 is distinct from (plants.day_ratios(a, 0, r)).saved - (plants.day_ratios(b, 0, r)).saved
+       or (t->'saved'->>'delta')::float8 * coalesce((t->'saved'->>'pct')::float8, 1) < 0 then
+      bad := format('rand: %s to %s at %s: %s', b, a, r, t); exit;
+    end if;
+  end loop;
+  perform pg_temp.ok('SOLAR-754 20,000 random pairs with no grid use: Home and Saved agree', bad is null, bad);
+
+  -- grid used in both: 10.0 - 4.0 = 6.0 kWh against 8.0 - 3.0 = 5.0 kWh is 20%
+  t := plants.figure_trends(array[0, 10, 4], array[0, 8, 3], 3.4);
+  perform pg_temp.ok('SOLAR-754 with grid use: the % of the kWh the grid did not supply',
+    t->'saved' = jsonb_build_object('as', 'pct', 'pct', 20, 'delta', 3, 'prev', 17) and (t->'load'->>'pct')::numeric = 25, t::text);
+  bad := null;
+  for i in 1..5000 loop
+    a := round((random() * 900)::numeric, 1); b := round((random() * 900)::numeric, 1);
+    ia := round((random() * a)::numeric, 1); ib := round((random() * b)::numeric, 1);
+    t := plants.figure_trends(array[0, a, ia], array[0, b, ib], 2.75)->'saved';
+    -- 0.051: to 0.1%, a tie either way (Home's own rounding)
+    if b > ib and coalesce(abs((t->>'pct')::numeric -
+       100 * ((a::numeric - ia::numeric) - (b::numeric - ib::numeric)) / (b::numeric - ib::numeric)), 1) > 0.051 then
+      bad := format('%s-%s to %s-%s: %s', b, ib, a, ia, t); exit;
+    end if;
+  end loop;
+  perform pg_temp.ok('SOLAR-754 5,000 random pairs with grid use: the right %', bad is null, bad);
+  -- what grid use left counts as the same kWh with none: 1.2 - 1.0 to 1.6 - 1.0 is 0.2 to 0.6
+  -- kWh, at 200% (binary 1.2 - 1.0 is a hair under 0.2)
+  t := plants.figure_trends(array[0, 1.6, 1], array[0, 1.2, 1], 100);
+  perform pg_temp.ok('SOLAR-754 ... the same as that many kWh with no grid use',
+    t->'saved' = plants.figure_trends(array[0, 0.6, 0], array[0, 0.2, 0], 100)->'saved'
+    and (t->'saved'->>'pct')::numeric = 200 and (t->'saved'->>'delta')::numeric = 40, t::text);
+  -- all of it from the grid, then less: from nothing
+  t := plants.figure_trends(array[0, 10, 4], array[0, 8, 8], 3.4);
+  perform pg_temp.ok('SOLAR-754 nothing saved before: the amount, no %', t->'saved'->>'as' = 'delta'
+    and t->'saved'->'pct' = 'null' and (t->'saved'->>'delta')::numeric = 20 and (t->'saved'->>'prev')::numeric = 0, t::text);
+  perform pg_temp.ok('SOLAR-754 nothing saved in either: flat',
+    plants.figure_trends(array[0, 5, 5], array[0, 8, 9], 3.4)->'saved' = '{"as":"pct","pct":0,"delta":0,"prev":0}'::jsonb);
+  -- zero base
+  t := plants.figure_trends(array[0, 4, 0], array[0, 0, 0], 3.4);
+  perform pg_temp.ok('SOLAR-754 no home use before: both an amount', t->'load'->>'as' = 'delta' and t->'saved'->>'as' = 'delta'
+    and t->'saved'->'pct' = 'null' and (t->'saved'->>'delta')::numeric = 14 and (t->'saved'->>'prev')::numeric = 0, t::text);
+  t := plants.figure_trends(array[0, 0, 0], array[0, 4, 0], 3.4);
+  perform pg_temp.ok('SOLAR-754 to nothing: -100% on both', (t->'load'->>'pct')::numeric = -100 and (t->'saved'->>'pct')::numeric = -100
+    and (t->'saved'->>'delta')::numeric = -14, t::text);
+  -- the 200% switch: 1.4 to 4.2 kWh at R 1 printed R 1 to R 4 (300%) and 1.4 to 4.1 R 1 to R 4 too,
+  -- so Saved switched when Home had not
+  t := plants.figure_trends(array[0, 4.1, 0], array[0, 1.4, 0], 1);
+  perform pg_temp.ok('SOLAR-754 under 200%: both a %', t->'load'->>'as' = 'pct' and t->'saved'->>'as' = 'pct'
+    and t->'saved'->'pct' = t->'load'->'pct' and (t->'saved'->>'delta')::numeric = 3, t::text);
+  t := plants.figure_trends(array[0, 4.3, 0], array[0, 1.4, 0], 1);
+  perform pg_temp.ok('SOLAR-754 over 200%: both an amount, Saved''s in whole rand', t->'load'->>'as' = 'delta'
+    and t->'saved'->>'as' = 'delta' and (t->'load'->>'delta')::numeric = 2.9 and (t->'saved'->>'delta')::numeric = 3, t::text);
+  -- the same rand both times: the % is Home's; over 200% the amount is R 0
+  t := plants.figure_trends(array[0, 5.3, 0], array[0, 5.2, 0], 1);
+  perform pg_temp.ok('SOLAR-754 R 5 both times: Home''s %', (t->'load'->>'pct')::numeric = 1.9 and t->'saved'
+    = '{"as":"pct","pct":1.9,"delta":0,"prev":5}'::jsonb, t::text);
+  t := plants.figure_trends(array[0, 0.4, 0], array[0, 0.1, 0], 1);
+  perform pg_temp.ok('SOLAR-754 R 0 both times, over 200%: an amount of R 0', t->'load'->>'as' = 'delta'
+    and t->'saved' = '{"as":"delta","pct":300,"delta":0,"prev":0}'::jsonb, t::text);
+  -- no rate
+  perform pg_temp.ok('SOLAR-754 no rate: no Saved trend', plants.figure_trends(array[0, 5, 0], array[0, 4, 0], null)->'saved' = 'null'
+    and plants.figure_trends(array[0, 5, 0], array[0, 4, 0], 0)->'saved' = 'null');
+  -- MWh and R 10,000: 1.23 MWh to 1.35 MWh is 9.8%; R 33,000 to R 36,200 (printed to R 100) was 9.7%
+  t := plants.figure_trends(array[0, 1345.6, 0], array[0, 1230.3, 0], 26.8);
+  perform pg_temp.ok('SOLAR-754 MWh and R 10,000 up', (t->'load'->>'pct')::numeric = 9.8 and (t->'saved'->>'pct')::numeric = 9.8
+    and (t->'saved'->>'prev')::numeric = 33000 and (t->'saved'->>'delta')::numeric = 3200, t::text);
+  -- Independence unchanged
+  perform pg_temp.ok('SOLAR-754 Independence as before', plants.figure_trends(array[0, 10, 4], array[0, 8, 2], 3.4)->'independence'
+    = '{"as":"pct","pct":-15,"prev":75}'::jsonb);
+
+  -- the report emails (public.period_trends) and the app (plants.now_figures): the same rule
+  update public.plant_config set tariff_import = 3.4 where plant_id = p;
+  insert into plants.day_energy (plant_id, day, pv, load, imp, exp, chg, dischg, pv_home, pv_batt, pv_grid, batt_home,
+                                 batt_grid, grid_home, grid_batt, measured, independence, final, has_batt, has_grid)
+  select p, x.day, 60, x.load, 0, 0, 0, 0, x.load, 0, 0, 0, 0, 0, 0, true, 100, true, true, true
+    from (values (d - 20, 37.3), (d - 19, 51.3)) x(day, load);
+  t := public.period_trends(p, d - 19, d - 19, d - 20, d - 20);
+  perform pg_temp.ok('SOLAR-754 the emails: 37.5% on both', (t->'load'->>'pct')::numeric = 37.5 and (t->'saved'->>'pct')::numeric = 37.5
+    and (t->'saved'->>'prev')::numeric = 127, t::text);
+  perform pg_temp.inv(p, 'S754');
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select p, 'S754', m, pg_temp.dt(m), 1 from generate_series((select d0 from tz) - 86400, (select d0 from tz) - 86400 + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 5000, 37300.0 / 12.0166667, 0 from generate_series((select d0 from tz) - 86400, (select d0 from tz) - 86400 + 43200, 60) m
+  union all
+  select p, m, 5000, 51300.0 / 12.0166667, 0 from generate_series((select d0 from tz), (select d0 from tz) + 43200, 60) m;
+  perform pg_temp.st(p, pg_temp.noon());
+  t := plants.now_figures(p, pg_temp.at(pg_temp.noon()))->'trends'->'today';
+  perform pg_temp.ok('SOLAR-754 the app: 37.5% on both', (t->'load'->>'pct')::numeric = 37.5 and (t->'saved'->>'pct')::numeric = 37.5
+    and (t->'saved'->>'prev')::numeric = 127, t::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 -- D4, SOLAR-708: the month trend's matching day 31 days back, after the rollups. The same data
 -- kept three ways: every minute row (M), only the five-minute rows (F: agg_minute and readings
 -- both rolled up, as on a plant with no readings that day), and readings from 00:00 UTC with

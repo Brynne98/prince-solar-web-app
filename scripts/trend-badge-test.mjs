@@ -24,6 +24,10 @@ eq('pct 12', show(pct(12)), ['trend-badge good', '▲ 12%']);
 eq('0.0 against 0.0 kWh flat', show({ as: 'pct', pct: 0, delta: 0, prev: 0 }, { invert: true }), ['trend-badge flat', '0%']);
 eq('kWh from nothing shows', show({ as: 'delta', pct: null, delta: 0.1, prev: 0 }, { invert: true }), ['trend-badge bad', '▲ 0.1 kWh']);
 eq('money 3 shows', show(delta(3), { deltaFmt: fmtRandSmart }), ['trend-badge good', '▲ ' + fmtRandSmart(3)]);
+// Saved's % is the shown kWh's (SOLAR-754): R 5 both times with Home up 1.9% shows Home's %; over
+// 200% with R 0 both times the amount is R 0, flat
+eq('same rand, a % of its own', show({ as: 'pct', pct: 1.9, delta: 0, prev: 5 }, { deltaFmt: fmtRandSmart }), ['trend-badge good', '▲ 2%']);
+eq('same rand, an amount: flat', show({ as: 'delta', pct: 300, delta: 0, prev: 0 }, { deltaFmt: fmtRandSmart }), ['trend-badge flat', fmtRandSmart(0)]);
 eq('none', show({ none: true }), null);
 
 console.log(`${n} badge checks, ${bad} failed`);
