@@ -14,8 +14,8 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtPower, plantDateStr, shiftDate } from './components.jsx';
-import { dayFor, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow } from './data.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtPower, shiftDate } from './components.jsx';
+import { dayFor, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
   const ref = React.useRef(null);
@@ -65,8 +65,8 @@ const DAY_FLOOR_DAYS = 60; // what SunSynk's per-inverter history keeps
 /** Selected day + the arrows' bounds. `earliest` may be null (no lower bound). `today` is the
  *  plant's own date; left out, it is read from the current plant's zone (SOLAR-446). */
 export function useDayPicker(earliest, today) {
-  // the plant's today: the server's (SOLAR-705 D1); the store's update on coming back re-renders it
-  const todayStr = today || plantNow.day || plantDateStr(plantNow.tz);
+  // the plant's today (SOLAR-705 D1); the store's update on coming back re-renders it
+  const todayStr = today || plantToday();
   const [date, setDate] = React.useState(todayStr);
   // The day turned while today was on screen: follow it to the new today. A day picked by
   // hand stays picked (SOLAR-150).
@@ -336,11 +336,12 @@ export function OutageTipRow({ span, what }) {
 }
 function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const C = COLORS;
-  const earliest = shiftDate(plantNow.day || plantDateStr(plantNow.tz), -DAY_FLOOR_DAYS);
+  const earliest = shiftDate(plantToday(), -DAY_FLOOR_DAYS);
   const ownPick = useDayPicker(earliest);
   const pick = dayPick || ownPick;
   const { date, isToday } = pick;
   const [invs, setInvs] = React.useState(null); // null = loading
+  const dayWas = React.useRef(pick.todayStr);
   const [hover, setHover] = React.useState(null);
   const [ref, width, height] = useChartSize([220, 300]);
   const gradId = React.useId().replace(/:/g, ''); // the heat gradients' ids, unique per chart (SOLAR-396)
@@ -348,7 +349,10 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
 
   React.useEffect(() => {
     let alive = true;
-    setInvs(null); setHover(null);
+    // the plant's midnight: today's own empty note at once, no skeleton (SOLAR-769)
+    const turned = isToday && dayWas.current !== pick.todayStr;
+    dayWas.current = pick.todayStr;
+    setInvs(turned ? [] : null); setHover(null);
     fetchInverterHistory(date, refreshKey)
       .then(r => { if (alive) setInvs(r); })
       .catch(() => { if (alive) setInvs([]); });
@@ -662,7 +666,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
 
     const gaps = gapRuns(0, lastIdx, i => pts[i].pv == null);
     // today's holes a refill is fetching, or that the brand no longer has (the server's, D5)
-    const held = isToday ? (plantNow.gaps || []).map(g => [Math.max(0, Math.floor((g.from - plantNow.dayStart) / 300)),
+    const held = isToday && plantNow.gapDay === todayStr ? (plantNow.gaps || []).map(g => [Math.max(0, Math.floor((g.from - plantNow.dayStart) / 300)),
       Math.min(DAY_LAST, Math.ceil((g.to - plantNow.dayStart) / 300)), g.state]).filter(g => g[1] > g[0]) : [];
 
     // axes
