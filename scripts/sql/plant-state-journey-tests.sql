@@ -564,6 +564,7 @@ begin
     -- the amount is the difference of the two rand figures as printed, never against the %
     if (t->'saved'->>'prev')::float8 is distinct from (plants.day_ratios(b, 0, r)).saved
        or (t->'saved'->>'delta')::float8 is distinct from (plants.day_ratios(a, 0, r)).saved - (plants.day_ratios(b, 0, r)).saved
+       or (t->'saved'->>'kwh')::numeric is distinct from round((t->'load'->>'delta')::numeric, 1)
        or (t->'saved'->>'delta')::float8 * coalesce((t->'saved'->>'pct')::float8, 1) < 0 then
       bad := format('rand: %s to %s at %s: %s', b, a, r, t); exit;
     end if;
@@ -573,7 +574,7 @@ begin
   -- grid used in both: 10.0 - 4.0 = 6.0 kWh against 8.0 - 3.0 = 5.0 kWh is 20%
   t := plants.figure_trends(array[0, 10, 4], array[0, 8, 3], 3.4);
   perform pg_temp.ok('SOLAR-754 with grid use: the % of the kWh the grid did not supply',
-    t->'saved' = jsonb_build_object('as', 'pct', 'pct', 20, 'delta', 3, 'prev', 17) and (t->'load'->>'pct')::numeric = 25, t::text);
+    t->'saved' = jsonb_build_object('as', 'pct', 'pct', 20, 'delta', 3, 'prev', 17, 'kwh', 1) and (t->'load'->>'pct')::numeric = 25, t::text);
   bad := null;
   for i in 1..5000 loop
     a := round((random() * 900)::numeric, 1); b := round((random() * 900)::numeric, 1);
@@ -597,7 +598,7 @@ begin
   perform pg_temp.ok('SOLAR-754 nothing saved before: the amount, no %', t->'saved'->>'as' = 'delta'
     and t->'saved'->'pct' = 'null' and (t->'saved'->>'delta')::numeric = 20 and (t->'saved'->>'prev')::numeric = 0, t::text);
   perform pg_temp.ok('SOLAR-754 nothing saved in either: flat',
-    plants.figure_trends(array[0, 5, 5], array[0, 8, 9], 3.4)->'saved' = '{"as":"pct","pct":0,"delta":0,"prev":0}'::jsonb);
+    plants.figure_trends(array[0, 5, 5], array[0, 8, 9], 3.4)->'saved' = '{"as":"pct","pct":0,"delta":0,"prev":0,"kwh":0}'::jsonb);
   -- zero base
   t := plants.figure_trends(array[0, 4, 0], array[0, 0, 0], 3.4);
   perform pg_temp.ok('SOLAR-754 no home use before: both an amount', t->'load'->>'as' = 'delta' and t->'saved'->>'as' = 'delta'
@@ -616,10 +617,10 @@ begin
   -- the same rand both times: the % is Home's; over 200% the amount is R 0
   t := plants.figure_trends(array[0, 5.3, 0], array[0, 5.2, 0], 1);
   perform pg_temp.ok('SOLAR-754 R 5 both times: Home''s %', (t->'load'->>'pct')::numeric = 1.9 and t->'saved'
-    = '{"as":"pct","pct":1.9,"delta":0,"prev":5}'::jsonb, t::text);
+    = '{"as":"pct","pct":1.9,"delta":0,"prev":5,"kwh":0.1}'::jsonb, t::text);
   t := plants.figure_trends(array[0, 0.4, 0], array[0, 0.1, 0], 1);
   perform pg_temp.ok('SOLAR-754 R 0 both times, over 200%: an amount of R 0', t->'load'->>'as' = 'delta'
-    and t->'saved' = '{"as":"delta","pct":300,"delta":0,"prev":0}'::jsonb, t::text);
+    and t->'saved' = '{"as":"delta","pct":300,"delta":0,"prev":0,"kwh":0.3}'::jsonb, t::text);
   -- no rate
   perform pg_temp.ok('SOLAR-754 no rate: no Saved trend', plants.figure_trends(array[0, 5, 0], array[0, 4, 0], null)->'saved' = 'null'
     and plants.figure_trends(array[0, 5, 0], array[0, 4, 0], 0)->'saved' = 'null');

@@ -100,12 +100,15 @@ Deno.test("Saved's % is the server's, also with the same rand both times (SOLAR-
     trends = { pv: null, load: { as: "pct", pct: 1.9, delta: 0.1, prev: 5.2 }, imp: null, independence: null, saved: t };
     const m = await build(row("report_month", "2026-12-01"));
     const line = (label: string) => m?.text.split("\n").find((l) => l.startsWith(label + ":")) ?? "";
-    eq(line("Home").includes("↑ 2% vs October"), true, `Home: ${line("Home")}`);
     return line("Est. saved");
   };
-  const same = await saved({ as: "pct", pct: 1.9, delta: 0, prev: 5 });
+  const same = await saved({ as: "pct", pct: 1.9, delta: 0, prev: 5, kwh: 0.1 });
   eq(same.includes("↑ 2% vs October"), true, `Est. saved: ${same}`);
-  const none = await saved({ as: "delta", pct: 300, delta: 0, prev: 0 });
+  const none = await saved({ as: "delta", pct: 300, delta: 0, prev: 0, kwh: 0.3 });
   eq(none.includes("vs October"), false, `Est. saved, an amount of R 0: ${none}`);
+  // 500.0 to 500.1 kWh: Home says 0%, so does Saved; the same kWh both times has no line
+  const tiny = await saved({ as: "pct", pct: 0, delta: 0, prev: 500, kwh: 0.1 });
+  eq(tiny.includes("→ 0% vs October"), true, `Est. saved, under 0.05%: ${tiny}`);
+  eq((await saved({ as: "pct", pct: 0, delta: 0, prev: 500, kwh: 0 })).includes("vs October"), false, "Est. saved, flat");
   rate = 0;
 });

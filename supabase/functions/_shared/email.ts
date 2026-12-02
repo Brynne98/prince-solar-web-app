@@ -534,15 +534,16 @@ const kwh = (n: number): [string, string] => energyParts(n);
 /** A change as the server sends it (plants.figure_trends): % (Independence: its whole-% change),
  *  or the kWh (money) change at 200% or more or from nothing; from the figures as shown, but
  *  Saved's % from the shown kWh, before its rand are rounded (SOLAR-754). */
-export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number };
+export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number; kwh?: number };
 // Colour a change by whether it's good for the owner, not by up or down: less grid
 // bought and less home use are good. Only a dead-flat change stays grey.
 // None when the two figures read the same (Independence 100% both weeks). Worded as the app's
 // badge (TrendBadge): a decimal under 1%, the kWh (money) change at 200% or more (SOLAR-615, SOLAR-729).
 const trend = (t: Change | null | undefined, prev: string, better: "up" | "down", money?: (v: number) => string): { delta?: Delta } => {
   const n = t?.as === "delta" ? t.delta : t?.pct;
-  // n as well as the amount: Saved's % is the shown kWh's, so the same rand both sides may carry one (SOLAR-754)
-  if (t == null || n == null || !isFinite(n) || (n === 0 && (t.delta ?? 0) === 0)) return {};
+  // Saved's % is its kWh's, so the same rand both sides may carry one, as Home's line does (SOLAR-754);
+  // an amount of R0 has no line
+  if (t == null || n == null || !isFinite(n) || (n === 0 && (t.as === "delta" || (t.kwh ?? t.delta ?? 0) === 0))) return {};
   const m = Math.abs(n);
   if (t.as === "pct" && m < 0.05) return { delta: { n, prev } };
   const abs = t.as === "delta"

@@ -21,19 +21,21 @@ declare
   p double precision[] := array[plants.shown_kwh(p_prv[1]), plants.shown_kwh(p_prv[2]), plants.shown_kwh(p_prv[3])];
   rc record := plants.day_ratios(c[2], c[3], p_rate);
   rp record := plants.day_ratios(p[2], p[3], p_rate);
+  -- the kWh the grid did not supply, as day_ratios counts them; to 0.1, as the binary difference of
+  -- two shown kWh is not exact (1.2 - 1.0)
+  sc double precision := round(greatest(coalesce(c[2], 0) - coalesce(c[3], 0), 0)::numeric, 1)::float8;
+  sp double precision := round(greatest(coalesce(p[2], 0) - coalesce(p[3], 0), 0)::numeric, 1)::float8;
 begin
   return jsonb_build_object(
     'pv', plants.now_change(c[1], p[1]),
     'load', plants.now_change(c[2], p[2]),
     'imp', plants.now_change(c[3], p[3]),
-    -- Saved: the % (and whether it shows as one) from the kWh the grid did not supply, as day_ratios
-    -- counts them, before the rand are rounded: the rate is the same on both sides, so it cancels,
-    -- and with no grid use it is Home's. The amount and the earlier figure: the rand shown (SOLAR-754).
-    -- To 0.1: the binary difference of two shown kWh is not exact (1.1 - 1.0)
-    'saved', case when p_rate > 0 then
-        plants.now_change(round(greatest(coalesce(c[2], 0) - coalesce(c[3], 0), 0)::numeric, 1)::float8,
-                          round(greatest(coalesce(p[2], 0) - coalesce(p[3], 0), 0)::numeric, 1)::float8)
-        || jsonb_build_object('delta', round((rc.saved - rp.saved)::numeric, 2), 'prev', round(rp.saved::numeric, 2)) end,
+    -- Saved: the % (and whether it shows as one) from those kWh, before the rand are rounded: the rate
+    -- is the same on both sides, so it cancels, and with no grid use it is Home's. The amount and the
+    -- earlier figure: the rand shown (SOLAR-754). kwh: their change, 0 when nothing changed at all
+    'saved', case when p_rate > 0 then plants.now_change(sc, sp)
+        || jsonb_build_object('delta', round((rc.saved - rp.saved)::numeric, 2), 'prev', round(rp.saved::numeric, 2),
+                              'kwh', round((sc - sp)::numeric, 1)) end,
     'independence', case when rc.independence is not null and rp.independence is not null
                          then jsonb_build_object('as', 'pct', 'pct', rc.independence - rp.independence, 'prev', rp.independence) end);
 end $function$;
