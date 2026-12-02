@@ -91,6 +91,9 @@ returns void language sql as $$
 create function pg_temp.days(p bigint) returns void language sql as $$
   insert into plants.day_energy select r.* from public.plant_energy pe cross join lateral plants.day_figures(p, pe.period) r
    where pe.plant_id = p and pe.bucket = 'day' on conflict do nothing $$;
+-- the figures' trends at a moment, with no today yet
+create function pg_temp.figs(p bigint, t bigint) returns jsonb language sql as $$
+  select plants.now_figures(p, pg_temp.at(t), plants.now_base(p, (pg_temp.at(t) at time zone plants.tz(p))::date), null, null, null) $$;
 create function pg_temp.st(p bigint, at bigint default null) returns jsonb language sql as $$
   update plants.now set built_at = '-infinity' where plant = p;
   select plants.now_save(p, pg_temp.at(coalesce(at, pg_temp.noon()))) $$;
@@ -633,7 +636,7 @@ begin
 
   foreach p in array array[pm, pf, ph] loop
     perform pg_temp.days(p);
-    r := (plants.now_figures(p, pg_temp.at(t))->'trends')->'month';
+    r := (pg_temp.figs(p, t)->'trends')->'month';
     got := got || jsonb_build_object(p::text, r);
   end loop;
   perform pg_temp.ok('D4 SOLAR-708 every minute kept: a month figure', not coalesce((got->(pm::text)->>'none')::boolean, false), got::text);
@@ -646,7 +649,7 @@ begin
   -- under 90% of the slice in five-minute rows: still "none" (the same rule on whatever table)
   delete from public.readings_5m where plant_id = pf and ts >= a_lo + 21600;
   perform pg_temp.ok('D4 SOLAR-708 five-minute rows under 90%: No data, as for minutes',
-    ((plants.now_figures(pf, pg_temp.at(t))->'trends')->'month'->>'none')::boolean);
+    ((pg_temp.figs(pf, t)->'trends')->'month'->>'none')::boolean);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -696,8 +699,8 @@ begin
   insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
   select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
   perform pg_temp.days(pm); perform pg_temp.days(pf);
-  ym := (plants.now_figures(pm, pg_temp.at(t))->'trends')->'year';
-  yf := (plants.now_figures(pf, pg_temp.at(t))->'trends')->'year';
+  ym := (pg_temp.figs(pm, t)->'trends')->'year';
+  yf := (pg_temp.figs(pf, t)->'trends')->'year';
   perform pg_temp.ok('D4 SOLAR-708 year back, five-minute rows only: a year figure', not coalesce((yf->>'none')::boolean, false), yf::text);
   perform pg_temp.ok('D4 SOLAR-708 ... the same as with every minute kept', yf = ym, jsonb_build_object('minutes', ym, 'five', yf)::text);
 end $$;

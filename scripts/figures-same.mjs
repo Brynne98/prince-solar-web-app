@@ -42,7 +42,9 @@ const run = (what, pre) => {
   const out = path.join(dir, `${what}.txt`);
   const r = psql(`begin;\n${pre}\n${helpers}\n${scenario}\nrollback;`, ['-At', '-o', out]);
   if (r.status !== 0) { console.error(`${what}: ${r.stderr.split('\n').filter((l) => /ERROR|CONTEXT|LINE/.test(l)).join('\n') || r.stderr}`); process.exit(1); }
-  return readFileSync(out, 'utf8').split('\n').filter((x) => x.includes('\t'));
+  // a sum added up in another order differs in its 15th digit; kWh to a billionth here
+  return readFileSync(out, 'utf8').split('\n').filter((x) => x.includes('\t'))
+    .map((x) => x.replace(/(?<=[:[ ,])-?\d+\.\d{9,}(?:e[-+]\d+)?|(?<=[:[ ,])-?\d+(?:\.\d+)?e-\d+/g, (n) => String(+(+n).toFixed(9))));
 };
 const a = run('old', put), b = run('new', change);
 if (!keep) rmSync(dir, { recursive: true });

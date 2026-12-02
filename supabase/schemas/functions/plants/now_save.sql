@@ -14,22 +14,20 @@ begin
   -- and each reads what was saved before it took the lock, so this one sees all that one saw and
   -- this save's own readings too; skipping lost them until the next build (SOLAR-716)
   p_at := greatest(p_at, o.built_at);
-  -- the day this build is in, after the line above: a save begun before midnight may be built after it (SOLAR-753)
+  -- the plant's day, worked out here and nowhere else in a build: after the lock and the line above,
+  -- as a save begun before midnight may be built after it (SOLAR-753)
   d := (p_at at time zone plants.tz(p_plant))::date;
   -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
   -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
   -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row). The
   -- job runs at 2-27/5 and 32-57/5 past the hour for at most 40 s, so it never holds it at a
   -- plant's midnight in a zone on the hour or half hour
-  if pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text))
-     and not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
-     and not exists (select 1 from private.history_delete_queue q where q.plant_id = p_plant)
-     and exists (select 1 from public.agg_minute a where a.plant_id = p_plant
-                    and a.ts >= public.day_start_epoch_tz(d - 1, plants.tz(p_plant))
-                    and a.ts < public.day_start_epoch_tz(d, plants.tz(p_plant))) then
+  if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
+     and (select x.minutes from plants.past_days(p_plant, d - 1, p_at) x)
+     and pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text)) then
     insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
   end if;
-  n := plants.now_build(p_plant, o, p_at, p_full, p_trends);
+  n := plants.now_build(p_plant, o, p_at, d, p_full, p_trends);
   insert into plants.now values (n.*)
   on conflict (plant) do update set
     answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,

@@ -54,7 +54,7 @@ const cost = (call) => {
 };
 const show = (what, c) => console.log(`      ${what}: ${c.pages} pages, ${c.rows} readings rows, ${c.ms.toFixed(1)} ms`);
 
-const b = cost(`(plants.now_build(${EMPTY}, null::plants.now, now())).first_read`);
+const b = cost(`(plants.now_build(${EMPTY}, null::plants.now, now(), current_date)).first_read`);
 show('now_build, no reading', b);
 check(b.pages < 1000 && b.rows < 100, 'building a plant with no reading opens under 1,000 pages and hardly a readings row');
 const h = cost(`billing.has_history(${EMPTY})`);
@@ -67,7 +67,7 @@ show('has_history, rows deleted, not vacuumed', d);
 check(d.pages < 1500 && d.rows < 100, 'has_history for a plant whose rows were deleted opens under 1,500 pages and hardly a readings row');
 
 const ask = (q, pre = '') => must(sql(`begin; set local session_replication_role = replica; ${pre} select ${q}; rollback;`), q);
-const fr = (at) => `(plants.now_build(${EMPTY}, null::plants.now, to_timestamp(${at}))).first_read`;
+const fr = (at) => `(plants.now_build(${EMPTY}, null::plants.now, to_timestamp(${at}), current_date)).first_read`;
 const T = `${DAY0} + 86400 * 3`;
 const ins = `insert into public.readings (ts, sn, plant_id) values (${T}, 'rcx', ${EMPTY});`;
 check(ask(fr(T)) === 'f' && ask(`billing.has_history(${EMPTY})`) === 'f', 'no reading: no');

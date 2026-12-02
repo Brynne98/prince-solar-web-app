@@ -110,7 +110,8 @@ begin
   insert into t_out (label, j) values (what || ' ' || coalesce(to_char(to_timestamp((o.answer->>'at')::bigint) at time zone plants.tz(p), 'MM-DD"T"HH24:MI:SS'), '-'),
     jsonb_build_object('answer', o.answer - 'dayRev', 'newRev', rev is distinct from o.answer->>'dayRev', 'due', o.due_at, 'built', o.built_at,
       'first', o.first_read, 'g', jsonb_build_array(o.grid_on_at, o.grid_on_from, o.grid_off_n, o.grid_seen_ts), 'trends_at', o.trends_at,
-      'sums', o.sums - 'sign', 'flows', case when o.answer->'today' <> 'null' then o.flows - 'sign' end, 'tr', o.base->'tr',
+      'sums', (select jsonb_object_agg(s.key, coalesce(nullif(s.value, 'null'), '0')) from jsonb_each(o.sums - 'sign') s),
+      'flows', case when o.answer->'today' <> 'null' then coalesce(nullif(o.flows->'f', '[]'), '[0, 0, 0, 0, 0, 0, 0]') end, 'tr', o.base->'tr',
       'since', o.base->'since', 'mrow', o.base->'mrow',
       'rows', (select jsonb_agg(to_jsonb(e) - 'built_at' - 'sign_at' - 'src_synced' - 'src_refill' || jsonb_build_object('sign', e.sign_at is not null, 'refill', e.src_refill is not null) order by e.day)
                  from plants.day_energy e where e.plant_id = p)));
@@ -131,7 +132,7 @@ create function pg_temp.done(p bigint) returns void language sql as $$
   delete from plants.day_energy where plant_id = p $$;
 create function pg_temp.reads(what text, p bigint, f date, g date) returns void language sql as $$
   insert into t_out (label, j) select what || ' ' || x::date, jsonb_build_object('ready', public.day_rows_ready(p, x::date),
-      'sum', (select to_jsonb(s) from plants.period_figures(p, f, x::date) s), 'email', public.period_figures(p, f, x::date),
+      'sum', (select to_jsonb(s) - 'data' from plants.period_figures(p, f, x::date) s), 'email', public.period_figures(p, f, x::date),
       'row', to_jsonb(r) - 'built_at' - 'sign_at' - 'src_synced' - 'src_refill', 'flows', to_jsonb(coalesce(plants.day_flows_raw(p, x::date), '{0,0,0,0,0,0,0}')))
     from generate_series(f, g, interval '1 day') x cross join lateral plants.day_figures(p, x::date) r;
   insert into t_out (label, j) select what || ' slice ' || x::date || '/' || len, jsonb_build_object(
