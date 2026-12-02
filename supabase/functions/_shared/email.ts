@@ -631,11 +631,18 @@ const errorRows = (items: ErrorItem[], tz: string): [string, string][] => {
 export function errorMail(m: { what: "alert" | "summary"; items: ErrorItem[]; day?: string; tz: string }): Email {
   // failing job checks (SOLAR-758): fn 'check', kind the check's name; never with errors in one email
   if (m.items[0]?.fn === "check") {
-    const n = m.items.length;
-    return make(`Check failing: ${m.items[0].kind}${n > 1 ? ` and ${n - 1} more` : ""}`.slice(0, 120), {
+    // a list's items (name#hash, SOLAR-759) are one row: how many are new
+    const rows = new Map<string, ErrorItem[]>();
+    for (const e of m.items) {
+      const name = e.kind.split("#")[0];
+      rows.set(name, [...rows.get(name) ?? [], e]);
+    }
+    const n = rows.size;
+    return make(`Check failing: ${[...rows.keys()][0]}${n > 1 ? ` and ${n - 1} more` : ""}`.slice(0, 120), {
       title: n > 1 ? `${n} checks are failing` : "A check is failing",
-      parts: [{ box: { rows: m.items.map((e): [string, string] => [esc(e.kind),
-        `since ${esc(errorAt(e.first, m.tz))}` + (e.sample ? `<br>${esc(e.sample)}` : "")]) } }], footer: [],
+      parts: [{ box: { rows: [...rows].map(([name, es]): [string, string] => [esc(name),
+        (es[0].kind.includes("#") ? `${es.length} new, ` : "") + `since ${esc(errorAt(es[0].first, m.tz))}`
+          + (es[0].sample ? `<br>${esc(es[0].sample)}` : "")]) } }], footer: [],
     });
   }
   if (m.what === "alert") {

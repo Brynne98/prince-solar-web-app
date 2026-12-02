@@ -119,3 +119,20 @@ Deno.test("a failing check, of any kind, doesn't fail the beat; its email stuck 
   eq(beatOk(back), true, "sent: beats again");
   eq(pick(back, "error-mail")?.failing, false, "recovered");
 });
+
+Deno.test("each new failed refund or stuck payment is a check of its own, with no reference in its name (SOLAR-759)", () => {
+  const a = { kind: "refund_failed", ref: "psh_one", id: "r1" }, b = { kind: "refund_failed", ref: "psh_one", id: "r2" };
+  const names = (v: ReturnType<typeof judge>) => v.filter((x) => x.name.startsWith("billing:") && x.failing).map((x) => x.name);
+  const one = names(judge({ ...base, billing: [a] }));
+  const both = judge({ ...base, billing: [a, b], checks: { [one[0]]: { failing: true, since: base.now } } });
+  eq(one.length, 1, "one");
+  eq(names(both).length, 2, "the second has its own, though it is of the same payment");
+  eq(names(both).includes(one[0]), true, "the first keeps its name");
+  eq(/psh|r1|r2/.test(names(both).join().replace(/#[0-9a-f]+/g, "")), false, "no reference");
+  const open = { [one[0]]: { failing: true, since: base.now } };
+  eq(pick(judge({ ...base, billing: [], checks: open }), one[0])?.failing, false, "cleared");
+  eq(pick(judge({ ...base, billing: null, checks: open }), one[0]), undefined, "not read: kept");
+  for (const kind of ["attempt_pending", "event_unprocessed", "offer_over_cap", "job_quiet"]) {
+    eq(names(judge({ ...base, billing: [{ kind, ref: "a" }, { kind, ref: "b" }] })).length, 2, kind);
+  }
+});

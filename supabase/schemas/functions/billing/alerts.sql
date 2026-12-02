@@ -9,8 +9,11 @@ AS $function$
       from billing.payment_attempts pa
      where pa.status in ('created', 'pending', 'unknown') and pa.created_at <= p_at - interval '1 hour'
     union all
-    select jsonb_build_object('kind', 'refund_failed', 'ref', r.reference, 'tries', r.tries, 'error', r.last_error)
-      from billing.refunds r where r.status = 'failed'
+    select jsonb_build_object('kind', 'refund_failed', 'ref', r.reference, 'id', r.id, 'tries', r.tries, 'error', r.last_error)
+      from billing.refunds r
+     -- one being sent again is still the failed one (SOLAR-759); owed over a day: the job never sent it
+     where r.status = 'failed' or (r.status = 'sending' and r.tries > 1)
+        or (r.status in ('due', 'sending') and r.created_at <= p_at - interval '26 hours')
     union all
     -- 0272: emails wait in msg.outbox (both lanes). Late is from the event's due_at: a retry
     -- moves not_before on, so a row that keeps failing would never look an hour late. A "back"
@@ -53,7 +56,7 @@ AS $function$
      group by o.code, o.max_members having count(distinct s.account) > o.max_members
     union all
     -- a notice stored but still not processed a day on: the job's replays failed too (SOLAR-683)
-    select jsonb_build_object('kind', 'event_unprocessed', 'ref', e.event_type || ':' || e.entity_id, 'since', e.received_at,
+    select jsonb_build_object('kind', 'event_unprocessed', 'ref', e.event_type || ':' || e.entity_id, 'id', e.id, 'since', e.received_at,
                               'error', e.last_error)
       from billing.payment_events e
      where e.processed_at is null and e.received_at <= p_at - interval '1 day' and e.received_at > p_at - interval '30 days'

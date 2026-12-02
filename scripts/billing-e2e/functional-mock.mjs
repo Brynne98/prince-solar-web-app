@@ -272,6 +272,70 @@ T.cancel = async () => {
   check('D7', 'restart after the plan ended pays list price (B5)', lastInv(n).amt === 9900, { r, charged, inv: lastInv(n) });
 };
 
+// SOLAR-765: one refund, every way it can be sent twice or lost. The stand-in takes a second refund
+// (refundTwice), so nothing here rests on Paystack refusing it.
+T.refundClaim = async () => {
+  const held = (ref) => mock('/refunds?reference=' + ref);
+  const row = (n) => (L.rows(n).refunds || [])[0] || {};
+  const later = (n) => q(`update billing.refunds set next_try_at=now()-interval '1 minute', claimed_until=now()-interval '1 minute' where account='${L.acc(n)}' and next_try_at is not null or account='${L.acc(n)}' and status='sending'`);
+  // a card check on a new card is refunded at once; its page is paid in the stand-in
+  const page = async (n) => { const p = await L.pay(n, { card: true }); await mock('/settle', { reference: p.reference, auth: 'AUTH_ok_rf_' + n }); return p.reference; };
+  await mock('/control', { refundTwice: true });
+  try {
+    const a = await paid('rf-two');
+    let ref = await page(a);
+    await mock('/control', { refundMs: 4000 });
+    const first = L.verify(a, ref);
+    for (let k = 0; k < 100 && !row(a).st; k++) await L.sleep(50);
+    await Promise.all([first, L.run(), L.hookSuccess(ref), L.run()]);
+    await mock('/control', { refundMs: 0 });
+    check('RF1', 'the refund sent at once and the daily job together: one request', (await held(ref)).length === 1, { held: await held(ref), row: row(a) });
+
+    const b = await paid('rf-lost');
+    ref = await page(b);
+    await mock('/control', { refundDrop: 1 });
+    await L.verify(b, ref);
+    await mock('/control', { refundDrop: 0 });
+    check('RF2', 'a lost answer is failed (alerted), not called sent', row(b).st === 'failed', row(b));
+    await runFor();
+    check('RF2b', '... and waits', (await held(ref)).length === 1 && row(b).st === 'failed', row(b));
+    later(b); await mock('/control', { list5xx: 1 }); await runFor(); await mock('/control', { list5xx: 0 });
+    check('RF2c', 'Paystack cannot be asked: nothing sent, still failed', (await held(ref)).length === 1 && row(b).st === 'failed', row(b));
+    later(b); await runFor();
+    check('RF2d', 'looked up: it went, so it is not sent again', (await held(ref)).length === 1 && row(b).st === 'pending' && row(b).pid === String((await held(ref))[0].id), { row: row(b), held: await held(ref) });
+
+    const c = await paid('rf-crash');
+    ref = await page(c);
+    await mock('/control', { refundMs: 60000 });
+    const cut = L.verify(c, ref).catch(() => null);          // cut off by the 30 s limit; the stand-in has taken it
+    for (let k = 0; k < 100 && row(c).st !== 'sending'; k++) await L.sleep(50);
+    for (let k = 0; k < 100 && !(await held(ref)).length; k++) await L.sleep(50);
+    await mock('/control', { refundMs: 0 });
+    later(c); await runFor();                                 // its claim ran out as if the function had died
+    check('RF3', 'a function that died after the request: looked up, one refund', (await held(ref)).length === 1 && row(c).st === 'pending', { row: row(c), held: await held(ref) });
+    await cut;
+    check('RF3b', '... its own late answer changes nothing', row(c).st === 'pending', row(c));
+
+    const d = await paid('rf-fail');
+    ref = await page(d);
+    await L.verify(d, ref);
+    await mock('/refund-status', { reference: ref, status: 'failed' });
+    await L.hook({ event: 'refund.failed', data: { id: (await held(ref))[0].id, status: 'failed', amount: String(row(d).amt ?? 100), transaction_reference: ref } });
+    await runFor();
+    check('RF4', 'a refund that failed is sent again, once', (await held(ref)).length === 2 && row(d).st === 'pending', { row: row(d), held: await held(ref) });
+    await runFor();
+    check('RF4b', '... and no more', (await held(ref)).length === 2, await held(ref));
+
+    const e = await paid('rf-hand');
+    ref = await page(e);
+    const all = (await L.ps('GET', '/transaction/verify/' + ref)).data.amount;
+    const h = await mock('/hand-refund', { reference: ref, amount: 30 });
+    await L.hook({ event: 'refund.processed', data: { id: h.id, status: 'processed', amount: '30', transaction_reference: ref } });
+    await L.verify(e, ref);
+    check('RF5', 'a part sent back by hand first: only the rest goes', (await held(ref)).map((x) => x.amount).join() === `30,${all - 30}`, await held(ref));
+  } finally { await mock('/control', { refundTwice: false, refundMs: 0, refundDrop: 0, list5xx: 0 }); }
+};
+
 // B17-B20 through signed notices: duplicates, out of order, a hand refund, part refund, reversal, a missed notice.
 T.notices = async () => {
   const a = await paid('dup');

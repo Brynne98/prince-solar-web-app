@@ -1720,10 +1720,12 @@ begin
   rf := (r->>'refund')::uuid;
   r := billing.run(pg_temp.t(0));
   perform pg_temp.ok('P12 refund handed to the job', exists (select 1 from jsonb_array_elements(r->'refunds') x where (x->>'refund')::uuid = rf));
+  perform pg_temp.ok('P12 the first send asks nothing first', (billing.claim_refund(rf, pg_temp.t(0))->>'ask') = 'false');
   perform billing.record_refund(rf, 'paystack 500: down', null, pg_temp.t(0));
   perform pg_temp.ok('P12 refund failed: not handed out again at once',
     not exists (select 1 from jsonb_array_elements(billing.run(pg_temp.t(0) + interval '30 minutes')->'refunds') x where (x->>'refund')::uuid = rf));
   perform pg_temp.ok('P12 failed refund retried', exists (select 1 from jsonb_array_elements(billing.run(pg_temp.t(0) + interval '61 minutes')->'refunds') x where (x->>'refund')::uuid = rf));
+  perform pg_temp.ok('P12 ... looked up before it is sent again', (billing.claim_refund(rf, pg_temp.t(0) + interval '61 minutes')->>'ask') = 'true');
   perform billing.record_refund(rf, null, 'RF_1', pg_temp.t(0) + interval '62 minutes');
   perform billing.record_refund_event(ref, 'processed', 'RF_1', 100, null, pg_temp.t(1));
   perform pg_temp.ok('P12 refund processed', (select status = 'processed' and tries = 2 from billing.refunds where id = rf));
@@ -2205,6 +2207,94 @@ begin
   update history.imports set status = 'stopped', stop_reason = 'test reset', finished_at = pg_temp.t(0) where status = 'open';
   delete from history.totals;
   perform pg_temp.ok('R0 switched on', billing.is_live());
+end $$;
+
+-- SOLAR-765 every refund request takes one claim; what Paystack holds decides a resend
+do $$
+declare a uuid := pg_temp.acct('rc'); b uuid := pg_temp.acct('rc2'); inv uuid; ref text; rf uuid; c jsonb; t0 timestamptz := pg_temp.t(0); ids uuid[] := '{}'; k int;
+begin
+  perform pg_temp.link(a, 'rc', '{990076501}', t0);
+  for k in 1..7 loop
+    inv := (billing.start_card_check(a, t0)->>'invoice')::uuid;
+    ref := billing.begin_attempt(inv, 'card_page', t0)->>'reference';
+    ids := ids || (pg_temp.answer(ref, 'ok', t0)->>'refund')::uuid;
+  end loop;
+  update billing.payment_attempts set amount_minor = 4900 where id in (select attempt from billing.refunds where id = any(ids));
+
+  -- 1: one claim at a time
+  rf := ids[1];
+  c := billing.claim_refund(rf, t0);
+  perform pg_temp.ok('RC1 the first claim sends', c->>'try' = '1' and c->>'amount_minor' is null);
+  perform pg_temp.ok('RC1 ... no second while it is out', billing.claim_refund(rf, t0 + interval '9 minutes') is null);
+  perform pg_temp.ok('RC1 ... and the job does not name it', not (billing.run(t0 + interval '9 minutes')->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf))));
+  -- crashed before its answer was recorded: the next claim asks Paystack
+  c := billing.claim_refund(rf, t0 + interval '11 minutes');
+  perform pg_temp.ok('RC1 a crash: claimed again, asked first', c->>'try' = '2' and (c->>'ask')::boolean);
+  perform billing.record_refund(rf, null, 'RC_late', t0, 1);
+  perform pg_temp.eq('RC1 an answer to the old claim changes nothing', (select status || coalesce(provider_refund_id, '-') from billing.refunds where id = rf), 'sending-');
+  perform pg_temp.eq('RC1 ... a look-up of the old claim sends nothing', billing.refund_checked(rf, 1, 4900, '[]', t0)::text, '{}');
+  perform pg_temp.eq('RC1 it went: nothing to send', billing.refund_checked(rf, 2, 4900, '[{"id":"76501","amount":4900,"status":"pending"}]', t0)::text, '{}');
+  perform pg_temp.eq('RC1 ... recorded as sent', (select status || provider_refund_id from billing.refunds where id = rf), 'pending76501');
+  perform pg_temp.ok('RC1 ... never claimed again', billing.claim_refund(rf, t0 + interval '30 days') is null);
+
+  -- 2: a lost answer; a failed notice that comes during the claim does not free it
+  rf := ids[2]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, 'paystack /refund: timed out', null, t0, 1);
+  perform pg_temp.ok('RC2 a lost answer is alerted', pg_temp.alert('refund_failed', ref, t0));
+  perform pg_temp.ok('RC2 ... waits an hour', billing.claim_refund(rf, t0 + interval '59 minutes') is null);
+  perform billing.record_refund_event(ref, 'failed', '76502', 4900, 'x', t0 + interval '1 minute');
+  perform pg_temp.ok('RC2 ... its claim holds through a notice', billing.claim_refund(rf, t0 + interval '2 minutes') is null);
+  c := billing.claim_refund(rf, t0 + interval '2 hours');
+  perform pg_temp.ok('RC2 being sent again is still alerted', pg_temp.alert('refund_failed', ref, t0 + interval '2 hours'));
+  perform pg_temp.eq('RC2 only a failed one there: sent whole', billing.refund_checked(rf, 2, 4900, '[{"id":"76502","amount":4900,"status":"failed"}]', t0)->>'send', '4900');
+  perform billing.record_refund(rf, null, '76503', t0, 2);
+  perform pg_temp.eq('RC2 ... the new one recorded', (select status || provider_refund_id from billing.refunds where id = rf), 'pending76503');
+
+  -- 3: a part refunded by hand before ours goes: not taken for ours, only the rest is sent
+  rf := ids[3]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.record_refund_event(ref, 'processed', '76504', 1000, null, t0);
+  perform pg_temp.eq('RC3 a part by hand is a row of its own', (select status from billing.refunds where id = rf), 'due');
+  c := billing.claim_refund(rf, t0);
+  perform pg_temp.ok('RC3 ... Paystack is asked', (c->>'ask')::boolean);
+  perform pg_temp.eq('RC3 ... the rest is sent', billing.refund_checked(rf, 1, 4900, '[{"id":"76504","amount":1000,"status":"processed"}]', t0)->>'send', '3900');
+  perform billing.record_refund(rf, null, '76505', t0, 1);
+  perform billing.record_refund_event(ref, 'processed', '76505', 3900, null, t0);
+  perform pg_temp.eq('RC3 ... and done', (select status from billing.refunds where id = rf), 'processed');
+
+  -- 4: it all went back by hand
+  rf := ids[4]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.record_refund_event(ref, 'processed', '76506', 1000, null, t0);
+  perform billing.record_refund_event(ref, 'processed', '76507', 3900, null, t0);
+  perform billing.claim_refund(rf, t0);
+  perform pg_temp.eq('RC4 all by hand: nothing sent', billing.refund_checked(rf, 1, 4900, '[{"id":"76506","amount":1000,"status":"processed"},{"id":"76507","amount":3900,"status":"processed"}]', t0)::text, '{}');
+  perform pg_temp.eq('RC4 ... closed', (select status || last_error from billing.refunds where id = rf), 'processedrefunded by hand');
+
+  -- 5: needs attention at Paystack: never sent again, still alerted
+  rf := ids[5]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, null, '76508', t0, 1);
+  perform billing.record_refund_event(ref, 'needs-attention', '76508', 4900, null, t0);
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  perform pg_temp.eq('RC5 needs attention: not sent again', billing.refund_checked(rf, 2, 4900, '[{"id":"76508","amount":4900,"status":"needs-attention"}]', t0)::text, '{}');
+  perform pg_temp.ok('RC5 ... still alerted', pg_temp.alert('refund_failed', ref, t0));
+
+  -- 6: the notice that it failed comes before Paystack's answer is recorded
+  rf := ids[6]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund_event(ref, 'failed', '76509', 4900, 'x', t0);
+  perform billing.record_refund(rf, null, '76509', t0, 1);
+  perform pg_temp.eq('RC6 the failure stands', (select status from billing.refunds where id = rf), 'failed');
+  perform pg_temp.ok('RC6 ... and it is sent again', (billing.claim_refund(rf, t0 + interval '1 minute')->>'ask')::boolean);
+
+  -- 7: never sent (the function stopped first): the job names it, and a day on it is alerted
+  rf := ids[7]; ref := (select reference from billing.refunds where id = rf);
+  perform pg_temp.ok('RC7 the job names one never sent', billing.run(t0 + interval '1 minute')->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf)));
+  perform pg_temp.ok('RC7 ... naming claims nothing', (select status = 'due' and tries = 0 from billing.refunds where id = rf));
+  perform pg_temp.ok('RC7 ... not alerted within the day', not pg_temp.alert('refund_failed', ref, t0 + interval '25 hours'));
+  perform pg_temp.ok('RC7 ... alerted after it', pg_temp.alert('refund_failed', ref, t0 + interval '27 hours'));
+  perform pg_temp.ok('RC service role''s door only', not has_function_privilege('authenticated', 'billing.claim_refund(uuid, timestamptz)', 'execute')
+    and not has_function_privilege('authenticated', 'billing.refund_checked(uuid, integer, bigint, jsonb, timestamptz)', 'execute'));
 end $$;
 
 -- ---------------------------------------------------------------------------

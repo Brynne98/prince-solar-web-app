@@ -53,7 +53,9 @@ begin
     when 'renewal_pages'    then billing.renewal_pages(acc)
     when 'verify_unanswered' then billing.verify_unanswered(p_args->>'reference')
     when 'attempt_page'     then coalesce(billing.attempt_page(p_args->>'reference', p_args->>'url'), '{}'::jsonb)
-    when 'record_refund'    then billing.record_refund((p_args->>'refund')::uuid, p_args->>'error', p_args->>'provider_id')
+    when 'claim_refund'     then billing.claim_refund((p_args->>'refund')::uuid)
+    when 'refund_checked'   then billing.refund_checked((p_args->>'refund')::uuid, (p_args->>'try')::int, (p_args->>'paid')::bigint, p_args->'listed')
+    when 'record_refund'    then billing.record_refund((p_args->>'refund')::uuid, p_args->>'error', p_args->>'provider_id', now(), (p_args->>'try')::int)
     when 'record_refund_event' then billing.record_refund_event(p_args->>'reference', p_args->>'status', p_args->>'provider_id',
                                    (p_args->>'amount')::int, p_args->>'reason', now(), p_args->>'provider_ref')
     when 'record_dispute'   then billing.record_dispute(p_args->>'reference', p_args->>'event', p_args->>'status',

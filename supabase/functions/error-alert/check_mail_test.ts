@@ -16,3 +16,10 @@ Deno.test("several in one email: the first in the subject, every one in the body
   ok(m.subject === "Check failing: cron:trim and 1 more", m.subject);
   ok(m.html.includes("cron:trim") && m.html.includes("call:poll"), "body");
 });
+
+Deno.test("new items of one list are one row with how many, no hash (SOLAR-759)", () => {
+  const m = errorMail({ what: "alert", tz: "Africa/Johannesburg",
+    items: [item("billing:refund_failed#aa", "open: 3"), item("billing:refund_failed#bb", "open: 3"), item("cron:trim")] });
+  ok(m.subject === "Check failing: billing:refund_failed and 1 more", m.subject);
+  ok(m.html.includes("2 new, since") && m.html.includes("open: 3") && !m.html.includes("#aa") && !m.text.includes("#bb"), "body");
+});

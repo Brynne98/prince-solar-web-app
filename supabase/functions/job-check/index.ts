@@ -5,6 +5,7 @@
 // database stops, and /fail only while those emails can't go, so a failing check never hides another.
 // A timed job or call fails a check only when its next run fails too; the other checks are work
 // pending past a limit.
+import { createHash } from "node:crypto";
 import { heartbeat } from "../_shared/heartbeat.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
@@ -44,9 +45,13 @@ type MsgLane = { channel: string; lane: string; queued: number; oldest: string |
 // An outbox row queued longer than this, or any that expired in the last hour, fails its lane.
 export const MSG_STUCK_MS = 5 * 60_000;
 type BillingAlert = { kind: string; ref: string } & Record<string, unknown>;
-// Every kind billing.alerts() can list, so each one also recovers when its list empties.
-export const BILLING_ALERTS = ["attempt_pending", "refund_failed", "outbox_backlog", "history_unprotected",
-  "many_switches", "job_quiet", "offer_over_cap", "event_unprocessed"];
+// Money lists, and the jobs: each item listed is a check of its own, so a new one is mailed while older
+// ones are open (SOLAR-759). Named by a hash: payment references and ids stay out of the email.
+export const BY_ITEM = ["attempt_pending", "refund_failed", "event_unprocessed", "offer_over_cap", "job_quiet"];
+const itemCheck = (a: BillingAlert) =>
+  `billing:${a.kind}#${createHash("sha256").update(String(a.id ?? a.ref)).digest("hex").slice(0, 16)}`;
+// Every other kind billing.alerts() can list, so each one also recovers when its list empties.
+export const BILLING_ALERTS = ["outbox_backlog", "history_unprotected", "many_switches"];
 // A function pg_cron calls through private.call_fn (0181): its last answered call per shard.
 type Call = { fn: string; failing: boolean | null; result: string | null; error: string | null; last_call: string | null; failed_1h: number };
 type Verdict = { name: string; job: string; failing: boolean | null; detail: Record<string, unknown> };
@@ -171,12 +176,16 @@ export function judge(i: Inputs): Verdict[] {
                failing: stuck || m.expired > 0,
                detail: { queued: m.queued, oldest: m.oldest, expired_last_hour: m.expired, refused_429_last_hour: m.n429 } });
   }
-  // Billing (SOLAR-641): one check per alert kind. Not read (i.billing null) keeps the state.
+  // Billing (SOLAR-641): one check per alert kind, or per item. Not read (i.billing null) keeps the state.
   if (i.billing) {
     for (const kind of BILLING_ALERTS) {
       const hits = i.billing.filter((a) => a.kind === kind);
       out.push({ name: `billing:${kind}`, job: "billing", failing: hits.length > 0,
                  detail: { count: hits.length, first: hits.slice(0, 5) } });
+    }
+    for (const a of i.billing.filter((x) => BY_ITEM.includes(x.kind))) {
+      out.push({ name: itemCheck(a), job: "billing", failing: true,
+                 detail: { open: i.billing.filter((x) => x.kind === a.kind).length, first: [a] } });
     }
   }
   // Day partitions (0249): writes to a day with none fail. Not read (null) keeps the state.
@@ -192,10 +201,10 @@ export function judge(i: Inputs): Verdict[] {
   // The email path's own check (SOLAR-758): what the heartbeat says; every other check is mailed.
   out.push({ name: "error-mail", job: "error-alert", failing: i.mail_due != null && now - Date.parse(i.mail_due) > MAIL_STUCK_MS,
              detail: { oldest_due: i.mail_due ?? null } });
-  // A failing check whose shard or job is gone (fewer shards, job unscheduled) clears.
+  // A failing check whose shard, job or item is gone (fewer shards, job unscheduled, refund sent) clears.
   for (const [name, c] of Object.entries(i.checks)) {
-    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !name.startsWith("billing:") && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
-      const job = name.startsWith("poll:") ? "poll" : name.startsWith("msg:push:") ? "notify-push"
+    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
+      const job = name.startsWith("poll:") ? "poll" : name.startsWith("billing:") ? "billing" : name.startsWith("msg:push:") ? "notify-push"
         : name.startsWith("msg:") ? "notify-email" : name.replace(/^(cron|call):/, "");
       out.push({ name, job, failing: false, detail: { gone: true } });
     }

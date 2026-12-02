@@ -180,6 +180,22 @@ begin
   perform public.error_mail_done(m->>'key');
   m := public.error_mail_take(t + interval '11 minutes');
   perform pg_temp.ok('C16 ... the errors follow', m->'items'->0->>'kind' = 'crash:TypeError', m::text);
+  perform public.error_mail_done(m->>'key');
+  -- SOLAR-759: a second failed refund while the first is open, each item a check of its own
+  perform public.job_check_save('[{"name":"billing:refund_failed#aaa","failing":true,"detail":{"open":1,"first":[{"ref":"psh_secret"}]}}]');
+  m := public.error_mail_take(t + interval '12 minutes');
+  perform pg_temp.ok('C20 a failed refund: mailed, no reference in it', m->'items'->0->>'kind' = 'billing:refund_failed#aaa' and m::text not like '%psh_secret%', m::text);
+  perform public.error_mail_done(m->>'key');
+  perform public.job_check_save('[{"name":"billing:refund_failed#bbb","failing":true,"detail":{"open":2}}]');
+  m := public.error_mail_take(t + interval '13 minutes');
+  select string_agg(i->>'kind', ',') into k from jsonb_array_elements(m->'items') i;
+  perform pg_temp.ok('C21 a second one while the first is open: mailed at once, the new one only', k = 'billing:refund_failed#bbb', k);
+  perform public.error_mail_done(m->>'key');
+  perform pg_temp.ok('C22 both still open: no repeat', not exists (select 1 from private.checks_due(t + interval '3 days') where name like 'billing:%#%'));
+  update private.job_checks set failing = false, since = t - interval '31 days' where name = 'billing:refund_failed#aaa';
+  perform public.job_check_save('[]');
+  perform pg_temp.ok('C23 a month after it cleared its rows go', not exists (select 1 from private.job_checks where name like '%#aaa')
+    and not exists (select 1 from private.error_mailed where kind like '%#aaa') and exists (select 1 from private.error_mailed where kind like '%#bbb'));
   perform pg_temp.ok('C17 service role only', not has_function_privilege('authenticated', 'private.checks_due(timestamptz)', 'execute')
     and not has_function_privilege('anon', 'public.error_mail_done(text)', 'execute'));
 end $$;
