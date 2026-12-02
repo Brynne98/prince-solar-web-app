@@ -110,7 +110,7 @@ try {
       sql(`delete from billing.payment_attempts where invoice in (select id from billing.invoices where account in ${both});
            delete from billing.invoices where account in ${both};
            -- the smallest cap that gives a price: one place left, whatever else is on this database
-           do $$ declare n int := -1; begin loop n := n + 1;
+           do $$ declare n int := 0; begin loop n := n + 1;
              update billing.offers set max_members = n where code = 'launch';
              exit when billing.offer_for('${a}', now()) = 'launch';
              if n > 100000 then raise exception 'no launch place'; end if;
