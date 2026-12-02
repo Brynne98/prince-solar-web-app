@@ -19,7 +19,7 @@ begin
   -- Nothing is failed here without asking Paystack: a try with no answer is verified (below), and
   -- only the card service's final answer settles a saved-card charge, however long (B16; alerted
   -- as attempt_pending). Every change to a try goes through apply_payment under its account lock.
-  -- tries whose lease ran out: Paystack is asked before anything new is charged
+  -- tries whose lease ran out: the card service is asked before anything new is charged
   select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at), '[]') into verify from (
     select reference, created_at, verify_unanswered_at from billing.payment_attempts
      where status in ('created', 'pending', 'unknown') and claimed_until <= p_at

@@ -9,7 +9,7 @@ declare
   back bigint;
   mine record;
 begin
-  -- What Paystack holds for the payment (paid: the sum; listed: its refunds, {id, amount, status}).
+  -- What the card service holds for the payment (paid: the sum; listed: its refunds, {id, amount, status}).
   -- Ours is always the whole payment or the rest, so what is not on its way back is what to send:
   -- {send}. None left: ours went (or it all went by hand); recorded, {} back, nothing is sent.
   select * into r from billing.refunds where id = p_refund for update;
@@ -27,7 +27,7 @@ begin
   update billing.refunds
      set status = case when mine.id is null or mine.status = 'processed' then 'processed'
                        when mine.status = 'needs-attention' then 'failed' else 'pending' end,
-         last_error = case when mine.id is null then 'refunded by hand' when mine.status = 'needs-attention' then 'needs attention at Paystack' end,
+         last_error = case when mine.id is null then 'refunded by hand' when mine.status = 'needs-attention' then 'needs attention at the card service' end,
          provider_refund_id = coalesce(mine.id, provider_refund_id), amount_minor = coalesce(mine.amount, amount_minor),
          claimed_until = null, next_try_at = case when mine.status = 'needs-attention' then p_at + interval '1 hour' end, updated_at = p_at
    where id = r.id;

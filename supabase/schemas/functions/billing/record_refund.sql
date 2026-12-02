@@ -7,9 +7,9 @@ AS $function$
 declare r billing.refunds;
 begin
   -- p_try: the claim's own try, so an answer that comes after another claim changes nothing.
-  -- Refused or no answer: failed, and Paystack is asked before it is sent again (claim_refund). The
+  -- Refused or no answer: failed, and the card service is asked before it is sent again (claim_refund). The
   -- claim then runs out on its own, so nothing is sent while the lost request may still be on its way.
-  -- Paystack's notice that this refund failed can come before its answer is recorded: that stands.
+  -- The card service's notice that this refund failed can come before its answer is recorded: that stands.
   select * into r from billing.refunds where id = p_refund for update;
   if r.status = 'failed' and p_error is null and r.provider_refund_id = p_provider_id then
     update billing.refunds set claimed_until = null where id = p_refund returning * into r;

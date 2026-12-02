@@ -31,7 +31,7 @@ begin
   -- and judged after, so of two at once the second sees the first's claim.
   select * into r from billing.refunds where id = p_refund for update;
   if not found or not billing.refund_sendable(r, p_at) then return null; end if;
-  -- tried before, or some of it went back by hand: Paystack is asked what it holds first
+  -- tried before, or some of it went back by hand: the card service is asked what it holds first
   ask := r.status <> 'due' or r.tries > 0
       or exists (select 1 from billing.refunds x where x.reference = r.reference and x.reason = 'manual');
   update billing.refunds set status = 'sending', claimed_until = p_at + interval '10 minutes', tries = tries + 1, updated_at = p_at
@@ -50,7 +50,7 @@ declare
   back bigint;
   mine record;
 begin
-  -- What Paystack holds for the payment (paid: the sum; listed: its refunds, {id, amount, status}).
+  -- What the card service holds for the payment (paid: the sum; listed: its refunds, {id, amount, status}).
   -- Ours is always the whole payment or the rest, so what is not on its way back is what to send:
   -- {send}. None left: ours went (or it all went by hand); recorded, {} back, nothing is sent.
   select * into r from billing.refunds where id = p_refund for update;
@@ -68,7 +68,7 @@ begin
   update billing.refunds
      set status = case when mine.id is null or mine.status = 'processed' then 'processed'
                        when mine.status = 'needs-attention' then 'failed' else 'pending' end,
-         last_error = case when mine.id is null then 'refunded by hand' when mine.status = 'needs-attention' then 'needs attention at Paystack' end,
+         last_error = case when mine.id is null then 'refunded by hand' when mine.status = 'needs-attention' then 'needs attention at the card service' end,
          provider_refund_id = coalesce(mine.id, provider_refund_id), amount_minor = coalesce(mine.amount, amount_minor),
          claimed_until = null, next_try_at = case when mine.status = 'needs-attention' then p_at + interval '1 hour' end, updated_at = p_at
    where id = r.id;
@@ -85,9 +85,9 @@ AS $function$
 declare r billing.refunds;
 begin
   -- p_try: the claim's own try, so an answer that comes after another claim changes nothing.
-  -- Refused or no answer: failed, and Paystack is asked before it is sent again (claim_refund). The
+  -- Refused or no answer: failed, and the card service is asked before it is sent again (claim_refund). The
   -- claim then runs out on its own, so nothing is sent while the lost request may still be on its way.
-  -- Paystack's notice that this refund failed can come before its answer is recorded: that stands.
+  -- The card service's notice that this refund failed can come before its answer is recorded: that stands.
   select * into r from billing.refunds where id = p_refund for update;
   if r.status = 'failed' and p_error is null and r.provider_refund_id = p_provider_id then
     update billing.refunds set claimed_until = null where id = p_refund returning * into r;
@@ -127,7 +127,7 @@ begin
   -- Nothing is failed here without asking Paystack: a try with no answer is verified (below), and
   -- only the card service's final answer settles a saved-card charge, however long (B16; alerted
   -- as attempt_pending). Every change to a try goes through apply_payment under its account lock.
-  -- tries whose lease ran out: Paystack is asked before anything new is charged
+  -- tries whose lease ran out: the card service is asked before anything new is charged
   select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at), '[]') into verify from (
     select reference, created_at, verify_unanswered_at from billing.payment_attempts
      where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
