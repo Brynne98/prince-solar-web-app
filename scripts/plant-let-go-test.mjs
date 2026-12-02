@@ -34,13 +34,14 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); i
 // a plant nobody keeps, with its settings, waiting for its delete's last step
 const u = randomUUID(), a = randomUUID(), l = randomUUID(), V = `letgo749-race-${u}`;
 const P = Number(must(sql(`select plants.plant_for('sunsynk', '${V}')`), 'plant'));
-const clean = () => sql(`delete from private.history_delete_queue where plant_id = ${P}; delete from private.history_delete_log where plant_id = ${P};
+const clean = () => sql(`update public.app_config set value = 0 where key = 'LET_GO_ON'; delete from private.history_delete_queue where plant_id = ${P}; delete from private.history_delete_log where plant_id = ${P};
   delete from plants.login_plants where plant = ${P}; delete from billing.seats where plant = ${P}; delete from plants.logins where id = '${l}';
   delete from public.plant_config where plant_id = ${P}; delete from public.config_changes where plant_id = ${P};
   delete from private.meta where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
   delete from public.agg_minute where plant_id = ${P};
   delete from billing.account_events where account = '${a}'; delete from auth.users where id = '${u}'; delete from plants.plants where id = ${P};`);
-must(sql(`insert into auth.users (id, email, created_at) values ('${u}', 'race-${u}@letgo749.test', now());
+must(sql(`update public.app_config set value = 1 where key = 'LET_GO_ON';
+  insert into auth.users (id, email, created_at) values ('${u}', 'race-${u}@letgo749.test', now());
   insert into billing.accounts (id, user_id, market, trial_started_at, trial_ends_at) values ('${a}', '${u}', 'ZA', now(), now() + interval '7 days');
   insert into plants.logins (id, account, user_id, brand, username, status, kind) values ('${l}', '${a}', '${u}', 'sunsynk', '${V}', 'ok', 'login');`), 'setup');
 const unkept = `delete from billing.seats where plant = ${P}; delete from plants.login_plants where plant = ${P};

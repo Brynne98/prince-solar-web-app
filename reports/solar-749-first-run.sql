@@ -1,14 +1,10 @@
--- read only: what the first run would take (plant, settings row, log rows, inverters)
-select f.plant, (select count(*) from public.plant_config x where x.plant_id = f.plant) as config,
-       (select count(*) from public.config_changes x where x.plant_id = f.plant) as log,
-       (select count(*) from private.inverters x where x.plant_id = f.plant) as inverters
-  from billing.plant_facts f
- where f.history_purged_at is not null
-   and not exists (select 1 from plants.login_plants lp join plants.logins l on l.id = lp.login where lp.plant = f.plant and l.kind = 'login')
-   and not exists (select 1 from plants.claims c where c.plant = f.plant)
-   and not exists (select 1 from billing.seats s where s.plant = f.plant and s.closed_at is null)
-   and (exists (select 1 from public.plant_config x where x.plant_id = f.plant) or exists (select 1 from public.config_changes x where x.plant_id = f.plant)
-     or exists (select 1 from private.meta x where x.plant_id = f.plant) or exists (select 1 from private.inverters x where x.plant_id = f.plant)
-     or exists (select 1 from plants.now x where x.plant = f.plant) or exists (select 1 from plants.login_plants x where x.plant = f.plant)
-     or exists (select 1 from history.imports x where x.plant = f.plant) or exists (select 1 from history.totals x where x.plant = f.plant))
+-- SOLAR-749, read only, after 0326 and before LET_GO_ON is set to 1: what the first run would delete.
+-- plants.unkept() is the list the run itself uses. share_row: the share login's row, with the time it went
+-- missing (a share that ended before the log began, 23 Nov, shows here and nowhere else).
+select p.id, p.vendor_id, p.created_at::date as made, f.history_purged_at::date as readings_deleted,
+       (select string_agg(lp.plant_name || coalesce(' (gone ' || lp.gone_at::date || ')', ''), ', ') from plants.login_plants lp where lp.plant = p.id) as share_row,
+       (select count(*) from public.plant_config x where x.plant_id = p.id) as config,
+       (select count(*) from public.config_changes x where x.plant_id = p.id) as log,
+       (select count(*) from private.inverters x where x.plant_id = p.id) as inverters
+  from plants.unkept() u join plants.plants p on p.id = u join billing.plant_facts f on f.plant = u
  order by 1;

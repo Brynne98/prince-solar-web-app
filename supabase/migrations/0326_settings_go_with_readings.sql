@@ -10,8 +10,14 @@
 -- went, and those left from before this.
 --
 -- Kept, as before: the settings while any owner's login lists the plant, or any account has it
--- claimed or chosen (an unpaid account, a plant switched out); the free-week record
+-- claimed or chosen (an unpaid account, a plant switched out), or lost its claim because the share
+-- went missing (the poller's release, not the owner's); the free-week record
 -- (billing.plant_facts, with the plant's id in plants.plants); payments; billing.account_events.
+-- Off until a person turns it on, so this deletes nothing from before by itself. With it off, the
+-- readings go as before, no settings go, and nothing is listed. Read the list first, then turn it on:
+--   select * from plants.unkept();                                    (reports/solar-749-first-run.sql)
+--   update public.app_config set value = 1 where key = 'LET_GO_ON';
+-- Off again: the same with 0.
 -- Also gone: private.purge_plant, purge_plants, plant_purge and private.plant_readings_delete (only
 -- they called it).
 
@@ -34,18 +40,32 @@ CREATE OR REPLACE FUNCTION plants.unkept(p_plant bigint DEFAULT NULL::bigint)
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- SOLAR-749: the plants nobody keeps that still have settings or import records (p_plant: that one only). All four:
+  -- SOLAR-749: the plants nobody keeps that still have settings or import records (p_plant: that one only).
+  -- Deletes nothing: the list a person can read before plants.purge is turned on (LET_GO_ON). All five:
   --   its readings were deleted (billing.purge_now: no account keeps it, or its time was up)
   --   no owner's login lists it, whatever the login's state, also when it is off the login now
   --   no account has claimed it, and none has it chosen, paid or not
+  --   no account lost its claim to it because the share went missing (list_seen, 50 minutes: it may be
+  --   the brand's fault), unless that account is deleted, or later gave the plant up or removed a
+  --   login that had it. billing.account_events tells them apart: the poller's release is an unclaim by
+  --   'share_gone', the owner's own is an unclaim by anyone else, or a remove_login
   --   no payment that names it, or of an account that chose it, is open
-  with u as materialized (
+  with missing as materialized (
+    select distinct x.plant::bigint as plant
+      from billing.account_events e join billing.accounts a on a.id = e.account
+     cross join jsonb_array_elements_text(e.after->'plants') x(plant)
+     where e.kind = 'unclaim' and e.actor = 'share_gone' and (p_plant is null or x.plant::bigint = p_plant)
+       and not exists (select 1 from billing.account_events o
+                        where o.account = e.account and o.id > e.id and o.kind in ('unclaim', 'remove_login') and o.actor <> 'share_gone'
+                          and case o.kind when 'unclaim' then o.after->'plants' else o.before->'plants' end @> to_jsonb(x.plant::bigint))
+  ), u as materialized (
     select f.plant from billing.plant_facts f
      where f.history_purged_at is not null and (p_plant is null or f.plant = p_plant)
        and not exists (select 1 from plants.login_plants lp join plants.logins l on l.id = lp.login
                         where lp.plant = f.plant and l.kind = 'login')
        and not exists (select 1 from plants.claims c where c.plant = f.plant)
        and not exists (select 1 from billing.seats s where s.plant = f.plant and s.closed_at is null)
+       and f.plant not in (select m.plant from missing m)
        and f.plant in (select x.plant_id from public.plant_config x union all select x.plant_id from public.config_changes x
                        union all select x.plant_id from private.meta x union all select x.plant_id from private.inverters x
                        union all select x.plant from plants.now x union all select x.plant from plants.login_plants x
@@ -75,7 +95,8 @@ begin
     end if;
     return null;
   end if;
-  if not exists (select 1 from plants.unkept(p_plant)) then return null; end if;
+  -- off until a person has read plants.unkept() and turned it on (SOLAR-749)
+  if coalesce(public.cfg('LET_GO_ON'), 0) <> 1 or not exists (select 1 from plants.unkept(p_plant)) then return null; end if;
   perform history.forget(p_plant);
   delete from plants.now            where plant = p_plant;    get diagnostics n = row_count; out := out || jsonb_build_object('now', n);
   -- its alert states go with it (their keys cascade)
@@ -261,7 +282,8 @@ begin
   -- SOLAR-749: a plant whose readings went earlier and that nobody keeps now (its last login, share
   -- or account is gone) goes through the same run, which deletes its settings. Under the plant's
   -- lock, as above: a plant with a link or a choice under way is left for the next run.
-  for p in select u as id from plants.unkept() u where not private.history_deleting(u) order by 1 loop
+  for p in select u as id from plants.unkept() u
+            where coalesce(public.cfg('LET_GO_ON'), 0) = 1 and not private.history_deleting(u) order by 1 loop
     perform 1 from plants.plant_info where id = p.id for update skip locked;
     if not found then busy := busy || p.id; continue; end if;
     continue when not exists (select 1 from plants.unkept(p.id));
@@ -274,6 +296,13 @@ begin
   perform billing.heartbeat('delete', p_at, out);
   return out;
 end $function$;
+
+-- the poller's releases, read by plants.unkept
+create index account_events_share_gone on billing.account_events (id) where kind = 'unclaim' and actor = 'share_gone';
+
+insert into public.app_config (key, value, note)
+values ('LET_GO_ON', 0, '1: the settings of a plant nobody keeps are deleted (SOLAR-749). Read plants.unkept() first.')
+on conflict (key) do nothing;
 
 drop procedure private.purge_plants();
 drop function private.purge_plant(bigint, boolean);

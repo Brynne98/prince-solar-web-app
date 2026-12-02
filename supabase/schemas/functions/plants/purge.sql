@@ -18,7 +18,8 @@ begin
     end if;
     return null;
   end if;
-  if not exists (select 1 from plants.unkept(p_plant)) then return null; end if;
+  -- off until a person has read plants.unkept() and turned it on (SOLAR-749)
+  if coalesce(public.cfg('LET_GO_ON'), 0) <> 1 or not exists (select 1 from plants.unkept(p_plant)) then return null; end if;
   perform history.forget(p_plant);
   delete from plants.now            where plant = p_plant;    get diagnostics n = row_count; out := out || jsonb_build_object('now', n);
   -- its alert states go with it (their keys cascade)

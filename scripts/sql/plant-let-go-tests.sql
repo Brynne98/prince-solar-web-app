@@ -145,6 +145,27 @@ insert into plants.logins (user_id, brand, kind, username, status)
 select pg_temp.uid('share'), 'sunsynk', 'share', 'letgo749-share', 'ok'
  where not exists (select 1 from plants.logins where kind = 'share' and brand = 'sunsynk');
 
+insert into public.app_config (key, value) values ('LET_GO_ON', 0) on conflict (key) do update set value = 0;
+
+-- A0 not turned on yet (as the migration leaves it): the readings go as before, no settings, and the list shows it
+select pg_temp.mk('a0'), pg_temp.link('a0', '{a0x,a0y}'), pg_temp.choose('a0', '{a0x}');
+select pg_temp.fill('a0x'), pg_temp.fill('a0y', false);
+select pg_temp.as_user('a0');
+select public.api_account_delete() \g /dev/null
+select pg_temp.nobody();
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select billing.delete_due() \g /dev/null
+select pg_temp.ok('A0 ... the job lists nothing again', not private.history_deleting(pg_temp.pid('a0x')) and not private.history_deleting(pg_temp.pid('a0y')));
+call private.history_delete_run();
+select pg_temp.ok('A0 off: the readings went, the settings stay', pg_temp.settings_kept('a0x') and pg_temp.settings_kept('a0y') and pg_temp.readings_left('a0x') = 0,
+  pg_temp.rows_of('a0x')::text);
+select pg_temp.ok('A0 ... a person can read what will go', (select count(*) = 2 from plants.unkept() u where u in (pg_temp.pid('a0x'), pg_temp.pid('a0y'))));
+update public.app_config set value = 1 where key = 'LET_GO_ON';
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A0 turned on: what waited goes', pg_temp.settings_gone('a0x') and pg_temp.settings_gone('a0y'), pg_temp.left_of('a0x')::text);
+
 -- A1 account deleted: a chosen plant and a locked one, nobody else on them
 select pg_temp.mk('a1'), pg_temp.link('a1', '{a1x,a1y}'), pg_temp.choose('a1', '{a1x}');
 select pg_temp.fill('a1x'), pg_temp.fill('a1y', false);
@@ -380,6 +401,90 @@ select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A16 ... the import goes', pg_temp.settings_gone('a16x'), pg_temp.left_of('a16x')::text);
 
+-- A17 a claimed plant, not chosen, missing from the share login for 50 minutes (the poller releases the
+-- claim): it may be SunSynk's fault, so the settings stay while that account is here
+create function pg_temp.share_missing(x text) returns void language sql as $$
+  update plants.login_plants set missing_since = now() - interval '2 hours' where plant = pg_temp.pid(x);
+  select plants.list_seen((select id from plants.logins where kind = 'share' and brand = 'sunsynk'), '[]'::jsonb);
+$$;
+create function pg_temp.claim(x text, p text) returns void language sql as $$
+  select public.share_claim_any(pg_temp.uid(x), (select id from plants.logins where kind = 'share' and brand = 'sunsynk'), 'letgo749-' || p, 'Zebra749 ' || p) $$;
+create function pg_temp.share_out(x text) returns void language plpgsql as $$
+begin
+  perform pg_temp.as_user(x);
+  perform public.api_link_remove((select id from plants.logins where kind = 'share' and brand = 'sunsynk'));
+  perform pg_temp.nobody();
+end $$;
+select pg_temp.mk('a17'), pg_temp.claim('a17', 'a17x');
+select pg_temp.fill('a17x', false), pg_temp.share_missing('a17x');
+select pg_temp.ok('A17 the claim is gone, nothing else lists it', not exists (select 1 from plants.claims where plant = pg_temp.pid('a17x'))
+  and not exists (select 1 from plants.user_plants where plant_id = pg_temp.pid('a17x')) and not exists (select 1 from billing.seats where plant = pg_temp.pid('a17x')));
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A17 share missing 50 minutes: settings stay', pg_temp.purged('a17x') and pg_temp.settings_kept('a17x'), pg_temp.rows_of('a17x')::text);
+select pg_temp.as_user('a17');
+select public.api_account_delete() \g /dev/null
+select pg_temp.nobody();
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A17 ... its account deleted: settings gone', pg_temp.settings_gone('a17x'), pg_temp.left_of('a17x')::text);
+
+-- A18 the share came back, was claimed again, then given up in the app
+select pg_temp.mk('a18'), pg_temp.claim('a18', 'a18x');
+select pg_temp.fill('a18x', false), pg_temp.share_missing('a18x');
+select pg_temp.claim('a18', 'a18x');
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A18 claimed again: settings stay', pg_temp.settings_kept('a18x'), pg_temp.rows_of('a18x')::text);
+select pg_temp.share_out('a18');
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A18 ... given up by its owner: settings gone', pg_temp.settings_gone('a18x'), pg_temp.left_of('a18x')::text);
+
+-- A19 moved from a share to the owner's own login (the share then ends), then that login removed
+select pg_temp.mk('a19'), pg_temp.claim('a19', 'a19x'), pg_temp.link('a19', '{a19x}');
+select pg_temp.fill('a19x', false);
+update plants.login_plants lp set missing_since = now() - interval '2 hours' from plants.logins l
+ where l.id = lp.login and l.kind = 'share' and lp.plant = pg_temp.pid('a19x');
+select plants.list_seen((select id from plants.logins where kind = 'share' and brand = 'sunsynk'), '[]'::jsonb) \g /dev/null
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A19 the share ended, the own login stays: settings stay', pg_temp.settings_kept('a19x') and not exists (select 1 from plants.claims where plant = pg_temp.pid('a19x')), pg_temp.rows_of('a19x')::text);
+select pg_temp.as_user('a19');
+select public.api_link_remove(pg_temp.lid('a19')) \g /dev/null
+select pg_temp.nobody();
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A19 ... the login removed: settings gone', pg_temp.settings_gone('a19x'), pg_temp.left_of('a19x')::text);
+
+-- A20 A's share went missing, B claims the plant and gives it up: A's settings stay while A is here
+select pg_temp.mk('a20'), pg_temp.mk('b20'), pg_temp.claim('a20', 'a20x');
+select pg_temp.fill('a20x', false), pg_temp.share_missing('a20x');
+select pg_temp.claim('b20', 'a20x');
+select pg_temp.share_out('b20');
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A20 another account claimed it and let go: settings stay for the first', pg_temp.settings_kept('a20x'), pg_temp.rows_of('a20x')::text);
+delete from auth.users where email = 'a20@letgo749.test';
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A20 ... the first account gone too: settings gone', pg_temp.settings_gone('a20x'), pg_temp.left_of('a20x')::text);
+
+-- A21 given up by its owner first, then missing from the share login: given up, so gone
+select pg_temp.mk('a21'), pg_temp.claim('a21', 'a21x');
+select pg_temp.fill('a21x', false), pg_temp.share_out('a21'), pg_temp.share_missing('a21x');
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A21 given up, then missing: settings gone', pg_temp.settings_gone('a21x'), pg_temp.left_of('a21x')::text);
+
+-- A22 given up, claimed again, then missing: the last one counts
+select pg_temp.mk('a22'), pg_temp.claim('a22', 'a22x');
+select pg_temp.fill('a22x', false), pg_temp.share_out('a22');
+select pg_temp.claim('a22', 'a22x'), pg_temp.share_missing('a22x');
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A22 given up, claimed again, then missing: settings stay', pg_temp.settings_kept('a22x'), pg_temp.rows_of('a22x')::text);
+
 -- A12 gone from the owner's SunSynk login, the login still here: kept, as today
 select pg_temp.mk('a12'), pg_temp.link('a12', '{a12x}');
 select pg_temp.fill('a12x', false);
@@ -396,6 +501,7 @@ select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A13 user removed outside the app: readings and settings gone', pg_temp.settings_gone('a13x'), pg_temp.left_of('a13x')::text);
 
+update public.app_config set value = 0 where key = 'LET_GO_ON';
 select pg_temp.clean();
 do $$
 declare r record; f int; n int;
