@@ -293,6 +293,11 @@ begin
     perform pg_temp.brand(p, d - 1, d - 1, 1, now() + interval '2 days');
     perform pg_temp.month(p, (date_trunc('month', d) - interval '7 months')::date, 444.4, now() + interval '1 hour');
     insert into t_out (label, j) values ('ready ' || k, jsonb_build_object('r', public.day_rows_ready(p, d - 1), 's', public.day_rows_ready(p, d - 2), 't', public.day_rows_ready(p, d - 300)));
+    -- a row built 5 minutes after its day ended, and 20
+    update plants.day_energy set built_at = to_timestamp(d0 - 86400 + 300) where plant_id = p and day = d - 2;
+    insert into t_out (label, j) values ('ready early ' || k, jsonb_build_object('r', public.day_rows_ready(p, d - 2), 'row', (select to_jsonb(e) - 'sign_at' - 'src_refill' from plants.day_energy e where e.plant_id = p and e.day = d - 2)));
+    update plants.day_energy set built_at = to_timestamp(d0 - 86400 + 1200) where plant_id = p and day = d - 2;
+    insert into t_out (label, j) values ('ready late ' || k, jsonb_build_object('r', public.day_rows_ready(p, d - 2)));
     perform pg_temp.days_job(p); perform pg_temp.save('correct', p, t + 420); perform pg_temp.job('correct', p, t + 800); perform pg_temp.reads('correct read', p, d - 14, d - 1);
     -- a month with no row, then one with a null figure
     perform pg_temp.month(p, (date_trunc('month', d) - interval '9 months')::date, null, now() + interval '2 hours'); perform pg_temp.job('correct', p, t + 900);

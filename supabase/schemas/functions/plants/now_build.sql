@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date)
+CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date, p_slices jsonb DEFAULT NULL::jsonb)
  RETURNS plants.now
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -292,7 +292,8 @@ begin
   n.base := case when not p_full and not newday and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
-                            case when t.k > 0 then array[t.pv, t.load, t.imp] end);
+                            case when t.k > 0 then array[t.pv, t.load, t.imp] end,
+                            case when p_slices->'at' = to_jsonb(now_s) and p_slices->'tr' = n.base->'tr' then p_slices->'s' end);
   n.trends := fig->'trends';
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot

@@ -4,8 +4,17 @@ CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with t
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare o plants.now; n plants.now; d date;
+declare o plants.now; n plants.now; d date; s jsonb;
 begin
+  -- the trends' past days, the long part of the job's 5-minute work, are read before the lock, so a
+  -- poll's save of the plant waits for the short part only; now_build reads them again unless the
+  -- moment and the finished days are still these (SOLAR-746)
+  if p_trends then
+    s := (select jsonb_build_object('at', x.at, 'tr', x.tr, 's', plants.trend_slices(p_plant, p_at, x.tr, x.lo))
+            from (select extract(epoch from p_at)::bigint as at, n2.base->'tr' as tr, (n2.answer->>'dayStart')::bigint as lo
+                    from plants.now n2 where n2.plant = p_plant and n2.trends_at < p_at - interval '290 seconds'
+                                         and (n2.answer->>'nextMidnight')::bigint > extract(epoch from p_at)) x);
+  end if;
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
   select * into o from plants.now where plant = p_plant;
@@ -27,7 +36,7 @@ begin
      and pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text)) then
     insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
   end if;
-  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d);
+  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d, s);
   insert into plants.now values (n.*)
   on conflict (plant) do update set
     answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,

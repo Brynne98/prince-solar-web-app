@@ -6,6 +6,7 @@
 --   plants.period_figures the days' sum, taken into the query that asks; now_base is set-based
 --   plants.now_save       the day a build is in, after the lock and the clamp; now_build is given it
 --   plants.now_build      newday and again: what makes today's sums and flows again
+--   plants.trend_slices   what the trends compare with; the job reads it before the plant's lock
 --   plants.now_banked     minutes banked behind the kept sums (history.bank_minutes asks it)
 --   plants.shown_kwh, shown_money  no search_path: taken into the expressions that use them (80 a build)
 -- Dropped: plants.now_due (plants.now_due_run is the job; nothing called it), period_figures' count
@@ -254,6 +255,31 @@ begin
            where f.plant_id = p_plant and f.ts >= p_lo and f.ts <= p_cut and x.n > s.k) z;
 end $function$;
 
+CREATE OR REPLACE FUNCTION plants.trend_slices(p_plant bigint, p_at timestamp with time zone, p_tr jsonb, p_lo bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare tz text := plants.tz(p_plant);
+begin
+  -- D4: what each trend (p_tr: plants.now_base's) compares with on its matching day, up to as far into
+  -- that day as p_at is into today (p_lo): {cut, mat: pv, load, imp}, or {none}. Every known inverter
+  -- needs 90% of the minutes, its own plus the brand's refilled ones, from the minute rows or, where
+  -- they are gone (kept 31 days), the five-minute rows (SOLAR-708); the finished days before it need
+  -- figures too. No such day before (31 Oct has no 31 Sep): 'why' tells the card's (?) (SOLAR-713)
+  return (
+    select jsonb_object_agg(t.key, case
+             when t.value->>'pa' is null then jsonb_build_object('none', true, 'why', 'no-day')
+             when (t.value->>'ok')::boolean and (select coalesce(bool_and(c.n >= 0.9 * ((x.cut - x.lo) / 60 + 1)), false) from plants.slice_coverage(p_plant, x.lo, x.cut) c)
+               then jsonb_build_object('cut', x.cut, 'mat', (select jsonb_build_array(e.pv, e.load, e.imp) from plants.slice_energy(p_plant, x.lo, x.cut) e))
+             else jsonb_build_object('none', true) end)
+      from jsonb_each(p_tr) t
+      cross join lateral (select (t.value->>'pa')::date as pa) d
+      cross join lateral (select y.lo, least(y.lo + extract(epoch from p_at)::bigint - p_lo, y.hi - 1) as cut   -- never past the matching day's end (a day 23 h long at a clock change)
+                            from (select public.day_start_epoch_tz(d.pa, tz) as lo, public.day_start_epoch_tz(d.pa + 1, tz) as hi) y) x);
+end $function$;
+
 CREATE OR REPLACE FUNCTION plants.now_base(p_plant bigint, p_day date)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -331,7 +357,7 @@ begin
                        where e.plant_id = p_plant and e.day between d - 29 and d - 1 and e.pv is not null), '[]'::jsonb));
 end $function$;
 
-CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone, p_base jsonb, p_today jsonb, p_trends jsonb, p_raw double precision[])
+CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone, p_base jsonb, p_today jsonb, p_trends jsonb, p_raw double precision[], p_slices jsonb DEFAULT NULL::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -344,21 +370,17 @@ AS $function$
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
 --   trends  D4: so far this period against the same slice of the one before, up to the same plant
---           minute (p_trends: the ones worked out before, kept between 5-minute ticks). Shown only
---           when the matching day has 90% of its minutes up to now from every inverter, and the
---           finished days before it have figures; else none. kWh in place of % at 200% or more.
+--           minute (p_trends: the ones worked out before, kept between 5-minute ticks; p_slices:
+--           plants.trend_slices, when read already). kWh in place of % at 200% or more.
 declare
-  tz text := plants.tz(p_plant);
-  now_s bigint := extract(epoch from p_at)::bigint;
   d date := p_base->>'day';
-  lo bigint := public.day_start_epoch_tz(d, tz);
   rate double precision := (select c.tariff_import from public.plant_config c where c.plant_id = p_plant);
   b jsonb := p_base;
   t jsonb := p_today;
   td double precision[];
   x double precision[];
-  k text; e jsonb; pa date; a_lo bigint; a_cut bigint; w int; ok boolean;
-  mat record; r record;
+  k text; e jsonb; s jsonb; mat jsonb;
+  r record;
   cur double precision[]; prv double precision[];
   trs jsonb := '{}'::jsonb;
   out jsonb;
@@ -377,30 +399,16 @@ begin
   if p_trends is not null then
     trs := p_trends;
   else
+    s := coalesce(p_slices, plants.trend_slices(p_plant, p_at, b->'tr', public.day_start_epoch_tz(d, plants.tz(p_plant))));
     foreach k in array array['today', 'week', 'month', 'year'] loop
-      e := b->'tr'->k;
-      -- no such day before (31 Oct has no 31 Sep): 'why' tells the card's (?) (SOLAR-713)
-      if e->>'pa' is null then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'no-day')); continue; end if;
-      pa := (e->>'pa')::date;
-      a_lo := public.day_start_epoch_tz(pa, tz);
-      -- never past the matching day's end (a day 23 h long at a clock change)
-      a_cut := least(a_lo + (now_s - lo), public.day_start_epoch_tz(pa + 1, tz) - 1);
-      w := ((a_cut - a_lo) / 60)::int + 1;
-      -- coverage of the matching day: every known inverter's minutes plus the brand's refilled ones,
-      -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708);
-      -- the finished days before it need figures too
-      ok := (e->>'ok')::boolean;
-      if ok then
-        select coalesce(bool_and(c.n >= 0.9 * w), false) into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
-      end if;
-      if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
-      select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
+      e := b->'tr'->k; mat := s->k->'mat';
+      if s->k ? 'none' then trs := trs || jsonb_build_object(k, s->k); continue; end if;
       cur := array[(e->'cur'->>0)::float8 + coalesce(p_raw[1], td[1], 0), (e->'cur'->>1)::float8 + coalesce(p_raw[2], td[2], 0),
                    (e->'cur'->>2)::float8 + coalesce(p_raw[3], td[3], 0)];
-      prv := array[(e->'prev'->>0)::float8 + mat.pv, (e->'prev'->>1)::float8 + mat.load, (e->'prev'->>2)::float8 + mat.imp];
+      prv := array[(e->'prev'->>0)::float8 + (mat->>0)::float8, (e->'prev'->>1)::float8 + (mat->>1)::float8, (e->'prev'->>2)::float8 + (mat->>2)::float8];
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
-      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate));
+      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', s->k->'cut') || plants.figure_trends(cur, prv, rate));
     end loop;
   end if;
 
@@ -429,7 +437,7 @@ begin
   return out;
 end $function$;
 
-CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date)
+CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date, p_slices jsonb DEFAULT NULL::jsonb)
  RETURNS plants.now
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -723,7 +731,8 @@ begin
   n.base := case when not p_full and not newday and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
-                            case when t.k > 0 then array[t.pv, t.load, t.imp] end);
+                            case when t.k > 0 then array[t.pv, t.load, t.imp] end,
+                            case when p_slices->'at' = to_jsonb(now_s) and p_slices->'tr' = n.base->'tr' then p_slices->'s' end);
   n.trends := fig->'trends';
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot
@@ -773,8 +782,17 @@ CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with t
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare o plants.now; n plants.now; d date;
+declare o plants.now; n plants.now; d date; s jsonb;
 begin
+  -- the trends' past days, the long part of the job's 5-minute work, are read before the lock, so a
+  -- poll's save of the plant waits for the short part only; now_build reads them again unless the
+  -- moment and the finished days are still these (SOLAR-746)
+  if p_trends then
+    s := (select jsonb_build_object('at', x.at, 'tr', x.tr, 's', plants.trend_slices(p_plant, p_at, x.tr, x.lo))
+            from (select extract(epoch from p_at)::bigint as at, n2.base->'tr' as tr, (n2.answer->>'dayStart')::bigint as lo
+                    from plants.now n2 where n2.plant = p_plant and n2.trends_at < p_at - interval '290 seconds'
+                                         and (n2.answer->>'nextMidnight')::bigint > extract(epoch from p_at)) x);
+  end if;
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
   select * into o from plants.now where plant = p_plant;
@@ -796,7 +814,7 @@ begin
      and pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text)) then
     insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
   end if;
-  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d);
+  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d, s);
   insert into plants.now values (n.*)
   on conflict (plant) do update set
     answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,
@@ -857,6 +875,7 @@ $function$;
 
 revoke all on function plants.minute_sums(bigint, bigint, bigint, jsonb), plants.day_final(timestamptz, timestamptz),
   plants.past_days(bigint, date, timestamptz), plants.period_figures(bigint, date, date),
-  plants.now_figures(bigint, timestamptz, jsonb, jsonb, jsonb, double precision[]),
-  plants.now_build(bigint, plants.now, timestamptz, boolean, boolean, date),
+  plants.now_figures(bigint, timestamptz, jsonb, jsonb, jsonb, double precision[], jsonb),
+  plants.now_build(bigint, plants.now, timestamptz, boolean, boolean, date, jsonb),
+  plants.trend_slices(bigint, timestamptz, jsonb, bigint),
   plants.now_banked(bigint, jsonb, timestamptz) from public, anon, authenticated;

@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone, p_base jsonb, p_today jsonb, p_trends jsonb, p_raw double precision[])
+CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone, p_base jsonb, p_today jsonb, p_trends jsonb, p_raw double precision[], p_slices jsonb DEFAULT NULL::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -11,21 +11,17 @@ AS $function$
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
 --   trends  D4: so far this period against the same slice of the one before, up to the same plant
---           minute (p_trends: the ones worked out before, kept between 5-minute ticks). Shown only
---           when the matching day has 90% of its minutes up to now from every inverter, and the
---           finished days before it have figures; else none. kWh in place of % at 200% or more.
+--           minute (p_trends: the ones worked out before, kept between 5-minute ticks; p_slices:
+--           plants.trend_slices, when read already). kWh in place of % at 200% or more.
 declare
-  tz text := plants.tz(p_plant);
-  now_s bigint := extract(epoch from p_at)::bigint;
   d date := p_base->>'day';
-  lo bigint := public.day_start_epoch_tz(d, tz);
   rate double precision := (select c.tariff_import from public.plant_config c where c.plant_id = p_plant);
   b jsonb := p_base;
   t jsonb := p_today;
   td double precision[];
   x double precision[];
-  k text; e jsonb; pa date; a_lo bigint; a_cut bigint; w int; ok boolean;
-  mat record; r record;
+  k text; e jsonb; s jsonb; mat jsonb;
+  r record;
   cur double precision[]; prv double precision[];
   trs jsonb := '{}'::jsonb;
   out jsonb;
@@ -44,30 +40,16 @@ begin
   if p_trends is not null then
     trs := p_trends;
   else
+    s := coalesce(p_slices, plants.trend_slices(p_plant, p_at, b->'tr', public.day_start_epoch_tz(d, plants.tz(p_plant))));
     foreach k in array array['today', 'week', 'month', 'year'] loop
-      e := b->'tr'->k;
-      -- no such day before (31 Oct has no 31 Sep): 'why' tells the card's (?) (SOLAR-713)
-      if e->>'pa' is null then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'no-day')); continue; end if;
-      pa := (e->>'pa')::date;
-      a_lo := public.day_start_epoch_tz(pa, tz);
-      -- never past the matching day's end (a day 23 h long at a clock change)
-      a_cut := least(a_lo + (now_s - lo), public.day_start_epoch_tz(pa + 1, tz) - 1);
-      w := ((a_cut - a_lo) / 60)::int + 1;
-      -- coverage of the matching day: every known inverter's minutes plus the brand's refilled ones,
-      -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708);
-      -- the finished days before it need figures too
-      ok := (e->>'ok')::boolean;
-      if ok then
-        select coalesce(bool_and(c.n >= 0.9 * w), false) into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
-      end if;
-      if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
-      select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
+      e := b->'tr'->k; mat := s->k->'mat';
+      if s->k ? 'none' then trs := trs || jsonb_build_object(k, s->k); continue; end if;
       cur := array[(e->'cur'->>0)::float8 + coalesce(p_raw[1], td[1], 0), (e->'cur'->>1)::float8 + coalesce(p_raw[2], td[2], 0),
                    (e->'cur'->>2)::float8 + coalesce(p_raw[3], td[3], 0)];
-      prv := array[(e->'prev'->>0)::float8 + mat.pv, (e->'prev'->>1)::float8 + mat.load, (e->'prev'->>2)::float8 + mat.imp];
+      prv := array[(e->'prev'->>0)::float8 + (mat->>0)::float8, (e->'prev'->>1)::float8 + (mat->>1)::float8, (e->'prev'->>2)::float8 + (mat->>2)::float8];
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
-      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate));
+      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', s->k->'cut') || plants.figure_trends(cur, prv, rate));
     end loop;
   end if;
 
