@@ -1150,7 +1150,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   const peak = peakOf(day);
   // the Today tile always shows today's peak, whichever day the chart is on, so the tiles
   // keep their height and a scroll to the chart lands where it aimed
-  const todayPeak = peakOf(dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = peakOf(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
   const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   // A destination is shown only once it holds something: a 0.0 kWh column would be a
   // zero-width segment under a full-width label, and "the battery got none of it" is said
@@ -1239,7 +1239,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
   const solarNow = a.loadNow > 50 ? Math.round(Math.min(a.loadNow, Math.max(0, a.pvNow || 0)) / a.loadNow * 100) : null;
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
-  const todayPeak = peakOf(dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = peakOf(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
 
   // ---- the day on the chart ----
   const daily = useFigDays(snap);
@@ -1351,7 +1351,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
     : exporting ? 'Exporting'
     : a.gridPower > 0 ? 'Importing' : 'Not importing';
   const importPeak = (d) => { const pk = dayPeak(d, 'grid'); return pk && pk.grid > 50 ? pk : null; };
-  const todayPeak = importPeak(dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = importPeak(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
   // A silent plant's last figures aren't now: a dash and when they were read.
   const ps = plantStatus(snap, Date.now());
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)

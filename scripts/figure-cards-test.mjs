@@ -6,7 +6,7 @@
 import { browser, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayShares, dayTurned, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HomeTab, LiveTab, MiniStat, SolarTab, todayZeroUntil } = await loadApp();
+const { dayShares, dayTurned, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -109,6 +109,22 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   now = MID + 841000;
   eq('... past 15 min: a dash', cards(s2), dash);
   eq('... and No readings today', tiles(SolarTab, s2).TODAY, '— none');
+  // the timer that draws the dash: at the moment, at once when it has passed, not when there is none
+  const timer = (at) => {
+    const set = globalThis.setTimeout, out = [];
+    globalThis.reactStub = { useState: () => [0, () => out.push('drawn')], useEffect: (f) => { f(); } };
+    globalThis.setTimeout = (f, ms) => { out.push(ms); f(); return 1; };
+    try { useRedrawAt(at); } finally { globalThis.setTimeout = set; delete globalThis.reactStub; }
+    return out;
+  };
+  eq('drawn again when its time is up', [timer(now + 120000), timer(now - 5), timer(0)], [[120050, 'drawn'], [50, 'drawn'], []]);
+  // a day series with a reading before the answer has one: no peak beside the 0
+  now = MID + 70000;
+  const series = { date: '2026-12-03', approx: false, peak: { pv: { w: 900, time: '00:01' } }, points: [{ t: 0, pv: 900 }, { t: 5, pv: 900 }] };
+  Object.assign(plantNow, { day: '2026-12-03', tz: 'Africa/Johannesburg' });
+  const sub = (snap) => draw((p) => SolarTab({ ...p, today: series }), snap).find(e => e.props.label === 'TODAY').props;
+  eq('no peak beside a waiting 0', [sub(app(snapOf())).value, text(sub(app(snapOf())).sub).trim?.()], ['0.0', '']);
+  eq('LIFETIME keeps its since line', draw(SolarTab, turned()).find(e => e.props.label === 'LIFETIME').props.sub, 'since Sep 2026');
   Date.now = real;
 }
 console.log(`${n} card checks, ${bad} failed`);

@@ -1445,6 +1445,15 @@ export function todayZeroUntil(s) {
   const fresh = s.lastReading.getTime() + READ_FRESH_MS, mid = (st.nextMidnight || 0) * 1000;
   return mid && Date.now() >= mid ? Math.min(fresh, mid + 120000) : fresh;
 }
+// draws again at that moment, so today's 0 turns to a dash whether or not an answer comes
+export function useRedrawAt(at) {
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (!at) return undefined;
+    const t = setTimeout(() => redraw(n => n + 1), Math.max(0, at - Date.now()) + 50);
+    return () => clearTimeout(t);
+  }, [at]);
+}
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
 const store = createPlantStore({
@@ -1533,14 +1542,7 @@ function App({ links }) {
     const out = loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
     return { ...out, todayZeroUntil: todayZeroUntil(out) };
   }, [rawSnap, loginCut, err, turned]);
-  // today's 0 turns to a dash when its time is up, whether or not an answer comes
-  const [, redraw] = useState(0);
-  const zeroEnd = snap?.todayZeroUntil || 0;
-  useEffect(() => {
-    if (zeroEnd <= Date.now()) return undefined;
-    const t = setTimeout(() => redraw(n => n + 1), zeroEnd - Date.now() + 50);
-    return () => clearTimeout(t);
-  }, [zeroEnd]);
+  useRedrawAt(snap?.todayZeroUntil || 0);
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).
