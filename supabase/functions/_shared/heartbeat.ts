@@ -1,7 +1,7 @@
 // Paging (SOLAR-679 F12): Better Stack's heartbeat. Its URL is a secret, HEARTBEAT_URL_<NAME>;
 // unset, nothing is sent (local runs, tests). A beat that stops arriving, or a /fail beat, alarms.
-// Errors are swallowed: a missed beat is the alarm. One beat since SOLAR-711, job-check's: every
-// check, the reader's and billing's included, alarms through it, so one problem is one email.
+// Errors are swallowed: a missed beat is the alarm. One beat since SOLAR-711, job-check's:
+// the dead-man signal. A failing check is an email from error-alert, not a /fail (SOLAR-758).
 export type Beat = "job_check";
 
 export async function heartbeat(name: Beat, ok = true, fetchFn: typeof fetch = fetch): Promise<void> {

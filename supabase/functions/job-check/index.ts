@@ -1,7 +1,8 @@
 // `job-check` (SOLAR-428): every 5 minutes from pg_cron (0180). Reads job_check_inputs(),
 // judges each check and saves the ones whose state flipped (private.job_checks, read by the admin
-// health page, SOLAR-712). The one alarm is Better Stack's job_check heartbeat (SOLAR-711): /fail
-// while any check fails, and no beat at all when job-check, pg_cron, pg_net or the database stops.
+// health page, SOLAR-712). error-alert mails each failing check by name (SOLAR-758, 0330). Better
+// Stack's job_check heartbeat is the dead-man signal: no beat when job-check, pg_cron, pg_net or the
+// database stops, and /fail only while those emails can't go, so a failing check never hides another.
 // A timed job or call fails a check only when its next run fails too; the other checks are work
 // pending past a limit.
 import { heartbeat } from "../_shared/heartbeat.ts";
@@ -32,7 +33,11 @@ type Inputs = {
   history?: { waiting: number; last_step_at: string | null; stuck: boolean } | null;
   /** reader groups reader_watch called again in the last hour (SOLAR-690) */
   reader_recalls?: number;
+  /** when the failing check waiting longest for its email became due (0330); null when none waits */
+  mail_due?: string | null;
 };
+// A check's email goes the next minute: one this late means error-alert or the email service is down.
+export const MAIL_STUCK_MS = 15 * 60_000;
 // more re-calls than this in an hour: the cause of the late starts is back (SOLAR-690)
 export const RECALLS_PER_HOUR = 5;
 type MsgLane = { channel: string; lane: string; queued: number; oldest: string | null; expired: number; n429: number };
@@ -184,6 +189,9 @@ export function judge(i: Inputs): Verdict[] {
                                           detail: { recalls_last_hour: i.reader_recalls } });
   if (i.history) out.push({ name: "history-queue", job: "history", failing: i.history.stuck,
                             detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
+  // The email path's own check (SOLAR-758): what the heartbeat says; every other check is mailed.
+  out.push({ name: "error-mail", job: "error-alert", failing: i.mail_due != null && now - Date.parse(i.mail_due) > MAIL_STUCK_MS,
+             detail: { oldest_due: i.mail_due ?? null } });
   // A failing check whose shard or job is gone (fewer shards, job unscheduled) clears.
   for (const [name, c] of Object.entries(i.checks)) {
     if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !name.startsWith("billing:") && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
@@ -194,6 +202,9 @@ export function judge(i: Inputs): Verdict[] {
   }
   return out;
 }
+
+/** The beat to send: /fail only while the checks' own emails can't go (SOLAR-758). */
+export const beatOk = (verdicts: Verdict[]) => !verdicts.some((v) => v.name === "error-mail" && v.failing);
 
 const rpc = async (fn: string, args: Record<string, unknown> = {}) => {
   const { data, error } = await db.rpc(fn, args);
@@ -225,12 +236,7 @@ if (import.meta.main) serve("job-check", async (req) => {
   const verdicts = judge(i);
   const changes = verdicts.filter((v) => v.failing != null && v.failing !== (i.checks[v.name]?.failing ?? false));
   if (changes.length) await rpc("job_check_save", { p_changes: changes.map(({ name, failing, detail }) => ({ name, failing, detail })) });
-  // F12: a check failing now pages through job-check's heartbeat; no beat at all pages too
-  // a check not judged this run (its input failed to read) keeps its stored state
-  const judged = new Set(verdicts.map((v) => v.name));
-  const failing = verdicts.some((v) => v.failing ?? i.checks[v.name]?.failing)
-    || Object.entries(i.checks).some(([n, c]) => !judged.has(n) && c?.failing);
-  await heartbeat("job_check", !failing);
+  await heartbeat("job_check", beatOk(verdicts));
   return new Response(JSON.stringify({ changes: changes.map((v) => ({ name: v.name, failing: v.failing })) }),
                       { headers: { "Content-Type": "application/json" } });
 });

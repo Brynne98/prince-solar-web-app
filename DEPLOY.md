@@ -75,12 +75,14 @@ curl -s -X POST https://pmakzojwhouamawgszrc.supabase.co/rest/v1/rpc/api_health 
 
 ## Paging
 
-Better Stack (free plan, email to admin@) is the one alarm (SOLAR-679 F12, SOLAR-711): one problem,
-one email. PostHog sends no job alarms; server errors are error-alert's own email (below).
+One problem, one email (SOLAR-711). A failing check is an email from `error-alert` that names it, sent
+once per failure and at most once an hour for one that clears and fails again; no email when it
+recovers (SOLAR-758, 0330). Better Stack (free plan, email to admin@) is the dead-man signal
+(SOLAR-679 F12). PostHog sends no job alarms; server errors are error-alert's own email (below).
 
 | Monitor | Kind | Period, grace | Sent by |
 |---|---|---|---|
-| job_check | heartbeat | 5 min, 3 min | `job-check` every run; `/fail` while any check fails (the reader's groups, cron jobs, timed calls, billing, outbox, partitions, history). No beat: job-check, pg_cron, pg_net or the database stopped |
+| job_check | heartbeat | 5 min, 3 min | `job-check` every run; `/fail` while a check's email has waited 15 minutes unsent (`error-mail`), or when the email service refused one for good. No beat: job-check, pg_cron, pg_net or the database stopped |
 | app | uptime | 3 min | Better Stack loads https://app.princesolarhub.co.za: the site, not the backend |
 
 A check fails on work pending past its limit (a reader group silent 5 min, a missed cron start, an

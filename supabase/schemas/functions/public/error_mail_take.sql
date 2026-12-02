@@ -7,6 +7,7 @@ AS $function$
 declare
   s private.error_mail_state;
   due jsonb;
+  k uuid := gen_random_uuid();            -- a check email's own send key
   tz text := plants.market_tz();          -- the company's own clock (SAST today)
   day date := (p_at at time zone plants.market_tz())::date;
 begin
@@ -16,6 +17,19 @@ begin
   select * into s from private.error_mail_state where id for update;
   if s.pending is not null then return s.pending; end if;
   delete from private.error_notes where at < p_at - interval '8 days';
+
+  -- job checks (SOLAR-758): each failing check is mailed by name at once, not after E4's wait: job-check
+  -- saves every flip of a run together, so they share one email
+  select jsonb_agg(jsonb_build_object('fn', 'check', 'kind', c.name, 'n', 1, 'first', c.since, 'last', c.since,
+                                      'sample', c.sample) order by c.due_at, c.name)
+    into due from private.checks_due(p_at) c;
+  if due is not null then
+    update private.error_mail_state
+       set pending_key = 'err-check-' || k,
+           pending = jsonb_build_object('key', 'err-check-' || k, 'what', 'alert', 'tz', tz, 'items', due)
+     where id returning pending into s.pending;
+    return s.pending;
+  end if;
 
   -- E1: our own fault, 3 times in an hour or a failed job, not mailed in the last 24 h
   select jsonb_agg(jsonb_build_object('fn', x.fn, 'kind', x.kind, 'n', x.n, 'crashed', x.crashed,
