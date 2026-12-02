@@ -297,6 +297,38 @@ begin
   s := pg_temp.st(q, t);
   perform pg_temp.ok('R2 a paused (unpaid) plant: Paused', s->>'status' = 'paused', s->>'status');
 end $$;
+-- SOLAR-745: a plant with no reading, paused, resumed, then its first reading; one paused straight
+-- after its first reading
+do $$
+declare p bigint := pg_temp.plant('990705745'); q bigint := pg_temp.plant('990705746'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  update history.imports set status = 'done' where plant in (p, q) and status = 'open';
+  -- landed before the pause (a paused plant's rows are refused), not yet built
+  perform pg_temp.inv(q, 'Q745');
+  perform pg_temp.rd(q, 'Q745', t + 30, t + 20);
+  perform pg_temp.am(q, t + 30, 1000, 800, 0);
+  create temp table seat745 on commit drop as select id, closed_at, close_reason from billing.seats where plant in (p, q) and closed_at is null;
+  update billing.seats set closed_at = pg_temp.at(t - 3600), close_reason = 'switched' where id in (select id from seat745);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-745 no reading, paused: Paused', s->>'status' = 'paused' and not (select first_read from plants.now where plant = p), s::text);
+  s := pg_temp.st(q, t);
+  perform pg_temp.ok('SOLAR-745 a reading later than the build''s moment is not yet one', not (select first_read from plants.now where plant = q), s::text);
+  s := pg_temp.st(q, t + 60);
+  perform pg_temp.ok('SOLAR-745 paused straight after its first reading: Paused, and kept as read', s->>'status' = 'paused' and (select first_read from plants.now where plant = q), s::text);
+  update billing.seats x set closed_at = null, close_reason = null from seat745 k where x.id = k.id;
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('SOLAR-745 resumed with no reading: No reading yet', s->>'status' = 'no_reading', s->>'status');
+  s := pg_temp.st(q, t + 120);
+  perform pg_temp.ok('SOLAR-745 resumed with a reading: Live', s->>'status' = 'live', s->>'status');
+  perform pg_temp.inv(p, 'P745');
+  perform pg_temp.rd(p, 'P745', t + 180, t + 170);
+  perform pg_temp.am(p, t + 180, 1000, 800, 0);
+  s := pg_temp.st(p, t + 180);
+  perform pg_temp.ok('SOLAR-745 the first reading, the minute it lands: Live', s->>'status' = 'live' and (select first_read from plants.now where plant = p), s->>'status');
+  delete from public.readings where plant_id = p;
+  s := pg_temp.st(p, t + 240);
+  perform pg_temp.ok('SOLAR-745 its readings gone: still one that has been read', (select first_read from plants.now where plant = p) and s->>'status' <> 'no_reading', s->>'status');
+end $$;
 
 -- ---------------------------------------------------------------------------------------------
 -- R3, R4: the reason, and the login's word

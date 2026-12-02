@@ -107,8 +107,7 @@ begin
   end loop;
 
   -- R2
-  n.first_read := coalesce(o.first_read, false)
-                  or exists (select 1 from public.readings r where r.plant_id = p_plant and r.ts <= now_s);
+  n.first_read := coalesce(o.first_read, false) or plants.has_reading(p_plant, now_s);
   -- Paused: no paid (or free-week) place holds the plant; a refused login is a reason, not a pause
   if not exists (select 1 from billing.seats se
                    cross join lateral billing.accounts_live(array[se.account], p_at) al
