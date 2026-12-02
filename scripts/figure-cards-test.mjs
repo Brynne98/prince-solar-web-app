@@ -6,7 +6,7 @@
 import { browser, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayShares, dayTurned, fmtKwh, fmtEnergyParts, LiveTab, MiniStat, totalTile } = await loadApp();
+const { dayShares, dayTurned, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HomeTab, LiveTab, MiniStat, SolarTab, todayZeroUntil } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -41,32 +41,75 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
                          [999.94, ['999.9', 'kWh']], [999.96, ['1.00', 'MWh']], [4970.4, ['4.97', 'MWh']], [null, ['—', '']]]) {
   eq('kWh text ' + v, fmtEnergyParts(v), want);
 }
-// SOLAR-753: the cards' loading bar while a plant waits for its new day (no dash, no old figure).
-// LiveTab drawn with its hooks stubbed; the Overview cards' props are what each shows.
+// SOLAR-753: today reads 0 while a sending plant waits for its new day's first reading (no badge,
+// independence a dash), and the week to lifetime keep last night's figures until the new answer.
+// The tabs drawn with their hooks stubbed; each card's props are what it shows.
 {
-  globalThis.reactStub = { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
-    useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
-  globalThis.localStorage = { getItem: () => null, setItem() {} };
-  const find = (el, out = []) => { if (Array.isArray(el)) el.forEach(x => find(x, out)); else if (el?.props) { out.push(el); find(el.props.children, out); } return out; };
-  const draw = (snap) => find(LiveTab({ snap, today: null, refreshKey: 0, onOpenSettings() {}, tz: 'Africa/Johannesburg' }))
-    .filter(e => e.type === MiniStat).map(e => [e.props.label, !!e.props.loading]);
-  const fig = { pv: 10, load: 8, imp: 1, exp: 0, saved: 21, independence: 88 };
-  const snapOf = (status, today, last = Date.now()) => ({ updated: new Date(), lastReading: new Date(last), config: { tariffImport: 3, timezone: 'Africa/Johannesburg' },
-    features: { battery: true, grid: true }, sync: null, inverters: [],
-    aggregate: { pvNow: 1, loadNow: 1, pvToday: today?.pv ?? null, savedToday: today?.saved ?? null, independenceToday: null },
-    state: { status, day: '2026-12-02', nextMidnight: 1796248800, today, trends: {}, grid: { now: 'on', kind: 'grid' }, battery: {}, inverters: {},
-      figures: { today, week: fig, month: fig, year: fig, lifetime: fig, days: [] } } });
-  const all = (b) => ['Made', 'Home', 'Independence', 'Imported', 'Saved'].map(l => [l, b]);
-  eq('a day with figures: no loading bar', draw(snapOf('live', fig)), all(false));
-  eq('the day turned, its answer not here: loading bars, Saved too', draw(dayTurned(snapOf('live', fig))), all(true));
-  eq('... not while the refresh fails (an offline phone)', draw({ ...dayTurned(snapOf('live', fig), true), fetchFailed: true }), all(false));
-  eq('... on a quiet plant too, until its answer', draw(dayTurned(snapOf('offline', fig))), all(true));
-  eq('the new day answered, its first reading on the way: loading bars', draw(snapOf('live', null)), all(true));
-  eq('a quiet plant with no reading today: dashes (D2)', draw(snapOf('offline', null, Date.now() - 3600000)), all(false));
-  const tile = (coming, v, label = 'TODAY') => totalTile('x', coming)(label, v, null, false).props;
-  eq('the TODAY tile: the same', [tile(true, null).loading, tile(false, null).loading, tile(true, 3).loading], [true, false, false]);
-  eq('... and says no readings only then', [tile(true, null).sub === 'No readings today', tile(false, null).sub], [false, 'No readings today']);
-  delete globalThis.reactStub;
+  const MID = 1796248800 * 1000, real = Date.now;   // the plant's midnight, 3 Dec 00:00 SAST
+  let now = MID + 5000;
+  Date.now = () => now;
+  const draw = (Tab, snap, period = 'today') => {
+    globalThis.reactStub = { useState: (v) => [v === 'today' ? period : typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
+      useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
+    globalThis.localStorage = { getItem: () => null, setItem() {} };
+    const out = [];
+    const walk = (el) => { if (Array.isArray(el)) el.forEach(walk); else if (el?.props) { out.push(el); walk(el.props.children); } };
+    let el = Tab({ snap, today: null, refreshKey: 0, onOpenSettings() {} });
+    if (el?.type?.name === 'GridBody') el = el.type(el.props);
+    walk(el);
+    delete globalThis.reactStub;
+    return out;
+  };
+  const text = (v) => (Array.isArray(v) ? v.join('') : v);
+  const cards = (snap, period) => Object.fromEntries(draw(LiveTab, snap, period).filter(e => e.type === MiniStat)
+    .map(({ props: p }) => [p.label, (p.loading ? 'bar' : text(p.value)) + (p.trend ? ' badge' : '')]));
+  const tiles = (Tab, snap) => Object.fromEntries(draw(Tab, snap).filter(e => e.props.label && 'accent' in e.props)
+    .map(({ props: p }) => [p.label, (p.loading ? 'bar' : p.value + p.unit) + (p.sub === 'No readings today' ? ' none' : '') + (p.info ? ' info' : '')]));
+  const day = { pv: 37.7, load: 15.5, imp: 3.6, exp: 1, saved: 38, independence: 77 };
+  const up = { as: 'pct', pct: 5, delta: 1, prev: 2 }, tr = { pv: up, load: up, imp: up, saved: up, independence: up, cut: 1 };
+  const snapOf = (o = {}) => ({ updated: new Date(now), lastReading: new Date(o.last ?? MID - 60000), config: { tariffImport: o.rate ?? 3, timezone: 'Africa/Johannesburg' },
+    features: { hasBattery: true, hasGrid: o.grid ?? true }, sync: null, inverters: [], fetchFailed: !!o.failed, loginCut: o.cut,
+    aggregate: { pvNow: 1, loadNow: 1, gridPower: 1, pvToday: o.today?.pv ?? null, loadToday: o.today?.load ?? null, gridFromToday: o.today?.imp ?? null,
+      gridToToday: o.today?.exp ?? null, savedToday: o.today?.saved ?? null, independenceToday: o.today?.independence ?? null },
+    state: { status: o.status || 'live', day: o.day || '2026-12-03', nextMidnight: (o.mid ?? MID + 86400000) / 1000, today: o.today || null, total: 1, notReporting: 0,
+      trends: { today: tr, week: tr, month: tr, year: tr }, grid: { now: 'on', kind: 'grid' }, battery: {}, inverters: {},
+      figures: { today: o.today || null, since: '2026-09-01', days: [], ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, { ...day, pv: 101.7, load: 52.5, imp: 8.6 }])) } } });
+  // as App hands it to the tabs
+  const app = (s) => ({ ...s, todayZeroUntil: todayZeroUntil?.(s) });
+  const turned = (o = {}) => app(dayTurned(snapOf({ today: day, day: '2026-12-02', mid: MID, ...o })));
+  const zero = { Made: '0.0kWh', Home: '0.0kWh', Independence: '—', Imported: '0.0kWh', Saved: fmtRandSmart(0) };
+  const dash = { Made: '—', Home: '—', Independence: '—', Imported: '—', Saved: '—' };
+  eq('midnight passed, the answer still yesterday\'s: 0 at once, no badge', cards(turned()), zero);
+  eq('... the week keeps last night\'s', cards(turned(), 'week').Made, '101.7kWh');
+  eq('... Delayed too', cards(turned({ status: 'delayed' })), zero);
+  eq('... no rate: Saved stays a dash', cards(turned({ rate: 0 })).Saved, '—');
+  for (const [w, o] of [['a quiet plant', { status: 'offline' }], ['a paused plant', { status: 'paused' }], ['a refresh that fails', { failed: true }], ['a refused login', { cut: true }]]) {
+    eq(w + ': dashes, not 0', cards(turned(o)), dash);
+  }
+  for (const [T, name, wk] of [[SolarTab, 'Solar', '101.7kWh'], [HomeTab, 'Home', '52.5kWh'], [GridTab, 'Grid', '8.6kWh']]) {
+    const t = tiles(T, turned());
+    eq(name + ': TODAY 0.0, the rest last night\'s, LIFETIME with its (?)', [t.TODAY, t['THIS WEEK'], t['THIS MONTH'], t['THIS YEAR'], t.LIFETIME],
+      ['0.0kWh', wk, wk, wk, wk + ' info']);
+    eq(name + ': a quiet plant has no readings today', tiles(T, turned({ status: 'offline' })).TODAY, '— none');
+  }
+  eq('Grid off: used today 0.0', tiles(GridTab, turned({ grid: false }))['USED TODAY'], '0.0 kWh');
+  // the new day's answer, no reading in it yet: 0, and no badge on it though the server sends one
+  eq('the new answer without a reading: 0, no badge', cards(app(snapOf())), zero);
+  eq('... the week\'s badge is the new answer\'s', cards(app(snapOf()), 'week').Made, '101.7kWh badge');
+  eq('the moment after: the figures and the badge', cards(app(snapOf({ today: day }))).Made, '37.7kWh badge');
+  // how long
+  let s1 = turned(), s2 = app(snapOf());
+  now = MID + 119000;
+  eq('yesterday\'s answer at 1 min 59 s: 0', cards(s1).Made, '0.0kWh');
+  now = MID + 121000;
+  eq('... past 2 min with no new answer: a dash', cards(s1), dash);
+  eq('a server with nothing new for 3 min: a dash from the start', (now = MID + 180000, cards(turned()).Made), '—');
+  now = MID + 839000;
+  eq('a new day with no reading, last one 14 min 59 s ago: 0', cards(s2).Made, '0.0kWh');
+  now = MID + 841000;
+  eq('... past 15 min: a dash', cards(s2), dash);
+  eq('... and No readings today', tiles(SolarTab, s2).TODAY, '— none');
+  Date.now = real;
 }
 console.log(`${n} card checks, ${bad} failed`);
 process.exit(bad ? 1 : 0);

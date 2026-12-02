@@ -9,7 +9,7 @@ import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySy
 import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
-import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
+import { browser, createPlantStore, pageClock, todayBehind, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
 
 export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" /></svg>;
@@ -1428,13 +1428,22 @@ function Setup({ links, acct }) {
 }
 
 // The snapshot as it reads the moment the plant's day turns, before the new day's first answer
-// (D2): no figures and no trends; the cards show their loading bar until that answer (SOLAR-753).
-// failed: the refresh can't reach the server, so the week to lifetime keep their last figures.
+// (D2): no figures for today and no trends.
 const TODAY_KEYS = ['pvToday', 'loadToday', 'gridFromToday', 'gridToToday', 'battChgToday', 'battDischgToday', 'savedToday', 'independenceToday'];
-export function dayTurned(s, failed) {
+export function dayTurned(s) {
   const a = { ...s.aggregate };
   TODAY_KEYS.forEach(k => { a[k] = null; });
-  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null, figures: failed ? s.state.figures : null } };
+  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null } };
+}
+
+// Until when today reads 0 on the cards (epoch ms; 0: it doesn't): the plant is sending and its day
+// has no reading yet (SOLAR-753). While the answer is still yesterday's (its nextMidnight is
+// past), at most 2 minutes: a server that hasn't answered by then is no real 0.
+export function todayZeroUntil(s) {
+  const st = s.state || {};
+  if (!todayBehind(st) || !s.lastReading || s.loginCut || s.fetchFailed) return 0;
+  const fresh = s.lastReading.getTime() + READ_FRESH_MS, mid = (st.nextMidnight || 0) * 1000;
+  return mid && Date.now() >= mid ? Math.min(fresh, mid + 120000) : fresh;
 }
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
@@ -1516,13 +1525,22 @@ function App({ links }) {
   // every login of the plant refused: the server's reason (SOLAR-705 R3). Nothing is fetched,
   // so its history load is not "in progress" (SOLAR-373).
   const loginCut = rawSnap?.state?.reason === 'login_refused';
-  // the plant's midnight passed and its answer is still yesterday's: the loading bar at once (D2); a
+  // the plant's midnight passed and its answer is still yesterday's: no figures for today at once (D2); a
   // failed refresh rides on the snapshot, so every status line reads it (SOLAR-603)
   const snap = React.useMemo(() => {
     if (!rawSnap) return rawSnap;
-    const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap, !!err) : rawSnap;
-    return loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
+    const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap) : rawSnap;
+    const out = loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
+    return { ...out, todayZeroUntil: todayZeroUntil(out) };
   }, [rawSnap, loginCut, err, turned]);
+  // today's 0 turns to a dash when its time is up, whether or not an answer comes
+  const [, redraw] = useState(0);
+  const zeroEnd = snap?.todayZeroUntil || 0;
+  useEffect(() => {
+    if (zeroEnd <= Date.now()) return undefined;
+    const t = setTimeout(() => redraw(n => n + 1), zeroEnd - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [zeroEnd]);
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).

@@ -86,7 +86,7 @@ The plant and the login show the same reason.
 - No screen uses the viewer's clock. The `localDateStr` uses are removed.
 
 **D2. Midnight**
-- At the plant's midnight the figures show the loading bar at once, then real values from the first reading (SOLAR-753; a dash before). A plant that isn't sending shows a dash once its new day's answer is in.
+- At the plant's midnight today's figures show 0.0 kWh and R0 at once (independence a dash), then real values from the first reading (Brynne, SOLAR-753; a dash before). A plant not sending, or a page that can't reach the server, shows a dash. Week to Lifetime and the 30 days keep last night's figures until the new day's answer.
 - The today graph shows an empty 00:00 to 24:00 day at once: no skeleton, no "Collecting".
 
 **D3. Today's figures**
