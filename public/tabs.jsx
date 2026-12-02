@@ -448,7 +448,8 @@ function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
   const v = t.as === 'delta' ? t.delta : t.pct;
   if (v == null) return null;
   const mag = Math.abs(v);
-  // the server compares the figures as shown, so the same figure both sides is 0 (SOLAR-729)
+  // the server compares the figures as shown, so the same figure both sides is 0 (SOLAR-729), but
+  // Saved's %: that is the shown kWh's, so the same rand both sides may carry one (SOLAR-754)
   if (t.as === 'pct' && mag < 0.05) return <span className="trend-badge flat">0{unit}</span>; // dead flat: neutral, no arrow
   const up = v >= 0;
   const good = invert ? !up : up;
@@ -456,6 +457,8 @@ function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
   const label = t.as === 'delta'
     ? (deltaFmt ? deltaFmt(mag) : (mag < 10 ? mag.toFixed(1) : String(Math.round(mag))) + ' kWh')
     : (mag < 1 ? mag.toFixed(1) : String(Math.round(mag))) + unit; // decimal under 1% so a tiny change isn't shown as "0%"
+  // over 200% but the same rand both times (R 0 and R 0): "R 0", no arrow
+  if (mag === 0) return <span className="trend-badge flat">{label}</span>;
   return <span className={'trend-badge ' + (good ? 'good' : 'bad')}>{up ? '▲' : '▼'} {label}</span>;
 }
 // value: text, or [number, unit] (fmtEnergyParts) for the number, then a smaller unit, so the figure reads first
