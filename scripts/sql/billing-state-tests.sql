@@ -6203,6 +6203,7 @@ begin
   r := billing.cancel(b, pe + interval '5 minutes');
   perform pg_temp.eq('GB8 cancelled on its day, nothing tried: the free plan ended', r->>'state', 'ended');
   perform pg_temp.ok('GB8 ... no plan, the launch price still theirs', (pg_temp.sub(b)).id is null and billing.offer_for(b, pe + interval '1 hour') is not distinct from billing.offer_for(gen_random_uuid(), pe + interval '1 hour'));
+  update billing.offers set max_members = null, valid_until = null where code = 'launch';   -- earlier checks fill it
   c := pg_temp.freed('gb8c', '{990768821}', pe);
   perform pg_temp.book(c, 'home', 'month', '{990768821}', pg_temp.t(10));
   perform pg_temp.eq('GB8 booked at the launch price', (pg_temp.sub(c)).offer, 'launch');
