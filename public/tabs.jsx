@@ -2971,6 +2971,7 @@ function DownloadSection({ plants, plantId, ready }) {
   // The plant on screen until one is picked; it's still loading when a reload opens Account.
   const [picked, setPlant] = useState(null);
   const plant = plants.some(p => p.id === picked) ? picked : plants.some(p => p.id === plantId) ? plantId : plants[0].id;
+  useNow(15000); // a plant not on screen has no midnight of its own here
   // the picked plant's day: another than the one on screen has its own zone (SOLAR-769)
   const tz = plants.find(p => p.id === plant).tz;
   const today = plant === plantId ? plantDayNow() : plantDateStr(tz, new Date(serverClock.now()));
