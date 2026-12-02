@@ -1,0 +1,175 @@
+# Release rehearsal (SOLAR-372 step 1)
+
+Run 2-3 Dec 2026, local only, on c3e8a68c (v0.76.12, migrations to 0323). Branch t3/release-rehearsal. Nothing pushed, merged to main, deployed or read on production. Source branches not changed.
+
+## Result
+
+| # | Merge commits | Migrations | npm test / test:state / test:deno |
+|---|---|---|---|
+| main | c3e8a68c | to 0323 | 0 / 0 / 0 |
+| 1 | b62ef589 (745), 98d27252 (744) | 0324 | 0 / 0 / 0 |
+| 2 | 2a1fbe9d (754) | 0325 | 0 / 0 / 0 |
+| 3 | 7aa1dad4 (747, 753, 746) | 0326-0328 | first 1 (conflict 2 below), then 0 / 0 / 0 |
+| 4 | 19d5cc5f (749), ec417b3c (748) | 0329 (was 0326) | 0 / 0 / 0 after each |
+| 5 | 5ad264a0 (755, 758, 759, 761-766) | 0330-0336 (were 0329-0335), 0337 | 0 / 0 / 0 |
+| 6 | a32c80d8 (750, 756, 757) | 0338 (was 0328) | 0 / 0 / 0 |
+| 7 | acea551b (751, 760) | 0339 (was 0336) | 0 / 0 / 0 |
+| after review | f4ac2475 | none | 0 / 0 / 0, again 0 / 0 / 0 at 00:29 SAST |
+
+Each on a database built from every migration. Run between 22:55 and 00:30 SAST, so not at 02:00 and 11:30 as the plan's step 2 asks.
+
+More runs:
+
+| Run | Result |
+|---|---|
+| Billing mock after 5 | exit 0, 118 of 118 |
+| Billing mock after 7 | exit 0, 118 of 118 |
+| Billing stress 500 and 5,000 after 5 | exit 0, 17 pass, 0 fail, cap 40 of 40, 0 double charges |
+| Billing stress 500 and 5,000 after 7 | exit 0, 17 pass, 0 fail |
+| main's billing function on the 0339 database | 93 of 96: the 3 are the booked monthly-to-yearly switch, refused (409) |
+| figures-same, 3 against 2 | exit 0, 1,755 lines, same |
+| figures-same, 4 against 2 | exit 0, 1,754 lines, same |
+| 500 plants over midnight, saves beside | main: worst minute 3,438 ms; 0339: 1,477 ms (bar 3,500). Saves' worst minute 745 and 910 ms |
+| Staging on 7 (real functions, cron) | staging-check, tenancy-check, settings-check exit 0; the lease was renewed by the functions |
+| jobs-off-test, each of the 6 holds taken out in turn | exit 1 each time |
+
+## Conflicts solved
+
+1. package.json: test lists joined, nothing lost. Steps 4, 5 and 6. jobs-off-test added in 7.
+2. 754's test calls plants.now_figures in a form 747 drops. It now reads the same trend from plants.now_save's answer (the app's path).
+3. terms.html: 761's monthly-to-yearly line and 748's lines, plus the approved wording.
+4. 0339 rewrites billing.delete_due, private.history_delete_run and public.job_check_inputs whole. Its bodies now hold 749's and 758's rules too. The other 6 functions in it are as on the branch. Every line each branch added to a shared file was compared with the result: only migration numbers and the lines named here differ.
+5. 757's nightly error-report delete was not held on a restored copy. 0339 holds it, as it does the others.
+6. supabase/rollback/0305: 757's job added. DEPLOY.md: 757's job in the hold list and the turn-on list.
+7. scripts/jobs-off-test.mjs is new: 760's holds had no test in the suites.
+8. figures-same.sql called private.plant_readings_delete, which 749 drops. It deletes the rows itself now. Found after step 7, fixed in f4ac2475; on a real release the fix belongs with release 4.
+
+## Faults found on branches
+
+| Branch | Fault | State |
+|---|---|---|
+| refund-claims-alerts (765) | Old billing function on the new database: the refund job list no longer carries the sum, so a part refund would go out whole. Only in the minutes between migration and function deploy, and only if billing-run runs then (06:01-07:58 SAST), or after a function rollback | Not fixed. Release outside 05:45-08:15 SAST. No run until the function is live |
+| refund-claims-alerts (766) | In those minutes the old billing function also sends a refund at once, with no dispute hold | Same as live today. Not worse |
+| refund-claims-alerts (761) | Old page, new backend: monthly to yearly on the same plan is refused until the page reloads | Not fixed, minutes |
+| document-rollback (751) with 766 | Restore runbook: dispute put back before the refund_due line loses the dispute hold | Fixed in f4ac2475 |
+| document-rollback (760) | JOBS_OFF does nothing until the new functions are deployed. During that gap old job-check renews the lease | No restore during the release |
+| document-rollback (760) | "Deletes nothing" was too strong: old rows of the delete log and cron's log still go | Wording fixed |
+| solar-launch-retention (757) | Its delete job not held on a restored copy | Fixed in 0339 |
+| solar-747 | figures-same.mjs uses the real clock: run it clear of midnight and of 00:15. It also can't compare across release 6 (it drops a trigger's function). Near 23:56 and 00:15 it gave false differences | Not fixed |
+| purge-unkept (749) | History part of DEPLOY.md (billing switch-over) names the dropped purge function | Left: history only |
+| solar-748 | Says "Infobip or Resend delivers sign-up and password emails", and its own reports/solar-658 patch expects other text | Question A |
+
+## Migration time and locks
+
+Main's schema (0323) with 500 plants (2.8 M minute rows, 2.7 M readings), 5,000 accounts with bills, attempts and refunds, 50,000 account events. 8 save sessions and 2 job sessions ran throughout (143,677 saves, 3,991 job calls), as plants.now_save and the jobs; the poller's whole save (poll_commit_v2) was not driven. lock_timeout 4 s. Billing stress ran beside it on another database.
+Not through the CLI: each file in one psql transaction.
+**0 errors, 0 sessions waiting on a lock, slowest save 34 ms.** Waits on the plants' own advisory locks are not counted.
+
+| Migration | ms | Locks on tables |
+|---|---|---|
+| 0324, 0325, 0326, 0327, 0328 | 33, 28, 31, 30, 47 | none |
+| 0329 | 46 | account_events: no writes while its index is built; private.plant_purge dropped |
+| 0330-0334 | 31, 35, 39, 39, 33 | none |
+| 0335 | 58 | billing.refunds exclusive; rewrites tries on refunds not yet sent |
+| 0336 | 35 | none |
+| 0337 | 65 | billing.refunds exclusive (2 columns, check, index) |
+| 0338 | 35 | plants.logins: no writes while the trigger is made |
+| 0339 | 42 | its own new table |
+
+A first run was thrown out: the harness called the delete job, which emptied the made-up plants.
+Local, so the Mac's disk and this data. Live times differ.
+
+## Releases
+
+Every release: bump both versions, `npm run release` (backend first, page second). Never during 05:45-08:15 SAST for 5. A function rollback = deploy the older commit (DEPLOY.md, Rolling back).
+
+### 1 (SOLAR-745, 744)
+- Ships: "ever had a reading" read from its own index. A test fix. Owner sees nothing.
+- Order: backend only. Functions: none. Old and new page both fine.
+- Migration: 33 ms. Dump: no.
+- Check in 10 min (read): newest readings under 5 min old; job-check clean; plant-now run time down.
+- Roll back: new migration with the old plants.now_build and billing.has_history bodies; plants.has_reading can stay.
+
+### 2 (SOLAR-754)
+- Ships: Saved's % from kWh; the rand amount unchanged.
+- Order: backend, then page. Functions: notify, error-alert, job-check, billing use _shared/email.ts; let release deploy all.
+- Old page + new backend: fine (it shows no Saved badge when both rands match). New page + old backend: fine. Old report email on new database: hides Saved's % when both rands match, until deployed.
+- Migration: 28 ms. Dump: no.
+- Check: a no-grid plant's Home and Saved % equal (5 minutes after); no NaN.
+- Roll back: old figure_trends body in a new migration; page rollback.
+
+### 3 (SOLAR-747, 753, 746)
+- Ships: minute build cheaper, same figures. At midnight a sending plant shows 0.0 kWh and R0, Independence a dash.
+- Order: backend, then page. Functions: none change.
+- Old page + new backend: same figures. New page + old backend: the new page uses nothing new from the server.
+- Migration: 0326 31, 0327 30, 0328 47 ms. now_build, now_figures, period_figures dropped and made again in 0328; saves in flight had no error. Dump: no.
+- Check: plant-now run time, worst under 3.5 s; saves with no timeout; a card equals the same figure before. Midnight itself must be watched at 23:55-00:15.
+- Roll back: new migration with the old bodies of 0326-0328's functions (and drop the new ones). Long: 20 functions. Fix forward first.
+
+### 4 (SOLAR-749, 748)
+- Ships: settings of a plant nobody keeps can be deleted, off (LET_GO_ON 0). Privacy, PAIA and terms text.
+- Order: backend, then page. Functions: none. Old page, new page: fine.
+- Migration: 46 ms. **Dump: yes** (private.plant_purge is dropped).
+- Check: `select value from public.app_config where key = 'LET_GO_ON'` is 0; `select * from plants.unkept()` (the list, deletes nothing); billing-delete and history-delete clean; three pages show "2 December 2026".
+- Roll back: LET_GO_ON 0 is the way back. Pages: revert. The dropped table and procedures come from the dump only.
+- Text true with the switch off: all lines about what stays (names, settings, location, equipment). Lines true only with it on: none. The page's "stay" lines become false the day it goes on: privacy, Locked plants ("The plants' names, settings, location and equipment stay") and Your account ("The plant's name, settings, location and equipment stay").
+- Lines that wait for a later release: terms "or to yearly" and the same-plan yearly line (5); "error reports up to one year" (6); a removed user's tokens (6, only for a user deleted in the Supabase dashboard).
+
+### 5 (SOLAR-755, 758, 759, 761-766)
+- Ships: billing rules, refund claim, alerts by name.
+- Order: backend, then functions, then page, outside 05:45-08:15 SAST. Functions: billing, job-check, error-alert, notify (email, text, heartbeat): let release deploy all.
+- Old page + new backend: pays, upgrades, cancels; monthly to yearly on the same plan is refused. No double charge (93 of 96 on main's function). New page + old backend: the sum shown is ignored; a same-plan yearly tap is refused plainly; nothing charged.
+- Old function + new database: the two faults above.
+- Migration: 0330-0337: 31, 35, 39, 39, 33, 58, 35, 65 ms. **Dump: yes** (0335 rewrites refund rows): billing.*, auth.users, config, logins.
+- Check: `select * from billing.refunds where status not in ('processed', 'closed')`; billing.alerts(); one job-check heartbeat; admin@ gets one mail per failing check (many_switches is already open); webhook log 200; no new charges.
+- Roll back: functions and page to the older commit work on the new database, but stop billing-run first (the part-refund fault). Database: fix forward.
+
+### 6 (SOLAR-750, 756, 757)
+- Ships: error reports over 364 days deleted nightly (04:48 UTC); a login's token goes with it; clean-up script (not run); DEPLOY text.
+- Order: backend only. Functions: none. Pages: fine.
+- Migration: 35 ms. Dump: yes, if a copy of error reports over 364 days is wanted: the job deletes them at the next 04:48 UTC. Nothing old may exist.
+- Check: `cron.job` has client-errors-trim active (one job more than before); error count; `reports/solar-757-left-tokens.sql`.
+- Roll back: `cron.unschedule('client-errors-trim')`, drop trigger login_secret_clear by a new migration. Deleted rows don't come back.
+
+### 7 (SOLAR-751, 760)
+- Ships: rollback and restore runbook; jobs stop on a restored copy.
+- Order: backend, then functions, at once. Functions: all (_shared/errors.ts).
+- Old functions + new database: they renew the lease by job_check_inputs and poll_run_started, so nothing pauses. New functions + old database: job-check notes an error (jobs_renew missing), jobs go on.
+- Migration: 42 ms. Dump: no.
+- Check, within 20 minutes of the migration: `select until from private.jobs_lease` moves on and is ahead; reader groups start; job-check beat. If not: `delete from private.jobs_lease`.
+- Roll back: `delete from private.jobs_lease` turns every job on at once; later a new migration with the old bodies.
+
+## Joining
+
+- Join safely: 1 + 2 + 3 (figures only), and 5 + 6 (no shared function; 6 is small and undone on its own). That gives four: A = 1 + 2 + 3, B = 4, C = 5 + 6, D = 7.
+- 6 can't join 4 or go before 5 as built: 0338 is above 5's numbers. It would need new numbers and the suites again.
+- 4 and 5 on the same day: 4's "or to yearly" line is early until 5 is live.
+- Must not join: 7 with anything (its stop can pause every job), 3 with 5 (a figure fault and a money fault are undone in different ways), 4 with 5 (a delete rule and a money rule, each with its own dump).
+
+## Owner-visible changes
+
+| Release | Owner sees |
+|---|---|
+| 1 | Nothing |
+| 2 | Saved's % can differ from before; equals Home's with no grid use |
+| 3 | At midnight 0.0 kWh, R0, Independence a dash, no peak; no loading bars |
+| 4 | Privacy, PAIA, terms text of 2 December |
+| 5 | Yearly mail 60 days before; same plan monthly to yearly is paid now; changed sum shown before Pay; late yearly payment honoured; refund waits on a dispute; Brynne: a mail per failing check and money fault |
+| 6 | Nothing |
+| 7 | Nothing |
+
+## Not proven
+
+- Live data, live timing, Supabase's CLI push with live traffic, the deploy gap's real length.
+- Paystack test key and card pages (run.sh real); a real dispute or refund notice; a tunnel.
+- Screens at 390 and 1280 px (no browser work done), real midnight recording, iPhone.
+- load-test/v3/hold-check.mjs (500-plant fleet with history queued): not run, the other stacks shared the memory.
+- JOBS_OFF with real functions on 0339 (760's own run was on its branch). A restored physical copy.
+- poll_commit_v2 under the migrations; suites at 02:00 and 11:30 SAST; Deno functions on Supabase itself.
+- The midnight load test comes from the dropped t3/spread-midnight-rebuild, not from a merged suite.
+
+## Mistakes
+
+- The first migration run emptied its own plants (above); run again.
+- Two figures-same runs crossed midnight or 00:15 and showed false differences; a clean run passed.
+- A scratch worktree was removed with --force once (only a copied file in it).
