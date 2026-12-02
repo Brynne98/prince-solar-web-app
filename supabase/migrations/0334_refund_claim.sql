@@ -181,8 +181,9 @@ begin
       or (p_provider_id is null and p_provider_ref is not null and provider_refund_id = p_provider_ref)
       or (reference = p_reference and reason <> 'manual' and (provider_refund_id is null or p_provider_id is null)
           -- a part refund made by hand is not ours: ours is the whole payment, or the rest
-          and (p_amount is null or (status <> 'due' and reason in ('wrong_amount', 'unknown_account'))
-               or p_amount = coalesce(amount_minor, (select pa.amount_minor from billing.payment_attempts pa where pa.id = refunds.attempt), p_amount)))
+          and (p_amount is null
+               or case when reason in ('wrong_amount', 'unknown_account') then status <> 'due'
+                       else p_amount = coalesce(amount_minor, (select pa.amount_minor from billing.payment_attempts pa where pa.id = refunds.attempt), p_amount) end))
   returning * into r;
   if found then return to_jsonb(r); end if;
   select * into r from billing.refunds where p_provider_id = any(failed_ids);

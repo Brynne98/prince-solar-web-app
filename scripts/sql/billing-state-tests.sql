@@ -4910,8 +4910,7 @@ begin
   perform billing.record_refund_event(ref, 'processed', 'RF_lhr2', 1000, null, pg_temp.t(0) + interval '1 minute');
   r := billing.apply_payment(ref, pg_temp.tx_ok(ref, 'AUTH_lhr2', 1), pg_temp.t(0) + interval '2 minutes');
   perform pg_temp.ok('LHr2 wrong amount after a part hand refund: the rest is refunded', r->>'action' = 'refund' and r->>'refund' is not null);
-  perform pg_temp.eq('LHr2 ... only the rest', (select amount_minor::text from billing.refunds where id = (r->>'refund')::uuid),
-    (select (amount_minor - 1000)::text from billing.payment_attempts where reference = ref));
+  perform pg_temp.ok('LHr2 ... only the rest: the card service is asked what is left', (billing.claim_refund((r->>'refund')::uuid, pg_temp.t(0) + interval '2 minutes')->>'ask')::boolean);
 
   e := (billing.event_begin('paystack', 'refund.processed', 'RF_lhr3', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
   perform billing.event_done(e, null, pg_temp.t(0));
