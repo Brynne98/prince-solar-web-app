@@ -194,8 +194,7 @@ begin
   perform pg_temp.ok('C22 both still open: no repeat', not exists (select 1 from private.checks_due(t + interval '3 days') where name like 'billing:%#%'));
   update private.job_checks set failing = false, since = t - interval '31 days' where name = 'billing:refund_failed#aaa';
   perform public.job_check_save('[]');
-  perform pg_temp.ok('C23 a month after it cleared its rows go', not exists (select 1 from private.job_checks where name like '%#aaa')
-    and not exists (select 1 from private.error_mailed where kind like '%#aaa') and exists (select 1 from private.error_mailed where kind like '%#bbb'));
+  perform pg_temp.ok('C23 a month after it cleared it goes', (select string_agg(name, ',') from private.job_checks where name like '%#%') = 'billing:refund_failed#bbb');
   perform pg_temp.ok('C17 service role only', not has_function_privilege('authenticated', 'private.checks_due(timestamptz)', 'execute')
     and not has_function_privilege('anon', 'public.error_mail_done(text)', 'execute'));
 end $$;

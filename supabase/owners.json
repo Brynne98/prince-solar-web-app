@@ -117,11 +117,12 @@
    "part": "billing",
    "writers": [
     "supabase/schemas/functions/billing/apply_payment.sql",
+    "supabase/schemas/functions/billing/claim_refund.sql",
     "supabase/schemas/functions/billing/record_refund.sql",
     "supabase/schemas/functions/billing/record_refund_event.sql",
+    "supabase/schemas/functions/billing/refund_checked.sql",
     "supabase/schemas/functions/billing/refund_due.sql",
-    "supabase/schemas/functions/billing/refund_rest.sql",
-    "supabase/schemas/functions/billing/run.sql"
+    "supabase/schemas/functions/billing/refund_rest.sql"
    ]
   },
   "billing.seats": {
