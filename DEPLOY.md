@@ -250,7 +250,7 @@ A reverse kept in `supabase/rollback/` ages: compare each function in it with to
 
 Cron's calls out (`private.call_fn`: renewals, emails, reader, history) and the jobs that delete (`billing-delete`, `history-delete`, `rollup-old-days`, `agg-minute-rollup`, `client-errors-trim`) run only while `private.jobs_lease.until` is ahead.
 Only a database function called from our edge functions moves it, 20 minutes at a time (`public.jobs_renew`: `job-check` every 5 minutes, the reader
-every minute). A backup over 20 minutes old starts with it lapsed, so a restored copy or a clone deletes nothing and calls only `job-check`. A clone's
+every minute). A backup over 20 minutes old starts with it lapsed, so a restored copy or a clone deletes no plant, reading or error report and calls only `job-check` (old rows of the delete log and cron's log still go). A clone's
 call renews production, never the clone: it stays off. In place, the function secret `JOBS_OFF=1` refuses that call (503), so it stays off until the secret goes.
 
 - Not covered: jobs that only recompute or add rows (`plant-now`, `day-energy`, `alerts`, `plant-check`, partitions), the app, webhooks and owners' own
@@ -306,7 +306,7 @@ Check **[read]**: `api_health` (After it) no longer answers `stale`; a POST to `
 2. **[ok]** As soon as it has begun, the stop loop. It succeeds only on the restored database (the old one has no active job left, step 1.5):
    `until supabase db query --remote=$REF --yes "do \$\$ begin if not exists (select 1 from cron.job where active) then raise exception 'not the restored database'; end if; perform cron.alter_job(jobid, active := false) from cron.job; end \$\$"; do sleep 1; done`
    Step 1.5 wasn't possible: tell the two apart by a row made since T.
-3. Jobs may run before the loop gets in; `private.jobs_lease` (above) keeps the deletes and the calls off when the backup is from after 0339: `select until < now() from private.jobs_lease` is true. No table or row: `billing-delete` (minutes ending 4 or 9) and `history-delete` are the risk.
+3. Jobs may run before the loop gets in; `private.jobs_lease` (above) keeps the deletes and the calls off when the backup is from after 0339: `select until < now() from private.jobs_lease` is true. No table or row: `billing-delete` (minutes ending 4 or 9), `history-delete` and, at 04:48 UTC, `client-errors-trim` are the risk.
    **[read]** `select j.jobname, d.status, d.start_time from cron.job_run_details d join cron.job j using (jobid) where d.start_time > '<T>' order by 3`, and
    `select * from private.history_delete_queue`, `select * from private.history_delete_log where <newer than T>`, `select plant from billing.plant_facts where history_purged_at > '<T>'`.
    A plant wrongly deleted: restore again (the backup is still there), before step 3.
@@ -371,7 +371,7 @@ The kind in the last check is `purchase` here; `renewal`, `upgrade`, `owed` or `
 | Plan moved up | `i := billing.upgrade(a, '<plan>', null, array[...]::bigint[], '<at>', p_interval => '...')` at the time of the quote, not of the payment; a waived one has no payment |
 | Card changed | `i := billing.start_card_check(a, '<at>')`; kind must be `card_check`. It makes a refund row: record it at once, next line |
 | Refund | `billing.record_refund_event('<psh_>', '<status in Paystack: pending, processed, failed>', '<refund id>', <cents>, null, '<at>')`. A hand refund, partial above all, only under its own id |
-| Dispute | `billing.record_dispute('<psh_>', 'charge.dispute.create', '<status>', false, null, '<at>', '<id>')`; resolved: `charge.dispute.resolve`, lost or not, cents |
+| Dispute | `billing.record_dispute('<psh_>', 'charge.dispute.create', '<status>', false, null, '<at>', '<id>')`; resolved: `charge.dispute.resolve`, lost or not, cents. A payment that can't be matched: its `refund_due` line (below) first, then this; the other way round the dispute is lost and the refund goes out |
 | Reversed | settle it as success first, then `apply_payment` with status `reversed` |
 | Cancel, undo, downgrade, interval, plants | `billing.cancel`, `undo_cancel`, `downgrade`, `switch_interval`, `set_chosen_plants` with `'<at>'` |
 | Account deleted | last, after what cleared its way (cancel, dispute closed): `begin; select set_config('request.jwt.claims', json_build_object('sub','<user id>','role','authenticated')::text, true); select public.api_account_delete(); commit;` |

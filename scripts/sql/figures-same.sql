@@ -347,7 +347,9 @@ begin
   insert into private.history_delete_queue (plant_id) values (r);
   delete from plants.day_energy where plant_id = r and day >= d - 1; perform pg_temp.job('delete', r, d0 + 86400 + 20); perform pg_temp.days_job(r);
   insert into t_out (label, j) values ('ready delete', jsonb_build_object('a', public.day_rows_ready(r, d - 1), 'b', public.day_rows_ready(r, d - 5), 'c', public.day_rows_ready(r, d), 'd', public.day_rows_ready(1, d)));
-  perform private.plant_readings_delete(r); perform pg_temp.save('delete', r, d0 + 86400 + 80); perform pg_temp.job('delete', r, d0 + 86400 + 400);
+  -- what the background run deletes (it commits, so not it)
+  delete from public.readings where plant_id = r; delete from public.strings where plant_id = r; delete from public.readings_5m where plant_id = r; delete from public.strings_5m where plant_id = r; delete from public.agg_minute where plant_id = r; delete from public.agg_5m where plant_id = r; delete from public.plant_energy where plant_id = r; delete from plants.day_energy where plant_id = r; delete from public.inverter_history where plant_id = r; delete from public.inverter_history_5m where plant_id = r; delete from public.grid_off where plant_id = r; delete from private.gaps where plant_id = r; delete from private.grid_off_progress where plant_id = r;
+  perform pg_temp.save('delete', r, d0 + 86400 + 80); perform pg_temp.job('delete', r, d0 + 86400 + 400);
   delete from private.history_delete_queue where plant_id = r;
   perform pg_temp.job('relink', r, d0 + 86400 + 460); perform pg_temp.month(r, date_trunc('month', d + 1)::date, 88.8); perform pg_temp.job('relink', r, d0 + 86400 + 500);
   perform pg_temp.brand(r, d - 30, d - 1); perform pg_temp.fill(r, 'DEL', 3, d0 + 86400 + 500, d0 + 86400 + 3000); perform pg_temp.save('relink', r, d0 + 86400 + 3010);
