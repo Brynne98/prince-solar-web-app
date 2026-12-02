@@ -22,7 +22,7 @@
 -- Refuses as a whole, and says why, when a pick or its effect touches plants 538820 or 495944 or logins
 -- d0adadfe, ac230374, 8b2d208c; when a test login is on any other account, or lists a real plant;
 -- when anything else still reaches a test plant; when a picked account has a payment under way, money
--- owed, an open dispute, a plan running (also one cancelled that has days left), or money taken since
+-- owed, an open dispute, a plan running (also one cancelled that has days left), or money taken or a payment with no final answer since
 -- 10 Nov 2026, the day the live key went in (SOLAR-208): nothing else tells live payments from test ones.
 --
 -- One statement, so all or nothing. The DRY RUN is the default: it does the whole job, then ends with
@@ -62,6 +62,7 @@ declare
   kept_after text;
   logins uuid[];
   accounts uuid[];
+  locked uuid[];                -- the logins locked
   users uuid[];                 -- the accounts that go
   real_logins uuid[];
   other_users uuid[];
@@ -86,7 +87,9 @@ declare
         from auth.users u
     )
     select c.id, c.by_email, c.only_mock, c.listed,
-           c.id || ' ' || regexp_replace(coalesce(c.email, '(no email)'), '^(.)(.*?)(.{0,2})@', case when length(split_part(c.email, '@', 1)) > 5 then '\1***\3@' else '\1***@' end)
+           c.id || ' ' || case when c.email !~ '^[^@"]+@[^@"]+$' or c.email is null then '***'
+               else left(c.email, 1) || '***' || case when length(split_part(c.email, '@', 1)) > 5 then right(split_part(c.email, '@', 1), 2) else '' end
+                    || '@' || split_part(c.email, '@', 2) end
              || ' (' || concat_ws(', ', case when c.by_email then 'email' end, case when c.only_mock then 'only @mock' end,
                                         case when c.listed then 'test_users' end, 'made ' || c.created_at::date) || ')' as label,
            case when exists (select 1 from private.admins x where x.user_id = c.id) then 'an admin'
@@ -102,9 +105,13 @@ declare
                   or exists (select 1 from billing.accounts a join billing.plant_facts x on x.trial_used_by = a.id join plants.plants p on p.id = x.plant where a.user_id = c.id and p.brand <> 'mock')
                   or exists (select 1 from public.plant_config x left join plants.plants p on p.id = x.plant_id where x.updated_by = c.id and p.brand is distinct from 'mock')
                   or exists (select 1 from public.config_changes x left join plants.plants p on p.id = x.plant_id where x.changed_by = c.id and p.brand is distinct from 'mock')
+                  or exists (select 1 from billing.accounts a join billing.invoices x on x.account = a.id join plants.plants p on p.id = any (x.plants) where a.user_id = c.id and p.brand <> 'mock')
+                  or exists (select 1 from billing.accounts a join history.import_accounts x on x.account = a.id join history.imports h on h.id = x.import
+                              join plants.plants p on p.id = h.plant where a.user_id = c.id and p.brand <> 'mock')
+                  -- any number in the account's log that is a real plant's id, whatever the event calls it
                   or exists (select 1 from billing.accounts a join billing.account_events x on x.account = a.id
-                              cross join lateral jsonb_array_elements_text(case when jsonb_typeof(x.after->'plants') = 'array' then x.after->'plants' else '[]'::jsonb end) e(v)
-                              join plants.plants p on p.id::text = e.v where a.user_id = c.id and p.brand <> 'mock') then 'has or had a real plant'
+                              cross join lateral jsonb_path_query(jsonb_build_array(x.before, x.after), 'strict $.**') v
+                              join plants.plants p on p.id::text = v #>> '{}' where a.user_id = c.id and p.brand <> 'mock') then 'has or had a real plant'
                 when not (c.by_email or c.only_mock) then 'only in private.test_users'
            end as stays
       from c where c.by_email or c.only_mock or c.listed $q$;
@@ -127,7 +134,8 @@ begin
 
   -- locked before anything is read, in the app's order (logins, accounts, plants, each by id): a link,
   -- a claim or a choice under way ends first, and a new one waits until this is over
-  for r in select l.id from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock' order by l.id loop
+  locked := array(select l.id from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock' order by l.id);
+  for r in select x.id from unnest(locked) x(id) order by x.id loop
     perform pg_advisory_xact_lock(1, hashtext(r.id::text));
   end loop;
   accounts := array(select a.id from billing.accounts a
@@ -177,7 +185,7 @@ begin
       where p.brand = 'mock' and not (lp.login = any (logins))
     union all select 'login ' || i.account_id || ' is on an inverter of plant ' || coalesce(i.plant_id::text, '?') from private.inverters i
       where i.account_id = any (logins) and i.plant_id not in (select p.id from plants.plants p where p.brand = 'mock')
-    union all select 'a login is new: do it again' where exists (select 1 from plants.logins l where l.id = any (logins) and not (l.account = any (accounts)))
+    union all select 'a login is new: do it again' where exists (select 1 from plants.logins l where l.id = any (logins) and not (l.account = any (accounts) and l.id = any (locked)))
     union all select 'test plant ' || c.plant || ' is claimed' from plants.claims c join plants.plants p on p.id = c.plant where p.brand = 'mock'
     ) x);
   if bad is not null then raise exception 'REFUSED, nothing changed: %', bad; end if;
@@ -194,10 +202,10 @@ begin
       case when (billing.account_status(r.id, now())).state in ('active', 'past_due') then 'account ' || r.id || ': a paid plan is running' end,
       case when exists (select 1 from billing.invoices i where i.account = r.id and i.amount_minor > 0 and i.paid_at >= live_since)
              or exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
-                         where i.account = r.id and pa.status in ('success', 'unknown', 'not_applied', 'reversed') and coalesce(pa.settled_at, pa.created_at) >= live_since)
+                         where i.account = r.id and pa.status not in ('failed', 'void') and coalesce(pa.settled_at, pa.created_at) >= live_since)
              or exists (select 1 from billing.old_references o where o.account = r.id and o.status <> 'failed' and o.settled_at >= live_since)
              or exists (select 1 from billing.refunds f where f.account = r.id and f.created_at >= live_since)
-           then 'account ' || r.id || ': money taken on the live key' end);
+           then 'account ' || r.id || ': money taken on the live key, or a payment since then with no final answer' end);
     bad := nullif(bad, '');
   end loop;
   if bad is not null then raise exception 'REFUSED, nothing changed: %', bad; end if;

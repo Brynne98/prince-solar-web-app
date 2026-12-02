@@ -173,6 +173,8 @@ refuses('the company\'s address with only a test login', `update auth.users set 
 refuses('an admin with only a test login', `insert into private.admins (user_id) values ('${U(6)}')`, /not on a test account/);
 refuses('a tester who also signs in with Brynne\'s address', `insert into auth.identities (provider_id, user_id, identity_data, provider) values ('t750', '${U(2)}', '{"email":"brynneprince98@gmail.com"}', 'google')`, /not on a test account/);
 refuses('money taken on the live key', `update billing.invoices set paid_at = '2026-11-10 08:00+02' where account = billing.account_of('${U(3)}')`, /money taken on the live key/);
+refuses('a card page since the live key with no final answer', `update billing.payment_attempts set status = 'pending', created_at = now() - interval '2 days', settled_at = null
+  where invoice in (select id from billing.invoices where account = billing.account_of('${U(3)}'))`, /no final answer/);
 refuses('a tester with a plan given to them', `insert into billing.grants (account, places, starts_at, reason) values (billing.account_of('${U(2)}'), 1, now() - interval '1 day', 'x')`, /a paid plan is running/);
 refuses('a tester\'s email not confirmed', `update auth.users set email_confirmed_at = null where id = '${U(2)}'`, /not on a test account/);
 refuses('a test login that lists a real plant', `insert into plants.login_plants (login, plant) values (${mockLogin}, 990750003)`, /lists a real plant/);
@@ -194,6 +196,10 @@ for (const [label, setup, n, why] of [
   ['a closed choice of a real plant', `insert into billing.seats (account, plant, chosen_at, closed_at, close_reason) values (billing.account_of('${U(7)}'), 990750003, now() - interval '9 days', now() - interval '8 days', 'dropped')`, 7, /real plant/],
   ['a free week used on a real plant', `insert into billing.plant_facts (plant, trial_used_at, trial_used_by) values (990750003, now(), billing.account_of('${U(7)}')) on conflict (plant) do update set trial_used_at = now(), trial_used_by = excluded.trial_used_by`, 7, /real plant/],
   ['a real plant\'s settings saved by it', `update public.plant_config set updated_by = '${U(7)}' where plant_id = 990750003`, 7, /real plant/],
+  ['a real plant a removed login once listed', `select billing.log_event(billing.account_of('${U(7)}'), now(), 'poller', 'login_plants_seen', '{"plants": []}', '{"new": [990750003]}')`, 7, /real plant/],
+  ['... and in the remove itself', `select billing.log_event(billing.account_of('${U(7)}'), now(), 'owner', 'remove_login', '{"plants": [990750003]}', '{}')`, 7, /real plant/],
+  ['a claim in its log', `select billing.log_event(billing.account_of('${U(7)}'), now(), 'owner', 'claim_plant', null, '{"plant": 990750003}')`, 7, /real plant/],
+  ['a bill that names a real plant', `insert into billing.invoices (account, kind, plan, amount_minor, currency, created_at, status, plants) values (billing.account_of('${U(7)}'), 'purchase', 'home', 9900, 'ZAR', now(), 'void', '{990750003}')`, 7, /real plant/],
   ['a disabled real login', `insert into plants.logins (account, user_id, brand, username, status) values (billing.account_of('${U(7)}'), '${U(7)}', 'sunsynk', 'off@x.test', 'disabled')`, 7, /real login/],
   ['only a private.test_users row', `update auth.users set email = 't750-plain@x.test' where id = '${U(7)}'; insert into private.test_users (user_id) values ('${U(7)}')`, 7, /only in private.test_users/],
   ['a private.test_users row beside a real login', `insert into private.test_users (user_id) values ('${U(5)}')`, 5, /real login/],
@@ -274,6 +280,24 @@ const raced = cleanup();
 await linked;
 check(!raced.ok && /REFUSED/.test(raced.text) && /a login is new|not on a test account/.test(raced.text), 'a link under way: the clean-up waits for it, then refuses', raced.text.slice(0, 300));
 check(before !== all() && q(`select count(*) from private.history_delete_queue q where q.plant_id in ${IDS.plant('mock')}`) === '0', '... no reading is listed for delete');
+
+// ---- a test login made on a test account while the clean-up waits for that account: it was never locked, so it refuses
+seed();
+const adding = spawn(PSQL, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', ...DB_ARGS], { env: ENV });
+const added = new Promise((ok) => adding.on('close', ok));
+adding.stdin.end(`begin; select 1 from billing.accounts where user_id = '${U(2)}' for update;
+  insert into plants.logins (id, account, user_id, brand, username) values ('00000750-0000-4000-8000-0000000000bc', billing.account_of('${U(2)}'), '${U(2)}', 'mock', 'late2@mock');
+  select pg_sleep(2); commit;`);
+await new Promise((ok) => setTimeout(ok, 700));
+const raced2 = cleanup();
+await added;
+check(!raced2.ok && /a login is new/.test(raced2.text), 'a test login made meanwhile on a test account: refused', raced2.text.slice(0, 300));
+
+// ---- an odd address is not shown
+seed();
+q(`update auth.users set email = 'secretperson' where id = '${U(6)}'`);
+const odd = cleanup();
+check(/DRY RUN/.test(odd.text) && !odd.text.includes('secretperson') && odd.text.includes(U(6) + ' ***'), 'an address with no @ is hidden', odd.text.slice(0, 300));
 
 clean();
 setLetGo(letGo);
