@@ -7,10 +7,11 @@ AS $function$
   -- The failing checks whose failure admin@ has not been mailed. A failure is mailed once, however
   -- long it lasts. One that cleared and failed again is due an hour after its last email, if it still
   -- fails then, so a flapping check is at most one email an hour. error-mail is the email path's own
-  -- check: the heartbeat says it, an email could not.
+  -- check: the heartbeat says it, an email could not. 'first' (billing: account ids and payment
+  -- references) stays out of the email; count says how many.
   select c.name, c.since, greatest(c.since, m.mailed_at + interval '1 hour'),
          left((select string_agg(d.key || ': ' || regexp_replace(d.value, '[^\s"''<>@]+@[^\s"''<>@]+\.[a-z]{2,}', '[email]', 'gi'), ', ')
-                 from jsonb_each_text(case when jsonb_typeof(c.detail) = 'object' then c.detail end) d), 300)
+                 from jsonb_each_text(case when jsonb_typeof(c.detail) = 'object' then c.detail - 'first' end) d), 300)
     from private.job_checks c
     left join private.error_mailed m on m.fn = 'check' and m.kind = c.name
    where c.failing and c.name <> 'error-mail'

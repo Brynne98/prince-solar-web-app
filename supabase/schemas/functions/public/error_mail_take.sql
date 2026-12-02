@@ -7,6 +7,7 @@ AS $function$
 declare
   s private.error_mail_state;
   due jsonb;
+  k uuid := gen_random_uuid();            -- a check email's own send key
   tz text := plants.market_tz();          -- the company's own clock (SAST today)
   day date := (p_at at time zone plants.market_tz())::date;
 begin
@@ -24,9 +25,8 @@ begin
     into due from private.checks_due(p_at) c;
   if due is not null then
     update private.error_mail_state
-       set pending_key = 'err-check-' || extract(epoch from p_at)::bigint,
-           pending = jsonb_build_object('key', 'err-check-' || extract(epoch from p_at)::bigint,
-                                        'what', 'alert', 'tz', tz, 'items', due)
+       set pending_key = 'err-check-' || k,
+           pending = jsonb_build_object('key', 'err-check-' || k, 'what', 'alert', 'tz', tz, 'items', due)
      where id returning pending into s.pending;
     return s.pending;
   end if;

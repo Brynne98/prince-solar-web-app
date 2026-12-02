@@ -15,10 +15,11 @@ AS $function$
   -- The failing checks whose failure admin@ has not been mailed. A failure is mailed once, however
   -- long it lasts. One that cleared and failed again is due an hour after its last email, if it still
   -- fails then, so a flapping check is at most one email an hour. error-mail is the email path's own
-  -- check: the heartbeat says it, an email could not.
+  -- check: the heartbeat says it, an email could not. 'first' (billing: account ids and payment
+  -- references) stays out of the email; count says how many.
   select c.name, c.since, greatest(c.since, m.mailed_at + interval '1 hour'),
          left((select string_agg(d.key || ': ' || regexp_replace(d.value, '[^\s"''<>@]+@[^\s"''<>@]+\.[a-z]{2,}', '[email]', 'gi'), ', ')
-                 from jsonb_each_text(case when jsonb_typeof(c.detail) = 'object' then c.detail end) d), 300)
+                 from jsonb_each_text(case when jsonb_typeof(c.detail) = 'object' then c.detail - 'first' end) d), 300)
     from private.job_checks c
     left join private.error_mailed m on m.fn = 'check' and m.kind = c.name
    where c.failing and c.name <> 'error-mail'
@@ -35,6 +36,7 @@ AS $function$
 declare
   s private.error_mail_state;
   due jsonb;
+  k uuid := gen_random_uuid();            -- a check email's own send key
   tz text := plants.market_tz();          -- the company's own clock (SAST today)
   day date := (p_at at time zone plants.market_tz())::date;
 begin
@@ -52,9 +54,8 @@ begin
     into due from private.checks_due(p_at) c;
   if due is not null then
     update private.error_mail_state
-       set pending_key = 'err-check-' || extract(epoch from p_at)::bigint,
-           pending = jsonb_build_object('key', 'err-check-' || extract(epoch from p_at)::bigint,
-                                        'what', 'alert', 'tz', tz, 'items', due)
+       set pending_key = 'err-check-' || k,
+           pending = jsonb_build_object('key', 'err-check-' || k, 'what', 'alert', 'tz', tz, 'items', due)
      where id returning pending into s.pending;
     return s.pending;
   end if;
@@ -120,8 +121,10 @@ CREATE OR REPLACE FUNCTION public.error_mail_done(p_key text)
 AS $function$
   -- a check counts as mailed once its email went, so one that can't go shows as waiting (SOLAR-758)
   insert into private.error_mailed (fn, kind, mailed_at)
-  select 'check', i->>'kind', now()
+  -- cleared or failed anew while the email waited: only the failure it named is mailed, so the new one is due
+  select 'check', i->>'kind', case when c.since = (i->>'first')::timestamptz then now() else (i->>'first')::timestamptz end
     from private.error_mail_state s cross join jsonb_array_elements(s.pending->'items') i
+    left join private.job_checks c on c.name = i->>'kind'
    where s.id and s.pending_key = p_key and i->>'fn' = 'check'
   on conflict (fn, kind) do update set mailed_at = excluded.mailed_at;
   update private.error_mail_state set pending = null, pending_key = null where id and pending_key = p_key
@@ -209,5 +212,20 @@ begin
     'checks', (select coalesce(jsonb_object_agg(name, jsonb_build_object('failing', failing, 'since', since)), '{}')
                  from private.job_checks));
 end $function$;
+
+CREATE OR REPLACE FUNCTION public.job_check_save(p_changes jsonb)
+ RETURNS void
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+  insert into private.job_checks as t (name, failing, since, detail)
+  select x.name, x.failing, now(), x.detail
+    from jsonb_to_recordset(coalesce(p_changes, '[]')) as x(name text, failing boolean, detail jsonb)
+   where x.name is not null and x.failing is not null
+  on conflict (name) do update set failing = excluded.failing, since = excluded.since, detail = excluded.detail
+  -- two runs at once both see the flip: the second must not make it a new failure (SOLAR-758)
+  where t.failing is distinct from excluded.failing;
+$function$;
 
 commit;

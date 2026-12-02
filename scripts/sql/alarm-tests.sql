@@ -114,7 +114,7 @@ begin
   delete from private.job_checks;
   insert into private.error_mail_state (id, summary_day) values (true, (t at time zone plants.market_tz())::date);
   -- the long warning, mailed once
-  perform public.job_check_save('[{"name":"billing:many_switches","failing":true,"detail":{"count":1}}]');
+  perform public.job_check_save('[{"name":"billing:many_switches","failing":true,"detail":{"count":1,"first":[{"ref":"acc-1"}]}}]');
   m := public.error_mail_take(t);
   perform pg_temp.ok('C1 a failing check is mailed at once, by name', m->>'what' = 'alert'
     and m->'items'->0->>'fn' = 'check' and m->'items'->0->>'kind' = 'billing:many_switches' and m->'items'->0->>'sample' = 'count: 1', m::text);
@@ -152,6 +152,19 @@ begin
   perform pg_temp.ok('C13 ... due an hour after the last email, so the stuck check counts from there',
     (select due_at from private.checks_due(t + interval '50 minutes')) = t + interval '50 minutes');
   perform public.error_mail_done(m->>'key');
+  -- cleared and failed again while its email waited: the new failure is mailed too, an hour on
+  delete from private.error_mailed where kind = 'call:poll';
+  update private.job_checks set since = t - interval '30 minutes' where name = 'call:poll';
+  m := public.error_mail_take(t);
+  update private.job_checks set since = t where name = 'call:poll';
+  perform public.error_mail_done(m->>'key');
+  perform pg_temp.ok('C18 failed anew while its email waited: that failure is due too',
+    (select string_agg(name, ',') from private.checks_due(t + interval '31 minutes')) = 'call:poll');
+  perform public.error_mail_done(public.error_mail_take(t + interval '31 minutes')->>'key');
+  -- two runs at once: the second save of the same flip is not a new failure
+  update private.job_checks set since = t - interval '5 minutes' where name = 'call:poll';
+  perform public.job_check_save('[{"name":"call:poll","failing":true,"detail":{}}]');
+  perform pg_temp.ok('C19 the same flip saved twice keeps its start', (select since from private.job_checks where name = 'call:poll') = t - interval '5 minutes');
   -- the email path's own check is the heartbeat's
   perform public.job_check_save('[{"name":"error-mail","failing":true,"detail":{}}]');
   perform pg_temp.ok('C14 the email path''s own check is not mailed', public.error_mail_take(t + interval '3 hours') is null
