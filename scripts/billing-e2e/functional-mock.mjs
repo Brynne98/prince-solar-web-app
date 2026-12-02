@@ -363,7 +363,10 @@ T.refundClaim = async () => {
 T.refundGap = async () => {
   const OLD = process.env.E2E_OLD_FN === '1';
   const sums = async (ref) => (await mock('/refunds?reference=' + ref)).map((x) => x.amount).join();
-  const owe = (n, ref) => q(`select billing.refund_rest(pa, '${L.acc(n)}', 'stale', now()) from billing.payment_attempts pa where pa.reference = '${ref}'`);
+  // as refund_rest leaves it (the database before it has none)
+  const owe = (n, ref) => q(`insert into billing.refunds (attempt, reference, account, amount_minor, currency, reason, status, created_at, updated_at)
+    select pa.id, pa.reference, '${L.acc(n)}', nullif(pa.amount_minor - h.s, pa.amount_minor), pa.currency, 'stale', 'due', now(), now() from billing.payment_attempts pa,
+      lateral (select coalesce(sum(x.amount_minor), 0)::int as s from billing.refunds x where x.reference = pa.reference and x.reason = 'manual') h where pa.reference = '${ref}'`);
   const hand = async (ref, amount) => { const h = await mock('/hand-refund', { reference: ref, amount });
     await L.hook({ event: 'refund.processed', data: { id: h.id, status: 'processed', amount: String(amount), transaction_reference: ref } }); };
   await mock('/control', { refundTwice: true });
@@ -374,10 +377,25 @@ T.refundGap = async () => {
     const d = await paid('gap-tried'), dr = L.rows(d).tries[0].ref; owe(d, dr);
     await mock('/hand-refund', { reference: dr, amount: 4900 });     // ours went, its answer was lost
     q(`update billing.refunds set status='failed', tries=1, next_try_at=now() - interval '1 minute' where account='${L.acc(d)}'`);
-    await runFor(); await runFor();
+    for (let k = 0; k < 4; k++) await runFor();   // the old function is given one a run
+    const e = process.env.E2E_OLD_DB && await paid('gap-due'), er = e && L.rows(e).tries[0].ref;
+    if (e) owe(e, er);                             // just owed: a function from before may be sending it now, with no claim
+    const all = async () => [await sums(ar), await sums(br), await sums(cr), await sums(dr), ...(e ? [await sums(er)] : [])].join(' ');
+    if (process.env.E2E_OLD_DB) {   // the new function on a database from before the claim: nothing goes; migrated (the command), its rows go right
+      check('RG5', 'before the migration: nothing sent', (await all()) === ' 1000 1000 4900 ', await all());
+      const rows = () => q(`select string_agg(status || tries, ' ' order by created_at) from billing.refunds where reason = 'stale' and reference in ('${ar}','${br}','${dr}')`);
+      check('RG5b', '... the old job claimed them', rows().split(' ').every((x) => /^sending/.test(x)), rows());
+      (await import('node:child_process')).execSync(process.env.E2E_OLD_DB, { stdio: 'pipe' });
+      await runFor();
+      check('RG5c', 'migrated: the old job\'s claims are still held, and one that may be on its way', (await all()) === ' 1000 1000 4900 ', await all());
+      q(`update billing.refunds set claimed_until = now() - interval '1 minute' where claimed_until is not null`);
+      await runFor(); await runFor();
+      check('RG5d', '... then sent, once', (await sums(er)) === '4900', await sums(er));
+    }
     check('RG1', 'owed whole: sent whole, once', (await sums(ar)) === '4900', await sums(ar));
     check('RG2', 'part sent back by hand: only the rest, once', (await sums(br)) === '1000,3900', await sums(br));
-    check('RG3', 'part by hand after it was owed: never the whole', (await sums(cr)) === (OLD ? '1000' : '1000,3900'), await sums(cr));
+    // (the old database took the hand refund for ours: its own fault, fixed by 0335)
+    check('RG3', 'part by hand after it was owed: never the whole', (await sums(cr)) === (OLD || process.env.E2E_OLD_DB ? '1000' : '1000,3900'), await sums(cr));
     check('RG4', 'tried before and gone: not sent again', (await sums(dr)) === '4900', await sums(dr));
   } finally { await mock('/control', { refundTwice: false }); }
 };

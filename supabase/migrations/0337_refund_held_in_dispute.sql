@@ -506,6 +506,7 @@ declare
   mk text;
   out jsonb;
   one jsonb;
+  x jsonb;
 begin
   if p_args ? 'user' then
     select id into acc from billing.accounts where user_id = (p_args->>'user')::uuid;
@@ -538,8 +539,12 @@ begin
   if p_cmd = 'run' then
     out := billing.run();
     if p_args->'claims' is null and out ? 'refunds' then
-      out := out || jsonb_build_object('refunds', (select coalesce(jsonb_agg(u.one), '[]') from (
-        select billing.refund_unclaimed((x->>'refund')::uuid) as one from jsonb_array_elements(out->'refunds') x) u where u.one is not null));
+      -- one a run: it sends the first it is given, whatever its time budget
+      for x in select value from jsonb_array_elements(out->'refunds') loop
+        one := billing.refund_unclaimed((x->>'refund')::uuid);
+        exit when one is not null;
+      end loop;
+      out := out || jsonb_build_object('refunds', case when one is null then '[]' else jsonb_build_array(one) end);
     end if;
     return out;
   end if;
