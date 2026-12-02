@@ -40,7 +40,7 @@ begin
   end loop;
   -- SOLAR-749: a plant whose readings went earlier and that nobody keeps now (its last login, share
   -- or account is gone) goes through the same run, which deletes its settings. Under the plant's
-  -- lock, as above: a link or a choice under way is waited for, then seen.
+  -- lock, as above: a plant with a link or a choice under way is left for the next run.
   for p in select u as id from plants.unkept() u where not private.history_deleting(u) order by 1 loop
     perform 1 from plants.plant_info where id = p.id for update skip locked;
     if not found then busy := busy || p.id; continue; end if;

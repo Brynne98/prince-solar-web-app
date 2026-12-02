@@ -284,8 +284,19 @@ call private.history_delete_run();
 select pg_temp.ok('A9 removed again: settings gone (the readings went the first time)', pg_temp.settings_gone('a9x'), pg_temp.left_of('a9x')::text);
 select pg_temp.link('a9', '{a9x}');
 select pg_temp.ok('A9 linked after the delete: asked for its settings again', pg_temp.pid('a9x') not in (select public.plants_configured(array[pg_temp.pid('a9x')])));
-select pg_temp.fill('a9x', false), pg_temp.choose('a9', '{a9x}');
-select pg_temp.ok('A9 ... set up and read again', pg_temp.settings_kept('a9x') and (billing.plant_state(pg_temp.pid('a9x'))->>'read_now')::boolean);
+-- as the link function does: the paused plant's inverters and first settings, then the owner's choice
+select public.inverters_seed(jsonb_build_array(jsonb_build_object('sn', 'SN749a9x', 'plant_id', pg_temp.pid('a9x'), 'account_id', pg_temp.lid('a9')))),
+       public.plant_config_seed(jsonb_build_array(jsonb_build_object('plant_id', pg_temp.pid('a9x'), 'timezone', 'Africa/Lagos', 'lat', '-33.749749', 'lon', '18.749749', 'paused', true))),
+       pg_temp.choose('a9', '{a9x}');
+select pg_temp.ok('A9 ... read again', (billing.plant_state(pg_temp.pid('a9x'))->>'read_now')::boolean);
+select pg_temp.ok('A9 ... its place and zone are back, the tariff is not',
+  exists (select 1 from public.plant_config where plant_id = pg_temp.pid('a9x') and lat = -33.749749 and tariff_import is distinct from 7.49)
+  and (select time_zone from plants.plants where id = pg_temp.pid('a9x')) = 'Africa/Lagos');
+select pg_temp.ok('A9 ... its 60 days are asked for and its alerts count from now',
+  exists (select 1 from history.imports where plant = pg_temp.pid('a9x') and status = 'open')
+  and exists (select 1 from private.plant_alert_state where plant_id = pg_temp.pid('a9x') and started_at is not null));
+call plants.now_due_run();
+select pg_temp.ok('A9 ... its live state is built', exists (select 1 from plants.now where plant = pg_temp.pid('a9x')));
 select pg_temp.link('b9', '{a9x}');
 do $$
 begin
@@ -357,6 +368,17 @@ select pg_temp.fill('a15x', false);
 select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A15 claimed, not chosen: settings stay', pg_temp.purged('a15x') and pg_temp.settings_kept('a15x'), pg_temp.rows_of('a15x')::text);
+
+-- A16 removed before its settings were ever stored: only its import is left, and goes
+select pg_temp.mk('a16'), pg_temp.link('a16', '{a16x}'), pg_temp.choose('a16', '{a16x}');
+select pg_temp.ok('A16 an import, no settings', exists (select 1 from history.imports where plant = pg_temp.pid('a16x'))
+  and not exists (select 1 from public.plant_config where plant_id = pg_temp.pid('a16x')));
+select pg_temp.as_user('a16');
+select public.api_link_remove(pg_temp.lid('a16')) \g /dev/null
+select pg_temp.nobody();
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A16 ... the import goes', pg_temp.settings_gone('a16x'), pg_temp.left_of('a16x')::text);
 
 -- A12 gone from the owner's SunSynk login, the login still here: kept, as today
 select pg_temp.mk('a12'), pg_temp.link('a12', '{a12x}');

@@ -34,7 +34,7 @@ CREATE OR REPLACE FUNCTION plants.unkept(p_plant bigint DEFAULT NULL::bigint)
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- SOLAR-749: the plants nobody keeps that still have settings (p_plant: that one only). All four:
+  -- SOLAR-749: the plants nobody keeps that still have settings or import records (p_plant: that one only). All four:
   --   its readings were deleted (billing.purge_now: no account keeps it, or its time was up)
   --   no owner's login lists it, whatever the login's state, also when it is off the login now
   --   no account has claimed it, and none has it chosen, paid or not
@@ -48,7 +48,8 @@ AS $function$
        and not exists (select 1 from billing.seats s where s.plant = f.plant and s.closed_at is null)
        and f.plant in (select x.plant_id from public.plant_config x union all select x.plant_id from public.config_changes x
                        union all select x.plant_id from private.meta x union all select x.plant_id from private.inverters x
-                       union all select x.plant from plants.now x union all select x.plant from plants.login_plants x)
+                       union all select x.plant from plants.now x union all select x.plant from plants.login_plants x
+                       union all select x.plant from history.imports x union all select x.plant from history.totals x)
   )
   select u.plant from u where not billing.payment_hold(u.plant, clock_timestamp())
 $function$;
@@ -259,7 +260,7 @@ begin
   end loop;
   -- SOLAR-749: a plant whose readings went earlier and that nobody keeps now (its last login, share
   -- or account is gone) goes through the same run, which deletes its settings. Under the plant's
-  -- lock, as above: a link or a choice under way is waited for, then seen.
+  -- lock, as above: a plant with a link or a choice under way is left for the next run.
   for p in select u as id from plants.unkept() u where not private.history_deleting(u) order by 1 loop
     perform 1 from plants.plant_info where id = p.id for update skip locked;
     if not found then busy := busy || p.id; continue; end if;
