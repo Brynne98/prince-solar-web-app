@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SOLAR-745: "has this plant ever had a reading" opens its own index pages, never whole day tables.
 // LOCAL database only, at the newest migration (STATE_DB_URL, local-db.mjs). Two made-up plants, 5
-// inverters, 39 days of minutes; then a tenth of one inverter's rows on every day deleted and not
+// inverters, 29 days of minutes; then a tenth of one inverter's rows on every day deleted and not
 // vacuumed, which is what made the planner leave the (plant_id, ts) index:
 //   1. plants.now_build for a plant with no reading, its statements planned with the values hidden
 //      (as a run of many plants does), opens under 1,000 pages in all and hardly a readings row
@@ -10,7 +10,7 @@
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
-const P = 745000000, EMPTY = P + 9, DAYS = 38;
+const P = 745000000, EMPTY = P + 9, DAYS = 28; // inside the 31 days the rollup keeps
 const sql = (q) => psql(q, ['-At']);
 const DAY0 = `(extract(epoch from now())::bigint / 86400 - ${DAYS}) * 86400`;
 const made = [];

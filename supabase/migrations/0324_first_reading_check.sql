@@ -11,7 +11,7 @@
 -- Same answers. Grants of the two replaced functions unchanged.
 -- ============================================================================
 
-CREATE OR REPLACE FUNCTION plants.has_reading(p_plant bigint, p_to bigint DEFAULT NULL::bigint)
+CREATE OR REPLACE FUNCTION plants.has_reading(p_plant bigint, p_to bigint DEFAULT '9223372036854775807'::bigint)
  RETURNS boolean
  LANGUAGE plpgsql
  STABLE
@@ -23,7 +23,7 @@ begin
   -- "= p_plant", or as exists(), the order by is dropped, and for a plant with no rows the plan
   -- read whole day tables or all of their (ts, sn) key.
   return (select r.plant_id from public.readings r
-           where r.plant_id between p_plant and p_plant and r.ts <= coalesce(p_to, 9223372036854775807)
+           where r.plant_id between p_plant and p_plant and r.ts <= p_to
            order by r.plant_id limit 1) is not null;
 end $function$;
 revoke all on function plants.has_reading(bigint, bigint) from public, anon, authenticated;
