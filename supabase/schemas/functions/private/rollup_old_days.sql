@@ -12,6 +12,7 @@ declare
   p bigint; live boolean; got boolean;
   t_key timestamptz; slow_ms integer := 0; slow_part text; busy boolean; have boolean;
 begin
+  if not private.jobs_on() then return; end if;   -- a restored copy keeps its raw days (0336)
   if p_days is null or p_days < 1 then
     raise exception 'rollup_old_days: p_days must be 1 or more, got %', p_days;
   end if;

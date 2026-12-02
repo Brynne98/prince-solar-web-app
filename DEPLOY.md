@@ -246,14 +246,14 @@ A reverse kept in `supabase/rollback/` ages: compare each function in it with to
 
 ### The jobs' own stop (0336, SOLAR-760)
 
-Cron's calls out (`private.call_fn`: renewals, emails, reader, history) and the two delete jobs run only while `private.jobs_lease.until` is ahead.
+Cron's calls out (`private.call_fn`: renewals, emails, reader, history) and the jobs that delete (`billing-delete`, `history-delete`, `rollup-old-days`, `agg-minute-rollup`) run only while `private.jobs_lease.until` is ahead.
 Only a database function called from our edge functions moves it, 20 minutes at a time (`public.jobs_renew`: `job-check` every 5 minutes, the reader
 every minute). A backup over 20 minutes old starts with it lapsed, so a restored copy or a clone deletes nothing and calls only `job-check`. A clone's
 call renews production, never the clone: it stays off. In place, the function secret `JOBS_OFF=1` refuses that call (503), so it stays off until the secret goes.
 
-- Not covered: jobs that only recompute or add rows (`plant-now`, `day-energy`, `alerts`, `plant-check`, rollups, partitions), the app, webhooks and owners' own
-  actions. A restore nobody planned, without `JOBS_OFF`, turns itself on within 5 minutes. A backup from before 0336 was live has no row: on.
-- Functions unreachable for 20 minutes pause these jobs. They go on again by themselves with the first `job-check` that gets through; the reader is off meanwhile, and so is
+- Not covered: jobs that only recompute or add rows (`plant-now`, `day-energy`, `alerts`, `plant-check`, partitions), the app, webhooks and owners' own
+  actions. A restore nobody planned, without `JOBS_OFF`, turns itself on within 5 minutes. A backup from before 0336 was live has no table: on.
+- Functions unreachable for 20 minutes pause these jobs. They go on again by themselves with the first `job-check` that gets through (a wrong Vault key or a switched-off `job-check` job keeps them off, and every call with them; check `until` moves after a release or a key change); the reader is off meanwhile, and so is
   its heartbeat (Better Stack mails).
 - Stuck off: **[ok]** `delete from private.jobs_lease` (no row is on). Never on a restored copy.
 - `JOBS_OFF=1` left on in production stops every job after 20 minutes; the function calls stop at once. Nothing else sets it.
@@ -287,8 +287,8 @@ again at T and Resend answers a key it has seen (`ms-<id>`, 24 h), which we coun
 3. **[B]** Integrations → Data API → **Enable Data API** off ([docs](https://supabase.com/docs/guides/api/securing-your-api)).
    Every function reaches the database through it, so the app, reader, renewals, emails and webhooks stop.
 4. **[B]** Second lock, outside the database: `supabase secrets unset PAYSTACK_SECRET_KEY --remote=$REF` (the key is in Paystack);
-   **[ok]** `supabase secrets set NOTIFY_LIVE=0 JOBS_OFF=1 --remote=$REF` (JOBS_OFF: above; leave it on until 4.2).
-5. **[ok]** If the database answers: `select cron.alter_job(jobid, active := false) from cron.job`. Wait 3 minutes (a call lasts up to 150 s).
+   **[ok]** `supabase secrets set NOTIFY_LIVE=0 JOBS_OFF=1 --remote=$REF` (JOBS_OFF: above; leave it on until 4.3).
+5. **[ok]** If the database answers: `select cron.alter_job(jobid, active := false) from cron.job`. Then drain: 3 minutes, and after them `select count(*) from net.http_request_queue` and `select count(*) from pg_stat_activity where application_name like 'pg_cron%' and state = 'active'` are 0, and the function logs show nothing running. A worker may still finish a charge it holds: the list in 3 runs to the minute the key is back, not to the dump.
 6. **[ok]** If it answers, dump everything but readings, outside the repo: `<f>` = `~/Backups/prince-solar/<date>-pre-restore/data.sql` (folder `chmod 700`). **This file decides
    step 3.** Leaving out a partitioned table doesn't leave out its partitions: each is named. Build `<x>` first **[read]** (Before a release has the query), then
    `supabase db dump --remote=$REF --data-only -s billing,auth,plants,private,msg,history,public -x <x> -f <f>`.
@@ -304,7 +304,7 @@ Check **[read]**: `api_health` (After it) no longer answers `stale`; a POST to `
 2. **[ok]** As soon as it has begun, the stop loop. It succeeds only on the restored database (the old one has no active job left, step 1.5):
    `until supabase db query --remote=$REF --yes "do \$\$ begin if not exists (select 1 from cron.job where active) then raise exception 'not the restored database'; end if; perform cron.alter_job(jobid, active := false) from cron.job; end \$\$"; do sleep 1; done`
    Step 1.5 wasn't possible: tell the two apart by a row made since T.
-3. Jobs may run before the loop gets in; `private.jobs_lease` (above) keeps the deletes and the calls off when the backup is from after 0336: `select until < now() from private.jobs_lease` is true. No row: `billing-delete` (minutes ending 4 or 9) and `history-delete` are the risk.
+3. Jobs may run before the loop gets in; `private.jobs_lease` (above) keeps the deletes and the calls off when the backup is from after 0336: `select until < now() from private.jobs_lease` is true. No table or row: `billing-delete` (minutes ending 4 or 9) and `history-delete` are the risk.
    **[read]** `select j.jobname, d.status, d.start_time from cron.job_run_details d join cron.job j using (jobid) where d.start_time > '<T>' order by 3`, and
    `select * from private.history_delete_queue`, `select * from private.history_delete_log where <newer than T>`, `select plant from billing.plant_facts where history_purged_at > '<T>'`.
    A plant wrongly deleted: restore again (the backup is still there), before step 3.
@@ -324,7 +324,7 @@ do $$ declare t record; begin
   for t in select n.nspname, c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where c.relkind = 'r' and not c.relispartition
               and (n.nspname in ('billing','plants','private','msg','history','public')
-                   or (n.nspname = 'auth' and c.relname in ('users','identities','sessions','refresh_tokens','mfa_factors','one_time_tokens')))
+                   or (n.nspname = 'auth' and c.relname in ('users','identities','sessions','refresh_tokens')))
               and n.nspname || '.' || c.relname <> all (string_to_array('<x>', ','))
   loop execute format('delete from %I.%I', t.nspname, t.relname); end loop;
 end $$;
@@ -333,7 +333,7 @@ commit;
 ```
 
 Through psql on the database's own connection (`-v ON_ERROR_STOP=1`; [B] gives the password by a private card). Any error: rollback, stop. The dump also holds other auth tables
-(`schema_migrations`, `audit_log_entries`...): keep only `users` and `identities` of `auth`. Triggers were off, so then:
+(`schema_migrations`, `audit_log_entries`...): keep only `users` and `identities` of `auth` (nobody has MFA: not offered; if that changed, its tables too). Triggers were off, so then:
 
 - The dump has sessions? `delete from auth.sessions` again.
 - Login tokens made since T aren't in Vault: those logins must be linked again. `update plants.logins set refresh_secret_id = null where refresh_secret_id is not null and not exists (select 1 from vault.secrets s where s.id = refresh_secret_id)`.
@@ -360,9 +360,11 @@ do $$ declare i jsonb; t jsonb; r jsonb; a uuid := '<account>'; begin
 end $$;
 ```
 
-| Event | In place of the first line |
+The kind in the last check is `purchase` here; `renewal`, `upgrade`, `owed` or `card_check` for the others.
+
+| Event | In place of the `start_checkout` line |
 |---|---|
-| Renewal by the daily run | `t := billing.run_one('<subscription>', '<at>')->'charge'` (no charge: stop, see why); kind `renewal` |
+| Renewal by the daily run | both lines (`start_checkout`, `begin_attempt`) are replaced by one: `t := billing.run_one('<subscription>', '<at>')->'charge'` (null: stop, see why); kind `renewal` |
 | Bill paid by the owner | `i := billing.pay_now(a, '<at>')`; check `kind`: money taken back comes first |
 | Plan moved up | `i := billing.upgrade(a, '<plan>', null, array[...]::bigint[], '<at>', p_interval => '...')` at the time of the quote, not of the payment; a waived one has no payment |
 | Card changed | `i := billing.start_card_check(a, '<at>')`; kind must be `card_check`. It makes a refund row: record it at once, next line |
@@ -372,9 +374,8 @@ end $$;
 | Cancel, undo, downgrade, interval, plants | `billing.cancel`, `undo_cancel`, `downgrade`, `switch_interval`, `set_chosen_plants` with `'<at>'` |
 | Account deleted | last, after what cleared its way (cancel, dispute closed): `begin; select set_config('request.jwt.claims', json_build_object('sub','<user id>','role','authenticated')::text, true); select public.api_account_delete(); commit;` |
 
-Try still open in Paystack: the same try without `apply_payment`, so the daily run asks Paystack. Account made since T: the person signs up again (its billing row is made with its first
-app call), links, then the payment is settled on it. Plant not linked yet: `'{}'` settles the money, but **no plant is protected from the delete job**: leave `billing-delete` off until it is chosen. A saved card comes back
-only with the `authorization` part; without it the owner adds the card. **Can't be made to match exactly (an old offer price, a missing quote): it is refunded (Brynne, 2 Dec 2026): [B] refunds it by hand in Paystack (tick it off the list with the refund's id, so no webhook or run meets it unrefunded: Paystack refuses a second whole refund) and the owner is told. Never force it.** The plan it paid for is not given. A saved card that is gone: the owner adds it again. Unsubscribes and blocked addresses: again, from the logs and Resend.
+Try still open in Paystack: the same try without `apply_payment`, so the daily run asks Paystack. Account made since T: the person comes back in 4.1, signs up again, links (the billing row is made then), and the payment is settled on it before 4.2. Not back in the time Brynne sets: refunded as below. Plant not linked yet: `'{}'` settles the money, but **no plant is protected from the delete job**: leave `billing-delete` off until it is chosen. A saved card comes back
+only with the `authorization` part; without it the owner adds the card. **Can't be made to match exactly (an old offer price, a missing quote): it is refunded (Brynne, 2 Dec 2026), by the code's own path, never by hand: `select billing.refund_due(null, '<psh_>', null, 'ZAR', 'unknown_account', now())`. The billing run sends it in 4.6, and a webhook for it finds this row. Its plan is not given; the owner is told.** A saved card that is gone: the owner adds it again. Unsubscribes and blocked addresses: again, from the logs and Resend.
 
 Then, before any new mail row: `select setval('msg.outbox_id_seq', last_value + 1000000) from msg.outbox_id_seq`, the same for `public.email_queue_id_seq` and `plants.plant_id_seq`.
 (Do this at 2.4 if 3b will be used.) Queue what is due while mail is off: `select public.email_sweep()`, `select billing.outbox_sweep()`. Compare `select id, kind, user_id, created_at from msg.outbox where status = 'queued'`
@@ -382,21 +383,21 @@ with Resend; those that went out: `update msg.outbox set status = 'sent', done_a
 
 #### 3c. Check, both ways, before anything is on **[read]**
 
-- Every Paystack success since T has its reference in `billing.payment_attempts`, status `success`: same count, same total. Every refund and dispute too. Every cancel mail since T: `cancel_at_period_end` is true. Every `account_deleted` mail: no such `auth.users` row.
-- `do $$ begin raise exception '%', billing.run(); end $$` (the error is the answer; it rolls back). Every line of `charges` and `refunds`: look it up in Paystack; made already means one was missed.
-- `do $$ begin perform public.jobs_renew(); raise exception '%', billing.delete_due(); end $$` (rolls the renewal back too): `deleted` holds only plants really due, and `private.history_delete_queue` only plants that should go.
+- Every Paystack success since T has its reference in `billing.payment_attempts`, status `success`, or a `billing.refunds` row `unknown_account`: same count, same total, by reference. Every refund and dispute too. Every cancel mail since T: `cancel_at_period_end` is true. Every `account_deleted` mail: no such `auth.users` row.
+- `do $$ begin raise exception '%', billing.run(); end $$` (the error is the answer; it rolls back). It must not say `busy`; 300 charges means there are more: the rest can't be seen, stop. References in it are new: match each `charge` by its card email and amount, and each refund by its payment, against Paystack since T. Made already means one was missed.
+- `do $$ begin perform public.jobs_renew(); raise exception '% queue %', billing.delete_due(), (select jsonb_agg(plant_id) from private.history_delete_queue); end $$` (rolls the renewal back too): `busy` is empty, `deleted` and the queue hold only plants that should go.
 
 #### 4. On again, in this order. Wrong: turn the last one off.
 
-1. **[B]** Data API on, Paystack key set (dashboard → Edge Functions → Secrets), sign-ups on. The key last: webhooks start. Check: the app opens as the test account; `select billing.alerts()`;
-   no new `unknown_account` in `billing.refunds`. Then [B] Paystack → Webhooks: [retry](https://support.paystack.com/en/articles/10609026) what failed in the window; a repeat is safe. How long Paystack retries by itself was not read in its docs.
-2. **[ok]** `supabase secrets unset JOBS_OFF --remote=$REF`, then `select cron.alter_job(jobid, active := true) from cron.job where jobname = 'job-check'`; within 5 minutes `select until > now() from private.jobs_lease` is true. It stays true from here, so every other job is held by `active` alone: keep the order.
+1. **[B]** Data API and sign-ups on; Paystack key and mail still off, `JOBS_OFF` still on, jobs inactive. The app opens as the test account; paying answers 503. Owners whose account came after T come back here; settle their payments (3b), then 3c again.
+2. **[B]** Paystack key set (dashboard → Edge Functions → Secrets): webhooks start. Check: `select billing.alerts()`; no `unknown_account` in `billing.refunds` that isn't on the list. Then [B] Paystack → Webhooks: [retry](https://support.paystack.com/en/articles/10609026) what failed in the window; a repeat is safe. How long Paystack retries by itself was not read in its docs.
+3. **[ok]** Note `until`. `supabase secrets unset JOBS_OFF --remote=$REF`, then `select cron.alter_job(jobid, active := true) from cron.job where jobname = 'job-check'`; within 5 minutes `until` has moved on and is ahead of now. It stays so from here, so every other job is held by `active` alone: keep the order.
    Reader **[ok]**: `select cron.alter_job(jobid, active := true) from cron.job where jobname in ('reader','reader-watch','plant-now','plant-sync','plant-check','alerts','temps')`.
    Check in 5 minutes: a reading under 5 minutes old per chosen plant; logins by status against 1.1 (SunSynk may refuse a token from before T: those link again).
-3. History **[ok]**: `history`, `history-check`, `history-totals`, `history-trim`, `day-energy`, `grid-off`, `rollup-old-days`, `agg-minute-rollup`, `ensure-partitions`, `purge-cron-log`, `error-mail`.
-4. Mail **[ok]**: look at the queue once more, `NOTIFY_LIVE=1`, then jobs `notify-email`, `notify-push`. Read Resend for 15 minutes.
-5. Last **[ok]**: 3c's two previews again, then `billing-run` (not 04:00 to 06:00 UTC; watch the next morning's run), then `billing-delete`, `history-delete`, `history-delete-slow`. `select count(*) from cron.job where not active` is 0.
-6. [B] Better Stack on. Delete the dump after 30 days. Mail owners who lost something **[ok]**.
+4. History **[ok]**: `history`, `history-check`, `history-totals`, `history-trim`, `day-energy`, `grid-off`, `rollup-old-days`, `agg-minute-rollup`, `ensure-partitions`, `purge-cron-log`, `error-mail`.
+5. Mail **[ok]**: look at the queue once more, `NOTIFY_LIVE=1`, then jobs `notify-email`, `notify-push`. Read Resend for 15 minutes.
+6. Last **[ok]**: 3c's two previews again, then `billing-run` (not 04:00 to 06:00 UTC; watch the next morning's run), then `billing-delete`, `history-delete`, `history-delete-slow`. `select count(*) from cron.job where not active` is 0.
+7. [B] Better Stack on. Delete the dump after 30 days. Mail owners who lost something **[ok]**.
 
 **Readings gap** (T to the reader's return). Fills itself: minutes and extras from the brand for the last 14 days
 (`history-check`, 04:06, 10:06, 16:06, 22:06 UTC, or `select history.check_queue()`), kWh totals, day figures. Doesn't: the raw per-inverter minutes the
@@ -430,7 +431,7 @@ Steps, with a clock: note the clone's ref and the start time.
    `SUPABASE_PROJECT_REF=$CLONE` from that release's commit passes; newest reading within 5 minutes before the backup; row counts of `auth.users`, `billing.accounts`, `billing.subscriptions`,
    `billing.invoices`, `billing.payment_attempts`, `plants.plants`, `plants.login_info` equal production's at that time (compare with Brynne's numbers only; counts, no rows); day partitions there and ahead; foreign keys valid
    (`select count(*) from pg_constraint where not convalidated` as on production); one Vault row decrypts (`select decrypted_secret is not null ... limit 1`: true, never the value). A fail is a finding, not a repeat.
-4. Time B: step 2 to the last check. Time for a real restore = A + step 1 and 2.4 to 4.8 above; note the database size (`pg_database_size`).
+4. Time B: step 2 to the last check. Time for a real restore = A + steps 1 to 4 above; note the database size (`pg_database_size`).
 5. **Delete** the same day: [B] Settings → General → Delete project. Deleting removes its data and
    [its backups](https://supabase.com/docs/guides/platform/backups). Check `supabase projects list` hasn't it; nothing downloaded to the Mac, no dump. Proof goes on SOLAR-751: times, sizes, counts, pass or fail.
 
@@ -441,7 +442,7 @@ Rehearsed 2 Dec 2026 on a throwaway local database (Postgres 17.12, 0323, made-u
 refund, deleted account back, reused mail ids); 3a: the dump loaded whole, after which plans, tries, refunds, seats, events, users, mail rows and the mail id counter were identical to before (8 fingerprints); 3b: a plan, a renewal, a refund, a dispute, a cancel and a delete put back, ending with the same account states and period end and empty `charges` and `refunds`; a new plan with no plants, an upgrade and a card change settled; the stop loop refusing an already stopped database; the partition left-out list; jobs on again; the clone's stop; the two previews; a reverse of 0305 and forward again.
 
 SOLAR-760, same day, local stack with the real edge functions, cron and pg_net, 0336: a normal stack signs up, links and is read; a restored copy (lapsed row) with `JOBS_OFF=1` ran 7 minutes: 1 call, `job-check`, 503,
-a due plant and a queued history kept, `billing-delete` ran and did nothing; secret removed: on after 64 s, all calls back, the queue deleted; a clone beside it ran 400 s: 1 call (`job-check`, 202), its rows
+a due plant and a queued history kept, `billing-delete` ran and did nothing; secret removed: on after 64 s, all calls back, the queue deleted; Run again on the reviewed code (390 s off, then on). A clone beside it ran 400 s: 1 call (`job-check`, 202), its rows
 kept, its row still past, production's renewed. The dump command without the names kept a readings row and a strings row from partitions, with them none. The 0305 reverse keeps `billing-run` at every 3 minutes; forward again gives today's.
 
 Not rehearsed: Supabase's own restore and how long it takes, Data API off and whether the restore keeps it off, the secrets and the edge functions' calls to Paystack (answers were made up), Cloudflare's rollback, function

@@ -53,6 +53,10 @@ Deno.test({ name: "a cron call is answered within 1 s while its 3 s of work runs
     body = "";
     const off = await fetch(url, { method: "POST", headers: fromServer, body: '{"task":"queue"}' });
     await off.body?.cancel();
+    // a call with another of the server's keys too (production's cron sends an sb_secret_ key)
+    const off2 = await fetch(url, { method: "POST", headers: { "x-run-background": "1", Authorization: "Bearer sb_secret_other" }, body: "{}" });
+    await off2.body?.cancel();
+    assertEquals(off2.status, 503);
     Deno.env.delete("JOBS_OFF");
     assertEquals([off.status, body], [503, ""]);
   } finally {

@@ -7,6 +7,7 @@ declare
   cutoff bigint := ((extract(epoch from now())::bigint - p_days * 86400) / 300) * 300;
   made bigint; gone bigint;
 begin
+  if not private.jobs_on() then return jsonb_build_object('off', true); end if;   -- a restored copy keeps its minutes (0336)
   perform private.history_fence();                                         -- 0277
   insert into public.agg_5m
     (plant_id, ts, n, n_poller, n_refill, refill_read,
