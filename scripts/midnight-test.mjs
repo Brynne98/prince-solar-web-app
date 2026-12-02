@@ -20,7 +20,7 @@ const eq = (name, got, want) => {
 
 // One device: the true (server's) time t, the device clock's lead, its zone, the plant's zone.
 // mono: the timers' clock, which stands still while the device sleeps.
-async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = -5 * MIN, standalone = false, zone = null, firstRead = 20000, buildLag = 3000, slowDay = false }) {
+async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = -5 * MIN, standalone = false, zone = null, firstRead = 20000, buildLag = 3000, slowDay = false, onAuth = null }) {
   let t = midnight + start, mono = 0, id = 0, hidden = false, net = { wait: 40, fail: false };
   const timers = new Map(), listeners = {};
   const env = { asks: [], net };
@@ -48,7 +48,7 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
     const day = ymd(t), k = day === before ? 288 : t >= at + firstRead ? Math.floor((t - at) / (5 * MIN)) + 2 : 0;
     return { date: day, ...(k ? { pv: Array(k).fill(1), load: Array(k).fill(1), peak: {} } : { approx: true }) };
   };
-  globalThis.sbStub = { auth: { onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; } },
+  globalThis.sbStub = { auth: { onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
     rpc: (fn) => new Promise((res) => {
       env.asks.push(fn);
       const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
@@ -182,6 +182,13 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   eq('... and no day of its own', d.app.plantNow.day, null);
 }
 {
+  // a slow answer's own bounds: late by at most the reply's way back, never early; a better one mends it
+  const mod = await import('../public/plant-day.mjs').catch(() => ({})), sc = mod.createServerClock?.(() => 0);
+  sc?.heard(1000, 0, 9000); eq('a first answer 9 s on its way back: not early', sc?.now(), -8000);
+  sc?.heard(1000, 0, 100); eq('... the next answer mends it', sc?.now(), 900);
+  sc?.heard(3000, 0, 9000); eq('... a slow one later leaves it', sc?.now(), 900);
+  eq('a 25 hour day', [mod.plantDay?.({ day: '2027-04-04', nextMidnight: RealDate.UTC(2027, 3, 4, 14) / 1000, tz: 'Australia/Sydney' }, RealDate.UTC(2027, 3, 4, 13, 59)),
+    mod.plantDay?.({ day: '2027-04-04', nextMidnight: RealDate.UTC(2027, 3, 4, 14) / 1000, tz: 'Australia/Sydney' }, RealDate.UTC(2027, 3, 4, 14))], ['2027-04-04', '2027-04-05']);
   const { createServerClock, plantDay } = await import('../public/plant-day.mjs').catch(() => ({}));
   const c = createServerClock?.(() => 5000);
   eq('no server time yet: the device\'s', c?.now(), 5000);
@@ -189,6 +196,19 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   eq('an answer without a time changes nothing', c?.now(), 5000);
   eq('no answer: no day', plantDay?.(null, 5000), null);
   eq('no time zone in the answer: the next day', plantDay?.({ day: '2026-12-31', nextMidnight: 100 }, 100000), '2027-01-01');
+}
+// a clock moved forward just before midnight and put back: yesterday again until its midnight, with its figures
+{
+  const d = await device({ midnight: JHB, start: -10 * MIN });
+  d.lead(20 * MIN); await d.advance(100); d.lead(0); await d.advance(2 * MIN);
+  eq('a clock moved and put back: yesterday, with its figures', [d.shown().day, d.shown().pv], [d.days.before, 30]);
+}
+// signed out: the last plant's day goes
+{
+  let out = null;
+  const d = await device({ midnight: JHB, onAuth: (f) => { const p = out; out = (e) => { p?.(e); f(e); }; } });
+  out('SIGNED_OUT');
+  eq('signed out: no day kept', d.app.plantNow.day, null);
 }
 // yesterday's holes do not draw on the new day's empty graph
 {

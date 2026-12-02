@@ -11,6 +11,7 @@ export function createServerClock(device) {
   let lead = null;
   return {
     now: () => device() + (lead || 0),
+    known: () => lead != null,
     heard(stamp, sent, got) {
       if (!Number.isFinite(stamp)) return;
       const lo = stamp - got, hi = stamp - sent;

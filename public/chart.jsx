@@ -16,6 +16,7 @@ import React from 'react';
 import { usePopover } from './app.jsx';
 import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtPower, shiftDate } from './components.jsx';
 import { dayFor, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
+import { serverClock } from './plant-day.mjs';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
   const ref = React.useRef(null);
@@ -170,7 +171,8 @@ export function DateBar({ pick, earliest, locked, children }) {
       <div className={'hv-datebox' + (open ? ' open' : '')} ref={box}>
         <button type="button" className="hv-datepick" disabled={locked} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(o => !o)}>
           <CalIcon />
-          <span className="hv-dateface">{dayFace(date, todayStr)}</span>
+          {/* loading, no server time yet: the date's room, not the device's date (SOLAR-769) */}
+          <span className="hv-dateface" style={locked && !serverClock.known() ? { visibility: 'hidden' } : undefined}>{dayFace(date, todayStr)}</span>
         </button>
         <button className="hv-today hv-today-in" disabled={!toLatest} onClick={() => toLatest && setDate(latest)}>Today</button>
         {open && <CalendarPop date={date} todayStr={todayStr} earliest={earliest} days={days} onPick={setDate} onClose={close} />}
@@ -601,6 +603,8 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   const pastDay = !isToday && picked && picked.date === date ? picked.data : null;
   const loading = !isToday && !pastDay;
   React.useEffect(() => setHover(null), [date]);
+  // the plant's midnight: no range dragged on yesterday's graph
+  React.useEffect(() => { setSel(null); setDrag(null); dragRef.current = null; }, [todayStr]);
 
   const toggle = k => setVis(v => ({ ...v, [k]: !v[k] }));
 
@@ -800,7 +804,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
 
   // Totals over a drag-selected time range (energy = ∫ power dt across the points).
   function rangeSummary() {
-    if (!sel || !hasData) return null;
+    if (!sel || !hasData || !pts[sel[1]]) return null; // a new day's empty graph has no such range
     const [a, b] = sel;
     let gen = 0, cons = 0, gImp = 0, gExp = 0, bChg = 0, bDis = 0;
     for (let i = a; i <= b && i < raw.length; i++) {
