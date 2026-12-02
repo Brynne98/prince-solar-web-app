@@ -1367,6 +1367,8 @@ begin
   perform pg_temp.old_yearly(a, pg_temp.t(2));
   r := billing.switch_interval(a, 'year', pg_temp.t(3));
   perform pg_temp.eq('Y2 an old booking, tapped on an old page: stays', r->>'next_interval', 'year');
+  r := billing.downgrade(a, 'home', null, '{}', pg_temp.t(4));
+  perform pg_temp.eq('Y2 an old booking: an undo with no interval leaves it', r->>'next_interval', 'year');
   perform pg_temp.ok('Y2 an old booking: charged on its date', pg_temp.job(a, pe, null) is not null);
   perform pg_temp.ok('Y2 ... a year from the old billing date, full price', (select i.amount_minor = p.amount_minor and i.interval = 'year'
       and i.period_start = pe and i.period_end = pe + interval '1 year'
