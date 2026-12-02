@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION billing.upgrade(p_account uuid, p_plan text, p_extra_places integer, p_plants bigint[], p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text, p_interval text DEFAULT NULL::text)
+CREATE OR REPLACE FUNCTION billing.upgrade(p_account uuid, p_plan text, p_extra_places integer, p_plants bigint[], p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text, p_interval text DEFAULT NULL::text, p_due integer DEFAULT NULL::integer)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -52,6 +52,10 @@ begin
   pr := billing.price_keeping_offer(p_plan, a.market, iv, s.offer, p_at);
   new_amt := pr.amount_minor + extras * pr.extra_place_minor;
   due := billing.upgrade_due(s, m, new_amt, iv, p_at);
+  -- the sum the owner was shown (0: nothing to pay): never another one (SOLAR-763)
+  if p_due <> (case when due < m.min_charge_minor then 0 else due end) then
+    raise exception 'price changed' using errcode = '22023';
+  end if;
   -- the same plan keeps the plants it has, whatever the page sent
   want := case when same then array(select plant from billing.seats where account = p_account and closed_at is null order by 1)
                else billing.final_choice(p_account, p_plants, pl.places + extras + billing.grant_places(p_account, p_at)) end;

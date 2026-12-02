@@ -2,7 +2,8 @@
 // lives in the database (migrations 0240-0245, schema `billing`, reached through
 // public.billing_v2); this only talks to Paystack and reports each answer back.
 //
-//   POST /billing/pay      the signed-in user, { plan, period?, plants, newCard? }:
+//   POST /billing/pay      the signed-in user, { plan, period?, plants, newCard?, due? } (due: the
+//                          sum shown; another sum now: { quote }, nothing charged):
 //                          a first plan or a restart (start_checkout) when no plan runs, else
 //                          an upgrade (at period: monthly to yearly starts the year now, the same plan too). A restart first asks Paystack about card pages on the last
 //                          renewal: one paid before the plan ended brings it back instead (SOLAR-644).
@@ -46,6 +47,7 @@ const TESTER_EMAILS = Deno.env.get("TESTER_EMAIL_PATTERN") ?? "";
 type Tx = Record<string, unknown> & { status?: string; reference?: string };
 type Charge = { reference: string; amount_minor: number; currency: string; auth_ref?: string; auth_email?: string };
 type Applied = { action: string; status?: string; kind?: string; refund?: string | null; refund_minor?: number | null; reason?: string; declined?: boolean;
+  refund_also?: { refund: string; reference: string; amount_minor: number | null }[];
   hard?: boolean; pay_url?: string; user?: string | null; days_since_plan?: number | null };
 
 /** Paystack's HTTP status; 0 when no answer came (timeout, network). */
@@ -108,6 +110,11 @@ async function report(reference: string, tx: Tx): Promise<Applied> {
       noteError(`payment_${r.reason ?? "not_applied"}`, new Error(`${reference}: ${r.reason}: refunding`), { ref: reference });
     }
     await sendRefund(r.refund, reference, r.refund_minor);
+  }
+  // a renewal charged meanwhile, sent back because the year was paid first (SOLAR-762)
+  for (const x of r.refund_also ?? []) {
+    console.error(`billing ${x.reference}: renewal refunded, the year was paid first (${reference})`);
+    await sendRefund(x.refund, x.reference, x.amount_minor);
   }
   const at = new Date().toISOString();
   if (r.user && r.action === "failed" && r.declined) {
@@ -362,7 +369,9 @@ serve("billing", async (req) => {
     else {
       const st = await bill<{ state: string; plan: string | null }>("account_state", { user: user.id });
       // extra places are never sold here: room above Family is set by hand (SOLAR-683)
-      const args = { user: user.id, plan: String(body.plan ?? ""), plants: ids(body.plants) };
+      const args = { user: user.id, plan: String(body.plan ?? ""), plants: ids(body.plants),
+        // the sum the review showed; another one is not charged (SOLAR-763)
+        due: Number.isSafeInteger(body.due) ? body.due : null };
       // the interval the plans pop-up showed: monthly to yearly starts the year now (SOLAR-675)
       if (st.plan && (st.state === "active" || st.state === "past_due")) inv = await bill("upgrade", { ...args, interval: interval(body.period) });
       else {
@@ -378,6 +387,10 @@ serve("billing", async (req) => {
       }
     }
   } catch (e) {
+    // the sum moved since the review (midnight, the plan ended): nothing is charged, the new one is shown
+    if (/price changed/.test(e instanceof Error ? e.message : "")) {
+      return json({ quote: await bill("quote", { user: user.id, plan: String(body.plan ?? ""), interval: interval(body.period) }) }, 200, cors);
+    }
     return refused(e);
   }
   if (inv.status === "waived") return json({ status: "applied", waived: true }, 200, cors);

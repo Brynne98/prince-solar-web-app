@@ -52,7 +52,8 @@ T.renewal = async () => {
     check(`R3.${want}`, `retry count after +${d} days`, tries() === want, { tries: tries(), want });
   }
   check('R3m', 'one payment failed email per failed retry (B23)', count(mails(b), 'payment_failed') === 4, mails(b));
-  L.shift(b, '1 day 1 hour'); await runFor(); await runFor();
+  // the plan ends at the end of the local day 15 (past_due_cutoff): 16 days on, whatever the hour
+  L.shift(b, '2 days 1 hour'); await runFor(); await runFor();
   st = L.state(b);
   check('R4', 'day 15 ends the plan as if cancelled (B13)', st.state === 'ended' && sub(b).st === 'ended', { state: st.state, sub: sub(b) });
   await L.mail();
@@ -115,7 +116,8 @@ T.pending = async () => {
   const al = q(`select public.billing_jobs('alerts','{}'::jsonb)`);
   check('P3c', 'pending past 24 h alerts attempt_pending (B16)', al.includes('attempt_pending') && al.includes(ref), al.slice(0, 300));
   const charges0 = (await mock('/stats')).charges;
-  L.shift(a, '15 days'); await runFor(); await runFor();
+  // the pending charge holds the plan 24 h past the end of day 15 (renewal_hold): 17 days on, whatever the hour
+  L.shift(a, '16 days'); await runFor(); await runFor();
   check('P3d', 'day 15 still ends the plan while the charge is pending (B16)', L.state(a).state === 'ended', { st: L.state(a).state, s: sub(a) });
   // the late success of a charge made before the end brings the plan back, with no second charge
   await mock('/settle', { reference: ref, status: 'success' });
@@ -184,6 +186,36 @@ T.changes = async () => {
   await L.mail();
   check('C6m', 'change undone email once', count(mails(f), 'change_undone') === 1, mails(f));
   check('C6', 'booking the current plan again undoes a booked downgrade (app: undo)', !sub(f).next_price, { up, before: sv, after: sub(f) });
+
+  // the sum shown and another one now: nothing charged, the new quote back, on the same plan and a bigger one (SOLAR-763)
+  for (const [k, plan] of [['same', 'home'], ['bigger', 'family']]) {
+    const s7 = await paid('sum-' + k);
+    L.shift(s7, '10 days');
+    const body = { plan, period: 'yearly', plants: L.plantIds(s7) }, shown = L.quote(s7, plan, 'year').due_minor;
+    const charges0 = (await mock('/stats')).charges;
+    L.shift(s7, '1 day');       // midnight
+    const r7 = await L.pay(s7, { ...body, due: shown });
+    check(`S763.${k}`, 'another sum than shown: the new quote, no bill, no charge', r7.status === 200 && r7.quote?.due_minor > shown
+      && sub(s7).iv === 'month' && !L.rows(s7).inv.some((x) => x.kind === 'upgrade') && (await mock('/stats')).charges === charges0, { r7, shown });
+    const r8 = await L.pay(s7, { ...body, due: r7.quote?.due_minor });
+    check(`S763.${k}b`, 'the new sum shown, then paid: charged exactly that', r8.status === 'applied' && lastInv(s7).amt === r7.quote?.due_minor, { r8, i: lastInv(s7) });
+  }
+  // a year paid in the month and heard after the renewal went: the renewal goes back at once (SOLAR-762)
+  const h7 = await paid('late');
+  const pe7 = () => q(`select extract(epoch from period_end) from billing.subscriptions where account='${L.acc(h7)}'`);
+  L.shift(h7, '1 month'); q(`update billing.subscriptions set period_end = now() + interval '3 seconds' where account='${L.acc(h7)}'`);
+  const pg7 = await L.pay(h7, { plan: 'home', period: 'yearly', plants: [], newCard: true });
+  const paidAt = new Date().toISOString();
+  await L.run();
+  while (Number(pe7()) * 1000 > Date.now()) await new Promise((r) => setTimeout(r, 300));
+  q(`update billing.payment_attempts set claimed_until = now() - interval '1 minute' where reference='${pg7.reference}'`);
+  await L.verify(h7, pg7.reference); await runFor();         // the page says abandoned; the month is charged
+  const month7 = L.rows(h7).inv.find((x) => x.kind === 'renewal');
+  const h8 = await L.hook({ event: 'charge.success', data: { ...(await mock('/settle', { reference: pg7.reference, auth: `AUTH_ok_${h7}` })).data, paid_at: paidAt } });
+  const rf7 = L.rows(h7).refunds || [];
+  check('S762', 'the year is honoured from its payment; the month charged meanwhile is refunded, once', h8.status === 200 && month7?.st === 'paid'
+    && sub(h7).iv === 'year' && sub(h7).st === 'active' && new Date(sub(h7).ps).getTime() === new Date(paidAt).getTime()
+    && rf7.length === 1 && rf7[0].amt == null && rf7[0].st !== 'due', { h8, month7, s: sub(h7), rf7 });
 
   // stale quote: an upgrade page opened, then the plants change, then the page is paid
   const g = await paid('stale', 'home', 'monthly', 2);

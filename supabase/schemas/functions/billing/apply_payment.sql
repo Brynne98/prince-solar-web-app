@@ -17,7 +17,10 @@ declare
   paid timestamptz;
   revive boolean := false;
   made timestamptz;
-  left_minor bigint;
+  year boolean;      -- an upgrade that starts a year at the payment (billing.year_now)
+  renewals int := 0; -- what the renewal did to the account's version since that upgrade's bill
+  ren record;
+  back jsonb := '[]';
   msg text := coalesce(p_tx->>'gateway_response', p_tx->>'message', p_tx->>'status');
 begin
   -- on hold for the way back (billing.pause_payments): nothing is applied; the caller answers
@@ -101,6 +104,18 @@ begin
                   and not exists (select 1 from billing.invoices x where x.account = a.id and x.kind = 'owed' and x.id <> inv.id
                                      and (x.status = 'open' or x.paid_at > s.ended_at))
                 else false end;
+    -- A year paid inside the month and heard after it (SOLAR-762): the owner has what was paid for.
+    -- The month's renewal may have moved the account meanwhile (failed, waiting, paid): only that is
+    -- allowed for, so any change of the owner's still sends the payment back.
+    year := inv.kind = 'upgrade' and inv.period_key like '%@%';
+    if year then
+      select count(*) into renewals from billing.account_events e
+       where e.account = a.id
+         and e.id > (select max(u.id) from billing.account_events u
+                      where u.account = a.id and u.kind = 'upgrade' and u.after->>'invoice' = inv.id::text)
+         and (e.kind in ('renewal_failed', 'renewal_pending')
+              or (e.kind = 'payment_applied' and e.after->>'kind' = 'renewal'));
+    end if;
     why := case
       when (p_tx->>'amount')::bigint is distinct from att.amount_minor
            or upper(p_tx->>'currency') is distinct from att.currency then 'wrong_amount'
@@ -114,7 +129,7 @@ begin
       -- back, and the job charges the renewal once the money taken back is paid
       when inv.kind = 'renewal' and exists (select 1 from billing.invoices x where x.account = a.id
                                                and x.kind = 'owed' and x.status = 'open') then 'owed_first'
-      when inv.kind in ('purchase', 'upgrade') and inv.expected_version is distinct from a.version then 'stale'
+      when inv.kind in ('purchase', 'upgrade') and inv.expected_version + renewals is distinct from a.version then 'stale'
       -- the clock wins: a plan past its cancel date or day 15 is over even if the job has not run
       when inv.kind = 'purchase' and (billing.account_status(a.id, paid)).sub is not null then 'stale'
       when revive then null
@@ -127,32 +142,15 @@ begin
            and (paid at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
                <> (inv.created_at at time zone (select mk.default_time_zone from billing.markets mk where mk.code = a.market))::date
         then 'stale'
-      when inv.kind = 'upgrade' and (s.period_start <> inv.period_start or inv.period_end <= paid or inv.period_end <= p_at
-             or exists (select 1 from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
-                           and x.status <> 'void' and x.period_start >= inv.period_end)) then 'stale'
+      -- paid inside its period, whenever it is heard (SOLAR-762)
+      when inv.kind = 'upgrade' and (inv.period_end <= paid or (s.period_start <> inv.period_start and not year)) then 'stale'
       when inv.kind = 'renewal' and s.period_end <> inv.period_start then 'duplicate'
     end;
     if why is not null then
       update billing.payment_attempts set status = 'not_applied', settled_at = p_at, claimed_until = null,
                                           gateway_response = msg, verified_processing = false,
                                           verify_unanswered_at = null where id = att.id;
-      -- a refund of ours already on record for this try is the one (one made by hand is not:
-      -- the rest goes back too): never a second, and no refund id
-      -- back, so the caller sends nothing (one still owed goes with the daily job's refunds)
-      rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason <> 'manual')
-                  then billing.refund_due(att.id, att.reference, a.id, att.currency, why, p_at) end;
-      -- what a hand refund already sent back is not asked for twice: the rest, or nothing
-      left_minor := att.amount_minor - (select coalesce(sum(rf.amount_minor), 0) from billing.refunds rf
-                                         where rf.attempt = att.id and rf.reason = 'manual' and rf.status <> 'failed');
-      if rid is not null and left_minor < att.amount_minor then
-        if left_minor > 0 then
-          update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
-        else
-          update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
-           where id = rid and status = 'due';
-          rid := null;
-        end if;
-      end if;
+      rid := billing.refund_rest(att, a.id, why, p_at);
       if a.id is not null then
         perform billing.log_event(a.id, p_at, 'paystack', 'payment_refunded', null,
                                   jsonb_build_object('invoice', inv.id, 'reference', att.reference), why);
@@ -174,7 +172,25 @@ begin
     case inv.kind
       when 'purchase' then perform billing.apply_purchase(inv, paid);
       when 'renewal' then perform billing.apply_renewal(inv, paid);
-      when 'upgrade' then perform billing.apply_upgrade(inv, paid);
+      when 'upgrade' then
+        -- the renewal of the period it was bought in gives way: not charged, or sent back when it
+        -- was. An old plan's renewal is billed again at the new plan's price.
+        for ren in select * from billing.invoices x where x.subscription = s.id and x.kind = 'renewal'
+                      and x.status in ('open', 'paid') and x.period_start >= inv.period_end loop
+          if ren.status = 'open' then
+            perform billing.replace_card_pages(array[ren.id], p_at);
+            update billing.invoices set status = 'void' where id = ren.id;
+          else
+            back := back || (select coalesce(jsonb_agg(jsonb_build_object('refund', z.rid, 'reference', z.reference,
+                                      'amount_minor', (select amount_minor from billing.refunds where id = z.rid))), '[]')
+                               from (select pa.reference, billing.refund_rest(pa, a.id, 'stale', p_at) as rid
+                                       from billing.payment_attempts pa where pa.invoice = ren.id and pa.status = 'success') z
+                              where z.rid is not null);
+            perform billing.log_event(a.id, p_at, 'paystack', 'payment_refunded', null,
+                                      jsonb_build_object('invoice', ren.id), 'the year was paid first');
+          end if;
+        end loop;
+        perform billing.apply_upgrade(inv, paid);
       when 'owed' then perform billing.apply_owed(inv, paid, made, revive);
       else rid := billing.refund_due(att.id, att.reference, a.id, att.currency, 'card_check', p_at);
     end case;
@@ -186,7 +202,7 @@ begin
     perform billing.log_event(a.id, p_at, 'paystack', 'payment_applied', null,
                               jsonb_build_object('invoice', inv.id, 'kind', inv.kind, 'amount', att.amount_minor,
                                                  'reference', att.reference, 'paid_at', paid, 'revived', revive));
-    return jsonb_build_object('action', 'applied', 'kind', inv.kind, 'refund', rid);
+    return jsonb_build_object('action', 'applied', 'kind', inv.kind, 'refund', rid, 'refund_also', back);
   end if;
 
   if txs in ('abandoned', 'not_found') then

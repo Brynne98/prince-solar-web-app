@@ -120,6 +120,7 @@
     "supabase/schemas/functions/billing/record_refund.sql",
     "supabase/schemas/functions/billing/record_refund_event.sql",
     "supabase/schemas/functions/billing/refund_due.sql",
+    "supabase/schemas/functions/billing/refund_rest.sql",
     "supabase/schemas/functions/billing/run.sql"
    ]
   },

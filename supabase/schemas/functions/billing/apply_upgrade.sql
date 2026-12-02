@@ -36,12 +36,13 @@ begin
      where id = s.id;
   end if;
   -- another interval now: monthly to yearly (billing.year_now) runs yearly from the payment, on a
-  -- new billing day
-  if p_inv.interval is distinct from s.interval then
+  -- new billing day. By the bill, not the plan: the plan may have renewed, or fallen due, before
+  -- the payment was heard (SOLAR-762)
+  if p_inv.interval is distinct from s.interval or p_inv.period_key like '%@%' then
     select mk.* into m from billing.markets mk where mk.code = a.market;
     day := extract(day from p_at at time zone m.default_time_zone)::int;
     update billing.subscriptions
-       set interval = p_inv.interval, next_price = null,
+       set interval = p_inv.interval, next_price = null, status = 'active', past_due_since = null,
            billing_day = day, period_start = p_at,
            period_end = billing.add_period(p_at, p_inv.interval, day, m.default_time_zone)
      where id = s.id

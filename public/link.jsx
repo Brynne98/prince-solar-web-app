@@ -364,27 +364,32 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
   paying = true;
   try {
     const stop0 = working(AT.pay.checking);
-    let q;
+    let q, r;
     try { q = await fetchPlanQuote(plan, interval); } finally { stop0(); }
-    // the plan changed in another tab, so this isn't a payment any more: show how things stand
-    if (q.kind !== 'purchase' && q.kind !== 'upgrade') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
     const saved = !!acct.card && !newCard;
-    if (saved) {
-      const ok = await askReview(AT.quoteReview(acct, q), AT.cardLine(acct));
-      window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
-      if (!ok) return;
-    }
-    const stop = working(saved ? AT.pay.taking : AT.pay.opening);
-    const before = fetchAccountState().catch(() => null);
-    let r;
-    try {
-      r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved }, PAY_WAIT)
-        .catch(e => (e.message === 'timed out' ? payLanded(before) : Promise.reject(e)));
-      if (r.status === 'failed') {
-        toast(AT.pay.declined, { error: true });
-        r = await billingCall('pay', { plan, period: interval, plants, newCard: true });
+    for (;;) {
+      // the plan changed in another tab, so this isn't a payment any more: show how things stand
+      if (q.kind !== 'purchase' && q.kind !== 'upgrade') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
+      if (saved) {
+        const ok = await askReview(AT.quoteReview(acct, q), AT.cardLine(acct));
+        window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
+        if (!ok) return;
       }
-    } finally { if (!r?.url && r?.status !== 'applied') stop(); }   // a new page is on its way: keep it up
+      const stop = working(saved ? AT.pay.taking : AT.pay.opening);
+      const before = fetchAccountState().catch(() => null);
+      r = null;
+      try {
+        // the sum shown goes along: another one now is not charged, its quote comes back (SOLAR-763)
+        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(saved ? { due: q.due_minor } : {}) }, PAY_WAIT)
+          .catch(e => (e.message === 'timed out' ? payLanded(before) : Promise.reject(e)));
+        if (r.status === 'failed') {
+          toast(AT.pay.declined, { error: true });
+          r = await billingCall('pay', { plan, period: interval, plants, newCard: true });
+        }
+      } finally { if (!r?.url && r?.status !== 'applied') stop(); }   // a new page is on its way: keep it up
+      if (!r.quote) break;
+      q = r.quote;
+    }
     if (r.url) {
       window.track('checkout_opened', { plan, period: interval });
       try { paidEvent ? sessionStorage.setItem(PAID_EVENT, JSON.stringify(paidEvent)) : sessionStorage.removeItem(PAID_EVENT); } catch (e) {}
