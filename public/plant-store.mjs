@@ -6,8 +6,10 @@
 // plant with nothing on screen yet shows its figures before the rest land (SOLAR-722).
 // Plain JS with its timers and fetches passed in, so scripts/plant-store-test.mjs runs it in node.
 import { minuteMissing, RETRY_MS } from './live-retry.mjs';
+import { plantDay, serverClock } from './plant-day.mjs';
 
 export const MERGE_MS = 300;
+const DAY_CHECK_MS = 10000;
 // The plant's own second past the minute, 12-42 s: every device on one plant asks together,
 // different plants ask at different moments (SOLAR-70).
 export const plantSecond = (id) => 12000 + ((Number(id) || 0) * 7919 % 31) * 1000;
@@ -76,8 +78,9 @@ export function createClock(env) {
   };
 }
 
-// The browser's time and timers, and its clock, shared by the store and the logins' re-read (link.jsx).
-export const browser = { now: () => Date.now(), setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t),
+// The time (the server's, SOLAR-769: the plant's day and the minute's ask follow it, not the device's
+// clock) and the browser's timers and clock, shared by the store and the logins' re-read (link.jsx).
+export const browser = { now: serverClock.now, setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t),
   visible: () => document.visibilityState === 'visible' };
 export const pageClock = createClock({ ...browser, listen: (ev, fn) => {
   const at = ev === 'online' ? window : document;
@@ -107,13 +110,14 @@ export function watchRelease(clock, io) {
 
 // io: snapshot(), day(), notifs(), states() (promises); isStale(e); freshMs;
 // thin(state) (today has no line yet:
-// ask its series each minute); turnDay(day) (the new day's empty series, at the plant's
-// midnight, D2); saved(snap); now, setTimeout, clearTimeout, visible.
+// ask its series each minute); setDay(day) (the plant's day, told as the page turns to it);
+// emptyDay(day) (that day's empty series, D2); saved(snap); now (the server's time), setTimeout,
+// clearTimeout, visible.
 export function createPlantStore(io, clock) {
   const fresh = () => ({ snap: null, today: null, err: null, turned: null });
   let s = { plant: null, ...fresh(), notifs: null, states: null, busy: 0, rk: 0 };
   const subs = new Set(), updates = new Set();
-  let want = null, merge = null, running = false, retry = null, midnight = null, midKey = null, offClock = null;
+  let want = null, merge = null, running = false, retry = null, midnight = null, shown = null, offClock = null;
   // gen: plant changes (a late answer is refused); life: sign-outs; turns: plant midnights
   let gen = 0, life = 0, turns = 0, fails = 0, dayTries = 0;
   const set = (patch) => { s = { ...s, ...patch }; subs.forEach(f => f()); };
@@ -147,8 +151,8 @@ export function createPlantStore(io, clock) {
     if (liveAsk && !s.snap) liveAsk.then(r => {
       if (!r.v || my !== gen || s.snap) return;
       early = true; io.saved(r.v);
-      set({ snap: r.v, err: null, ...(w.rk ? { rk: s.rk + 1 } : {}) });
-      armMidnight();
+      set({ snap: r.v, err: null, ...dayPatch(r.v), ...(w.rk ? { rk: s.rk + 1 } : {}) });
+      checkDay();
     });
     const [live, day, notifs, states] = await Promise.all([liveAsk, ask(w.day, io.day),
       ask(w.notifs, io.notifs), ask(w.states, io.states)]);
@@ -162,7 +166,9 @@ export function createPlantStore(io, clock) {
     if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; io.saved(live.v); }
     else if (failed) { fails += 1; if (w.spin || fails >= 2) patch.err = live.e.message || 'failed'; }
     // a series asked for before the plant's midnight is yesterday's
-    if (day?.v && turn === turns) patch.today = day.v;
+    const series = day?.v && turn === turns ? day.v : null;
+    if (live?.v || s.snap) Object.assign(patch, dayPatch(live?.v || s.snap, series));
+    else if (series) patch.today = series;
     if (notifs?.v) patch.notifs = notifs.v;
     if (states?.v) patch.states = { at: io.now(), ...Object.fromEntries(states.v.map(r => [r.id, r])) };
     if (w.rk && !early) patch.rk = s.rk + 1;
@@ -177,24 +183,39 @@ export function createPlantStore(io, clock) {
       else if (dayTries < 3) { dayTries += 1; later(8000); }
       // the minute's ask found the minute before: once more 5 s later, then the next minute (R22)
       if (w.minute && !behind && minuteMissing(live.v.lastReading, live.v.updated, io.freshMs)) later(RETRY_MS);
-      armMidnight();
+      checkDay();
     } else if (failed && fails <= 3) later(10000); // a tablet waking: wifi may still be on its way
     updates.forEach(f => f(w));
     if (want && !merge) merge = io.setTimeout(run, 0);
   }
 
-  // D2: at the plant's midnight (the server's, D1) today's figures turn to a dash and the day
-  // graph to an empty 00:00 to 24:00 day at once; the first new-day reading fills them in.
-  function armMidnight() {
-    const st = s.snap?.state || {}, at = st.nextMidnight, day = st.day;
-    if (!at || !day || midKey === at + day) return;
-    midKey = at + day;
+  // The day on screen and what goes with it, for an answer about to show (SOLAR-769): every commit
+  // goes through here, so the day, today's figures and the graph turn together on every device. The
+  // graph is that day's series, or at the turn and while a sending plant has no reading yet the
+  // empty 00:00 to 24:00 day (D2), never a skeleton and never yesterday's. null: the first load's.
+  function dayPatch(snap, series) {
+    const st = snap.state || {}, now = io.now(), day = plantDay(st, now);
+    const past = !!st.nextMidnight && now >= st.nextMidnight * 1000;
+    const fit = [series, s.today].find(d => d && (!day || !d.date || d.date === day));
+    const empty = day && (series || s.today || past || todayBehind(st));
+    if (day !== shown) { shown = day; io.setDay(day); }
+    return { turned: past ? st.nextMidnight : s.turned, today: fit || (empty ? io.emptyDay(day) : null) };
+  }
+  // The plant's midnight: looked at again every 10 s, as a timer stops while the device sleeps and
+  // its clock can be moved, and at the midnight itself.
+  function checkDay() {
     io.clearTimeout(midnight);
-    midnight = io.setTimeout(() => { turns += 1; set({ turned: at, today: io.turnDay(day) }); request('retry', { now: 1 }); },
-      Math.max(0, at * 1000 - io.now()) + 50);
+    const st = s.snap?.state || {}, now = io.now();
+    if (!st.day || !st.nextMidnight) return;
+    const left = st.nextMidnight * 1000 - now;
+    midnight = io.setTimeout(checkDay, left > 0 ? Math.min(left, DAY_CHECK_MS) : DAY_CHECK_MS);
+    if (plantDay(st, now) === shown) return;
+    turns += 1;
+    set(dayPatch(s.snap));
+    request('retry', { now: 1 });
   }
   const forget = () => {
-    gen += 1; want = null; running = false; fails = 0; dayTries = 0; midKey = null;
+    gen += 1; want = null; running = false; fails = 0; dayTries = 0; shown = null;
     [merge, retry, midnight].forEach(t => io.clearTimeout(t)); merge = null;
   };
 
@@ -217,6 +238,7 @@ export function createPlantStore(io, clock) {
       if (offClock) return;
       offClock = clock.on(b => {
         if (s.plant == null) return;
+        checkDay(); // asleep over the plant's midnight: the day turns before the ask
         // the clock merged its beat already
         if (b.kind === 'wake') request('wake', { now: 1, minute: b.tick ? 1 : 0 });
         else request(b.fifth ? 'fifth' : 'tick', { now: 1, day: b.fifth || io.thin(s) ? 1 : 0 });

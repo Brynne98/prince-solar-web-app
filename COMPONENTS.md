@@ -39,7 +39,7 @@ Look and feel (sizes, colours, radii) is in `DESIGN.md`. This file is about code
 | `SkelLine` | A one-line text skeleton: `w`, `h`, `max`. |
 | `LockIcon` | The lock beside a locked plant's name. |
 
-Formatting and dates (also `components.jsx`). The plant's today is `plantNow.day`, the server's; never the viewer's clock:
+Formatting and dates (also `components.jsx`). The plant's today is `plantToday()` (data.jsx), never the viewer's clock:
 
 | Name | Gives |
 |---|---|
@@ -48,7 +48,7 @@ Formatting and dates (also `components.jsx`). The plant's today is `plantNow.day
 | `fmtMoney`, `fmtMoneySmart`, `moneySymbol` | Money in the user's currency. |
 | `fmtTime`, `fmtPlantTime`, `plantHour` | Times, in the plant's time zone where it matters. |
 | `fmtDuration(mins)` | "2h 5m", "12 min". |
-| `plantDateStr(tz, d)` | Today, or `d`, as `YYYY-MM-DD` at the plant (`tz`, e.g. `plantNow.tz`); local time when `tz` is unknown. Every day picker opens on it. |
+| `plantDateStr(tz, d)` (`plant-day.mjs`) | `d` as `YYYY-MM-DD` at the plant (`tz`, e.g. `plantNow.tz`); local time when `tz` is unknown. Today is `plantToday()`, not this. |
 | `shiftDate(s, days)` | A `YYYY-MM-DD` moved by whole days. |
 | `dayText(s, opts)` | A `YYYY-MM-DD` as "Mon 3 Nov", or with your own `Intl` options. |
 | `plantLabel(p)` | A plant's name, or "Plant 123". |
@@ -137,7 +137,12 @@ store with one clock (`plant-store.mjs`, SOLAR-707): `store.request(reason)` (ap
 ask, `store.need(period)` for a period's rows, `useUpdates(fn)` for a page with answers of its own
 that should ask again after each update, `requestStates()` for the plant states, `pageClock.on(fn)`
 for anything outside the store that follows the minute and coming back (the logins' re-read).
-Asks within 300 ms are one update, committed at once. No screen adds its own interval or
+Asks within 300 ms are one update, committed at once. The plant's day is one rule (`plant-day.mjs`, SOLAR-769): `plantDay(answer, time)`, at the server's time
+(`serverClock`, set from each answer's stamp; the store's `now`), in the plant's zone. The store turns
+the page at the plant's midnight and tells `plantNow.day`; read the day with `plantToday()` and the
+time, where a day or a reading's age is decided, from `serverClock.now()`. The phone apps use this file.
+Tested in `scripts/midnight-test.mjs`.
+No screen adds its own interval or
 `visibilitychange` listener for readings (`npm test` refuses one). Tested in `scripts/plant-store-test.mjs`.
 `watchRelease(clock, io)` reloads a page left open across a release (SOLAR-709), signed in or not: on coming back
 and each 5th minute of `pageClock` it reads the live `config.js` version; `newer(live, mine)` past this page's reloads it once nothing is open.

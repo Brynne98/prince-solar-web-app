@@ -10,6 +10,7 @@
 import { AccountText } from '../supabase/functions/_shared/text.ts';
 import { checkSession } from './auth.jsx';
 import { reloadAccount } from './link.jsx';
+import { plantDateStr, serverClock } from './plant-day.mjs';
 import { sb } from './sb.js';
 const TYPICAL_DAYS = 7; // Live "usually N%" and Battery's "if the grid goes off".
 const BATT_MAX_KW = 5.0; // charge/discharge ceiling per inverter (display only)
@@ -31,7 +32,10 @@ window.CURRENT_PLANT = window.CURRENT_PLANT ?? null;
 // The plant on screen, for every module. tz: the plant's timezone: every clock time on screen
 // is the plant's, as alerts and emails are (SOLAR-445). lastReadDay: the newest reading's day.
 // sync: the 60-day fetch's progress, from the snapshot. days: the plant's days with data.
-export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, nextMidnight: null, gaps: [], lastReadDay: null, sync: null, days: null };
+export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [], lastReadDay: null, sync: null, days: null };
+// The plant's today: the day on screen (the store's, SOLAR-769); before the plant's answer names
+// one, its date at the server's time. Never the viewer's clock.
+export const plantToday = (tz = plantNow.tz) => plantNow.day || plantDateStr(tz, new Date(serverClock.now()));
 // plantTurn counts plant changes. An answer asked for in an earlier turn is refused, even when
 // the plant is the same again (A, B, A): a late reply would overwrite the newer one (SOLAR-646).
 let plantTurn = 0;
@@ -42,7 +46,7 @@ export const setCurrentPlant = (id, currency, tz) => {
   if (currency) plantNow.currency = currency;
   plantNow.tz = tz || null;
   // the last plant's day and holes are not this one's (D1, D5)
-  if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, nextMidnight: null, gaps: [] });
+  if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, gapDay: null, gaps: [] });
 };
 
 const ROUTES = {
@@ -214,7 +218,7 @@ function withInverters(snap, list) {
   const st = snap.state || {};
   // past the plant's midnight, a reading from before it has no today counters (D2), as the
   // snapshot's own today turns at once (dayTurned) while this list waits for its next answer
-  const from = st.nextMidnight && Date.now() >= st.nextMidnight * 1000 ? st.nextMidnight * 1000 : null;
+  const from = st.nextMidnight && serverClock.now() >= st.nextMidnight * 1000 ? st.nextMidnight * 1000 : null;
   const invs = (list || []).map(s => mapInverter(s, (st.inverters || {})[s.sn]))
     .map(i => from == null || (i.readAt != null && i.readAt >= from) ? i
       : { ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null,
@@ -240,7 +244,9 @@ async function fetchSnapshot() {
   // lastTs is the poller's last reading time (0088; it used to take a second call to
   // api_health); generatedAt only stamps the answer. The header shows the former so a
   // stalled poller is visible.
+  const sent = Date.now();
   const api = await getJSON('/api/overview');
+  serverClock.heard(Date.parse(api.generatedAt), sent, Date.now());
   // the plant's one answer (plants.now, SOLAR-705): every state word, the day, today's figures
   const st = api.state || {};
   // Battery capacity and reserve are not derived here (SunSynk under-reports Ah/V) —
@@ -249,20 +255,15 @@ async function fetchSnapshot() {
   if (api.config && api.config.currency) plantNow.currency = api.config.currency;
   const cfg = api.config || {};
   const agg = aggregate(st);
-  // the plant's day and its next midnight, from the server (D1); a reading's day joins the
-  // date bar's list of days (SOLAR-648)
-  // past the plant's midnight with an answer built before it (the minute's job runs at 00:00):
-  // already the new day, as App's midnight timer has it (D2)
-  const turned = st.nextMidnight && Date.now() >= st.nextMidnight * 1000;
-  plantNow.day = !st.day ? null : turned ? new Date(Date.parse(st.day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : st.day;
-  plantNow.nextMidnight = st.nextMidnight ? st.nextMidnight * 1000 : null;
+  // today's holes being fetched or lost for good, for the day graph of the answer's day (D5)
   plantNow.dayStart = st.dayStart || null;
-  // today's holes being fetched or lost for good, for the day graph (D5)
+  plantNow.gapDay = st.day || null;
   plantNow.gaps = st.gaps || [];
+  // a reading's day joins the date bar's list of days (SOLAR-648)
   plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.today ? st.day : plantNow.lastReadDay;
   return {
     state: st,
-    updated: new Date(api.generatedAt || Date.now()),
+    updated: new Date(api.generatedAt || serverClock.now()),
     lastReading: api.lastTs ? new Date(api.lastTs * 1000) : null,
     plant: api.plant || { id: null, name: 'My plant' },
     aggregate: agg,
@@ -394,9 +395,10 @@ async function fetchStringHealth() {
 }
 // a day's grid from our own minute readings, SunSynk's history filling their gaps: volts and off
 // per 5-minute step, off minutes (0159, SOLAR-398, 0166). date: a past day; none is today.
-// Shared: Equipment's Grid tile and the Grid tab's day chart ask for the same answer (SOLAR-421).
+// Shared: Equipment's Grid tile and the Grid tab's day chart ask for the same answer (SOLAR-421);
+// today's is kept under its day, so the new day never shows yesterday's (SOLAR-769).
 async function fetchGridToday(rk, date) {
-  return sharedAsk('gridtoday:' + (date || ''), MIN5, rk, () => getJSON('/api/grid/today' + (date ? '?date=' + date : '')));
+  return sharedAsk('gridtoday:' + (date || plantNow.day || ''), MIN5, rk, () => getJSON('/api/grid/today' + (date ? '?date=' + date : '')));
 }
 
 // ---- me: plan, preferences, plants -----------------------------------------

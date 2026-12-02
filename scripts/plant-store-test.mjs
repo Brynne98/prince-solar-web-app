@@ -41,11 +41,11 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
     lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
   const io = {
     snapshot: async () => { asks.snapshot++; const p = plantAsked; await null; return { ...reading(env.now()), plant: p }; },
-    day: async () => { asks.day++; return { points: [] }; },
+    day: async () => { asks.day++; return { date: '2026-11-29', points: [] }; },
     notifs: async () => { asks.notifs++; return { unread: 0, items: [] }; },
     states: async () => { asks.states++; return [{ id: 1, state: { status: 'live' } }]; },
     isStale: (e) => !!e?.stale, freshMs: 15 * 60000,
-    thin: () => false, turnDay: (d) => ({ date: d + '+1', points: [] }), saved() {},
+    thin: () => false, setDay() {}, emptyDay: (d) => ({ date: d, points: [] }), saved() {},
     now: env.now, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, visible: env.visible,
   };
   const clock = createClock(env);
@@ -212,7 +212,7 @@ await test('midnight: today empties at once, then the snapshot is asked', async 
   const a = t.asks.snapshot;
   await t.env.advance(10000 + 100);
   assert.equal(t.store.get().turned, mid);
-  assert.equal(t.store.get().today.date, '2026-11-29+1');
+  assert.equal(t.store.get().today.date, '2026-11-30');
   await t.env.advance(50);
   assert.equal(t.asks.snapshot - a, 1);
 });
