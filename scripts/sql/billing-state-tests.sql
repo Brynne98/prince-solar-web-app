@@ -5011,6 +5011,125 @@ begin
 exception when others then perform pg_temp.ok('RF2 runs', false, sqlerrm);
 end $$;
 
+-- RN (SOLAR-755) the yearly renewal notice: 60 days before the plan renews (terms.html), once
+-- per renewal, yearly plans only.
+create function pg_temp.yearly(p_name text, p_plant bigint, p_plan text default 'home') returns uuid language plpgsql as $$
+declare a uuid := pg_temp.acct(p_name);
+begin
+  perform pg_temp.link(a, p_name, array[p_plant], pg_temp.t(0));
+  perform pg_temp.buy(a, p_plan, 'year', array[pg_temp.pid(p_plant)], pg_temp.t(0), 'AUTH_' || p_name);
+  return a;
+end $$;
+create function pg_temp.notices(a uuid) returns text language sql as $$
+  select count(*)::text from pg_temp.bo where account = a and key = 'renewal_soon'
+$$;
+-- what the queue would send at p_at: 'send', or why it was dropped
+create function pg_temp.notice_try(a uuid, p_at timestamptz) returns text language plpgsql as $$
+declare why text := pg_temp.guard(a, 'renewal_soon', p_at); i bigint := (pg_temp.ob(a, 'renewal_soon')).id;
+begin
+  if why = 'send' then perform pg_temp.done(i, p_at);
+  else update msg.outbox set status = 'dropped', drop_reason = why, done_at = p_at where event_id = i and channel = 'email'; end if;
+  return why;
+end $$;
+
+-- RN1 on the 60th day, not before; once, and again for the next year's renewal
+do $$
+declare a uuid := pg_temp.yearly('rn1', 990075501); pe timestamptz; pe2 timestamptz; o pg_temp.bo;
+begin
+  pe := (pg_temp.sub(a)).period_end;
+  perform billing.outbox_sweep(pe - interval '60 days' - interval '1 second');
+  perform pg_temp.eq('RN1 not before the 60th day', pg_temp.notices(a), '0');
+  perform billing.outbox_sweep(pe - interval '60 days');
+  o := pg_temp.ob(a, 'renewal_soon');
+  perform pg_temp.eq('RN1 queued on the 60th day', pg_temp.notices(a), '1');
+  perform pg_temp.eqt('RN1 it may go at once', o.not_before::text, pe - interval '60 days');
+  perform pg_temp.eqt('RN1 it can wait until the renewal', o.expires_at::text, pe);
+  perform pg_temp.eq('RN1 it sends', pg_temp.notice_try(a, pe - interval '60 days'), 'send');
+  perform billing.outbox_sweep(pe - interval '59 days');
+  perform billing.outbox_sweep(pe - interval '7 days');
+  perform billing.outbox_sweep(pe - interval '1 minute');
+  perform pg_temp.eq('RN1 once, also at the old 7 days', pg_temp.notices(a), '1');
+  perform pg_temp.job(a, pe, 'ok');
+  pe2 := (pg_temp.sub(a)).period_end;
+  perform pg_temp.ok('RN1 renewed for a year', pe2 > pe + interval '360 days', pe2::text);
+  perform billing.outbox_sweep(pe2 - interval '61 days');
+  perform pg_temp.eq('RN1 the next renewal: not at 61 days', pg_temp.notices(a), '1');
+  perform billing.outbox_sweep(pe2 - interval '60 days');
+  perform pg_temp.eq('RN1 the next renewal: its own notice', pg_temp.notices(a), '2');
+exception when others then perform pg_temp.ok('RN1 runs', false, sqlerrm);
+end $$;
+
+-- RN2 first swept inside the 60 days (the release): once, unless the old 7-day notice went
+do $$
+declare a uuid := pg_temp.yearly('rn2', 990075502); b uuid := pg_temp.yearly('rn2b', 990075503); pe timestamptz; s billing.subscriptions;
+begin
+  s := pg_temp.sub(a); pe := s.period_end;
+  perform billing.outbox_sweep(pe - interval '30 days');
+  perform billing.outbox_sweep(pe - interval '29 days');
+  perform pg_temp.eq('RN2 already inside 60 days: once', pg_temp.notices(a), '1');
+  s := pg_temp.sub(b);
+  perform billing.outbox_put(b, 'renewal_soon', null, s.id::text,
+    'renewal_soon:' || s.id || ':' || extract(epoch from s.period_end)::bigint, pe - interval '7 days', pe, pe - interval '7 days');
+  perform pg_temp.notice_try(b, pe - interval '7 days');
+  perform billing.outbox_sweep(pe - interval '6 days');
+  perform pg_temp.eq('RN2 the 7-day notice went: no second', pg_temp.notices(b), '1');
+exception when others then perform pg_temp.ok('RN2 runs', false, sqlerrm);
+end $$;
+
+-- RN3 a cancelled plan gets none; cancelled before it was sent, then kept: it goes after all, once
+do $$
+declare a uuid := pg_temp.yearly('rn3', 990075504); b uuid := pg_temp.yearly('rn3b', 990075505); pe timestamptz;
+begin
+  pe := (pg_temp.sub(a)).period_end;
+  perform billing.cancel(a, pe - interval '100 days');
+  perform billing.outbox_sweep(pe - interval '60 days');
+  perform pg_temp.eq('RN3 cancelled: none', pg_temp.notices(a), '0');
+  perform billing.undo_cancel(a, pe - interval '20 days');
+  perform billing.outbox_sweep(pe - interval '20 days');
+  perform pg_temp.eq('RN3 kept 20 days before: it goes then', pg_temp.notice_try(a, pe - interval '20 days'), 'send');
+  perform billing.cancel(a, pe - interval '10 days');
+  perform billing.undo_cancel(a, pe - interval '9 days');
+  perform billing.outbox_sweep(pe - interval '9 days');
+  perform pg_temp.eq('RN3 already sent: not again', pg_temp.notices(a), '1');
+  -- b: queued, cancelled before it left, then kept
+  perform billing.outbox_sweep(pe - interval '60 days');
+  perform billing.cancel(b, pe - interval '60 days' + interval '1 minute');
+  perform pg_temp.eq('RN3 cancelled before it left: dropped', pg_temp.notice_try(b, pe - interval '60 days' + interval '2 minutes'), 'not renewing');
+  perform billing.outbox_sweep(pe - interval '59 days');
+  perform pg_temp.eq('RN3 still cancelled: nothing queued', pg_temp.notices(b), '1');
+  perform billing.undo_cancel(b, pe - interval '58 days');
+  perform billing.outbox_sweep(pe - interval '58 days');
+  perform pg_temp.eq('RN3 kept: it goes after all', pg_temp.notice_try(b, pe - interval '58 days'), 'send');
+  perform billing.outbox_sweep(pe - interval '57 days');
+  perform pg_temp.eq('RN3 sent once', (select count(*)::text from pg_temp.bo where account = b and key = 'renewal_soon' and status = 'sent'), '1');
+  perform pg_temp.eq('RN3 no third row', pg_temp.notices(b), '2');
+exception when others then perform pg_temp.ok('RN3 runs', false, sqlerrm);
+end $$;
+
+-- RN4 a monthly plan gets none, at any time
+do $$
+declare a uuid := pg_temp.acct('rn4'); pe timestamptz;
+begin
+  pe := pg_temp.member(a, 'rn4', 990075506);
+  perform billing.outbox_sweep(pe - interval '25 days');
+  perform billing.outbox_sweep(pe - interval '1 day');
+  perform pg_temp.eq('RN4 monthly: none', pg_temp.notices(a), '0');
+exception when others then perform pg_temp.ok('RN4 runs', false, sqlerrm);
+end $$;
+
+-- RN5 card_expiring keeps its 30 days
+do $$
+declare a uuid := pg_temp.yearly('rn5', 990075507); pe timestamptz;
+begin
+  pe := (pg_temp.sub(a)).period_end;
+  update billing.payment_methods set exp_month = extract(month from pe - interval '2 months'), exp_year = extract(year from pe - interval '2 months') where account = a;
+  perform billing.outbox_sweep(pe - interval '31 days');
+  perform pg_temp.ok('RN5 card expiring: not at 31 days', (pg_temp.ob(a, 'card_expiring')).id is null);
+  perform billing.outbox_sweep(pe - interval '30 days');
+  perform pg_temp.ok('RN5 card expiring: at 30 days', (pg_temp.ob(a, 'card_expiring')).id is not null);
+exception when others then perform pg_temp.ok('RN5 runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;

@@ -696,10 +696,15 @@ export function mail(m: MailInput): Mail | null {
       return { subject: `Card changed to ${cardLine(s)}`, title: "Card changed",
         parts: [{ rows: [["Card", cardLine(s) ?? ""], ...(s.next_charge_at ? [["Next payment", `${$(s.next_amount_minor)} on ${day(s, s.next_charge_at)}`]] as [string, string][] : [])] },
           { note: "If you didn't change it, reply to this email." }] };
-    case "renewal_soon":
-      return { subject: `Your yearly ${s.plan_name} plan renews on ${day(s, s.next_charge_at)}`, title: `${s.plan_name} renews on ${day(s, s.next_charge_at)}`,
-        parts: [{ hero: { label: "We charge", value: $(s.next_amount_minor), sub: `on ${day(s, s.next_charge_at)}` }, rows: s.card ? [["Card", cardLine(s) ?? ""]] : [] },
-          { note: `To stop it, cancel before ${day(s, s.next_charge_at)}.` }, { button: { label: billing.cancelPlan, page: "cancel" } }] };
+    case "renewal_soon": {
+      // a change booked for that day is what is charged: named as change_booked names it (SOLAR-755)
+      const on = day(s, s.next_charge_at);
+      const booked = s.next_plan !== s.plan ? `You move to ${s.next_plan_name} on ${on}`
+        : s.next_interval === "month" ? `${s.plan_name} is paid monthly from ${on}` : null;
+      return { subject: booked ?? `Your yearly ${s.plan_name} plan renews on ${on}`, title: booked ?? `${s.plan_name} renews on ${on}`,
+        parts: [{ hero: { label: "We charge", value: $(s.next_amount_minor), sub: `on ${on}` }, rows: s.card ? [["Card", cardLine(s) ?? ""]] : [] },
+          { note: `To stop it, cancel before ${on}.` }, { button: { label: billing.cancelPlan, page: "cancel" } }] };
+    }
     case "card_expiring":
       return { subject: "Your card expires before your next payment", title: "Your card expires before your next payment",
         parts: [{ rows: [["Card", cardLine(s) ?? ""], ["Next payment", `${$(s.next_amount_minor)} on ${day(s, s.next_charge_at)}`]] },
