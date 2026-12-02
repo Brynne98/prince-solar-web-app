@@ -1063,6 +1063,13 @@ begin
   s := pg_temp.st(p, t + 60);
   perform pg_temp.ok('SOLAR-753 an older month''s correction reaches lifetime', was = 600 and (s->'figures'->'lifetime'->>'pv')::numeric = 640,
     format('%s then %s', was, s->'figures'->'lifetime'->>'pv'));
+  -- two months' rows synced again at one moment, between their two stamps
+  update public.plant_energy set synced_at = pg_temp.at(t - 4000 + case when period < (m0 - interval '1 month')::date then 0 else 2 end) where plant_id = p and bucket = 'month';
+  perform pg_temp.st(p, t + 120);
+  update public.plant_energy set pv_kwh = pv_kwh + 5, synced_at = (select min(x.synced_at) + (max(x.synced_at) - min(x.synced_at)) / 2 from public.plant_energy x where x.plant_id = p and x.bucket = 'month')
+   where plant_id = p and bucket = 'month';
+  s := pg_temp.st(p, t + 180);
+  perform pg_temp.ok('SOLAR-753 ... whatever the stamps add up to', (s->'figures'->'lifetime'->>'pv')::numeric = 650, s->'figures'->>'lifetime');
   -- a save begun before midnight waits for the plant's lock; the job has built the new day, with
   -- nothing read yesterday yet. The save brings yesterday's minutes and is built at the job's
   -- moment: it is the new day's build, so yesterday's row is its to make

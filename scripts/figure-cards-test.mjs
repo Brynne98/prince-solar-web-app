@@ -59,6 +59,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   const all = (b) => ['Made', 'Home', 'Independence', 'Imported', 'Saved'].map(l => [l, b]);
   eq('a day with figures: no loading bar', draw(snapOf('live', fig)), all(false));
   eq('the day turned, its answer not here: loading bars, Saved too', draw(dayTurned(snapOf('live', fig))), all(true));
+  eq('... not while the refresh fails (an offline phone)', draw({ ...dayTurned(snapOf('live', fig), true), fetchFailed: true }), all(false));
   eq('... on a quiet plant too, until its answer', draw(dayTurned(snapOf('offline', fig))), all(true));
   eq('the new day answered, its first reading on the way: loading bars', draw(snapOf('live', null)), all(true));
   eq('a quiet plant with no reading today: dashes (D2)', draw(snapOf('offline', null, Date.now() - 3600000)), all(false));

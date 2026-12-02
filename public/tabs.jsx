@@ -361,7 +361,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
         info={OV_INFO.suff} />
       {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
         info={OV_INFO.imp} />}
-      {!showImp && <MiniStat loading={pending} label="Grid" value="Off" color={CC.grid}
+      {!showImp && <MiniStat loading={isAgg && pending} label="Grid" value="Off" color={CC.grid}
         info={OV_INFO.grid} />}
       {/* after Imported, the order Power flow uses */}
       {showExport && <MiniStat loading={pending} label="Exported" value={fmtEnergyParts(pExp)} color={CC.grid}
@@ -504,8 +504,9 @@ function kwhPair(a, b, sep) {
 // SOLAR-715: every energy figure is the server's, from one function (plants.now_figures, in
 // the plant's answer): a period's totals, flows, saved and independence, and the last 30 days.
 const figs = (snap) => snap.state?.figures || null;
-// today's figures are on their way: the new day's answer has not come (App's dayTurned), or it has no reading yet
-const todayComing = (snap) => !figs(snap) || todayBehind(snap.state);
+// today's figures are on their way: the new day's answer has not come (App's dayTurned), or it has
+// no reading yet. Never while the refresh fails: a dash then, not a shimmer all night offline
+const todayComing = (snap) => !snap.fetchFailed && (!figs(snap) || todayBehind(snap.state));
 // a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer
 const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, figs(snap)?.[k]?.[key] ?? null]));
 const FIG_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];

@@ -1429,11 +1429,12 @@ function Setup({ links, acct }) {
 
 // The snapshot as it reads the moment the plant's day turns, before the new day's first answer
 // (D2): no figures and no trends; the cards show their loading bar until that answer (SOLAR-753).
+// failed: the refresh can't reach the server, so the week to lifetime keep their last figures.
 const TODAY_KEYS = ['pvToday', 'loadToday', 'gridFromToday', 'gridToToday', 'battChgToday', 'battDischgToday', 'savedToday', 'independenceToday'];
-export function dayTurned(s) {
+export function dayTurned(s, failed) {
   const a = { ...s.aggregate };
   TODAY_KEYS.forEach(k => { a[k] = null; });
-  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null, figures: null } };
+  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null, figures: failed ? s.state.figures : null } };
 }
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
@@ -1519,7 +1520,7 @@ function App({ links }) {
   // failed refresh rides on the snapshot, so every status line reads it (SOLAR-603)
   const snap = React.useMemo(() => {
     if (!rawSnap) return rawSnap;
-    const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap) : rawSnap;
+    const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap, !!err) : rawSnap;
     return loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
   }, [rawSnap, loginCut, err, turned]);
   // Readings starting or stopping can mean a login came back or died: read the logins

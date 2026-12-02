@@ -10,7 +10,8 @@ begin
   select coalesce(sum(z.pv), 0) / 60000, coalesce(sum(z.load), 0) / 60000, coalesce(sum(z.imp), 0) / 60000 into pv, load, imp
     from (select s.pv, s.load, s.imp from plants.minute_sums(p_plant, p_lo, p_cut + 1) s
           union all
-          select f.pv_w_avg * x.n - coalesce(s.pv, 0), f.load_w_avg * x.n - coalesce(s.load, 0), f.grid_in_w_avg * x.n - coalesce(s.imp, 0)
+          select coalesce(f.pv_w_avg * x.n, 0) - coalesce(s.pv, 0), coalesce(f.load_w_avg * x.n, 0) - coalesce(s.load, 0),
+                 coalesce(f.grid_in_w_avg * x.n, 0) - coalesce(s.imp, 0)
             from public.agg_5m f
             cross join lateral (select f.n * least(1.0, (p_cut - p_cut % 60 - f.ts + 60) / 300.0)::double precision as n) x
             cross join lateral plants.minute_sums(p_plant, f.ts, least(f.ts + 300, p_cut + 1)) s

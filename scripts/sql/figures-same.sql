@@ -141,6 +141,7 @@ create function pg_temp.reads(what text, p bigint, f date, g date) returns void 
     from generate_series(f, g, interval '1 day') x, (values (59), (301), (21637), (86399)) l(len),
          lateral (select public.day_start_epoch_tz(x::date, plants.tz(p)) as lo) z $$;
 
+-- CASES
 -- a day with its matching days before, in part, under 90%, refilled, rolled up; 1, 2, 3 inverters
 do $$
 declare k int; w text; p bigint; v text; d0 bigint := (select tz.d0 from tz); d date := public.today_tz((select z from tz));
@@ -157,7 +158,10 @@ begin
         lo := public.day_start_epoch_tz(x, (select z from tz));
         perform pg_temp.rolled(p, v, k, lo, lo + 86400, case w when 'under' then 3 else 5 end, w <> 'old');
         -- some of the day as minutes too (a five-minute slot in both)
-        if w = 'part' then perform pg_temp.fill(p, v, k, lo + 28800, lo + 30000, 600, 300, 5, 3); end if;
+        if w = 'part' then
+          perform pg_temp.fill(p, v, k, lo + 28800, lo + 30000, 600, 300, 5, 3);
+          update public.agg_5m set pv_w_avg = null where plant_id = p and ts = lo + 29100;
+        end if;
       end loop;
       -- two years of days for one: the year's trend needs every day of the year before
       perform pg_temp.brand(p, d - case when k = 2 and w = 'part' then 720 else 70 end, d - 1);
@@ -335,7 +339,9 @@ begin
   -- listed for deleting: no row of yesterday at the turn; deleted; linked again with an import
   r := pg_temp.mk('DEL', 3); perform pg_temp.brand(r, d - 40, d - 2); perform pg_temp.month(r, (date_trunc('month', d) - interval '3 months')::date, 333);
   perform pg_temp.fill(r, 'DEL', 3, d0 - 2 * 86400, d0 + 86400); perform pg_temp.days_job(r); perform pg_temp.job('delete', r, d0 + 80000);
-  insert into private.history_delete_queue (plant_id) values (r); perform pg_temp.job('delete', r, d0 + 86400 + 20); perform pg_temp.days_job(r);
+  insert into private.history_delete_queue (plant_id) values (r);
+  delete from plants.day_energy where plant_id = r and day >= d - 1; perform pg_temp.job('delete', r, d0 + 86400 + 20); perform pg_temp.days_job(r);
+  insert into t_out (label, j) values ('ready delete', jsonb_build_object('a', public.day_rows_ready(r, d - 1), 'b', public.day_rows_ready(r, d - 5), 'c', public.day_rows_ready(r, d), 'd', public.day_rows_ready(1, d)));
   perform private.plant_readings_delete(r); perform pg_temp.save('delete', r, d0 + 86400 + 80); perform pg_temp.job('delete', r, d0 + 86400 + 400);
   delete from private.history_delete_queue where plant_id = r;
   perform pg_temp.job('relink', r, d0 + 86400 + 460); perform pg_temp.month(r, date_trunc('month', d + 1)::date, 88.8); perform pg_temp.job('relink', r, d0 + 86400 + 500);
@@ -376,5 +382,15 @@ begin
   end loop;
 end $$;
 
+-- CASES END
+select setval('plants.plant_id_seq', 1747000500000, false);
+-- saved by one, built on by the other: what was kept is read the same (figures-same.mjs puts the
+-- new functions in at the line below, in its third run)
+create temp table t_sw as select i, pg_temp.mk('SW' || i, 1 + i % 3) as p from generate_series(1, 6) i;
+select pg_temp.brand(p, public.today_tz('Africa/Johannesburg') - 45, public.today_tz('Africa/Johannesburg') - 2), pg_temp.month(p, (date_trunc('month', now()) - interval '4 months')::date, 99.9),
+       pg_temp.fill(p, 'SW' || i, 1 + i % 3, d0 - 86400 * 2, d0 + 30000 + 1800 * i), pg_temp.days_job(p), pg_temp.job('switch', p, d0 + 30000 + 1800 * i) from t_sw, tz \g /dev/null
+-- SWITCH
+select pg_temp.fill(p, 'SW' || i, 1 + i % 3, d0 + 30000 + 1800 * i, d0 + 31000 + 1800 * i), pg_temp.save('switch', p, d0 + 30060 + 1800 * i), pg_temp.save('switch', p, d0 + 30900 + 1800 * i),
+       pg_temp.job('switch', p, d0 + 31000 + 1800 * i), pg_temp.save('switch', p, d0 + 86400 + 40), pg_temp.job('switch', p, d0 + 86400 + 400) from t_sw, tz \g /dev/null
 select setval('plants.plant_id_seq', s.last_value, s.is_called) from seq_was s;
 select label || E'\t' || j::text from t_out order by n;

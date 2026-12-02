@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone, p_day date, p_full boolean DEFAULT false, p_trends boolean DEFAULT true)
+CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date)
  RETURNS plants.now
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -10,7 +10,7 @@ declare
   c public.plant_config;
   tz text := plants.tz(p_plant);
   now_s bigint := extract(epoch from p_at)::bigint;
-  d date := p_day;
+  d date := coalesce(p_day, (p_at at time zone tz)::date);   -- plants.now_save's; worked out for a build outside a save
   lo bigint := public.day_start_epoch_tz(d, tz);
   nxt bigint := public.day_start_epoch_tz(d + 1, tz);
   due bigint := nxt;
@@ -25,7 +25,7 @@ declare
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
   g_lo bigint; g3_lo bigint; offs bigint[];
-  t record; today jsonb; cut bigint; newday boolean; again boolean;
+  t record; today jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
   fetching boolean; gaps jsonb;
@@ -247,14 +247,15 @@ begin
 
   -- D1, D2, D3: today from the minute data, from minute 1; none before the day's first reading
   -- The sums up to 10 min ago are kept (n.sums) and grow by the minutes since; the last 10 min are
-  -- summed each time, as a minute can still change there. What sums the whole day again: a new day,
-  -- another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
+  -- summed each time, as a minute can still change there. What sums the whole day again: a new day
+  -- (its first second: the plant's time zone changed too), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
   -- a refill's end).
-  newday := o.answer->>'day' is distinct from d::text;
+  newday := (o.answer->>'dayStart')::bigint is distinct from lo;
   cut := greatest(lo, (now_s / 60) * 60 - 600);
   again := p_full or newday or o.sums->>'sign' is distinct from sgn or coalesce((o.sums->>'upto')::bigint > cut, true);
+  kept := case when not again then o.sums end;
   select to_jsonb(s) || jsonb_build_object('day', d, 'upto', cut, 'sign', sgn) into n.sums
-    from plants.minute_sums(p_plant, case when again then lo else (o.sums->>'upto')::bigint end, cut, case when not again then o.sums end) s;
+    from plants.minute_sums(p_plant, coalesce((kept->>'upto')::bigint, lo), cut, kept) s;
   select s.k, coalesce(s.pv, 0) / 60000 as pv, coalesce(s.load, 0) / 60000 as load, coalesce(s.imp, 0) / 60000 as imp,
          coalesce(s.exp, 0) / 60000 as exp, coalesce(s.chg, 0) / 60000 as chg, coalesce(s.dischg, 0) / 60000 as dischg
     into t from plants.minute_sums(p_plant, cut, nxt, n.sums) s;

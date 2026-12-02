@@ -23,11 +23,11 @@ begin
   -- job runs at 2-27/5 and 32-57/5 past the hour for at most 40 s, so it never holds it at a
   -- plant's midnight in a zone on the hour or half hour
   if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
-     and (select x.minutes from plants.past_days(p_plant, d - 1, p_at) x)
+     and (select x.due and x.minutes from plants.past_days(p_plant, d - 1, p_at) x)
      and pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text)) then
     insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
   end if;
-  n := plants.now_build(p_plant, o, p_at, d, p_full, p_trends);
+  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d);
   insert into plants.now values (n.*)
   on conflict (plant) do update set
     answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,

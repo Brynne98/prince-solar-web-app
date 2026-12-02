@@ -24,7 +24,8 @@ begin
   if r.final then
     r.pv := b.pv_kwh; r.load := b.load_kwh; r.imp := b.imp_kwh; r.exp := b.exp_kwh; r.chg := b.chg_kwh; r.dischg := b.dischg_kwh;
   elsif p_day >= (now() at time zone tz)::date - 14 then
-    select s.pv / 60000, s.load / 60000, s.imp / 60000, s.exp / 60000, s.chg / 60000, s.dischg / 60000
+    select s.pv::numeric / 60000.0, s.load::numeric / 60000.0, s.imp::numeric / 60000.0,
+           s.exp::numeric / 60000.0, s.chg::numeric / 60000.0, s.dischg::numeric / 60000.0
       into r.pv, r.load, r.imp, r.exp, r.chg, r.dischg
       from plants.minute_sums(p_plant, public.day_start_epoch_tz(p_day, tz), public.day_start_epoch_tz(p_day + 1, tz)) s;
   end if;

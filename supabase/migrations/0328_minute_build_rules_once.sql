@@ -64,25 +64,24 @@ CREATE OR REPLACE FUNCTION plants.past_days(p_plant bigint DEFAULT NULL::bigint,
  LANGUAGE sql
  STABLE
 AS $function$
-  -- SOLAR-747: the plants' days before today, from the first data on (p_plant, p_day: one of them),
-  -- and what plants.day_energy has for each. Taken into the callers' queries, as plants.minute_sums is.
+  -- SOLAR-747: the plants' days before today, from the first data on (or the one day p_day), and what plants.day_energy has for each. Taken into the callers' queries, as plants.minute_sums is.
   --   minutes  the day has minute rows
   --   ready    its row holds the day's last uploads: the brand's finished row, or built 15 min after
   --            the day ended, with no finished row newer than its copy; or the day has no data
-  --   due      it has no row, or an out-of-date one
-  -- A plant whose history is being deleted has none.
+  --   due      it has no row, or an out-of-date one, and the plant's history is not being deleted
   with pl as materialized (
     select p.id, z.tz, (p_at at time zone z.tz)::date as today, h.batt, h.grid,
+           exists (select 1 from private.history_delete_queue q where q.plant_id = p.id) as deleting,
            least((select min(pe.period) from public.plant_energy pe where pe.plant_id = p.id and pe.bucket = 'day'),
                  (select (to_timestamp(min(f.ts)) at time zone z.tz)::date from public.agg_5m f where f.plant_id = p.id),
                  (select (to_timestamp(min(a.ts)) at time zone z.tz)::date from public.agg_minute a where a.plant_id = p.id)) as first
       from plants.plants p cross join lateral (select plants.tz(p.id) as tz) z cross join lateral plants.day_has(p.id) h
-     where (p_plant is null or p.id = p_plant) and not exists (select 1 from private.history_delete_queue q where q.plant_id = p.id))
+     where p_plant is null or p.id = p_plant)
   select pl.id, c.day, m.any,
          (coalesce(d.final or d.built_at >= c.ended + interval '15 minutes', false)
           and not coalesce(plants.day_final(b.synced_at, c.ended) and b.synced_at is distinct from d.src_synced, false))
          or (b.period is null and not m.any),
-         d.plant_id is null or d.has_batt <> pl.batt or d.has_grid <> pl.grid
+         not pl.deleting and (d.plant_id is null or d.has_batt <> pl.batt or d.has_grid <> pl.grid
          -- yesterday's last minutes land after midnight; a day leaving the fortnight loses its minute totals
          or (not d.final and c.day in (pl.today - 1, pl.today - 15) and d.built_at < p_at - interval '1 hour')
          -- yesterday's row built at midnight (plants.now_save) again once its last uploads are in (SOLAR-715)
@@ -94,16 +93,15 @@ AS $function$
          -- built under another battery sign decision, which may have turned its minutes round (SOLAR-737)
          or d.sign_at is distinct from (select pc.batt_sign_updated_at from public.plant_config pc where pc.plant_id = pl.id)
          or exists (select 1 from history.days h where h.plant = pl.id and h.day = c.day and h.kind = 'minutes'
-                       and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity'))
+                       and h.status <> 'queued' and h.closed_at > coalesce(d.src_refill, '-infinity')))
     from pl
-    cross join lateral generate_series(greatest(pl.first, p_day), least(pl.today - 1, p_day), interval '1 day') g
+    cross join lateral generate_series(coalesce(p_day, pl.first), coalesce(p_day, pl.today - 1), interval '1 day') g
     cross join lateral (select g::date as day, public.day_start_epoch_tz(g::date + 1, pl.tz) as hi) x
     cross join lateral (select x.day, to_timestamp(x.hi) as ended) c
     left join plants.day_energy d on d.plant_id = pl.id and d.day = c.day
     left join public.plant_energy b on b.plant_id = pl.id and b.bucket = 'day' and b.period = c.day and b.pv_kwh is not null
     cross join lateral (select exists (select 1 from public.agg_minute a where a.plant_id = pl.id
                                           and a.ts >= public.day_start_epoch_tz(c.day, pl.tz) and a.ts < x.hi) as any) m
-   where pl.first is not null
 $function$;
 
 CREATE OR REPLACE FUNCTION plants.period_figures(p_plant bigint, p_from date, p_to date)
@@ -133,12 +131,12 @@ AS $function$
 begin
   -- what plants.now_base was built from (SOLAR-715): the day rows (the sum of their build times,
   -- so a row rebuilt with an older stamp than the newest still counts; count) and the brand's
-  -- month rows (the same of their sync times, SOLAR-753). Any change builds the base again.
+  -- month rows (each one's sync time, SOLAR-753). Any change builds the base again.
   return jsonb_build_array(
     (select sum(extract(epoch from e.built_at)) from plants.day_energy e where e.plant_id = p_plant),
     (select count(*) from plants.day_energy e where e.plant_id = p_plant),
-    (select sum(extract(epoch from pe.synced_at)) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'),
-    (select count(*) from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'));
+    (select md5(string_agg(pe.period::text || extract(epoch from pe.synced_at), ',' order by pe.period))
+       from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month'));
 end $function$;
 
 CREATE OR REPLACE FUNCTION plants.day_flows_raw(p_plant bigint, p_day date)
@@ -190,7 +188,8 @@ begin
   if r.final then
     r.pv := b.pv_kwh; r.load := b.load_kwh; r.imp := b.imp_kwh; r.exp := b.exp_kwh; r.chg := b.chg_kwh; r.dischg := b.dischg_kwh;
   elsif p_day >= (now() at time zone tz)::date - 14 then
-    select s.pv / 60000, s.load / 60000, s.imp / 60000, s.exp / 60000, s.chg / 60000, s.dischg / 60000
+    select s.pv::numeric / 60000.0, s.load::numeric / 60000.0, s.imp::numeric / 60000.0,
+           s.exp::numeric / 60000.0, s.chg::numeric / 60000.0, s.dischg::numeric / 60000.0
       into r.pv, r.load, r.imp, r.exp, r.chg, r.dischg
       from plants.minute_sums(p_plant, public.day_start_epoch_tz(p_day, tz), public.day_start_epoch_tz(p_day + 1, tz)) s;
   end if;
@@ -247,7 +246,8 @@ begin
   select coalesce(sum(z.pv), 0) / 60000, coalesce(sum(z.load), 0) / 60000, coalesce(sum(z.imp), 0) / 60000 into pv, load, imp
     from (select s.pv, s.load, s.imp from plants.minute_sums(p_plant, p_lo, p_cut + 1) s
           union all
-          select f.pv_w_avg * x.n - coalesce(s.pv, 0), f.load_w_avg * x.n - coalesce(s.load, 0), f.grid_in_w_avg * x.n - coalesce(s.imp, 0)
+          select coalesce(f.pv_w_avg * x.n, 0) - coalesce(s.pv, 0), coalesce(f.load_w_avg * x.n, 0) - coalesce(s.load, 0),
+                 coalesce(f.grid_in_w_avg * x.n, 0) - coalesce(s.imp, 0)
             from public.agg_5m f
             cross join lateral (select f.n * least(1.0, (p_cut - p_cut % 60 - f.ts + 60) / 300.0)::double precision as n) x
             cross join lateral plants.minute_sums(p_plant, f.ts, least(f.ts + 300, p_cut + 1)) s
@@ -429,7 +429,7 @@ begin
   return out;
 end $function$;
 
-CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone, p_day date, p_full boolean DEFAULT false, p_trends boolean DEFAULT true)
+CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date)
  RETURNS plants.now
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -441,7 +441,7 @@ declare
   c public.plant_config;
   tz text := plants.tz(p_plant);
   now_s bigint := extract(epoch from p_at)::bigint;
-  d date := p_day;
+  d date := coalesce(p_day, (p_at at time zone tz)::date);   -- plants.now_save's; worked out for a build outside a save
   lo bigint := public.day_start_epoch_tz(d, tz);
   nxt bigint := public.day_start_epoch_tz(d + 1, tz);
   due bigint := nxt;
@@ -456,7 +456,7 @@ declare
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
   g_lo bigint; g3_lo bigint; offs bigint[];
-  t record; today jsonb; cut bigint; newday boolean; again boolean;
+  t record; today jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
   fetching boolean; gaps jsonb;
@@ -678,14 +678,15 @@ begin
 
   -- D1, D2, D3: today from the minute data, from minute 1; none before the day's first reading
   -- The sums up to 10 min ago are kept (n.sums) and grow by the minutes since; the last 10 min are
-  -- summed each time, as a minute can still change there. What sums the whole day again: a new day,
-  -- another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
+  -- summed each time, as a minute can still change there. What sums the whole day again: a new day
+  -- (its first second: the plant's time zone changed too), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
   -- a refill's end).
-  newday := o.answer->>'day' is distinct from d::text;
+  newday := (o.answer->>'dayStart')::bigint is distinct from lo;
   cut := greatest(lo, (now_s / 60) * 60 - 600);
   again := p_full or newday or o.sums->>'sign' is distinct from sgn or coalesce((o.sums->>'upto')::bigint > cut, true);
+  kept := case when not again then o.sums end;
   select to_jsonb(s) || jsonb_build_object('day', d, 'upto', cut, 'sign', sgn) into n.sums
-    from plants.minute_sums(p_plant, case when again then lo else (o.sums->>'upto')::bigint end, cut, case when not again then o.sums end) s;
+    from plants.minute_sums(p_plant, coalesce((kept->>'upto')::bigint, lo), cut, kept) s;
   select s.k, coalesce(s.pv, 0) / 60000 as pv, coalesce(s.load, 0) / 60000 as load, coalesce(s.imp, 0) / 60000 as imp,
          coalesce(s.exp, 0) / 60000 as exp, coalesce(s.chg, 0) / 60000 as chg, coalesce(s.dischg, 0) / 60000 as dischg
     into t from plants.minute_sums(p_plant, cut, nxt, n.sums) s;
@@ -791,11 +792,11 @@ begin
   -- job runs at 2-27/5 and 32-57/5 past the hour for at most 40 s, so it never holds it at a
   -- plant's midnight in a zone on the hour or half hour
   if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
-     and (select x.minutes from plants.past_days(p_plant, d - 1, p_at) x)
+     and (select x.due and x.minutes from plants.past_days(p_plant, d - 1, p_at) x)
      and pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text)) then
     insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
   end if;
-  n := plants.now_build(p_plant, o, p_at, d, p_full, p_trends);
+  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d);
   insert into plants.now values (n.*)
   on conflict (plant) do update set
     answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,
@@ -857,5 +858,5 @@ $function$;
 revoke all on function plants.minute_sums(bigint, bigint, bigint, jsonb), plants.day_final(timestamptz, timestamptz),
   plants.past_days(bigint, date, timestamptz), plants.period_figures(bigint, date, date),
   plants.now_figures(bigint, timestamptz, jsonb, jsonb, jsonb, double precision[]),
-  plants.now_build(bigint, plants.now, timestamptz, date, boolean, boolean),
+  plants.now_build(bigint, plants.now, timestamptz, boolean, boolean, date),
   plants.now_banked(bigint, jsonb, timestamptz) from public, anon, authenticated;
