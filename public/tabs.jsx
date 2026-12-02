@@ -135,7 +135,7 @@ function LiveSkeleton({ cfg }) {
 const WAITING = 'Waiting for the first reading';
 
 function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
-  const a = snap.aggregate;
+  const a = todayAgg(snap);
   const feat = snap.features || {};
   const hasBatt = feat.hasBattery !== false;
   const hasGrid = feat.hasGrid !== false;
@@ -314,7 +314,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // remembered for the skeleton, which draws before the plant's settings arrive
   React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 || rateExp > 0 ? '1' : '0'); } catch (e) {} }, [rate, rateExp]);
   let pPv, pLoad, pImp, pExp;
-  // today's figures are the server's (D3); null before the day's first reading, a dash (D2)
+  // today's figures are the server's (D3); none before the day's first reading: 0 while the plant
+  // is sending (todayAgg), else a dash (D2)
   if (period === 'today') { pPv = a.pvToday; pLoad = a.loadToday; pImp = hasGrid ? a.gridFromToday : 0; pExp = hasGrid ? a.gridToToday : 0; }
   // stored import even when the grid is off now: a year or lifetime still holds the
   // months it was on (SOLAR-418)
@@ -335,7 +336,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // The trend against the same slice of the period before, up to the same plant minute: the
   // server's, sent with the figures (D4). { none } when the slice it compares with lacks 90%
   // of its minutes. The card then shows no trend line; its (?) says why (SOLAR-713).
-  const tr = snap.state?.trends?.[period] || null;
+  const tr = period === 'today' && !snap.state?.today ? null : snap.state?.trends?.[period] || null; // no badge on a day with no figure
   const pick = (k) => (!tr ? null : tr.none ? NO_TREND : tr[k] || null);
   const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = rate > 0 ? pick('saved') : null;
   const cmpVs = { today: 'vs yesterday', week: 'vs last week', month: 'vs last month', year: 'vs last year' }[period];
@@ -505,6 +506,10 @@ function kwhPair(a, b, sep) {
 // SOLAR-715: every energy figure is the server's, from one function (plants.now_figures, in
 // the plant's answer): a period's totals, flows, saved and independence, and the last 30 days.
 const figs = (snap) => snap.state?.figures || null;
+// Today on the cards while a sending plant waits for its day's first reading: 0.0 kWh and R0, not a
+// dash (Brynne, SOLAR-753); independence stays a dash. Until when: App's todayZeroUntil.
+const todayZero = (snap) => Date.now() < (snap.todayZeroUntil || 0);
+const todayAgg = (snap) => (todayZero(snap) ? { ...snap.aggregate, pvToday: 0, loadToday: 0, gridFromToday: 0, gridToToday: 0, savedToday: 0 } : snap.aggregate);
 // a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer
 const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, figs(snap)?.[k]?.[key] ?? null]));
 const FIG_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
@@ -1110,7 +1115,7 @@ function EnergySkeleton({ tab }) {
 }
 
 function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
-  const a = snap.aggregate;
+  const a = todayAgg(snap);
   const cfg = snap.config || {};
   const feat = snap.features || {};
   const tz = cfg.timezone;
@@ -1148,7 +1153,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   const peak = peakOf(day);
   // the Today tile always shows today's peak, whichever day the chart is on, so the tiles
   // keep their height and a scroll to the chart lands where it aimed
-  const todayPeak = peakOf(dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = peakOf(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
   const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   // A destination is shown only once it holds something: a 0.0 kWh column would be a
   // zero-width segment under a full-width label, and "the battery got none of it" is said
@@ -1218,7 +1223,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
 // lifetime, the day's home power, the last 30 days, and where the day's use came from.
 
 function HomeTab({ snap, today, refreshKey }) {
-  const a = snap.aggregate;
+  const a = todayAgg(snap);
   const cfg = snap.config || {};
   const feat = snap.features || {};
   const plantToday = plantNow.day || plantDateStr(cfg.timezone);   // the server's (D1)
@@ -1237,7 +1242,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
   const solarNow = a.loadNow > 50 ? Math.round(Math.min(a.loadNow, Math.max(0, a.pvNow || 0)) / a.loadNow * 100) : null;
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
-  const todayPeak = peakOf(dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = peakOf(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
 
   // ---- the day on the chart ----
   const daily = useFigDays(snap);
@@ -1303,7 +1308,7 @@ function HomeTab({ snap, today, refreshKey }) {
 // Equipment (SOLAR-71).
 
 function GridTab(props) {
-  const a = props.snap.aggregate;
+  const a = todayAgg(props.snap);
   if ((props.snap.features || {}).hasGrid === false) {
     const selfSuff = 100;
     return (
@@ -1324,7 +1329,7 @@ function GridTab(props) {
 }
 
 function GridBody({ snap, today, refreshKey, onOpenSettings }) {
-  const a = snap.aggregate;
+  const a = todayAgg(snap);
   const cfg = snap.config || {};
   const tz = cfg.timezone;
   const plantToday = plantNow.day || plantDateStr(tz);   // the server's (D1)
@@ -1349,7 +1354,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
     : exporting ? 'Exporting'
     : a.gridPower > 0 ? 'Importing' : 'Not importing';
   const importPeak = (d) => { const pk = dayPeak(d, 'grid'); return pk && pk.grid > 50 ? pk : null; };
-  const todayPeak = importPeak(dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = importPeak(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
   // A silent plant's last figures aren't now: a dash and when they were read.
   const ps = plantStatus(snap, Date.now());
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
@@ -3424,4 +3429,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
+export { todayAgg, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };

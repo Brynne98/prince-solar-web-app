@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true)
+CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date)
  RETURNS plants.now
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -10,7 +10,7 @@ declare
   c public.plant_config;
   tz text := plants.tz(p_plant);
   now_s bigint := extract(epoch from p_at)::bigint;
-  d date := (p_at at time zone tz)::date;
+  d date := coalesce(p_day, (p_at at time zone tz)::date);   -- plants.now_save's; worked out for a build outside a save
   lo bigint := public.day_start_epoch_tz(d, tz);
   nxt bigint := public.day_start_epoch_tz(d + 1, tz);
   due bigint := nxt;
@@ -25,7 +25,7 @@ declare
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
   g_lo bigint; g3_lo bigint; offs bigint[];
-  t record; today jsonb; base jsonb; cut bigint;
+  t record; today jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
   fetching boolean; gaps jsonb;
@@ -247,45 +247,26 @@ begin
 
   -- D1, D2, D3: today from the minute data, from minute 1; none before the day's first reading
   -- The sums up to 10 min ago are kept (n.sums) and grow by the minutes since; the last 10 min are
-  -- summed each time, as a minute can still change there. A refill (p_full) or a new day sums
-  -- the whole day again.
+  -- summed each time, as a minute can still change there. What sums the whole day again: a new day
+  -- (or the same one in another time zone), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
+  -- a refill's end).
+  newday := o.answer->>'day' is distinct from d::text or (o.answer->>'dayStart')::bigint is distinct from lo;
   cut := greatest(lo, (now_s / 60) * 60 - 600);
-  base := case when not p_full and o.sums->>'day' = d::text and (o.sums->>'upto')::bigint <= cut
-                     and o.sums->>'sign' is not distinct from sgn then o.sums end;
-  select jsonb_build_object('day', d, 'upto', cut, 'sign', sgn,
-           'k', coalesce((base->>'k')::bigint, 0) + count(*),
-           'pv', coalesce((base->>'pv')::float8, 0) + coalesce(sum(a.pv_w), 0),
-           'load', coalesce((base->>'load')::float8, 0) + coalesce(sum(a.load_w), 0),
-           'imp', coalesce((base->>'imp')::float8, 0) + coalesce(sum(greatest(a.grid_w, 0)), 0),
-           'exp', coalesce((base->>'exp')::float8, 0) + coalesce(sum(greatest(-a.grid_w, 0)), 0),
-           'chg', coalesce((base->>'chg')::float8, 0) + coalesce(sum(greatest(a.batt_w, 0)), 0),
-           'dischg', coalesce((base->>'dischg')::float8, 0) + coalesce(sum(greatest(-a.batt_w, 0)), 0))
-    into n.sums
-    from public.agg_minute a
-   where a.plant_id = p_plant and a.ts >= coalesce((base->>'upto')::bigint, lo) and a.ts < cut;
-  select (n.sums->>'k')::bigint + count(*) as k,
-         ((n.sums->>'pv')::float8 + coalesce(sum(a.pv_w), 0)) / 60000.0 as pv,
-         ((n.sums->>'load')::float8 + coalesce(sum(a.load_w), 0)) / 60000.0 as load,
-         ((n.sums->>'imp')::float8 + coalesce(sum(greatest(a.grid_w, 0)), 0)) / 60000.0 as imp,
-         ((n.sums->>'exp')::float8 + coalesce(sum(greatest(-a.grid_w, 0)), 0)) / 60000.0 as exp,
-         ((n.sums->>'chg')::float8 + coalesce(sum(greatest(a.batt_w, 0)), 0)) / 60000.0 as chg,
-         ((n.sums->>'dischg')::float8 + coalesce(sum(greatest(-a.batt_w, 0)), 0)) / 60000.0 as dischg
-    into t from public.agg_minute a where a.plant_id = p_plant and a.ts >= cut and a.ts < nxt;
-  -- D4: every 5 min, and at once on a new day; a reader's save leaves them to the job (p_trends)
-  -- a new day's trends at once, whoever builds it, so no minute shows today's figures with
-  -- yesterday's trends
-  tick := (o.trends_at is null or extract(epoch from o.trends_at) < slot or (o.trends_at at time zone tz)::date <> d)
-          and (p_trends or o.trends_at is null or (o.trends_at at time zone tz)::date <> d);
-  -- SOLAR-715: today's flows from the day's 5-minute readings, every 5 min as the trends (at once
-  -- on a new day), brought down to today's totals at each build as a past day's are (day_split)
-  if p_full or o.flows is null or o.flows->>'day' <> d::text or o.flows->>'sign' is distinct from sgn or tick then
-    n.flows := jsonb_build_object('day', d, 'sign', sgn, 'f', to_jsonb(plants.day_flows_raw(p_plant, d)));
-  else
-    n.flows := o.flows;
-  end if;
+  again := p_full or newday or o.sums->>'sign' is distinct from sgn or coalesce((o.sums->>'upto')::bigint > cut, true);
+  kept := case when not again then o.sums end;
+  select to_jsonb(s) || jsonb_build_object('day', d, 'upto', cut, 'sign', sgn) into n.sums
+    from plants.minute_sums(p_plant, coalesce((kept->>'upto')::bigint, lo), cut, kept) s;
+  select s.k, coalesce(s.pv, 0) / 60000 as pv, coalesce(s.load, 0) / 60000 as load, coalesce(s.imp, 0) / 60000 as imp,
+         coalesce(s.exp, 0) / 60000 as exp, coalesce(s.chg, 0) / 60000 as chg, coalesce(s.dischg, 0) / 60000 as dischg
+    into t from plants.minute_sums(p_plant, cut, nxt, n.sums) s;
+  -- D4: every 5 min, and at once on a new day, whoever builds it, so no minute shows today's figures
+  -- with yesterday's trends; a reader's save leaves the 5-minute ones to the job (p_trends)
+  tick := newday or o.trends_at is null or (p_trends and extract(epoch from o.trends_at) < slot);
+  -- SOLAR-715: today's flows from the day's 5-minute readings, with the trends and whenever the sums
+  -- are made again, brought down to today's totals at each build as a past day's are (day_split)
+  n.flows := case when again or tick then jsonb_build_object('f', coalesce(plants.day_flows_raw(p_plant, d), '{}')) else o.flows end;
   if t.k > 0 then
-    fl := plants.day_split(case when n.flows->>'day' = d::text
-                                then array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x) end,
+    fl := plants.day_split(array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x),
                            array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
                                  round(t.exp::numeric, 2), round(t.chg::numeric, 2), round(t.dischg::numeric, 2)]::float8[],
                            coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
@@ -308,8 +289,7 @@ begin
   -- is worked out once a day, in the build that turns the day, and again when its rows change
   -- (plants.base_version: a day row built again by plants.day_energy_run after a refill, the
   -- brand's finished row or a battery or grid setting; a brand month row synced)
-  n.base := case when not p_full and o.base->>'day' = d::text
-                      and o.base->'v' = plants.base_version(p_plant)
+  n.base := case when not p_full and not newday and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
                             case when t.k > 0 then array[t.pv, t.load, t.imp] end);
