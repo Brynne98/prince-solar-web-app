@@ -661,7 +661,8 @@ T.booked = async () => {
   const yes = await L.change(b, { action: 'cancel', unpaid: true }), again = await L.change(b, { action: 'cancel', unpaid: true });
   check('BK12', 'answered: cancelled at once, a second tap is fine', yes.status === 200 && again.status === 200 && L.state(b).state === 'ended' && L.state(b).owed_minor === 0, { yes: yes.error, again: again.error, st: L.state(b) });
   L.shift(b, '3 days'); await runFor();
-  check('BK13', 'no retry after it, then the account is deleted', !(L.rows(b).tries || []).some((t) => t.st === 'success') && (L.rows(b).tries || []).length === 2 && (await L.del(b)).status === 200, L.rows(b).tries);
+  const left = L.rows(b).tries || [], gone = await L.del(b);
+  check('BK13', 'no retry after it, then the account is deleted', !left.some((t) => t.st === 'success') && left.length === 2 && gone.status === 200, { left, gone });
   const c = await start('bk-c', 1);
   card(c);
   await L.pay(c, { plan: 'family', period: 'monthly', plants: L.plantIds(c) });
