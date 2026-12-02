@@ -35,19 +35,15 @@ begin
                              then (billing.price_keeping_offer(p_inv.plan, a.market, p_inv.next_interval, s.offer, p_at)).id end
      where id = s.id;
   end if;
-  -- another interval now: an old monthly-to-yearly charge (copy_from_old) pays the same plan a
-  -- year past its billing date; a bigger plan monthly to yearly (0279, and copy_from_old) runs
-  -- yearly from the payment, on a new billing day
+  -- another interval now: monthly to yearly (billing.year_now) runs yearly from the payment, on a
+  -- new billing day
   if p_inv.interval is distinct from s.interval then
     select mk.* into m from billing.markets mk where mk.code = a.market;
     day := extract(day from p_at at time zone m.default_time_zone)::int;
     update billing.subscriptions
        set interval = p_inv.interval, next_price = null,
-           billing_day = case when p_inv.plan = s.plan then s.billing_day else day end,
-           period_start = case when p_inv.plan = s.plan then s.period_start else p_at end,
-           period_end = case when p_inv.plan = s.plan
-                             then billing.add_period(s.period_end, p_inv.interval, s.billing_day, m.default_time_zone)
-                             else billing.add_period(p_at, p_inv.interval, day, m.default_time_zone) end
+           billing_day = day, period_start = p_at,
+           period_end = billing.add_period(p_at, p_inv.interval, day, m.default_time_zone)
      where id = s.id
     returning * into s;
     -- the bill names the period it bought, for the receipt and a later reversal

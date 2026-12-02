@@ -39,7 +39,9 @@ begin
   iv := coalesce(p_interval, np.interval, s.interval);
 
   if p_plan = s.plan and extras = s.extra_places then
-    -- undo: keep a booked interval switch only
+    -- undo: keep a booked interval switch only (yearly is paid now, never booked here)
+    if billing.year_now(s, p_interval) then raise exception 'yearly starts when it is paid' using errcode = '22023'; end if;
+    if billing.year_now(s, iv) then iv := s.interval; end if;
     update billing.subscriptions
        set next_price = case when iv <> s.interval then (billing.price_keeping_offer(s.plan, a.market, iv, s.offer, p_at)).id end,
            next_extra_places = null, version = version + 1

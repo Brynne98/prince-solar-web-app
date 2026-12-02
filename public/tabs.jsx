@@ -2376,17 +2376,18 @@ function CancelSection({ acct }) {
 }
 
 // The plans the pop-up shows for the monthly/yearly switch: every plan at the switch's interval.
-// A move takes that interval with it (SOLAR-675): a bigger plan monthly to yearly starts the year
-// at the payment, yearly to monthly turns monthly at the billing date; a smaller plan books both.
+// A move takes that interval with it (SOLAR-675): monthly to yearly on the same or a bigger plan
+// starts the year at the payment, yearly to monthly turns monthly at the billing date; a smaller plan books both.
 const planRunning = (a) => !!a && (a.state === 'active' || a.state === 'past_due') && !!a.plan;
 const planRows = (a, view) => a.prices.filter(p => p.interval === view);
 export { planRows };
-// What a plan's button does first: 'interval' (the same plan, the other interval), 'keep' (a
+// What a plan's button does first: 'interval' (the same plan, yearly to monthly: booked), 'year'
+// (the same plan, monthly to yearly: paid now with the plants it has, SOLAR-761), 'keep' (a
 // smaller plan: which plants stay) or 'checkout' (the final pick, then pay). pick false: the
 // pick would list no plant (an ended account with no login), so it goes on with none.
 const planStep = (a, row) => {
   const running = planRunning(a);
-  if (running && row.plan === a.plan) return { mode: 'interval', pick: false };
+  if (running && row.plan === a.plan) return { mode: row.interval === 'year' && a.interval === 'month' ? 'year' : 'interval', pick: false };
   const cur = running ? a.prices.find(p => p.plan === a.plan)?.places ?? a.places : 0;
   const mode = running && row.places < cur ? 'keep' : 'checkout';
   return { mode, pick: pickLogins(a, mode).length > 0 };
@@ -2425,9 +2426,13 @@ function PlansDialog({ acct, onClose }) {
     if (acct.cancel_at) return toast(AT.refused('the plan is cancelled'), { error: true });
     const { mode, pick: ask } = planStep(acct, row);
     if (mode === 'interval') {
-      // the same plan, the other interval: from the billing date
+      // the same plan, yearly to monthly: from the billing date
       return bookChange({ action: 'interval', period: row.interval }, { name: 'yearly_switch_done', props: { plan: row.plan, interval: row.interval } })
         .then(a => { if (a) { toast(AT.pay.booked); onClose(); } });
+    }
+    if (mode === 'year') {
+      return startPlan(acct, row.plan, row.interval, acct.plants.filter(p => p.chosen).map(p => p.plant),
+        { paidEvent: { name: 'yearly_switch_done', props: { plan: row.plan, interval: row.interval } } });
     }
     if (ask) return setPick({ row, mode });
     picked([], { row, mode });

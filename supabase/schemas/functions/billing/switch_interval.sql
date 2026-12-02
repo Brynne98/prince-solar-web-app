@@ -32,6 +32,10 @@ begin
   -- nothing changes (a repeat click): no write, no version bump, no event, as cancel does, so an
   -- open checkout stays good and the first change's email still goes
   if nid is not distinct from s.next_price then return billing.account_state(p_account, p_at); end if;
+  -- yearly on the plan it has is paid now (upgrade), never booked; a smaller plan booked with it is
+  if plan = s.plan and billing.year_now(s, p_interval) then
+    raise exception 'yearly starts when it is paid' using errcode = '22023';
+  end if;
   update billing.subscriptions set next_price = nid, version = version + 1 where id = s.id;
   perform billing.bump(p_account);
   perform billing.log_event(p_account, p_at, p_actor, 'switch_interval',

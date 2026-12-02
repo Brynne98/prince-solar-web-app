@@ -356,7 +356,7 @@ const askReview = (r, card) => new Promise(resolve => {
   close = mountNode(<PayReview r={r} card={card} onDone={done} />);
 });
 
-// A first plan, a restart or an upgrade. plants: the final choice (the checkout asked for it
+// A first plan, a restart, an upgrade or the same plan yearly. plants: the final choice (the checkout asked for it
 // first). The price comes from the server's quote; with a saved card it is shown before the
 // charge. paidEvent: sent once paid.
 export async function startPlan(acct, plan, interval, plants, { newCard = false, paidEvent = null } = {}) {

@@ -163,10 +163,18 @@ T.changes = async () => {
   check('C4b', 'the dropped plant is not chosen after the change', L.state(c).plants.filter((p) => p.chosen).length === 2, L.state(c).plants);
 
   const e = await paid('iv');
+  L.shift(e, '10 days');
   const sw = await L.change(e, { action: 'interval', period: 'yearly' });
-  check('C5', 'monthly to yearly on the same plan is booked (B9)', sw.status === 200 && sub(e).iv === 'month', { sw: sw.status, s: sub(e) });
-  monthOn(e); await runFor();
-  check('C5b', 'next charge is the yearly price', lastInv(e).amt === 49000 && sub(e).iv === 'year', { i: lastInv(e), s: sub(e) });
+  check('C5', 'monthly to yearly on the same plan is never booked (SOLAR-761)', sw.status >= 400 && !sub(e).next_price, { sw: sw.status, s: sub(e) });
+  const before5 = L.state(e).plants.filter((p) => p.chosen).length;
+  const [y1, y2] = await Promise.all([L.pay(e, { plan: 'home', period: 'yearly', plants: [] }), L.pay(e, { plan: 'home', period: 'yearly', plants: [] })]);
+  const s5 = sub(e), i5 = lastInv(e);
+  check('C5b', 'same plan yearly: the year now, less the unused month; two taps, one charge', [y1, y2].some((x) => x.status === 'applied')
+    && s5.iv === 'year' && Math.abs(new Date(s5.pe) - Date.now() - 365 * 864e5) < 2 * 864e5 && i5.amt < 49000 && i5.amt > 49000 - 4900
+    && L.rows(e).inv.filter((x) => x.kind === 'upgrade' && x.st === 'paid').length === 1, { y1, y2, s5, i5 });
+  check('C5c', 'the plants stay', L.state(e).plants.filter((p) => p.chosen).length === before5, { before5 });
+  await runFor();
+  check('C5d', 'nothing charged on the old billing date', !L.rows(e).inv.some((x) => x.kind === 'renewal'), L.rows(e).inv);
 
   const f = await paid('down-up', 'family', 'monthly', 1);
   await L.change(f, { action: 'downgrade', plan: 'home', drop: [] });
@@ -362,9 +370,12 @@ T.emails = async () => {
   check('E4', 'payment failed: amount, pay-by day 15, next try day 3', pf.length === 1 && /R49/.test(pf[0].text) && pf[0].text.includes(day(cut)) && [3, 4].some((k) => pf[0].text.includes(day(new Date(new Date(sub(b).pds).getTime() + k * 864e5)))),
     { pds: sub(b).pds, cut: day(cut), t: pf.map((m) => m.text.slice(0, 200)) });
   const c = await paid('mail-iv');
-  await L.change(c, { action: 'interval', period: 'yearly' }); await L.mailNow();
-  const iv = got(c).filter((m) => /yearly/.test(m.subject));
-  check('E5', 'interval booked: yearly from the billing date, yearly price', iv.length === 1 && iv[0].text.includes(day(sub(c).pe)) && /R490/.test(iv[0].text), { pe: day(sub(c).pe), t: iv.map((m) => m.text.slice(0, 200)) });
+  const y5 = await L.pay(c, { plan: 'home', period: 'yearly', plants: L.plantIds(c) }); await L.mailNow();
+  const iv = got(c).filter((m) => /Payment received/.test(m.subject) && /yearly/.test(m.text));
+  check('E5', 'same plan yearly: one receipt, the year and the next payment (SOLAR-761)', y5.status === 'applied' && iv.length === 1 && iv[0].text.includes(day(sub(c).pe)) && /R490/.test(iv[0].text), { pe: day(sub(c).pe), t: iv.map((m) => m.text.slice(0, 200)) });
+  await L.change(c, { action: 'interval', period: 'monthly' }); await L.mailNow();
+  const mo = got(c).filter((m) => /paid monthly from/.test(m.subject));
+  check('E5b', 'yearly to monthly booked: from the year\'s end', mo.length === 1 && mo[0].subject.includes(day(sub(c).pe)), { t: mo.map((m) => m.subject) });
   const again = await L.mailNow();
   const twice = q(`select coalesce(string_agg(dedupe_key || ' x' || n, ', '), '') from (select dedupe_key, count(*) n from msg.outbox o join auth.users u on u.id = o.user_id
     where u.email like 'e2e-%' and o.status = 'sent' group by dedupe_key having count(*) > 1) x`);

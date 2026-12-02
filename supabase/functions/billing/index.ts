@@ -4,14 +4,14 @@
 //
 //   POST /billing/pay      the signed-in user, { plan, period?, plants, newCard? }:
 //                          a first plan or a restart (start_checkout) when no plan runs, else
-//                          an upgrade (at period: monthly to yearly starts the year now). A restart first asks Paystack about card pages on the last
+//                          an upgrade (at period: monthly to yearly starts the year now, the same plan too). A restart first asks Paystack about card pages on the last
 //                          renewal: one paid before the plan ended brings it back instead (SOLAR-644).
 //                          { settle: true } pays the open renewal bill now ({ bill } from an
 //                          email link: that bill, if it is still the owner's to pay);
 //                          { card: true } checks a new card (Paystack's minimum, refunded).
 //                          Charges the saved card when there is one; otherwise answers { url }
 //                          for Paystack's card page, which comes back with ?reference=.
-//   POST /billing/change   the signed-in user, { action: downgrade | interval | cancel |
+//   POST /billing/change   the signed-in user, { action: downgrade | interval (yearly to monthly) | cancel |
 //                          undo_cancel, plan?, drop?, period? }: booked for the next
 //                          billing date. Answers account_state.
 //   POST /billing/verify   the signed-in user, { reference }: asks Paystack about that try;
