@@ -920,6 +920,10 @@ declare zn text := (select tz.z from tz); t bigint := pg_temp.noon(); d0 bigint 
         lt date; want numeric; n int; rev text;
 begin
   update public.plant_config set tariff_import = 3 where plant_id = p;
+  -- the setting's own build ran at the real clock and kept today's sums up to 10 min before it: run
+  -- between 11:10 and noon, the build below would add on from there and miss the minutes before
+  -- (SOLAR-744). That row goes, so the build below is the plant's first
+  delete from plants.now where plant = p;
   perform pg_temp.inv(p, 'FG1');
   -- 40 past days of 10 kWh solar, 8 home, 2 imported (finished brand rows), and a month row before them
   for g in select generate_series(d - 40, d - 1, interval '1 day')::date loop
