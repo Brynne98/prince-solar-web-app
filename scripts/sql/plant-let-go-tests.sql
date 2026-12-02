@@ -145,7 +145,7 @@ insert into plants.logins (user_id, brand, kind, username, status)
 select pg_temp.uid('share'), 'sunsynk', 'share', 'letgo749-share', 'ok'
  where not exists (select 1 from plants.logins where kind = 'share' and brand = 'sunsynk');
 
-insert into public.app_config (key, value) values ('LET_GO_ON', 0) on conflict (key) do update set value = 0;
+select pg_temp.ok('A0 the migration leaves it off', public.cfg('LET_GO_ON') = 0);
 
 -- A0 not turned on yet (as the migration leaves it): the readings go as before, no settings, and the list shows it
 select pg_temp.mk('a0'), pg_temp.link('a0', '{a0x,a0y}'), pg_temp.choose('a0', '{a0x}');
@@ -165,6 +165,22 @@ update public.app_config set value = 1 where key = 'LET_GO_ON';
 select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A0 turned on: what waited goes', pg_temp.settings_gone('a0x') and pg_temp.settings_gone('a0y'), pg_temp.left_of('a0x')::text);
+
+-- ... turned off again while a plant waits on the list
+select pg_temp.mk('b0'), pg_temp.link('b0', '{b0x}'), pg_temp.choose('b0', '{b0x}');
+select pg_temp.fill('b0x');
+select pg_temp.as_user('b0');
+select public.api_account_delete() \g /dev/null
+select pg_temp.nobody();
+select billing.delete_due() \g /dev/null
+update public.app_config set value = 0 where key = 'LET_GO_ON';
+call private.history_delete_run();
+select pg_temp.ok('A0 turned off with a plant waiting: readings go, settings stay, off the list',
+  pg_temp.settings_kept('b0x') and pg_temp.readings_left('b0x') = 0 and not private.history_deleting(pg_temp.pid('b0x')), pg_temp.rows_of('b0x')::text);
+update public.app_config set value = 1 where key = 'LET_GO_ON';
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A0 ... on again: settings gone', pg_temp.settings_gone('b0x'), pg_temp.left_of('b0x')::text);
 
 -- A1 account deleted: a chosen plant and a locked one, nobody else on them
 select pg_temp.mk('a1'), pg_temp.link('a1', '{a1x,a1y}'), pg_temp.choose('a1', '{a1x}');
@@ -403,9 +419,14 @@ select pg_temp.ok('A16 ... the import goes', pg_temp.settings_gone('a16x'), pg_t
 
 -- A17 a claimed plant, not chosen, missing from the share login for 50 minutes (the poller releases the
 -- claim): it may be SunSynk's fault, so the settings stay while that account is here
+-- the share login's list as the poller sees it: every plant on it but this one
+create function pg_temp.share_poll(x text) returns void language sql as $$
+  select plants.list_seen(l.id, (select coalesce(jsonb_agg(jsonb_build_object('vendor_id', p.vendor_id)), '[]') from plants.login_plants lp
+                                   join plants.plants p on p.id = lp.plant where lp.login = l.id and lp.plant <> pg_temp.pid(x)))
+    from plants.logins l where l.kind = 'share' and l.brand = 'sunsynk' $$;
 create function pg_temp.share_missing(x text) returns void language sql as $$
   update plants.login_plants set missing_since = now() - interval '2 hours' where plant = pg_temp.pid(x);
-  select plants.list_seen((select id from plants.logins where kind = 'share' and brand = 'sunsynk'), '[]'::jsonb);
+  select pg_temp.share_poll(x);
 $$;
 create function pg_temp.claim(x text, p text) returns void language sql as $$
   select public.share_claim_any(pg_temp.uid(x), (select id from plants.logins where kind = 'share' and brand = 'sunsynk'), 'letgo749-' || p, 'Zebra749 ' || p) $$;
@@ -446,7 +467,7 @@ select pg_temp.mk('a19'), pg_temp.claim('a19', 'a19x'), pg_temp.link('a19', '{a1
 select pg_temp.fill('a19x', false);
 update plants.login_plants lp set missing_since = now() - interval '2 hours' from plants.logins l
  where l.id = lp.login and l.kind = 'share' and lp.plant = pg_temp.pid('a19x');
-select plants.list_seen((select id from plants.logins where kind = 'share' and brand = 'sunsynk'), '[]'::jsonb) \g /dev/null
+select pg_temp.share_poll('a19x');
 select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A19 the share ended, the own login stays: settings stay', pg_temp.settings_kept('a19x') and not exists (select 1 from plants.claims where plant = pg_temp.pid('a19x')), pg_temp.rows_of('a19x')::text);
@@ -480,7 +501,10 @@ select pg_temp.ok('A21 given up, then missing: settings gone', pg_temp.settings_
 -- A22 given up, claimed again, then missing: the last one counts
 select pg_temp.mk('a22'), pg_temp.claim('a22', 'a22x');
 select pg_temp.fill('a22x', false), pg_temp.share_out('a22');
-select pg_temp.claim('a22', 'a22x'), pg_temp.share_missing('a22x');
+select pg_temp.claim('a22', 'a22x');
+select pg_temp.share_missing('a22x');
+select pg_temp.ok('A22 the second claim was released by the poller', not exists (select 1 from plants.claims where plant = pg_temp.pid('a22x'))
+  and (select e.actor from billing.account_events e where e.account = pg_temp.acct('a22') and e.kind = 'unclaim' order by e.id desc limit 1) = 'share_gone');
 select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A22 given up, claimed again, then missing: settings stay', pg_temp.settings_kept('a22x'), pg_temp.rows_of('a22x')::text);

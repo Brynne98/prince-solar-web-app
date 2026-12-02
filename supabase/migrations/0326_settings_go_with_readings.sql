@@ -84,6 +84,10 @@ CREATE OR REPLACE FUNCTION plants.purge(p_plant bigint)
 AS $function$
 declare n int; out jsonb := '{}';
 begin
+  -- off until a person has read plants.unkept() and turned it on (SOLAR-749). The row stays locked:
+  -- turning it off waits for a delete under way, and nothing is deleted after
+  perform 1 from public.app_config where key = 'LET_GO_ON' and value = 1 for share;
+  if not found then return null; end if;
   -- The last step of a plant's delete (private.history_delete_run). Every link, claim and choice
   -- takes this row's lock before it writes, so what is read below holds until this commits.
   -- Never waits for it: a plant being written is left for the next run, and the rows' locks are
@@ -95,8 +99,7 @@ begin
     end if;
     return null;
   end if;
-  -- off until a person has read plants.unkept() and turned it on (SOLAR-749)
-  if coalesce(public.cfg('LET_GO_ON'), 0) <> 1 or not exists (select 1 from plants.unkept(p_plant)) then return null; end if;
+  if not exists (select 1 from plants.unkept(p_plant)) then return null; end if;
   perform history.forget(p_plant);
   delete from plants.now            where plant = p_plant;    get diagnostics n = row_count; out := out || jsonb_build_object('now', n);
   -- its alert states go with it (their keys cascade)
@@ -302,7 +305,7 @@ create index account_events_share_gone on billing.account_events (id) where kind
 
 insert into public.app_config (key, value, note)
 values ('LET_GO_ON', 0, '1: the settings of a plant nobody keeps are deleted (SOLAR-749). Read plants.unkept() first.')
-on conflict (key) do nothing;
+on conflict (key) do update set value = 0, note = excluded.note;
 
 drop procedure private.purge_plants();
 drop function private.purge_plant(bigint, boolean);

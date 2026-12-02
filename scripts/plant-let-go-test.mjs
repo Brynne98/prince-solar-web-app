@@ -106,6 +106,22 @@ for (let i = 0; i < 30; i++) {
 }
 check(dl === 0 && !bad, `R7 30 times beside a link and a setup: ${dl} deadlocks${bad && ', ' + bad}`);
 
+// R8 turned off while a last step is under way: the off waits for it, so nothing is deleted after it answers
+must(sql(unkept), 'R8');
+g = run(`begin; select plants.purge(${P}); select pg_sleep(1); commit;`);
+await wait(300);
+const t8 = Date.now();
+must(sql(`update public.app_config set value = 0 where key = 'LET_GO_ON'`), 'R8 off');
+check(Date.now() - t8 > 400, 'R8 turning it off waits for the step under way');
+await g;
+// R9 off, and the plant held by another writer: the reading delete still finishes
+must(sql(unkept), 'R9');
+g = run(`begin; select 1 from plants.plants where id = ${P} for update; select pg_sleep(1); commit;`);
+await wait(300);
+await run(step);
+check(has() && !listed(), 'R9 off and the plant held: off the list at once, settings stay');
+await g;
+
 clean();
 console.log(failed ? 'plant let go: FAILED' : 'plant let go: all held');
 process.exit(failed ? 1 : 0);
