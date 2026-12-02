@@ -220,6 +220,9 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
     // background run
     const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (req.headers.get("x-run-background") === "1" && key && req.headers.get("Authorization") === `Bearer ${key}`) {
+      // JOBS_OFF=1: set before a restore (DEPLOY.md), outside the database, so no cron job of a restored
+      // database does anything, and job-check does not turn its jobs on (0336)
+      if (Deno.env.get("JOBS_OFF") === "1") return new Response(JSON.stringify({ error: "jobs off" }), { status: 503, headers: { "Content-Type": "application/json" } });
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       const copy = new Request(req.url, { method: req.method, headers: req.headers, body });
       const work = run(fn, handler, copy).then((res) => {

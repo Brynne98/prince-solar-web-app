@@ -13,6 +13,7 @@ declare
   got boolean;
   no_fence boolean := false;
 begin
+  if not private.jobs_on() then return; end if;   -- a restored copy deletes nothing (0336)
   -- one run at a time; a session lock, as each commit lets transaction locks go
   if not pg_try_advisory_lock(8, 6590) then return; end if;
 

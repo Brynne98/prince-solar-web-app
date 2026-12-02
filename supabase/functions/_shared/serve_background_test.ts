@@ -47,6 +47,14 @@ Deno.test({ name: "a cron call is answered within 1 s while its 3 s of work runs
     const g = await fetch(url, { headers: fromServer });
     await g.body?.cancel();
     assertEquals(g.status, 202);
+
+    // JOBS_OFF=1 (a restore under way): refused before any work; a plain call still works
+    Deno.env.set("JOBS_OFF", "1");
+    body = "";
+    const off = await fetch(url, { method: "POST", headers: fromServer, body: '{"task":"queue"}' });
+    await off.body?.cancel();
+    Deno.env.delete("JOBS_OFF");
+    assertEquals([off.status, body], [503, ""]);
   } finally {
     await server.shutdown();
   }

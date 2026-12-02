@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION public.poll_run_started(p_ts bigint, p_shard integer,
  SET search_path TO ''
 AS $function$
 begin
+  perform public.jobs_renew();   -- a function reached this database: its jobs may run (0336)
   -- true for the first run to claim the group's minute, false for any other: a second copy of a
   -- call, an original after a re-call that started, a re-call after the original (two runs would
   -- both write the minute and the logins' outcomes, SOLAR-690 review). Whichever comes first

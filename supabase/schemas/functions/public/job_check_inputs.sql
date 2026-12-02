@@ -11,6 +11,7 @@ declare
   jobs jsonb := '[]';
   fn_calls_state jsonb := '[]';
 begin
+  perform public.jobs_renew();   -- a function reached this database: its jobs may run (0336)
   select x.calls, x.failed into c, f from plants.calls_on(d) x;
   select * into m from private.job_check_mark for update;
   insert into private.job_check_mark as t values (true, now(), d, c, f)
