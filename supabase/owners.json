@@ -532,7 +532,9 @@
   },
   "public.client_errors": {
    "part": "system",
-   "writers": []
+   "writers": [
+    "supabase/schemas/functions/private/client_errors_trim.sql"
+   ]
   },
   "public.config_changes": {
    "part": "plants",
