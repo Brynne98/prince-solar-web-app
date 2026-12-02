@@ -6,7 +6,7 @@
 import { browser, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayShares, dayTurned, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
+const { dayShares, dayTurned, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -124,6 +124,24 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   Object.assign(plantNow, { day: '2026-12-03', tz: 'Africa/Johannesburg' });
   const sub = (snap) => draw((p) => SolarTab({ ...p, today: series }), snap).find(e => e.props.label === 'TODAY').props;
   eq('no peak beside a waiting 0', [sub(app(snapOf())).value, text(sub(app(snapOf())).sub).trim?.()], ['0.0', '']);
+  // SOLAR-769: the new day's graph is its empty axes on every page, before the grid-off answer too; a
+  // quiet plant says so in words
+  const none = { date: '2026-12-03', approx: false, peak: null, points: [] };
+  for (const [T, name] of [[SolarTab, 'Solar'], [HomeTab, 'Home'], [GridTab, 'Grid']]) {
+    const g = (o) => draw((p) => T({ ...p, today: none }), turned(o)).find(e => 'blank' in e.props)?.props;
+    eq(name + ': the new day is an empty graph', [g()?.blank, g()?.points], [true, []]);
+    eq(name + ': a quiet plant\'s is words', g({ status: 'offline' })?.blank, false);
+  }
+  // a range dragged on Live's graph before midnight does not break the new day's empty one
+  {
+    let i = 0;
+    globalThis.reactStub = { useState: (v) => [i++ === 2 ? [100, 120] : typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
+      useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f, createElement: () => null };
+    let err = null;
+    try { HistoryView({ today: none, refreshKey: 0 }); } catch (e) { err = e.message; }
+    delete globalThis.reactStub;
+    eq('a range held over midnight', err, null);
+  }
   eq('LIFETIME keeps its since line', draw(SolarTab, turned()).find(e => e.props.label === 'LIFETIME').props.sub, 'since Sep 2026');
   Date.now = real;
 }

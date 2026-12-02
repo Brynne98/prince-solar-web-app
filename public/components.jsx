@@ -5,6 +5,7 @@
 // CSS variables, so charts and the flow follow Dark or Light (SOLAR-318). Values live on :root.
 import React from 'react';
 import { plantNow } from './data.jsx';
+import { plantDateStr } from './plant-day.mjs';
 import { minutesText } from '../supabase/functions/_shared/text.ts';
 import { energyParts } from '../supabase/functions/_shared/figures.ts';
 const COLORS = {
@@ -43,14 +44,6 @@ function plantHour(tz, d = new Date()) {
 function fmtPlantTime(d, tz) {
   try { return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz || undefined }); }
   catch (e) { return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
-}
-// Local YYYY-MM-DD (matches the server's localDate(); the dashboard runs on one
-// machine, so browser-local and server-local agree).
-// YYYY-MM-DD at the plant, not on the viewer's device; the device's when no zone is known.
-// The plant's today is the server's (plantNow.day, SOLAR-705 D1); this formats other instants.
-function plantDateStr(tz, d = new Date()) {
-  try { if (tz) return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) {}
-  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 // a whole number of days on a YYYY-MM-DD, by the calendar alone (UTC), not any clock
 function shiftDate(s, days) {

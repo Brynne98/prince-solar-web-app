@@ -5,8 +5,9 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
-import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantDateStr, plantLabel, shiftDate } from './components.jsx';
-import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
+import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { serverClock } from './plant-day.mjs';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, todayBehind, watchRelease } from './plant-store.mjs';
@@ -33,8 +34,8 @@ const readAgo = (t, now) => now - t > 36 * 3600e3
   ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: plantNow.tz || undefined }) + ', ' + fmtTime(new Date(t))
   : fmtTime(new Date(t));
 function useNow(ms) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
+  const [now, setNow] = useState(serverClock.now()); // an age is the same on every device (SOLAR-769)
+  useEffect(() => { const t = setInterval(() => setNow(serverClock.now()), ms); return () => clearInterval(t); }, [ms]);
   return now;
 }
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
@@ -485,8 +486,6 @@ function PhoneBar({ tabs, tab, onTab }) {
 // showed as read. One row per event, opening nothing (SOLAR-727). The full page (SOLAR-327) went
 // in SOLAR-598.
 
-// the plant's day, from the server (D1); before any plant is on screen, the plant clock's
-const plantToday = () => plantNow.day || plantDateStr(plantNow.tz);
 function notifDay(day) {
   const today = plantToday();
   if (day === today) return 'Today';
@@ -1443,14 +1442,14 @@ export function todayZeroUntil(s) {
   const st = s.state || {};
   if (!todayBehind(st) || !s.lastReading || s.loginCut || s.fetchFailed) return 0;
   const fresh = s.lastReading.getTime() + READ_FRESH_MS, mid = (st.nextMidnight || 0) * 1000;
-  return mid && Date.now() >= mid ? Math.min(fresh, mid + 120000) : fresh;
+  return mid && serverClock.now() >= mid ? Math.min(fresh, mid + 120000) : fresh;
 }
 // draws again at that moment, so today's 0 turns to a dash whether or not an answer comes
 export function useRedrawAt(at) {
   const [, redraw] = useState(0);
   useEffect(() => {
     if (!at) return undefined;
-    const t = setTimeout(() => redraw(n => n + 1), Math.max(0, at - Date.now()) + 50);
+    const t = setTimeout(() => redraw(n => n + 1), Math.max(0, at - serverClock.now()) + 50);
     return () => clearTimeout(t);
   }, [at]);
 }
@@ -1466,11 +1465,11 @@ const store = createPlantStore({
   // on its first load: its series is asked each minute until it draws (SOLAR-181, SOLAR-648).
   // A quiet plant adds nothing to ask for each minute: its chart waits for the 5th minute.
   thin: ({ snap, today }) => {
-    const sending = !!snap?.lastReading && Date.now() - snap.lastReading.getTime() < READ_FRESH_MS;
+    const sending = !!snap?.lastReading && serverClock.now() - snap.lastReading.getTime() < READ_FRESH_MS;
     return (sending && (realPoints(today) < 2 || !!today.approx || !dayFor(today, plantNow.day))) || syncProgress(snap?.sync) != null;
   },
-  // the day after the answer's, set once: fetchSnapshot may already have moved it (D1)
-  turnDay: (day) => { plantNow.day = shiftDate(day, 1); return { date: plantNow.day, points: [], approx: false, peak: null }; },
+  setDay: (day) => { plantNow.day = day; },
+  emptyDay: (day) => ({ date: day, points: [], approx: false, peak: null }),
   // for the offline page (offline.js, SOLAR-592)
   saved: (s) => { if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null })); } catch (e) {} },
   ...browser,
@@ -1509,7 +1508,7 @@ try {
   }
 } catch (e) {}
 const usePlantStore = () => React.useSyncExternalStore(store.subscribe, store.get);
-export { usePlantStore }; // Settings' login line names the brand from its plants' answers
+export { usePlantStore, store as plantStore }; // the store itself: scripts/midnight-test.mjs. Settings' login line names the brand from its plants' answers
 // signed out from any page (Setup too): nothing of this user is kept
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') store.stop(); });
 export const requestStates = () => store.request('states');
@@ -1709,7 +1708,8 @@ function App({ links }) {
     store.start();
     loadMe().then(() => { store.request('first'); pushResync().catch(() => {}); });
     const off = pageClock.on(() => { if (store.get().plant == null) loadMe().then(() => store.request('first')); });
-    return () => { mounted.current = false; off(); store.stop(); };
+    // Setup takes over with no plant on screen: not the last one's day (SOLAR-769)
+    return () => { mounted.current = false; off(); store.stop(); setCurrentPlant(null); };
   }, []);
 
   // A login removed on another device takes its plants with it, and that device's re-read of

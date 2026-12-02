@@ -9,7 +9,8 @@ import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickM
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
+import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
+import { serverClock } from './plant-day.mjs';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -343,7 +344,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // the (?)'s second line (SOLAR-713): when the trend compares with and the figure then, both
   // the server's (trends are worked out every 5 minutes, the figures every minute), or why
   // there is no trend
-  const when = trendWhen(period, tr, plantNow.day || plantDateStr(tz), tz);
+  const when = trendWhen(period, tr, plantDayNow(tz), tz);
   const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : when + ': ' + fmt(t.prev);
   const kwh = (v) => fmtEnergyParts(v).join(' ');
   const nGen = note(tGen, kwh), nCon = note(tCon, kwh), nImp = note(tImp, kwh), nSaved = note(tSaved, fmtRandSmart);
@@ -508,7 +509,7 @@ function kwhPair(a, b, sep) {
 const figs = (snap) => snap.state?.figures || null;
 // Today on the cards while a sending plant waits for its day's first reading: 0.0 kWh and R0, not a
 // dash (Brynne, SOLAR-753); independence stays a dash. Until when: App's todayZeroUntil.
-const todayZero = (snap) => Date.now() < (snap.todayZeroUntil || 0);
+const todayZero = (snap) => serverClock.now() < (snap.todayZeroUntil || 0);
 const todayAgg = (snap) => (todayZero(snap) ? { ...snap.aggregate, pvToday: 0, loadToday: 0, gridFromToday: 0, gridToToday: 0, savedToday: 0 } : snap.aggregate);
 // a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer
 const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, figs(snap)?.[k]?.[key] ?? null]));
@@ -715,7 +716,8 @@ export function panelsVerdict(h, snap, now) {
 // zero is always a third of it, as on an import day; a bigger export is cut off at the bottom,
 // and the hover and drag totals still give its real size (SOLAR-72).
 // `outages` (Grid): runs of 5-minute buckets the grid was down, shaded as on Equipment's supply chart.
-function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, importScale, outages }) {
+// `blank`: today before its first reading, the empty day's axes instead of `empty` in words (SOLAR-769).
+function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, importScale, outages, blank }) {
   const [ref, width, height] = useChartSize([220, 300]);
   const [hover, setHover] = React.useState(null);
   const [sel, setSel] = React.useState(null);    // [i0, i1] the selected range
@@ -727,7 +729,7 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
   points.forEach((p, i) => { if (p[field] != null) has.push(i); });
   const hp = hover != null && points[hover] && v(hover) != null ? hover : null;
   let body = null, tip = null;
-  if (has.length) {
+  if (has.length || blank) {
     const i0 = 0, i1 = points.length - 1;
     const m = { l: mobile ? 32 : 38, r: 12, t: 24, b: 30 };
     const innerW = Math.max(40, width - m.l - m.r), innerH = height - m.t - m.b;
@@ -768,11 +770,13 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
     // drag-to-range is a mouse interaction, as on Live; a tap on a phone just reads a point
     const canRange = !!sums && !mobile;
     const onDown = e => {
+      if (!points.length) return;
       const i = idxAt(e.clientX, e.currentTarget);
       if (!canRange || e.pointerType !== 'mouse') { setHover(i); return; }
       dragRef.current = { i0: i, i1: i }; setSel(null); setHover(null); setDrag({ i0: i, i1: i });
     };
     const onMove = e => {
+      if (!points.length) return;
       const i = idxAt(e.clientX, e.currentTarget);
       if (dragRef.current) { dragRef.current = { ...dragRef.current, i1: i }; setDrag({ ...dragRef.current }); } else setHover(i);
     };
@@ -1119,7 +1123,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   const cfg = snap.config || {};
   const feat = snap.features || {};
   const tz = cfg.timezone;
-  const plantToday = plantNow.day || plantDateStr(tz);   // the server's (D1)
+  const plantToday = plantDayNow(tz);
   const hasGrid = feat.hasGrid !== false;
   const hasBatt = feat.hasBattery !== false;
 
@@ -1195,7 +1199,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         </SectionTitle>
         <DateBar pick={pick} earliest={earliest} />
         {!day ? <PlotSkeleton heights={[220, 300]} />
-          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="pv" color={CC.pv} label="Solar" sums={['Made']} empty={noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.')} /></div>}
+          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="pv" color={CC.pv} label="Solar" sums={['Made']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.')} /></div>}
       </Card>
 
       {/* Where it went beside the 30 days, under the day it describes (SOLAR-332): a hollow
@@ -1226,7 +1230,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const a = todayAgg(snap);
   const cfg = snap.config || {};
   const feat = snap.features || {};
-  const plantToday = plantNow.day || plantDateStr(cfg.timezone);   // the server's (D1)
+  const plantToday = plantDayNow(cfg.timezone);
   const hasGrid = feat.hasGrid !== false;
   const hasBatt = feat.hasBattery !== false;
 
@@ -1281,7 +1285,7 @@ function HomeTab({ snap, today, refreshKey }) {
         </SectionTitle>
         <DateBar pick={pick} earliest={earliest} />
         {!day ? <PlotSkeleton heights={[220, 300]} />
-          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="load" color={CC.load} label="Home" sums={['Used']} empty={noReadings || 'No home readings for this day.'} /></div>}
+          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="load" color={CC.load} label="Home" sums={['Used']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || 'No home readings for this day.'} /></div>}
       </Card>
 
       <div className="solar-row">
@@ -1332,7 +1336,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const a = todayAgg(snap);
   const cfg = snap.config || {};
   const tz = cfg.timezone;
-  const plantToday = plantNow.day || plantDateStr(tz);   // the server's (D1)
+  const plantToday = plantDayNow(tz);
   const sells = (cfg.tariffExport ?? 0) > 0; // same rule as the Overview tile: only plants paid for export
   const hasBatt = (snap.features || {}).hasBattery !== false;
   const [earliest, setEarliest] = React.useState(null);
@@ -1366,11 +1370,12 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const peak = importPeak(day);
   // grid-down runs for the day: the server's minutes (api_grid_today, SOLAR-705 G2), as
   // Equipment's Grid tile and supply chart shade them
-  const [gridDay, setGridDay] = React.useState(null);
+  const [gridGot, setGridDay] = React.useState(null);
+  const gridDay = gridGot && gridGot.day === pick.date ? gridGot : null;
   React.useEffect(() => {
     let alive = true;
     setGridDay(null);
-    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [] }); });
+    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [], day: pick.date }); });
     return () => { alive = false; };
   }, [pick.date, pick.isToday, refreshKey]);
   // the band is the server's minutes only: unknown minutes are never drawn off (G2)
@@ -1384,7 +1389,8 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // load, the last whole day stays, faded as Solar's does, so no 0 W line shows where its
   // band was (SOLAR-432). A refresh of the same day doesn't fade.
   const shownChart = React.useRef(null);
-  if (day && !dim['aria-busy'] && !offPending) shownChart.current = { date: pick.date, word: dayWord, points: noReadings ? [] : points, outages, noReadings };
+  const newDay = !!day && pick.isToday && !points.length; // nothing read yet: no band to wait for (SOLAR-769)
+  if (day && !dim['aria-busy'] && (!offPending || newDay)) shownChart.current = { date: pick.date, word: dayWord, points: noReadings ? [] : points, outages: newDay ? [] : outages, noReadings, blank: newDay && !noReadings };
   const chart = shownChart.current;
   const chartFaded = chart && chart.date !== pick.date;
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
@@ -1429,7 +1435,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         {!chart ? <PlotSkeleton heights={[220, 300]} />
           : <div aria-busy={chartFaded || undefined} data-today={dim['data-today']} style={{ ...dim.style, opacity: chartFaded ? 0.45 : 1 }}>
               <DayLineChart key={chart.date} points={chart.points} field="grid" color={CC.grid} label="Grid"
-                sums={['Imported', 'Exported']} importScale outages={chart.outages} empty={chart.noReadings || 'No grid readings for this day.'} /></div>}
+                sums={['Imported', 'Exported']} importScale outages={chart.outages} blank={chart.blank} empty={chart.noReadings || 'No grid readings for this day.'} /></div>}
       </Card>
 
       <div className="solar-row">
@@ -2005,18 +2011,22 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   React.useEffect(loadHealth, [refreshKey]);
   useUpdates((w) => { if (w.wake || Date.now() - healthAt.current >= 600000) loadHealth(); });
   // Today's temperatures: the same answer the Temperature chart asks for, shared, so no extra call
-  const [hist, setHist] = React.useState(null);
-  const [gridDay, setGridDay] = React.useState(null); // today's grid from our own readings (SOLAR-398)
+  // (each with its day, so the plant's midnight never shows yesterday's as today's, SOLAR-769)
+  const [histGot, setHist] = React.useState(null);
+  const hist = histGot && histGot.day === plantDayNow() ? histGot.rows : null;
+  const [gridGot, setGridDay] = React.useState(null); // today's grid from our own readings (SOLAR-398)
   React.useEffect(() => {
     let alive = true;
-    fetchInverterHistory(plantNow.day, refreshKey).then(r => { if (alive) setHist(r); }).catch(() => {});
+    const day = plantDayNow();
+    fetchInverterHistory(day, refreshKey).then(r => { if (alive) setHist({ day, rows: r }); }).catch(() => {});
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
-  }, [refreshKey]);
+  }, [refreshKey, plantDayNow()]);
   // Simple or Detailed is this viewer's own choice, kept across visits
   const [view, setView] = React.useState(() => { try { return localStorage.getItem('synsynk.eqView') === 'detailed' ? 'detailed' : 'simple'; } catch (e) { return 'simple'; } });
   const pickView = (v) => { setView(v); try { localStorage.setItem('synsynk.eqView', v); } catch (e) {} };
 
+  const gridDay = gridGot && gridGot.day === plantDayNow() ? gridGot : null;
   const temps = React.useMemo(() => invTemps(hist), [hist]);
   const mine = list && list.p === window.CURRENT_PLANT ? list.l : null;
   const snap = React.useMemo(() => mine == null ? null : withInverters(plant, mine), [plant, mine]);
@@ -2939,14 +2949,14 @@ function PasswordRow({ email }) {
 }
 
 // One end of a range: a field-sized button reading "Fri 2 Oct" that opens the app's calendar.
-function DayField({ id, value, todayStr, earliest, latest, bad, onPick }) {
+function DayField({ id, value, todayStr, earliest, latest, bad, blank, onPick }) {
   const [open, setOpen, ref] = usePopover();
   const close = React.useCallback(() => setOpen(false), []);
   return (
     <div className="pick" ref={ref}>
-      <button type="button" id={id} className={'fs-in pick-btn' + (bad ? ' bad' : '')} aria-haspopup="dialog" aria-expanded={open}
+      <button type="button" id={id} disabled={blank} className={'fs-in pick-btn' + (bad ? ' bad' : '')} aria-haspopup="dialog" aria-expanded={open}
               onClick={() => setOpen(o => !o)} {...invalidProps(id, bad, 'dl-err')}>
-        <CalIcon /><span className="pick-val day-face">{dayFace(value, todayStr)}</span>
+        <CalIcon /><span className="pick-val day-face" style={blank ? { visibility: 'hidden' } : undefined}>{dayFace(value, todayStr)}</span>
       </button>
       {open && <CalendarPop date={value} todayStr={todayStr} earliest={earliest} latest={latest} allDays onPick={onPick} onClose={close} />}
     </div>
@@ -2958,13 +2968,16 @@ function DayField({ id, value, todayStr, earliest, latest, bad, onPick }) {
 // On Account, so it picks its own plant, starting on the one on screen; one plant, no picker.
 function DownloadSection({ plants, plantId, ready }) {
   const { useState } = React;
-  const today = plantNow.day || plantDateStr(plantNow.tz);   // the plant's day, the server's (D1)
-  const weekAgo = shiftDate(today, -6);
   // The plant on screen until one is picked; it's still loading when a reload opens Account.
   const [picked, setPlant] = useState(null);
   const plant = plants.some(p => p.id === picked) ? picked : plants.some(p => p.id === plantId) ? plantId : plants[0].id;
-  const [from, setFrom] = useState(weekAgo);
-  const [to, setTo] = useState(today);
+  useNow(15000); // a plant not on screen has no midnight of its own here
+  // the picked plant's day: another than the one on screen has its own zone (SOLAR-769)
+  const tz = plants.find(p => p.id === plant).tz;
+  const today = plant === plantId ? plantDayNow() : plantDateStr(tz, new Date(serverClock.now()));
+  const known = ready && (plant === plantId ? dayKnown() : !!tz && serverClock.known());
+  const [pickFrom, setFrom] = useState(null), [pickTo, setTo] = useState(null); // null: the last week
+  const from = pickFrom ?? shiftDate(pickTo ?? today, -6), to = pickTo ?? today;
   const [bad, setBad] = useState(null);
   const [busy, setBusy] = useState(false);
   const days = (a, b) => Math.round((+new Date(b) - +new Date(a)) / 86400000);
@@ -2999,7 +3012,7 @@ function DownloadSection({ plants, plantId, ready }) {
   const field = (id, text, value, set, earliest, latest) => (
     <div className="dl-field">
       <label htmlFor={id} className="conn-meta">{text}</label>
-      <DayField id={id} value={value} todayStr={today} earliest={earliest} latest={latest} bad={bad}
+      <DayField id={id} value={value} todayStr={today} earliest={earliest} latest={latest} bad={bad} blank={!known}
                 onPick={(k) => { set(k); setBad(null); }} />
     </div>
   );
@@ -3022,7 +3035,7 @@ function DownloadSection({ plants, plantId, ready }) {
       {bad && <p className="sset-err" id="dl-err" role="alert">{bad}</p>}
       <div className="conn-form-actions">
         {/* api_me hasn't answered yet, so the plants it may read aren't known: the button's place shimmers */}
-        {!ready ? <Skeleton w={104} h={41} r={9} style={{ flex: 'none' }} />
+        {!known ? <Skeleton w={104} h={41} r={9} style={{ flex: 'none' }} />
           : <BusyButton className="save-btn" onClick={submit} busy={busy} busyText="Preparing…">Download</BusyButton>}
       </div>
     </SettingsSection>
@@ -3315,7 +3328,8 @@ function SettingsArea({ page, onPage, me, plantId, onPlantConfigSaved, links, fl
   const plants = [...new Map(live.flatMap(a => a.plants || []).map(p => [p.plant_id, p])).values()];
   // Account's Your data: the chosen plants, from the logins, which are here before api_me answers.
   // With no plan nothing is read, so none.
-  const onPlants = acct?.state === 'ended' ? [] : plants.filter(p => !p.paused).map(p => ({ id: Number(p.plant_id), name: p.plant_name }));
+  const onPlants = acct?.state === 'ended' ? [] : plants.filter(p => !p.paused).map(p => ({ id: Number(p.plant_id), name: p.plant_name,
+    tz: (me?.plants || []).find(m => m.id === Number(p.plant_id))?.config?.timezone || null }));
   // A dead login marks Plants, as a failed payment marks Billing.
   const relink = live.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   // a payment the bank is still answering needs nothing from the owner: no dot
