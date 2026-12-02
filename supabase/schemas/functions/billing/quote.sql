@@ -27,6 +27,11 @@ begin
     -- a first plan is monthly unless asked (api_plan_quote passes null through since 0279)
     p_interval := coalesce(p_interval, 'month');
     pr := billing.price_shown(p_account, p_plan, p_interval, p_at);
+    if billing.free_until(p_account, p_at) is not null then
+      return jsonb_build_object('kind', 'booked', 'plan', p_plan, 'plan_name', pl.name, 'places', pl.places,
+        'interval', p_interval, 'due_minor', 0, 'next_amount_minor', pr.amount_minor,
+        'next_at', billing.free_until(p_account, p_at), 'currency', m.currency, 'offer', pr.offer);
+    end if;
     return jsonb_build_object('kind', 'purchase', 'plan', p_plan, 'plan_name', pl.name, 'places', pl.places,
       'interval', p_interval, 'due_minor', pr.amount_minor, 'next_amount_minor', pr.amount_minor,
       'next_at', billing.add_period(p_at, p_interval, extract(day from p_at at time zone m.default_time_zone)::int, m.default_time_zone),

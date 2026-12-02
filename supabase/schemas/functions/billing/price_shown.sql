@@ -15,6 +15,9 @@ begin
     s := billing.live_sub(p_account);
     return billing.price_keeping_offer(p_plan, a.market, p_interval, s.offer, p_at);
   end if;
+  -- booked for the free plan's end: picked again, it keeps its offer
+  s := billing.booked_sub(p_account, p_at);
+  if s.id is not null then return billing.price_keeping_offer(p_plan, a.market, p_interval, s.offer, p_at); end if;
   off := billing.offer_for(p_account, p_at);
   if off is not null then pr := billing.price_for(p_plan, a.market, p_interval, off, p_at); end if;
   if pr.id is null then pr := billing.price_for(p_plan, a.market, p_interval, null, p_at); end if;

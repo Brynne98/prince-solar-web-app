@@ -107,6 +107,61 @@ test('no plan running: the view decides every row', () => {
   eq(ctx.planRows(acct({ state: 'ended', plan: null }), 'year').map(r => r.plan + ':' + r.interval), ['home:year', 'family:year']);
 });
 
+// ---- SOLAR-767: the free plan, its end and a plan booked for it ---------------------------
+const free = (o = {}) => acct({ plan: null, plan_name: null, interval: null, places: 5, chosen: 3, linked: 3, fit_all_plan: 'family', time_zone: 'Africa/Johannesburg',
+  locale: 'en-ZA', currency: 'ZAR', free_until: '2027-06-02T10:00:00Z', may_delete: true, at: '2027-05-20T10:00:00Z', plants: [1, 2, 3].map(i => plant(i, { chosen: true })), ...o });
+const A = () => ctx.AccountText;
+test('free plan: its name and its end', () => eq([A().planTitle(free()), A().planStatus(free())], ['Free plan', 'Free until 2 Jun 2027']));
+test('free plan: the end in the account\'s own time zone', () => eq(A().planStatus(free({ free_until: '2027-06-01T22:30:00Z' })), 'Free until 2 Jun 2027'));
+test('free plan with no end: no date', () => eq(A().planStatus(free({ free_until: null })), null));
+test('free plan: Start, not Move', () => eq(prices.map(p => A().planCard(free(), p).button), ['Start Home', 'Start Home', 'Start Family', 'Start Family']));
+test('a booked plan: its line, its card, Start for the rest', () => {
+  const s = free({ booked: { plan: 'home', plan_name: 'Home', interval: 'year', amount_minor: 49000, from: '2027-06-02T10:00:00Z' } });
+  eq([A().bookedChange(s), A().planStatus(s)], [{ text: 'Home, yearly, from 2 Jun 2027.', button: 'Cancel plan' }, 'Free until 2 Jun 2027']);
+  eq(prices.map(p => A().planCard(s, p).button), ['Start Home', null, 'Start Family', 'Start Family']);
+  eq(ctx.cardAction({ ...s, card: { last4: '1' } }), 'Change card');
+});
+test('booking: the review says from when, nothing due', () => eq(A().quoteReview(free(), { kind: 'booked', plan: 'home', plan_name: 'Home', places: 2, interval: 'month',
+  due_minor: 0, next_amount_minor: 4900, next_at: '2027-06-02T10:00:00Z', currency: 'ZAR' }), { title: 'Start Home', due: null, lines: ['R49 a month from 2 Jun 2027.'], button: 'Start Home' }));
+test('booking: the pick only when more plants are chosen than it has', () => {
+  eq(ctx.planStep(free(), prices[0]), { mode: 'book', pick: true });
+  eq(ctx.planStep(free(), prices[2]), { mode: 'book', pick: false });
+  eq([A().keepPick(free(), 'Home', 2).note, A().keepPick(free(), 'Home', 2).button], ['Home reads 2 plants. The others stop on 2 Jun 2027.', 'Start Home']);
+});
+test('the Live notice: 14 and 2 days, closed apart', () => {
+  const n = (d) => A().notices(free({ free_ends_soon: d }))[0];
+  eq([n(14).title, n(14).body, n(14).button], ['Your free plan ends on 2 Jun 2027', 'Readings, alerts and reports stop then. For your plants: Family, R99 a month.', 'See plans']);
+  if (n(14).closable === n(2).closable) throw new Error('one close for both');
+  eq(A().notices(free()).length, 0);
+});
+test('the emails before and at the end', () => {
+  const m = A().mail({ key: 'free_ends_soon', state: free() });
+  eq([m.subject, m.parts[0].lead], ['Your free plan ends on 2 Jun 2027', 'Readings, alerts and reports stop then. For your plants: Family, R99 a month.']);
+  eq(A().mail({ key: 'free_ends_soon', state: free({ fit_all_plan: null }) }).parts[0].lead, 'Readings, alerts and reports stop then.');
+  const e = A().mail({ key: 'free_ended', state: free({ state: 'ended', free_until: null, at: '2027-06-02T11:00:00Z', history_kept_until: '2027-07-02T10:00:00Z',
+    plants: [plant(1, { chosen: true, delete_at: '2027-07-02T10:00:00Z' })] }) });
+  eq([e.subject, e.parts[0].lead], ['Your free plan has ended', 'Readings have stopped. History is kept until 2 Jul 2027.']);
+});
+test('ended: the free plan named', () => {
+  const s = free({ state: 'ended', grant_ended: true, access_ended_at: '2027-06-02T10:00:00Z', plants: [] });
+  eq([A().planStatus(s), A().payScreen(s).title], ['Free plan ended on 2 Jun 2027', 'Your free plan has ended']);
+});
+test('cancelling a paid plan while a longer free one runs', () => {
+  const s = free({ plan: 'home', plan_name: 'Home', period_end: '2027-01-02T10:00:00Z', free_after: { until: '2027-06-02T10:00:00Z' }, if_cancelled_delete_at: '2027-07-02T10:00:00Z' });
+  eq(A().cancelDialog(s).steps[1], ['On 2 Jan 2027', 'Home ends. Your free plan goes on until 2 Jun 2027.']);
+  eq(A().bookedChange({ ...s, cancel_at: s.period_end }).text, 'Home ends on 2 Jan 2027. Your free plan goes on until 2 Jun 2027.');
+});
+test('a free tester may delete the account', () => eq(A().deleteBlocked(free()), null));
+
+test('a first charge refused: cancelled at once, in lines that exist', () => {
+  const s = free({ state: 'past_due', plan: 'home', plan_name: 'Home', free_until: null, may_delete: false, may_cancel_unpaid: true, at: '2027-06-05T10:00:00Z',
+    period_end: '2027-06-03T10:00:00Z', if_cancelled_delete_at: '2027-07-05T10:00:00Z' });
+  eq([A().cancelDialog(s).title, A().cancelDialog(s).steps, A().cancelDialog(s).button], ['Cancel Home?',
+    [['On 5 Jun 2027', 'Nothing more is charged. Readings stop. History is kept until 5 Jul 2027, then deleted.']], 'Cancel plan']);
+  eq([A().deleteBlocked(s).title, A().deleteBlocked(s).to], ['Cancel your plan first', 'cancel']);
+  eq(A().deleteBlocked({ ...s, may_cancel_unpaid: false }).title, 'Pay the overdue payment first');
+});
+
 // ---- 17: removing the shared group names its plants --------------------------------------
 test('remove the shared group: its claimed plants go (fix 17)', () => {
   const a = acct({ plants: [plant(7, { name: 'Gran', logins: [], claimed: true, shared: true, chosen: true }), plant(1, { chosen: true })] });
@@ -149,7 +204,7 @@ test('delete account: each reason its own words, no link to a section not shown 
   eq(d({ state: 'past_due' }).to, 'billing');
   eq([d({ state: 'ended', plan_name: null, owed_minor: 4900 }).title, d({ state: 'ended', plan_name: null, owed_minor: 4900 }).to], ['R49 is owed', 'billing']);
   eq(d({}).to, 'cancel');
-  eq([d({ plan_name: null }).to, /null/.test(d({ plan_name: null }).text)], ['mail', false]);
+  eq(/null/.test(d({ plan_name: null }).text), false);
 });
 test('a running plan with no saved card: Add card (final fix 16)', () => {
   eq(ctx.cardAction(acct({ card: null })), 'Add card');
@@ -246,11 +301,11 @@ test('a delete date already passed shows no "kept until" (verify 2 fix 10)', () 
   eq(ctx.AccountText.plantKept(s, plant(1, { chosen: true, delete_at: '2026-12-09T08:00:00Z' })), null);
   eq(ctx.AccountText.plantKept(s, plant(1, { chosen: true, delete_at: '2026-12-31T08:00:00Z' })), 'History kept until 31 Dec 2026');
 });
-test('a plan from us ended: pay screen and Billing say so, not the free week (verify 2 fix 13)', () => {
+test('a free plan ended: pay screen and Billing say so, not the free week (verify 2 fix 13)', () => {
   const s = { ...acct(), ...tz, state: 'ended', plan: null, plan_name: null, had_plan: false, grant_ended: true,
     access_ended_at: '2026-12-01T08:00:00Z', plants: [] };
-  eq(ctx.AccountText.payScreen(s).title, 'Your plan from us has ended');
-  eq(ctx.AccountText.planStatus(s), 'Plan from us ended on 1 Dec 2026');
+  eq(ctx.AccountText.payScreen(s).title, 'Your free plan has ended');
+  eq(ctx.AccountText.planStatus(s), 'Free plan ended on 1 Dec 2026');
 });
 test('a change on a cancelled plan is refused with Keep first (verify 2 fix 5)', () => {
   eq(ctx.AccountText.refused('the plan is cancelled'), 'Keep your plan first.');

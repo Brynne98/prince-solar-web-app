@@ -2229,10 +2229,10 @@ function PlanSection({ acct, onPlans }) {
   const must = AT.mustChoose(acct);
   const undo = async () => {
     setBusy(true);
-    const ok = await bookChange(acct.cancel_at ? { action: 'undo_cancel' }
+    const ok = await bookChange(acct.booked ? { action: 'cancel', unpaid: acct.unpaid_plan } : acct.cancel_at ? { action: 'undo_cancel' }
       // the plan and the interval booked with it are undone together (SOLAR-675)
       : acct.next_plan && acct.next_plan !== acct.plan ? { action: 'downgrade', plan: acct.plan, drop: [], period: acct.interval }
-      : { action: 'interval', period: acct.interval }, { name: 'plan_change_undone', props: { plan: acct.plan } });
+      : { action: 'interval', period: acct.interval }, acct.booked ? { name: 'plan_booking_cancelled', props: { plan: acct.booked.plan, period: acct.booked.interval } } : { name: 'plan_change_undone', props: { plan: acct.plan } });
     setBusy(false);
     if (ok) toast(AT.pay.undone);
   };
@@ -2243,7 +2243,7 @@ function PlanSection({ acct, onPlans }) {
         action={acct.state === 'past_due' ? null   // every plan change is refused while unpaid
           : running ? <button type="button" className="ghost-btn" onClick={onPlans}>{AT.billing.changePlan}</button>
           : acct.state !== 'active' && !acct.owed_minor && <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>}>
-        {acct.state !== 'past_due' && AT.planStatus(acct) && !booked && <div className="plan-meta plan-when">{AT.planStatus(acct)}</div>}
+        {acct.state !== 'past_due' && AT.planStatus(acct) && (!booked || acct.booked) && <div className="plan-meta plan-when">{AT.planStatus(acct)}</div>}
         {acct.state !== 'none' && acct.state !== 'ended' && <div className="plan-meta">{AT.placesLine(acct)}</div>}
         {acct.state === 'ended' && acct.history_kept_until && <div className="plan-meta">{AT.payScreen(acct)?.body}</div>}
         {note && (
@@ -2296,7 +2296,7 @@ function PlanNote({ tone, acts, children }) {
 // which goes back once the card is saved. Past due: Pay with another card in Plan does both.
 // Its button: Change card on a running plan with a card, Add card on one with none (a card
 // switched off after a decline), nothing otherwise.
-const cardAction = (a) => a.state !== 'active' || !a.plan ? null : a.card ? AT.billing.changeCard : AT.billing.addCard;
+const cardAction = (a) => a.state !== 'active' || !(a.plan || a.booked) ? null : a.card ? AT.billing.changeCard : AT.billing.addCard;
 export { cardAction };
 function CardSection({ acct }) {
   const [busy, setBusy] = React.useState(false);
@@ -2373,11 +2373,13 @@ function BillsSection({ acct }) {
 function CancelSection({ acct }) {
   const [busy, setBusy] = React.useState(false);
   const [asking, setAsking] = React.useState(false);
-  if (!acct || acct.state !== 'active' || !acct.plan || acct.cancel_at) return null;
+  if (!acct || (acct.unpaid_plan ? !acct.may_cancel_unpaid : acct.state !== 'active') || !acct.plan || acct.cancel_at) return null;
   const t = AT.cancelDialog(acct);
   const go = async () => {
     setBusy(true);
-    await bookChange({ action: 'cancel' }, { name: 'plan_cancel_done', props: { plan: acct.plan } });
+    const first = !!acct.may_cancel_unpaid;
+    const a = await bookChange({ action: 'cancel', ...(first && { unpaid: acct.unpaid_plan }) }, { name: 'plan_cancel_done', props: { plan: acct.plan, first } });
+    if (first && a?.state === 'ended') return location.reload();   // the pay screen takes over
     setBusy(false); setAsking(false);
   };
   return (
@@ -2399,13 +2401,15 @@ function CancelSection({ acct }) {
 const planRunning = (a) => !!a && (a.state === 'active' || a.state === 'past_due') && !!a.plan;
 const planRows = (a, view) => a.prices.filter(p => p.interval === view);
 export { planRows };
-// What a plan's button does first: 'interval' (the same plan, yearly to monthly: booked), 'year'
+// What a plan's button does first: 'book' (on a free plan: booked for its end, the pick only when more
+// plants are chosen than it has), 'interval' (the same plan, yearly to monthly: booked), 'year'
 // (the same plan, monthly to yearly: paid now with the plants it has, SOLAR-761), 'keep' (a
 // smaller plan: which plants stay) or 'checkout' (the final pick, then pay). pick false: the
 // pick would list no plant (an ended account with no login), so it goes on with none.
 const planStep = (a, row) => {
   const running = planRunning(a);
   if (running && row.plan === a.plan) return { mode: row.interval === 'year' && a.interval === 'month' ? 'year' : 'interval', pick: false };
+  if (a.free_until && !a.plan) return { mode: 'book', pick: a.plants.filter(p => p.chosen).length > row.places };
   const cur = running ? a.prices.find(p => p.plan === a.plan)?.places ?? a.places : 0;
   const mode = running && row.places < cur ? 'keep' : 'checkout';
   return { mode, pick: pickLogins(a, mode).length > 0 };
@@ -2453,7 +2457,7 @@ function PlansDialog({ acct, onClose }) {
         { paidEvent: { name: 'yearly_switch_done', props: { plan: row.plan, interval: row.interval } } });
     }
     if (ask) return setPick({ row, mode });
-    picked([], { row, mode });
+    picked(mode === 'book' ? acct.plants.filter(p => p.chosen).map(p => p.plant) : [], { row, mode });
   }
   async function picked(ids, now = pick) {
     const { row, mode } = now;
@@ -2468,7 +2472,7 @@ function PlansDialog({ acct, onClose }) {
       return;
     }
     window.track('checkout_pick_done', { plan: row.plan, count: ids.length });
-    startPlan(acct, row.plan, row.interval, ids, { newCard: !running });
+    startPlan(acct, row.plan, row.interval, ids, { newCard: !running && mode !== 'book' });
   }
   return pop(
     <div className="settings-page plan-pop">
@@ -2493,7 +2497,7 @@ function PlansDialog({ acct, onClose }) {
           );
         })}
       </div>
-      {pick && <ChooseDialog acct={acct} mode={pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} />}
+      {pick && <ChooseDialog acct={acct} mode={pick.mode === 'book' ? 'keep' : pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} />}
     </div>
   );
 }
@@ -3108,8 +3112,7 @@ function DeleteAccountRow({ email, acct, onBilling }) {
       {blocked && confirming && (
         <ConfirmCard modal danger={false} label={why.title} title={why.title} text={why.text}
           cancelLabel="Close" action={why.action}
-          onConfirm={() => why.to === 'mail' ? (location.href = 'mailto:hello@princesolarhub.co.za?subject=' + encodeURIComponent('Delete my account'))
-            : onBilling(why.to === 'cancel' ? 'cancel' : undefined)}
+          onConfirm={() => onBilling(why.to === 'cancel' ? 'cancel' : undefined)}
           onCancel={() => setConfirming(false)} />
       )}
       {!blocked && confirming && (

@@ -261,6 +261,7 @@ async function signedInUser(req: Request) {
 }
 
 const interval = (v: unknown) => v === "yearly" || v === "year" ? "year" : v === "monthly" || v === "month" ? "month" : null;
+const uuid = (v: unknown) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v : null;
 const ids = (v: unknown) => Array.isArray(v) ? v.filter(Number.isSafeInteger) : null;
 
 serve("billing", async (req) => {
@@ -361,7 +362,7 @@ serve("billing", async (req) => {
       const state = action === "downgrade"
         ? await bill("downgrade", { user: user.id, plan: body.plan, drop: ids(body.drop) ?? [], interval: interval(body.period) })
         : action === "interval" ? await bill("switch_interval", { user: user.id, interval: interval(body.period) })
-        : action === "cancel" ? await bill("cancel", { user: user.id })
+        : action === "cancel" ? await bill("cancel", { user: user.id, unpaid: uuid(body.unpaid) })
         : action === "undo_cancel" ? await bill("undo_cancel", { user: user.id })
         : null;
       if (!state) return json({ error: "unknown change" }, 400, cors);
@@ -379,7 +380,7 @@ serve("billing", async (req) => {
 
   let inv: { invoice: string; kind: string; status: string; amount_minor: number; currency: string; saved_card: boolean };
   // an email's link names its bill: that bill is paid, or the owner hears why not (begin_attempt)
-  const billId = typeof body.bill === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.bill) ? body.bill : null;
+  const billId = uuid(body.bill);
   try {
     if (body.settle === true && billId) inv = { invoice: billId, kind: "renewal", status: "open", amount_minor: 0, currency: "", saved_card: false };
     else if (body.settle === true) inv = await bill("pay_now", { user: user.id });
@@ -391,7 +392,8 @@ serve("billing", async (req) => {
         // the sum the review showed; another one is not charged (SOLAR-763)
         due: Number.isSafeInteger(body.due) ? body.due : null };
       // the interval the plans pop-up showed: monthly to yearly starts the year now (SOLAR-675)
-      if (st.plan && (st.state === "active" || st.state === "past_due")) inv = await bill("upgrade", { ...args, interval: interval(body.period) });
+      // a booking never becomes an upgrade
+      if (body.book !== true && st.plan && (st.state === "active" || st.state === "past_due")) inv = await bill("upgrade", { ...args, interval: interval(body.period) });
       else {
         // A renewal card page paid just before the plan ended may only now be answered: asked
         // first, lease or not. Paid: the plan is back, no restart. Still processing or no answer:
@@ -401,7 +403,7 @@ serve("billing", async (req) => {
           // a money-back page paid instead (it holds the plan too): owed no more, the new plan goes ahead
           if (r?.action === "applied" && r.kind === "renewal") return json({ status: "applied", renewal: true, reference: ref }, 200, cors);
         }
-        inv = await bill("start_checkout", { ...args, interval: interval(body.period) ?? "month" });
+        inv = await bill("start_checkout", { ...args, interval: interval(body.period) ?? "month", book: body.book === true });
       }
     }
   } catch (e) {
@@ -411,10 +413,12 @@ serve("billing", async (req) => {
     }
     return refused(e);
   }
+  // a plan booked for the free plan's end: nothing is charged now
+  if (inv.status === "booked") return json({ status: "applied", booked: true }, 200, cors);
   if (inv.status === "waived") return json({ status: "applied", waived: true }, 200, cors);
 
   // A card check and a new card go to the card page: a new card is the point.
-  const channel = inv.saved_card && body.newCard !== true && body.card !== true ? "saved_card" : "card_page";
+  const channel = inv.saved_card && body.newCard !== true && body.card !== true && inv.kind !== "card_check" ? "saved_card" : "card_page";
   type Try = Charge & { busy?: boolean; verify?: string[]; url?: string };
   let t: Try;
   try {

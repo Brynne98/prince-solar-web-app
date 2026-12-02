@@ -46,16 +46,16 @@ do $$
 declare
   alerts text[] := '{grid_down,grid_back,logger_stale,logger_back,sunsynk_down,sunsynk_back,needs_relink,relinked,string_dead,string_back,batt_hot,batt_hot_back,bank_drift,bank_drift_back,share_down,share_back}';
   email_only text[] := '{welcome,need_a_hand,add_plant_reminder,history,report_week,report_month,report_year,share_removed,plant_off_login,account_deleted,feedback}';
-  billing text[] := '{receipt,payment_failed,payment_due,payment_reminder,card_update,card_expiring,card_changed,refund,change_booked,change_undone,renewal_soon,plan_ended,trial_ends_soon,trial_ended,history_delete_soon,history_deleted}';
+  billing text[] := '{receipt,payment_failed,payment_due,payment_reminder,card_update,card_expiring,card_changed,refund,change_booked,change_undone,renewal_soon,plan_ended,trial_ends_soon,trial_ended,free_ends_soon,free_ended,history_delete_soon,history_deleted}';
 begin
   perform pg_temp.ok('K1 every alert: email and pop-up (A1-A10), the shared plant''s too (3A)',
     (select count(*) from msg.kinds where kind = any (alerts) and route = 'outbox') = 32);
   perform pg_temp.ok('K2 account emails: email only (B1-B8)',
     (select count(*) from msg.kinds where kind = any (email_only) and channel = 'email') = cardinality(email_only)
     and not exists (select 1 from msg.kinds where kind = any (email_only) and channel = 'push'));
-  perform pg_temp.ok('K3 the 16 billing kinds: email, urgent lane, in the one queue (B9)',
-    (select count(*) from msg.kinds where kind = any (billing) and channel = 'email' and lane = 'urgent') = 16
-    and (select count(*) from billing.outbox_kinds) = 16
+  perform pg_temp.ok('K3 the 18 billing kinds: email, urgent lane, in the one queue (B9)',
+    (select count(*) from msg.kinds where kind = any (billing) and channel = 'email' and lane = 'urgent') = 18
+    and (select count(*) from billing.outbox_kinds) = 18
     and not exists (select 1 from billing.outbox_kinds k where not k.key = any (billing)));
   perform pg_temp.ok('K4 no kind routed that the page does not name',
     not exists (select 1 from msg.kinds where not (kind = any (alerts || email_only || billing))),

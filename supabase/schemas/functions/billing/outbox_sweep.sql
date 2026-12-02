@@ -13,6 +13,7 @@ declare
   d int;
   notice text;
   again bigint;
+  free timestamptz;
 begin
   if not billing.is_live() then return jsonb_build_object('live', false); end if;
   for a in select id from billing.accounts loop
@@ -25,6 +26,12 @@ begin
          and not exists (select 1 from billing.subscriptions x where x.account = a.id) then
         perform billing.outbox_put(a.id, 'trial_ended', null, extract(epoch from st.trial_ends_at)::bigint::text,
           'trial_ended:' || a.id || ':' || extract(epoch from st.trial_ends_at)::bigint, p_at, p_at + interval '2 days', p_at);
+      end if;
+      -- the free plan's end (a grant ended last)
+      if p_at < st.access_ended_at + interval '2 days'
+         and exists (select 1 from billing.grants g where g.account = a.id and g.ends_at = st.access_ended_at) then
+        perform billing.outbox_put(a.id, 'free_ended', null, extract(epoch from st.access_ended_at)::bigint::text,
+          'free_ended:' || a.id || ':' || extract(epoch from st.access_ended_at)::bigint, p_at, p_at + interval '2 days', p_at);
       end if;
       foreach d in array array[14, 27] loop
         if p_at >= st.access_ended_at + make_interval(days => d) and p_at < st.access_ended_at + make_interval(days => d + 2) then
@@ -40,6 +47,19 @@ begin
       end loop;
     elsif st.state = 'past_due' then
       perform billing.payment_reminder_put(a.id, st, p_at);                                    -- 0276
+    elsif st.state = 'active' and st.sub is null then
+      -- the free plan's last 14 and last 2 days, unless a plan is booked after it. One given with less
+      -- left than that gets only what still fits.
+      free := billing.free_until(a.id, p_at);
+      if free is not null and (billing.booked_sub(a.id, p_at)).id is null then
+        foreach d in array array[14, 2] loop
+          if p_at >= free - make_interval(days => d) and p_at < free - make_interval(days => d) + interval '2 days'
+             and (select min(g.starts_at) from billing.grants g where g.account = a.id and g.ends_at = free) <= free - make_interval(days => d) then
+            perform billing.outbox_put(a.id, 'free_ends_soon', null, extract(epoch from free)::bigint::text,
+              'free_ends_soon:' || d || ':' || a.id || ':' || extract(epoch from free)::bigint, p_at, free, p_at);
+          end if;
+        end loop;
+      end if;
     elsif st.state = 'active' and st.sub is not null and st.cancel_at is null then
       -- 60 days: terms.html promises it (SOLAR-755)
       if st.interval = 'year' and st.period_end - p_at <= interval '60 days' and st.period_end > p_at then
