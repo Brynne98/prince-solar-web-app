@@ -1,4 +1,4 @@
--- SOLAR-711 (0306): job-check's inputs for "an alarm only when the next run fails too". LOCAL
+-- SOLAR-758 (0330) and SOLAR-711 (0306): job-check's inputs for "an alarm only when the next run fails too". LOCAL
 -- database only, every migration applied. One transaction, rolled back:
 --   psql "$DB" -v ON_ERROR_STOP=1 -f scripts/sql/alarm-tests.sql
 -- A local stack has neither pg_cron nor pg_net: their tables are made here, inside the transaction.
@@ -104,6 +104,71 @@ begin
     (select window_start from private.error_mail_state) is not null);
   perform pg_temp.ok('A6 the email names the new error only',
     (select string_agg(i->>'kind', ',') from jsonb_array_elements(public.error_mail_take(t + interval '11 minutes')->'items') i) = 'NewErr');
+end $$;
+
+-- 0330 (SOLAR-758): a new failing check is mailed by name while another is failing
+do $$
+declare t timestamptz := now(); m jsonb; k text;
+begin
+  delete from private.error_notes; delete from private.error_mailed; delete from private.error_mail_state;
+  delete from private.job_checks;
+  insert into private.error_mail_state (id, summary_day) values (true, (t at time zone plants.market_tz())::date);
+  -- the long warning, mailed once
+  perform public.job_check_save('[{"name":"billing:many_switches","failing":true,"detail":{"count":1}}]');
+  m := public.error_mail_take(t);
+  perform pg_temp.ok('C1 a failing check is mailed at once, by name', m->>'what' = 'alert'
+    and m->'items'->0->>'fn' = 'check' and m->'items'->0->>'kind' = 'billing:many_switches' and m->'items'->0->>'sample' = 'count: 1', m::text);
+  -- the email can't go: the same one again, the check stays due
+  perform pg_temp.ok('C2 a failed send: the same email again', public.error_mail_take(t + interval '1 minute') = m);
+  update private.job_checks set since = t - interval '20 minutes';
+  perform pg_temp.ok('C3 unsent for 20 minutes: job-check reads it as waiting since then',
+    (public.job_check_inputs()->>'mail_due')::timestamptz = t - interval '20 minutes');
+  perform public.error_mail_done('err-check-0');
+  perform pg_temp.ok('C4 another key marks nothing', (select count(*) from private.error_mailed) = 0);
+  perform public.error_mail_done(m->>'key');
+  perform pg_temp.ok('C5 sent: nothing waits', public.job_check_inputs()->'mail_due' = 'null');
+  perform pg_temp.ok('C6 a warning a week old: no second email', public.error_mail_take(t + interval '7 days') is null or
+    public.error_mail_take(t + interval '7 days')->>'key' not like 'err-check-%');
+  update private.error_mail_state set pending = null, pending_key = null, summary_day = (t at time zone plants.market_tz())::date;
+  -- a fault, and two more in one run, while the warning is still open
+  perform public.job_check_save('[{"name":"cron:trim","failing":true,"detail":{"message":"to a@b.co.za"}},{"name":"call:poll","failing":true,"detail":null},
+                                  {"name":"vendor","failing":false,"detail":{}}]');
+  m := public.error_mail_take(t);
+  select string_agg(i->>'kind', ',' order by i->>'kind') into k from jsonb_array_elements(m->'items') i;
+  perform pg_temp.ok('C7 new faults in one run while the warning is open: one email, the new ones only', k = 'call:poll,cron:trim', k);
+  perform pg_temp.ok('C8 an address in a detail is masked', m::text like '%to [email]%' and m::text not like '%a@b.co.za%', m::text);
+  perform public.error_mail_done(m->>'key');
+  -- recovery
+  update private.error_mailed set mailed_at = t - interval '10 minutes' where kind = 'call:poll';
+  perform public.job_check_save('[{"name":"call:poll","failing":false,"detail":{}}]');
+  perform pg_temp.ok('C9 recovered: no email', public.error_mail_take(t) is null);
+  -- flap: failing again 10 minutes after its email waits out the hour, then is mailed if it still fails
+  perform public.job_check_save('[{"name":"call:poll","failing":true,"detail":{}}]');
+  perform pg_temp.ok('C10 failing again within the hour: not yet', public.error_mail_take(t + interval '40 minutes') is null);
+  perform pg_temp.ok('C11 ... and not read as a stuck email', public.job_check_inputs()->'mail_due' = 'null');
+  m := public.error_mail_take(t + interval '50 minutes');
+  perform pg_temp.ok('C12 ... still failing an hour after its email: mailed again', m->'items'->0->>'kind' = 'call:poll'
+    and jsonb_array_length(m->'items') = 1, m::text);
+  perform pg_temp.ok('C13 ... due an hour after the last email, so the stuck check counts from there',
+    (select due_at from private.checks_due(t + interval '50 minutes')) = t + interval '50 minutes');
+  perform public.error_mail_done(m->>'key');
+  -- the email path's own check is the heartbeat's
+  perform public.job_check_save('[{"name":"error-mail","failing":true,"detail":{}}]');
+  perform pg_temp.ok('C14 the email path''s own check is not mailed', public.error_mail_take(t + interval '3 hours') is null
+    or public.error_mail_take(t + interval '3 hours')->>'key' not like 'err-check-%');
+  update private.error_mail_state set pending = null, pending_key = null;
+  -- an open burst of server errors neither holds a check's email nor is lost to it
+  perform public.error_notes_add('[{"fn":"poll","kind":"crash:TypeError","n":1,"crashed":true}]');
+  perform public.error_mail_take(t);
+  perform public.job_check_save('[{"name":"history-queue","failing":true,"detail":{}}]');
+  m := public.error_mail_take(t + interval '1 minute');
+  perform pg_temp.ok('C15 a check during a burst of errors: mailed at once, on its own', m->'items'->0->>'kind' = 'history-queue'
+    and jsonb_array_length(m->'items') = 1, m::text);
+  perform public.error_mail_done(m->>'key');
+  m := public.error_mail_take(t + interval '11 minutes');
+  perform pg_temp.ok('C16 ... the errors follow', m->'items'->0->>'kind' = 'crash:TypeError', m::text);
+  perform pg_temp.ok('C17 service role only', not has_function_privilege('authenticated', 'private.checks_due(timestamptz)', 'execute')
+    and not has_function_privilege('anon', 'public.error_mail_done(text)', 'execute'));
 end $$;
 
 -- ---------------------------------------------------------------------------

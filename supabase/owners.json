@@ -332,6 +332,7 @@
   "private.error_mailed": {
    "part": "messages",
    "writers": [
+    "supabase/schemas/functions/public/error_mail_done.sql",
     "supabase/schemas/functions/public/error_mail_take.sql"
    ]
   },

@@ -1,5 +1,5 @@
 // deno test -A --node-modules-dir=none job-check/judge_test.ts (SOLAR-469, SOLAR-472, 0249)
-import { judge } from "./index.ts";
+import { beatOk, judge } from "./index.ts";
 
 const base = { now: "2026-11-10T21:00:00Z", shards: [], jobs: [], vendor: { calls: 0, failed: 0, since: null },
                unset_kinds: [], checks: {} };
@@ -106,4 +106,16 @@ Deno.test("a moved schedule's first new fire isn't a miss; two missed fires are 
                 last_status: "succeeded", prev_status: "succeeded", last_end: "2026-11-10T05:55:01Z", message: "" };
   eq(pick(judge({ ...base, now: "2026-11-10T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, false, "moved");
   eq(pick(judge({ ...base, now: "2026-11-11T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, true, "a day of missed fires");
+});
+
+Deno.test("a failing check, of any kind, doesn't fail the beat; its email stuck 15 minutes does (SOLAR-758)", () => {
+  const bad = { ...base, billing: [{ kind: "many_switches", ref: "a" }],
+                calls: [{ fn: "poll", failing: true, result: "timeout", error: null, last_call: base.now, failed_1h: 2 }] };
+  const v = judge({ ...bad, mail_due: "2026-11-10T20:50:00Z" });
+  eq(pick(v, "billing:many_switches")?.failing && pick(v, "call:poll")?.failing, true, "both fail");
+  eq(beatOk(v), true, "10 min: beats");
+  eq(beatOk(judge({ ...bad, mail_due: "2026-11-10T20:44:00Z" })), false, "16 min: /fail");
+  const back = judge({ ...bad, mail_due: null, checks: { "error-mail": { failing: true, since: base.now } } });
+  eq(beatOk(back), true, "sent: beats again");
+  eq(pick(back, "error-mail")?.failing, false, "recovered");
 });

@@ -622,12 +622,22 @@ export const loginEvent = (e: LoginEvent, plantId: number, day = "today") => ale
 // where, what, how many times, first and last time, and one sample message.
 export type ErrorItem = { fn: string; kind: string; n: number; crashed?: boolean; outside?: boolean; first: string; last: string; sample?: string | null };
 // tz: the company's own clock, from the database (plants.market_tz)
+const errorAt = (iso: string, tz: string) => new Date(iso).toLocaleString("en-GB", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const errorRows = (items: ErrorItem[], tz: string): [string, string][] => {
-  const at = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const at = (iso: string) => errorAt(iso, tz);
   return items.map((e) => [esc(`${e.fn} · ${e.kind}`),
     esc(`${e.n}×${e.crashed ? ", failed" : ""}, ${at(e.first)}${e.n > 1 ? ` to ${at(e.last)}` : ""}`) + (e.sample ? `<br>${esc(e.sample)}` : "")]);
 };
 export function errorMail(m: { what: "alert" | "summary"; items: ErrorItem[]; day?: string; tz: string }): Email {
+  // failing job checks (SOLAR-758): fn 'check', kind the check's name; never with errors in one email
+  if (m.items[0]?.fn === "check") {
+    const n = m.items.length;
+    return make(`Check failing: ${m.items[0].kind}${n > 1 ? ` and ${n - 1} more` : ""}`.slice(0, 120), {
+      title: n > 1 ? `${n} checks are failing` : "A check is failing",
+      parts: [{ box: { rows: m.items.map((e): [string, string] => [esc(e.kind),
+        `since ${esc(errorAt(e.first, m.tz))}` + (e.sample ? `<br>${esc(e.sample)}` : "")]) } }], footer: [],
+    });
+  }
   if (m.what === "alert") {
     const first = m.items[0];
     return make(`Server error: ${first.fn} ${first.kind}${m.items.length > 1 ? ` and ${m.items.length - 1} more` : ""}`.slice(0, 120), {
