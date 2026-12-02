@@ -14,7 +14,8 @@ begin
   -- what a hand refund already sent back is not asked for twice: the rest, or nothing
   left_minor := p_att.amount_minor - (select coalesce(sum(rf.amount_minor), 0) from billing.refunds rf
                                        where rf.attempt = p_att.id and rf.reason = 'manual' and rf.status <> 'failed');
-  if rid is not null and left_minor < p_att.amount_minor then
+  -- (another sum was taken than asked: left whole, the claim asks the card service what is left)
+  if rid is not null and p_reason <> 'wrong_amount' and left_minor < p_att.amount_minor then
     if left_minor > 0 then
       update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
     else

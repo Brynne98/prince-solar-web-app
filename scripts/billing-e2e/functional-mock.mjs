@@ -322,6 +322,8 @@ T.refundClaim = async () => {
     await mock('/refund-status', { reference: ref, status: 'failed' });
     await L.hook({ event: 'refund.failed', data: { id: (await held(ref))[0].id, status: 'failed', amount: String(row(d).amt ?? 100), transaction_reference: ref } });
     await runFor();
+    check('RF4a', 'a refund that just failed waits, so its mail goes', (await held(ref)).length === 1 && row(d).st === 'failed', row(d));
+    later(d); await runFor();
     check('RF4', 'a refund that failed is sent again, once', (await held(ref)).length === 2 && row(d).st === 'pending', { row: row(d), held: await held(ref) });
     await runFor();
     check('RF4b', '... and no more', (await held(ref)).length === 2, await held(ref));

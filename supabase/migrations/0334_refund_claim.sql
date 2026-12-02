@@ -7,6 +7,9 @@
 
 begin;
 
+-- Paystack's ids of this refund's tries that failed: a late notice of one is not a new refund by hand
+alter table billing.refunds add column failed_ids text[] not null default '{}';
+
 CREATE OR REPLACE FUNCTION billing.refund_sendable(r billing.refunds, p_at timestamp with time zone)
  RETURNS boolean
  LANGUAGE sql
@@ -48,6 +51,7 @@ AS $function$
 declare
   r billing.refunds;
   back bigint;
+  stuck boolean;
   mine record;
 begin
   -- What the card service holds for the payment (paid: the sum; listed: its refunds, {id, amount, status}).
@@ -56,9 +60,10 @@ begin
   select * into r from billing.refunds where id = p_refund for update;
   if not found or r.status <> 'sending' or r.tries <> p_try then return '{}'; end if;
   -- only a failed refund's money stays here; needs-attention still goes out once its details are in
-  select coalesce(sum(x.amount), 0) into back from jsonb_to_recordset(p_listed) x(amount bigint, status text) where x.status <> 'failed';
+  select coalesce(sum(x.amount), 0), coalesce(bool_or(x.status = 'needs-attention'), false) into back, stuck from jsonb_to_recordset(p_listed) x(amount bigint, status text) where x.status <> 'failed';
   if back < p_paid then
-    update billing.refunds set amount_minor = p_paid - back, provider_refund_id = null where id = r.id;
+    update billing.refunds set amount_minor = p_paid - back, provider_refund_id = null,
+                               failed_ids = array_remove(failed_ids || provider_refund_id, null) where id = r.id;
     return jsonb_build_object('send', p_paid - back);
   end if;
   select x.* into mine from jsonb_to_recordset(p_listed) x(id text, amount bigint, status text)
@@ -66,11 +71,11 @@ begin
      and not exists (select 1 from billing.refunds o where o.provider_refund_id = x.id and o.id <> r.id)
    order by (x.id = r.provider_refund_id) desc nulls last, x.id::bigint desc limit 1;
   update billing.refunds
-     set status = case when mine.id is null or mine.status = 'processed' then 'processed'
-                       when mine.status = 'needs-attention' then 'failed' else 'pending' end,
-         last_error = case when mine.id is null then 'refunded by hand' when mine.status = 'needs-attention' then 'needs attention at the card service' end,
+     -- any part of it that needs attention keeps it open (alerted)
+     set status = case when stuck then 'failed' when mine.id is null or mine.status = 'processed' then 'processed' else 'pending' end,
+         last_error = case when stuck then 'needs attention at the card service' when mine.id is null then 'refunded by hand' end,
          provider_refund_id = coalesce(mine.id, provider_refund_id), amount_minor = coalesce(mine.amount, amount_minor),
-         claimed_until = null, next_try_at = case when mine.status = 'needs-attention' then p_at + interval '1 hour' end, updated_at = p_at
+         claimed_until = null, next_try_at = case when stuck then p_at + interval '1 hour' end, updated_at = p_at
    where id = r.id;
   return '{}';
 end $function$;
@@ -168,16 +173,19 @@ begin
          amount_minor = coalesce(amount_minor, p_amount),
          last_error = case when st = 'failed' and status <> 'processed' then p_reason else last_error end,
          next_try_at = case when status = 'processed' then null
-                            when st = 'failed' and reason <> 'manual' then p_at
+                            -- 10 minutes: the check that mails it runs every 5 (SOLAR-759)
+                            when st = 'failed' and reason <> 'manual' then p_at + interval '10 minutes'
                             when st = 'pending' and status = 'failed' then next_try_at else null end,
          updated_at = p_at
    where (p_provider_id is not null and provider_refund_id = p_provider_id)
       or (p_provider_id is null and p_provider_ref is not null and provider_refund_id = p_provider_ref)
       or (reference = p_reference and reason <> 'manual' and (provider_refund_id is null or p_provider_id is null)
           -- a part refund made by hand is not ours: ours is the whole payment, or the rest
-          and (p_amount is null or reason in ('wrong_amount', 'unknown_account')
+          and (p_amount is null or (status <> 'due' and reason in ('wrong_amount', 'unknown_account'))
                or p_amount = coalesce(amount_minor, (select pa.amount_minor from billing.payment_attempts pa where pa.id = refunds.attempt), p_amount)))
   returning * into r;
+  if found then return to_jsonb(r); end if;
+  select * into r from billing.refunds where p_provider_id = any(failed_ids);
   if found then return to_jsonb(r); end if;
   select * into att from billing.payment_attempts where reference = p_reference;
   select i.account into acc from billing.invoices i where i.id = att.invoice;
@@ -267,6 +275,35 @@ begin
                                    join billing.invoices i on i.id = pa.invoice join billing.accounts a on a.id = i.account
                                   where pa.reference = p_args->>'reference')
   end;
+end $function$;
+
+CREATE OR REPLACE FUNCTION billing.refund_rest(p_att billing.payment_attempts, p_account uuid, p_reason text, p_at timestamp with time zone)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare rid uuid; left_minor bigint;
+begin
+  -- The refund a payment is owed; null when there is nothing to send. A refund of ours already on
+  -- record for this try is the one (one made by hand is not: the rest goes back too): never a
+  -- second, and no refund id back, so the caller sends nothing (one still owed goes with the
+  -- daily job's refunds)
+  rid := case when not exists (select 1 from billing.refunds rf where rf.attempt = p_att.id and rf.reason <> 'manual')
+              then billing.refund_due(p_att.id, p_att.reference, p_account, p_att.currency, p_reason, p_at) end;
+  -- what a hand refund already sent back is not asked for twice: the rest, or nothing
+  left_minor := p_att.amount_minor - (select coalesce(sum(rf.amount_minor), 0) from billing.refunds rf
+                                       where rf.attempt = p_att.id and rf.reason = 'manual' and rf.status <> 'failed');
+  -- (another sum was taken than asked: left whole, the claim asks the card service what is left)
+  if rid is not null and p_reason <> 'wrong_amount' and left_minor < p_att.amount_minor then
+    if left_minor > 0 then
+      update billing.refunds set amount_minor = left_minor where id = rid and status = 'due';
+    else
+      update billing.refunds set status = 'processed', last_error = 'refunded by hand', updated_at = p_at
+       where id = rid and status = 'due';
+      rid := null;
+    end if;
+  end if;
+  return rid;
 end $function$;
 
 revoke all on function billing.refund_sendable(billing.refunds, timestamptz), billing.claim_refund(uuid, timestamptz),

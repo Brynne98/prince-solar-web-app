@@ -2251,6 +2251,9 @@ begin
   perform billing.record_refund(rf, null, '76503', t0, 2);
   perform pg_temp.eq('RC2 ... the new one recorded', (select status || provider_refund_id from billing.refunds where id = rf), 'pending76503');
 
+  perform billing.record_refund_event(ref, 'failed', '76502', 4900, 'late', t0);
+  perform pg_temp.eq('RC2 a late notice of the failed one is no new refund', (select string_agg(status, ',') from billing.refunds where reference = ref), 'pending');
+
   -- 3: a part refunded by hand before ours goes: not taken for ours, only the rest is sent
   rf := ids[3]; ref := (select reference from billing.refunds where id = rf);
   perform billing.record_refund_event(ref, 'processed', '76504', 1000, null, t0);
@@ -2279,13 +2282,23 @@ begin
   perform pg_temp.eq('RC5 needs attention: not sent again', billing.refund_checked(rf, 2, 4900, '[{"id":"76508","amount":4900,"status":"needs-attention"}]', t0)::text, '{}');
   perform pg_temp.ok('RC5 ... still alerted', pg_temp.alert('refund_failed', ref, t0));
 
+  update billing.refunds set status = 'sending', tries = 3 where id = rf;
+  perform billing.refund_checked(rf, 3, 4900, '[{"id":"1","amount":1000,"status":"needs-attention"},{"id":"2","amount":3900,"status":"processed"}]', t0);
+  perform pg_temp.eq('RC5 a part that needs attention keeps it open', (select status from billing.refunds where id = rf), 'failed');
+
   -- 6: the notice that it failed comes before Paystack's answer is recorded
   rf := ids[6]; ref := (select reference from billing.refunds where id = rf);
   perform billing.claim_refund(rf, t0);
   perform billing.record_refund_event(ref, 'failed', '76509', 4900, 'x', t0);
   perform billing.record_refund(rf, null, '76509', t0, 1);
   perform pg_temp.eq('RC6 the failure stands', (select status from billing.refunds where id = rf), 'failed');
-  perform pg_temp.ok('RC6 ... and it is sent again', (billing.claim_refund(rf, t0 + interval '1 minute')->>'ask')::boolean);
+  perform pg_temp.ok('RC6 ... and it is sent again', (billing.claim_refund(rf, t0 + interval '11 minutes')->>'ask')::boolean);
+
+  -- a wrong sum taken: a part by hand is not taken for ours, nor does it close it
+  update billing.refunds set status = 'due', tries = 0, reason = 'wrong_amount', provider_refund_id = null, claimed_until = null where id = rf;
+  perform billing.record_refund_event(ref, 'processed', '76510', 4900, null, t0);
+  perform pg_temp.ok('RC6 wrong sum: a hand refund leaves ours owed', (select status = 'due' from billing.refunds where id = rf)
+    and (billing.claim_refund(rf, t0 + interval '1 hour')->>'ask')::boolean);
 
   -- 7: never sent (the function stopped first): the job names it, and a day on it is alerted
   rf := ids[7]; ref := (select reference from billing.refunds where id = rf);
