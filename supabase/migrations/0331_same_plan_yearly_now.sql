@@ -12,10 +12,13 @@
 -- Same-plan yearly bills of the old billing (copy_from_old, 0243; dropped in 0252) were for the
 -- year after the paid month: full price, no days taken off. One still open would get the new
 -- dates at that price, so it is void: a payment on it goes back (stale) and the plan runs on.
-update billing.invoices i set status = 'void'
-  from billing.subscriptions s
- where s.id = i.subscription and i.kind = 'upgrade' and i.status = 'open' and i.interval = 'year'
-   and s.interval = 'month' and i.plan = s.plan and i.period_key like '%:year';
+with old as (
+  update billing.invoices i set status = 'void'
+    from billing.subscriptions s
+   where s.id = i.subscription and i.kind = 'upgrade' and i.status = 'open' and i.interval = 'year'
+     and s.interval = 'month' and i.plan = s.plan and i.period_key like '%:year'
+  returning i.id)
+select billing.replace_card_pages(array(select id from old), now());
 
 CREATE OR REPLACE FUNCTION billing.year_now(s billing.subscriptions, p_interval text)
  RETURNS boolean

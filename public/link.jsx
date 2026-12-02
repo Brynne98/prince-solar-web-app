@@ -366,6 +366,8 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
     const stop0 = working(AT.pay.checking);
     let q;
     try { q = await fetchPlanQuote(plan, interval); } finally { stop0(); }
+    // the plan changed in another tab, so this isn't a payment any more: show how things stand
+    if (q.kind !== 'purchase' && q.kind !== 'upgrade') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
     const saved = !!acct.card && !newCard;
     if (saved) {
       const ok = await askReview(AT.quoteReview(acct, q), AT.cardLine(acct));
