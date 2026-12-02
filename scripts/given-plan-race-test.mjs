@@ -27,7 +27,8 @@ const give = (a, action, ends = `now() + interval '6 months'`) =>
 const checkout = (a) => `select 'done=' || 1 from (select billing.start_checkout('${a}', 'home', 'month', null, '{}')) x;`;
 const started = (a) => { sql(give(a, 'give')); sql(`update billing.grants set starts_at = now() - interval '1 day' where account = '${a}' returning 1`); };
 
-const cancel = (a) => `select 'done=' || 1 from (select billing.cancel('${a}', p_unpaid => true)) x;`;
+// (the plan is named as the screen names it, before either side runs)
+const cancel = (a) => `select 'done=' || 1 from (select billing.cancel('${a}', p_unpaid => '${subOf(a)}')) x;`;
 const subOf = (a) => sql(`select id from billing.subscriptions where account = '${a}'`);
 const tries = (a) => `select count(*) from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = '${a}'`;
 // booked, and its day came four days ago; pastDue: the first charge then refused

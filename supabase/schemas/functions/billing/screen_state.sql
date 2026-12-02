@@ -89,8 +89,10 @@ begin
     'grant_ended', s->>'state' = 'ended' and exists (select 1 from billing.grants g where g.account = p_account
                       and g.ends_at = (s->>'access_ended_at')::timestamptz),
     'free_until', free,
-    -- past due on the first charge after a free plan: cancelled at once, unless a charge is open
-    'may_cancel_unpaid', first and s->>'state' = 'past_due' and not billing.try_open(p_account),
+    -- the first charge after a free plan not paid: cancelled at once, unless a charge is open
+    'may_cancel_unpaid', first and not billing.try_open(p_account),
+    -- the plan never paid (booked, or that one): what a cancel names
+    'unpaid_plan', coalesce((billing.booked_sub(p_account, p_at)).id, case when first then sub.id end),
     -- the free plan's last 14 and last 2 days, with no plan booked after it
     'free_ends_soon', case when s->'booked' <> 'null' then null when free - p_at <= interval '2 days' then 2
                            when free - p_at <= interval '14 days' then 14 end,

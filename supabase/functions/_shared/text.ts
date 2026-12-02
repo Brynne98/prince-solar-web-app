@@ -45,7 +45,7 @@ export type AccountState = {
   time_zone: string; locale: string; last_plan: string | null; last_plan_name: string | null; had_plan: boolean;
   /** Free plan (a grant): its end (null: none), 14 or 2 in its last days, and where a cancelled paid plan
    *  leaves it running on past it. booked: the plan picked for its end (SOLAR-767). */
-  may_cancel_unpaid?: boolean; free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null } | null;
+  may_cancel_unpaid?: boolean; unpaid_plan?: string | null; free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null } | null;
   booked?: { plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number; from: Iso } | null;
   /** Ended on a free plan (a grant ended last). */
   grant_ended?: boolean;

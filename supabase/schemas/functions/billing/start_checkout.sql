@@ -19,6 +19,8 @@ begin
   perform 1 from billing.offers order by code for update;      -- the last offer place goes to one checkout
   select * into m from billing.markets where code = a.market;
   st := billing.account_status(p_account, p_at);
+  -- shown as booked, and a plan runs now: shown again
+  if p_book and st.sub is not null then raise exception 'price changed' using errcode = '22023'; end if;
   if st.sub is not null then raise exception 'a plan is already running' using errcode = '22023'; end if;
   -- on a free plan with an end: booked for that day, nothing charged now (SOLAR-767)
   if billing.free_until(p_account, p_at) is not null then

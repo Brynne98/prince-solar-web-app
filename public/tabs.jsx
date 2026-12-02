@@ -2211,7 +2211,7 @@ function PlanSection({ acct, onPlans }) {
   const must = AT.mustChoose(acct);
   const undo = async () => {
     setBusy(true);
-    const ok = await bookChange(acct.booked ? { action: 'cancel', unpaid: true } : acct.cancel_at ? { action: 'undo_cancel' }
+    const ok = await bookChange(acct.booked ? { action: 'cancel', unpaid: acct.unpaid_plan } : acct.cancel_at ? { action: 'undo_cancel' }
       // the plan and the interval booked with it are undone together (SOLAR-675)
       : acct.next_plan && acct.next_plan !== acct.plan ? { action: 'downgrade', plan: acct.plan, drop: [], period: acct.interval }
       : { action: 'interval', period: acct.interval }, acct.booked ? { name: 'plan_booking_cancelled', props: { plan: acct.booked.plan, period: acct.booked.interval } } : { name: 'plan_change_undone', props: { plan: acct.plan } });
@@ -2355,12 +2355,12 @@ function BillsSection({ acct }) {
 function CancelSection({ acct }) {
   const [busy, setBusy] = React.useState(false);
   const [asking, setAsking] = React.useState(false);
-  if (!acct || !(acct.state === 'active' || acct.may_cancel_unpaid) || !acct.plan || acct.cancel_at) return null;
+  if (!acct || (acct.unpaid_plan ? !acct.may_cancel_unpaid : acct.state !== 'active') || !acct.plan || acct.cancel_at) return null;
   const t = AT.cancelDialog(acct);
   const go = async () => {
     setBusy(true);
     const first = !!acct.may_cancel_unpaid;
-    const a = await bookChange({ action: 'cancel', ...(first && { unpaid: true }) }, { name: 'plan_cancel_done', props: { plan: acct.plan, first } });
+    const a = await bookChange({ action: 'cancel', ...(first && { unpaid: acct.unpaid_plan }) }, { name: 'plan_cancel_done', props: { plan: acct.plan, first } });
     if (first && a?.state === 'ended') return location.reload();   // the pay screen takes over
     setBusy(false); setAsking(false);
   };
