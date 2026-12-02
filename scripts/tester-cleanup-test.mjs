@@ -13,7 +13,7 @@ const SCRIPT = readFileSync(path.join(REPO, 'scripts/sql/go-live-tester-cleanup.
 let failed = 0;
 const check = (pass, label, detail = '') => { if (!pass) failed++; console.log(`${pass ? 'ok  ' : 'FAIL'}  ${label}${pass || !detail ? '' : ': ' + detail}`); };
 const run = (sql) => psql(sql, ['-At']);
-const q = (sql) => { const r = run(sql); if (r.status !== 0) { console.error(r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
+const q = (sql) => { const r = run(sql); if (r.status !== 0) { console.error(r.stderr); process.exit(1); } return r.stdout.trim(); };
 const cleanup = (code = '') => {
   const sql = SCRIPT.replace(/^  confirm constant text := ''/m, `  confirm constant text := '${code}'`);
   if (code && sql === SCRIPT) { console.error('the confirm line is not in the script'); process.exit(1); }
@@ -87,6 +87,11 @@ const testLeft = () => q(`select string_agg(x, ' ' order by x) from (
 
 const others = q(`select (select count(*) from plants.logins where user_id <> all (${USERS})) + (select count(*) from plants.plants where vendor_id not like 't750-%')`);
 if (others !== '0') { console.error('refusing to run: this database holds logins or plants that are not this test\'s'); process.exit(1); }
+
+// SOLAR-749's off switch, when that migration is in: on while this runs, put back after
+const letGo = q(`select value from public.app_config where key = 'LET_GO_ON'`);
+const setLetGo = (v) => letGo !== '' && q(`update public.app_config set value = ${v} where key = 'LET_GO_ON'`);
+setLetGo(1);
 
 function seed() {
   clean();
@@ -196,5 +201,6 @@ const againCode = cleanup(dry.code);
 check(againCode.ok && /Nothing to do/.test(againCode.text) && all() === all2, '... also with the old code');
 
 clean();
+setLetGo(letGo);
 console.log(failed ? `tester clean-up: ${failed} FAILED` : 'tester clean-up: all held');
 process.exit(failed ? 1 : 0);
