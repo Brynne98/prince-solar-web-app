@@ -15,7 +15,9 @@ begin
                       from billing.grants g where g.account = se.account and g.starts_at <= p_at
                        and (g.ends_at is null or g.ends_at > p_at))
                  when st.state = 'past_due' or (st.state = 'active' and st.cancel_at is null) then 'infinity'
-                 when st.state = 'active' then st.cancel_at
+                 -- a given plan may go on past the paid one (SOLAR-767)
+                 when st.state = 'active' then (select greatest(st.cancel_at, max(coalesce(g.ends_at, 'infinity'))) from billing.grants g
+                                                  where g.account = se.account and g.starts_at <= st.cancel_at)
                  when st.state = 'trialing' then st.trial_ends_at
                  when st.state = 'ended' then st.access_ended_at end;
     if se.drop_at_period_end and st.state in ('active', 'past_due') and st.sub is not null then

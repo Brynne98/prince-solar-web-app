@@ -11,6 +11,7 @@ declare
   had bigint[];
   acct jsonb;
 begin
+  p_dry := coalesce(p_dry, true);
   -- a dry run takes no lock and writes nothing: it runs read only
   if p_dry then
     select * into a from billing.accounts where id = p_account;
@@ -22,6 +23,8 @@ begin
   if exists (select 1 from plants.plant_info p
               where (p.id in (538820, 495944) or p.vendor_id in ('538820', '495944'))
                 and (p.id in (select billing.linked_plants(p_account))
+                     or exists (select 1 from plants.list_info lp join plants.login_info l on l.id = lp.login
+                                 where l.account = p_account and lp.plant = p.id)                    -- gone from the login too
                      or exists (select 1 from billing.seats se where se.account = p_account and se.plant = p.id and se.closed_at is null)))
      or exists (select 1 from plants.login_info l where l.account = p_account and left(l.id::text, 8) in ('d0adadfe', 'ac230374', '8b2d208c'))
      or left(a.user_id::text, 8) in ('d0adadfe', 'ac230374', '8b2d208c')
@@ -38,8 +41,12 @@ begin
   end if;
   st := billing.account_status(p_account, p_at);
   had := array(select plant from billing.seats where account = p_account and closed_at is null order by 1);
-  -- the version moves, so a payment under way would be sent back: it is answered first
-  if billing.charge_open(p_account, p_at) then raise exception 'a payment is in progress' using errcode = '22023'; end if;
+  -- the version moves, so a payment that lands later would be sent back: every try is answered first
+  -- (a card page left long ago too), and a bill not tried yet is void below
+  if exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
+              where i.account = p_account and pa.status in ('created', 'pending', 'unknown')) then
+    raise exception 'a payment is in progress' using errcode = '22023';
+  end if;
   -- one at a time: running now or still to start
   if (select count(*) from billing.grants where account = p_account and (ends_at is null or ends_at > p_at)) > 1 then
     raise exception 'more than one given plan: not by this command' using errcode = '22023';
@@ -64,9 +71,13 @@ begin
       if st.state = 'ended' then perform billing.request_history(p_account, had, p_at, false, 'restart'); end if;
     end if;
   else
-    if g.id is null or g.starts_at > p_at then raise exception 'no given plan is running' using errcode = '22023'; end if;
+    if g.id is null or g.starts_at >= p_at then raise exception 'no given plan is running' using errcode = '22023'; end if;
     if p_action = 'extend' and (g.ends_at is null or p_ends <= g.ends_at) then
       raise exception 'it already runs until then' using errcode = '22023';
+    end if;
+    -- a payer over the places left: nothing would be read on the plan they pay for
+    if p_action = 'end' and st.sub is not null and st.chosen > st.places - g.places then
+      raise exception 'the paid plan has % places and % plants are chosen', st.places - g.places, st.chosen using errcode = '22023';
     end if;
     if not p_dry then
       update billing.grants set ends_at = case when p_action = 'end' then p_at else p_ends end where id = g.id;
@@ -81,6 +92,7 @@ begin
       'would', jsonb_build_object('places', case when p_action = 'give' then p_places else g.places end,
                                   'ends', case when p_action = 'end' then p_at else p_ends end));
   end if;
+  update billing.invoices set status = 'void' where account = p_account and status = 'open' and kind in ('purchase', 'upgrade');
   perform billing.bump(p_account);
   perform billing.log_event(p_account, p_at, p_actor, 'given_plan_' || p_action,
     acct || jsonb_build_object('ends', case when p_action <> 'give' then g.ends_at end),

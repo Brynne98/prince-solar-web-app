@@ -5793,8 +5793,8 @@ end $$;
 
 -- GP2 what it refuses
 do $$
-declare a uuid := pg_temp.acct('gp2'); b uuid := pg_temp.acct('gp2b'); c uuid := pg_temp.acct('gp2c'); d uuid := pg_temp.acct('gp2d'); e uuid;
-        q text;
+declare a uuid := pg_temp.acct('gp2'); b uuid := pg_temp.acct('gp2b'); c uuid := pg_temp.acct('gp2c'); d uuid := pg_temp.acct('gp2d'); e uuid; h uuid := pg_temp.acct('gp2h'); k uuid := pg_temp.acct('gp2k');
+        n uuid := pg_temp.acct('gp2n'); inv uuid; q text;
 begin
   q := 'select pg_temp.give(%L, %L, pg_temp.t(0), %s, %s)';
   perform pg_temp.fails('GP2 a past end', format(q, a, 'give', 'pg_temp.t(-1)', '5'), 'must be ahead');
@@ -5809,7 +5809,7 @@ begin
   perform pg_temp.fails('GP2 no account', format(q, gen_random_uuid(), 'give', 'pg_temp.t(90)', '5'), 'no such account');
   perform pg_temp.fails('GP2 nothing to extend', format(q, a, 'extend', 'pg_temp.t(90)', '5'), 'no given plan');
   perform pg_temp.fails('GP2 nothing to end', format(q, a, 'end', 'null', '5'), 'no given plan');
-  perform pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(90));
+  perform pg_temp.give(a, 'give', pg_temp.t(-0.1), pg_temp.t(90));
   perform pg_temp.fails('GP2 given twice', format(q, a, 'give', 'pg_temp.t(90)', '5'), 'already running');
   perform pg_temp.fails('GP2 extended to an earlier date', format(q, a, 'extend', 'pg_temp.t(80)', '5'), 'until then');
   perform pg_temp.fails('GP2 ended with a date', format(q, a, 'end', 'pg_temp.t(80)', '5'), 'no date');
@@ -5828,7 +5828,19 @@ begin
   insert into auth.users (id, email) values ('d0adadfe-0000-4000-8000-000000000767', 'gp2f@state.test');
   insert into billing.accounts (user_id, market) values ('d0adadfe-0000-4000-8000-000000000767', 'ZA') returning id into e;
   perform pg_temp.fails('GP2 a protected login', format(q, e, 'give', 'pg_temp.t(90)', '5'), 'protected');
-  perform pg_temp.eq('GP2 none of them has a plan from us', (select count(*)::text from billing.grants where account in (b, c, d, e)), '0');
+  -- a protected plant gone from the login's list
+  perform pg_temp.link(h, 'gp2h', '{495944,990767205}', pg_temp.t(0));
+  update plants.login_plants set gone_at = pg_temp.t(0) where plant = pg_temp.pid(495944);
+  perform pg_temp.fails('GP2 a protected plant gone from the list', format(q, h, 'give', 'pg_temp.t(90)', '5'), 'protected');
+  -- a card page left hours ago may still pay; a bill with no try yet can't be paid after
+  perform pg_temp.fails('GP2 a page left open, not answered', format('select pg_temp.give(%L, ''give'', pg_temp.t(0.5), pg_temp.t(90))', c), 'in progress');
+  perform pg_temp.link(k, 'gp2k', '{990767206}', pg_temp.t(0));
+  inv := (billing.start_checkout(k, 'home', 'month', 0, pg_temp.pids('{990767206}'), pg_temp.t(0))->>'invoice')::uuid;
+  perform pg_temp.give(k, 'give', pg_temp.t(0), pg_temp.t(90));
+  perform pg_temp.fails('GP2 the old bill takes no payment', format('select billing.begin_attempt(%L, ''card_page'', pg_temp.t(0))', inv), 'no longer due');
+  perform billing.given_plan(n, 'give', pg_temp.t(90), 5, 'x', null, pg_temp.t(0));
+  perform pg_temp.eq('GP2 dry left out: nothing written', (select version::text from billing.accounts where id = n), '0');
+  perform pg_temp.eq('GP2 none of them has a plan from us', (select count(*)::text from billing.grants where account in (b, c, d, e, h, n)), '0');
   perform pg_temp.ok('GP2 not for a signed-in user', not has_function_privilege('authenticated', 'billing.given_plan(uuid,text,timestamptz,int,text,boolean,timestamptz,text)', 'execute')
     and not has_function_privilege('anon', 'billing.given_plan(uuid,text,timestamptz,int,text,boolean,timestamptz,text)', 'execute'));
 exception when others then perform pg_temp.ok('GP2 runs', false, sqlerrm);
@@ -5903,6 +5915,11 @@ begin
   perform billing.cancel(a, pg_temp.t(11));
   perform pg_temp.eqt('GP5 cancelled: history goes 30 days after the given plan''s end', billing.screen_state(a, pg_temp.t(11))->>'if_cancelled_delete_at', pg_temp.t(210));
   perform pg_temp.eq('GP5 cancelled, past the paid month: still active', pg_temp.st(a, pe + interval '1 day', 'state'), 'active');
+  perform billing.undo_cancel(a, pg_temp.t(12));
+  -- another account's cancelled plan with a given plan that goes on: its end plus 30 days
+  perform billing.cancel(a, pg_temp.t(12));
+  perform pg_temp.fails('GP5 a payer over the places left: not ended', format('select pg_temp.give(%L, ''end'', pg_temp.t(13))', a), '3 plants');
+  perform pg_temp.eqt('GP5 kept by others until the given plan''s end', billing.kept_by_others_until(gen_random_uuid(), pg_temp.pid(990767501), pg_temp.t(12))::text, pg_temp.t(210));
   perform billing.undo_cancel(a, pg_temp.t(12));
   -- renewed monthly until then: move the paid period over the end
   update billing.subscriptions set period_start = pg_temp.t(170), period_end = pg_temp.t(200) where account = a;

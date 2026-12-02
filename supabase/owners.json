@@ -38,6 +38,7 @@
     "supabase/schemas/functions/billing/delete_account.sql",
     "supabase/schemas/functions/billing/end_sub.sql",
     "supabase/schemas/functions/billing/ensure_renewal.sql",
+    "supabase/schemas/functions/billing/given_plan.sql",
     "supabase/schemas/functions/billing/money_back.sql",
     "supabase/schemas/functions/billing/record_dispute.sql",
     "supabase/schemas/functions/billing/start_card_check.sql",
