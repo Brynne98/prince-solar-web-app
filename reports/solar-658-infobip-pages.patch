@@ -1,0 +1,41 @@
+Infobip wording for SOLAR-658. Not applied. Apply on the day sign-in mail moves back to Infobip,
+and set "Last updated" on both pages to that day:
+  git apply reports/solar-658-infobip-pages.patch
+
+diff --git a/public/paia.html b/public/paia.html
+index 5800a337..2f3a1d8d 100644
+--- a/public/paia.html
++++ b/public/paia.html
+@@ -80,7 +80,7 @@ Woodmead, Johannesburg, 2191. enquiries@inforegulator.org.za</p>
+ <tr><td>Website visitors</td><td>Usage and error reports: the pages and parts seen, buttons tapped, browser, device, language, timezone and IP address. The website sets no cookies.</td><td>To see which parts of the website are used, and to fix errors.</td></tr>
+ <tr><td>Suppliers</td><td>Names and contact details of the people we deal with.</td><td>To run the agreement.</td></tr>
+ </table>
+-<p><strong>Who receives it:</strong> Supabase, Cloudflare, Resend, Paystack, PostHog,
++<p><strong>Who receives it:</strong> Supabase, Cloudflare, Infobip, Resend, Paystack, PostHog,
+ Google, Apple, Mozilla and SunSynk, each only for its job, as the Privacy
+ Policy lists. Also SARS and other authorities when the law requires it.</p>
+ <p><strong>Outside South Africa:</strong> the database is in Frankfurt, Germany, and the
+diff --git a/public/privacy.html b/public/privacy.html
+index 7493409d..4ec3f0f9 100644
+--- a/public/privacy.html
++++ b/public/privacy.html
+@@ -170,7 +170,9 @@ does deleting your account. The app's list shows your alerts of the last 30 days
+ <h2>Who receives your data</h2>
+ <ul>
+ <li><strong>Supabase</strong> stores the database and handles sign-in.</li>
+-<li><strong>Resend</strong> delivers every email. It gets your email address
++<li><strong>Infobip</strong> delivers sign-up, password reset and password changed
++  emails. It gets your email address and the email.</li>
++<li><strong>Resend</strong> delivers every other email. It gets your email address
+   and the email. If an email to you bounces for good or you mark it as spam, Resend
+   tells us and we stop emailing that address, except sign-in emails. We keep the
+   address to know that.</li>
+@@ -196,7 +198,7 @@ does deleting your account. The app's list shows your alerts of the last 30 days
+ <p>The database is hosted by Supabase in Frankfurt, Germany. EU data
+ protection law (GDPR) protects it there to a standard like POPIA.
+ PostHog keeps the usage and error reports in the EU too.
+-Cloudflare, Google, Apple, Mozilla, Resend, Paystack and SunSynk may process data in other
++Cloudflare, Google, Apple, Mozilla, Infobip, Resend, Paystack and SunSynk may process data in other
+ countries under their own safeguards.</p>
+ 
+ <h2>How long we keep it</h2>
