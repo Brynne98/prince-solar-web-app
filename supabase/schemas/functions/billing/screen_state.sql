@@ -11,6 +11,7 @@ declare
   sub billing.subscriptions;
   last_sub billing.subscriptions;
   next_places int;
+  free timestamptz;           -- the free plan's end
   cancel_end timestamptz;     -- when a cancel would stop readings: a given plan may go on past the paid one
   prices jsonb;
   plant_list jsonb;
@@ -19,7 +20,11 @@ begin
   if s is null then return null; end if;
   select * into a from billing.accounts where id = p_account;
   select * into m from billing.markets where code = a.market;
-  if s->>'state' in ('active', 'past_due') then sub := billing.live_sub(p_account); end if;
+  if s->>'state' in ('active', 'past_due') then
+    sub := billing.live_sub(p_account);
+    if sub.started_at > p_at then sub := null; end if;      -- booked, not running
+  end if;
+  free := case when s->>'state' = 'active' and s->>'plan' is null then billing.free_until(p_account, p_at) end;
   select * into last_sub from billing.subscriptions where account = p_account and started_at <= p_at
    order by started_at desc limit 1;
   if sub.id is not null then
@@ -50,10 +55,10 @@ begin
                                              where se.account = p_account and se.plant = (p->>'plant')::bigint
                                                and se.closed_at is null), false),
            -- the logins that list it now, and the ones it went from (removing the last route deletes it)
-           'logins', coalesce((select jsonb_agg(l.id order by l.linked_at) from plants.login_info l
+           'logins', coalesce((select jsonb_agg(l.id order by l.linked_at, l.id) from plants.login_info l
                                  join plants.list_info lp on lp.login = l.id
                                 where l.account = p_account and lp.plant = (p->>'plant')::bigint and lp.gone_at is null), '[]'::jsonb),
-           'gone_logins', coalesce((select jsonb_agg(l.id order by l.linked_at) from plants.login_info l
+           'gone_logins', coalesce((select jsonb_agg(l.id order by l.linked_at, l.id) from plants.login_info l
                                       join plants.list_info lp on lp.login = l.id
                                      where l.account = p_account and lp.plant = (p->>'plant')::bigint and lp.gone_at is not null), '[]'::jsonb),
            'claimed', exists (select 1 from plants.claim_info c where c.account = p_account and c.plant = (p->>'plant')::bigint),
@@ -79,6 +84,13 @@ begin
     -- ended on a plan from us (a grant ended last), not on a paid plan or the free week
     'grant_ended', s->>'state' = 'ended' and exists (select 1 from billing.grants g where g.account = p_account
                       and g.ends_at = (s->>'access_ended_at')::timestamptz),
+    'free_until', free,
+    -- the free plan's last 14 and last 2 days, with no plan booked after it
+    'free_ends_soon', case when s->'booked' <> 'null' then null when free - p_at <= interval '2 days' then 2
+                           when free - p_at <= interval '14 days' then 14 end,
+    -- a cancelled paid plan with a free one that goes on past it: until when (null inside: no end)
+    'free_after', case when cancel_end > sub.period_end then
+                    jsonb_build_object('until', case when cancel_end <> 'infinity' then cancel_end end) end,
     'retention_days', m.retention_days,
     'trial_places', m.trial_places,
     -- the free week's last two days; a booked cancel's last three

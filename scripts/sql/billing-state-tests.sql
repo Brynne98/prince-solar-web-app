@@ -4136,7 +4136,7 @@ begin
   sh := pg_temp.share_login();
   perform pg_temp.pay(b, 'family', 'month', now() - interval '2 days');
   l1 := pg_temp.link(b, 'y3a', '{990130301,990130302}', now() - interval '2 days');
-  l2 := pg_temp.link(b, 'y3b', '{990130301}', now() - interval '2 days');
+  l2 := pg_temp.link(b, 'y3b', '{990130301}', now() - interval '2 days' + interval '1 second');
   perform pg_temp.choose(b, pg_temp.pids('{990130301,990130302}'), now() - interval '1 day');
   update plants.login_plants set gone_at = now() - interval '1 hour' where plant in (pg_temp.pid(990130301), pg_temp.pid(990130302));
   -- the link row of a plant gone from the user's own login (gone_at set above) stays in plants.login_plants
@@ -5776,13 +5776,13 @@ begin
   perform pg_temp.eq('GP1 no date on the state', coalesce(pg_temp.st(a, pg_temp.t(2), 'plan_ends_at'), 'none'), 'none');
   -- the end, the days kept, the delete
   perform billing.outbox_sweep(pg_temp.t(181));
-  perform pg_temp.eq('GP1 no email before the end', (select count(*)::text from pg_temp.bo where account = a and key <> 'receipt'), '0');
+  perform pg_temp.eq('GP1 the 2-day email before the end', (select string_agg(key, ',') from pg_temp.bo where account = a), 'free_ends_soon');
   perform pg_temp.eq('GP1 ended', pg_temp.st(a, pg_temp.t(182), 'state'), 'ended');
   perform pg_temp.eq('GP1 ended: not read', pg_temp.pp(a, pg_temp.t(182), pg_temp.pid(990767101), 'read_now'), 'false');
   perform pg_temp.eq('GP1 ended: from us', billing.screen_state(a, pg_temp.t(183))->>'grant_ended', 'true');
   perform pg_temp.eqt('GP1 kept 30 days', pg_temp.pp(a, pg_temp.t(183), pg_temp.pid(990767101), 'delete_at'), pg_temp.t(212));
   perform billing.outbox_sweep(pg_temp.t(182.1));
-  perform pg_temp.eq('GP1 no email at the end', (select count(*)::text from pg_temp.bo where account = a), '0');
+  perform pg_temp.eq('GP1 one email at the end', (select count(*)::text from pg_temp.bo where account = a and key = 'free_ended'), '1');
   perform billing.outbox_sweep(pg_temp.t(196));
   perform pg_temp.eq('GP1 delete warning on day 14', (select count(*)::text from pg_temp.bo where account = a and key = 'history_delete_soon'), '1');
   perform billing.outbox_sweep(pg_temp.t(209));
@@ -5900,17 +5900,16 @@ begin
 exception when others then perform pg_temp.ok('GP4 runs', false, sqlerrm);
 end $$;
 
--- GP5 paying during it: charged now, places add up until it ends; over the paid places then: nothing read until
--- the owner picks. Cancelling then: the date the history goes is the given plan's end plus 30 days.
+-- GP5 a paid plan and a longer free one (both by hand: the command refuses a payer). Places add up until it ends; over
+-- the paid places then: nothing read until the owner picks. Cancelling: the history goes 30 days after the free plan's end.
 do $$
 declare a uuid := pg_temp.acct('gp5'); b uuid := pg_temp.acct('gp5b'); c uuid := pg_temp.acct('gp5c'); pe timestamptz;
 begin
   perform pg_temp.link(a, 'gp5', '{990767501,990767502,990767503}', pg_temp.t(0));
-  perform pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(180));
-  perform pg_temp.choose(a, pg_temp.pids('{990767501,990767502,990767503}'), pg_temp.t(0));
-  perform pg_temp.eq('GP5 paid', pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990767501,990767502,990767503}'), pg_temp.t(10))->>'action', 'applied');
+  perform pg_temp.eq('GP5 paid', pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990767501,990767502}'), pg_temp.t(10))->>'action', 'applied');
+  insert into billing.grants (account, places, reason, starts_at, ends_at) values (a, 5, 'by hand', pg_temp.t(10), pg_temp.t(180));
+  perform pg_temp.choose(a, pg_temp.pids('{990767501,990767502,990767503}'), pg_temp.t(10));
   pe := (pg_temp.sub(a)).period_end;
-  perform pg_temp.eqt('GP5 the paid month starts at the payment', (pg_temp.sub(a)).period_start::text, pg_temp.t(10));
   perform pg_temp.eq('GP5 2 + 5 places', pg_temp.st(a, pg_temp.t(10), 'places'), '7');
   perform billing.cancel(a, pg_temp.t(11));
   perform pg_temp.eqt('GP5 cancelled: history goes 30 days after the given plan''s end', billing.screen_state(a, pg_temp.t(11))->>'if_cancelled_delete_at', pg_temp.t(210));
@@ -5920,6 +5919,7 @@ begin
   perform billing.cancel(a, pg_temp.t(12));
   perform pg_temp.fails('GP5 a payer over the places left: not ended', format('select pg_temp.give(%L, ''end'', pg_temp.t(13))', a), '3 plants');
   perform pg_temp.eqt('GP5 kept by others until the given plan''s end', billing.kept_by_others_until(gen_random_uuid(), pg_temp.pid(990767501), pg_temp.t(12))::text, pg_temp.t(210));
+  perform pg_temp.eqt('GP5 cancelled: the free plan goes on until', billing.screen_state(a, pg_temp.t(12))->'free_after'->>'until', pg_temp.t(180));
   perform billing.undo_cancel(a, pg_temp.t(12));
   -- renewed monthly until then: move the paid period over the end
   update billing.subscriptions set period_start = pg_temp.t(170), period_end = pg_temp.t(200) where account = a;
@@ -5935,17 +5935,229 @@ begin
 exception when others then perform pg_temp.ok('GP5 runs', false, sqlerrm);
 end $$;
 
--- GP6 the app does not offer to delete the account while it runs (an email to us ends it first); after it, it goes
+-- GP6 the owner may delete the account while it runs; ended by us first, too
 do $$
 declare a uuid := pg_temp.acct('gp6'); r jsonb;
 begin
   perform pg_temp.give(a, 'give', pg_temp.t(0), pg_temp.t(180));
-  perform pg_temp.ok('GP6 the app does not offer it', pg_temp.st(a, pg_temp.t(1), 'may_delete') is distinct from 'true');
+  perform pg_temp.eq('GP6 the app offers it', pg_temp.st(a, pg_temp.t(1), 'may_delete'), 'true');
   perform pg_temp.give(a, 'end', pg_temp.t(2));
   r := billing.delete_account(a, pg_temp.t(3));
   perform pg_temp.eq('GP6 ended: deleted', r->>'deleted', 'true');
   perform pg_temp.eq('GP6 the log outlives it', (select count(*)::text from billing.account_events where account = a and kind like 'given_plan%'), '2');
 exception when others then perform pg_temp.ok('GP6 runs', false, sqlerrm);
+end $$;
+
+-- ===========================================================================
+-- SOLAR-767: a plan picked on the free plan, booked for its end (billing.book_plan)
+-- ===========================================================================
+-- a free plan to p_ends, its plants, and a saved card when p_card
+create function pg_temp.freed(p_name text, p_ids text, p_ends timestamptz, p_card boolean default true) returns uuid language plpgsql as $$
+declare a uuid := pg_temp.acct(p_name); inv uuid; ref text;
+begin
+  perform billing.given_plan(a, 'give', p_ends, 5, 'launch tester', false, pg_temp.t(0));
+  perform pg_temp.link(a, p_name, p_ids::bigint[], pg_temp.t(0));
+  perform pg_temp.choose(a, pg_temp.pids(p_ids), pg_temp.t(0));
+  if p_card then
+    perform billing.save_method(a, pg_temp.tx_ok('x', 'AUTH_' || p_name), pg_temp.t(0));
+  end if;
+  return a;
+end $$;
+create function pg_temp.book(a uuid, p_plan text, p_iv text, p_ids text, p_at timestamptz, p_due int default null) returns jsonb language sql as $$
+  select billing.start_checkout(a, p_plan, p_iv, 0, pg_temp.pids(p_ids), p_at, p_due => p_due)
+$$;
+
+-- GB1 booked with a saved card: nothing charged until the free plan's last day; then the plan, its plants, its period
+do $$
+declare a uuid; r jsonb; s billing.subscriptions; ref text; pe timestamptz := pg_temp.t(180);
+begin
+  a := pg_temp.freed('gb1', '{990768101,990768102,990768103}', pe);
+  r := billing.quote(a, 'home', 'month', pg_temp.t(10));
+  perform pg_temp.eq('GB1 quote: booked, nothing due', (r->>'kind') || ' ' || (r->>'due_minor'), 'booked 0');
+  perform pg_temp.eqt('GB1 quote: from the free plan''s end', r->>'next_at', pe);
+  perform pg_temp.fails('GB1 another sum than shown', format('select pg_temp.book(%L, ''home'', ''month'', ''{990768101,990768102}'', pg_temp.t(10), 1)', a), 'price changed');
+  perform pg_temp.fails('GB1 more plants than it has', format('select pg_temp.book(%L, ''home'', ''month'', ''{990768101,990768102,990768103}'', pg_temp.t(10))', a), '2 places');
+  perform pg_temp.fails('GB1 a plant not chosen', format('select pg_temp.book(%L, ''home'', ''month'', ''{990768109}'', pg_temp.t(10))', a), 'not chosen');
+  r := pg_temp.book(a, 'home', 'month', '{990768101,990768102}', pg_temp.t(10), (r->>'next_amount_minor')::int);
+  perform pg_temp.eq('GB1 booked', r->>'status', 'booked');
+  r := billing.screen_state(a, pg_temp.t(11));
+  perform pg_temp.eq('GB1 still the free plan', coalesce(r->>'plan', 'free') || ' ' || (r->>'places') || ' ' || (r->>'state'), 'free 5 active');
+  perform pg_temp.eqt('GB1 free until', r->>'free_until', pe);
+  perform pg_temp.eqt('GB1 the plan shown from then', r->'booked'->>'from', pe);
+  perform pg_temp.eq('GB1 no next charge, no cancel date now', coalesce(r->>'next_charge_at', '-') || coalesce(r->>'if_cancelled_delete_at', '-'), '--');
+  perform pg_temp.eq('GB1 every plant still read', pg_temp.pp(a, pg_temp.t(100), pg_temp.pid(990768103), 'read_now'), 'true');
+  perform pg_temp.ok('GB1 the job charges nothing before', pg_temp.job(a, pe - interval '1 second') is null and not exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a));
+  perform pg_temp.fails('GB1 paying now is not offered: still one plan booked', format('select billing.pay_now(%L, pg_temp.t(20))', a), 'nothing to pay');
+  perform pg_temp.eq('GB1 one row', (select count(*)::text from billing.subscriptions where account = a), '1');
+  perform billing.outbox_sweep(pe - interval '13 days'); perform billing.outbox_sweep(pe - interval '1 day');
+  perform pg_temp.eq('GB1 booked: no reminders', (select count(*)::text from pg_temp.bo where account = a and key like 'free%'), '0');
+  perform pg_temp.eq('GB1 at the end, before the job: no plant stops', pg_temp.pp(a, pe, pg_temp.pid(990768103), 'read_now') || pg_temp.st(a, pe, 'must_choose'), 'truefalse');
+  ref := pg_temp.job(a, pe + interval '2 minutes', 'ok');
+  s := pg_temp.sub(a);
+  perform pg_temp.ok('GB1 charged then, a month from then', ref is not null and s.plan = 'home' and s.period_start = pe
+    and s.period_end = billing.add_period(pe, 'month', extract(day from pe at time zone 'Africa/Johannesburg')::int, 'Africa/Johannesburg'), s::text);
+  perform pg_temp.eq('GB1 charged once', (select count(*)::text from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = a), '1');
+  perform pg_temp.ok('GB1 charged the sum shown', (select pa.amount_minor = s.amount_minor from billing.payment_attempts pa where reference = ref));
+  perform pg_temp.eq('GB1 two places, the third plant dropped', pg_temp.st(a, pe + interval '3 minutes', 'places') || pg_temp.st(a, pe + interval '3 minutes', 'chosen'), '22');
+  perform billing.outbox_sweep(pe + interval '1 hour');
+  perform pg_temp.eq('GB1 no free-plan email after', (select count(*)::text from pg_temp.bo where account = a and key like 'free%'), '0');
+exception when others then perform pg_temp.ok('GB1 runs', false, sqlerrm);
+end $$;
+
+-- GB2 the charge fails: the past-due path, plants still read, unpaid day 15 ends it
+do $$
+declare a uuid; pe timestamptz := pg_temp.t(180); ref text;
+begin
+  a := pg_temp.freed('gb2', '{990768201,990768202,990768203}', pe);
+  perform pg_temp.book(a, 'home', 'year', '{990768201,990768202}', pg_temp.t(10));
+  ref := pg_temp.job(a, pe, 'fail');
+  perform pg_temp.eq('GB2 past due', pg_temp.st(a, pe + interval '1 hour', 'state'), 'past_due');
+  perform pg_temp.eq('GB2 every plant still read', pg_temp.pp(a, pe + interval '1 hour', pg_temp.pid(990768203), 'read_now'), 'true');
+  perform pg_temp.eq('GB2 the sum to pay is the year''s', pg_temp.st(a, pe + interval '1 hour', 'amount_due_minor'), (pg_temp.sub(a)).amount_minor::text);
+  perform pg_temp.eqt('GB2 pay-by day 15', pg_temp.st(a, pe + interval '1 hour', 'plan_ends_at'), pg_temp.cut(pe));
+  ref := pg_temp.job(a, pe + interval '3 days', 'ok');
+  perform pg_temp.ok('GB2 paid on a retry: the year runs from the free plan''s end', (pg_temp.sub(a)).status = 'active' and (pg_temp.sub(a)).period_start = pe and (pg_temp.sub(a)).interval = 'year');
+  a := pg_temp.freed('gb2b', '{990768211}', pe);
+  perform pg_temp.book(a, 'home', 'month', '{990768211}', pg_temp.t(10));
+  perform pg_temp.job(a, pe, 'fail');
+  perform billing.run(pg_temp.cut(pe) + interval '1 minute');
+  perform pg_temp.eq('GB2 unpaid: ended', pg_temp.st(a, pg_temp.cut(pe) + interval '1 hour', 'state'), 'ended');
+  a := pg_temp.freed('gb2c', '{990768221}', pe);
+  perform pg_temp.book(a, 'home', 'month', '{990768221}', pg_temp.t(10));
+  update billing.payment_methods set active = false, disabled_reason = 'hard_decline' where account = a;
+  perform pg_temp.job(a, pe);
+  perform pg_temp.eq('GB2 the card gone: past due, payment due', pg_temp.st(a, pe + interval '1 hour', 'state') || ' ' || (billing.screen_state(a, pe + interval '1 hour')->>'past_due_reason'), 'past_due no_card');
+exception when others then perform pg_temp.ok('GB2 runs', false, sqlerrm);
+end $$;
+
+-- GB3 no card: a card check first, refunded; it books what was chosen. Chosen again: only the last one
+do $$
+declare a uuid; r jsonb; r2 jsonb; ref text; ref2 text; out jsonb; pe timestamptz := pg_temp.t(180);
+begin
+  a := pg_temp.freed('gb3', '{990768301}', pe, false);
+  r := pg_temp.book(a, 'home', 'month', '{990768301}', pg_temp.t(5));
+  perform pg_temp.eq('GB3 a card check', r->>'kind', 'card_check');
+  perform pg_temp.ok('GB3 its sum is the smallest charge', (r->>'amount_minor')::int = (select min_charge_minor from billing.markets where code = 'ZA'));
+  perform pg_temp.ok('GB3 not booked yet', pg_temp.st(a, pg_temp.t(5), 'booked') is null);
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pg_temp.t(5))->>'reference';
+  r2 := pg_temp.book(a, 'family', 'year', '{990768301}', pg_temp.t(5.01));
+  ref2 := billing.begin_attempt((r2->>'invoice')::uuid, 'card_page', pg_temp.t(5.01))->>'reference';
+  out := pg_temp.answer(ref2, 'ok', pg_temp.t(5.02), 'AUTH_gb3');
+  perform pg_temp.ok('GB3 paid: refund due', out->>'action' = 'applied' and out->>'refund' is not null, out::text);
+  perform pg_temp.eq('GB3 the last choice is booked', (pg_temp.sub(a)).plan || ' ' || (pg_temp.sub(a)).interval, 'family year');
+  out := pg_temp.answer(ref, 'ok', pg_temp.t(5.03), 'AUTH_gb3x');
+  perform pg_temp.eq('GB3 the first page, paid late: money back, nothing changed', (out->>'action') || ' ' || (pg_temp.sub(a)).plan, 'refund family');
+  -- its price or the account moved while the page was open: the card is saved, nothing booked
+  a := pg_temp.freed('gb3b', '{990768311}', pe, false);
+  r := pg_temp.book(a, 'home', 'month', '{990768311}', pg_temp.t(5));
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pg_temp.t(5))->>'reference';
+  update billing.prices set active_until = pg_temp.t(5.001) where plan = 'home' and interval = 'month' and offer is not distinct from (select offer from billing.invoices where id = (r->>'invoice')::uuid) and active_until is null;
+  perform pg_temp.answer(ref, 'ok', pg_temp.t(5.02), 'AUTH_gb3b');
+  perform pg_temp.ok('GB3 the price went: not booked, card saved, money back', (pg_temp.sub(a)).id is null and (billing.active_method(a)).id is not null
+    and exists (select 1 from billing.refunds where account = a) and exists (select 1 from billing.account_events where account = a and kind = 'booking_failed'));
+  update billing.prices set active_until = null where active_until = pg_temp.t(5.001);
+  -- the free plan ended while the page was open
+  a := pg_temp.freed('gb3c', '{990768321}', pe, false);
+  r := pg_temp.book(a, 'home', 'month', '{990768321}', pe - interval '5 minutes');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pe - interval '5 minutes')->>'reference';
+  perform pg_temp.answer(ref, 'ok', pe + interval '1 minute', 'AUTH_gb3c');
+  perform pg_temp.ok('GB3 paid after the end: not booked', (pg_temp.sub(a)).id is null and pg_temp.st(a, pe + interval '2 minutes', 'state') = 'ended');
+exception when others then perform pg_temp.ok('GB3 runs', false, sqlerrm);
+end $$;
+
+-- GB4 changed, cancelled, extended, ended, over its places, deleted
+do $$
+declare a uuid; b uuid; pe timestamptz := pg_temp.t(180); r jsonb; got int;
+begin
+  a := pg_temp.freed('gb4', '{990768401,990768402,990768403}', pe);
+  perform pg_temp.book(a, 'home', 'month', '{990768401}', pg_temp.t(10));
+  perform pg_temp.eq('GB4 the launch price is still theirs', billing.offer_for(a, pg_temp.t(11)), (pg_temp.sub(a)).offer);
+  perform pg_temp.book(a, 'family', 'year', '{990768401,990768402,990768403}', pg_temp.t(12));
+  perform pg_temp.eq('GB4 picked again: the last one', (select string_agg(plan || interval, ',') from billing.subscriptions where account = a), 'familyyear');
+  perform pg_temp.eq('GB4 ... and no plant goes', (select count(*)::text from billing.seats where account = a and closed_at is null and drop_at_period_end), '0');
+  perform pg_temp.book(a, 'home', 'month', '{990768401,990768402}', pg_temp.t(13));
+  perform pg_temp.fails('GB4 another plant than the booked plan has', format('select pg_temp.choose(%L, pg_temp.pids(''{990768401,990768402,990768404}''), pg_temp.t(14))', a), '');
+  perform pg_temp.eqt('GB4 another account: the dropped plant goes at the end', billing.kept_by_others_until(gen_random_uuid(), pg_temp.pid(990768403), pg_temp.t(14))::text, pe);
+  perform pg_temp.eq('GB4 ... the kept ones stay', billing.kept_by_others_until(gen_random_uuid(), pg_temp.pid(990768401), pg_temp.t(14))::text, 'infinity');
+  perform pg_temp.give(a, 'extend', pg_temp.t(20), pe + interval '100 days');
+  perform pg_temp.ok('GB4 extended: it starts at the new end', (pg_temp.sub(a)).started_at = pe + interval '100 days' and (pg_temp.sub(a)).period_end = pe + interval '100 days'
+    and pg_temp.job(a, pe + interval '1 day') is null);
+  perform pg_temp.fails('GB4 not ended by us while booked', format('select pg_temp.give(%L, ''end'', pg_temp.t(21))', a), 'booked');
+  r := billing.cancel(a, pg_temp.t(22));
+  perform pg_temp.ok('GB4 cancelled: gone, no charge, every plant stays', (pg_temp.sub(a)).id is null and r->'booked' = 'null'
+    and not exists (select 1 from billing.seats where account = a and drop_at_period_end));
+  perform pg_temp.ok('GB4 cancelled: no email says a plan ends', not exists (select 1 from pg_temp.bo where account = a and key = 'change_booked'));
+  perform pg_temp.eq('GB4 cancelled: the launch price is still theirs', billing.offer_for(a, pg_temp.t(23)), billing.offer_for(gen_random_uuid(), pg_temp.t(23)));
+  perform pg_temp.fails('GB4 nothing left to cancel', format('select billing.cancel(%L, pg_temp.t(23))', a), 'no running plan');
+  -- deleting the account on a free plan, with a plan booked
+  b := pg_temp.freed('gb4b', '{990768411}', pe);
+  perform pg_temp.book(b, 'home', 'month', '{990768411}', pg_temp.t(10));
+  perform pg_temp.eq('GB4 may delete', pg_temp.st(b, pg_temp.t(11), 'may_delete'), 'true');
+  r := billing.delete_account(b, pg_temp.t(11));
+  perform pg_temp.eq('GB4 deleted', r->>'deleted', 'true');
+  -- a paid plan is still cancelled first
+  b := pg_temp.acct('gb4c'); perform pg_temp.member(b, 'gb4c', 990768421);
+  perform pg_temp.fails('GB4 a paid plan: not deleted', format('select billing.delete_account(%L, pg_temp.t(1))', b), 'cancel it first');
+  -- a free plan with no end (from before): paid at once, as before
+  b := pg_temp.acct('gb4d'); insert into billing.grants (account, places, reason, starts_at) values (b, 2, 'comped', pg_temp.t(0));
+  perform pg_temp.eq('GB4 no end: a purchase', billing.quote(b, 'home', 'month', pg_temp.t(1))->>'kind', 'purchase');
+exception when others then perform pg_temp.ok('GB4 runs', false, sqlerrm);
+end $$;
+
+-- GB5 month ends and time zones: the first day is the free plan's last, at the market's clock
+do $$
+declare a uuid; pe timestamptz; y int := pg_temp.y() + 1;
+begin
+  pe := make_timestamptz(y, 8, 31, 23, 30, 0, '+00');             -- 1 Sep 01:30 in Johannesburg
+  a := pg_temp.freed('gb5', '{990768501}', pe);
+  perform pg_temp.book(a, 'home', 'month', '{990768501}', pg_temp.t(10));
+  perform pg_temp.eq('GB5 billing day by the market''s clock', (pg_temp.sub(a)).billing_day::text, '1');
+  pe := make_timestamptz(y, 8, 31, 12, 0, 0, '+02');
+  a := pg_temp.freed('gb5b', '{990768502}', pe);
+  update billing.accounts set time_zone = 'Pacific/Auckland' where id = a;
+  perform pg_temp.book(a, 'home', 'month', '{990768502}', pg_temp.t(10));
+  perform pg_temp.job(a, pe, 'ok');
+  perform pg_temp.eq('GB5 31 Aug, then 30 Sep', ((pg_temp.sub(a)).period_end at time zone 'Africa/Johannesburg')::date::text, y || '-09-30');
+  perform pg_temp.job(a, (pg_temp.sub(a)).period_end, 'ok');
+  perform pg_temp.eq('GB5 ... then 31 Oct', ((pg_temp.sub(a)).period_end at time zone 'Africa/Johannesburg')::date::text, y || '-10-31');
+  perform pg_temp.eq('GB5 6 months from 31 Aug is 28 Feb', ((make_timestamptz(2026, 8, 31, 10, 0, 0, '+02') + interval '6 months') at time zone 'Africa/Johannesburg')::date::text, '2027-02-28');
+exception when others then perform pg_temp.ok('GB5 runs', false, sqlerrm);
+end $$;
+
+-- GB6 the emails: 14 and 2 days before and at the end, once each; extended: the rest wait for the new end;
+-- booked after one was queued: not sent; given with 10 days left: only what still fits
+do $$
+declare a uuid; b uuid; c uuid; pe timestamptz := pg_temp.t(60); n text;
+begin
+  a := pg_temp.freed('gb6', '{990768601}', pe);
+  perform billing.outbox_sweep(pe - interval '14 days' - interval '1 second');
+  perform pg_temp.eq('GB6 not yet', (select count(*)::text from pg_temp.bo where account = a), '0');
+  perform billing.outbox_sweep(pe - interval '14 days'); perform billing.outbox_sweep(pe - interval '13 days');
+  perform pg_temp.eq('GB6 one at 14 days', (select count(*)::text from pg_temp.bo where account = a and key = 'free_ends_soon'), '1');
+  perform pg_temp.eq('GB6 it goes', pg_temp.guard(a, 'free_ends_soon', pe - interval '14 days'), 'send');
+  perform billing.outbox_sweep(pe - interval '2 days'); perform billing.outbox_sweep(pe - interval '1 minute');
+  perform pg_temp.eq('GB6 and one at 2', (select count(*)::text from pg_temp.bo where account = a and key = 'free_ends_soon'), '2');
+  perform billing.outbox_sweep(pe); perform billing.outbox_sweep(pe + interval '1 hour');
+  perform pg_temp.eq('GB6 and one at the end', (select count(*)::text from pg_temp.bo where account = a and key = 'free_ended'), '1');
+  perform pg_temp.eq('GB6 it goes too', pg_temp.guard(a, 'free_ended', pe + interval '1 hour'), 'send');
+  perform pg_temp.eq('GB6 the Live notice: 14, 2, none booked', (billing.screen_state(a, pe - interval '13 days')->>'free_ends_soon') || (billing.screen_state(a, pe - interval '1 day')->>'free_ends_soon')
+    || coalesce(billing.screen_state(a, pe - interval '15 days')->>'free_ends_soon', '-'), '142-');
+  b := pg_temp.freed('gb6b', '{990768602}', pe);
+  perform billing.outbox_sweep(pe - interval '14 days');
+  perform pg_temp.give(b, 'extend', pe - interval '13 days', pe + interval '180 days');
+  perform pg_temp.ok('GB6 extended: the queued one is not sent', pg_temp.guard(b, 'free_ends_soon', pe - interval '13 days') <> 'send');
+  perform billing.outbox_sweep(pe - interval '2 days'); perform billing.outbox_sweep(pe + interval '1 hour');
+  perform pg_temp.eq('GB6 extended: no more at the old end', (select count(*)::text from pg_temp.bo where account = b and key like 'free%'), '1');
+  perform billing.outbox_sweep(pe + interval '166 days');
+  perform pg_temp.eq('GB6 ... and again before the new one', (select count(*)::text from pg_temp.bo where account = b and key = 'free_ends_soon'), '2');
+  perform billing.save_method(b, pg_temp.tx_ok('x', 'AUTH_gb6b'), pe + interval '166 days');
+  perform pg_temp.book(b, 'home', 'month', '{990768602}', pe + interval '166 days');
+  perform pg_temp.ok('GB6 booked: the queued one is not sent', (select bool_and(billing.outbox_guard(pg_temp.mail(o.id), pe + interval '167 days') is not null) from pg_temp.bo o where o.account = b and o.key = 'free_ends_soon'));
+  c := pg_temp.acct('gb6c');
+  perform billing.given_plan(c, 'give', pe, 5, 'launch tester', false, pe - interval '10 days');
+  perform billing.outbox_sweep(pe - interval '10 days'); perform billing.outbox_sweep(pe - interval '2 days');
+  perform pg_temp.eq('GB6 given with 10 days left: the 2-day one only', (select count(*)::text from pg_temp.bo where account = c and key like 'free%'), '1');
+exception when others then perform pg_temp.ok('GB6 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

@@ -20,6 +20,10 @@ begin
   select * into m from billing.markets where code = a.market;
   st := billing.account_status(p_account, p_at);
   if st.sub is not null then raise exception 'a plan is already running' using errcode = '22023'; end if;
+  -- on a free plan with an end: booked for that day, nothing charged now (SOLAR-767)
+  if billing.free_until(p_account, p_at) is not null then
+    return billing.book_plan(p_account, p_plan, p_interval, p_plants, p_at, p_actor, p_due);
+  end if;
   -- no new plan while money taken back is owed (B19): it is paid first
   if exists (select 1 from billing.invoices where account = p_account and kind = 'owed' and status = 'open') then
     raise exception 'money is owed: pay it first' using errcode = '22023';

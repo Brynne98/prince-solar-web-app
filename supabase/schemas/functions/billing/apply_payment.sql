@@ -201,7 +201,16 @@ begin
         end loop;
         perform billing.apply_upgrade(inv, paid);
       when 'owed' then perform billing.apply_owed(inv, paid, made, revive);
-      else rid := billing.refund_due(att.id, att.reference, a.id, att.currency, 'card_check', p_at);
+      else
+        rid := billing.refund_due(att.id, att.reference, a.id, att.currency, 'card_check', p_at);
+        -- the card for a plan booked for the free plan's end (SOLAR-767): booked as it was chosen, or not at all
+        if inv.plan is not null and inv.expected_version = a.version then
+          begin
+            perform billing.book_plan(a.id, inv.plan, inv.interval, inv.plants, p_at, 'owner', inv.plan_amount_minor, inv);
+          exception when others then
+            perform billing.log_event(a.id, p_at, 'system', 'booking_failed', null, jsonb_build_object('invoice', inv.id), sqlerrm);
+          end;
+        end if;
     end case;
     if held and inv.kind in ('purchase', 'renewal', 'upgrade', 'owed') and not billing.reading_held(a.id, p_at) then
       perform billing.readings_resume(a.id, p_at);

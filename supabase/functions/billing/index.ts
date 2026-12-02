@@ -411,10 +411,12 @@ serve("billing", async (req) => {
     }
     return refused(e);
   }
+  // a plan booked for the free plan's end: nothing is charged now
+  if (inv.status === "booked") return json({ status: "applied", booked: true }, 200, cors);
   if (inv.status === "waived") return json({ status: "applied", waived: true }, 200, cors);
 
   // A card check and a new card go to the card page: a new card is the point.
-  const channel = inv.saved_card && body.newCard !== true && body.card !== true ? "saved_card" : "card_page";
+  const channel = inv.saved_card && body.newCard !== true && body.card !== true && inv.kind !== "card_check" ? "saved_card" : "card_page";
   type Try = Charge & { busy?: boolean; verify?: string[]; url?: string };
   let t: Try;
   try {

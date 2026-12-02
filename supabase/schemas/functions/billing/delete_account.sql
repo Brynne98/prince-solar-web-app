@@ -13,6 +13,7 @@ begin
   st := billing.account_status(p_account, p_at);
   -- a booked cancel is enough (31 Oct): the plan was paid for, no refund
   if st.state not in ('none', 'trialing', 'ended')
+     and not (st.state = 'active' and st.sub is null)            -- a free plan: nothing to cancel
      and not (st.state = 'active' and (select cancel_at_period_end from billing.subscriptions where id = st.sub)) then
     raise exception 'a plan is running: cancel it first' using errcode = '22023';
   end if;

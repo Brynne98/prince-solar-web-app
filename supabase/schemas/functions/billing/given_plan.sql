@@ -79,6 +79,15 @@ begin
     if p_action = 'end' and st.sub is not null and st.chosen > st.places - g.places then
       raise exception 'the paid plan has % places and % plants are chosen', st.places - g.places, st.chosen using errcode = '22023';
     end if;
+    if p_action = 'end' and (billing.booked_sub(p_account, p_at)).id is not null then
+      raise exception 'a plan is booked for its end' using errcode = '22023';
+    end if;
+    -- a plan booked for its end starts at the new one
+    if not p_dry and p_action = 'extend' then
+      update billing.subscriptions s set started_at = p_ends, period_end = p_ends, version = version + 1,
+             billing_day = extract(day from p_ends at time zone (select default_time_zone from billing.markets where code = a.market))
+       where s.id = (billing.booked_sub(p_account, p_at)).id;
+    end if;
     if not p_dry then
       update billing.grants set ends_at = case when p_action = 'end' then p_at else p_ends end where id = g.id;
     end if;

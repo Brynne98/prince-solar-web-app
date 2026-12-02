@@ -89,6 +89,11 @@ begin
       if st.state <> 'trialing' or extract(epoch from st.trial_ends_at)::bigint::text <> o.ref then return 'week over or paid'; end if;
     when 'trial_ended' then
       if st.state <> 'ended' or exists (select 1 from billing.subscriptions x where x.account = o.account) then return 'paid'; end if;
+    when 'free_ends_soon' then
+      if st.state <> 'active' or st.sub is not null or (billing.booked_sub(o.account, p_at)).id is not null
+         or extract(epoch from billing.free_until(o.account, p_at))::bigint::text is distinct from o.ref then return 'not ending then'; end if;
+    when 'free_ended' then
+      if st.state <> 'ended' or extract(epoch from st.access_ended_at)::bigint::text is distinct from o.ref then return 'running again'; end if;
     when 'history_delete_soon' then
       if st.state <> 'ended' then return 'plan running again'; end if;
       if not exists (select 1 from jsonb_array_elements(billing.account_state(o.account, p_at)->'plants') p

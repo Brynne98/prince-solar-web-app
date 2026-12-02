@@ -240,7 +240,7 @@ export { payFailed };
 const PAY_WAIT = 70000;
 // Still no answer: the charge may land later, so read the account every 5 s for a minute. A
 // plan that moved since the Pay tap is paid; otherwise it's still being checked.
-const acctSig = (a) => (a ? [a.state, a.plan, a.interval, a.places, a.next_plan, a.next_interval].join('|') : null);
+const acctSig = (a) => (a ? [a.state, a.plan, a.interval, a.places, a.next_plan, a.next_interval, a.booked?.plan, a.booked?.interval].join('|') : null);
 const payLanded = async (beforeP) => {
   const was = acctSig(await beforeP);
   for (let i = 0; was && i < 12; i++) {
@@ -369,24 +369,26 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
     const saved = !!acct.card && !newCard;
     for (;;) {
       // the plan changed in another tab, so this isn't a payment any more: show how things stand
-      if (q.kind !== 'purchase' && q.kind !== 'upgrade') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
-      if (saved) {
-        const ok = await askReview(AT.quoteReview(acct, q), AT.cardLine(acct));
+      if (q.kind !== 'purchase' && q.kind !== 'upgrade' && q.kind !== 'booked') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
+      const booked = q.kind === 'booked';      // charged on the free plan's last day: shown first, card or not
+      if (saved || booked) {
+        const ok = await askReview(AT.quoteReview(acct, q), saved ? AT.cardLine(acct) : null);
         window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
         if (!ok) return;
       }
-      const stop = working(saved ? AT.pay.taking : AT.pay.opening);
+      const stop = working(saved && booked ? AT.pay.checking : saved ? AT.pay.taking : AT.pay.opening);
       const before = fetchAccountState().catch(() => null);
       r = null;
       try {
         // the sum shown goes along: another one now is not charged, its quote comes back (SOLAR-763)
-        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(saved ? { due: q.due_minor } : {}) }, PAY_WAIT)
+        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(booked ? { due: q.next_amount_minor } : saved ? { due: q.due_minor } : {}) }, PAY_WAIT)
           .catch(e => (e.message === 'timed out' ? payLanded(before) : Promise.reject(e)));
         if (r.status === 'failed') {
           toast(AT.pay.declined, { error: true });
           r = await billingCall('pay', { plan, period: interval, plants, newCard: true });
         }
       } finally { if (!r?.url && r?.status !== 'applied') stop(); }   // a new page is on its way: keep it up
+      if (r.url && booked) paidEvent = { name: 'plan_booked_done', props: { plan, period: interval } };
       if (!r.quote) break;
       q = r.quote;
     }
@@ -399,6 +401,9 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
       const a = await freshAccount().catch(() => null);
       renewalPaid(r.reference, { plan: a?.plan, period: a?.interval });
       billingPaid();
+    } else if (r.status === 'applied' && r.booked) {
+      window.track('plan_booked_done', { plan, period: interval });
+      location.assign(planUrl('&billing=booked'));
     } else if (r.status === 'applied') {
       window.track(q.kind === 'upgrade' ? 'upgrade_done' : 'plan_start_done', { plan, period: interval });
       if (paidEvent) window.track(paidEvent.name, paidEvent.props);
@@ -537,6 +542,7 @@ export async function billingReturn(acct) {
     return;
   }
   if (done === 'paid') return paidNow();
+  if (done === 'booked') return toast(AT.pay.booked);
   // The event a card-page payment was opened with: sent only if it was paid.
   let paidEvent = null;
   // kept while the result is unknown, so a reload during the check still sends it
@@ -551,6 +557,13 @@ async function payResult(v, paidEvent = null, polled = false) {
   const again = () => { toast(AT.pay.pending, { info: true, sticky: true }); checkRef(v.reference).then(r => payResult(r, paidEvent, true)); };
   // A card change changes no plan: the caller re-reads the card ('card').
   if (status === 'unknown') return;
+  if (status === 'applied' && kind === 'card_check' && paidEvent?.name === 'plan_booked_done') {
+    // the card for a plan booked for the free plan's end: booked, or its price went meanwhile
+    const a = await freshAccount().catch(() => null), done = a?.booked?.plan === paidEvent.props.plan;
+    if (done) window.track(paidEvent.name, paidEvent.props);
+    toast(done ? AT.pay.booked : AT.refused('price has ended'), done ? undefined : { error: true });
+    return 'card';
+  }
   if (status === 'applied' && kind === 'card_check') {
     window.track('card_change_done');
     toast(AT.pay.cardChanged);

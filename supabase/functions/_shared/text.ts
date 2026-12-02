@@ -43,7 +43,11 @@ export type AccountState = {
   next_amount_minor: number | null; next_places: number | null; amount_due_minor: number | null; pay_url: string | null;
   owed_minor: number; dispute_open: boolean; charge_open: boolean;
   time_zone: string; locale: string; last_plan: string | null; last_plan_name: string | null; had_plan: boolean;
-  /** Ended on a plan from us (a grant ended last). */
+  /** Free plan (a grant): its end (null: none), 14 or 2 in its last days, and where a cancelled paid plan
+   *  leaves it running on past it. booked: the plan picked for its end (SOLAR-767). */
+  free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null } | null;
+  booked?: { plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number; from: Iso } | null;
+  /** Ended on a free plan (a grant ended last). */
   grant_ended?: boolean;
   retention_days: number; trial_places: number; trial_ends_soon: boolean; cancel_soon: boolean;
   if_cancelled_delete_at: Iso | null; history_kept_until: Iso | null; history_purged: boolean;
@@ -60,7 +64,7 @@ export type AccountState = {
   plants: PlantState[]; prices: PriceRow[]; logins: Login[]; bills: Bill[];
 };
 export type Quote = {
-  kind: "purchase" | "upgrade" | "downgrade" | "interval"; plan: string; plan_name: string; places: number;
+  kind: "purchase" | "booked" | "upgrade" | "downgrade" | "interval"; plan: string; plan_name: string; places: number;
   interval: "month" | "year"; due_minor: number; next_amount_minor: number; next_at: Iso; currency: string;
   offer: string | null; drop?: number;
   /** upgrade: the new period starts at the payment (monthly to yearly, SOLAR-675) */
@@ -104,7 +108,7 @@ const plantsWord = (n: number) => forms(n, { one: "1 plant", many: "{n} plants" 
 export function planTitle(s: AccountState): string {
   if (s.plan_name) return s.plan_name;
   if (s.state === "trialing") return "Free week";
-  if (s.state === "active") return "Plan from us";          // a grant: places with no billing
+  if (s.state === "active") return "Free plan";          // a grant: places with no billing
   return "No plan";
 }
 /** "R49 a month" for a running plan; null when nothing is charged. */
@@ -116,11 +120,12 @@ export function planStatus(s: AccountState): string | null {
     case "trialing": return `Free until ${weekday(s, s.trial_ends_at)}`;
     case "active":
       if (s.cancel_at) return `Ends on ${day(s, s.cancel_at)}`;
+      if (!s.plan_name && s.free_until) return `Free until ${day(s, s.free_until)}`;
       return s.next_charge_at ? `Renews on ${day(s, s.next_charge_at)}` : null;
     case "past_due":
       return pastDueNote(s).text;
     case "ended":
-      return s.access_ended_at ? `${s.grant_ended ? "Plan from us ended" : s.had_plan ? `${s.last_plan_name} ended` : "Free week ended"} on ${day(s, s.access_ended_at)}` : null;
+      return s.access_ended_at ? `${s.grant_ended ? "Free plan ended" : s.had_plan ? `${s.last_plan_name} ended` : "Free week ended"} on ${day(s, s.access_ended_at)}` : null;
     default: return null;
   }
 }
@@ -190,6 +195,7 @@ export const mustChoose = (s: AccountState) => s.must_choose
 
 /** A change booked for the billing date, with its undo button. */
 export function bookedChange(s: AccountState): { text: string; button: string } | null {
+  if (s.state === "active" && s.booked) return { text: bookedLine(s, s.booked), button: billing.cancelPlan };
   if (s.state !== "active" || !s.period_end) return null;
   if (s.cancel_at) return { text: `${s.plan_name} ends on ${day(s, s.cancel_at)}. ${keptAfterCancel(s)}`, button: `Keep ${s.plan_name}` };
   if (s.next_plan && s.next_plan !== s.plan) {
@@ -207,8 +213,14 @@ export function bookedChange(s: AccountState): { text: string; button: string } 
   }
   return null;
 }
+/** The plan picked for the free plan's end: "Home, yearly, from 2 Jun 2027." and the plants it lets go. */
+function bookedLine(s: AccountState, b: NonNullable<AccountState["booked"]>): string {
+  const going = s.plants.filter((p) => p.drop_at_period_end);
+  return [`${b.plan_name}, ${b.interval === "year" ? "yearly" : "monthly"}, from ${day(s, b.from)}.`, going.length ? dropLine(s, going) : null].filter(Boolean).join(" ");
+}
+const freeGoesOn = (s: AccountState) => `Your free plan goes on${s.free_after?.until ? ` until ${day(s, s.free_after.until)}` : ""}.`;
 const keptAfterCancel = (s: AccountState) =>
-  s.if_cancelled_delete_at && s.cancel_at
+  s.free_after ? freeGoesOn(s) : s.if_cancelled_delete_at && s.cancel_at
     ? `Readings stop then; history is kept ${forms(s.retention_days, { one: "1 day", many: "{n} days" })}.` : "Readings stop then.";
 /** The plants a booked downgrade lets go, and what happens to each one's history. */
 function dropLine(s: AccountState, going: PlantState[]): string {
@@ -262,7 +274,7 @@ export const cancelDialog = (s: AccountState) => ({
   title: `Cancel ${s.plan_name}?`,
   steps: [
     [`Until ${day(s, s.period_end)}`, "Nothing changes. Nothing more is charged."],
-    [`On ${day(s, s.period_end)}`, s.if_cancelled_delete_at
+    [`On ${day(s, s.period_end)}`, s.free_after ? `${s.plan_name} ends. ${freeGoesOn(s)}` : s.if_cancelled_delete_at
       ? `Readings stop. History is kept until ${day(s, s.if_cancelled_delete_at)}, then deleted.`
       : "Readings stop."],
   ] as [string, string][],
@@ -272,7 +284,7 @@ export const cancelDialog = (s: AccountState) => ({
 
 /** Delete account refused (may_delete false): why, and where to go. to: where the button
  *  leads, never a section the page does not show; null: Close only. */
-export function deleteBlocked(s: AccountState): { title: string; text: string; action: string | null; to: "billing" | "cancel" | "mail" | null } | null {
+export function deleteBlocked(s: AccountState): { title: string; text: string; action: string | null; to: "billing" | "cancel" | null } | null {
   if (s.may_delete) return null;
   if (s.dispute_open) return { title: "A payment is in dispute", text: "You can delete your account once it's settled.", action: null, to: null };
   // the bank is still answering a renewal: nothing to pay, and a paid one may leave a running plan
@@ -281,7 +293,7 @@ export function deleteBlocked(s: AccountState): { title: string; text: string; a
   if (s.owed_minor > 0) return { title: `${money(s.owed_minor, s.currency, s.locale)} is owed`, text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
   if (s.charge_open) return { title: "A payment is going through", text: "Try again once it's done.", action: null, to: null };
   if (s.plan_name) return { title: "Cancel your plan first", text: `Your ${s.plan_name} plan is still running. Cancel it in Billing, then you can delete your account.`, action: "Go to cancel plan", to: "cancel" };
-  return { title: "Your plan from us is still running", text: "Email us to end it, then you can delete your account.", action: "Email us", to: "mail" };
+  return { title: "A payment is going through", text: "Try again once it's done.", action: null, to: null };
 }
 
 // ------------------------------------------------------------------ Plans pop-up
@@ -296,7 +308,9 @@ export const plans = {
 };
 /** One plan card: price for this account (launch price kept on a running plan), list price struck. */
 export function planCard(s: AccountState, p: PriceRow) {
-  const current = s.plan === p.plan && (s.state === "active" || s.state === "past_due");
+  // a plan booked for the free plan's end is the one it has
+  const own = s.booked ?? s;
+  const current = own.plan === p.plan && (s.state === "active" || s.state === "past_due");
   const offer = p.list_minor != null && p.list_minor > p.amount_minor;
   return {
     name: p.name,
@@ -306,8 +320,9 @@ export function planCard(s: AccountState, p: PriceRow) {
     was: offer ? money(p.list_minor, p.currency, s.locale) : null,
     offer: offer ? "Launch price" : null,
     fits: s.fit_all_plan === p.plan && s.linked > 0,
-    current: current && s.interval === p.interval,
-    button: current ? (s.interval === p.interval ? null : p.interval === "year" ? "Pay yearly" : "Pay monthly")
+    current: current && own.interval === p.interval,
+    button: !s.plan_name && s.state === "active" ? (current && own.interval === p.interval ? null : `Start ${p.name}`)
+      : current ? (s.interval === p.interval ? null : p.interval === "year" ? "Pay yearly" : "Pay monthly")
       : s.state === "active" || s.state === "past_due" ? `Move to ${p.name}` : `Start ${p.name}`,
   };
 }
@@ -320,6 +335,11 @@ export function quoteReview(s: AccountState, q: Quote) {
       title: `Start ${q.plan_name}`, due: m(q.due_minor),
       lines: [`Then ${m(q.next_amount_minor)} ${per(q.interval)} from ${day(s, q.next_at)}.`],
       button: "Pay",
+    };
+    case "booked": return {
+      title: `Start ${q.plan_name}`, due: null,
+      lines: [`${m(q.next_amount_minor)} ${per(q.interval)} from ${day(s, q.next_at)}.`],
+      button: `Start ${q.plan_name}`,
     };
     case "upgrade": return {
       title: q.plan === s.plan ? "Pay yearly" : `Move to ${q.plan_name}`, due: m(q.due_minor),
@@ -355,9 +375,9 @@ export const checkoutPick = (s: AccountState, planName: string, places: number) 
 /** A downgrade: the plants the smaller plan keeps; the others stop on the billing date. */
 export const keepPick = (s: AccountState, planName: string, places: number) => ({
   title: `Plants to keep on ${planName}`,
-  note: `${planName} reads ${forms(places, { one: "1 plant", many: "{n} plants" })}. The others stop on ${day(s, s.period_end)}.`,
+  note: `${planName} reads ${forms(places, { one: "1 plant", many: "{n} plants" })}. The others stop on ${day(s, s.free_until ?? s.period_end)}.`,
   tooMany: `${planName} reads ${forms(places, { one: "1 plant", many: "{n} plants" })}. Untick one.`,
-  button: `Move to ${planName}`,
+  button: s.free_until ? `Start ${planName}` : `Move to ${planName}`,
 });
 
 /** The free week, before it starts: up to its places. */
@@ -494,7 +514,7 @@ export function removeLogin(s: AccountState, loginId: string, shared = false) {
 export function payScreen(s: AccountState) {
   const ended = s.state === "ended";
   const title = !ended ? null
-    : s.grant_ended ? "Your plan from us has ended"
+    : s.grant_ended ? "Your free plan has ended"
     : s.had_plan ? `Your ${s.last_plan_name} plan has ended`
     : s.access_ended_at ? "Your free week has ended" : "Your plants had their free week";
   if (!title) return null;
@@ -520,6 +540,7 @@ export function fitLine(s: AccountState): string | null {
   return p ? `${p.name}, ${money(p.amount_minor, p.currency, s.locale)} a month` : null;
 }
 
+const freeEnds = (fit: string | null) => `Readings, alerts and reports stop then.${fit ? ` For your plants: ${fit}.` : ""}`;
 export function notices(s: AccountState): Notice[] {
   const out: Notice[] = [];
   const fit = fitLine(s);
@@ -543,6 +564,10 @@ export function notices(s: AccountState): Notice[] {
       : { kind: "trial", tone: "info", title: `Free until ${weekday(s, s.trial_ends_at)}`, short: `Free until ${weekday(s, s.trial_ends_at)}`,
           body: fit ? `For your plants: ${fit}.` : null, bodyShort: fit, button: billing.seePlans, action: "plans",
           closable: `trial:${s.trial_ends_at}` });
+  }
+  if (s.free_ends_soon) {
+    out.push({ kind: "free_ends_soon", tone: "warn", title: `Your free plan ends on ${day(s, s.free_until)}`, short: `Free plan ends ${day(s, s.free_until)}`,
+      body: freeEnds(fit), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
   }
   if (s.state === "active" && s.cancel_at && s.cancel_soon) {
     out.push({ kind: "cancel_soon", tone: "warn", title: `${s.plan_name} ends on ${day(s, s.cancel_at)}`, short: `${s.plan_name} ends ${day(s, s.cancel_at)}`,
@@ -718,6 +743,14 @@ export function mail(m: MailInput): Mail | null {
       return { reminder: true, subject: "Your free week has ended", title: "Your free week has ended",
         parts: [{ lead: ["Readings have stopped.", kept, fit ? `For your plants: ${fit}.` : null].filter(Boolean).join(" ") },
           { button: { label: billing.seePlans, page: "plans" } }] };
+    case "free_ends_soon":
+      return { reminder: true, subject: `Your free plan ends on ${day(s, s.free_until)}`, title: `Your free plan ends on ${day(s, s.free_until)}`,
+        parts: [{ lead: freeEnds(fit) }, { button: { label: billing.seePlans, page: "plans" } }] };
+    case "free_ended": {
+      const until = groups.length > 1 || someOnly(s, groups) ? keptEach(groups) : s.history_kept_until ? `History is kept until ${day(s, s.history_kept_until)}.` : null;
+      return { reminder: true, subject: "Your free plan has ended", title: "Your free plan has ended",
+        parts: [{ lead: ["Readings have stopped.", until].filter(Boolean).join(" ") }, { button: { label: billing.seePlans, page: "plans" } }] };
+    }
     case "history_delete_soon": {
       const first = day(s, s.history_kept_until);
       if (groups.length > 1 || someOnly(s, groups)) {

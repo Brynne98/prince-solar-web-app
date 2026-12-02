@@ -498,7 +498,7 @@ function notifDay(day) {
 // its emails: a failed payment, plants to choose, the free week's price and its last days, a
 // booked cancel's last days. Each leads the bell's Today and is a card on Live. act: { pay,
 // plans, choose, billing } from App. The icon is the kind's.
-const NOTICE_ICON = { past_due: 'card', must_choose: 'power', trial: 'clock', trial_ends_soon: 'clock', cancel_soon: 'calendar' };
+const NOTICE_ICON = { past_due: 'card', must_choose: 'power', trial: 'clock', trial_ends_soon: 'clock', cancel_soon: 'calendar', free_ends_soon: 'clock' };
 function acctNotices(acct, act) {
   if (!acct) return [];
   return AT.notices(acct).map(n => ({ ...n, id: n.kind, read: true, banner: true, icon: NOTICE_ICON[n.kind] || 'calendar',
