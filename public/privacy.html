@@ -52,8 +52,8 @@ contacts, files or anything else in your Google account.</p>
 <li><strong>SunSynk login.</strong> We store your SunSynk username. We use your
   SunSynk password to get access tokens. We keep
   a refresh token, encrypted, and a short-lived access token. We note the time
-  of each try to connect a login, to cap failed tries at five an hour. It goes
-  the next time anyone connects a login after the hour is up.</li>
+  of each try to connect a login or shared plant, to cap failed tries at five an hour. A
+  good try is deleted at once, a failed one the next time anyone tries after the hour is up.</li>
 <li><strong>Shared plant.</strong> Instead of a login, you can share your plant in
   SunSynk with our login, admin@princesolarhub.co.za, as Visitor. Then we hold no SunSynk
   login of yours. You give us the plant ID or an inverter's serial number. We store
@@ -65,8 +65,9 @@ contacts, files or anything else in your Google account.</p>
 <li><strong>Locked plants.</strong> A plant your plan has no place for stays listed
   under your login, with its name, its settings and the login's tokens, but we save
   no readings for it. Changing a plant for another deletes the readings of the one
-  you take out, unless another account shares it. Removing the login
-  deletes the login and its tokens.</li>
+  you take out, unless another account shares it. Removing a login deletes
+  it, its tokens and the readings of plants no other login or account keeps. The plants'
+  names, settings, location and equipment stay.</li>
 <li><strong>Your plant choices.</strong> We keep the ID of each plant you chose to
   read, and when you chose it or let it go, also after you remove its login.
   Deleting your account deletes this list. The log below stays.</li>
@@ -74,14 +75,14 @@ contacts, files or anything else in your Google account.</p>
   what changed, when, and who made it (you, our systems or support), with
   no readings and no card details. We use it to answer questions about your account
   and to slow history loading when plants are switched often. The log stays after you
-  delete your account. It then holds your account's ID, your plants' IDs, the names of
-  plants you shared with our login, and your plan changes.</li>
+  delete your account. It holds your account's ID, your plants' IDs and names, and your bills'
+  IDs and plan changes.</li>
 <li><strong>Emails we owe you.</strong> When something about your plan or history
   needs an email, we note which email and when. Just before it goes we check it is
   still true, and drop it if not.</li>
-<li><strong>Free week.</strong> We keep each plant's ID, the date its free week
-  started and the account that used it. When you delete your account, the account comes
-  off that record. The rest stays, so a plant gets its free week once.</li>
+<li><strong>Free week.</strong> We keep each plant's ID, the date it was first chosen
+  and by which account. When you delete your account, the account comes off that record.
+  The rest stays, so a plant gets its free week once.</li>
 <li><strong>Payments.</strong> On a paid plan, Paystack takes your card details;
   we never see the card number. We keep what Paystack gives us to charge the same
   card again: the card type, its last four digits and expiry, a charge code, and the
@@ -91,9 +92,8 @@ contacts, files or anything else in your Google account.</p>
   card, which Paystack pays straight back. If you pay at an offer price, such as the
   launch price, we keep which offer and the day you joined, so we can count the places
   taken. If your plan ends, the offer ends with it.
-  These payment records stay after you cancel or delete your account. Once it is
-  deleted they no longer name the account, but the email address the card was saved
-  under stays.</li>
+  These payment records stay after you cancel or delete your account. The email address
+  in them and the log above can still link them to you.</li>
 <li><strong>Settings.</strong> Settings you enter, such as your electricity tariff.</li>
 </ul>
 <p>A SunSynk login or a shared plant is required. Without one there is no dashboard. Settings
@@ -112,7 +112,7 @@ home's.</p>
 <h2 id="reports">Usage and error reports</h2>
 <p>The app tells us when you sign up, sign in or out, link a plant, open a page or use a
 feature, such as saving a setting. Our server also tells us when you link
-a plant, a plan starts, a payment fails, or an account or billing email goes out. A
+a plant, a plan starts, a payment fails, or some of our emails go out. A
 report carries the time, the app version, your account ID and, where it has one, your
 plant ID. One from the app also carries the page and the page before it, your browser,
 device, screen size, language, timezone and IP address. Never your email,
@@ -133,7 +133,8 @@ no cookies.</p>
 <p>When you use <strong>Send feedback</strong>, we keep your message, the page you were on
 and the app version, linked to your account. We email them to hello@princesolarhub.co.za with
 your email address, so we can reply. A screenshot, if you add one, goes only in that email; our
-copy is deleted once it has gone. The usage report says only that feedback was sent, never what it says.</p>
+copy is deleted once the email is sent or given up. The usage report says the page you were on and
+whether there was a screenshot, never your message.</p>
 
 <h2>Emails</h2>
 <p>We send email to the address on your account:</p>
@@ -141,9 +142,9 @@ copy is deleted once it has gone. The usage report says only that feedback was s
 <li><strong>Account emails:</strong> sign-up confirmation, password reset, password
   changed, welcome, need a hand adding your plant, finish your setup, history imported, SunSynk login needs reconnecting, SunSynk login reconnected, plant no longer
   shared or no longer on your login, readings from shared plants stopped and back,
-  account deleted. These always go out.</li>
+  account deleted. You can't turn these off.</li>
 <li><strong>Payment emails:</strong> payment received, payment failed or due, plan changed or
-  cancelled, plan ended, yearly renewal notice, refund, card changed or about to expire. These always go out.</li>
+  cancelled, plan ended, yearly renewal notice, refund, card changed or about to expire. You can't turn these off.</li>
 <li><strong>Offers and reminders:</strong> 2 days before your free week ends, the day it
   ends, and when you have no plan: 14 days after your free week
   or paid plan ended, 3 days before your history is deleted, and after it is deleted.
@@ -160,8 +161,8 @@ reminders also stop with the unsubscribe link in the email.</p>
 <p>The same alerts can pop up on a browser, once you turn them on there
 (<strong>Settings</strong>, <strong>Notifications</strong>, <strong>On this browser</strong>). Nothing
 asks before you do. Turning them on stores that browser's push address and
-its keys, so we can send to it. Each pop-up carries the alert's words, your
-plant's ID and, if you have more than one plant, its name. It goes through your browser maker's push
+its keys, so we can send to it. Each pop-up carries the alert's words, which can
+name your plants, and the plant's ID. It goes through your browser maker's push
 service (Google for Chrome, Apple for Safari, Mozilla for Firefox), encrypted so
 only your browser can read it.</p>
 <p>Turning pop-ups off, or signing out, deletes that browser's address. So
@@ -170,11 +171,12 @@ does deleting your account. The app's list shows your alerts of the last 30 days
 <h2>Who receives your data</h2>
 <ul>
 <li><strong>Supabase</strong> stores the database and handles sign-in.</li>
-<li><strong>Resend</strong> delivers every email. It gets your email address
-  and the email. If an email to you bounces for good or you mark it as spam, Resend
-  tells us and we stop emailing that address, except sign-in emails. We keep the
+<li><strong>Resend</strong> delivers our emails. <strong>Infobip</strong> or Resend delivers
+  sign-up and password emails. Each gets your email address and the email. If an email to you bounces for good or you mark it as spam, Resend
+  tells us and we stop emailing that address, except sign-up and password emails. We keep the
   address to know that.</li>
-<li><strong>Cloudflare</strong> serves the app and the website. Its bot check (Turnstile) runs when
+<li><strong>Cloudflare</strong> serves the app and the website, and counts visits
+  to them (Web Analytics). Its bot check (Turnstile) runs when
   you sign in, sign up or reset a password, to tell people from automated sign-ups.
   It sees your IP address and browser details.</li>
 <li><strong>Google Fonts</strong> serves the fonts the app
@@ -196,7 +198,7 @@ does deleting your account. The app's list shows your alerts of the last 30 days
 <p>The database is hosted by Supabase in Frankfurt, Germany. EU data
 protection law (GDPR) protects it there to a standard like POPIA.
 PostHog keeps the usage and error reports in the EU too.
-Cloudflare, Google, Apple, Mozilla, Resend, Paystack and SunSynk may process data in other
+Cloudflare, Google, Apple, Mozilla, Infobip, Resend, Paystack and SunSynk may process data in other
 countries under their own safeguards.</p>
 
 <h2>How long we keep it</h2>
@@ -210,9 +212,10 @@ countries under their own safeguards.</p>
   after it ends.</li>
 <li><strong>Your account:</strong> for as long as it is open. You can delete it in the
   app (<strong>Settings</strong>, <strong>Account</strong>, <strong>Delete account</strong>). Cancel a
-  running plan first. That deletes your login, your
-  SunSynk logins and tokens, and your link to the plant. The plant's readings are
-  deleted too, unless another account has the plant, as above.</li>
+  running plan and settle any open payment first. That deletes your login, your
+  SunSynk logins and tokens, and your link to the plant. The plant's readings are then
+  deleted, unless another account has the plant, as above. The plant's name, settings,
+  location and equipment stay.</li>
 <li><strong>Feedback:</strong> for as long as your account is open; deleting it deletes your
   feedback too. The email with it stays in our inbox.</li>
 <li><strong>Usage and error reports:</strong> up to one year. After you delete your
