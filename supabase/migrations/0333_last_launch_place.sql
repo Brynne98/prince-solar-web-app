@@ -2,7 +2,8 @@
 --   offer_for      counted only bills made before the asking checkout began; one that waited for
 --                  the offer lock missed the bill made just ahead of it
 --   begin_attempt  asked for the lock and the free places in one statement, so it did not see what
---                  was sold while it waited; and a quote just under 30 minutes old was not asked at all
+--                  was sold while it waited; and it read the 30 minutes at its start, so a quote that
+--                  lapsed while it waited was not asked at all
 
 CREATE OR REPLACE FUNCTION billing.offer_for(p_account uuid, p_at timestamp with time zone)
  RETURNS text
@@ -48,6 +49,7 @@ declare
   att billing.payment_attempts;
   stale jsonb;
   st billing.status;
+  held_from timestamptz;
 begin
   -- share lock first: pause_payments' insert then waits for every try already under way, so
   -- none is written after switch_off has looked (go-live review, Astra)
@@ -83,14 +85,16 @@ begin
   end if;
   if p_channel not in ('saved_card', 'card_page') then raise exception 'bad channel' using errcode = '22023'; end if;
   -- an offer price held 30 minutes (billing.offer_for): past that, with no payment under way, the
-  -- quote is paid only while a place is still free; else a new quote at today's price. Asked from
-  -- 29 minutes on, so the place is never given away between this check and this try (SOLAR-764)
-  if inv.kind = 'purchase' and inv.offer is not null and inv.created_at <= p_at - interval '29 minutes' then
+  -- quote is paid only while a place is still free; else a new quote at today's price
+  if inv.kind = 'purchase' and inv.offer is not null then
     -- the offer lock as checkout takes it (after the account's): the last place goes to one. A
-    -- statement of its own: what was sold while it waited is seen by the next one.
+    -- statement of its own, so what was sold while it waited is seen; and the 30 minutes are read
+    -- after it, so a place given away meanwhile is known to have lapsed (SOLAR-764)
     perform 1 from billing.offers order by code for update;
-    if not exists (select 1 from billing.payment_attempts pa where pa.invoice = inv.id
-                      and pa.status in ('created', 'pending', 'unknown') and pa.created_at > p_at - interval '29 minutes')
+    held_from := greatest(p_at, clock_timestamp()) - interval '30 minutes';
+    if inv.created_at <= held_from
+       and not exists (select 1 from billing.payment_attempts pa where pa.invoice = inv.id
+                          and pa.status in ('created', 'pending', 'unknown') and pa.created_at > held_from)
        and billing.offer_for(inv.account, p_at) is distinct from inv.offer then
       raise exception 'that price has ended: choose your plan again' using errcode = '22023';
     end if;

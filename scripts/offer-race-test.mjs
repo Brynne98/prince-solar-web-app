@@ -19,6 +19,7 @@ const LIMITS = `set statement_timeout = '15s'; set lock_timeout = '10s';`;
 const a = randomUUID(), b = randomUUID(), ua = randomUUID(), ub = randomUUID();
 const both = `('${a}', '${b}')`;
 const cap0 = sql(`select coalesce(max_members::text, 'null') from billing.offers where code = 'launch'`);
+const until0 = sql(`select coalesce(quote_literal(valid_until), 'null') from billing.offers where code = 'launch'`);
 const checkout = (acc) => `select 'bill=' || 1 from (select billing.start_checkout('${acc}', 'home', 'month', null, '{}')) x;`;
 const launch = () => Number(sql(`select count(*) from billing.invoices where account in ${both} and status = 'open' and offer = 'launch'`));
 const blocked = async (w, on) => {
@@ -79,14 +80,23 @@ const races = {
     if (s.code !== 0) throw new Error(s.err.trim());
     if (taken() !== 1 || launch() !== 1) throw new Error('two launch prices for one place');
   },
-  // begun just under the 30 minutes, asked just after another checkout got the place at 30
-  'a quote at the end of its 30 minutes': async () => {
-    const inv = oldQuote(a, '30 minutes 1 second');
+  // begun under the 30 minutes (28:59, 29:59), asked after another checkout got the place at 30
+  ...Object.fromEntries(['28 minutes 59 seconds', '29 minutes 59 seconds'].map((age) => [`a quote begun at ${age}, asked past 30`, async () => {
+    const inv = oldQuote(a, '31 minutes');
     sql(checkout(b));
     const s = session();
-    s.end(`${LIMITS} ${take(inv, `now() - interval '2 seconds'`)}`);
+    s.end(`${LIMITS} ${take(inv, `(select created_at + interval '${age}' from billing.invoices where id = '${inv}')`)}`);
     await s.done;
     if (s.code === 0 || !/price has ended/.test(s.err)) throw new Error('both hold the last place');
+  }])),
+  // the hold is the owner's to the end of its 30 minutes, offer over or not, and no one else's
+  'a quote 29:15 old, the offer over meanwhile': async () => {
+    const inv = oldQuote(a, '29 minutes 15 seconds');
+    sql(checkout(b));
+    if (launch() !== 1) throw new Error('the held place was given away');
+    sql(`update billing.offers set valid_until = now() - interval '1 second' where code = 'launch'`);
+    try { sql(take(inv)); } finally { sql(`update billing.offers set valid_until = ${until0} where code = 'launch'`); }
+    if (taken() !== 1) throw new Error('the owner lost a held price');
   },
 };
 
@@ -94,21 +104,24 @@ let failed = 0;
 try {
   sql(`insert into auth.users (id, email) values ('${ua}', 'offer-${ua}@state.test'), ('${ub}', 'offer-${ub}@state.test');
        insert into billing.accounts (id, user_id, market) values ('${a}', '${ua}', 'ZA'), ('${b}', '${ub}', 'ZA');`);
-  const others = `select count(*) from (select account from billing.subscriptions where offer = 'launch' and account not in ${both}
-    union select account from billing.invoices where offer = 'launch' and kind = 'purchase' and status = 'open' and account not in ${both}) x`;
   for (const [name, race] of Object.entries(races)) {
     let why = '', bad = 0;
     for (let i = 0; i < ROUNDS; i++) {
       sql(`delete from billing.payment_attempts where invoice in (select id from billing.invoices where account in ${both});
            delete from billing.invoices where account in ${both};
-           update billing.offers set max_members = (${others}) + 1 where code = 'launch';`);
+           -- the smallest cap that gives a price: one place left, whatever else is on this database
+           do $$ declare n int := -1; begin loop n := n + 1;
+             update billing.offers set max_members = n where code = 'launch';
+             exit when billing.offer_for('${a}', now()) = 'launch';
+             if n > 100000 then raise exception 'no launch place'; end if;
+           end loop; end $$;`);
       try { await race(); } catch (e) { bad++; why = e.message.split('\n')[0]; }
     }
     if (bad) failed++;
     console.log(`${bad ? 'FAIL' : 'ok  '}  ${name}: ${ROUNDS - bad} of ${ROUNDS}${why ? ': ' + why : ''}`);
   }
 } finally {
-  sql(`update billing.offers set max_members = ${cap0} where code = 'launch';
+  sql(`update billing.offers set max_members = ${cap0}, valid_until = ${until0} where code = 'launch';
        delete from billing.payment_attempts where invoice in (select id from billing.invoices where account in ${both});
        delete from billing.account_events where account in ${both};
        delete from billing.invoices where account in ${both};
