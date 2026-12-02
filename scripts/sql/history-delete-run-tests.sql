@@ -41,10 +41,14 @@ begin
   perform set_config('billing.guarded', 'off', false);
 end $$;
 create function pg_temp.clear() returns void language plpgsql as $$
-declare p bigint;
+declare p bigint; t text;
 begin
   for p in select x from generate_series(990659001, 990659009) x loop
-    perform private.plant_readings_delete(p);
+    foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'public.inverter_history', 'public.readings_5m',
+                             'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
+                             'private.gaps', 'private.grid_off_progress', 'plants.day_energy'] loop
+      execute format('delete from %s where plant_id = $1', t) using p;
+    end loop;
   end loop;
   delete from private.history_delete_queue where plant_id between 990659001 and 990659009;
   delete from private.history_delete_log where plant_id between 990659001 and 990659009;

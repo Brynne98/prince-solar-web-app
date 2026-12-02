@@ -1,0 +1,24 @@
+CREATE OR REPLACE FUNCTION plants.unkept(p_plant bigint DEFAULT NULL::bigint)
+ RETURNS SETOF bigint
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- SOLAR-749: the plants nobody keeps that still have settings (p_plant: that one only). All four:
+  --   its readings were deleted (billing.purge_now: no account keeps it, or its time was up)
+  --   no owner's login lists it, whatever the login's state, also when it is off the login now
+  --   no account has claimed it, and none has it chosen, paid or not
+  --   no payment that names it, or of an account that chose it, is open
+  with u as materialized (
+    select f.plant from billing.plant_facts f
+     where f.history_purged_at is not null and (p_plant is null or f.plant = p_plant)
+       and not exists (select 1 from plants.login_plants lp join plants.logins l on l.id = lp.login
+                        where lp.plant = f.plant and l.kind = 'login')
+       and not exists (select 1 from plants.claims c where c.plant = f.plant)
+       and not exists (select 1 from billing.seats s where s.plant = f.plant and s.closed_at is null)
+       and f.plant in (select x.plant_id from public.plant_config x union all select x.plant_id from public.config_changes x
+                       union all select x.plant_id from private.meta x union all select x.plant_id from private.inverters x
+                       union all select x.plant from plants.now x union all select x.plant from plants.login_plants x)
+  )
+  select u.plant from u where not billing.payment_hold(u.plant, clock_timestamp())
+$function$;

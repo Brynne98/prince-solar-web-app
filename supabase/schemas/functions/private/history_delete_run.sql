@@ -12,6 +12,8 @@ declare
   t0 timestamptz;
   got boolean;
   no_fence boolean := false;
+  busy bigint[] := '{}';   -- plants whose last step met a lock: the next run takes them
+  details jsonb;
 begin
   -- one run at a time; a session lock, as each commit lets transaction locks go
   if not pg_try_advisory_lock(8, 6590) then return; end if;
@@ -20,7 +22,8 @@ begin
   loop
     exit when clock_timestamp() - started > p_cap;
     -- without the fence this run, only plants already fenced
-    select * into q from private.history_delete_queue where not no_fence or fenced_at is not null
+    select * into q from private.history_delete_queue where (not no_fence or fenced_at is not null)
+       and plant_id <> all (busy)
      order by queued_at, plant_id limit 1;
     exit when not found;
 
@@ -101,11 +104,19 @@ begin
       end loop;
     end loop;
 
-    -- a whole pass found nothing: done
+    -- a whole pass found nothing: the last step takes the settings of a plant nobody keeps
+    -- (SOLAR-749; plants.purge looks again, under the plant's lock), then it is done
     update private.history_delete_queue set passes = passes + 1 where plant_id = q.plant_id;
     if pass_rows = 0 then
+      begin
+        details := plants.purge(q.plant_id);
+      exception when lock_not_available or deadlock_detected then
+        busy := busy || q.plant_id;
+      end;
+    end if;
+    if pass_rows = 0 and q.plant_id <> all (busy) then
       insert into private.history_delete_log (plant_id, caller, timeout, wait_ms, raw_ms, rest_ms, counts)
-      select plant_id, 'worker', current_setting('statement_timeout', true), wait_ms, raw_ms, rest_ms, counts
+      select plant_id, 'worker', current_setting('statement_timeout', true), wait_ms, raw_ms, rest_ms, counts || coalesce(details, '{}')
         from private.history_delete_queue where plant_id = q.plant_id;
       delete from private.history_delete_queue where plant_id = q.plant_id;
     end if;
