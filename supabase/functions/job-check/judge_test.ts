@@ -1,5 +1,5 @@
 // deno test -A --node-modules-dir=none job-check/judge_test.ts (SOLAR-469, SOLAR-472, 0249)
-import { judge } from "./index.ts";
+import { beatOk, judge } from "./index.ts";
 
 const base = { now: "2026-11-10T21:00:00Z", shards: [], jobs: [], vendor: { calls: 0, failed: 0, since: null },
                unset_kinds: [], checks: {} };
@@ -106,4 +106,33 @@ Deno.test("a moved schedule's first new fire isn't a miss; two missed fires are 
                 last_status: "succeeded", prev_status: "succeeded", last_end: "2026-11-10T05:55:01Z", message: "" };
   eq(pick(judge({ ...base, now: "2026-11-10T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, false, "moved");
   eq(pick(judge({ ...base, now: "2026-11-11T08:22:00Z", jobs: [job] }), "cron:billing-run")?.failing, true, "a day of missed fires");
+});
+
+Deno.test("a failing check, of any kind, doesn't fail the beat; its email stuck 15 minutes does (SOLAR-758)", () => {
+  const bad = { ...base, billing: [{ kind: "many_switches", ref: "a" }],
+                calls: [{ fn: "poll", failing: true, result: "timeout", error: null, last_call: base.now, failed_1h: 2 }] };
+  const v = judge({ ...bad, mail_due: "2026-11-10T20:50:00Z" });
+  eq(pick(v, "billing:many_switches")?.failing && pick(v, "call:poll")?.failing, true, "both fail");
+  eq(beatOk(v), true, "10 min: beats");
+  eq(beatOk(judge({ ...bad, mail_due: "2026-11-10T20:44:00Z" })), false, "16 min: /fail");
+  const back = judge({ ...bad, mail_due: null, checks: { "error-mail": { failing: true, since: base.now } } });
+  eq(beatOk(back), true, "sent: beats again");
+  eq(pick(back, "error-mail")?.failing, false, "recovered");
+});
+
+Deno.test("each new failed refund or stuck payment is a check of its own, with no reference in its name (SOLAR-759)", () => {
+  const a = { kind: "refund_failed", ref: "psh_one", id: "r1" }, b = { kind: "refund_failed", ref: "psh_one", id: "r2" };
+  const names = (v: ReturnType<typeof judge>) => v.filter((x) => x.name.startsWith("billing:") && x.failing).map((x) => x.name);
+  const one = names(judge({ ...base, billing: [a] }));
+  const both = judge({ ...base, billing: [a, b], checks: { [one[0]]: { failing: true, since: base.now } } });
+  eq(one.length, 1, "one");
+  eq(names(both).length, 2, "the second has its own, though it is of the same payment");
+  eq(names(both).includes(one[0]), true, "the first keeps its name");
+  eq(/psh|r1|r2/.test(names(both).join().replace(/#[0-9a-f]+/g, "")), false, "no reference");
+  const open = { [one[0]]: { failing: true, since: base.now } };
+  eq(pick(judge({ ...base, billing: [], checks: open }), one[0])?.failing, false, "cleared");
+  eq(pick(judge({ ...base, billing: null, checks: open }), one[0]), undefined, "not read: kept");
+  for (const kind of ["refund_held", "attempt_pending", "event_unprocessed", "offer_over_cap", "job_quiet"]) {
+    eq(names(judge({ ...base, billing: [{ kind, ref: "a" }, { kind, ref: "b" }] })).length, 2, kind);
+  }
 });

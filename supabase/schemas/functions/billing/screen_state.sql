@@ -101,6 +101,7 @@ begin
     'bills', coalesce((select jsonb_agg(b order by b->>'paid_at' desc) from (
                 select jsonb_build_object('id', i.id, 'kind', i.kind, 'plan', i.plan,
                          'plan_name', i.plan_name, 'interval', i.interval,
+                         'starts_now', i.kind = 'upgrade' and i.period_key like '%@%',
                          'amount_minor', i.amount_minor, 'currency', i.currency, 'paid_at', i.paid_at,
                          'period_start', i.period_start, 'period_end', i.period_end,
                          'taken_at', case when i.kind = 'owed' then i.created_at end,

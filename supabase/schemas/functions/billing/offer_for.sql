@@ -13,7 +13,9 @@ AS $function$
                 union
                 select i.account from billing.invoices i
                  where i.offer = o.code and i.kind = 'purchase' and i.status = 'open' and i.account <> p_account
-                   and i.created_at <= p_at
+                   -- made by now, not only before this one began: a checkout that waited its turn for
+                   -- the offer lock counts the one just ahead of it (SOLAR-764)
+                   and i.created_at <= greatest(p_at, clock_timestamp())
                    -- a checkout holds its place for 30 minutes from the quote or its card page, and
                    -- after that only while a payment is under way: a saved-card charge not answered,
                    -- or a page the provider called processing. A payment that lands after its place went

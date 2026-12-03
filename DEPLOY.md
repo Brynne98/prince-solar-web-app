@@ -75,12 +75,14 @@ curl -s -X POST https://pmakzojwhouamawgszrc.supabase.co/rest/v1/rpc/api_health 
 
 ## Paging
 
-Better Stack (free plan, email to admin@) is the one alarm (SOLAR-679 F12, SOLAR-711): one problem,
-one email. PostHog sends no job alarms; server errors are error-alert's own email (below).
+One problem, one email (SOLAR-711). A failing check is an email from `error-alert` that names it, sent
+once per failure and at most once an hour for one that clears and fails again; no email when it
+recovers (SOLAR-758, 0331). Better Stack (free plan, email to admin@) is the dead-man signal
+(SOLAR-679 F12). PostHog sends no job alarms; server errors are error-alert's own email (below).
 
 | Monitor | Kind | Period, grace | Sent by |
 |---|---|---|---|
-| job_check | heartbeat | 5 min, 3 min | `job-check` every run; `/fail` while any check fails (the reader's groups, cron jobs, timed calls, billing, outbox, partitions, history). No beat: job-check, pg_cron, pg_net or the database stopped |
+| job_check | heartbeat | 5 min, 3 min | `job-check` every run; `/fail` while a check's email has waited 15 minutes unsent (`error-mail`), or when the email service refused one for good. No beat: job-check, pg_cron, pg_net or the database stopped |
 | app | uptime | 3 min | Better Stack loads https://app.princesolarhub.co.za: the site, not the backend |
 
 A check fails on work pending past its limit (a reader group silent 5 min, a missed cron start, an
@@ -203,18 +205,17 @@ Let an address through again: `delete from private.mail_blocked where email = '<
 
 ## Going live
 
-Until the Paystack account is verified, production runs on the test key: only the
-accounts in `PAYSTACK_TEST_USERS` can pay (Paystack test cards), everyone else gets
-"Paid plans open soon" (SOLAR-267). When the live key arrives, in this order:
+Production runs on the Paystack live key, `PAYSTACK_TEST_USERS` is not set, and the live-mode
+webhook URL is set (SOLAR-752, 2 Dec 2026: the key by evidence, the URL seen in the dashboard on 1 Dec).
+Test and live modes keep separate webhook URLs; live's is
+`https://pmakzojwhouamawgszrc.supabase.co/functions/v1/billing/webhook`. Without it refunds and
+disputes never arrive. Left for launch, in this order:
 
-1. Remove the tester's test billing and every fake SunSynk login (`name@mock`, SOLAR-270)
-   with its fake plants (the tester's real plants and readings stay):
-   `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`
-2. `supabase secrets set PAYSTACK_SECRET_KEY=<live key>` (paste it yourself).
-3. `supabase secrets unset PAYSTACK_TEST_USERS`
-4. Paystack dashboard, live mode → Settings → API Keys & Webhooks: webhook URL
-   `https://pmakzojwhouamawgszrc.supabase.co/functions/v1/billing/webhook`. Test and live
-   modes keep separate URLs; without it refunds and disputes never arrive.
+1. `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, or a tester can link again.
+2. Remove the test accounts, every fake SunSynk login (`name@mock`, SOLAR-270) and its fake plants
+   (an account with a real login or plant stays, and so does every bill and payment):
+   `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`.
+   That is the dry run: it lists each account. The top of the file says how to run it for real (SOLAR-750).
 
 Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477). Each function that
 calls SunSynk answers a `name@mock` login itself (`_shared/mock-fetch.mts`, SOLAR-637; the
@@ -224,8 +225,7 @@ matches the `TESTER_EMAIL_PATTERN` secret (a regular expression; today every
 brynneprince98+testN@gmail.com). Email sign-up must stay confirm-first, or anyone could
 claim a matching address. Everyone else gets
 "SunSynk rejected those credentials". Billing ignores the list: testers pay on the live
-key. To switch it off: `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, then
-the fake-login part of `go-live-tester-cleanup.sql`.
+key. To switch it off: the two steps above.
 
 Tester events (`upgrade_done` and the rest) are in PostHog under the tester's user id;
 filter that id out of sales numbers.
@@ -443,3 +443,17 @@ does not change with the site's domain.
 | `.github/workflows/secrets-guard.yml` + `.gitleaks.toml` | fails if a secret is anywhere in the repo or its history |
 
 Project ref `pmakzojwhouamawgszrc` · app https://app.princesolarhub.com, showcase https://princesolarhub.com, on Cloudflare Pages (SOLAR-86, SOLAR-116) · GitHub Pages switched off (SOLAR-110)
+
+## A refund held by a dispute with no final notice (SOLAR-766)
+
+The refund waits and the `refund_held` check stays open (mailed once) until the dispute's end is
+known. It never ends on its own. If Paystack's notice never comes, look the dispute up in the Paystack
+dashboard and record how it ended, under its own id (`lost` true only when the bank took the money;
+amount in cents):
+
+```sql
+select billing.record_dispute('<payment reference>', 'charge.dispute.resolve', 'won', false, null, now(), '<dispute id>');
+select billing.record_dispute('<payment reference>', 'charge.dispute.resolve', 'lost', true, <amount>, now(), '<dispute id>');
+```
+
+Won: the next daily run sends the refund. Lost: it sends the rest, or closes it.

@@ -106,6 +106,16 @@ end $$;
 create function pg_temp.choose(p_acc uuid, p_plants bigint[], p_at timestamptz) returns jsonb language sql as $$
   select billing.set_chosen_plants(p_acc, p_plants, p_at)
 $$;
+-- a same-plan yearly switch booked before SOLAR-761 (switch_interval no longer books one)
+create function pg_temp.old_yearly(p_acc uuid, p_at timestamptz) returns void language plpgsql as $$
+declare s billing.subscriptions := billing.live_sub(p_acc); nid uuid;
+begin
+  nid := (billing.price_keeping_offer(s.plan, 'ZA', 'year', s.offer, p_at)).id;
+  update billing.subscriptions set next_price = nid, version = version + 1 where id = s.id;
+  perform billing.bump(p_acc);
+  perform billing.log_event(p_acc, p_at, 'owner', 'switch_interval', jsonb_build_object('interval', 'month', 'next_price', null),
+                            jsonb_build_object('interval', 'year', 'next_price', nid));
+end $$;
 -- Stands in for start_checkout + apply_payment (phase 3): a new plan from p_at; paying ends the week.
 create function pg_temp.pay(p_acc uuid, p_plan text, p_interval text, p_at timestamptz, p_offer text default null)
 returns uuid language plpgsql as $$
@@ -1257,7 +1267,7 @@ begin
   -- Home monthly, yearly booked, then Family on the Monthly view: stays monthly
   perform pg_temp.link(c, 'p9d', '{990010971,990010972,990010973}', pg_temp.t(0));
   perform pg_temp.buy(c, 'home', 'month', pg_temp.pids('{990010971,990010972}'), pg_temp.t(0), 'AUTH_p9d');
-  perform billing.switch_interval(c, 'year', pg_temp.t(5));
+  perform pg_temp.old_yearly(c, pg_temp.t(5));
   perform pg_temp.ok('P9c quote: Family monthly from the billing date',
     (select q->>'interval' = 'month' and (q->>'next_amount_minor')::int = 9900 from billing.quote(c, 'family', 'month', pg_temp.t(10)) q));
   r := billing.upgrade(c, 'family', 0, pg_temp.pids('{990010971,990010972,990010973}'), pg_temp.t(10), p_interval => 'month');
@@ -1268,7 +1278,7 @@ begin
   -- the same with no interval given: the booked yearly carries over, as before 0279
   perform pg_temp.link(d, 'p9e', '{990010981,990010982,990010983}', pg_temp.t(0));
   perform pg_temp.buy(d, 'home', 'month', pg_temp.pids('{990010981,990010982}'), pg_temp.t(0), 'AUTH_p9e');
-  perform billing.switch_interval(d, 'year', pg_temp.t(5));
+  perform pg_temp.old_yearly(d, pg_temp.t(5));
   r := billing.upgrade(d, 'family', 0, pg_temp.pids('{990010981,990010982,990010983}'), pg_temp.t(10));
   ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
   perform pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_p9e');
@@ -1293,6 +1303,344 @@ begin
   perform pg_temp.ok('P9c ... Home monthly kept', (pg_temp.sub(f)).plan = 'home' and (pg_temp.sub(f)).interval = 'month');
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- Y  the same plan, monthly to yearly (SOLAR-761): the year in full now less the unused days, the
+--    year from the payment; the same rule and code as a bigger plan. Yearly to monthly waits.
+-- ---------------------------------------------------------------------------
+do $$
+declare a uuid := pg_temp.acct('s761y1'); q jsonb; r jsonb; ref text; s billing.subscriptions; inv billing.invoices;
+        before text; pe timestamptz;
+begin
+  perform pg_temp.link(a, 's761y1', '{990760101,990760102,990760103}', pg_temp.t(0));
+  perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990760101,990760102}'), pg_temp.t(0), 'AUTH_s761y1');
+  before := (select string_agg(id::text || plant || chosen_at, ',' order by plant) from billing.seats where account = a and closed_at is null);
+  q := billing.quote(a, 'home', 'year', pg_temp.t(10));
+  perform pg_temp.ok('Y1 quote: an upgrade from today', q->>'kind' = 'upgrade' and (q->>'starts_now')::boolean and q->>'interval' = 'year', q::text);
+  perform pg_temp.eq('Y1 quote: 49000 less 21/31 of 4900', q->>'due_minor', '45681');
+  perform pg_temp.ok('Y1 quote: then R490 a year on', (q->>'next_amount_minor')::int = 49000
+    and (q->>'next_at')::timestamptz = pg_temp.t(10) + interval '1 year', q::text);
+  -- the plants the page sent (none, or another list) change nothing: the same plan keeps its plants
+  r := billing.upgrade(a, 'home', null, pg_temp.pids('{990760103}'), pg_temp.t(10), p_interval => 'year');
+  perform pg_temp.eq('Y1 bill = quote', r->>'amount_minor', q->>'due_minor');
+  perform pg_temp.ok('Y1 nothing moved before the payment', (pg_temp.sub(a)).interval = 'month' and (pg_temp.sub(a)).next_price is null);
+  perform pg_temp.eq('Y1 a repeat tap, another tab: the same bill',
+    billing.upgrade(a, 'home', null, null, pg_temp.t(10) + interval '1 minute', p_interval => 'year')->>'invoice', r->>'invoice');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
+  perform pg_temp.ok('Y1 a second tap while it is charged: busy',
+    (billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10) + interval '1 minute')->>'busy')::boolean);
+  perform pg_temp.eq('Y1 paid', pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_s761y1')->>'action', 'applied');
+  perform pg_temp.eq('Y1 the answer again: nothing', pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_s761y1')->>'action', 'again');
+  s := pg_temp.sub(a);
+  perform pg_temp.ok('Y1 Home yearly at launch, the year from the payment, billing day 11', s.plan = 'home' and s.interval = 'year'
+    and s.amount_minor = 49000 and s.offer = 'launch' and s.billing_day = 11 and s.period_start = pg_temp.t(10)
+    and s.period_end = pg_temp.t(10) + interval '1 year' and s.next_price is null, to_jsonb(s)::text);
+  select * into inv from billing.invoices where id = (r->>'invoice')::uuid;
+  perform pg_temp.ok('Y1 the bill names the year it bought', inv.interval = 'year' and inv.period_start = s.period_start and inv.period_end = s.period_end);
+  perform pg_temp.eq('Y1 the same seats, untouched',
+    (select string_agg(id::text || plant || chosen_at, ',' order by plant) from billing.seats where account = a and closed_at is null), before);
+  perform pg_temp.ok('Y1 Billing: the bill started now', (select (b->>'starts_now')::boolean from jsonb_array_elements(billing.screen_state(a, pg_temp.t(10))->'bills') b
+    where b->>'kind' = 'upgrade'));
+  perform pg_temp.fails('Y1 a stale tab after the payment: refused',
+    format('select billing.upgrade(%L, ''home'', null, null, %L, p_interval => ''year'')', a, pg_temp.t(10) + interval '5 minutes'), 'not more places');
+  perform pg_temp.fails('Y1 the paid bill is not paid twice',
+    format('select billing.begin_attempt(%L, ''saved_card'', %L)', r->>'invoice', pg_temp.t(10) + interval '5 minutes'), 'already been made');
+  perform pg_temp.ok('Y1 no charge on the old billing date', pg_temp.job(a, pg_temp.t(31), null) is null
+    and not exists (select 1 from billing.invoices where account = a and kind = 'renewal'));
+  -- yearly to monthly waits for the year's end
+  pe := s.period_end;
+  q := billing.quote(a, 'home', 'month', pg_temp.t(40));
+  perform pg_temp.ok('Y1 yearly to monthly: booked, nothing due', q->>'kind' = 'interval' and (q->>'due_minor')::int = 0
+    and (q->>'next_at')::timestamptz = pe);
+  perform pg_temp.fails('Y1 yearly to monthly is not bought', format('select billing.upgrade(%L, ''home'', null, null, %L, p_interval => ''month'')', a, pg_temp.t(40)), 'not more places');
+  r := billing.switch_interval(a, 'month', pg_temp.t(40));
+  perform pg_temp.ok('Y1 yearly to monthly: booked for the year''s end', r->>'next_interval' = 'month' and r->>'interval' = 'year'
+    and (r->>'period_end')::timestamptz = pe);
+  r := billing.switch_interval(a, 'year', pg_temp.t(41));
+  perform pg_temp.ok('Y1 stay yearly: the booking goes', (pg_temp.sub(a)).next_price is null and r->>'next_interval' = 'year');
+  perform pg_temp.ok('Y1 charged on the new date', pg_temp.job(a, pe, null) is not null);
+  perform pg_temp.ok('Y1 renews for R490 on the new date', (select amount_minor = 49000 and period_start = pe and period_end = pe + interval '1 year' from billing.invoices where account = a and kind = 'renewal'));
+exception when others then perform pg_temp.ok('Y1 runs', false, sqlerrm);
+end $$;
+
+-- Y2 never booked any more; a switch booked before the release stays, is charged as booked, can be
+--    undone, or is replaced by paying now
+do $$
+declare a uuid := pg_temp.acct('s761y2'); b uuid := pg_temp.acct('s761y2b'); c uuid := pg_temp.acct('s761y2c'); r jsonb; ref text; pe timestamptz;
+begin
+  perform pg_temp.link(a, 's761y2', '{990760201}', pg_temp.t(0));
+  perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990760201}'), pg_temp.t(0), 'AUTH_s761y2');
+  pe := (pg_temp.sub(a)).period_end;
+  perform pg_temp.fails('Y2 switch_interval books no yearly', format('select billing.switch_interval(%L, ''year'', %L)', a, pg_temp.t(2)), 'yearly starts when it is paid');
+  perform pg_temp.fails('Y2 downgrade''s undo books no yearly', format('select billing.downgrade(%L, %L, null, ''{}'', %L, p_interval => ''year'')', a, (pg_temp.sub(a)).plan, pg_temp.t(2)), 'yearly starts when it is paid');
+  perform pg_temp.ok('Y2 nothing booked', (pg_temp.sub(a)).next_price is null);
+  perform pg_temp.old_yearly(a, pg_temp.t(2));
+  r := billing.switch_interval(a, 'year', pg_temp.t(3));
+  perform pg_temp.eq('Y2 an old booking, tapped on an old page: stays', r->>'next_interval', 'year');
+  r := billing.downgrade(a, 'home', null, '{}', pg_temp.t(4));
+  perform pg_temp.eq('Y2 an old booking: an undo with no interval leaves it', r->>'next_interval', 'year');
+  perform pg_temp.ok('Y2 an old booking: charged on its date', pg_temp.job(a, pe, null) is not null);
+  perform pg_temp.ok('Y2 ... a year from the old billing date, full price', (select i.amount_minor = p.amount_minor and i.interval = 'year'
+      and i.period_start = pe and i.period_end = pe + interval '1 year'
+    from billing.invoices i join billing.prices p on p.id = i.price where i.account = a and i.kind = 'renewal'));
+  -- paid now instead: one charge, the booking gone
+  perform pg_temp.link(b, 's761y2b', '{990760211}', pg_temp.t(0));
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990760211}'), pg_temp.t(0), 'AUTH_s761y2b');
+  perform pg_temp.old_yearly(b, pg_temp.t(2));
+  r := billing.upgrade(b, 'home', null, null, pg_temp.t(10), p_interval => 'year');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
+  perform pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_s761y2b');
+  perform pg_temp.ok('Y2 an old booking paid now: the year from today, no booking left', (pg_temp.sub(b)).interval = 'year'
+    and (pg_temp.sub(b)).period_start = pg_temp.t(10) and (pg_temp.sub(b)).next_price is null);
+  perform pg_temp.ok('Y2 ... and nothing on the old date', pg_temp.job(b, pg_temp.t(31), null) is null);
+  -- undone
+  perform pg_temp.link(c, 's761y2c', '{990760221}', pg_temp.t(0));
+  perform pg_temp.buy(c, 'home', 'month', pg_temp.pids('{990760221}'), pg_temp.t(0), 'AUTH_s761y2c');
+  perform pg_temp.old_yearly(c, pg_temp.t(2));
+  r := billing.switch_interval(c, 'month', pg_temp.t(3));
+  perform pg_temp.ok('Y2 an old booking undone', (pg_temp.sub(c)).next_price is null and r->>'next_interval' = 'month');
+exception when others then perform pg_temp.ok('Y2 runs', false, sqlerrm);
+end $$;
+
+-- Y3 refused: cancelled, past due, the renewal's day. A booked smaller plan goes, with its drops
+do $$
+declare a uuid := pg_temp.acct('s761y3'); b uuid := pg_temp.acct('s761y3b'); c uuid := pg_temp.acct('s761y3c'); r jsonb; ref text; pe timestamptz;
+begin
+  perform pg_temp.link(a, 's761y3', '{990760301,990760302,990760303}', pg_temp.t(0));
+  perform pg_temp.buy(a, 'family', 'month', pg_temp.pids('{990760301,990760302,990760303}'), pg_temp.t(0), 'AUTH_s761y3');
+  perform billing.downgrade(a, 'home', null, pg_temp.pids('{990760303}'), pg_temp.t(3), p_interval => 'month');
+  r := billing.upgrade(a, 'family', null, null, pg_temp.t(10), p_interval => 'year');
+  perform pg_temp.ok('Y3 a booked smaller plan stays until paid', (pg_temp.sub(a)).next_price is not null);
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
+  perform pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_s761y3');
+  perform pg_temp.ok('Y3 paid: Family yearly, the smaller plan and its drop gone', (pg_temp.sub(a)).plan = 'family' and (pg_temp.sub(a)).interval = 'year'
+    and (pg_temp.sub(a)).next_price is null and (pg_temp.sub(a)).next_extra_places is null
+    and (select count(*) = 3 and not bool_or(drop_at_period_end) from billing.seats where account = a and closed_at is null));
+  -- a cancel booked while the card page is open: the payment goes back, the cancel stays
+  perform pg_temp.link(b, 's761y3b', '{990760311}', pg_temp.t(0));
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990760311}'), pg_temp.t(0), 'AUTH_s761y3b');
+  r := billing.upgrade(b, 'home', null, null, pg_temp.t(10), p_interval => 'year');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pg_temp.t(10))->>'reference';
+  perform billing.cancel(b, pg_temp.t(10));
+  perform pg_temp.eq('Y3 cancelled while paying: refunded', pg_temp.answer(ref, 'ok', pg_temp.t(10) + interval '5 minutes')->>'reason', 'stale');
+  perform pg_temp.ok('Y3 ... still monthly, still ending', (pg_temp.sub(b)).interval = 'month' and (pg_temp.sub(b)).cancel_at_period_end);
+  perform pg_temp.fails('Y3 a cancelled plan is refused', format('select billing.upgrade(%L, ''home'', null, null, %L, p_interval => ''year'')', b, pg_temp.t(11)), 'the plan is cancelled');
+  -- its renewal day and past due
+  perform pg_temp.link(c, 's761y3c', '{990760321}', pg_temp.t(0));
+  perform pg_temp.buy(c, 'home', 'month', pg_temp.pids('{990760321}'), pg_temp.t(0), 'AUTH_s761y3c');
+  pe := (pg_temp.sub(c)).period_end;
+  perform pg_temp.eq('Y3 the last minute: the whole year, no days left', billing.quote(c, 'home', 'year', pe - interval '1 minute')->>'due_minor', '49000');
+  r := billing.upgrade(c, 'home', null, null, pe - interval '1 minute', p_interval => 'year');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pe - interval '1 minute')->>'reference';
+  perform pg_temp.fails('Y3 the renewal is due: refused', format('select billing.upgrade(%L, ''home'', null, null, %L, p_interval => ''year'')', c, pe), 'the renewal is due');
+  perform pg_temp.ok('Y3 the job waits for the open page', pg_temp.job(c, pe, null) is null);
+  perform pg_temp.eq('Y3 paid after the month ended: refunded', pg_temp.answer(ref, 'ok', pe + interval '1 minute')->>'reason', 'stale');
+  perform pg_temp.ok('Y3 ... and the month renews as usual', pg_temp.job(c, pe + interval '2 hours', null) is not null
+    and (pg_temp.sub(c)).interval = 'month', to_jsonb(pg_temp.sub(c))::text);
+  perform pg_temp.answer((select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
+                           where i.account = c and i.kind = 'renewal' order by pa.created_at desc limit 1), 'fail', pe + interval '2 hours');
+  perform pg_temp.fails('Y3 past due: refused', format('select billing.upgrade(%L, ''home'', null, null, %L, p_interval => ''year'')', c, pe + interval '1 day'), 'pay the failed payment first');
+exception when others then perform pg_temp.ok('Y3 runs', false, sqlerrm);
+end $$;
+
+-- Y4 payments that come back: a declined card then the page, paid a day late, plants changed,
+--    a bank check answered later, a lost dispute; an old billing's open bill goes back
+do $$
+declare a uuid := pg_temp.acct('s761y4'); b uuid := pg_temp.acct('s761y4b'); c uuid := pg_temp.acct('s761y4c'); r jsonb; r2 jsonb; ref text; ref2 text; s billing.subscriptions;
+begin
+  perform pg_temp.link(a, 's761y4', '{990760401,990760402}', pg_temp.t(0));
+  perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990760401}'), pg_temp.t(0), 'AUTH_s761y4');
+  r := billing.upgrade(a, 'home', null, null, pg_temp.t(10), p_interval => 'year');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
+  perform pg_temp.eq('Y4 declined', pg_temp.answer(ref, 'fail', pg_temp.t(10))->>'action', 'failed');
+  perform pg_temp.ok('Y4 ... the month runs on, not past due', (pg_temp.sub(a)).status = 'active' and (pg_temp.sub(a)).interval = 'month');
+  ref := billing.begin_attempt((billing.upgrade(a, 'home', null, null, pg_temp.t(10), p_interval => 'year')->>'invoice')::uuid, 'card_page', pg_temp.t(10))->>'reference';
+  perform pg_temp.eq('Y4 the card page a day later: refunded', pg_temp.answer(ref, 'ok', pg_temp.t(11))->>'reason', 'stale');
+  r2 := billing.upgrade(a, 'home', null, null, pg_temp.t(11), p_interval => 'year');
+  perform pg_temp.ok('Y4 a day later: a new bill, a day less off', r2->>'invoice' <> r->>'invoice' and (r2->>'amount_minor')::int = 49000 - round(4900 * 20 / 31.0));
+  ref := billing.begin_attempt((r2->>'invoice')::uuid, 'card_page', pg_temp.t(11))->>'reference';
+  perform billing.set_chosen_plants(a, pg_temp.pids('{990760401,990760402}'), pg_temp.t(11));
+  perform pg_temp.eq('Y4 plants changed while paying: refunded', pg_temp.answer(ref, 'ok', pg_temp.t(11))->>'reason', 'stale');
+  perform pg_temp.eq('Y4 ... both plants stay', pg_temp.st(a, pg_temp.t(11), 'chosen'), '2');
+  -- two pages: the first still open when the second is paid: one applies, one goes back
+  r := billing.upgrade(a, 'home', null, null, pg_temp.t(12), p_interval => 'year');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pg_temp.t(12))->>'reference';
+  update billing.payment_attempts set claimed_until = pg_temp.t(12) where reference = ref;
+  ref2 := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pg_temp.t(12))->>'reference';
+  if ref2 is null then   -- the first is asked about first
+    perform pg_temp.answer(ref, 'abandoned', pg_temp.t(12));
+    ref2 := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', pg_temp.t(12))->>'reference';
+  end if;
+  perform pg_temp.eq('Y4 the second page paid', pg_temp.answer(ref2, 'ok', pg_temp.t(12))->>'action', 'applied');
+  perform pg_temp.eq('Y4 the first page paid too: refunded', pg_temp.answer(ref, 'ok', pg_temp.t(12))->>'reason', 'duplicate');
+  -- the year's payment taken back: owed, past due, the dates stay
+  s := pg_temp.sub(a);
+  perform billing.record_dispute(ref2, 'charge.dispute.resolve', 'lost', true, null, pg_temp.t(30), 'y4d');
+  perform pg_temp.ok('Y4 a lost dispute: what was paid is owed, the year''s dates stay', (pg_temp.sub(a)).status = 'past_due'
+    and (pg_temp.sub(a)).period_end = s.period_end
+    and (select amount_minor = (r->>'amount_minor')::int from billing.invoices where account = a and kind = 'owed' and status = 'open'));
+  -- the bank check: paid on its day, heard the next day
+  perform pg_temp.link(b, 's761y4b', '{990760411}', pg_temp.t(0));
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990760411}'), pg_temp.t(0), 'AUTH_s761y4b');
+  r := billing.upgrade(b, 'home', null, null, pg_temp.t(10), p_interval => 'year');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
+  perform billing.apply_payment(ref, jsonb_build_object('status', 'send_otp', 'reference', ref), pg_temp.t(10));
+  perform pg_temp.fails('Y4 a bank check under way: no other bill', format('select billing.upgrade(%L, ''family'', 0, pg_temp.pids(''{990760411}''), %L)', b, pg_temp.t(10)), 'already in progress');
+  perform pg_temp.eq('Y4 paid on day 10, heard on day 11: applied', billing.apply_payment(ref, jsonb_build_object('status', 'success', 'reference', ref,
+    'amount', (r->>'amount_minor')::int, 'currency', 'ZAR', 'paid_at', pg_temp.t(10) + interval '3 minutes'), pg_temp.t(11))->>'action', 'applied');
+  perform pg_temp.ok('Y4 ... the year from the payment, not the answer', (pg_temp.sub(b)).period_start = pg_temp.t(10) + interval '3 minutes');
+exception when others then perform pg_temp.ok('Y4 runs', false, sqlerrm);
+end $$;
+
+-- Y5 extra places (set by hand) stay and are paid for; no offer: the list price
+do $$
+declare a uuid := pg_temp.acct('s761y5'); b uuid := pg_temp.acct('s761y5b'); q jsonb; r jsonb; ref text; m billing.prices; y billing.prices; inv billing.invoices;
+begin
+  perform pg_temp.link(a, 's761y5', '{990760501}', pg_temp.t(0));
+  perform pg_temp.buy(a, 'family', 'month', pg_temp.pids('{990760501}'), pg_temp.t(0), 'AUTH_s761y5');
+  m := billing.price_keeping_offer('family', 'ZA', 'month', 'launch', pg_temp.t(0));
+  y := billing.price_keeping_offer('family', 'ZA', 'year', 'launch', pg_temp.t(0));
+  update billing.subscriptions set extra_places = 1 where account = a;
+  q := billing.quote(a, 'family', 'year', pg_temp.t(10));
+  perform pg_temp.eq('Y5 quote with the extra place', q->>'due_minor',
+    (y.amount_minor + y.extra_place_minor - round((m.amount_minor + m.extra_place_minor) * 21 / 31.0))::int::text);
+  perform pg_temp.eq('Y5 next payment with the extra place', q->>'next_amount_minor', (y.amount_minor + y.extra_place_minor)::text);
+  r := billing.upgrade(a, 'family', null, null, pg_temp.t(10), p_interval => 'year');
+  perform pg_temp.eq('Y5 bill = quote', r->>'amount_minor', q->>'due_minor');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
+  perform pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_s761y5');
+  perform pg_temp.ok('Y5 the extra place stays', (pg_temp.sub(a)).extra_places = 1 and (pg_temp.sub(a)).interval = 'year');
+  -- list price
+  perform pg_temp.link(b, 's761y5b', '{990760511}', pg_temp.t(0));
+  perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990760511}'), pg_temp.t(0), 'AUTH_s761y5b');
+  update billing.subscriptions set offer = null, amount_minor = 9900 where account = b;
+  perform pg_temp.eq('Y5 no offer: the list price less what the month cost', billing.quote(b, 'home', 'year', pg_temp.t(10))->>'due_minor',
+    ((billing.price_for('home', 'ZA', 'year', null, pg_temp.t(10))).amount_minor - round(9900 * 21 / 31.0))::int::text);
+exception when others then perform pg_temp.ok('Y5 runs', false, sqlerrm);
+end $$;
+
+-- Y6 paid inside the period and heard after it (SOLAR-762), the same plan and a bigger one; a sum
+--    other than the one shown is refused before anything is written (SOLAR-763)
+create function pg_temp.paid_at(p_ref text, p_paid timestamptz, p_at timestamptz) returns jsonb language sql as $$
+  select billing.apply_payment(p_ref, pg_temp.tx_ok(p_ref) || jsonb_build_object('paid_at', p_paid), p_at)
+$$;
+do $$
+declare a uuid; k text; n int := 0; pe timestamptz; t timestamptz; r jsonb; q jsonb; ref text; ren uuid; rref text; s billing.subscriptions; pl text; ids bigint[]; mode text; v bigint;
+begin
+  foreach pl in array array['home', 'family'] loop
+   foreach mode in array array['next minute', 'renewal open', 'renewal failed', 'renewal paid', 'renewal pending', 'changed'] loop
+    n := n + 1; k := format('Y6 %s, %s: ', pl, mode);
+    a := pg_temp.acct('s762' || n);
+    ids := array[990762000 + n * 2, 990762001 + n * 2];
+    perform pg_temp.link(a, 's762' || n, ids, pg_temp.t(0));
+    ids := pg_temp.pids(ids::text);
+    perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s762' || n);
+    pe := (pg_temp.sub(a)).period_end; t := pe - interval '2 minutes';
+    q := billing.quote(a, pl, 'year', t);
+    r := billing.upgrade(a, pl, null, ids, t, p_interval => 'year', p_due => (q->>'due_minor')::int);
+    ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', t)->>'reference';
+    if mode <> 'next minute' then
+      perform pg_temp.job(a, pe + interval '1 minute', null);       -- the renewal's bill; the page holds its charge
+      perform pg_temp.ok(k || 'no month charged while the page may be paid', pg_temp.tries(a) = 2);
+    end if;
+    if mode in ('renewal failed', 'renewal paid', 'renewal pending') then
+      perform pg_temp.answer(ref, 'abandoned', pe + interval '2 minutes');
+      rref := pg_temp.job(a, pe + interval '2 hours', case mode when 'renewal failed' then 'fail' when 'renewal paid' then 'ok' else 'pending' end);
+      perform pg_temp.ok(k || 'the month was tried', rref is not null);
+    elsif mode = 'changed' then
+      perform billing.cancel(a, pe - interval '30 seconds');
+    end if;
+    r := pg_temp.paid_at(ref, t + interval '1 minute', pe + interval '3 hours');
+    s := pg_temp.sub(a);
+    if mode = 'changed' then
+      perform pg_temp.eq(k || 'the owner changed the plan: one refund', r->>'reason', 'stale');
+      perform pg_temp.ok(k || 'nothing else charged', pg_temp.job(a, pe + interval '1 day', null) is null);
+      continue;
+    end if;
+    perform pg_temp.eq(k || 'honoured', r->>'action', 'applied');
+    perform pg_temp.ok(k || 'the year from its payment, active', s.plan = pl and s.interval = 'year' and s.status = 'active' and s.past_due_since is null
+      and s.period_start = t + interval '1 minute' and s.period_end = t + interval '1 minute' + interval '1 year' and s.next_price is null, to_jsonb(s)::text);
+    perform pg_temp.eq(k || 'charged the sum shown', (select amount_minor::text from billing.payment_attempts where reference = ref), q->>'due_minor');
+    if mode = 'renewal paid' then
+      perform pg_temp.ok(k || 'the month goes back, all of it, once', jsonb_array_length(r->'refund_also') = 1
+        and r->'refund_also'->0->>'reference' = rref
+        and (select count(*) = 1 and bool_and(reference = rref and status = 'due' and amount_minor is null) from billing.refunds where account = a), r::text);
+    else
+      perform pg_temp.ok(k || 'nothing refunded', not exists (select 1 from billing.refunds where account = a));
+      perform pg_temp.ok(k || 'the month''s bill is void', not exists (select 1 from billing.invoices where account = a and kind = 'renewal' and status <> 'void'));
+    end if;
+    if mode = 'renewal pending' then
+      perform pg_temp.eq(k || 'the month''s charge, heard later, goes back', pg_temp.answer(rref, 'ok', pe + interval '4 hours')->>'reason', 'stale');
+      perform pg_temp.ok(k || '... and the year stands', (pg_temp.sub(a)).period_start = s.period_start and (pg_temp.sub(a)).status = 'active');
+    end if;
+    perform pg_temp.eq(k || 'the answer again', pg_temp.paid_at(ref, t + interval '1 minute', pe + interval '5 hours')->>'action', 'again');
+    perform pg_temp.ok(k || 'no month charged after it', pg_temp.job(a, pe + interval '2 days', null) is null);
+    perform pg_temp.eq(k || 'plants kept', pg_temp.st(a, pe + interval '2 days', 'chosen'), '2');
+   end loop;
+  end loop;
+
+  -- part of the month refunded by hand first: only the rest goes back; Paystack's "reversed" on it
+  -- later (a refunded payment reads so) owes nothing
+  a := pg_temp.acct('s762k'); perform pg_temp.link(a, 's762k', '{990762921}', pg_temp.t(0)); ids := pg_temp.pids('{990762921}');
+  perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s762k');
+  pe := (pg_temp.sub(a)).period_end; t := pe - interval '2 minutes';
+  ref := billing.begin_attempt((billing.upgrade(a, 'home', null, ids, t, p_interval => 'year')->>'invoice')::uuid, 'card_page', t)->>'reference';
+  perform pg_temp.answer(ref, 'abandoned', pe + interval '2 minutes');
+  rref := pg_temp.job(a, pe + interval '2 hours', 'ok');
+  perform billing.record_refund_event(rref, 'processed', 'hand-1', 1900, null, pe + interval '3 hours');
+  r := pg_temp.paid_at(ref, t + interval '1 minute', pe + interval '4 hours');
+  perform pg_temp.ok('Y6 hand refund: the rest only', r->>'action' = 'applied' and jsonb_array_length(r->'refund_also') = 1
+    and (r->'refund_also'->0->>'amount_minor')::int = 3000, r::text);
+  perform billing.apply_payment(rref, jsonb_build_object('status', 'reversed', 'reference', rref), pe + interval '5 hours');
+  perform pg_temp.ok('Y6 the sent-back month read as reversed: nothing owed, the year runs', (pg_temp.sub(a)).status = 'active'
+    and not exists (select 1 from billing.invoices where account = a and kind = 'owed'));
+
+  -- a bigger plan on the same interval, same boundary: honoured, the renewal at the new price
+  a := pg_temp.acct('s762i'); perform pg_temp.link(a, 's762i', '{990762901}', pg_temp.t(0)); ids := pg_temp.pids('{990762901}');
+  perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s762i');
+  pe := (pg_temp.sub(a)).period_end; t := pe - interval '10 hours';   -- its last local day is free; the day before is not
+  t := pe - interval '1 day';
+  r := billing.upgrade(a, 'family', 2, ids, t, p_interval => 'month');
+  perform pg_temp.ok('Y6 month: a sum to pay', (r->>'amount_minor')::int > 0 and r->>'status' = 'open', r::text);
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'card_page', t)->>'reference';
+  perform pg_temp.job(a, pe + interval '1 minute', null);
+  r := pg_temp.paid_at(ref, t + interval '1 minute', pe + interval '1 hour');
+  perform pg_temp.ok('Y6 month: honoured', r->>'action' = 'applied' and (pg_temp.sub(a)).plan = 'family' and (pg_temp.sub(a)).period_end = pe, r::text);
+  perform pg_temp.ok('Y6 month: the renewal charged', pg_temp.job(a, pe + interval '2 hours', 'ok') is not null);
+  perform pg_temp.ok('Y6 month: ... once, at the new plan''s price', (select count(*) = 1 and bool_and(plan = 'family' and extra_places = 2)
+    from billing.invoices where account = a and kind = 'renewal' and status = 'paid') and (pg_temp.sub(a)).status = 'active');
+
+  -- paid after the month ended: still one refund, and the month as usual
+  a := pg_temp.acct('s762j'); perform pg_temp.link(a, 's762j', '{990762911}', pg_temp.t(0)); ids := pg_temp.pids('{990762911}');
+  perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s762j');
+  pe := (pg_temp.sub(a)).period_end;
+  ref := billing.begin_attempt((billing.upgrade(a, 'home', null, ids, pe - interval '1 minute', p_interval => 'year')->>'invoice')::uuid, 'card_page', pe - interval '1 minute')->>'reference';
+  perform pg_temp.eq('Y6 paid at the period end itself: refunded', pg_temp.paid_at(ref, pe, pe + interval '1 minute')->>'reason', 'stale');
+
+  -- SOLAR-763
+  a := pg_temp.acct('s763'); perform pg_temp.link(a, 's763', '{990763001,990763002}', pg_temp.t(0)); ids := pg_temp.pids('{990763001,990763002}');
+  perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s763');
+  foreach pl in array array['home', 'family'] loop
+    q := billing.quote(a, pl, 'year', pg_temp.t(10));
+    select version into v from billing.accounts where id = a;
+    perform pg_temp.fails('Y7 ' || pl || ': a day later the sum shown is refused', format('select billing.upgrade(%L, %L, null, %L, %L, p_interval => ''year'', p_due => %s)',
+      a, pl, ids, pg_temp.t(11), q->>'due_minor'), 'price changed');
+    perform pg_temp.ok('Y7 ' || pl || ': nothing written', not exists (select 1 from billing.invoices where account = a and kind = 'upgrade' and status <> 'void')
+      and (select version from billing.accounts where id = a) = v);
+    r := billing.upgrade(a, pl, null, ids, pg_temp.t(11), p_interval => 'year', p_due => (billing.quote(a, pl, 'year', pg_temp.t(11))->>'due_minor')::int);
+    perform pg_temp.eq('Y7 ' || pl || ': the sum shown now is billed', r->>'amount_minor', billing.quote(a, pl, 'year', pg_temp.t(11))->>'due_minor');
+    update billing.invoices set status = 'void' where id = (r->>'invoice')::uuid;
+  end loop;
+  q := billing.quote(a, 'family', 'month', pg_temp.t(31) - interval '1 minute');
+  r := billing.upgrade(a, 'family', null, ids, pg_temp.t(31) - interval '1 minute', p_interval => 'month', p_due => (q->>'due_minor')::int);
+  perform pg_temp.ok('Y7 nothing to pay shown: 0 is the sum', (q->>'due_minor')::int = 0 and r->>'status' = 'waived');
+  -- a plan over while the review was open: the full price is not charged on an upgrade's sum
+  a := pg_temp.acct('s763b'); perform pg_temp.link(a, 's763b', '{990763011}', pg_temp.t(0)); ids := pg_temp.pids('{990763011}');
+  perform pg_temp.fails('Y7 a first plan at another sum is refused', format('select billing.start_checkout(%L, ''home'', ''year'', null, %L, %L, p_due => 45681)', a, ids, pg_temp.t(8)), 'price changed');
+  r := billing.start_checkout(a, 'home', 'year', null, ids, pg_temp.t(8), p_due => (billing.quote(a, 'home', 'year', pg_temp.t(8))->>'due_minor')::int);
+  perform pg_temp.eq('Y7 a first plan at the sum shown', r->>'status', 'open');
+exception when others then perform pg_temp.ok('Y6 runs', false, sqlerrm || ' ' || coalesce(k, ''));
+end $$;
+
 -- P10b a smaller plan on the other interval: both booked for the billing date in one call (SOLAR-675)
 do $$
 declare a uuid := pg_temp.acct('p10b'); r jsonb;
@@ -1309,9 +1657,11 @@ begin
   r := billing.downgrade(a, 'family', null, '{}', pg_temp.t(6), p_interval => 'month');
   perform pg_temp.ok('P10b undo with the running interval: nothing booked', (pg_temp.sub(a)).next_price is null
     and (pg_temp.sub(a)).next_extra_places is null);
-  -- the same plan as now with another interval: only the interval stays booked
-  r := billing.downgrade(a, 'family', null, '{}', pg_temp.t(6), p_interval => 'year');
-  perform pg_temp.ok('P10b undo keeps the yearly switch', r->>'next_plan' = 'family' and r->>'next_interval' = 'year');
+  -- yearly on the plan it has is paid now, never booked by an undo (SOLAR-761)
+  perform pg_temp.fails('P10b the undo books no yearly', format('select billing.downgrade(%L, ''family'', null, ''{}'', %L, p_interval => ''year'')', a, pg_temp.t(6)), 'yearly starts when it is paid');
+  perform billing.downgrade(a, 'home', 0, pg_temp.pids('{990011053}'), pg_temp.t(6), p_interval => 'year');
+  perform billing.downgrade(a, 'family', null, '{}', pg_temp.t(6));
+  perform pg_temp.ok('P10b undo with no interval: nothing booked either', (pg_temp.sub(a)).next_price is null);
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -1379,10 +1729,12 @@ begin
   rf := (r->>'refund')::uuid;
   r := billing.run(pg_temp.t(0));
   perform pg_temp.ok('P12 refund handed to the job', exists (select 1 from jsonb_array_elements(r->'refunds') x where (x->>'refund')::uuid = rf));
+  perform pg_temp.ok('P12 the first send asks nothing first', (billing.claim_refund(rf, pg_temp.t(0))->>'ask') = 'false');
   perform billing.record_refund(rf, 'paystack 500: down', null, pg_temp.t(0));
   perform pg_temp.ok('P12 refund failed: not handed out again at once',
     not exists (select 1 from jsonb_array_elements(billing.run(pg_temp.t(0) + interval '30 minutes')->'refunds') x where (x->>'refund')::uuid = rf));
   perform pg_temp.ok('P12 failed refund retried', exists (select 1 from jsonb_array_elements(billing.run(pg_temp.t(0) + interval '61 minutes')->'refunds') x where (x->>'refund')::uuid = rf));
+  perform pg_temp.ok('P12 ... looked up before it is sent again', (billing.claim_refund(rf, pg_temp.t(0) + interval '61 minutes')->>'ask') = 'true');
   perform billing.record_refund(rf, null, 'RF_1', pg_temp.t(0) + interval '62 minutes');
   perform billing.record_refund_event(ref, 'processed', 'RF_1', 100, null, pg_temp.t(1));
   perform pg_temp.ok('P12 refund processed', (select status = 'processed' and tries = 2 from billing.refunds where id = rf));
@@ -1864,6 +2216,118 @@ begin
   update history.imports set status = 'stopped', stop_reason = 'test reset', finished_at = pg_temp.t(0) where status = 'open';
   delete from history.totals;
   perform pg_temp.ok('R0 switched on', billing.is_live());
+end $$;
+
+-- SOLAR-765 every refund request takes one claim; what Paystack holds decides a resend
+do $$
+declare a uuid := pg_temp.acct('rc'); b uuid := pg_temp.acct('rc2'); inv uuid; ref text; rf uuid; c jsonb; t0 timestamptz := pg_temp.t(0); ids uuid[] := '{}'; k int;
+begin
+  perform pg_temp.link(a, 'rc', '{990076501}', t0);
+  for k in 1..7 loop
+    inv := (billing.start_card_check(a, t0)->>'invoice')::uuid;
+    ref := billing.begin_attempt(inv, 'card_page', t0)->>'reference';
+    ids := ids || (pg_temp.answer(ref, 'ok', t0)->>'refund')::uuid;
+  end loop;
+  update billing.payment_attempts set amount_minor = 4900 where id in (select attempt from billing.refunds where id = any(ids));
+
+  -- 1: one claim at a time
+  rf := ids[1];
+  c := billing.claim_refund(rf, t0);
+  perform pg_temp.ok('RC1 the first claim sends', c->>'try' = '1' and c->>'amount_minor' is null);
+  perform pg_temp.ok('RC1 ... no second while it is out', billing.claim_refund(rf, t0 + interval '9 minutes') is null);
+  perform pg_temp.ok('RC1 ... and the job does not name it', not (billing.run(t0 + interval '9 minutes')->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf))));
+  -- crashed before its answer was recorded: the next claim asks Paystack
+  c := billing.claim_refund(rf, t0 + interval '11 minutes');
+  perform pg_temp.ok('RC1 a crash: claimed again, asked first', c->>'try' = '2' and (c->>'ask')::boolean);
+  perform billing.record_refund(rf, null, 'RC_late', t0, 1);
+  perform pg_temp.eq('RC1 an answer to the old claim changes nothing', (select status || coalesce(provider_refund_id, '-') from billing.refunds where id = rf), 'sending-');
+  perform pg_temp.eq('RC1 ... a look-up of the old claim sends nothing', billing.refund_checked(rf, 1, 4900, '[]', t0)::text, '{}');
+  perform pg_temp.eq('RC1 it went: nothing to send', billing.refund_checked(rf, 2, 4900, '[{"id":"76501","amount":4900,"status":"pending"}]', t0)::text, '{}');
+  perform pg_temp.eq('RC1 ... recorded as sent', (select status || provider_refund_id from billing.refunds where id = rf), 'pending76501');
+  perform pg_temp.ok('RC1 ... never claimed again', billing.claim_refund(rf, t0 + interval '30 days') is null);
+
+  -- 2: a lost answer; a failed notice that comes during the claim does not free it
+  rf := ids[2]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, 'paystack /refund: timed out', null, t0, 1);
+  perform pg_temp.ok('RC2 a lost answer is alerted', pg_temp.alert('refund_failed', ref, t0));
+  perform pg_temp.ok('RC2 ... waits an hour', billing.claim_refund(rf, t0 + interval '59 minutes') is null);
+  perform billing.record_refund_event(ref, 'failed', '76502', 4900, 'x', t0 + interval '1 minute');
+  perform pg_temp.ok('RC2 ... its claim holds through a notice', billing.claim_refund(rf, t0 + interval '2 minutes') is null);
+  c := billing.claim_refund(rf, t0 + interval '2 hours');
+  perform pg_temp.ok('RC2 being sent again is still alerted', pg_temp.alert('refund_failed', ref, t0 + interval '2 hours'));
+  perform pg_temp.eq('RC2 only a failed one there: sent whole', billing.refund_checked(rf, 2, 4900, '[{"id":"76502","amount":4900,"status":"failed"}]', t0)->>'send', '4900');
+  perform billing.record_refund(rf, null, '76503', t0, 2);
+  perform pg_temp.eq('RC2 ... the new one recorded', (select status || provider_refund_id from billing.refunds where id = rf), 'pending76503');
+
+  perform billing.record_refund_event(ref, 'failed', '76502', 4900, 'late', t0);
+  perform pg_temp.eq('RC2 a late notice of the failed one is no new refund', (select string_agg(status, ',') from billing.refunds where reference = ref), 'pending');
+
+  -- 3: a part refunded by hand before ours goes: not taken for ours, only the rest is sent
+  rf := ids[3]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.record_refund_event(ref, 'processed', '76504', 1000, null, t0);
+  perform pg_temp.eq('RC3 a part by hand is a row of its own', (select status from billing.refunds where id = rf), 'due');
+  c := billing.claim_refund(rf, t0);
+  perform pg_temp.ok('RC3 ... Paystack is asked', (c->>'ask')::boolean);
+  perform pg_temp.eq('RC3 ... the rest is sent', billing.refund_checked(rf, 1, 4900, '[{"id":"76504","amount":1000,"status":"processed"}]', t0)->>'send', '3900');
+  perform billing.record_refund(rf, null, '76505', t0, 1);
+  perform billing.record_refund_event(ref, 'processed', '76505', 3900, null, t0);
+  perform pg_temp.eq('RC3 ... and done', (select status from billing.refunds where id = rf), 'processed');
+
+  -- 4: it all went back by hand
+  rf := ids[4]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.record_refund_event(ref, 'processed', '76506', 1000, null, t0);
+  perform billing.record_refund_event(ref, 'processed', '76507', 3900, null, t0);
+  perform billing.claim_refund(rf, t0);
+  perform pg_temp.eq('RC4 all by hand: nothing sent', billing.refund_checked(rf, 1, 4900, '[{"id":"76506","amount":1000,"status":"processed"},{"id":"76507","amount":3900,"status":"processed"}]', t0)::text, '{}');
+  perform pg_temp.eq('RC4 ... closed', (select status || last_error from billing.refunds where id = rf), 'processedrefunded by hand');
+
+  -- 4b: all by hand but one still on its way: not closed yet, asked again; a later failure sends that part
+  update billing.refunds set status = 'due', tries = 1, claimed_until = null where id = rf;
+  perform billing.claim_refund(rf, t0);
+  perform billing.refund_checked(rf, 2, 4900, '[{"id":"76506","amount":1000,"status":"processed"},{"id":"76507","amount":3900,"status":"pending"}]', t0);
+  perform pg_temp.eq('RC4 a hand refund on its way: ours waits', (select status from billing.refunds where id = rf), 'due');
+  perform billing.claim_refund(rf, t0 + interval '2 hours');
+  perform pg_temp.eq('RC4 ... it failed: that part is sent', billing.refund_checked(rf, 3, 4900, '[{"id":"76506","amount":1000,"status":"processed"},{"id":"76507","amount":3900,"status":"failed"}]', t0)->>'send', '3900');
+  -- 4c: a late "pending" notice does not end a send under way
+  perform billing.record_refund_event(ref, 'pending', null, 3900, null, t0, 'RFREF_rc4');
+  perform pg_temp.eq('RC4 a late pending notice: still being sent', (select status from billing.refunds where id = rf), 'sending');
+
+  -- 5: needs attention at Paystack: never sent again, still alerted
+  rf := ids[5]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, null, '76508', t0, 1);
+  perform billing.record_refund_event(ref, 'needs-attention', '76508', 4900, null, t0);
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  perform pg_temp.eq('RC5 needs attention: not sent again', billing.refund_checked(rf, 2, 4900, '[{"id":"76508","amount":4900,"status":"needs-attention"}]', t0)::text, '{}');
+  perform pg_temp.ok('RC5 ... still alerted', pg_temp.alert('refund_failed', ref, t0));
+
+  update billing.refunds set status = 'sending', tries = 3 where id = rf;
+  perform billing.refund_checked(rf, 3, 4900, '[{"id":"1","amount":1000,"status":"needs-attention"},{"id":"2","amount":3900,"status":"processed"}]', t0);
+  perform pg_temp.eq('RC5 a part that needs attention keeps it open', (select status from billing.refunds where id = rf), 'failed');
+
+  -- 6: the notice that it failed comes before Paystack's answer is recorded
+  rf := ids[6]; ref := (select reference from billing.refunds where id = rf);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund_event(ref, 'failed', null, 4900, 'x', t0, 'RFREF_rc6');   -- no id, only its reference
+  perform billing.record_refund(rf, null, '76509', t0, 1);
+  perform pg_temp.eq('RC6 the failure stands', (select status from billing.refunds where id = rf), 'failed');
+  perform pg_temp.ok('RC6 ... and it is sent again', (billing.claim_refund(rf, t0 + interval '11 minutes')->>'ask')::boolean);
+
+  -- a wrong sum taken: a part by hand is not taken for ours, nor does it close it
+  update billing.refunds set status = 'due', tries = 0, reason = 'wrong_amount', provider_refund_id = null, claimed_until = null where id = rf;
+  perform billing.record_refund_event(ref, 'processed', '76510', 4900, null, t0);
+  perform pg_temp.ok('RC6 wrong sum: a hand refund leaves ours owed', (select status = 'due' from billing.refunds where id = rf)
+    and (billing.claim_refund(rf, t0 + interval '1 hour')->>'ask')::boolean);
+
+  -- 7: never sent (the function stopped first): the job names it, and a day on it is alerted
+  rf := ids[7]; ref := (select reference from billing.refunds where id = rf);
+  perform pg_temp.ok('RC7 the job names one never sent', billing.run(t0 + interval '1 minute')->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf)));
+  perform pg_temp.ok('RC7 ... naming claims nothing', (select status = 'due' and tries = 0 from billing.refunds where id = rf));
+  perform pg_temp.ok('RC7 ... not alerted within the day', not pg_temp.alert('refund_failed', ref, t0 + interval '25 hours'));
+  perform pg_temp.ok('RC7 ... alerted after it', pg_temp.alert('refund_failed', ref, t0 + interval '27 hours'));
+  perform pg_temp.ok('RC service role''s door only', not has_function_privilege('authenticated', 'billing.claim_refund(uuid, timestamptz)', 'execute')
+    and not has_function_privilege('authenticated', 'billing.refund_checked(uuid, integer, bigint, jsonb, timestamptz)', 'execute'));
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -3456,7 +3920,7 @@ do $$
 declare a uuid := pg_temp.acct('w11'); e2 bigint;
 begin
   perform pg_temp.member(a, 'w11', 990111101);
-  perform billing.switch_interval(a, 'year', pg_temp.t(2));
+  perform pg_temp.old_yearly(a, pg_temp.t(2));
   perform billing.switch_interval(a, 'month', pg_temp.t(2) + interval '1 minute');
   select id into e2 from billing.account_events where account = a and kind = 'switch_interval' order by at desc, id desc limit 1;
   perform pg_temp.eq('W11 the switch: booked', (select key from pg_temp.bo where account = a and ref <> e2::text
@@ -3590,7 +4054,7 @@ begin
     and (select version from billing.accounts where id = a) = v);
   perform pg_temp.eq('X8 nothing changed: no email', (select string_agg(key, ',') from pg_temp.bo where account = a
     and key like 'change%'), null);
-  perform billing.switch_interval(a, 'year', pg_temp.t(2));
+  perform pg_temp.old_yearly(a, pg_temp.t(2));
   select a2.version, (pg_temp.sub(a)).version, (select count(*) from pg_temp.bo o where o.account = a)
     into v, sv, n from billing.accounts a2 where a2.id = a;
   perform billing.switch_interval(a, 'year', pg_temp.t(2) + interval '1 minute');
@@ -3993,7 +4457,7 @@ end $$;
 --     bought; yearly to monthly names the monthly amount as the next payment. Last, as it
 --     takes the whole outbox.
 do $$
-declare a uuid := pg_temp.acct('z11'); b uuid := pg_temp.acct('z11b'); r jsonb; ref text; x jsonb;
+declare a uuid := pg_temp.acct('z11'); b uuid := pg_temp.acct('z11b'); c uuid := pg_temp.acct('z11c'); r jsonb; ref text; x jsonb;
 begin
   perform pg_temp.link(a, 'z11', '{990141101,990141102,990141103}', pg_temp.t(0));
   perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990141101,990141102}'), pg_temp.t(0), 'AUTH_z11');
@@ -4014,6 +4478,17 @@ begin
    where e->>'key' = 'receipt' and e->'bill'->>'kind' = 'upgrade' and e->>'user' = (select user_id::text from billing.accounts where id = b);
   perform pg_temp.ok('Z11 yearly to monthly receipt: the days left, R99 next', not (x->'bill'->>'starts_now')::boolean
     and (x->'bill'->>'next_amount_minor')::int = 9900, coalesce(x->>'bill', 'none'));
+  -- the same plan yearly (SOLAR-761): the same receipt, no change-booked email
+  perform pg_temp.link(c, 'z11c', '{990141121}', pg_temp.t(0));
+  perform pg_temp.buy(c, 'home', 'month', pg_temp.pids('{990141121}'), pg_temp.t(0), 'AUTH_z11c');
+  r := billing.upgrade(c, 'home', null, null, pg_temp.t(10), p_interval => 'year');
+  ref := billing.begin_attempt((r->>'invoice')::uuid, 'saved_card', pg_temp.t(10))->>'reference';
+  perform pg_temp.answer(ref, 'ok', pg_temp.t(10), 'AUTH_z11c');
+  select e into x from jsonb_array_elements(pg_temp.take(5000, pg_temp.t(10.01))) e
+   where e->>'key' = 'receipt' and e->'bill'->>'kind' = 'upgrade' and e->>'user' = (select user_id::text from billing.accounts where id = c);
+  perform pg_temp.ok('Z11 same plan yearly receipt: a new year, R490 next', (x->'bill'->>'starts_now')::boolean
+    and (x->'bill'->>'next_amount_minor')::int = 49000 and (x->'bill'->>'period_start')::timestamptz = pg_temp.t(10)
+    and not exists (select 1 from pg_temp.bo where account = c and key like 'change%'), coalesce(x->>'bill', 'none'));
 exception when others then perform pg_temp.ok('Z11 runs', false, sqlerrm);
 end $$;
 
@@ -4449,8 +4924,7 @@ begin
   perform billing.record_refund_event(ref, 'processed', 'RF_lhr2', 1000, null, pg_temp.t(0) + interval '1 minute');
   r := billing.apply_payment(ref, pg_temp.tx_ok(ref, 'AUTH_lhr2', 1), pg_temp.t(0) + interval '2 minutes');
   perform pg_temp.ok('LHr2 wrong amount after a part hand refund: the rest is refunded', r->>'action' = 'refund' and r->>'refund' is not null);
-  perform pg_temp.eq('LHr2 ... only the rest', (select amount_minor::text from billing.refunds where id = (r->>'refund')::uuid),
-    (select (amount_minor - 1000)::text from billing.payment_attempts where reference = ref));
+  perform pg_temp.ok('LHr2 ... only the rest: the card service is asked what is left', (billing.claim_refund((r->>'refund')::uuid, pg_temp.t(0) + interval '2 minutes')->>'ask')::boolean);
 
   e := (billing.event_begin('paystack', 'refund.processed', 'RF_lhr3', 'processed', '{"event":"refund.processed"}', pg_temp.t(0))->>'id')::bigint;
   perform billing.event_done(e, null, pg_temp.t(0));
@@ -4479,6 +4953,170 @@ create function pg_temp.lose(p_ref text, p_at timestamptz, p_id text, p_amount i
 create function pg_temp.pay_page(p_inv uuid, p_at timestamptz, p_how text default 'ok') returns jsonb language plpgsql as $$
 declare ref text := billing.begin_attempt(p_inv, 'card_page', p_at)->>'reference';
 begin return pg_temp.answer(ref, p_how, p_at) || jsonb_build_object('reference', ref); end $$;
+
+-- SOLAR-766 a refund owed on a disputed payment: waits, goes when won, not when lost
+create function pg_temp.owed_refund(p_acc uuid, p_name text, p_plant bigint) returns uuid language plpgsql as $$
+declare rf uuid;
+begin
+  -- a paid renewal's payment made a refund: the shape refund_rest leaves after SOLAR-762
+  perform pg_temp.member(p_acc, p_name, p_plant);
+  select billing.refund_rest(pa, p_acc, 'stale', pg_temp.t(0)) into rf from billing.payment_attempts pa where pa.reference = pg_temp.buy_ref(p_acc);
+  return rf;
+end $$;
+do $$
+declare a uuid; b uuid := pg_temp.acct('rh0'); rf uuid; other uuid; ref text; c jsonb; t0 timestamptz := pg_temp.t(0); paid int; bill uuid; r jsonb; chk uuid;
+  list text := '[]';
+begin
+  -- 1 open: held on every path, alerted once as held; the same owner's other payments are not
+  a := pg_temp.acct('rh1'); rf := pg_temp.owed_refund(a, 'rh1', 990076601); ref := pg_temp.buy_ref(a);
+  other := pg_temp.owed_refund(b, 'rh0', 990076600);
+  paid := (select amount_minor from billing.payment_attempts where reference = ref);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'awaiting-merchant-feedback', false, null, t0, 'RH1');
+  perform pg_temp.ok('RH1 open: no claim', billing.claim_refund(rf, t0) is null);
+  perform pg_temp.ok('RH1 ... the job does not name it', not (billing.run(t0)->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf))));
+  perform pg_temp.ok('RH1 ... alerted as held', pg_temp.alert('refund_held', ref, t0));
+  perform pg_temp.ok('RH1 ... and only as held, however long', not pg_temp.alert('refund_failed', ref, t0 + interval '60 days') and pg_temp.alert('refund_held', ref, t0 + interval '60 days'));
+  perform pg_temp.ok('RH1 ... still held with no final notice', billing.claim_refund(rf, t0 + interval '60 days') is null);
+  perform pg_temp.ok('RH1 another payment''s refund is not held', billing.claim_refund(other, t0) is not null);
+  chk := (pg_temp.answer(billing.begin_attempt((billing.start_card_check(a, t0)->>'invoice')::uuid, 'card_page', t0)->>'reference', 'ok', t0, 'AUTH_rh')->>'refund')::uuid;
+  perform billing.record_dispute((select reference from billing.refunds where id = chk), 'charge.dispute.create', 'x', false, null, t0, 'RHC');
+  perform pg_temp.ok('RH1 a card check is never held', billing.claim_refund(chk, t0) is not null);
+  -- won: it goes, after a look at what is held
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'won', false, null, t0 + interval '1 day', 'RH1');
+  c := billing.claim_refund(rf, t0 + interval '1 day');
+  perform pg_temp.ok('RH1 won: claimed, asked first', (c->>'ask')::boolean);
+  perform pg_temp.eq('RH1 ... sent whole', billing.refund_checked(rf, 1, paid, '[]', t0)->>'send', paid::text);
+  perform billing.record_refund(rf, null, '766001', t0, 1);
+  perform pg_temp.ok('RH1 ... no longer alerted', not pg_temp.alert('refund_held', ref, t0));
+
+  -- 2 lost: not sent, closed, nothing owed for it
+  a := pg_temp.acct('rh2'); rf := pg_temp.owed_refund(a, 'rh2', 990076602); ref := pg_temp.buy_ref(a);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, t0, 'RH2');
+  -- the bank's refund is told as a refund too: not taken for ours
+  perform billing.record_refund_event(ref, 'processed', '766002', paid, null, t0);
+  perform pg_temp.eq('RH2 the bank''s own refund is not ours', (select status from billing.refunds where id = rf), 'due');
+  r := pg_temp.lose(ref, t0 + interval '1 day', 'RH2', paid);
+  perform pg_temp.eq('RH2 lost: counted towards the refund', r->>'action', 'refund_counted');
+  perform pg_temp.ok('RH2 ... nothing owed, plan runs', pg_temp.owed(a) is null and billing.account_state(a, t0 + interval '1 day')->>'state' = 'active');
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  perform pg_temp.eq('RH2 ... nothing sent', billing.refund_checked(rf, 1, paid, jsonb_build_array(jsonb_build_object('id', '766002', 'amount', paid, 'status', 'processed', 'dispute', true)), t0)::text, '{}');
+  perform pg_temp.eq('RH2 ... closed', (select status || ': ' || last_error from billing.refunds where id = rf), 'closed: paid back by the bank');
+  perform pg_temp.ok('RH2 ... for good, no alert, no refund email', billing.claim_refund(rf, t0 + interval '90 days') is null
+    and not pg_temp.alert('refund_held', ref, t0 + interval '90 days') and not pg_temp.alert('refund_failed', ref, t0 + interval '90 days')
+    and not exists (select 1 from public.email_queue where key = 'refund:' || rf));
+  perform billing.record_refund_event(ref, 'failed', '766003', paid, 'late', t0);
+  perform pg_temp.eq('RH2 ... a late failure does not open it', (select status from billing.refunds where id = rf), 'closed');
+  perform pg_temp.lose(ref, t0 + interval '2 days', 'RH2', paid);
+  perform pg_temp.ok('RH2 ... told again: nothing owed', pg_temp.owed(a) is null);
+
+  -- 3 a part lost: the rest goes, nothing owed
+  a := pg_temp.acct('rh3'); rf := pg_temp.owed_refund(a, 'rh3', 990076603); ref := pg_temp.buy_ref(a);
+  perform pg_temp.lose(ref, t0, 'RH3', 1000);
+  perform billing.claim_refund(rf, t0);
+  perform pg_temp.eq('RH3 a part lost: the rest is sent', billing.refund_checked(rf, 1, paid, '[]', t0)->>'send', (paid - 1000)::text);
+  perform billing.record_refund(rf, null, '766004', t0, 1);
+  perform billing.record_refund_event(ref, 'processed', '766004', paid - 1000, null, t0);
+  perform billing.claim_refund(rf, t0);
+  perform billing.refund_checked(rf, 2, paid, jsonb_build_array(jsonb_build_object('id', '766004', 'amount', paid - 1000, 'status', 'processed'), jsonb_build_object('id', '766044', 'amount', 1000, 'status', 'processed', 'dispute', true)), t0);
+  perform pg_temp.ok('RH3 ... and done, nothing owed', (select status = 'processed' from billing.refunds where id = rf) and pg_temp.owed(a) is null);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH3b', 500);
+  perform pg_temp.eq('RH3 a second loss after it went is owed', (select amount_minor::text from billing.invoices where id = pg_temp.owed(a)), '500');
+
+  -- 4 sent, then disputed and lost: asked how it ended
+  a := pg_temp.acct('rh4'); rf := pg_temp.owed_refund(a, 'rh4', 990076604); ref := pg_temp.buy_ref(a);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, null, '766005', t0, 1);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, t0, 'RH4');
+  perform pg_temp.ok('RH4 sent, then disputed: not asked about while open', billing.claim_refund(rf, t0 + interval '1 day') is null);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH4', paid);
+  perform pg_temp.ok('RH4 lost: nothing owed until it is known', pg_temp.owed(a) is null);
+  perform pg_temp.ok('RH4 ... the job asks', billing.run(t0 + interval '1 day')->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf)));
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  list := jsonb_build_array(jsonb_build_object('id', '766005', 'amount', paid, 'status', 'pending'))::text;
+  perform billing.refund_checked(rf, 2, paid, list::jsonb, t0 + interval '1 day');
+  perform pg_temp.eq('RH4 ... under way: waits an hour', (select status || (next_try_at = t0 + interval '25 hours')::text from billing.refunds where id = rf), 'pendingtrue');
+  perform billing.record_refund_event(ref, 'processed', '766005', paid, null, t0 + interval '2 days');
+  perform pg_temp.eq('RH4 told it went: asked again first', (select status from billing.refunds where id = rf), 'pending');
+  perform billing.claim_refund(rf, t0 + interval '2 days');
+  perform billing.refund_checked(rf, 3, paid, jsonb_build_array(jsonb_build_object('id', '766005', 'amount', paid, 'status', 'processed')), t0 + interval '2 days');
+  perform pg_temp.eq('RH4 both went: the second is owed', (select amount_minor::text from billing.invoices where id = pg_temp.owed(a)), paid::text);
+  perform billing.record_refund_event(ref, 'processed', '766005', paid, null, t0 + interval '2 days');
+  perform pg_temp.lose(ref, t0 + interval '3 days', 'RH4', paid);
+  perform pg_temp.eq('RH4 ... once', (select count(*)::text from billing.invoices where account = a and kind = 'owed'), '1');
+  -- ... and when it failed there instead
+  a := pg_temp.acct('rh5'); rf := pg_temp.owed_refund(a, 'rh5', 990076605); ref := pg_temp.buy_ref(a);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, null, '766006', t0, 1);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH5', paid);
+  perform billing.claim_refund(rf, t0 + interval '1 day');
+  perform billing.refund_checked(rf, 2, paid, jsonb_build_array(jsonb_build_object('id', '766006', 'amount', paid, 'status', 'failed')), t0);
+  perform pg_temp.ok('RH5 it failed: closed, not sent again, nothing owed', (select status = 'closed' from billing.refunds where id = rf) and pg_temp.owed(a) is null);
+
+  -- 6 lost and billed before the refund was owed: waits for that bill, then goes
+  a := pg_temp.acct('rh6'); perform pg_temp.member(a, 'rh6', 990076606); ref := pg_temp.buy_ref(a);
+  perform pg_temp.lose(ref, t0 + interval '1 day', 'RH6', paid);
+  bill := pg_temp.owed(a);
+  select billing.refund_rest(pa, a, 'stale', t0 + interval '1 day') into rf from billing.payment_attempts pa where pa.reference = ref;
+  perform pg_temp.ok('RH6 billed already: held, alerted', billing.claim_refund(rf, t0 + interval '1 day') is null and pg_temp.alert('refund_held', ref, t0 + interval '1 day'));
+  perform pg_temp.pay_page(bill, t0 + interval '2 days');
+  perform billing.claim_refund(rf, t0 + interval '2 days');
+  perform pg_temp.eq('RH6 ... the bill paid: it goes whole', billing.refund_checked(rf, 1, paid, jsonb_build_array(jsonb_build_object('id', '766007', 'amount', paid, 'status', 'processed', 'dispute', true)), t0)->>'send', paid::text);
+
+  -- 7 a dispute took money and no notice said so: nothing sent, alerted
+  a := pg_temp.acct('rh7'); rf := pg_temp.owed_refund(a, 'rh7', 990076607); ref := pg_temp.buy_ref(a);
+  update billing.refunds set tries = 1 where id = rf;
+  perform billing.claim_refund(rf, t0);
+  perform pg_temp.eq('RH7 no notice: nothing sent', billing.refund_checked(rf, 2, paid, jsonb_build_array(jsonb_build_object('id', '766008', 'amount', paid, 'status', 'processed', 'dispute', true)), t0)::text, '{}');
+  perform pg_temp.ok('RH7 ... alerted', pg_temp.alert('refund_failed', ref, t0));
+
+  -- review: the bank's own notice during a send; a dispute during the look-up; a part by hand, ours and a loss
+  a := pg_temp.acct('rh9'); rf := pg_temp.owed_refund(a, 'rh9', 990076609); ref := pg_temp.buy_ref(a);
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, t0, 'RH9');
+  perform billing.record_refund_event(ref, 'processed', '766090', paid, null, t0);
+  perform pg_temp.eq('RH9 the bank''s notice during a send is not ours', (select status from billing.refunds where id = rf), 'sending');
+  update billing.refunds set tries = 2 where id = rf;
+  perform pg_temp.eq('RH9 disputed while asked: not sent', billing.refund_checked(rf, 2, paid, '[]', t0)::text, '{}');
+  perform pg_temp.ok('RH9 ... waits, alerted', (select status = 'due' from billing.refunds where id = rf) and pg_temp.alert('refund_held', ref, t0));
+  perform pg_temp.lose(ref, t0, null, paid); perform pg_temp.lose(ref, t0, 'RH9', paid);
+  perform pg_temp.eq('RH9 a loss told with no id, then with it: one', (select string_agg(v, ',') from billing.refunds f, jsonb_each_text(f.bank_back) e(k, v) where f.id = rf), paid::text);
+  a := pg_temp.acct('rh10'); perform pg_temp.member(a, 'rh10', 990076610); ref := pg_temp.buy_ref(a);
+  perform billing.record_refund_event(ref, 'processed', '766100', 1000, null, t0);
+  select billing.refund_rest(pa, a, 'stale', t0) into rf from billing.payment_attempts pa where pa.reference = ref;
+  perform billing.claim_refund(rf, t0);
+  perform billing.record_refund(rf, null, '766101', t0, 1);
+  perform billing.record_dispute(ref, 'charge.dispute.create', 'x', false, null, t0, 'RH10');
+  perform pg_temp.ok('RH10 sent, then disputed: alerted', pg_temp.alert('refund_held', ref, t0));
+  perform pg_temp.lose(ref, t0, 'RH10', 300);
+  perform billing.record_refund_event(ref, 'processed', '766101', paid - 1000, null, t0);
+  perform billing.claim_refund(rf, t0);
+  perform billing.refund_checked(rf, 2, paid, jsonb_build_array(jsonb_build_object('id', '766100', 'amount', 1000, 'status', 'processed'), jsonb_build_object('id', '766101', 'amount', paid - 1000, 'status', 'processed')), t0);
+  perform pg_temp.eq('RH10 a part by hand, ours and a loss: the loss is owed', (select amount_minor::text from billing.invoices where id = pg_temp.owed(a)), '300');
+  -- lost and billed, the bank's refund told as one by hand: the refund owed later is not closed by it
+  a := pg_temp.acct('rh11'); perform pg_temp.member(a, 'rh11', 990076611); ref := pg_temp.buy_ref(a);
+  perform pg_temp.lose(ref, t0, 'RH11', paid);
+  perform billing.record_refund_event(ref, 'processed', '766110', paid, null, t0);
+  select billing.refund_rest(pa, a, 'stale', t0) into rf from billing.payment_attempts pa where pa.reference = ref;
+  perform pg_temp.eq('RH11 not closed by the bank''s own refund', (select status from billing.refunds where id = rf), 'due');
+  -- one hand refund told by its reference, then by its id
+  perform billing.record_refund_event(pg_temp.buy_ref(b), 'processed', null, 700, null, t0, 'RFREF_rh12');
+  perform billing.record_refund_event(pg_temp.buy_ref(b), 'processed', '766120', 700, null, t0, 'RFREF_rh12');
+  perform pg_temp.eq('RH12 one refund, its id kept', (select string_agg(provider_refund_id, ',') from billing.refunds where amount_minor = 700 and reference = pg_temp.buy_ref(b)), '766120');
+  -- a dispute told before the refund of a payment we do not know
+  insert into billing.payment_events (provider, event_type, entity_id, status, payload, received_at)
+  values ('paystack', 'charge.dispute.create', 'RH13', 'x', '{"data":{"id":"RH13","transaction":{"reference":"psh_rh13"}}}', t0);
+  rf := billing.refund_due(null, 'psh_rh13', null, 'ZAR', 'unknown_account', t0);
+  perform pg_temp.ok('RH13 held from the start', billing.claim_refund(rf, t0) is null);
+
+  -- 8 a payment of no account we hold
+  insert into billing.refunds (reference, reason, status, created_at, updated_at) values ('psh_rh8', 'unknown_account', 'due', t0, t0) returning id into rf;
+  perform billing.record_dispute('psh_rh8', 'charge.dispute.create', 'x', false, null, t0, 'RH8');
+  perform pg_temp.ok('RH8 no account: held too', billing.claim_refund(rf, t0) is null and pg_temp.alert('refund_held', 'psh_rh8', t0));
+  perform billing.record_dispute('psh_rh8', 'charge.dispute.resolve', 'lost', true, 4900, t0, 'RH8');
+  perform billing.claim_refund(rf, t0);
+  perform billing.refund_checked(rf, 1, 4900, '[]', t0);
+  perform pg_temp.eq('RH8 ... lost: closed', (select status from billing.refunds where id = rf), 'closed');
+end $$;
 
 -- LG1 (Sol 1) a renewal paid while money taken back is unpaid does not end past due
 do $$
@@ -5012,6 +5650,138 @@ begin
   b := billing.screen_state(a, pg_temp.t(1))->'bills'->0;
   perform pg_temp.eq('RF2 the payment kept: nothing refunded', b->>'refunded_minor', '0');
 exception when others then perform pg_temp.ok('RF2 runs', false, sqlerrm);
+end $$;
+
+-- RN (SOLAR-755) the yearly renewal notice: 60 days before the plan renews (terms.html), once
+-- per renewal, yearly plans only.
+create function pg_temp.yearly(p_name text, p_plant bigint, p_plan text default 'home') returns uuid language plpgsql as $$
+declare a uuid := pg_temp.acct(p_name);
+begin
+  perform pg_temp.link(a, p_name, array[p_plant], pg_temp.t(0));
+  perform pg_temp.buy(a, p_plan, 'year', array[pg_temp.pid(p_plant)], pg_temp.t(0), 'AUTH_' || p_name);
+  return a;
+end $$;
+create function pg_temp.notices(a uuid) returns text language sql as $$
+  select count(*)::text from pg_temp.bo where account = a and key = 'renewal_soon'
+$$;
+-- what the queue would send at p_at: 'send', or why it was dropped
+create function pg_temp.notice_try(a uuid, p_at timestamptz) returns text language plpgsql as $$
+declare why text := pg_temp.guard(a, 'renewal_soon', p_at); i bigint := (pg_temp.ob(a, 'renewal_soon')).id;
+begin
+  if why = 'send' then perform pg_temp.done(i, p_at);
+  else update msg.outbox set status = 'dropped', drop_reason = why, done_at = p_at where event_id = i and channel = 'email'; end if;
+  return why;
+end $$;
+
+-- RN1 on the 60th day, not before; once, and again for the next year's renewal
+do $$
+declare a uuid := pg_temp.yearly('rn1', 990075501); pe timestamptz; pe2 timestamptz; o pg_temp.bo;
+begin
+  pe := (pg_temp.sub(a)).period_end;
+  perform billing.outbox_sweep(pe - interval '60 days' - interval '1 second');
+  perform pg_temp.eq('RN1 not before the 60th day', pg_temp.notices(a), '0');
+  perform billing.outbox_sweep(pe - interval '60 days');
+  o := pg_temp.ob(a, 'renewal_soon');
+  perform pg_temp.eq('RN1 queued on the 60th day', pg_temp.notices(a), '1');
+  perform pg_temp.eqt('RN1 it may go at once', o.not_before::text, pe - interval '60 days');
+  perform pg_temp.eqt('RN1 it can wait until the renewal', o.expires_at::text, pe);
+  perform pg_temp.eq('RN1 it sends', pg_temp.notice_try(a, pe - interval '60 days'), 'send');
+  perform billing.outbox_sweep(pe - interval '59 days');
+  perform billing.outbox_sweep(pe - interval '7 days');
+  perform billing.outbox_sweep(pe - interval '1 minute');
+  perform pg_temp.eq('RN1 once, also at the old 7 days', pg_temp.notices(a), '1');
+  perform pg_temp.job(a, pe, 'ok');
+  pe2 := (pg_temp.sub(a)).period_end;
+  perform pg_temp.ok('RN1 renewed for a year', pe2 > pe + interval '360 days', pe2::text);
+  perform billing.outbox_sweep(pe2 - interval '61 days');
+  perform pg_temp.eq('RN1 the next renewal: not at 61 days', pg_temp.notices(a), '1');
+  perform billing.outbox_sweep(pe2 - interval '60 days');
+  perform pg_temp.eq('RN1 the next renewal: its own notice', pg_temp.notices(a), '2');
+exception when others then perform pg_temp.ok('RN1 runs', false, sqlerrm);
+end $$;
+
+-- RN2 first swept inside the 60 days (the release): once, unless the old 7-day notice went
+do $$
+declare a uuid := pg_temp.yearly('rn2', 990075502); b uuid; pe timestamptz; s billing.subscriptions;
+begin
+  s := pg_temp.sub(a); pe := s.period_end;
+  perform billing.outbox_sweep(pe - interval '30 days');
+  perform billing.outbox_sweep(pe - interval '29 days');
+  perform pg_temp.eq('RN2 already inside 60 days: once', pg_temp.notices(a), '1');
+  -- made after those sweeps, so its first notice is the old one
+  b := pg_temp.yearly('rn2b', 990075503);
+  s := pg_temp.sub(b);
+  perform billing.outbox_put(b, 'renewal_soon', null, s.id::text,
+    'renewal_soon:' || s.id || ':' || extract(epoch from s.period_end)::bigint, pe - interval '7 days', pe, pe - interval '7 days');
+  perform pg_temp.eqt('RN2 the old notice is the one queued', (pg_temp.ob(b, 'renewal_soon')).not_before::text, pe - interval '7 days');
+  perform pg_temp.notice_try(b, pe - interval '7 days');
+  perform billing.outbox_sweep(pe - interval '6 days');
+  perform pg_temp.eq('RN2 the 7-day notice went: no second', pg_temp.notices(b), '1');
+exception when others then perform pg_temp.ok('RN2 runs', false, sqlerrm);
+end $$;
+
+-- RN3 a cancelled plan gets none; cancelled before it was sent, then kept: it goes after all, once
+do $$
+declare a uuid := pg_temp.yearly('rn3', 990075504); b uuid := pg_temp.yearly('rn3b', 990075505); c uuid; pe timestamptz;
+begin
+  pe := (pg_temp.sub(a)).period_end;
+  perform billing.cancel(a, pe - interval '100 days');
+  perform billing.outbox_sweep(pe - interval '60 days');
+  perform pg_temp.eq('RN3 cancelled: none', pg_temp.notices(a), '0');
+  perform billing.undo_cancel(a, pe - interval '20 days');
+  perform billing.outbox_sweep(pe - interval '20 days');
+  perform pg_temp.eq('RN3 kept 20 days before: it goes then', pg_temp.notice_try(a, pe - interval '20 days'), 'send');
+  perform billing.cancel(a, pe - interval '10 days');
+  perform billing.undo_cancel(a, pe - interval '9 days');
+  perform billing.outbox_sweep(pe - interval '9 days');
+  perform pg_temp.eq('RN3 already sent: not again', pg_temp.notices(a), '1');
+  -- b: queued, cancelled before it left, then kept
+  perform billing.outbox_sweep(pe - interval '60 days');
+  perform billing.cancel(b, pe - interval '60 days' + interval '1 minute');
+  perform pg_temp.eq('RN3 cancelled before it left: dropped', pg_temp.notice_try(b, pe - interval '60 days' + interval '2 minutes'), 'not renewing');
+  perform billing.outbox_sweep(pe - interval '59 days');
+  perform pg_temp.eq('RN3 still cancelled: nothing queued', pg_temp.notices(b), '1');
+  perform billing.undo_cancel(b, pe - interval '58 days');
+  perform billing.outbox_sweep(pe - interval '58 days');
+  perform pg_temp.eq('RN3 kept: it goes after all', pg_temp.notice_try(b, pe - interval '58 days'), 'send');
+  perform billing.outbox_sweep(pe - interval '57 days');
+  perform pg_temp.eq('RN3 sent once', (select count(*)::text from pg_temp.bo where account = b and key = 'renewal_soon' and status = 'sent'), '1');
+  perform pg_temp.eq('RN3 no third row', pg_temp.notices(b), '2');
+  -- c: handed to the mail service and its answer lost (the row holds its call's key): it may have
+  -- gone, so a cancel and its undo send no second
+  c := pg_temp.yearly('rn3c', 990075508);
+  perform billing.outbox_sweep(pe - interval '60 days');
+  update msg.outbox set batch_key = 'ms-rn3c' where event_id = (pg_temp.ob(c, 'renewal_soon')).id and channel = 'email';
+  perform billing.cancel(c, pe - interval '60 days' + interval '1 minute');
+  perform pg_temp.eq('RN3 cancelled after it may have gone: dropped', pg_temp.notice_try(c, pe - interval '60 days' + interval '2 minutes'), 'not renewing');
+  perform billing.undo_cancel(c, pe - interval '58 days');
+  perform billing.outbox_sweep(pe - interval '58 days');
+  perform pg_temp.eq('RN3 kept: no second', pg_temp.notices(c), '1');
+exception when others then perform pg_temp.ok('RN3 runs', false, sqlerrm);
+end $$;
+
+-- RN4 a monthly plan gets none, at any time
+do $$
+declare a uuid := pg_temp.acct('rn4'); pe timestamptz;
+begin
+  pe := pg_temp.member(a, 'rn4', 990075506);
+  perform billing.outbox_sweep(pe - interval '25 days');
+  perform billing.outbox_sweep(pe - interval '1 day');
+  perform pg_temp.eq('RN4 monthly: none', pg_temp.notices(a), '0');
+exception when others then perform pg_temp.ok('RN4 runs', false, sqlerrm);
+end $$;
+
+-- RN5 card_expiring keeps its 30 days
+do $$
+declare a uuid := pg_temp.yearly('rn5', 990075507); pe timestamptz;
+begin
+  pe := (pg_temp.sub(a)).period_end;
+  update billing.payment_methods set exp_month = extract(month from pe - interval '2 months'), exp_year = extract(year from pe - interval '2 months') where account = a;
+  perform billing.outbox_sweep(pe - interval '31 days');
+  perform pg_temp.ok('RN5 card expiring: not at 31 days', (pg_temp.ob(a, 'card_expiring')).id is null);
+  perform billing.outbox_sweep(pe - interval '30 days');
+  perform pg_temp.ok('RN5 card expiring: at 30 days', (pg_temp.ob(a, 'card_expiring')).id is not null);
+exception when others then perform pg_temp.ok('RN5 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

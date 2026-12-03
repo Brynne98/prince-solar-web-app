@@ -11,6 +11,8 @@ declare
   n int := 0;
   kept timestamptz;
   d int;
+  notice text;
+  again bigint;
 begin
   if not billing.is_live() then return jsonb_build_object('live', false); end if;
   for a in select id from billing.accounts loop
@@ -39,9 +41,19 @@ begin
     elsif st.state = 'past_due' then
       perform billing.payment_reminder_put(a.id, st, p_at);                                    -- 0276
     elsif st.state = 'active' and st.sub is not null and st.cancel_at is null then
-      if st.interval = 'year' and st.period_end - p_at <= interval '7 days' and st.period_end > p_at then
+      -- 60 days: terms.html promises it (SOLAR-755)
+      if st.interval = 'year' and st.period_end - p_at <= interval '60 days' and st.period_end > p_at then
+        notice := 'renewal_soon:' || st.sub || ':' || extract(epoch from st.period_end)::bigint;
+        -- dropped unsent while the plan was not renewing (cancelled, unpaid), and it renews again:
+        -- a row of its own
+        select q.id into again from public.email_queue q join msg.outbox o on o.event_id = q.id and o.channel = 'email'
+         where q.user_id = (select x.user_id from billing.accounts x where x.id = a.id)
+           and (q.key = notice or starts_with(q.key, notice || ':'))
+           and o.status = 'dropped' and o.drop_reason = 'not renewing'
+           and o.batch_key is null                  -- never handed to the mail service
+         order by q.id desc limit 1;
         perform billing.outbox_put(a.id, 'renewal_soon', null, st.sub::text,
-          'renewal_soon:' || st.sub || ':' || extract(epoch from st.period_end)::bigint, p_at, st.period_end, p_at);
+          notice || coalesce(':' || again, ''), p_at, st.period_end, p_at);
       end if;
       if st.period_end - p_at <= interval '30 days' and (billing.money_state(a.id, p_at, st.state)->>'card_expires_first')::boolean then
         perform billing.outbox_put(a.id, 'card_expiring', null, (billing.active_method(a.id)).id::text,

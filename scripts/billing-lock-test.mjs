@@ -12,38 +12,15 @@
 // says so, holding its transaction open; the delete starts and says its pid; a third
 // connection waits until pg_blocking_pids shows the delete blocked on the writer; only then
 // does the writer take its second lock. A race that never overlaps fails. Every wait is bounded.
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { DB_ARGS, ENV, PSQL, psql } from './local-db.mjs';
+import { psql, said, session, STEP_MS } from './local-db.mjs';
 
 const sql = (q) => psql(q, ['-At']);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // bounds: each wait in Node, and the database's own. lock_timeout stays well above
 // deadlock_timeout (1 s by default), so a real deadlock is still reported as one.
-const STEP_MS = 5000, RACE_MS = 30000;
+const RACE_MS = 30000;
 const LIMITS = `set statement_timeout = '15s'; set lock_timeout = '10s'; set idle_in_transaction_session_timeout = '20s';`;
-
-// a psql that reads its SQL as we send it; stdout is read line by line
-function session() {
-  const p = spawn(PSQL, ['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', ...DB_ARGS], { env: ENV });
-  const s = { p, out: '', err: '', code: null, send: (q) => p.stdin.write(q + '\n'), end: (q) => p.stdin.end(q + '\n') };
-  p.stdout.on('data', (d) => { s.out += d; });
-  p.stderr.on('data', (d) => { s.err += d; });
-  p.stdin.on('error', () => {});      // it exited early; its exit code says why
-  s.done = new Promise((r) => { p.on('close', (code) => { s.code = code; r(s); }); p.on('error', (e) => { s.err += e; s.code = -1; r(s); }); });
-  s.stop = () => { if (s.code === null) p.kill('SIGKILL'); return s.done; };
-  return s;
-}
-// the number after `${key}=` on a line of its own, within STEP_MS; fails at once if the session ends
-async function said(s, key) {
-  const re = new RegExp(`^${key}=(\\d+)$`, 'm');
-  for (const end = Date.now() + STEP_MS; Date.now() < end; await wait(20)) {
-    const m = s.out.match(re);
-    if (m) return m[1];
-    if (s.code !== null) throw new Error(`${key}: the session ended first: ${s.err.trim().split('\n')[0] || 'no error'}`);
-  }
-  throw new Error(`${key}: not said within ${STEP_MS} ms`);
-}
 
 const u = randomUUID(), login = randomUUID(), acc = randomUUID();
 // the plant gets our own id from plants.plant_for (SOLAR-681), under a vendor id only this run uses

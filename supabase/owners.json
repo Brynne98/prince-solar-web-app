@@ -117,10 +117,13 @@
    "part": "billing",
    "writers": [
     "supabase/schemas/functions/billing/apply_payment.sql",
+    "supabase/schemas/functions/billing/claim_refund.sql",
+    "supabase/schemas/functions/billing/record_dispute.sql",
     "supabase/schemas/functions/billing/record_refund.sql",
     "supabase/schemas/functions/billing/record_refund_event.sql",
+    "supabase/schemas/functions/billing/refund_checked.sql",
     "supabase/schemas/functions/billing/refund_due.sql",
-    "supabase/schemas/functions/billing/run.sql"
+    "supabase/schemas/functions/billing/refund_rest.sql"
    ]
   },
   "billing.seats": {
@@ -337,6 +340,7 @@
   "private.error_mailed": {
    "part": "messages",
    "writers": [
+    "supabase/schemas/functions/public/error_mail_done.sql",
     "supabase/schemas/functions/public/error_mail_take.sql"
    ]
   },
@@ -523,7 +527,9 @@
   },
   "public.client_errors": {
    "part": "system",
-   "writers": []
+   "writers": [
+    "supabase/schemas/functions/private/client_errors_trim.sql"
+   ]
   },
   "public.config_changes": {
    "part": "plants",

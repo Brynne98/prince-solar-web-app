@@ -24,6 +24,8 @@ export type Bill = {
   currency: string; paid_at: Iso; period_start: Iso | null; period_end: Iso | null;
   /** what came back of it: all ("Refunded") or part ("R20 refunded") (SOLAR-489, SOLAR-718) */
   refunded_minor: number;
+  /** an upgrade that bought a new period at the payment (monthly to yearly) */
+  starts_now?: boolean;
   /** money taken back (kind owed): when the bank took it */
   taken_at?: Iso | null;
 };
@@ -228,7 +230,7 @@ export const cardSub = (s: AccountState) => !s.card && s.refused_card ? "Can't b
 export const billRow = (s: AccountState, b: Bill) => ({
   when: day(s, b.paid_at),
   what: b.kind === "owed" ? `Money taken back, ${day(s, b.taken_at ?? b.paid_at)}`
-    : `${b.plan_name}, ${b.kind === "upgrade" ? "upgrade" : b.interval === "year" ? "yearly" : "monthly"}`,
+    : `${b.plan_name}, ${b.kind === "upgrade" && !b.starts_now ? "upgrade" : b.interval === "year" ? "yearly" : "monthly"}`,
   amount: money(b.amount_minor, b.currency, s.locale),
   note: b.refunded_minor >= b.amount_minor ? "Refunded"
     : b.refunded_minor > 0 ? `${money(b.refunded_minor, b.currency, s.locale)} refunded` : null,
@@ -320,11 +322,11 @@ export function quoteReview(s: AccountState, q: Quote) {
       button: "Pay",
     };
     case "upgrade": return {
-      title: `Move to ${q.plan_name}`, due: m(q.due_minor),
+      title: q.plan === s.plan ? "Pay yearly" : `Move to ${q.plan_name}`, due: m(q.due_minor),
       lines: [q.starts_now ? "A year from today, less the unused days of your plan."
         : q.due_minor ? "For the days left until your next payment." : "Nothing to pay for the days left.",
         `Then ${m(q.next_amount_minor)} ${per(q.interval)} from ${day(s, q.next_at)}.`],
-      button: q.due_minor ? "Pay" : `Move to ${q.plan_name}`,
+      button: q.due_minor ? "Pay" : q.plan === s.plan ? "Pay yearly" : `Move to ${q.plan_name}`,
     };
     case "downgrade": return {
       title: `Move to ${q.plan_name}`, due: null,
@@ -696,10 +698,15 @@ export function mail(m: MailInput): Mail | null {
       return { subject: `Card changed to ${cardLine(s)}`, title: "Card changed",
         parts: [{ rows: [["Card", cardLine(s) ?? ""], ...(s.next_charge_at ? [["Next payment", `${$(s.next_amount_minor)} on ${day(s, s.next_charge_at)}`]] as [string, string][] : [])] },
           { note: "If you didn't change it, reply to this email." }] };
-    case "renewal_soon":
-      return { subject: `Your yearly ${s.plan_name} plan renews on ${day(s, s.next_charge_at)}`, title: `${s.plan_name} renews on ${day(s, s.next_charge_at)}`,
-        parts: [{ hero: { label: "We charge", value: $(s.next_amount_minor), sub: `on ${day(s, s.next_charge_at)}` }, rows: s.card ? [["Card", cardLine(s) ?? ""]] : [] },
-          { note: `To stop it, cancel before ${day(s, s.next_charge_at)}.` }, { button: { label: billing.cancelPlan, page: "cancel" } }] };
+    case "renewal_soon": {
+      // a change booked for that day is what is charged: named as change_booked names it (SOLAR-755)
+      const on = day(s, s.next_charge_at);
+      const booked = s.next_plan !== s.plan ? `You move to ${s.next_plan_name}${s.next_interval === "month" ? ", paid monthly," : ""} on ${on}`
+        : s.next_interval === "month" ? `${s.plan_name} is paid monthly from ${on}` : null;
+      return { subject: booked ?? `Your yearly ${s.plan_name} plan renews on ${on}`, title: booked ?? `${s.plan_name} renews on ${on}`,
+        parts: [{ hero: { label: "We charge", value: $(s.next_amount_minor), sub: `on ${on}` }, rows: s.card ? [["Card", cardLine(s) ?? ""]] : [] },
+          { note: `To stop it, cancel before ${on}.` }, { button: { label: billing.cancelPlan, page: "cancel" } }] };
+    }
     case "card_expiring":
       return { subject: "Your card expires before your next payment", title: "Your card expires before your next payment",
         parts: [{ rows: [["Card", cardLine(s) ?? ""], ["Next payment", `${$(s.next_amount_minor)} on ${day(s, s.next_charge_at)}`]] },

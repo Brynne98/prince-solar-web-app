@@ -76,7 +76,7 @@ Web (`public/*.jsx`):
 | `theme_changed` | Theme picked |
 | `data_download_done` | CSV downloaded |
 | `plan_page_shown`, `offer_pick_done`, `checkout_opened`, `pay_review_done`, `upgrade_done` | Choosing and paying for a plan |
-| `downgrade_done`, `plan_change_undone`, `extra_plants_done`, `yearly_switch_done` | Plan changes (`downgrade_done`: `plan`, `drop`, `interval` (SOLAR-675); `yearly_switch_done`: `plan`, `interval`; `extra_plants_done` not sent since SOLAR-641) |
+| `downgrade_done`, `plan_change_undone`, `extra_plants_done`, `yearly_switch_done` | Plan changes (`downgrade_done`: `plan`, `drop`, `interval` (SOLAR-675); `yearly_switch_done`: `plan`, `interval`: the same plan, sent when yearly is paid (beside `upgrade_done`) or monthly is booked (SOLAR-761); `extra_plants_done` not sent since SOLAR-641) |
 | `start_keep_done` | The plants to keep ticked before a first plan with fewer places is paid (`plan`, `kept`; SOLAR-552). Not sent since SOLAR-641 |
 | `pay_first_shown` | Cancel or downgrade asked for while a payment has failed: the pay-first pop-up (`plan`, `want`: cancel or downgrade). Not sent since SOLAR-641 |
 | `keep_pick_done` | Keep pick saved in Billing's Choose plant(s) pop-up while a cancel or smaller plan is booked (`plan`, `room`). Not sent since SOLAR-641 |
@@ -112,7 +112,7 @@ poll run, from `private.sunsynk_calls` (0178). No user data.
 
 Job checks (SOLAR-428, `job-check`, every 5 min from pg_cron, 0180) send no PostHog events since
 SOLAR-711: each check's state is in `private.job_checks` (read by the admin health page, SOLAR-712)
-and alarms through Better Stack's job_check heartbeat (DEPLOY.md, Paging). The checks:
+and `error-alert` mails each failing one by name (SOLAR-758; DEPLOY.md, Paging). The checks:
 `poll:s<n>`, `cron:<job>` (failed twice in a row, or missed; a failure carries the first 200
 characters of pg_cron's message, emails masked), `vendor`.
 `call:<fn>` (SOLAR-472): the last two answered timed calls to poll, notify, billing, history
@@ -126,6 +126,8 @@ in Infobip's email logs (`INFOBIP_API_KEY`, `INFOBIP_BASE_URL`); recovers after 
 with `kinds` (kind, waiting, oldest).
 `partitions:readings` / `partitions:strings` (0249, as `edge:ensure-partitions`): the table has
 day partitions for fewer than 6 UTC days from today (made 7 ahead), with `days_covered`.
+`error-mail` (SOLAR-758): a failing check's email has waited over 15 minutes unsent; it fails
+Better Stack's heartbeat instead of being mailed.
 
 Not sent on purpose: menu opens, hovers, day arrows after the first, chart series toggles.
 
