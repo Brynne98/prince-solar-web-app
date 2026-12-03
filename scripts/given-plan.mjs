@@ -28,11 +28,13 @@ if (action !== 'give' && v.places) stop('--places goes with give');
 if (v.places && !/^\d{1,2}$/.test(v.places)) stop('--places 2 or 5');
 
 const local = v.local ? await import('./local-db.mjs') : null;
-// one query, one JSON value back
-function query(sql, write) {
+// one query, one JSON value back. The CLI's --read-only login may not call billing's functions, so a
+// dry run ('dry') uses the login a write uses, in a transaction of its own that is read only and rolled back.
+function query(sql, how) {
+  const tx = `begin read only;\n${sql};\nrollback;`;
   const r = local
-    ? local.psql(write ? sql : `begin read only;\n${sql};\nrollback;`, ['-At'])
-    : spawnSync('supabase', ['db', 'query', `--remote=${PROJECT}`, ...(write ? ['--yes'] : ['--read-only']), '--output-format', 'json', sql],
+    ? local.psql(how === 'write' ? sql : tx, ['-At'])
+    : spawnSync('supabase', ['db', 'query', `--remote=${PROJECT}`, how === 'read' ? '--read-only' : '--yes', '--output-format', 'json', how === 'dry' ? tx : sql],
       { encoding: 'utf8', maxBuffer: 1 << 24 });
   if (r.error) stop(String(r.error.message));
   if (r.status !== 0) stop((`${r.stderr}${r.stdout}`.split('\n').find((l) => /ERROR|error/.test(l)) || 'the query failed').replaceAll(email, masked));
@@ -46,14 +48,19 @@ const masked = `${mask(box)}@${mask(host)}`;
 const text = (s) => `'${s.replaceAll("'", "''")}'`;
 
 const ids = query(`select coalesce(json_agg(a.id), '[]') as out from auth.users u join billing.accounts a on a.user_id = u.id
-  where lower(u.email) = lower(${text(email)})`, false);
+  where lower(u.email) = lower(${text(email)})`, 'read');
 if (ids.length !== 1) stop(`${masked}: ${ids.length} accounts. They sign up and open the app once first.`);
 const acct = text(ids[0]);
 const ends = action === 'end' ? 'null'
   : action === 'give' ? `billing.given_end(${acct}, ${v.months})`
   : `(select billing.given_end(${acct}, ${v.months}, g.ends_at) from billing.grants g where g.account = ${acct} and g.starts_at <= now() and g.ends_at > now()
         order by g.ends_at desc limit 1)`;
-const call = (dry) => query(`select billing.given_plan(${acct}::uuid, '${action}', ${ends}, ${v.places || 5}, ${text(v.reason || 'launch tester')}, ${dry}) as out`, !dry);
+const call = (dry) => {
+  const run = `billing.given_plan(${acct}::uuid, '${action}', ${ends}, ${v.places || 5}, ${text(v.reason || 'launch tester')}, ${dry})`;
+  if (!dry) return query(`select ${run} as out`, 'write');
+  return query(`select case when current_setting('transaction_read_only') = 'on' then ${run} end as out`, 'dry')
+    ?? stop('the dry run was not read only: nothing was called');
+};
 
 console.log(`${masked} (${v.live ? 'LIVE' : 'local'})`);
 console.log(JSON.stringify(call(true), null, 1));
