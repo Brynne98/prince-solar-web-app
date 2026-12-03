@@ -204,6 +204,34 @@ select public.email_poll_step(pg_temp.k(0), '[]', array[pg_temp.pid()]) \g /dev/
 select pg_temp.eq('already told: one back', (select count(*)::int from public.email_queue where user_id = '00000000-0000-0000-0000-000000000772' and plant_id = pg_temp.pid() and kind = 'logger_back'), 1);
 select pg_temp.eq('already told: nothing after it', pg_temp.sent('plant'), 0);
 
+-- a step a minute ahead of this run's clock: its 60 finished minutes count
+select pg_temp.st(59, 59, 59, -1);
+select pg_temp.eq('60 finished minutes, 59 by the clock: one plant notice', pg_temp.sent('plant'), 1);
+-- 13. SOLAR-774: one that can't be told does not make the sweep look up the reading logins
+set local track_functions = 'all';
+create function pg_temp.lookups() returns bigint language plpgsql as $$
+declare b bigint; e bigint;
+begin
+  select coalesce(sum(calls), 0) into b from pg_stat_xact_user_functions where funcname in ('reading_routes', 'reading_routes_set');
+  perform public.email_sweep();
+  select coalesce(sum(calls), 0) into e from pg_stat_xact_user_functions where funcname in ('reading_routes', 'reading_routes_set');
+  return e - b;
+end $$;
+select pg_temp.st(120, 120, 120, 0);
+select pg_temp.eq('lookups: one that can be told looks them up', pg_temp.lookups() > 0, true);
+select pg_temp.st(9000, 9000, 9000, 9000, 'ok', 9000);
+update plants.logins set last_try_at = to_timestamp(pg_temp.k(9000)) where username = 'quiet772b';
+select pg_temp.eq('lookups: login untried for days, none', pg_temp.lookups(), 0::bigint);
+select pg_temp.st(9000, 9000, 9000, 9000);
+update plants.logins set status = 'needs_reconnect' where username = 'quiet772';
+select pg_temp.eq('lookups: login refused, none', pg_temp.lookups(), 0::bigint);
+select pg_temp.st(0, 0, 0, 0);
+insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) values (pg_temp.pid(), '9772gone', pg_temp.k(9000), pg_temp.k(9000));
+select pg_temp.eq('lookups: an inverter no longer on the plant, none', pg_temp.lookups(), 0::bigint);
+select pg_temp.st(9000, 9000, 9000, 9000);
+update billing.seats set closed_at = now(), close_reason = 'switched' where plant = pg_temp.pid() and closed_at is null;
+select pg_temp.eq('lookups: locked, its login still answering, none', pg_temp.lookups(), 0::bigint);
+
 do $$ declare f text; begin
   select string_agg(what, E'\n  ') into f from pg_temp.fails;
   if f is not null then raise exception E'failed:\n  %', f; end if;
