@@ -279,3 +279,17 @@ Not fixed: an old function with the new page (R-F above). A new function on main
 ## Mistakes
 
 - Two test errors of mine in the merge (the joined test block, the account names), found by test:state and fixed.
+
+# Third part (3 Dec)
+
+t3/release-rehearsal is a5a38e60: 9ab8f9b3 plus only the four 0337 lines of 022f4068. It is frozen again and is the source of R-A to R-D. Merged into t3/release-rehearsal-2 (259006a2, no file changed: its 0337 is the same).
+
+| Check on a5a38e60, fresh databases | Result |
+|---|---|
+| npm test / test:state / test:deno | 0 / 0 / 0 |
+| Billing mock | exit 0, 122 |
+| Refund gap, main's function, new database | exit 0, 4 |
+| Refund gap, new function, main's database, then migrated | exit 0, 8 |
+| Billing stress 500 and 5,000 | STRESS3 |
+
+Where the second part says 9ab8f9b3 is frozen or must get the 0337 lines: done, read a5a38e60. Legal lines for 767, drafted, not on the pages: reports/solar-767-legal-lines.md.
