@@ -293,10 +293,6 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     const now = mount(() => app.useNow(15000), () => ({})).first();
     eq('the age of a reading, a clock 5 min early', app.fmtAgo(new RealDate(JHB - 6 * MIN), now), '1 min ago');
     eq('... the header\'s', app.plantStatus(d.store.get().snap, now).detail, 'updated ' + app.fmtAgo(d.store.get().snap.lastReading, now));
-    // the header is up before the server's time is known: its first answer, not its next tick, puts the age right
-    const g = await device({ midnight: JHB, lead: HOUR, start: -5 * MIN, quiet: true }), clock = mount(() => g.app.useNow(15000), () => ({}));
-    const early = clock.first(); g.app.serverClock?.heard(JHB - 5 * MIN, JHB - 5 * MIN + HOUR, JHB - 5 * MIN + HOUR);
-    eq('an age on screen before the server\'s time', [(early - JHB) / MIN, (clock.first() - JHB) / MIN], [55, -5]);
     // the plant list came without a zone: the answer's own
     app.setCurrentPlant(900003); app.setCurrentPlant(900001, 'ZAR', null);
     const p = app.fetchSnapshot(); await d.advance(200); await p;
@@ -311,6 +307,10 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     app.setCurrentPlant(900001, 'ZAR', 'Africa/Johannesburg');
     d.store.edit({ states: { at: JHB, 7: { id: 7, state: { status: 'delayed', tz: 'Australia/Perth', lastTs: (JHB - 20 * MIN) / 1000, total: 1 } } } });
     eq('another plant in the menu: its own zone', strings(mount(() => app.StatusPill({ id: 7 }), () => ({})).first()).endsWith('05:40'), true);
+    // the header is up before the server's time is known: its first answer, not its next tick, puts the age right
+    const g = await device({ midnight: JHB, lead: HOUR, start: -5 * MIN, quiet: true }), clock = mount(() => g.app.useNow(15000), () => ({}));
+    const early = clock.first(); g.app.serverClock?.heard(JHB - 5 * MIN, JHB - 5 * MIN + HOUR, JHB - 5 * MIN + HOUR);
+    eq('an age on screen before the server\'s time', [(early - JHB) / MIN, (clock.first() - JHB) / MIN], [55, -5]);
   }
   // the page shown with no network
   for (const [name, kept, want] of [['a clock 1 h early', { t: JHB - 35.5 * HOUR, tz: 'Africa/Johannesburg', lead: -HOUR }, 'Last reading 12:30'], ['a clock 1 h late', { t: JHB - 36.5 * HOUR, tz: 'Africa/Johannesburg', lead: HOUR }, 'Last reading 1 Dec, 11:30'], ['no zone kept', { t: JHB - HOUR, tz: null, lead: 0 }, ''], ['kept before the server\'s time was', { t: JHB - HOUR, tz: 'Africa/Johannesburg' }, ''], ['a bad zone', { t: JHB - HOUR, tz: 'X/Y', lead: 0 }, '']]) {
