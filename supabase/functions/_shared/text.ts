@@ -130,7 +130,8 @@ export function planStatus(s: AccountState): string | null {
     case "past_due":
       return pastDueNote(s).text;
     case "ended":
-      return s.access_ended_at ? `${s.grant_ended ? "Free plan ended" : s.had_plan ? `${s.last_plan_name} ended` : "Free week ended"} on ${day(s, s.access_ended_at)}` : null;
+      // after the free week nothing says it ended (SOLAR-775): "No plan" is enough
+      return s.access_ended_at && (s.grant_ended || s.had_plan) ? `${s.grant_ended ? "Free plan" : s.last_plan_name} ended on ${day(s, s.access_ended_at)}` : null;
     default: return null;
   }
 }
@@ -442,6 +443,9 @@ export const weekPick = (s: AccountState) => ({
 /** A plant whose old history is still being deleted (SOLAR-659): Choose plants, Plants, the header menu. */
 export const deletingWord = "Deleting history";
 
+/** A plant that had its free week on another account: Choose plants, Plants (SOLAR-775). */
+export const planNeeded = "Plan needed";
+
 /** The Choose plants pop-up on the Plants page. */
 export const choosePlants = (s: AccountState) => ({
   title: "Choose plants",
@@ -449,7 +453,7 @@ export const choosePlants = (s: AccountState) => ({
     ? `The free week reads up to ${forms(s.trial_places, { one: "1 plant", many: "{n} plants" })}.`
     : `${planTitle(s)} reads ${forms(s.places, { one: "1 plant", many: "{n} plants" })}.`,
   tooMany: `That is more than ${forms(s.state === "trialing" || s.state === "none" ? s.trial_places : s.places, { one: "1 plant", many: "{n} plants" })}. Untick one.`,
-  usedElsewhere: "Free week used",
+  usedElsewhere: planNeeded,
   button: "Save",
   more: "Need more plants? See plans.",
 });
@@ -476,7 +480,7 @@ export function switchConfirm(s: AccountState, goingIds: number[], comingIds: nu
 /** A plant's word on the Plants page. A refused login: the header's words, not a button's (SOLAR-697). */
 export const plantTag = (s: AccountState, p: PlantState): string | null =>
   p.deleting ? deletingWord : p.needs_reconnect ? "Sign-in stopped" : p.chosen && p.read_now ? null : p.chosen ? (s.state === "ended" ? "Not read" : null)
-    : p.trial_used_elsewhere && (s.state === "trialing" || s.state === "none") ? "Free week used" : "Locked";
+    : p.trial_used_elsewhere && (s.state === "trialing" || s.state === "none") ? planNeeded : "Locked";
 /** A plant's "kept until", only when it has a delete date. */
 export const plantKept = (s: AccountState, p: PlantState) =>
   p.delete_at && !p.purged && p.chosen && new Date(p.delete_at) > new Date(s.at ?? Date.now()) ? `History kept until ${day(s, p.delete_at)}`
@@ -496,7 +500,7 @@ export function refused(msg: string): string {
   if (/price has ended/i.test(msg)) return "That price has ended. Choose your plan again.";
   if (/past_due|failed payment|pay it first|pay the failed/i.test(msg)) return "Pay the overdue payment first.";
   if (/still being deleted/.test(msg)) return "A plant's old history is still being deleted. Try again in a minute.";
-  if (/already had its free week/.test(msg)) return "A plant you ticked has had its free week. Untick it.";
+  if (/already had its free week/.test(msg)) return "A plant you ticked needs a plan. Untick it.";
   if (/free week reads up to|plan has \d+ places|that plan has/.test(msg)) return "That is more plants than your plan reads.";
   if (/pick the plants to drop|more plants to drop/.test(msg)) return "Choose the plants to keep first.";
   if (/while the account is ended|without a plan/.test(msg)) return "Pay first, then choose plants.";
@@ -563,18 +567,22 @@ export function removeLogin(s: AccountState, loginId: string, shared = false) {
 
 // ------------------------------------------------------------------ pay screen (no plan)
 
+/** No plan after the free week, or plants that had it on another account: it only asks for a
+ *  plan, never says the week ended or was used (SOLAR-775). */
+const yourPlants = (s: AccountState) => s.plants.length === 1 ? "your plant" : "your plants";
+const askPlan = (s: AccountState) => `Choose a plan to see ${yourPlants(s)}`;
 export function payScreen(s: AccountState) {
-  const ended = s.state === "ended";
+  const ended = s.state === "ended", over = s.grant_ended || s.had_plan;
   const title = !ended ? null
     : s.grant_ended ? "Your free plan has ended"
     : s.had_plan ? `Your ${s.last_plan_name} plan has ended`
-    : s.access_ended_at ? "Your free week has ended" : "Your plants had their free week";
+    : askPlan(s);
   if (!title) return null;
   // money taken back is paid before a new plan (B19)
   const owed = owedNote(s);
   return {
     title,
-    body: [s.access_ended_at ? "Readings have stopped." : "Choose a plan to start reading.", owed?.text ?? keptLine(s)]
+    body: [over ? "Readings have stopped." : null, owed?.text ?? keptLine(s)]
       .filter(Boolean).join(" "),
     button: owed ? owed.button : "See plans",
     action: owed ? "pay" as const : "plans" as const,
@@ -592,7 +600,9 @@ export function fitLine(s: AccountState): string | null {
   return p ? `${p.name}, ${money(p.amount_minor, p.currency, s.locale)} a month` : null;
 }
 
-const freeEnds = (fit: string | null) => `Readings, alerts and reports stop then.${fit ? ` For your plants: ${fit}.` : ""}`;
+const fitFor = (s: AccountState) => fitLine(s) && `For ${yourPlants(s)}: ${fitLine(s)}.`;
+const freeEnds = (s: AccountState) => ["Readings, alerts and reports stop then.", fitFor(s)].filter(Boolean).join(" ");
+const weekEnds = (s: AccountState) => ["Choose a plan to keep your readings.", fitFor(s)].filter(Boolean).join(" ");
 export function notices(s: AccountState): Notice[] {
   const out: Notice[] = [];
   const fit = fitLine(s);
@@ -611,15 +621,15 @@ export function notices(s: AccountState): Notice[] {
   if (s.state === "trialing") {
     out.push(s.trial_ends_soon
       ? { kind: "trial_ends_soon", tone: "warn", title: `Your free week ends ${weekday(s, s.trial_ends_at)}`,
-          short: `Free week ends ${weekday(s, s.trial_ends_at)}`, body: `Readings stop then.${fit ? ` For your plants: ${fit}.` : ""}`,
-          bodyShort: fit, button: billing.seePlans, action: "plans" }
+          short: `Free week ends ${weekday(s, s.trial_ends_at)}`, body: weekEnds(s),
+          bodyShort: null, button: billing.seePlans, action: "plans" }
       : { kind: "trial", tone: "info", title: `Free until ${weekday(s, s.trial_ends_at)}`, short: `Free until ${weekday(s, s.trial_ends_at)}`,
-          body: fit ? `For your plants: ${fit}.` : null, bodyShort: fit, button: billing.seePlans, action: "plans",
+          body: fitFor(s), bodyShort: fit, button: billing.seePlans, action: "plans",
           closable: `trial:${s.trial_ends_at}` });
   }
   if (s.free_ends_soon) {
     out.push({ kind: "free_ends_soon", tone: "warn", title: `Your free plan ends on ${day(s, s.free_until)}`, short: `Free plan ends ${day(s, s.free_until)}`,
-      body: freeEnds(fit), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
+      body: freeEnds(s), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
   }
   if (s.state === "active" && s.cancel_at && s.cancel_soon) {
     out.push({ kind: "cancel_soon", tone: "warn", title: `${s.plan_name} ends on ${day(s, s.cancel_at)}`, short: `${s.plan_name} ends ${day(s, s.cancel_at)}`,
@@ -687,7 +697,6 @@ export function mail(m: MailInput): Mail | null {
   const groups = keptGroups(s);
   const kept = groups.length > 1 || someOnly(s, groups) ? keptEach(groups)
     : s.history_kept_until ? `History is kept until ${day(s, s.history_kept_until)}, then deleted.` : null;
-  const fit = fitLine(s);
   switch (m.key) {
     case "receipt": {
       const b = m.bill; if (!b) return null;
@@ -790,14 +799,15 @@ export function mail(m: MailInput): Mail | null {
           { button: { label: billing.changeCard, page: "card" } }] };
     case "trial_ends_soon":
       return { reminder: true, subject: `Your free week ends ${weekday(s, s.trial_ends_at)}`, title: `Your free week ends ${weekday(s, s.trial_ends_at)}`,
-        parts: [{ lead: `Readings, alerts and reports stop then.${fit ? ` For your plants: ${fit}.` : ""}` }, { button: { label: billing.seePlans, page: "plans" } }] };
-    case "trial_ended":
-      return { reminder: true, subject: "Your free week has ended", title: "Your free week has ended",
-        parts: [{ lead: ["Readings have stopped.", kept, fit ? `For your plants: ${fit}.` : null].filter(Boolean).join(" ") },
-          { button: { label: billing.seePlans, page: "plans" } }] };
+        parts: [{ lead: weekEnds(s) }, { button: { label: billing.seePlans, page: "plans" } }] };
+    case "trial_ended": {
+      const lead = [keptLine(s), fitFor(s)].filter(Boolean).join(" ");
+      return { reminder: true, subject: askPlan(s), title: askPlan(s),
+        parts: [...(lead ? [{ lead }] : []), { button: { label: billing.seePlans, page: "plans" } }] };
+    }
     case "free_ends_soon":
       return { reminder: true, subject: `Your free plan ends on ${day(s, s.free_until)}`, title: `Your free plan ends on ${day(s, s.free_until)}`,
-        parts: [{ lead: freeEnds(fit) }, { button: { label: billing.seePlans, page: "plans" } }] };
+        parts: [{ lead: freeEnds(s) }, { button: { label: billing.seePlans, page: "plans" } }] };
     case "free_ended": {
       const until = groups.length > 1 || someOnly(s, groups) ? keptEach(groups) : s.history_kept_until ? `History is kept until ${day(s, s.history_kept_until)}.` : null;
       return { reminder: true, subject: "Your free plan has ended", title: "Your free plan has ended",
@@ -1117,6 +1127,6 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
 export const AccountText = {
   money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, mustChoose, bookedChange,
   cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
-  choosePlants, deletingWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
+  choosePlants, deletingWord, planNeeded, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,
 };

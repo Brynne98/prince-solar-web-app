@@ -307,6 +307,46 @@ test('a free plan ended: pay screen and Billing say so, not the free week (verif
   eq(ctx.AccountText.payScreen(s).title, 'Your free plan has ended');
   eq(ctx.AccountText.planStatus(s), 'Free plan ended on 1 Dec 2026');
 });
+// ---- SOLAR-775: the free week used up only asks for a plan --------------------------------
+const weekOver = (o = {}) => ({ ...acct(), ...tz, state: 'ended', plan: null, plan_name: null, had_plan: false, grant_ended: false,
+  currency: 'ZAR', fit_all_plan: 'home', access_ended_at: '2026-12-01T08:00:00Z', at: '2026-12-02T08:00:00Z', history_kept_until: '2026-12-31T08:00:00Z',
+  history_purged: false, plants: [plant(1, { chosen: true, delete_at: '2026-12-31T08:00:00Z' }), plant(2, { chosen: true, delete_at: '2026-12-31T08:00:00Z' })], ...o });
+test('week over: the pay screen asks for a plan, history date only, no plan status (SOLAR-775)', () => {
+  const w = A().payScreen(weekOver());
+  eq([w.title, w.body, w.button], ['Choose a plan to see your plants', 'History is kept until 31 Dec 2026.', 'See plans']);
+  eq([A().planTitle(weekOver()), A().planStatus(weekOver())], ['No plan', null]);
+  eq(A().payScreen(weekOver({ plants: [plant(1, { chosen: true, delete_at: '2026-12-31T08:00:00Z' })] })).title, 'Choose a plan to see your plant');
+});
+test('plants that had their week elsewhere: the same title, no line (SOLAR-775)', () => {
+  const s = weekOver({ access_ended_at: null, history_kept_until: null, plants: [plant(1, { trial_used_elsewhere: true }), plant(2, { trial_used_elsewhere: true })] });
+  const w = A().payScreen(s);
+  eq([w.title, w.body, A().planStatus(s)], ['Choose a plan to see your plants', '', null]);
+});
+test('week over email: asks for a plan, the history date, the plan that fits (SOLAR-775)', () => {
+  const m = A().mail({ key: 'trial_ended', state: weekOver() });
+  eq([m.subject, m.title, m.parts[0].lead], ['Choose a plan to see your plants', 'Choose a plan to see your plants',
+    'History is kept until 31 Dec 2026. For your plants: Home, R49 a month.']);
+  const one = A().mail({ key: 'trial_ended', state: weekOver({ plants: [weekOver().plants[0]] }) });
+  eq(one.subject, 'Choose a plan to see your plant');
+  if (!/For your plant: Home/.test(one.parts[0].lead)) throw new Error(one.parts[0].lead);
+});
+test('the week ends soon: choose a plan to keep your readings, notice and email (SOLAR-775)', () => {
+  const s = weekOver({ state: 'trialing', access_ended_at: null, trial_ends_at: '2026-12-04T08:00:00Z', trial_ends_soon: true, places: 5 });
+  const n = A().notices(s)[0], m = A().mail({ key: 'trial_ends_soon', state: s });
+  eq([n.kind, n.title.startsWith('Your free week ends Fri'), n.body, n.bodyShort], ['trial_ends_soon', true, 'Choose a plan to keep your readings. For your plants: Home, R49 a month.', null]); // the phone card says it all too
+  eq([m.subject, m.parts[0].lead], [n.title, n.body]);
+});
+test('a plant that had its week elsewhere: Plan needed, label, pick and refusal (SOLAR-775)', () => {
+  const p = plant(1, { trial_used_elsewhere: true });
+  eq(['none', 'trialing', 'active'].map(state => A().plantTag(weekOver({ state }), p)), ['Plan needed', 'Plan needed', 'Locked']);
+  eq(A().choosePlants(weekOver({ state: 'trialing', trial_places: 5 })).usedElsewhere, 'Plan needed');
+  eq(A().refused('plant 1 already had its free week'), 'A plant you ticked needs a plan. Untick it.');
+  eq(readFileSync(new URL('public/tabs.jsx', root), 'utf8').includes("tag === AT.planNeeded ?"), true);
+});
+test('the old words are in no screen or email (SOLAR-775)', () => {
+  for (const f of ['supabase/functions/_shared/text.ts', 'supabase/functions/_shared/email.ts', 'public/tabs.jsx', 'public/link.jsx', 'public/app.jsx'])
+    eq([f, readFileSync(new URL(f, root), 'utf8').match(/free week (has )?ended["`' ]|free week used["`']|had (its|their) free week[."`']/i)?.[0] ?? null], [f, null]);
+});
 test('a change on a cancelled plan is refused with Keep first (verify 2 fix 5)', () => {
   eq(ctx.AccountText.refused('the plan is cancelled'), 'Keep your plan first.');
 });
