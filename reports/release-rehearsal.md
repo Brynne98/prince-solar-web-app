@@ -235,7 +235,7 @@ R-F: 0340 35 ms, 0341 50 ms, 0342 37 ms, no table lock.
 
 Deletion agrees: on a free plan (also with a booking) settings and readings stay; after the account is deleted they go, with LET_GO_ON. Test A16 in plant-let-go-tests.sql.
 
-Wording that doesn't match yet (nothing changed):
+Wording that didn't match (now approved and on the pages for R-F, reports/solar-767-legal-lines.md):
 - Privacy, Offers and reminders: lists free-week mails, not the two free-plan mails (14 and 2 days before, and at the end).
 - Privacy, Readings with no plan: names the free week and a paid plan, not a free plan. The code keeps 30 days there too.
 - Privacy, Readings / terms line 78: "while that account has a plan or a free week": a free plan counts, "plan" covers it.
@@ -248,6 +248,8 @@ Wording that doesn't match yet (nothing changed):
 ## Releases
 
 ### R-E (SOLAR-769)
+- Legal pages don't go with R-E. If it goes before R-F, build its commit as t3/solar-769-midnight 57c5516e merged on the released main, never from t3/release-rehearsal-2's head (that holds R-F, its pages and migrations). Then `git diff --exit-code t3/release-rehearsal <R-E commit> -- public/terms.html public/privacy.html public/paia.html` must be 0 (or show only a release-day date): Never release 57c5516e itself: it starts from acab2ab6, whose privacy and PAIA pages still name Infobip. Its own commits touch no legal page, so a merge keeps the released ones. The lines live till R-F are today's approved ones, true while 767 isn't live.
+- R-F then brings the whole of both legal pages; its own check below stops the old lines leaving with it.
 - Ships (57c5516e): the pages take the plant's day from the server's time and its zone; an empty graph at midnight on every device; a reading's time and age from the server's time and the plant's zone on every screen, the offline page too. Page only.
 - Order: after R-A (it draws on 753's page). `npm run release` needs no function or migration. Own release, or with any page-only one. Can join R-A if R-A is not out yet; not R-C.
 - Old page + new backend and the reverse: nothing on the server changes.
@@ -255,7 +257,9 @@ Wording that doesn't match yet (nothing changed):
 - Roll back: Cloudflare to the older deployment, then revert with a higher version.
 
 ### R-F (SOLAR-767)
-- Ships: a free plan given by command, its end, mails, notices, booking, cancel of an unpaid first charge.
+- Ships: a free plan given by command, its end, mails, notices, booking, cancel of an unpaid first charge, and the approved legal lines (reports/solar-767-legal-lines.md) on terms and privacy.
+- On release day: set "Last updated" on terms.html and privacy.html to that day. The branch leaves it as it was.
+- Before the release: `git diff --exit-code t3/release-rehearsal-2 -- public/terms.html public/privacy.html` shows only those two dates, so no older line came back in a merge.
 - Order: after R-C (it needs 0335-0337) and R-D (its numbers follow 0339). Backend, functions (billing, notify, all that use _shared/text.ts), page. Best outside 05:45-08:15 SAST.
 - Join: with R-E only (a page). Not with R-C or R-D.
 - Old page or function + new database: 122 of 122. Old function + new page (a function rollback with the new page still live): a booking review confirmed after the free plan ended charges at once; a first-charge cancel tapped after it was paid elsewhere books a cancel (the owner can undo). So roll back page and function together, page first. No account has a free plan until Brynne gives one, so do that last.
@@ -293,4 +297,4 @@ t3/release-rehearsal is a5a38e60: 9ab8f9b3 plus only the four 0337 lines of 022f
 | Refund gap, new function, main's database, then migrated | exit 0, 8 |
 | Billing stress 500 and 5,000 | exit 0, 17 pass |
 
-Where the second part says 9ab8f9b3 is frozen or must get the 0337 lines: done, read a5a38e60. Legal lines for 767, drafted, not on the pages: reports/solar-767-legal-lines.md.
+Where the second part says 9ab8f9b3 is frozen or must get the 0337 lines: done, read a5a38e60. Legal lines for 767: approved 3 Dec and on this branch's pages (reports/solar-767-legal-lines.md).
