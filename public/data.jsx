@@ -9,7 +9,7 @@
 
 import { AccountText } from '../supabase/functions/_shared/text.ts';
 import { checkSession } from './auth.jsx';
-import { reloadAccount } from './link.jsx';
+import { reloadAccount, withTimeout } from './link.jsx';
 import { plantDateStr, serverClock } from './plant-day.mjs';
 import { sb } from './sb.js';
 const TYPICAL_DAYS = 7; // Live "usually N%" and Battery's "if the grid goes off".
@@ -427,6 +427,9 @@ const fetchAccountState = async () => {
 // The whole list of chosen plants; the server checks the places, the free week and the plan.
 const saveChosenPlants = (ids) => must(sb.rpc('api_choose_plants', { p_plants: ids }), null, 'RPC api_choose_plants failed')
   .then(a => { if (a) reloadAccount(); return a; });
+// a sign-up link (SOLAR-768): what it gives and whether it works; claimed for this account
+const fetchPlanLink = (token) => must(withTimeout(sb.rpc('api_plan_link', { p_token: token }), 10000), null, 'RPC api_plan_link failed');
+const claimPlanLink = (token) => must(withTimeout(sb.rpc('api_plan_link_claim', { p_token: token }), 15000), null, 'RPC api_plan_link_claim failed');
 const saveLinkRemove = (account) => must(sb.rpc('api_link_remove', { p_account: account }), null, 'RPC api_link_remove failed');
 // What a plan would charge now and next (a first plan, an upgrade, a booked change).
 const fetchPlanQuote = (plan, interval) => must(sb.rpc('api_plan_quote', { p_plan: plan, p_interval: interval }), null, 'RPC api_plan_quote failed');
@@ -568,4 +571,4 @@ function emptyText(days, fallback) {
   return fallback || 'No data for this range yet.';
 }
 
-export { aggregate, withInverters, fetchInverters, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
+export { aggregate, withInverters, fetchInverters, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, fetchPlanLink, claimPlanLink, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };

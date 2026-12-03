@@ -6,6 +6,7 @@ CREATE OR REPLACE FUNCTION public.api_plan_link(p_token text)
 AS $function$
 declare l billing.plan_links; acc uuid; st text;
 begin
+  if current_setting('request.method', true) in ('GET', 'HEAD') then raise exception 'post only' using errcode = 'PT405'; end if;
   l := billing.plan_link_find(p_token);
   if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
   st := billing.plan_link_status(l);

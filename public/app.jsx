@@ -8,6 +8,7 @@ import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useField
 import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
 import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
+import { PlanLinkCard } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, todayBehind, watchRelease } from './plant-store.mjs';
@@ -1299,7 +1300,9 @@ function useUser() {
 function Setup({ links, acct }) {
   const user = useUser();
   // no plan: the pay screen's words, from the account's state (AccountText.payScreen)
-  const wall = acct && AT.payScreen(acct);
+  // a sign-up link's plan waits for an inverter: that comes first (SOLAR-768)
+  const gift = acct?.plan_link && !acct.linked ? AT.planLink.waiting(acct) : null;
+  const wall = acct && !gift && AT.payScreen(acct);
   // The remembered page too, so removing the last login on Account stays on Account.
   // Plant settings isn't here, so the address or memory naming it opens Live.
   const [tab, setTab] = useState(() => savedTab(t => pageOk(SETUP_TABS, t)));
@@ -1399,8 +1402,8 @@ function Setup({ links, acct }) {
     // One card, the same words on every page (SOLAR-97).
     <div className="setup-empty-box">
       <Icon id="plug" />
-      <h2>Add your plant</h2>
-      <p>Your solar, battery, grid and home show here once it’s added.</p>
+      <h2>{gift ? gift.title : 'Add your plant'}</h2>
+      <p>{gift ? gift.sub : 'Your solar, battery, grid and home show here once it’s added.'}</p>
       {connectBtn('')}
     </div>
   );
@@ -1841,8 +1844,12 @@ export function SignedIn() {
   }, []);
   // an unpaid renewal's screens change on their own: read again while they may (link.jsx)
   useAccountWatch(acct);
+  // a claimed sign-up link ended with no inverter linked: said once (the server says it once)
+  const [over, setOver] = useState(false);
+  useEffect(() => { if (acct?.plan_link_over) setOver(true); }, [acct]);
   if (pages === 'failed') return <div className="login-fine">The app didn’t load. Check your connection and reload.</div>;
   if (!checked) return <BootShell />;
+  if (over) return <PlanLinkCard t={AT.planLink.dead('expired')} button={AT.planLink.goOn} onGo={() => setOver(false)} />;
   return (
     <LinkGate fallback={<BootShell />}>
       {(links) => (pages !== 'ready' || acct === undefined ? <BootShell />

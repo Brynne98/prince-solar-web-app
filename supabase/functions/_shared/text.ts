@@ -47,6 +47,8 @@ export type AccountState = {
    *  leaves it running on past it. booked: the plan picked for its end (SOLAR-767). */
   may_cancel_unpaid?: boolean; unpaid_plan?: string | null; free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null } | null;
   booked?: { plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number; from: Iso } | null;
+  /** A sign-up link claimed and waiting for an inverter, until by; over: true once, when that time has passed. */
+  plan_link?: { plan: string; plan_name: string; places: number; months: number; by: Iso } | null; plan_link_over?: boolean;
   /** Ended on a free plan (a grant ended last). */
   grant_ended?: boolean;
   retention_days: number; trial_places: number; trial_ends_soon: boolean; cancel_soon: boolean;
@@ -107,6 +109,7 @@ const plantsWord = (n: number) => forms(n, { one: "1 plant", many: "{n} plants" 
 /** The plan's name, or what the account has instead. */
 export function planTitle(s: AccountState): string {
   if (s.plan_name) return s.plan_name;
+  if (s.plan_link && !s.linked) return giftTitle(s.plan_link);
   if (s.state === "trialing") return "Free week";
   if (s.state === "active") return "Free plan";          // a grant: places with no billing
   return "No plan";
@@ -116,6 +119,7 @@ export const planPrice = (s: AccountState) => s.amount_minor != null ? `${money(
 
 /** The one line under the plan's name: what happens next and when. */
 export function planStatus(s: AccountState): string | null {
+  if (s.plan_link && !s.linked) return `Add your plant by ${day(s, s.plan_link.by)} to start it`;
   switch (s.state) {
     case "trialing": return `Free until ${weekday(s, s.trial_ends_at)}`;
     case "active":
@@ -366,6 +370,53 @@ export function quoteReview(s: AccountState, q: Quote) {
     };
   }
 }
+
+// ------------------------------------------------------------------ a sign-up link (SOLAR-768)
+
+type PlanGift = { plan_name: string; places: number; months: number; by?: Iso | null };
+const giftTitle = (l: PlanGift) => `${l.plan_name}, free for ${l.months} months`;
+const upTo = (n: number) => `Up to ${plantsWord(n)}.`;
+/** A sign-up link's screens. who: the account's email, as the screen draws it. */
+export const planLink = {
+  signIn: "Sign in", create: "Create an account", use: "Use link", notYou: "Not you? Sign out", notNow: "Not now",
+  goOn: "Continue", account: "Go to your account",
+  failed: "Your link isn't used yet. Reload to try again.",
+  gift: (l: PlanGift) => ({ title: giftTitle(l), sub: `${upTo(l.places)} No card needed.` }),
+  /** Claimed, no inverter linked yet. */
+  waiting: (s: AccountState) => {
+    const l = s.plan_link!;
+    return { title: giftTitle(l), sub: `${upTo(l.places)} Add your plant by ${day(s, l.by)} to start the ${l.months} months.` };
+  },
+  ask: (l: PlanGift, who: unknown) => ({ title: giftTitle(l), sub: [`${upTo(l.places)} Use this link on `, who, "?"] }),
+  /** Used by an account that has a plant: it runs. */
+  started: (l: PlanGift & { ends_at: Iso | null; time_zone: string }) => ({ title: `${l.plan_name} is yours`,
+    sub: `Free until ${day(l, l.ends_at)}. ${upTo(l.places)}` }),
+  dead: (status: string): { title: string; sub: unknown } => status === "used" ? { title: "This link has been used", sub: "It works for one person. If that was you, sign in." }
+    : status === "cancelled" ? { title: "This link was cancelled", sub: "Ask the person who sent it for a new one." }
+    : status === "expired" ? { title: "This link has expired", sub: "Ask the person who sent it for a new one." }
+    : { title: "This link doesn't work", sub: "Check that you copied all of it." },
+  /** Signed in, and the link can't be used on this account. */
+  no: (status: string, l: PlanGift, who: unknown): { title: string; sub: unknown } => {
+    const here = "This link can't be used here";
+    switch (status) {
+      case "used": return { title: "This link has been used", sub: "It works for one person." };
+      case "paid": return { title: here, sub: ["It's for accounts that have never paid. Nothing on ", who, " has changed."] };
+      case "has_plan": return { title: here, sub: [who, " already has a plan. The link still works for someone else."] };
+      case "has_link": return { title: here, sub: [who, " already has a free plan waiting. Add your plant to start it."] };
+      case "payment_open": return { title: "A payment is going through", sub: "Open the link again once it's done." };
+      case "too_many": return { title: here, sub: `${l.plan_name} reads ${plantsWord(l.places)}. Choose fewer in Plants, then open the link again.` };
+      case "too_many_tries": return { title: "Too many tries", sub: "Try again in an hour." };
+      case "refused": return { title: here, sub: ["Nothing on ", who, " has changed."] };
+      default: return planLink.dead(status);
+    }
+  },
+  /** About to pay while it waits. */
+  drop: (s: AccountState, planName: string) => ({
+    title: "Paying ends your free plan",
+    text: `${giftTitle(s.plan_link!)}, is waiting for your plant. If you pay for ${planName} now, you lose it. To keep it, add your plant instead.`,
+    stop: "Keep free plan", go: `Pay for ${planName}`,
+  }),
+};
 
 // ------------------------------------------------------------------ choosing plants
 
@@ -1071,6 +1122,6 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
 export const AccountText = {
   money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, mustChoose, bookedChange,
   cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
-  choosePlants, deletingWord, switchConfirm, plantTag, plantKept, logins, removeLogin, payScreen, fitLine, notices, mail,
+  choosePlants, deletingWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,
 };
