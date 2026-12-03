@@ -9,6 +9,7 @@ AS $function$
                                                'places', x.after->'places', 'ends', x.after->'ends') order by x.at desc, x.id desc), '[]')
     from (select e.id, e.at, e.kind, e.account, e.after from billing.account_events e
            where e.kind like 'given\_plan\_%'
+             and (p_user is not null or e.actor <> 'plan_link')      -- a link's plan is started by its owner
              and (p_user is null or e.account = (select a.id from billing.accounts a where a.user_id = p_user))
            order by e.at desc, e.id desc limit 20) x
     left join billing.accounts a on a.id = x.account

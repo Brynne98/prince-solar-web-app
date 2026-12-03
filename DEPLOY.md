@@ -248,7 +248,7 @@ A reverse kept in `supabase/rollback/` ages: compare each function in it with to
 
 ### The jobs' own stop (0339, SOLAR-760)
 
-Cron's calls out (`private.call_fn`: renewals, emails, reader, history) and the jobs that delete (`billing-delete`, `history-delete`, `rollup-old-days`, `agg-minute-rollup`, `client-errors-trim`) run only while `private.jobs_lease.until` is ahead.
+Cron's calls out (`private.call_fn`: renewals, emails, reader, history) and the jobs that delete (`billing-delete`, `history-delete`, `rollup-old-days`, `agg-minute-rollup`, `client-errors-trim`, `plan-link-names`) run only while `private.jobs_lease.until` is ahead.
 Only a database function called from our edge functions moves it, 20 minutes at a time (`public.jobs_renew`: `job-check` every 5 minutes, the reader
 every minute). A backup over 20 minutes old starts with it lapsed, so a restored copy or a clone deletes no plant, reading or error report and calls only `job-check` (old rows of the delete log and cron's log still go). A clone's
 call renews production, never the clone: it stays off. In place, the function secret `JOBS_OFF=1` refuses that call (503), so it stays off until the secret goes.
