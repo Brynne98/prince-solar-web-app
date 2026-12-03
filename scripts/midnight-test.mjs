@@ -294,9 +294,12 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     eq('the age of a reading, a clock 5 min early', app.fmtAgo(new RealDate(JHB - 6 * MIN), now), '1 min ago');
     eq('... the header\'s', app.plantStatus(d.store.get().snap, now).detail, 'updated ' + app.fmtAgo(d.store.get().snap.lastReading, now));
     // the plant list came without a zone: the answer's own
-    app.setCurrentPlant(900001, 'ZAR', null);
+    app.setCurrentPlant(900003); app.setCurrentPlant(900001, 'ZAR', null);
     const p = app.fetchSnapshot(); await d.advance(200); await p;
     eq('a plant list without a zone: the answer\'s', app.fmtTime(new RealDate(JHB)), '00:00');
+    app.setCurrentPlant(900001, 'ZAR', null);
+    eq('... kept when the list is read again', app.plantNow.tz, 'Africa/Johannesburg');
+    eq('a login\'s reading, its zone not known: a dash', app.fmtAgo(new RealDate(JHB - 40 * HOUR), JHB, null), '—');
     app.setCurrentPlant(900002, 'ZAR', null);
     eq('no zone at all: a dash, not the device\'s time', [app.fmtTime(new RealDate(JHB)), app.readAgo(JHB - 40 * HOUR, JHB), app.fmtPlantTime(new RealDate(JHB), 'Not/AZone')], ['—', '—', '—']);
     eq('... and no hour', String(app.plantHour(undefined, new RealDate(JHB))), 'NaN');
@@ -306,7 +309,7 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     eq('another plant in the menu: its own zone', strings(mount(() => app.StatusPill({ id: 7 }), () => ({})).first()).endsWith('05:40'), true);
   }
   // the page shown with no network
-  for (const [name, kept, want] of [['a clock 1 h early', { t: JHB - 35.5 * HOUR, tz: 'Africa/Johannesburg', lead: -HOUR }, 'Last reading 12:30'], ['a clock 1 h late', { t: JHB - 36.5 * HOUR, tz: 'Africa/Johannesburg', lead: HOUR }, 'Last reading 1 Dec, 11:30'], ['no zone kept', { t: JHB - HOUR, tz: null }, '']]) {
+  for (const [name, kept, want] of [['a clock 1 h early', { t: JHB - 35.5 * HOUR, tz: 'Africa/Johannesburg', lead: -HOUR }, 'Last reading 12:30'], ['a clock 1 h late', { t: JHB - 36.5 * HOUR, tz: 'Africa/Johannesburg', lead: HOUR }, 'Last reading 1 Dec, 11:30'], ['no zone kept', { t: JHB - HOUR, tz: null, lead: 0 }, ''], ['kept before the server\'s time was', { t: JHB - HOUR, tz: 'Africa/Johannesburg' }, ''], ['a bad zone', { t: JHB - HOUR, tz: 'X/Y', lead: 0 }, '']]) {
     const el = { textContent: '', addEventListener() {} };
     class D extends RealDate { static now() { return JHB - (kept.lead || 0); } }
     vm.runInNewContext(fs.readFileSync(new URL('../public/offline.js', import.meta.url), 'utf8'), { Date: D, JSON, localStorage: { getItem: () => JSON.stringify(kept) }, document: { getElementById: () => el }, addEventListener() {}, location: {} });
@@ -328,12 +331,23 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     find(ui.first(), e => e.props.busyText).props.onClick(); await d.advance(200);
     eq('... and that is what is asked', d.calls.find(c => c[0] === 'api_export')?.[1], { p_from: '2026-11-27', p_to: '2026-12-03', p_plant: 7 });
   }
+  // ... its week moves on at its own midnight, on the page's own timer
+  {
+    const ticks = []; globalThis.setInterval = (f) => ticks.push(f);
+    const PERTH = JHB - 6 * HOUR, d = await device({ midnight: JHB, lead: -20 * MIN, start: -6 * HOUR - 2 * MIN });
+    const ui = mount(d.app.DownloadSection, () => ({ plants: [{ id: 900001, name: 'A', tz: 'Africa/Johannesburg' }, { id: 7, name: 'B', tz: 'Australia/Perth' }], plantId: 900001, ready: true }));
+    const to = (el) => find(el, e => e.props.id === 'dl-to' && 'todayStr' in e.props).props.value;
+    ui.draw(); find(ui.first(), e => e.props.id === 'dl-plant' && e.props.onPick).props.onPick(7);
+    const a = to(ui.draw()); await d.advance(3 * MIN); ticks.forEach(f => f());
+    eq('Your data over the picked plant\'s midnight', [a, to(ui.draw())], ['2026-12-02', '2026-12-03']);
+    globalThis.setInterval = () => 0;
+  }
   // the app closing for Setup: no plant's day is left
   {
     const d = await device({ midnight: JHB });
     const app = mount(d.app.App, () => ({ links: { accounts: [{ status: 'ok', plants: [{ plant_id: 900001 }] }], refresh() {} } }));
     app.first(); const before = d.app.plantNow.day;
-    app.draw(); app.unmount();
+    app.draw(); d.store.request('first'); await d.advance(1); app.unmount(); await d.advance(1000); // with its answers on the way
     eq('the app closed for Setup: the plant\'s day goes', [before, d.app.plantNow.day, d.app.plantNow.tz, globalThis.CURRENT_PLANT], ['2026-12-02', null, null, null]);
   }
   globalThis.setInterval = si;
