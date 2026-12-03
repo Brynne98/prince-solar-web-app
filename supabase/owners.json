@@ -168,6 +168,7 @@
    "writers": [
     "supabase/schemas/functions/history/check_queue.sql",
     "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/forget.sql",
     "supabase/schemas/functions/history/gap_queue.sql",
     "supabase/schemas/functions/history/renew.sql",
     "supabase/schemas/functions/history/start.sql",
@@ -189,6 +190,7 @@
    "part": "history",
    "writers": [
     "supabase/schemas/functions/history/clean.sql",
+    "supabase/schemas/functions/history/forget.sql",
     "supabase/schemas/functions/history/start.sql",
     "supabase/schemas/functions/history/step_done.sql",
     "supabase/schemas/functions/history/stop_import.sql",
@@ -205,6 +207,7 @@
   "history.totals": {
    "part": "history",
    "writers": [
+    "supabase/schemas/functions/history/forget.sql",
     "supabase/schemas/functions/history/renew.sql",
     "supabase/schemas/functions/history/start.sql",
     "supabase/schemas/functions/history/step_done.sql",
@@ -266,8 +269,7 @@
    "writers": [
     "supabase/schemas/functions/plants/day_energy_run.sql",
     "supabase/schemas/functions/plants/now_save.sql",
-    "supabase/schemas/functions/private/history_delete_run.sql",
-    "supabase/schemas/functions/private/plant_readings_delete.sql"
+    "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
   "plants.login_events": {
@@ -281,7 +283,8 @@
    "part": "plants",
    "writers": [
     "supabase/schemas/functions/plants/claim.sql",
-    "supabase/schemas/functions/plants/list_seen.sql"
+    "supabase/schemas/functions/plants/list_seen.sql",
+    "supabase/schemas/functions/plants/purge.sql"
    ]
   },
   "plants.logins": {
@@ -307,7 +310,8 @@
    "part": "state",
    "writers": [
     "supabase/schemas/functions/plants/bump.sql",
-    "supabase/schemas/functions/plants/now_save.sql"
+    "supabase/schemas/functions/plants/now_save.sql",
+    "supabase/schemas/functions/plants/purge.sql"
    ]
   },
   "plants.plants": {
@@ -315,6 +319,7 @@
    "writers": [
     "supabase/schemas/functions/plants/bump.sql",
     "supabase/schemas/functions/plants/plant_for.sql",
+    "supabase/schemas/functions/plants/purge.sql",
     "supabase/schemas/functions/public/plant_config_seed.sql"
    ]
   },
@@ -359,7 +364,6 @@
   "private.gaps": {
    "part": "reading",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/gap_record.sql",
     "supabase/schemas/functions/public/poll_commit.sql"
    ]
@@ -367,21 +371,20 @@
   "private.grid_off_progress": {
    "part": "alerts",
    "writers": [
-    "supabase/schemas/functions/private/grid_off_update.sql",
-    "supabase/schemas/functions/private/plant_readings_delete.sql"
+    "supabase/schemas/functions/private/grid_off_update.sql"
    ]
   },
   "private.history_delete_log": {
    "part": "history",
    "writers": [
     "supabase/schemas/functions/private/history_delete_check.sql",
-    "supabase/schemas/functions/private/history_delete_run.sql",
-    "supabase/schemas/functions/private/plant_readings_delete.sql"
+    "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
   "private.history_delete_queue": {
    "part": "history",
    "writers": [
+    "supabase/schemas/functions/billing/delete_due.sql",
     "supabase/schemas/functions/billing/purge_now.sql",
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
@@ -389,7 +392,6 @@
   "private.inverter_alert_state": {
    "part": "alerts",
    "writers": [
-    "supabase/schemas/functions/private/purge_plant.sql",
     "supabase/schemas/functions/public/email_poll_step.sql",
     "supabase/schemas/functions/public/email_sweep.sql"
    ]
@@ -451,22 +453,14 @@
     "supabase/schemas/functions/billing/readings_start.sql",
     "supabase/schemas/functions/private/email_plant_apply.sql",
     "supabase/schemas/functions/private/plant_start_fill.sql",
-    "supabase/schemas/functions/private/purge_plant.sql",
     "supabase/schemas/functions/public/email_poll_step.sql",
     "supabase/schemas/functions/public/email_sweep.sql"
-   ]
-  },
-  "private.plant_purge": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/private/purge_plant.sql"
    ]
   },
   "private.plant_wipe": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/plant_start_fill.sql",
-    "supabase/schemas/functions/private/purge_plant.sql"
+    "supabase/schemas/functions/private/plant_start_fill.sql"
    ]
   },
   "private.poll_runs": {
@@ -499,7 +493,6 @@
   "private.string_alert_state": {
    "part": "alerts",
    "writers": [
-    "supabase/schemas/functions/private/purge_plant.sql",
     "supabase/schemas/functions/public/email_poll_step.sql"
    ]
   },
@@ -510,15 +503,13 @@
   "public.agg_5m": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/agg_minute_rollup.sql",
-    "supabase/schemas/functions/private/plant_readings_delete.sql"
+    "supabase/schemas/functions/private/agg_minute_rollup.sql"
    ]
   },
   "public.agg_minute": {
    "part": "reading",
    "writers": [
     "supabase/schemas/functions/private/agg_minute_rollup.sql",
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/batt_sign_detect.sql",
     "supabase/schemas/functions/public/poll_commit.sql",
     "supabase/schemas/functions/public/q_insert_recovered.sql"
@@ -570,14 +561,12 @@
   "public.grid_off": {
    "part": "alerts",
    "writers": [
-    "supabase/schemas/functions/private/grid_off_update.sql",
-    "supabase/schemas/functions/private/plant_readings_delete.sql"
+    "supabase/schemas/functions/private/grid_off_update.sql"
    ]
   },
   "public.inverter_history": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/q_insert_inverter_history.sql",
     "supabase/schemas/functions/public/q_prune_inverter_history.sql"
    ]
@@ -585,7 +574,6 @@
   "public.inverter_history_5m": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/q_prune_inverter_history.sql"
    ]
   },
@@ -603,7 +591,6 @@
   "public.plant_energy": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/q_upsert_plant_energy_v2.sql"
    ]
   },
@@ -630,7 +617,6 @@
   "public.readings": {
    "part": "reading",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/batt_sign_detect.sql",
     "supabase/schemas/functions/public/poll_commit.sql"
    ]
@@ -638,7 +624,6 @@
   "public.readings_5m": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/private/rollup_old_days.sql",
     "supabase/schemas/functions/private/rollup_partition.sql"
    ]
@@ -646,14 +631,12 @@
   "public.strings": {
    "part": "reading",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
   "public.strings_5m": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/plant_readings_delete.sql",
     "supabase/schemas/functions/private/rollup_partition.sql"
    ]
   }
