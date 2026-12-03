@@ -120,24 +120,25 @@ begin
   -- plant or for one inverter. Both ends are our own minutes: from the one the newest reading
   -- reached us in (new_ts) to the last one finished, never this run's clock, so a newer reading
   -- still being saved can't raise it. Finished: the alert step ran for it (stepped_ts), or a login's
-  -- read that saved nothing was marked (last_try_at, written after every save of its run): a plant
-  -- whose loggers all answer without an upload time saves no row, so its step stops. Only while
-  -- SunSynk answers the login and we try it, not during an outage of the plant's brand (that has its
+  -- read that saved nothing was marked (last_try_at, written after every save of its run, which may
+  -- be in the next minute, so the one before it counts): a plant whose loggers all answer without
+  -- an upload time saves no row, so its step stops. Only while the brand answers every login that
+  -- is read on the plant (we can't tell which one read it), not during an outage of the plant's brand (that has its
   -- own message) nor for 60 minutes after one. A plant started again gets 60 minutes from the
   -- start (0174).
   begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
-       cross join lateral (select extract(epoch from date_trunc('minute', max(a.last_try_at)))::bigint as at
-                             from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
-                            where pu.plant_id = s.plant_id and a.status = 'ok' and a.last_try = 'ok'
-                              and a.last_try_at > now() - interval '3 minutes') t
+       cross join lateral (select extract(epoch from date_trunc('minute', min(a.last_try_at)))::bigint - 60 as at
+                             from plants.login_plants lp join plants.logins a on a.id = lp.login
+                            where lp.plant = s.plant_id and lp.gone_at is null and a.status = 'ok'
+                              and a.last_try_at > now() - interval '3 minutes'
+                           having bool_and(a.last_try = 'ok')) t
        cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
        where not s.stale and t.at is not null and coalesce(s.new_ts, s.last_dev) <= w.since
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          -- a minute saved whose step has not run may hold the new reading
-         and not exists (select 1 from public.agg_minute m where m.plant_id = s.plant_id and m.ts > greatest(coalesce(s.stepped_ts, 0), w.since)
-                            and coalesce(m.source, 'poller') in ('poller', 'poller_partial'))
+         and not exists (select 1 from public.readings x where x.plant_id = s.plant_id and x.ts > greatest(coalesce(s.stepped_ts, 0), w.since))
          -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
          and not private.readings_said_elsewhere(s.plant_id)
          and exists (select 1 from plants.brand_state bs
@@ -163,15 +164,15 @@ begin
        where not i.stale and coalesce(i.new_ts, i.last_dev) <= s.stepped_ts - 3600
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
          and not coalesce(s.started_at > s.stepped_ts - 3600 and s.started_at <= now_s, false)   -- 0174
+         and not exists (select 1 from public.readings x where x.plant_id = i.plant_id and x.ts > s.stepped_ts)   -- saved, its step not run
          and not private.readings_said_elsewhere(i.plant_id)
          and not s.stale and coalesce(s.new_ts, s.last_dev) >= s.stepped_ts - 900
          and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(i.plant_id) and not bs.down
                         and (bs.up_at is null or bs.up_at <= to_timestamp(s.stepped_ts - 3600)))
-         and exists (select 1 from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
-                      where pu.plant_id = i.plant_id and a.status = 'ok' and a.last_try = 'ok'
-                        and a.last_try_at > now() - interval '3 minutes')
+         and (select bool_and(a.last_try = 'ok') from plants.login_plants lp join plants.logins a on a.id = lp.login
+               where lp.plant = i.plant_id and lp.gone_at is null and a.status = 'ok' and a.last_try_at > now() - interval '3 minutes')
        for update of s, i skip locked
     loop
       update private.inverter_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.sn || ':' || r.last_dev,

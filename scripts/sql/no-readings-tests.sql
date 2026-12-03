@@ -13,7 +13,7 @@ begin
   if got is distinct from want then insert into pg_temp.fails values (format('%s: got %s, want %s', label, got, want)); end if;
 end $$;
 -- k minutes back from this minute's start
-create function pg_temp.k(m int) returns bigint language sql as $$ select (extract(epoch from now())::bigint / 60) * 60 - m * 60 $$;
+create function pg_temp.k(m int) returns bigint language sql as $$ select floor(extract(epoch from now()) / 60)::bigint * 60 - m * 60 $$;
 create function pg_temp.pid() returns bigint language sql as $$ select plants.plant_for('sunsynk', '9772001') $$;
 create function pg_temp.sn(x text) returns text language sql as $$ select '9772' || x $$;
 
@@ -86,7 +86,7 @@ select pg_temp.eq('save in flight: inverter, 60 by the clock and 59 finished: no
 select pg_temp.st(63, 63, 63, 1);
 select pg_temp.save(pg_temp.k(0));
 select pg_temp.eq('saved, not stepped: no plant notice', pg_temp.sent('plant'), 0);
-select pg_temp.st(1, 60, 1, 1, 'ok', 0);
+select pg_temp.st(1, 63, 1, 1, 'ok', 0);
 select pg_temp.save(pg_temp.k(0));
 select pg_temp.eq('saved, not stepped: no inverter notice', pg_temp.sent('inverter'), 0);
 -- 4. Its step run: the reading is new
@@ -114,11 +114,11 @@ select pg_temp.st(0, 0, 59, 0);
 select pg_temp.eq('59 minutes: none for the 5-minute slave', pg_temp.sent('inverter'), 0);
 
 -- 7. Every logger answers without an upload time: nothing is saved, so nothing is stepped. The
---    login's marked reads are the finished minutes
+--    login's marked reads are the finished minutes, one back: the mark can land in the next minute
+select pg_temp.st(61, 61, 61, 58);
+select pg_temp.eq('no rows saved, login answered: one plant notice at 60 finished', pg_temp.sent('plant'), 1);
 select pg_temp.st(60, 60, 60, 58);
-select pg_temp.eq('no rows saved, login answered: one plant notice at 60', pg_temp.sent('plant'), 1);
-select pg_temp.st(59, 59, 59, 58);
-select pg_temp.eq('no rows saved, login answered: none at 59', pg_temp.sent('plant'), 0);
+select pg_temp.eq('no rows saved, login answered: none at 59 finished', pg_temp.sent('plant'), 0);
 -- 8. Repeated rows (nothing new) step the plant: one notice
 select pg_temp.st(60, 60, 60, 1);
 select pg_temp.save(pg_temp.k(0), false);
@@ -138,6 +138,15 @@ select pg_temp.eq('outage over 60 minutes: one', pg_temp.sent('plant'), 1);
 select pg_temp.st(0, 120, 0, 0);
 update plants.brand_state set up_at = to_timestamp(pg_temp.k(59)) where brand = 'sunsynk';
 select pg_temp.eq('outage over 59 minutes: no inverter notice', pg_temp.sent('inverter'), 0);
+-- a second login on the plant, failing beside one that answers: none
+select pg_temp.st(120, 120, 120, 0);
+insert into plants.logins (id, account, user_id, brand, username, status, kind, last_try, last_try_at, vendor_n)
+  select gen_random_uuid(), account, user_id, brand, 'quiet772b', 'ok', kind, 'vendor', now(), 1 from plants.logins where username = 'quiet772';
+insert into plants.login_plants (login, plant, plant_name, last_seen_at) select id, pg_temp.pid(), 'Quiet', now() from plants.logins where username = 'quiet772b';
+select pg_temp.eq('one of two logins failing: no plant notice', pg_temp.sent('plant'), 0);
+select pg_temp.st(0, 120, 0, 0);
+select pg_temp.eq('one of two logins failing: no inverter notice', pg_temp.sent('inverter'), 0);
+delete from plants.logins where username = 'quiet772b';
 -- 10. Ours failing, or poll stalled: none
 select pg_temp.st(120, 120, 120, 100, 'ours');
 select pg_temp.eq('our failure: no plant notice', pg_temp.sent('plant'), 0);
