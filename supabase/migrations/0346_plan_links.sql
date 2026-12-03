@@ -283,11 +283,12 @@ exception when sqlstate '22023' then
 end $$;
 
 -- what a link gives and whether it still works, for the screen it opens (signed out too)
--- volatile, so the API takes it by POST only: a token never sits in a logged address
+-- by POST only (the API would take a GET too): a token is not put in a logged address
 create function public.api_plan_link(p_token text)
 returns jsonb language plpgsql volatile security definer set search_path = billing, pg_temp as $$
 declare l billing.plan_links; acc uuid; st text;
 begin
+  if current_setting('request.method', true) in ('GET', 'HEAD') then raise exception 'post only' using errcode = 'PT405'; end if;
   l := billing.plan_link_find(p_token);
   if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
   st := billing.plan_link_status(l);
@@ -351,6 +352,7 @@ begin
   return jsonb_build_object('result', r, 'plan', l.plan,
     'plan_name', (select pl.name from billing.plans pl where pl.code = l.plan), 'places', l.places, 'months', l.months)
     || case when r in ('claimed', 'yours') then jsonb_build_object('started', l.started_at is not null, 'by', l.link_by,
+         'time_zone', (select coalesce(a.time_zone, m.default_time_zone) from billing.accounts a join billing.markets m on m.code = a.market where a.id = acc),
          'ends_at', (select g.ends_at from billing.grants g where g.id = l.grant_id)) else '{}' end;
 end $$;
 

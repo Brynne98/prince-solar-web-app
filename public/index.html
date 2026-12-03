@@ -1697,6 +1697,11 @@
   .login-card .login-link.quiet { color: var(--muted); font-weight: 500; }
   .login-fine { font-size: var(--fs-md); color: var(--dim); line-height: 1.5; }
   .login-fine a { color: var(--muted); }
+  /* what a sign-up link gives, over the form (SOLAR-768) */
+  .plan-gift { display: flex; align-items: center; gap: var(--sp-md); padding: var(--sp-lg); border-radius: var(--r-lg);
+    border: 1px solid rgba(var(--accent-rgb),0.45); background: rgba(var(--accent-rgb),0.07); }
+  .plan-gift b { display: block; font-size: var(--fs-lg); }
+  .plan-gift div span { font-size: var(--fs-md); color: var(--muted); }
   /* "or" rule between the password form and the Google button */
   .login-or { display: flex; align-items: center; gap: var(--sp-md); font-size: var(--fs-sm); color: var(--dim); }
   .login-or::before, .login-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }

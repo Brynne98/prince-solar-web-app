@@ -119,7 +119,7 @@ begin
   s := public.api_plan_link_claim(t);
   reset role;
   perform pg_temp.eq('3 an inverter by the end of the 30th day', s->>'by', to_jsonb(((date_trunc('day', (now() + interval '30 days') at time zone 'Africa/Johannesburg') + interval '1 day') at time zone 'Africa/Johannesburg') - interval '1 second')#>>'{}');
-  perform pg_temp.eq('3 claimed', (s - 'by')::text, '{"plan": "family", "months": 6, "places": 5, "result": "claimed", "ends_at": null, "started": false, "plan_name": "Family"}');
+  perform pg_temp.eq('3 claimed', (s - 'by' - 'time_zone')::text, '{"plan": "family", "months": 6, "places": 5, "result": "claimed", "ends_at": null, "started": false, "plan_name": "Family"}');
   perform pg_temp.eq('3 the token is off the user', (select raw_user_meta_data::text from auth.users where id = pg_temp.u('a')), '{"x": 1}');
   perform pg_temp.eq('3 waiting, until when', (pg_temp.state('a')->'plan_link'->>'by')::timestamptz::text, (select link_by::text from billing.plan_links where id = pg_temp.lid(t)));
   -- the link's own time is for claiming only
@@ -445,7 +445,9 @@ end $$;
 do $$
 declare t text := pg_temp.make();
 begin
-  perform pg_temp.eq('8 POST only', (select provolatile::text from pg_proc where proname = 'api_plan_link'), 'v');
+  perform set_config('request.method', 'GET', true);
+  perform pg_temp.fails('8 POST only', format('select public.api_plan_link(%L)', t), 'PT405 post only');
+  perform set_config('request.method', 'POST', true);
   perform vault.update_secret((select id from vault.secrets where name = 'plan_link_key'), 'another key');
   perform pg_temp.eq('8 read', public.api_plan_link(t)->>'status', 'unknown');
   perform pg_temp.eq('8 claim', pg_temp.claim('b', t), 'unknown');

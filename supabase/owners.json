@@ -107,9 +107,12 @@
    "part": "billing",
    "writers": [
     "supabase/schemas/functions/billing/plan_link_start.sql",
+    "supabase/schemas/functions/billing/plan_link_lapse.sql",
+    "supabase/schemas/functions/billing/plan_link_tell.sql",
+    "supabase/schemas/functions/billing/plan_link_make.sql",
+    "supabase/schemas/functions/billing/plan_link_names_trim.sql",
     "supabase/schemas/functions/billing/plan_link_forget.sql",
     "supabase/schemas/functions/public/api_plan_link_claim.sql",
-    "supabase/schemas/functions/public/admin_link_make.sql",
     "supabase/schemas/functions/public/admin_link_cancel.sql"
    ]
   },

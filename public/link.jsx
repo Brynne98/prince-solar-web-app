@@ -23,7 +23,7 @@ import { BusyButton, Segmented, plantLabel } from './components.jsx';
 import { fetchAccountState, fetchPlanQuote, saveChosenPlants } from './data.jsx';
 import { sb } from './sb.js';
 import { pageClock } from './plant-store.mjs';
-const withTimeout = (call, ms) => Promise.race([call,
+export const withTimeout = (call, ms) => Promise.race([call,
   new Promise(r => setTimeout(() => r({ data: null, error: { message: 'timed out' } }), ms))]);
 // A POST to one of our Edge Functions as the signed-in user: [response, its JSON or {}]. x-app-version:
 // a crash a cached old copy of the app causes is not mailed (errors.ts, SOLAR-711).
@@ -359,15 +359,37 @@ const askReview = (r, card) => new Promise(resolve => {
 // A first plan, a restart, an upgrade or the same plan yearly. plants: the final choice (the checkout asked for it
 // first). The price comes from the server's quote; with a saved card it is shown before the
 // charge. paidEvent: sent once paid.
+// Paying while a sign-up link's plan waits for an inverter drops it (the server ends the link): said
+// before the checkout. true: pay all the same.
+function DropFreePlan({ acct, name, onDone }) {
+  const t = AT.planLink.drop(acct, name);
+  return (
+    <Dialog keep label={t.title} onClose={() => onDone(false)}>
+      <div className="confirm-title">{t.title}</div>
+      <div className="confirm-text">{t.text}</div>
+      <div className="conn-form-actions">
+        <button type="button" className="ghost-btn" onClick={() => onDone(false)}>{t.stop}</button>
+        <button type="button" className="danger-btn" onClick={() => onDone(true)}>{t.go}</button>
+      </div>
+    </Dialog>
+  );
+}
+const askDropFree = (acct, name) => new Promise(resolve => {
+  let close;
+  const done = (yes) => { close(); window.track('plan_link_pay_warned_done', { choice: yes ? 'pay' : 'keep' }); resolve(yes); };
+  close = mountNode(<DropFreePlan acct={acct} name={name} onDone={done} />);
+});
+
 export async function startPlan(acct, plan, interval, plants, { newCard = false, paidEvent = null } = {}) {
   if (paying) return;
   paying = true;
   try {
     const stop0 = working(AT.pay.checking);
-    let q, r;
+    let q, r, warned = false;
     try { q = await fetchPlanQuote(plan, interval); } finally { stop0(); }
     const saved = !!acct.card && !newCard;
     for (;;) {
+      if (q.kind === 'purchase' && acct.plan_link && !warned) { warned = true; if (!await askDropFree(acct, q.plan_name)) return; }
       // the plan changed in another tab, so this isn't a payment any more: show how things stand
       if (q.kind !== 'purchase' && q.kind !== 'upgrade' && q.kind !== 'booked') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
       const booked = q.kind === 'booked';      // charged on the free plan's last day: shown first, card or not

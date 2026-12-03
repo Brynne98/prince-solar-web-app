@@ -34,6 +34,7 @@ import React from 'react';
 import { SaveToast, toast } from './app.jsx';
 import { BusyButton } from './components.jsx';
 import { pushTurnOff } from './data.jsx';
+import { DeadPlanLink, PlanGift, PlanLinkGate, linkInAddress, planToken, usePlanLink } from './plan-link.jsx';
 import { sb, SESSION_KEY } from './sb.js';
 // Where emailed links (confirmation, password reset) bring the user back to.
 const SITE_URL = location.origin + location.pathname.replace(/\/[^/]*$/, '/');
@@ -453,7 +454,8 @@ function InboxCard({ kind, email, onBack, onSignIn }) {
   );
 }
 
-function AuthScreen({ initialMode = 'signin', onRecovered }) {
+// link: a sign-up link that works (plan-link.jsx); what it gives is said over the form.
+function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
   const { useState, useEffect } = React;
   const [mode, setMode] = useState(initialMode);
   // Kept: pendingLink is cleared at the tap, and the busy label still needs the kind.
@@ -559,7 +561,9 @@ function AuthScreen({ initialMode = 'signin', onRecovered }) {
         if (error) throw error;
         window.track('sign_in_done', { method: 'password' });
       } else if (mode === 'signup') {
-        const { data, error } = await sb.auth.signUp({ email: addr, password, options: { emailRedirectTo: SITE_URL, captchaToken } });
+        const { data, error } = await sb.auth.signUp({ email: addr, password, options: { emailRedirectTo: SITE_URL, captchaToken,
+          // the email may be opened on another device (SOLAR-768)
+          ...(planToken() ? { data: { plan_link: planToken() } } : {}) } });
         if (error) throw error;
         // An email that already has an account gets a fake user with no identities and no
         // email, so the inbox card would wait for nothing (SOLAR-266).
@@ -621,6 +625,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered }) {
       <AuthCard title={copy.h} sub={copy.p} onSubmit={submit} noValidate busy={busy}>
         {/* Google first on sign-in and sign-up (SOLAR-118): one tap, and no confirmation
             email to wait for. */}
+        {link && (mode === 'signin' || mode === 'signup') && <PlanGift link={link} />}
         {(mode === 'signin' || mode === 'signup') && (<>
           {googleButton}
           <div className="login-or"><span>or with email</span></div>
@@ -682,6 +687,10 @@ function AuthScreen({ initialMode = 'signin', onRecovered }) {
 /** Renders children only when signed in and not mid-password-reset. */
 export function AuthGate({ children, fallback = null }) {
   const { loading, session, recovering, doneRecovering } = useSession();
+  // a sign-up link opened signed out is read first (SOLAR-768)
+  const [plain, setPlain] = React.useState(null);   // put aside: the plain sign-in or sign-up
+  const asked = !loading && !session && !recovering && !pendingLink && !plain && !resetPending && !!planToken();
+  const plan = usePlanLink(asked);
   // A stored session will almost always come back signed in, so show the dashboard's
   // shape; with none, the sign-in screen is a moment away and a skeleton would mislead.
   if (loading) return localStorage.getItem('synsynk.auth') ? fallback : null;
@@ -690,8 +699,13 @@ export function AuthGate({ children, fallback = null }) {
   if (recovering) return <AuthScreen key="recovery" initialMode="recovery" onRecovered={doneRecovering} />;
   // ?signup (the showcase's Try it free and plan buttons) opens Create an account
   // A confirm or reset link shows its button even over another signed-in account (SOLAR-586).
-  if (!session || pendingLink) return <AuthScreen key="signin" initialMode={pendingLink ? 'link' : takeResetAsk() ? 'forgot' : new URLSearchParams(location.search).has('signup') ? 'signup' : 'signin'} />;
-  return children;
+  if (asked) {
+    if (plan.loading) return <div className="login-wrap" />;
+    if (plan.link && plan.link.status !== 'open') return <DeadPlanLink status={plan.link.status} onSignIn={() => setPlain('signin')} onSignUp={() => setPlain('signup')} />;
+    return <AuthScreen key="link" initialMode={linkInAddress() ? 'signup' : 'signin'} link={plan.link} />;
+  }
+  if (!session || pendingLink) return <AuthScreen key={plain || 'signin'} initialMode={pendingLink ? 'link' : plain || (takeResetAsk() ? 'forgot' : new URLSearchParams(location.search).has('signup') ? 'signup' : 'signin')} />;
+  return <PlanLinkGate key={session.user.id} user={session.user} fallback={fallback}>{children}</PlanLinkGate>;
 };
 
 // Signs out this device only: the wall tablet stays signed in when a phone signs out.

@@ -109,6 +109,14 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 | `explainAuthError` | A Supabase auth error as a sentence for people. |
 | `restoreDeepLink` | An email's `?tab`, `?section`, `?plant`, `?pay`, `?add`, kept a day at load and put back in the address once signed in. A new deep-link key goes in `DEEP_KEYS`, not a keeper of its own. |
 
+## A sign-up link (`plan-link.jsx`)
+
+| Name | Use it for |
+|---|---|
+| `planToken`, `dropPlanToken` | The link's token in this page, browser and address, and putting it aside (SOLAR-768). |
+| `PlanLinkGate` | Signed in, before the app: uses a new sign-up's link, asks anyone else, says why not. |
+| `PlanLinkCard`, `DeadPlanLink`, `PlanGift`, `usePlanLink` | Its one-button card, the signed-out card of a dead link, what it gives over the sign-up form, and the read. Words: `AccountText.planLink`. |
+
 ## Dialogs and SunSynk (`link.jsx`)
 
 | Name | Use it for |
