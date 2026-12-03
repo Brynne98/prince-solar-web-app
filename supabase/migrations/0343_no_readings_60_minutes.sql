@@ -131,23 +131,26 @@ begin
   -- still being saved can't raise it. Finished: the alert step ran for it (stepped_ts), or a login's
   -- read that saved nothing was marked (last_try_at, written after every save of its run, which may
   -- be in the next minute, so the one before it counts): a plant whose loggers all answer without
-  -- an upload time saves no row, so its step stops. Only while the brand answers every login that
-  -- is read on the plant (we can't tell which one read it), not during an outage of the plant's brand (that has its
+  -- an upload time saves no row, so its step stops. Only while the brand answers the login that
+  -- reads the plant (poll_jobs_v2's pick; another login on it says nothing), not during an outage of the plant's brand (that has its
   -- own message) nor for 60 minutes after one. A plant started again gets 60 minutes from the
   -- start (0174).
   begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
-       cross join lateral (select extract(epoch from date_trunc('minute', min(a.last_try_at)))::bigint - 60 as at
-                             from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
-                            where pu.plant_id = s.plant_id and a.status = 'ok'
-                              and a.last_try_at > now() - interval '3 minutes'
-                           having bool_and(a.last_try = 'ok')) t
+       join (select k.plant, extract(epoch from date_trunc('minute', a.last_try_at))::bigint - 60 as at
+               from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes(now()) x
+                      order by x.plant, x.via_share, x.since, x.lane) k
+               join plants.login_info a on a.id = k.lane
+              where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes') t on t.plant = s.plant_id
        cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
-       where not s.stale and t.at is not null and coalesce(s.new_ts, s.last_dev) <= w.since
+       where not s.stale and coalesce(s.new_ts, s.last_dev) <= w.since
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
-         -- a minute saved whose step has not run may hold the new reading
-         and not exists (select 1 from public.readings x where x.plant_id = s.plant_id and x.ts > greatest(coalesce(s.stepped_ts, 0), w.since))
+         -- a newer reading saved, its step not run (or the minute saved again after its step)
+         and not exists (select 1 from public.readings x
+                          where x.plant_id = s.plant_id and x.ts >= greatest(coalesce(s.stepped_ts, 0), w.since)
+                            and case when x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                                 then extract(epoch from (x.device_time::timestamp at time zone plants.tz(x.plant_id)))::bigint end > s.last_dev)
          -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
          and not private.readings_said_elsewhere(s.plant_id)
          and exists (select 1 from plants.brand_state bs
@@ -173,15 +176,22 @@ begin
        where not i.stale and coalesce(i.new_ts, i.last_dev) <= s.stepped_ts - 3600
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
          and not coalesce(s.started_at > s.stepped_ts - 3600 and s.started_at <= now_s, false)   -- 0174
-         and not exists (select 1 from public.readings x where x.plant_id = i.plant_id and x.ts > s.stepped_ts)   -- saved, its step not run
+         -- its newer reading saved, as above; another inverter's rows don't hold it up
+         and not exists (select 1 from public.readings x
+                          where x.plant_id = i.plant_id and x.sn = i.sn and x.ts >= s.stepped_ts
+                            and case when x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                                 then extract(epoch from (x.device_time::timestamp at time zone plants.tz(x.plant_id)))::bigint end > i.last_dev)
          and not private.readings_said_elsewhere(i.plant_id)
          and not s.stale and coalesce(s.new_ts, s.last_dev) >= s.stepped_ts - 900
          and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(i.plant_id) and not bs.down
                         and (bs.up_at is null or bs.up_at <= to_timestamp(s.stepped_ts - 3600)))
-         and (select bool_and(a.last_try = 'ok') from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
-               where pu.plant_id = i.plant_id and a.status = 'ok' and a.last_try_at > now() - interval '3 minutes')
+         and exists (select 1 from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes(now()) x
+                                     order by x.plant, x.via_share, x.since, x.lane) k
+                       join plants.login_info a on a.id = k.lane
+                      where k.plant = i.plant_id and a.status = 'ok' and a.last_try = 'ok'
+                        and a.last_try_at > now() - interval '3 minutes')
        for update of s, i skip locked
     loop
       update private.inverter_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.sn || ':' || r.last_dev,

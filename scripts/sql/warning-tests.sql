@@ -386,7 +386,8 @@ update private.plant_alert_state set started_at = started_at - 3660 where plant_
 select public.email_sweep();
 select pg_temp.eq('no readings: a 5-minute slave quiet 61 minutes after the start sends one email',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9006S'), 1);
--- the whole plant
+-- the whole plant; its rows go, as this sets the state by hand to older than they say
+delete from public.readings where plant_id = pg_temp.pid(9006);
 update private.plant_alert_state set last_dev = pg_temp.now_k(31), new_ts = pg_temp.now_k(50) where plant_id = pg_temp.pid(9006);
 select public.email_sweep();
 select pg_temp.eq('no readings: a plant 50 minutes quiet sends no plant-wide email',

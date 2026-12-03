@@ -89,6 +89,17 @@ select pg_temp.eq('saved, not stepped: no plant notice', pg_temp.sent('plant'), 
 select pg_temp.st(1, 63, 1, 1, 'ok', 0);
 select pg_temp.save(pg_temp.k(0));
 select pg_temp.eq('saved, not stepped: no inverter notice', pg_temp.sent('inverter'), 0);
+-- the master's new row saved, not stepped: no say over the quiet slave, however often it happens
+select pg_temp.st(1, 1, 63, 1, 'ok', 0);
+select pg_temp.save(pg_temp.k(0));
+select pg_temp.eq('master saved, not stepped: the quiet slave''s notice goes', pg_temp.sent('inverter'), 1);
+-- the minute saved again after its step (a one-login run), with a newer reading
+select pg_temp.st(60, 60, 60, 0);
+select pg_temp.save(pg_temp.k(0));
+select pg_temp.eq('saved again after its step: no plant notice', pg_temp.sent('plant'), 0);
+select pg_temp.st(0, 60, 0, 0);
+select pg_temp.save(pg_temp.k(0));
+select pg_temp.eq('saved again after its step: no inverter notice', pg_temp.sent('inverter'), 0);
 -- 4. Its step run: the reading is new
 select pg_temp.st(63, 63, 63, 1);
 select pg_temp.save(pg_temp.k(0));
@@ -138,7 +149,7 @@ select pg_temp.eq('outage over 60 minutes: one', pg_temp.sent('plant'), 1);
 select pg_temp.st(0, 120, 0, 0);
 update plants.brand_state set up_at = to_timestamp(pg_temp.k(59)) where brand = 'sunsynk';
 select pg_temp.eq('outage over 59 minutes: no inverter notice', pg_temp.sent('inverter'), 0);
--- another owner's login on the plant, failing beside one that answers: none
+-- another owner's login listing the plant, not the one that reads it, failing: no say
 select pg_temp.st(120, 120, 120, 0);
 insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000774', 'quiet2@t.test');
 insert into billing.accounts (user_id, market) values ('00000000-0000-0000-0000-000000000774', 'ZA');
@@ -146,9 +157,12 @@ insert into plants.logins (id, account, user_id, brand, username, status, kind, 
   select gen_random_uuid(), a.id, a.user_id, 'sunsynk', 'quiet772b', 'ok', 'login', 'vendor', now(), 1 from billing.accounts a
    where a.user_id = '00000000-0000-0000-0000-000000000774';
 insert into plants.login_plants (login, plant, plant_name, last_seen_at) select id, pg_temp.pid(), 'Quiet', now() from plants.logins where username = 'quiet772b';
-select pg_temp.eq('one of two logins failing: no plant notice', pg_temp.sent('plant'), 0);
+select pg_temp.eq('a login that does not read the plant failing: one plant notice', pg_temp.sent('plant'), 1);
 select pg_temp.st(0, 120, 0, 0);
-select pg_temp.eq('one of two logins failing: no inverter notice', pg_temp.sent('inverter'), 0);
+select pg_temp.eq('a login that does not read the plant failing: one inverter notice', pg_temp.sent('inverter'), 1);
+select pg_temp.st(120, 120, 120, 100, 'ok', 10);
+update plants.logins set last_try = 'ok', last_try_at = now() where username = 'quiet772b';
+select pg_temp.eq('its good read does not move the plant: no notice', pg_temp.sent('plant'), 0);
 delete from plants.login_plants where login = (select id from plants.logins where username = 'quiet772b');
 -- 10. Ours failing, or poll stalled: none
 select pg_temp.st(120, 120, 120, 100, 'ours');
