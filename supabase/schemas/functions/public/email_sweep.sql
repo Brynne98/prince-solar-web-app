@@ -163,6 +163,11 @@ begin
       select i.plant_id, i.sn, i.last_dev, coalesce(nullif(m.alias, ''), 'Inverter ' || i.sn) as inverter
         from private.inverter_alert_state i
         join private.plant_alert_state s on s.plant_id = i.plant_id
+        join (select k.plant
+                from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes(now()) x
+                       order by x.plant, x.via_share, x.since, x.lane) k
+                join plants.login_info a on a.id = k.lane
+               where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes') t on t.plant = i.plant_id
         left join plants.meta_info m on m.sn = i.sn
        where not i.stale and coalesce(i.new_ts, i.last_dev) <= s.stepped_ts - 3600
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
@@ -178,11 +183,6 @@ begin
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(i.plant_id) and not bs.down
                         and (bs.up_at is null or bs.up_at <= to_timestamp(s.stepped_ts - 3600)))
-         and exists (select 1 from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes(now()) x
-                                     order by x.plant, x.via_share, x.since, x.lane) k
-                       join plants.login_info a on a.id = k.lane
-                      where k.plant = i.plant_id and a.status = 'ok' and a.last_try = 'ok'
-                        and a.last_try_at > now() - interval '3 minutes')
        for update of s, i skip locked
     loop
       update private.inverter_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.sn || ':' || r.last_dev,
