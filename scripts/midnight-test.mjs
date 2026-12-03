@@ -4,6 +4,7 @@
 // is never right past midnight).
 //   node scripts/midnight-test.mjs     exit 1 on any failure
 import fs from 'node:fs';
+import vm from 'node:vm';
 import { browser, closeApp, loadApp } from './app-modules.mjs';
 
 // plant-day.mjs when there is one, so the checks run (and fail) on the code before it
@@ -48,9 +49,9 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
     const day = ymd(t), k = day === before ? 288 : t >= at + firstRead ? Math.floor((t - at) / (5 * MIN)) + 2 : 0;
     return { date: day, ...(k ? { pv: Array(k).fill(1), load: Array(k).fill(1), peak: {} } : { approx: true }) };
   };
-  globalThis.sbStub = { auth: { onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
+  globalThis.sbStub = { auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
     rpc: (fn, p) => new Promise((res) => {
-      env.asks.push(fn);
+      env.asks.push(fn); (env.calls ||= []).push([fn, p]);
       const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', points: Array(288).fill({ ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 }) }] : [] }
           : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offMinutes: 25, asOf: t / 1000 } : { buckets: [], offMinutes: 0, asOf: t / 1000 })
           : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
@@ -107,7 +108,7 @@ function mount(Comp, props) {
     useMemo: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) Object.assign(s, { d, v: f() }); return s.v; },
     useEffect: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) queue.push(() => { s.d = d; s.off?.(); s.off = f(); }); } };
   const pass = () => { globalThis.reactStub = hooks; try { let el; do { dirty = false; i = 0; queue = []; el = Comp(props()); } while (dirty); return el; } finally { delete globalThis.reactStub; } };
-  return { first: pass, draw() { let el, q; do { el = pass(); q = queue; queue = []; dirty = false; q.forEach(f => f()); } while (dirty); return el; } };
+  return { first: pass, unmount() { slots.forEach(s => s.off?.()); }, draw() { let el, q; do { el = pass(); q = queue; queue = []; dirty = false; q.forEach(f => f()); } while (dirty); return el; } };
 }
 const find = (el, ok) => { if (Array.isArray(el)) { for (const x of el) { const r = find(x, ok); if (r) return r; } return null; } return !el?.props ? null : ok(el) ? el : find(el.props.children, ok); };
 const JHB = RealDate.UTC(2026, 11, 2, 22), plain = { day: '2026-12-03', pv: 0, graph: 'empty' };
@@ -271,6 +272,71 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   eq('... and not the device\'s date underneath', d.app.plantToday?.(), '2026-12-02');
   d.app.setCurrentPlant(900002, 'ZAR', 'Africa/Johannesburg');
   eq('its zone and the server\'s time known: shows', shown(d.app), true);
+}
+// When a reading was: the server's time and the plant's zone on every screen, whatever the device says
+{
+  const HOUR = 3600000, si = globalThis.setInterval; globalThis.setInterval = () => 0;
+  const strings = (el) => (el == null || typeof el === 'boolean' ? '' : Array.isArray(el) ? el.map(strings).join('') : typeof el === 'object' ? strings(el.props?.children) : String(el));
+  // [what, device's lead, hours since the reading, as it reads]
+  for (const [name, lead, ago, want] of [['a clock 1 h early, read 35.5 h ago', HOUR, 35.5, '12:25'], ['a clock 1 h late, read 36.5 h ago', -HOUR, 36.5, '1 Dec, 11:25']]) {
+    const d = await device({ midnight: JHB, lead, zone: 'Pacific/Auckland', start: -5 * MIN });
+    const last = new RealDate(JHB - 5 * MIN - ago * HOUR), base = d.store.get().snap;
+    const snap = { ...base, lastReading: last, inverters: [], state: { ...base.state, status: 'offline', today: null, trends: {}, inverters: {}, battery: {}, figures: { days: [], since: '2026-09-01' } } };
+    const tile = (T, label) => strings(find(mount(T, () => ({ snap, today: null, refreshKey: 0 })).first(), e => e.props.label === label).props.sub);
+    const body = (T, label) => { const el = mount(T, () => ({ snap, today: null, refreshKey: 0 })).first(); return el.type?.name === 'GridBody' ? tile(el.type, label) : tile(T, label); };
+    eq(name + ': Solar, Home and Grid', [body(d.app.SolarTab, 'SOLAR NOW'), body(d.app.HomeTab, 'HOME NOW'), body(d.app.GridTab, 'GRID NOW')], Array(3).fill('Last reading ' + want));
+    const flow = find(mount(d.app.LiveTab, () => ({ snap, today: null, refreshKey: 0, onOpenSettings() {} })).first(), e => 'silentSince' in e.props);
+    eq(name + ': Live', flow.props.silentSince, want);
+  }
+  {
+    const d = await device({ midnight: JHB, lead: 5 * MIN, zone: 'America/Los_Angeles', start: -5 * MIN }), { app } = d;
+    const now = mount(() => app.useNow(15000), () => ({})).first();
+    eq('the age of a reading, a clock 5 min early', app.fmtAgo(new RealDate(JHB - 6 * MIN), now), '1 min ago');
+    eq('... the header\'s', app.plantStatus(d.store.get().snap, now).detail, 'updated ' + app.fmtAgo(d.store.get().snap.lastReading, now));
+    // the plant list came without a zone: the answer's own
+    app.setCurrentPlant(900001, 'ZAR', null);
+    const p = app.fetchSnapshot(); await d.advance(200); await p;
+    eq('a plant list without a zone: the answer\'s', app.fmtTime(new RealDate(JHB)), '00:00');
+    app.setCurrentPlant(900002, 'ZAR', null);
+    eq('no zone at all: a dash, not the device\'s time', [app.fmtTime(new RealDate(JHB)), app.readAgo(JHB - 40 * HOUR, JHB), app.fmtPlantTime(new RealDate(JHB), 'Not/AZone')], ['—', '—', '—']);
+    eq('... and no hour', String(app.plantHour(undefined, new RealDate(JHB))), 'NaN');
+    // another plant's reading in the plant menu, at that plant
+    app.setCurrentPlant(900001, 'ZAR', 'Africa/Johannesburg');
+    d.store.edit({ states: { at: JHB, 7: { id: 7, state: { status: 'delayed', tz: 'Australia/Perth', lastTs: (JHB - 20 * MIN) / 1000, total: 1 } } } });
+    eq('another plant in the menu: its own zone', strings(mount(() => app.StatusPill({ id: 7 }), () => ({})).first()).endsWith('05:40'), true);
+  }
+  // the page shown with no network
+  for (const [name, kept, want] of [['a clock 1 h early', { t: JHB - 35.5 * HOUR, tz: 'Africa/Johannesburg', lead: -HOUR }, 'Last reading 12:30'], ['a clock 1 h late', { t: JHB - 36.5 * HOUR, tz: 'Africa/Johannesburg', lead: HOUR }, 'Last reading 1 Dec, 11:30'], ['no zone kept', { t: JHB - HOUR, tz: null }, '']]) {
+    const el = { textContent: '', addEventListener() {} };
+    class D extends RealDate { static now() { return JHB - (kept.lead || 0); } }
+    vm.runInNewContext(fs.readFileSync(new URL('../public/offline.js', import.meta.url), 'utf8'), { Date: D, JSON, localStorage: { getItem: () => JSON.stringify(kept) }, document: { getElementById: () => el }, addEventListener() {}, location: {} });
+    eq('offline page, ' + name, el.textContent, want);
+  }
+  // Your data: the picked plant's last week, blank until its day is known
+  {
+    const d = await device({ midnight: JHB, zone: 'America/Los_Angeles', lead: 5 * MIN, start: -5 * MIN }), { app } = d;
+    const plants = [{ id: 900001, name: 'A', tz: 'Africa/Johannesburg' }, { id: 7, name: 'B', tz: 'Australia/Perth' }];
+    let ready = false;
+    const ui = mount(app.DownloadSection, () => ({ plants, plantId: 900001, ready }));
+    // a field is { label, DayField } in its own box
+    const read = (el) => ['dl-from', 'dl-to'].map(id => { const f = find(el, e => e.props.id === id && 'todayStr' in e.props).props; return f.blank ? 'blank' : f.value; });
+    eq('Your data while loading: blank', read(ui.first()), ['blank', 'blank']);
+    ready = true;
+    eq('Your data: the last week at the plant on screen', read(ui.first()), ['2026-11-26', '2026-12-02']);
+    find(ui.first(), e => e.props.id === 'dl-plant' && e.props.onPick).props.onPick(7);
+    eq('... at the picked plant, already tomorrow there', read(ui.first()), ['2026-11-27', '2026-12-03']);
+    find(ui.first(), e => e.props.busyText).props.onClick(); await d.advance(200);
+    eq('... and that is what is asked', d.calls.find(c => c[0] === 'api_export')?.[1], { p_from: '2026-11-27', p_to: '2026-12-03', p_plant: 7 });
+  }
+  // the app closing for Setup: no plant's day is left
+  {
+    const d = await device({ midnight: JHB });
+    const app = mount(d.app.App, () => ({ links: { accounts: [{ status: 'ok', plants: [{ plant_id: 900001 }] }], refresh() {} } }));
+    app.first(); const before = d.app.plantNow.day;
+    app.draw(); app.unmount();
+    eq('the app closed for Setup: the plant\'s day goes', [before, d.app.plantNow.day, d.app.plantNow.tz, globalThis.CURRENT_PLANT], ['2026-12-02', null, null, null]);
+  }
+  globalThis.setInterval = si;
 }
 // yesterday's holes do not draw on the new day's empty graph
 {
