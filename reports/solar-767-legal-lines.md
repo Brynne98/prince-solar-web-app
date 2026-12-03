@@ -80,7 +80,7 @@ Terms:
 - Free week: "After it, with no free or paid plan, we stop reading your plant and delete its readings 30 days later."
 - New: "We may give you a free plan until a date we show you. It costs nothing and ends on that date. We may extend it, which moves the start of a booked plan, or end it early if no plan is booked." (`given_plan`)
 - "If a renewal, or the first payment of a booked plan, fails, we email you the date to pay by..." (rest as it was; `run_one`)
-- "Paid plans are charged monthly or yearly, in rands, at the price shown when you buy or book (see the pricing page link)." The link is on "pricing page" (`price_shown`).
+- "Paid plans are charged monthly or yearly, in rands, at the price shown when you buy or book (see the pricing page)." The link is on "pricing page" (`price_shown`).
 
 Privacy, Payments:
 - "When you buy or book a paid plan, Paystack takes your card details"
