@@ -1,0 +1,55 @@
+CREATE OR REPLACE FUNCTION private.admin_jobs(p_prev jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  top bigint;
+  seen bigint := coalesce((p_prev->>'top')::bigint, 0);
+  jobs jsonb;
+  reader jsonb;
+begin
+  -- plpgsql: a local stack has no pg_cron
+  if to_regclass('cron.job_run_details') is null then return null; end if;
+  select max(runid) into top from cron.job_run_details;
+  top := coalesce(top, 0);
+  if top < seen then seen := 0; end if;                 -- a restored copy numbers its runs again
+  -- the reader's own time: cron only waits and sends its calls
+  select jsonb_build_object('last', r.started, 'seconds', r.s, 'failed', r.failed) into reader
+    from (select min(p.started_at) started, round(extract(epoch from max(p.finished_at) - min(p.started_at))::numeric, 1) s,
+                 bool_or(p.error is not null) failed
+            from private.poll_runs p where p.minute > now() - interval '15 minutes'
+           group by p.minute having bool_and(p.finished_at is not null) order by p.minute desc limit 1) r;
+  -- the runs since the last snapshot by run number (500 back, for one still going then); a job with none
+  -- keeps what was known of it
+  with runs as (
+    select distinct on (r.jobid) r.jobid, r.start_time, r.end_time, r.status
+      from cron.job_run_details r
+     where r.runid > seen - 500 and r.status in ('succeeded', 'failed')
+     order by r.jobid, r.start_time desc
+  )
+  select coalesce(jsonb_object_agg(j.jobname, jsonb_build_object(
+           'schedule', j.schedule, 'active', j.active,
+           'last', case when r.jobid is null then p_prev->'jobs'->j.jobname->'last' else to_jsonb(r.start_time) end,
+           'status', case when r.jobid is null then p_prev->'jobs'->j.jobname->'status' else to_jsonb(r.status) end,
+           -- a job that waits or only sends a call: its work runs elsewhere and its time is not kept
+           'seconds', case when j.command ~ 'call_fn|reader_watch|reader_call|pg_sleep' then null
+                           when r.jobid is null then p_prev->'jobs'->j.jobname->'seconds'
+                           else to_jsonb(round(extract(epoch from r.end_time - r.start_time)::numeric, 1)) end,
+           -- and the answer to its last call
+           'call', c.outcome)), '{}')
+    into jobs
+    from cron.job j
+    left join runs r on r.jobid = j.jobid
+    left join lateral (
+      select case when bool_or(x.outcome <> 'ok') then 'failed' else 'ok' end as outcome
+        from (select distinct on (f.shard) f.outcome from private.fn_calls f
+               where f.outcome is not null
+                 and f.fn = substring(j.command from 'call_fn\(''([^/'']+)')
+                            || coalesce(':' || coalesce(substring(j.command from '"task":"(\w+)"'),
+                                                         substring(j.command from '''task'', ''(\w+)''')), '')
+                 and f.at > now() - interval '2 days'
+               order by f.shard, f.at desc) x) c on true;
+  return jsonb_build_object('top', top, 'jobs', jobs, 'reader', reader);
+end $function$;

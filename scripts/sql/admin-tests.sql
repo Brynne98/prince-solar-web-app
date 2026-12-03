@@ -1,0 +1,228 @@
+-- SOLAR-541, SOLAR-712: the admin page's functions: who may call them, finding people, free plans, the
+-- snapshot and its trim. LOCAL database only, every migration applied. One transaction, rolled back.
+-- Run by scripts/admin-test.mjs.
+
+begin;
+set client_min_messages = notice;
+create temp table t_results (n serial, label text, pass boolean, detail text);
+create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)
+returns void language sql as $$
+  insert into t_results (label, pass, detail) values (p_label, coalesce(p_cond, false), p_detail)
+$$;
+create function pg_temp.uid(x text) returns uuid language sql as $$ select id from auth.users where email = x || '@admin712.test' $$;
+create function pg_temp.acct(x text) returns uuid language sql as $$ select a.id from billing.accounts a where a.user_id = pg_temp.uid(x) $$;
+create function pg_temp.mk(x text) returns void language plpgsql as $$
+declare u uuid := gen_random_uuid();
+begin
+  insert into auth.users (id, email, created_at) values (u, x || '@admin712.test', now());
+  insert into billing.accounts (user_id, market, created_at) values (u, 'ZA', now());
+end $$;
+create function pg_temp.be(x text) returns void language sql as $$
+  select set_config('request.jwt.claims', case when x is null then '{}' else jsonb_build_object('sub', pg_temp.uid(x), 'role', 'authenticated')::text end, true) $$;
+-- the sqlstate a call raises, as a role; 'ran' when it raises none
+create function pg_temp.try(p_role text, q text) returns text language plpgsql as $$
+begin
+  execute format('set local role %I', p_role);
+  execute q;
+  reset role;
+  return 'ran';
+exception when others then
+  reset role;
+  return sqlstate;
+end $$;
+
+-- before any of this test's rows: what the counts start from
+select private.admin_snapshot_take();
+create temp table t_base as select data from private.admin_snapshot order by at desc limit 1;
+delete from private.admin_snapshot;
+
+select pg_temp.mk('boss'), pg_temp.mk('anna'), pg_temp.mk('ben'), pg_temp.mk('testy');
+insert into private.admins (user_id) values (pg_temp.uid('boss'));
+insert into private.test_users (user_id) values (pg_temp.uid('testy'));
+
+-- A: every admin function in public refuses a signed-out caller and one who is not an admin
+do $$
+declare f record; q text; n int := 0; r text;
+begin
+  for f in select p.oid, p.proname, p.pronargs, p.pronargdefaults, pg_get_function_identity_arguments(p.oid) ia from pg_proc p
+            where p.pronamespace = 'public'::regnamespace and p.proname like 'admin\_%' loop
+    n := n + 1;
+    q := 'select public.' || f.proname || '(' || (select coalesce(string_agg('null::' || format_type(t, null), ', ' order by o), '')
+           from unnest((select proargtypes::oid[] from pg_proc where oid = f.oid)) with ordinality x(t, o)) || ')';
+    perform pg_temp.be(null);
+    perform pg_temp.ok('A1 ' || f.proname || ': anon may not run it', pg_temp.try('anon', q) = '42501' and not has_function_privilege('anon', f.oid, 'execute'));
+    r := pg_temp.try('authenticated', q);
+    perform pg_temp.ok('A2 ' || f.proname || ': no user in the token is refused', r = '42501', r);
+    perform pg_temp.be('anna');
+    r := pg_temp.try('authenticated', q);
+    perform pg_temp.ok('A3 ' || f.proname || ': a non-admin is refused', r = '42501', r);
+    -- the check is the function's own, not only a grant: as the owner too
+    r := pg_temp.try('postgres', q);
+    perform pg_temp.ok('A4 ' || f.proname || ': refused by the function itself', r = '42501', r);
+    perform pg_temp.be('boss');
+    r := pg_temp.try('authenticated', q);
+    perform pg_temp.ok('A5 ' || f.proname || ': an admin is let in', r <> '42501', r);
+  end loop;
+  perform pg_temp.ok('A0 all the admin functions are there', n >= 6, n::text);
+  perform pg_temp.ok('A6 no private admin function, nor the snapshot, is open to a browser role',
+    not exists (select 1 from pg_proc p, unnest(array['anon', 'authenticated']) ro
+                 where (p.pronamespace = 'private'::regnamespace and p.proname like 'admin\_%' or p.proname = 'calls_since')
+                   and has_function_privilege(ro, p.oid, 'execute'))
+    and not has_table_privilege('anon', 'private.admin_snapshot', 'select') and not has_table_privilege('authenticated', 'private.admin_snapshot', 'select'));
+end $$;
+
+-- B: people, by part of an email and by plant ID
+select pg_temp.be('boss');
+select plants.link_login(pg_temp.acct('anna'), 'mock', 'anna712@mock', '[{"vendor_id": "admin712-A", "name": "Anna home"}]');
+select billing.set_chosen_plants(pg_temp.acct('anna'), array[plants.plant_for('mock', 'admin712-A')], now());
+select pg_temp.ok('B1 by part of an email, any case', (select x->>'total' = '1' and x->'people'->0->>'email' = 'anna@admin712.test' from public.admin_people('ANNA@admin7') x));
+select pg_temp.ok('B2 by plant ID', (select x->>'total' = '1' and x->'people'->0->>'email' = 'anna@admin712.test' from public.admin_people(' admin712-A ') x));
+select pg_temp.ok('B3 a pattern sign is only itself', (select x->>'total' = '0' from public.admin_people('%@admin712') x));
+select pg_temp.ok('B4 none found', (select x = '{"total": 0, "people": []}' from public.admin_people('no one here') x));
+select pg_temp.ok('B5 a test user is marked', (select (x->'people'->0->>'test')::boolean from public.admin_people('testy@admin712') x));
+select pg_temp.ok('B6 one person: plan, plant, login', (select x->'plan'->>'state' = 'trialing' and x->'plants'->0->>'name' = 'Anna home'
+   and x->'plants'->0->>'plant' = 'admin712-A' and (x->'plants'->0->>'read')::boolean and x->'logins'->0->>'username' = 'anna712@mock' and x->>'done' = '[]'
+   from public.admin_person(pg_temp.uid('anna')) x), public.admin_person(pg_temp.uid('anna'))::text);
+
+-- C: free plans: asked first (a dry run writes nothing), then given, extended, ended, each recorded
+create function pg_temp.say(q text) returns text language plpgsql as $$ begin execute q; return 'ran'; exception when others then return sqlerrm; end $$;
+create temp table t_dry as select public.admin_free_plan(pg_temp.uid('ben'), 'give', 6, 2) x;
+select pg_temp.ok('C1 asking first writes nothing', (select (x->>'dry')::boolean and x->>'seen' is not null from t_dry)
+  and not exists (select 1 from billing.grants where account = pg_temp.acct('ben')));
+select pg_temp.ok('C2 a date that was not asked about is refused',
+  pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 12, 2, %L, false)', pg_temp.uid('ben'), (select x->>'seen' from t_dry))) = 'The plan has changed. Open it again'
+  and pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2, null, false)', pg_temp.uid('ben'))) = 'The plan has changed. Open it again'
+  and not exists (select 1 from billing.grants where account = pg_temp.acct('ben')));
+select public.admin_free_plan(pg_temp.uid('ben'), 'give', 6, 2, (select (x->>'seen')::timestamptz from t_dry), false);
+select pg_temp.ok('C3 given: 2 plants to the day asked about', (select g.places = 2 and g.ends_at = (select (x->>'seen')::timestamptz from t_dry)
+  from billing.grants g where g.account = pg_temp.acct('ben')));
+select pg_temp.ok('C4 a second press is refused', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2, %L, false)', pg_temp.uid('ben'),
+  (select x->>'seen' from t_dry))) = 'a given plan is already running');
+update billing.grants set starts_at = now() - interval '1 day' where account = pg_temp.acct('ben');
+create temp table t_ext as select public.admin_free_plan(pg_temp.uid('ben'), 'extend', 6) x;
+select public.admin_free_plan(pg_temp.uid('ben'), 'extend', 6, null, (select (x->>'seen')::timestamptz from t_ext), false);
+select pg_temp.ok('C5 extended from its end', (select g.ends_at = (select (x->>'seen')::timestamptz from t_ext)
+  and g.ends_at > now() + interval '11 months' from billing.grants g where g.account = pg_temp.acct('ben')));
+select pg_temp.ok('C6 the same extend again is refused', pg_temp.say(format('select public.admin_free_plan(%L, ''extend'', 6, null, %L, false)', pg_temp.uid('ben'),
+  (select x->>'seen' from t_ext))) = 'The plan has changed. Open it again');
+create temp table t_end as select public.admin_free_plan(pg_temp.uid('ben'), 'end') x;
+select pg_temp.ok('C7 an end of another date is refused', pg_temp.say(format('select public.admin_free_plan(%L, ''end'', null, null, %L, false)', pg_temp.uid('ben'),
+  (select x->>'seen' from t_dry))) = 'The plan has changed. Open it again');
+select public.admin_free_plan(pg_temp.uid('ben'), 'end', null, null, (select (x->>'seen')::timestamptz from t_end), false);
+select pg_temp.ok('C8 ended now', (select g.ends_at = now() from billing.grants g where g.account = pg_temp.acct('ben')));
+select pg_temp.ok('C9 each is recorded, with who did it', (select array_agg(kind order by id) = array['given_plan_give', 'given_plan_extend', 'given_plan_end']
+   and bool_and(actor = 'admin:' || pg_temp.uid('boss')) from billing.account_events where account = pg_temp.acct('ben') and kind like 'given%'));
+select pg_temp.ok('C10 and shown: on the person and on System', (select jsonb_array_length(x->'done') = 3 and x->'done'->0->>'kind' = 'given_plan_end' from public.admin_person(pg_temp.uid('ben')) x)
+   and (select x->'done'->0->>'email' = 'ben@admin712.test' from public.admin_system() x));
+select pg_temp.ok('C11 6 or 12 months only', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 7, 2)', pg_temp.uid('ben'))) = '6 or 12 months');
+select pg_temp.ok('C12 a person with no account', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2)', gen_random_uuid())) = 'They open the app once first');
+-- a protected login's id on a made-up account: given_plan's own refusal reaches the page
+do $$ declare u uuid := 'd0adadfe-0000-4000-8000-000000000712'; begin
+  insert into auth.users (id, email, created_at) values (u, 'kept@admin712.test', now());
+  insert into billing.accounts (user_id, market, created_at) values (u, 'ZA', now());
+end $$;
+select pg_temp.ok('C13 a protected account is refused', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2)', pg_temp.uid('kept'))) = 'a protected account is never changed');
+
+-- D: the snapshot. anna reads (free week) but has no reading; ben's plan ended; testy is left out
+insert into billing.grants (account, places, reason, starts_at, ends_at)
+values (pg_temp.acct('ben'), 5, 'x', now(), now() + interval '5 days'), (pg_temp.acct('testy'), 5, 'x', now(), now() + interval '5 days');
+update billing.accounts set trial_started_at = now() - interval '8 days', trial_ends_at = now() - interval '1 day' where id = pg_temp.acct('ben');
+insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end, past_due_since)
+select pg_temp.acct('anna'), 'home', 'ZAR', 'year', 49000, 'past_due', now() - interval '1 hour', 1, now() - interval '1 hour', now() + interval '1 year', now() - interval '10 minutes';
+insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end)
+select pg_temp.acct('testy'), 'home', 'ZAR', 'month', 9900, 'active', now() - interval '1 hour', 1, now() - interval '1 hour', now() + interval '1 month';
+set session_replication_role = replica;
+insert into public.agg_minute (plant_id, ts, pv_w) values (plants.plant_for('mock', 'admin712-A'), extract(epoch from now())::bigint - 3660, 1);
+insert into plants.brand_calls (day, kind, result, calls, ms_total, ms_max, plants, last_at, brand)
+select (now() at time zone plants.market_tz())::date - d, k, r, n, n * 100, 900, 0, now(), b
+  from (values (0, 'a712', 'ok', 7, 'mock'), (1, 'a712', 'ok', 5, 'mock'), (1, 'share:a712', '5xx', 3, 'mock'), (1, 'poll_run', 's9', 99, ''), (8, 'a712', 'ok', 50, 'mock')) v(d, k, r, n, b);
+insert into msg.outbox (event_id, channel, lane, kind, dedupe_key, not_before, expires_at, status, done_at)
+select 0, c, 'urgent', 'grid_down', 'admin712-' || c || s || o, now(), now(), s, now() - o
+  from (values ('email', 'sent', interval '0'), ('push', 'sent', interval '0'), ('email', 'failed', interval '0'), ('email', 'sent', interval '25 hours')) v(c, s, o);
+set session_replication_role = origin;
+insert into private.mail_blocked (email, reason) values ('x@admin712.test', 'bounced'), ('y@admin712.test', 'complained');
+insert into private.error_notes (at, fn, kind, n, sample) values
+  (now() - interval '3 days', 'f712', 'k712', 4, 'old'), (now() - interval '2 hours', 'f712', 'k712', 2, 'mid'), (now() - interval '1 hour', 'f712', 'k712', 1, 'new'),
+  (now() - interval '2 days', 'g712', 'k712', 9, 'x');
+insert into private.job_checks (name, failing, since, detail) values ('cron:x712', true, now(), '{}'), ('cron:y712', false, now(), '{}');
+insert into private.feedback (user_id, message, has_image) values (pg_temp.uid('anna'), 'hello 712', false);
+
+-- pg_cron's tables, as the hosted database has them (a local stack has none)
+do $$ begin
+  if to_regclass('cron.job') is null then
+    create schema if not exists cron;
+    create table cron.job (jobid bigint, schedule text, command text, active boolean, jobname text);
+    create table cron.job_run_details (jobid bigint, runid bigint, status text, start_time timestamptz, end_time timestamptz, return_message text);
+  else
+    delete from cron.job_run_details; delete from cron.job;
+  end if;
+end $$;
+insert into cron.job (jobid, schedule, command, active, jobname) values
+  (1, '* * * * *', 'select private.alerts_minute()', true, 'alerts'),
+  (2, '20 3 * * *', $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$, true, 'history-trim'),
+  (3, '40 4 * * *', 'select 1', true, 'agg-minute-rollup');
+insert into cron.job_run_details (jobid, runid, status, start_time, end_time) values
+  (3, 1, 'succeeded', now() - interval '9 hours', now() - interval '9 hours' + interval '41 seconds'),
+  (1, 2, 'succeeded', now() - interval '2 minutes', now() - interval '2 minutes' + interval '2 seconds'),
+  (1, 3, 'failed', now() - interval '1 minute', now() - interval '1 minute' + interval '1.5 seconds'),
+  (2, 4, 'succeeded', now() - interval '1 hour', now() - interval '1 hour' + interval '0.1 seconds'),
+  (1, 5, 'running', now(), null);
+insert into private.fn_calls (id, fn, shard, at, timeout_ms, outcome) values (-712, 'history:trim', null, now() - interval '1 hour', 5000, 'timeout');
+select private.admin_snapshot_take();
+select pg_temp.ok('D1 accounts, test user left out', (select (s->>'n')::int - (b->>'n')::int = 4 and (s->>'week')::int - (b->>'week')::int = 4
+  from (select x.data->'accounts' s, t.data->'accounts' b from private.admin_snapshot x, t_base t) y));
+select pg_temp.ok('D2 a plant with no minute for 60 minutes is not sending', (select (data->'plants'->>'n')::int - (select (data->'plants'->>'n')::int from t_base) = 1
+  and (data->'plants'->>'sending') = (select data->'plants'->>'sending' from t_base) and data->'quiet'->'rows' @> '[{"name": "Anna home", "plant": "admin712-A"}]' from private.admin_snapshot),
+  (select (data->'quiet')::text from private.admin_snapshot));
+select pg_temp.ok('D3 paying, and a yearly plan counts a twelfth; a test user pays nothing', (select (data->'paying'->>'n')::int - (select (data->'paying'->>'n')::int from t_base) = 1
+  and (data->'paying'->>'month_minor')::int - (select (data->'paying'->>'month_minor')::int from t_base) = 4083 from private.admin_snapshot),
+  (select (data->'paying')::text from private.admin_snapshot));
+select pg_temp.ok('D4 free plans', (select (data->>'free')::int - (select (data->>'free')::int from t_base) = 1 from private.admin_snapshot));
+select pg_temp.ok('D5 sign-up to paying', (select (data->'funnel'->>'signed_up')::int - (select (data->'funnel'->>'signed_up')::int from t_base) = 4
+  and (data->'funnel'->>'linked')::int - (select (data->'funnel'->>'linked')::int from t_base) = 1
+  and (data->'funnel'->>'on_plan')::int - (select (data->'funnel'->>'on_plan')::int from t_base) = 1
+  and (data->'funnel'->>'paid')::int = (select (data->'funnel'->>'paid')::int from t_base) from private.admin_snapshot), (select (data->'funnel')::text from private.admin_snapshot));
+select pg_temp.ok('D6 messages today', (select (data->'messages'->>'email')::int - (select (data->'messages'->>'email')::int from t_base) = 1
+  and (data->'messages'->>'push')::int - (select (data->'messages'->>'push')::int from t_base) = 1
+  and (data->'messages'->>'bounced')::int - (select (data->'messages'->>'bounced')::int from t_base) = 1 from private.admin_snapshot));
+select pg_temp.ok('D7 errors: 24 hours counted, first of the days kept, the newest words', (select e->>'n' = '3' and (e->>'first')::timestamptz = now() - interval '3 days' and e->>'sample' = 'new'
+  from private.admin_snapshot, jsonb_array_elements(data->'errors') e where e->>'fn' = 'f712')
+  and not exists (select 1 from private.admin_snapshot, jsonb_array_elements(data->'errors') e where e->>'fn' = 'g712'));
+select pg_temp.ok('D8 a job: its last finished run, result and time', (select j->>'status' = 'failed' and j->>'seconds' = '1.5' from (select data->'cron'->'jobs'->'alerts' j from private.admin_snapshot) x));
+select pg_temp.ok('D9 a job that only sends a call: no time, and its answer', (select j->>'seconds' is null and j->>'call' = 'failed' from (select data->'cron'->'jobs'->'history-trim' j from private.admin_snapshot) x));
+-- 1,000 runs later the daily job is out of the window: what was known of it stays
+update private.admin_snapshot set at = at - interval '5 minutes', data = jsonb_set(data, '{cron,top}', '5');
+insert into cron.job_run_details (jobid, runid, status, start_time, end_time)
+select 1, 1000 + g, 'succeeded', now(), now() + interval '1 second' from generate_series(1, 10) g;
+update private.admin_snapshot set data = jsonb_set(data, '{cron,top}', '1000');
+select private.admin_snapshot_take();
+select pg_temp.ok('D10 a daily job keeps its last run', (select j->>'seconds' = '41.0' and j->>'status' = 'succeeded' from (select data->'cron'->'jobs'->'agg-minute-rollup' j from private.admin_snapshot order by at desc limit 1) x));
+select pg_temp.ok('D11 Overview', (select (x->'requests'->'days'->6->>'calls')::int >= 8 and (x->'requests'->'days'->7->>'calls')::int >= 7 and jsonb_array_length(x->'requests'->'days') = 8
+   and x->'requests'->'kinds' @> '[{"kind": "a712", "calls": 8, "ms": 100}]' and not x->'requests'->'kinds' @> '[{"kind": "poll_run"}]'
+   and x->'refused' @> jsonb_build_array(jsonb_build_object('email', 'anna@admin712.test'))
+   and x->'ending' @> jsonb_build_array(jsonb_build_object('email', 'ben@admin712.test')) and not x->'ending' @> jsonb_build_array(jsonb_build_object('email', 'testy@admin712.test'))
+   and x->'snapshot'->'cron' is null and x->'server'->>'growth' is null from public.admin_home() x), public.admin_home()::text);
+select pg_temp.ok('D12 System', (select x->'alarms' @> '[{"name": "cron:x712"}]' and not x->'alarms' @> '[{"name": "cron:y712"}]' and x->'feedback'->0->>'message' = 'hello 712'
+   and x->'snapshot'->'cron'->'jobs' ? 'alerts' from public.admin_system() x));
+
+-- E: growth a day, and the trim: an hour's rows, and the first of each of 8 days
+delete from private.admin_snapshot;
+insert into private.admin_snapshot (at, db_bytes, data)
+select g, pg_database_size(current_database()) - 8 * 10000000000, '{}' from generate_series(now() - interval '10 days', now() - interval '5 minutes', interval '5 minutes') g;
+select private.admin_snapshot_take();
+select pg_temp.ok('E1 kept: the last hour, and a row a day for 8 days', (select count(*) between 19 and 23 and min(at) >= now() - interval '8 days' from private.admin_snapshot),
+  (select count(*)::text || ' from ' || min(at) from private.admin_snapshot));
+select pg_temp.ok('E2 growth is known', (select (private.admin_server()->>'growth')::bigint between 9990000000 and 10010000000), private.admin_server()->>'growth');
+select pg_temp.ok('E3 the job is on the list pg_cron is given', pg_get_functiondef('private.schedule_jobs'::regproc) ~ $r$\('admin-snapshot', +'3-58/5 \* \* \* \*', +\$c\$select private.admin_snapshot_take\(\)\$c\$\)$r$);
+
+do $$
+declare r record; bad int := 0; n int := 0;
+begin
+  for r in select * from t_results order by t_results.n loop
+    n := n + 1;
+    if r.pass then raise notice 'ok   %', r.label; else bad := bad + 1; raise warning 'FAIL %: %', r.label, r.detail; end if;
+  end loop;
+  if bad > 0 then raise exception '% of % checks failed', bad, n; end if;
+  raise notice 'all % checks passed', n;
+end $$;
+rollback;

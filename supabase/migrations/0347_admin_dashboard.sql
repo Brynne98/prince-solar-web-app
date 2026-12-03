@@ -1,0 +1,345 @@
+-- SOLAR-712: the admin page's Overview and System. The numbers that take a scan are worked out every
+-- 5 minutes into one row (private.admin_snapshot); the page reads the last one. SunSynk requests are
+-- read from plants.brand_calls, already added up. Test users (private.test_users) and their plants are
+-- left out of the counts. Kept: the last hour's rows, and the first row of each of the last 8 UTC days
+-- for the database's growth.
+-- Going back: schedule_jobs' body in 0338, then call it; cron.unschedule('admin-snapshot'); drop the
+-- functions and the table.
+
+begin;
+
+create table private.admin_snapshot (
+  at       timestamptz primary key,
+  db_bytes bigint not null,
+  data     jsonb not null
+);
+alter table private.admin_snapshot enable row level security;
+revoke all on private.admin_snapshot from public, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION plants.calls_since(p_day date)
+ RETURNS TABLE(day date, kind text, calls bigint, failed bigint, ms bigint, ms_max integer)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- requests to the brands per day and type (a shared plant's count with their type), the same
+  -- failures as calls_on
+  select k.day, regexp_replace(k.kind, '^share:', ''), sum(k.calls)::bigint,
+         coalesce(sum(k.calls) filter (where k.result in ('429', '403_throttle', '5xx', 'network', 'timeout')), 0)::bigint,
+         sum(k.ms_total)::bigint, max(k.ms_max)
+    from plants.brand_calls k where k.day >= p_day and k.brand <> ''
+   group by 1, 2
+$function$;
+revoke all on function plants.calls_since(date) from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.admin_jobs(p_prev jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  top bigint;
+  seen bigint := coalesce((p_prev->>'top')::bigint, 0);
+  jobs jsonb;
+  reader jsonb;
+begin
+  -- plpgsql: a local stack has no pg_cron
+  if to_regclass('cron.job_run_details') is null then return null; end if;
+  select max(runid) into top from cron.job_run_details;
+  top := coalesce(top, 0);
+  if top < seen then seen := 0; end if;                 -- a restored copy numbers its runs again
+  -- the reader's own time: cron only waits and sends its calls
+  select jsonb_build_object('last', r.started, 'seconds', r.s, 'failed', r.failed) into reader
+    from (select min(p.started_at) started, round(extract(epoch from max(p.finished_at) - min(p.started_at))::numeric, 1) s,
+                 bool_or(p.error is not null) failed
+            from private.poll_runs p where p.minute > now() - interval '15 minutes'
+           group by p.minute having bool_and(p.finished_at is not null) order by p.minute desc limit 1) r;
+  -- the runs since the last snapshot by run number (500 back, for one still going then); a job with none
+  -- keeps what was known of it
+  with runs as (
+    select distinct on (r.jobid) r.jobid, r.start_time, r.end_time, r.status
+      from cron.job_run_details r
+     where r.runid > seen - 500 and r.status in ('succeeded', 'failed')
+     order by r.jobid, r.start_time desc
+  )
+  select coalesce(jsonb_object_agg(j.jobname, jsonb_build_object(
+           'schedule', j.schedule, 'active', j.active,
+           'last', case when r.jobid is null then p_prev->'jobs'->j.jobname->'last' else to_jsonb(r.start_time) end,
+           'status', case when r.jobid is null then p_prev->'jobs'->j.jobname->'status' else to_jsonb(r.status) end,
+           -- a job that waits or only sends a call: its work runs elsewhere and its time is not kept
+           'seconds', case when j.command ~ 'call_fn|reader_watch|reader_call|pg_sleep' then null
+                           when r.jobid is null then p_prev->'jobs'->j.jobname->'seconds'
+                           else to_jsonb(round(extract(epoch from r.end_time - r.start_time)::numeric, 1)) end,
+           -- and the answer to its last call
+           'call', c.outcome)), '{}')
+    into jobs
+    from cron.job j
+    left join runs r on r.jobid = j.jobid
+    left join lateral (
+      select case when bool_or(x.outcome <> 'ok') then 'failed' else 'ok' end as outcome
+        from (select distinct on (f.shard) f.outcome from private.fn_calls f
+               where f.outcome is not null
+                 and f.fn = substring(j.command from 'call_fn\(''([^/'']+)')
+                            || coalesce(':' || coalesce(substring(j.command from '"task":"(\w+)"'),
+                                                         substring(j.command from '''task'', ''(\w+)''')), '')
+                 and f.at > now() - interval '2 days'
+               order by f.shard, f.at desc) x) c on true;
+  return jsonb_build_object('top', top, 'jobs', jobs, 'reader', reader);
+end $function$;
+revoke all on function private.admin_jobs(jsonb) from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.admin_snapshot_take()
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  prev jsonb := (select s.data->'cron' from private.admin_snapshot s order by s.at desc limit 1);
+  today timestamptz := (now() at time zone plants.market_tz())::date::timestamp at time zone plants.market_tz();
+  d jsonb;
+  quiet jsonb;
+  n_plants int;
+  n_sending int;
+  hour bigint := extract(epoch from now() - interval '60 minutes')::bigint;
+begin
+  -- plants read now, and their last minute: none for 60 minutes is not sending (as email_sweep, SOLAR-772)
+  with mine as (
+    select p.id, p.vendor_id, min(up.plant_name) as name, min(up.user_id::text)::uuid as user_id
+      from plants.plant_info p join plants.user_plants up on up.plant_id = p.id
+     where up.share_gone_at is null
+       and not exists (select 1 from private.test_users t where t.user_id = up.user_id)
+     group by p.id, p.vendor_id
+  ), live as (
+    select x from billing.plants_read_now(array(select m.id from mine m), now()) x
+  ), last as (
+    select m.*, l.x is not null as live,
+           case when l.x is not null then (select a.ts from public.agg_minute a where a.plant_id = m.id order by a.ts desc limit 1) end as ts
+      from mine m left join live l on l.x = m.id
+  ), old as (select * from last where live and ts <= hour)
+  select (select count(*) from last), (select count(*) from last where live and ts > hour),
+         jsonb_build_object('n', (select count(*) from old), 'rows',
+           (select coalesce(jsonb_agg(jsonb_build_object('user', o.user_id, 'name', o.name, 'plant', o.vendor_id,
+                                                         'since', to_timestamp(o.ts)) order by o.ts desc), '[]')
+              from (select * from old order by ts desc limit 20) o))
+    into n_plants, n_sending, quiet;
+
+  d := jsonb_build_object(
+    'accounts', (select jsonb_build_object('n', count(*), 'week', count(*) filter (where u.created_at > now() - interval '7 days'))
+                   from auth.users u where not exists (select 1 from private.test_users t where t.user_id = u.id)),
+    'plants', jsonb_build_object('n', n_plants, 'sending', n_sending),
+    'quiet', quiet,
+    -- plans running now, and what they bring in a month; a yearly one counts a twelfth
+    'paying', (select jsonb_build_object('n', count(distinct s.account), 'month_minor',
+                 coalesce(round(sum((s.amount_minor + s.extra_places * s.extra_place_minor)
+                                    / case s.interval when 'year' then 12.0 else 1.0 end)), 0))
+                 from billing.subscriptions s join billing.accounts a on a.id = s.account
+                cross join lateral billing.account_status(s.account, now()) st
+                where s.status <> 'ended' and st.sub = s.id
+                  and not exists (select 1 from private.test_users t where t.user_id = a.user_id)),
+    'free', (select count(distinct g.account) from billing.grants g join billing.accounts a on a.id = g.account
+              where g.starts_at <= now() and (g.ends_at is null or g.ends_at > now())
+                and not exists (select 1 from private.test_users t where t.user_id = a.user_id)),
+    -- accounts made in the last 30 days, and how far each got
+    'funnel', (select jsonb_build_object(
+                 'signed_up', count(*),
+                 'linked', count(*) filter (where x.linked),
+                 'on_plan', count(*) filter (where x.ends <= now() and x.state in ('active', 'past_due')),
+                 'paid', count(*) filter (where x.paid))
+                 from (select a.trial_ends_at as ends, st.state,
+                              exists (select 1 from plants.user_plants up where up.user_id = u.id)
+                              or exists (select 1 from billing.seats se where se.account = a.id) as linked,
+                              exists (select 1 from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id
+                                       where i.account = a.id and pa.status = 'success' and pa.amount_minor > 0) as paid
+                         from auth.users u left join billing.accounts a on a.user_id = u.id
+                         left join lateral billing.account_status(a.id, now()) st on a.id is not null
+                        where u.created_at > now() - interval '30 days'
+                          and not exists (select 1 from private.test_users t where t.user_id = u.id)) x),
+    'messages', (select jsonb_build_object(
+                   'email', count(*) filter (where o.channel = 'email'), 'push', count(*) filter (where o.channel = 'push'),
+                   'bounced', (select count(*) from private.mail_blocked b where b.reason = 'bounced' and b.last_at >= today))
+                   from msg.outbox o where o.status = 'sent' and o.done_at >= today),
+    'connections', (select sum(b.numbackends) from pg_catalog.pg_stat_database b),
+    'connections_max', current_setting('max_connections')::int,
+    -- the biggest data: a parted table's days together
+    'tables', (select jsonb_agg(jsonb_build_object('name', x.name, 'bytes', x.bytes) order by x.bytes desc)
+                 from (select n.nspname || '.' || c.relname as name, sum(pg_catalog.pg_total_relation_size(p.relid))::bigint as bytes
+                         from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                        cross join lateral pg_catalog.pg_partition_tree(c.oid) p
+                        where c.relkind = 'p' and not c.relispartition and n.nspname in ('public', 'private', 'plants', 'billing', 'history', 'msg')
+                        group by 1
+                       union all
+                       select n.nspname || '.' || c.relname, pg_catalog.pg_total_relation_size(c.oid)
+                         from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                        where c.relkind = 'r' and not c.relispartition
+                          and n.nspname in ('public', 'private', 'plants', 'billing', 'history', 'msg', 'auth', 'cron', 'net')
+                       order by 2 desc limit 8) x),
+    -- errors of the last 24 hours; 'first' is the first in the 8 days they are kept
+    'errors', (select coalesce(jsonb_agg(jsonb_build_object('fn', e.fn, 'kind', e.kind, 'n', e.n, 'first', e.first, 'last', e.last,
+                                                            'sample', e.sample) order by e.last desc), '[]')
+                 from (select e.fn, e.kind, sum(e.n) filter (where e.at > now() - interval '24 hours') as n, min(e.at) as first, max(e.at) as last,
+                              (array_agg(e.sample order by e.at desc))[1] as sample
+                         from private.error_notes e where e.at > now() - interval '8 days'
+                        group by e.fn, e.kind having max(e.at) > now() - interval '24 hours'
+                        order by max(e.at) desc limit 20) e),
+    'cron', private.admin_jobs(prev));
+
+  insert into private.admin_snapshot (at, db_bytes, data) values (now(), pg_catalog.pg_database_size(current_database()), d)
+  on conflict (at) do nothing;
+  delete from private.admin_snapshot s
+   where s.at < now() - interval '8 days'
+      or (s.at < now() - interval '1 hour'
+          and exists (select 1 from private.admin_snapshot e where e.at < s.at and e.at >= date_trunc('day', s.at, 'UTC')));
+end $function$;
+revoke all on function private.admin_snapshot_take() from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.admin_server()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- the last snapshot's size and connections; growth a day, from the oldest row kept, once a day apart
+  select jsonb_build_object('at', l.at, 'bytes', l.db_bytes, 'connections', l.data->'connections', 'connections_max', l.data->'connections_max',
+           'growth', (select round((l.db_bytes - f.db_bytes) / (extract(epoch from l.at - f.at) / 86400))
+                        from (select * from private.admin_snapshot order by at limit 1) f where f.at <= l.at - interval '1 day'))
+    from (select * from private.admin_snapshot order by at desc limit 1) l
+$function$;
+revoke all on function private.admin_server() from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.admin_requests()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- the last 8 days' requests, today last; a day with no row was not counted
+  with t as (select (now() at time zone plants.market_tz())::date as d),
+       c as materialized (select k.* from t cross join lateral plants.calls_since(t.d - 7) k)
+  select jsonb_build_object(
+    'days', (select jsonb_agg(jsonb_build_object('day', g::date, 'calls', (select sum(c.calls) from c where c.day = g::date)) order by g)
+               from t cross join lateral generate_series(t.d - 7, t.d, interval '1 day') g),
+    'failed', (select coalesce(sum(c.failed), 0) from c, t where c.day > t.d - 7),
+    'slowest_ms', (select max(c.ms_max) from c, t where c.day = t.d),
+    'kinds', (select coalesce(jsonb_agg(jsonb_build_object('kind', c.kind, 'calls', c.calls, 'ms', round(c.ms::numeric / nullif(c.calls, 0)))
+                                        order by c.calls desc, c.kind), '[]') from c, t where c.day = t.d - 1))
+$function$;
+revoke all on function private.admin_requests() from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_home()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  perform private.require_admin();
+  return jsonb_build_object(
+    'now', now(),
+    'snapshot', (select s.data - 'cron' - 'tables' - 'errors' from private.admin_snapshot s order by s.at desc limit 1),
+    'server', private.admin_server(),
+    'requests', private.admin_requests(),
+    -- live, so a plan given or a payment made shows at once
+    'refused', (select coalesce(jsonb_agg(jsonb_build_object('user', u.id, 'email', u.email, 'since', s.past_due_since) order by s.past_due_since desc), '[]')
+                  from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id
+                 where s.status = 'past_due' and (billing.account_status(a.id, now())).state = 'past_due'
+                   and not exists (select 1 from private.test_users t where t.user_id = u.id)),
+    'ending', (select coalesce(jsonb_agg(jsonb_build_object('user', u.id, 'email', u.email, 'ends', g.ends_at) order by g.ends_at), '[]')
+                 from billing.grants g join billing.accounts a on a.id = g.account join auth.users u on u.id = a.user_id
+                where g.starts_at <= now() and g.ends_at > now() and g.ends_at <= now() + interval '7 days'
+                  and not exists (select 1 from private.test_users t where t.user_id = u.id)));
+end $function$;
+revoke all on function public.admin_home() from public, anon;
+grant execute on function public.admin_home() to authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_system()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  perform private.require_admin();
+  return jsonb_build_object(
+    'now', now(),
+    'snapshot', (select jsonb_build_object('cron', (s.data->'cron') - 'top', 'tables', s.data->'tables', 'errors', s.data->'errors')
+                   from private.admin_snapshot s order by s.at desc limit 1),
+    'server', private.admin_server(),
+    'requests', private.admin_requests(),
+    'alarms', (select coalesce(jsonb_agg(jsonb_build_object('name', c.name, 'since', c.since) order by c.since desc), '[]')
+                 from private.job_checks c where c.failing),
+    'feedback', (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'at', f.created_at, 'user', u.id, 'email', u.email,
+                                                              'message', f.message, 'image', f.has_image) order by f.id desc), '[]')
+                   from (select * from private.feedback order by id desc limit 20) f left join auth.users u on u.id = f.user_id),
+    'done', private.admin_done());
+end $function$;
+revoke all on function public.admin_system() from public, anon;
+grant execute on function public.admin_system() to authenticated;
+
+CREATE OR REPLACE FUNCTION private.schedule_jobs()
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_temp'
+AS $function$
+declare j record;
+begin
+  -- pg_cron keys a job by name and user: run as anyone else, every job would be made twice
+  if current_user <> 'postgres' then
+    raise exception 'run private.schedule_jobs() as postgres, not %', current_user using errcode = '42501';
+  end if;
+  -- Off :00 and :30 (SOLAR-711): the edge platform is crowded at round minutes, and the reader's
+  -- minute starts there. Every-minute jobs stay; jobs every 5 or 15 minutes, hourly or daily, don't
+  -- start on a multiple of 5.
+  for j in select * from (values
+    ('agg-minute-rollup',    '40 4 * * *',         $c$select private.agg_minute_rollup(31)$c$),
+    ('alerts',               '* * * * *',          $c$select private.alerts_minute()$c$),
+    ('plant-check',          '* * * * *',          $c$select private.plant_checks()$c$),
+    ('plant-now',            '* * * * *',          $c$call plants.now_due_run()$c$),
+    ('plant-sync',           '* * * * *',          $c$select private.call_fn('plant-jobs', '{"task":"sync"}', 55000)$c$),
+    ('temps',                '* * * * *',          $c$select private.call_fn('history', '{"task":"temps"}', 55000)$c$),
+    ('billing-delete',       '4-59/5 * * * *',     $c$select billing.delete_due()$c$),
+    -- every 3 minutes, 04:01-05:58 UTC (40 calls; was 24 every 5): at 5-10 s a charge one call starts
+    -- about 175, so 5,000 due renewals fit one window. 3 minutes, not 2: a call ends inside 150 s, so
+    -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
+    ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
+    -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
+    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000)$c$),
+    ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
+    ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
+    ('history-check',        '6 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
+    -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)
+    ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
+    ('history-totals',       '15 2 * * *',         $c$select history.totals_queue()$c$),
+    ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
+    ('grid-off',             '10 4 * * *',         $c$select private.grid_off_update_all()$c$),
+    ('history-delete',       '* * * * *',          $c$call private.history_delete_run()$c$),
+    ('history-delete-slow',  '7-59/15 * * * *',    $c$call private.history_delete_check()$c$),
+    -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
+    ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
+    ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
+    ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
+    ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000)$c$),
+    ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),
+    -- SOLAR-757: error reports over 364 days
+    ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
+    -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
+    ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),
+    ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),
+    -- the next minute's calls at 50 s, ahead of the round-minute crowd (SOLAR-711)
+    ('reader',               '* * * * *',          $c$call private.reader_call_minute()$c$)
+  ) t(name, sched, cmd) loop
+    perform cron.schedule(j.name, j.sched, j.cmd);   -- by name: an existing job is updated in place
+  end loop;
+  -- the names before SOLAR-681 R16: gone, so no job runs twice
+  perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
+end $function$;
+
+-- the job: run as postgres, where pg_cron is
+do $$ begin
+  if current_user = 'postgres' and exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform private.schedule_jobs();
+  end if;
+end $$;
+
+commit;
