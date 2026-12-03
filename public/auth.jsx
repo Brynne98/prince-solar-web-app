@@ -561,7 +561,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
         if (error) throw error;
         window.track('sign_in_done', { method: 'password' });
       } else if (mode === 'signup') {
-        if (link) markLinkSignUp();
+        markLinkSignUp();
         const { data, error } = await sb.auth.signUp({ email: addr, password, options: { emailRedirectTo: SITE_URL, captchaToken,
           // the email may be opened on another device (SOLAR-768)
           ...(planToken() ? { data: { plan_link: planToken() } } : {}) } });
@@ -616,7 +616,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
     {busy === 'google' && <div className="auth-wait"><span className="auth-spin" aria-hidden="true" />Signing in with Google…</div>}
     <div hidden={busy === 'google'}>
       <GoogleSignIn
-        onStart={() => { if (link) markLinkSignUp(); setBusy('google'); setBad({}); }}
+        onStart={() => { markLinkSignUp(); setBusy('google'); setBad({}); }}
         onDone={(error) => { if (error) { showError(error); setBusy(false); } }} />
     </div>
   </>);

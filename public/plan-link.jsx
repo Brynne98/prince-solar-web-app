@@ -43,13 +43,13 @@ const carried = (user) => {
   const t = user.user_metadata?.plan_link;
   try { return t && localStorage.getItem(DONE) !== t.slice(0, 8) ? t : null; } catch { return t; }
 };
-// the sign-in came from the link's own screen, not from another tab or before
+// the sign-in came from this page's own form, not from another tab or before
 let signingUp = false;
 export const markLinkSignUp = () => { signingUp = true; };
 // made by this very sign-in (Google)
 const justMade = (u) => {
   const last = Date.parse(u.last_sign_in_at);
-  return Math.abs(last - Date.parse(u.created_at)) < 60000 && Math.abs(Date.now() - last) < 600000;
+  return Math.abs(last - Date.parse(u.created_at)) < 5000 && Math.abs(Date.now() - last) < 600000;
 };
 
 const HouseIcon = () => (
@@ -84,6 +84,8 @@ export function usePlanLink(on) {
     let alive = true;
     fetchPlanLink(token).catch(() => null).then(link => {
       if (!alive) return;
+      // kept from before and over: gone, nothing said
+      if (link && link.status !== 'open' && !opened) dropPlanToken();
       if (link) window.track('plan_link_opened', { status: link.status, plan: link.plan, months: link.months, signed_in: false });
       setState({ loading: false, link });
     });
