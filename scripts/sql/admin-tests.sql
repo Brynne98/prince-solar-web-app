@@ -121,6 +121,18 @@ select pg_temp.ok('C9 each is recorded, with who did it', (select array_agg(kind
    and bool_and(actor = 'admin:' || pg_temp.uid('boss')) from billing.account_events where account = pg_temp.acct('ben') and kind like 'given%'));
 select pg_temp.ok('C10 and shown: on the person and on System', (select jsonb_array_length(x->'done') = 3 and x->'done'->0->>'kind' = 'given_plan_end' from public.admin_person(pg_temp.uid('ben')) x)
    and (select x->'done'->0->>'email' = 'ben@admin712.test' from public.admin_system() x));
+-- C10b: what was done to a link, old or new (one transaction, one time: ben's three rows come first), is on System, and on no person
+select pg_temp.be('boss');
+do $$ declare o uuid := gen_random_uuid(); n uuid := gen_random_uuid(); m uuid := gen_random_uuid(); begin
+  perform public.admin_link_make(o, 'Old 712', 'family', 3, 30);
+  for i in 1..25 loop perform public.admin_link_make(gen_random_uuid(), 'New 712 ' || i, 'home', 6, 7); end loop;
+  perform public.admin_link_copy(o);
+  perform public.admin_link_cancel(o);
+  perform public.admin_link_again(n, o, null);
+end $$;
+select pg_temp.ok('C10b a copy, the cancel of an older link and a link made again are shown, newest first', (select (select array_agg(e->>'kind' order by i) from jsonb_array_elements(x->'done') with ordinality t(e, i) where i between 4 and 6) = array['link_again', 'link_cancel', 'link_copy']
+   and x->'done'->4->>'name' = 'Old 712' and x->'done'->4->>'plan' = 'Family' and x->'done'->4->>'months' = '3' and jsonb_array_length(x->'done') = 20 from public.admin_system() x), (public.admin_system()->'done')::text);
+select pg_temp.ok('C10c and on no person', not exists (select 1 from jsonb_array_elements(public.admin_person(pg_temp.uid('ben'))->'done') e where e->>'kind' like 'link%'));
 select pg_temp.ok('C11 3, 6 or 12 months only', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 7, 2)', pg_temp.uid('ben'))) = '3, 6 or 12 months');
 select pg_temp.ok('C12 a person with no account', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2)', gen_random_uuid())) = 'They open the app once first');
 -- a plan with no end date: ended too
