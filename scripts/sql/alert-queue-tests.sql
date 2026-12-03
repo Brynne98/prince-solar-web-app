@@ -68,7 +68,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- F3 "No readings" waits 30 min after reading starts again (before F2: F2 turns
+-- F3 "No readings" waits 60 min after reading starts again (before F2: F2 turns
 -- SunSynk "down", which stops this check).
 -- ---------------------------------------------------------------------------
 create function pg_temp.quiet(p_plant bigint, p_started timestamptz) returns void language sql as $$
@@ -109,11 +109,11 @@ begin
   perform pg_temp.ok('F3 restart: "No readings" counts from now', pg_temp.started(pg_temp.pid(990064601)) = pg_temp.ep(now()),
     pg_temp.started(pg_temp.pid(990064601))::text);
   perform public.email_sweep();
-  perform pg_temp.ok('F3 restart: no "No readings" in the first 30 min', not pg_temp.stale_sent(pg_temp.pid(990064601)));
-  -- control: the same plant 31 minutes on does alert
-  update private.plant_alert_state set started_at = pg_temp.ep(pg_temp.ago('31 minutes')) where plant_id = pg_temp.pid(990064601);
+  perform pg_temp.ok('F3 restart: no "No readings" in the first 60 min', not pg_temp.stale_sent(pg_temp.pid(990064601)));
+  -- control: the same plant 63 minutes on does alert
+  update private.plant_alert_state set started_at = pg_temp.ep(pg_temp.ago('63 minutes')) where plant_id = pg_temp.pid(990064601);
   perform public.email_sweep();
-  perform pg_temp.ok('F3 control: after 30 min it alerts', pg_temp.stale_sent(pg_temp.pid(990064601)));
+  perform pg_temp.ok('F3 control: after 60 min it alerts', pg_temp.stale_sent(pg_temp.pid(990064601)));
 
   -- a grant on an ended account
   perform billing.set_chosen_plants(g, pg_temp.pids('{990064611}'), pg_temp.ago('20 days'));
@@ -122,7 +122,7 @@ begin
   perform pg_temp.ok('F3 grant: "No readings" counts from now', pg_temp.started(pg_temp.pid(990064611)) = pg_temp.ep(now()),
     pg_temp.started(pg_temp.pid(990064611))::text);
   perform public.email_sweep();
-  perform pg_temp.ok('F3 grant: no "No readings" in the first 30 min', not pg_temp.stale_sent(pg_temp.pid(990064611)));
+  perform pg_temp.ok('F3 grant: no "No readings" in the first 60 min', not pg_temp.stale_sent(pg_temp.pid(990064611)));
 
   -- a new seat while the account reads: only the new plant starts again
   perform billing.set_chosen_plants(c, pg_temp.pids('{990064621}'), pg_temp.ago('1 day'));

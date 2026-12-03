@@ -3173,7 +3173,7 @@ const NOTIF_GROUPS = [
     ['grid', 'Grid'],
     ['battery', 'Battery', 'Hot or uneven'],
     ['panels', 'Panels', 'A string stops'],
-    ['readings', 'Readings', 'No data for 30 min'],
+    ['readings', 'Readings', 'No data for 60 min'],
     ['sunsynk', 'SunSynk', 'SunSynk is down']] },
   { label: 'Reports', rows: [
     ['weekly', 'Weekly'],

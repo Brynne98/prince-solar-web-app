@@ -15,6 +15,7 @@ declare
   r record;
   n_stale int := 0;
   n_rep int := 0;
+  rd_plant bigint[]; rd_at bigint[];
 begin
   -- Each brand's cloud on its own (R17): one brand's outage never mutes another's alerts. A
   -- login counts when poll tried it in the last 10 minutes; it is failing when its last try
@@ -116,28 +117,37 @@ begin
    where (rd.ts is not null or d.plant_id is null)
   on conflict do nothing;
 
-  -- No readings (SOLAR-727): two uploads missed, counted from the minute the newest reading
-  -- reached us (new_ts): 2 x the upload pace + 1 min for the poll (3 min for a 1-minute
-  -- logger, 11 for a 5-minute one, 11 while the pace is unknown). The whole plant goes by its
-  -- slowest logger; one logger quiet beside the others by its own pace, below. Was 30 min. Only
-  -- while poll still tries a login on it (ours not running is not the inverter going quiet),
-  -- and not during an outage of the plant's brand (that has its own message) nor for that
-  -- long after one. A plant started again gets that long from the start (0174).
+  -- No readings (SOLAR-772): 60 minutes with no newer upload saved, for the plant or one inverter,
+  -- the same for every upload pace. The 60 end at the last finished minute, never this run's clock:
+  -- the plant's last alert step (stepped_ts), or the last good try of the login that reads it, one
+  -- minute back as the mark can land in the next (a plant whose loggers answer without an upload
+  -- time saves no row, so its step stops). The saved readings themselves are asked, so one whose step
+  -- has not run counts. Only while the brand answers that login (poll_jobs_v2's pick), not during
+  -- an outage of the brand (that has its own message), nor for 60 minutes after one or after the
+  -- plant started again (0174).
   begin
+    if exists (select 1 from private.plant_alert_state x where not x.stale and coalesce(x.new_ts, x.last_dev) <= now_s - 3600)
+       or exists (select 1 from private.inverter_alert_state x where not x.stale and coalesce(x.new_ts, x.last_dev) <= now_s - 3600) then
+      select array_agg(k.plant), array_agg(extract(epoch from date_trunc('minute', a.last_try_at))::bigint - 60) into rd_plant, rd_at
+        from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes(now()) x
+               order by x.plant, x.via_share, x.since, x.lane) k
+        join plants.login_info a on a.id = k.lane
+       where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes';
+    end if;
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
-       cross join lateral (select 2 * coalesce(max(i.upload_s), 300) + 60 as lim
-                             from private.inverter_alert_state i where i.plant_id = s.plant_id) w
-       where not s.stale and coalesce(s.new_ts, s.last_dev) < now_s - w.lim
-         and not coalesce(s.started_at between now_s - w.lim and now_s, false)   -- 0174
+        join unnest(rd_plant, rd_at) as t(plant, at) on t.plant = s.plant_id
+       cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
+       where not s.stale and coalesce(s.new_ts, s.last_dev) <= w.since
+         and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(s.plant_id)) > s.last_dev
+                             from public.readings x where x.plant_id = s.plant_id and x.ts > w.since
+                              and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
+         and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
          and not private.readings_said_elsewhere(s.plant_id)
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(s.plant_id) and not bs.down
-                        and (bs.up_at is null or bs.up_at < now() - make_interval(secs => w.lim)))
-         and exists (select 1 from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
-                      where pu.plant_id = s.plant_id and a.status = 'ok' and a.last_try in ('ok', 'vendor')
-                        and a.last_try_at > now() - interval '3 minutes')
+                        and (bs.up_at is null or bs.up_at <= to_timestamp(w.since)))
        for update of s skip locked
     loop
       update private.plant_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.last_dev,
@@ -147,24 +157,27 @@ begin
         jsonb_build_object('since', r.last_dev));
       n_stale := n_stale + 1;
     end loop;
-    -- One inverter quiet (same count, its own pace) while another on the plant still reports (0119).
-    -- An inverter no longer on the plant is left alone.
+    -- One inverter quiet while another on the plant still reports (0119), so the plant's steps go on
+    -- and stepped_ts is the clock. An inverter no longer on the plant is left alone.
     for r in
       select i.plant_id, i.sn, i.last_dev, coalesce(nullif(m.alias, ''), 'Inverter ' || i.sn) as inverter
         from private.inverter_alert_state i
         join private.plant_alert_state s on s.plant_id = i.plant_id
+        join unnest(rd_plant) as t(plant) on t.plant = i.plant_id
         left join plants.meta_info m on m.sn = i.sn
-       where not i.stale and coalesce(i.new_ts, i.last_dev) < now_s - (2 * coalesce(i.upload_s, 300) + 60)
-         and not coalesce(s.started_at between now_s - (2 * coalesce(i.upload_s, 300) + 60) and now_s, false)   -- 0174
+       cross join lateral (select s.stepped_ts - 3600 as since) w
+       where not i.stale and coalesce(i.new_ts, i.last_dev) <= w.since
+         and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
+         and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(i.plant_id)) > i.last_dev
+                             from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since
+                              and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
+         and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          and not private.readings_said_elsewhere(i.plant_id)
-         and not s.stale and coalesce(s.new_ts, s.last_dev) >= now_s - 900
+         and not s.stale and coalesce(s.new_ts, s.last_dev) >= s.stepped_ts - 900
          and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(i.plant_id) and not bs.down
-                        and (bs.up_at is null or bs.up_at < now() - make_interval(secs => 2 * coalesce(i.upload_s, 300) + 60)))
-         and exists (select 1 from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
-                      where pu.plant_id = i.plant_id and a.status = 'ok' and a.last_try in ('ok', 'vendor')
-                        and a.last_try_at > now() - interval '3 minutes')
+                        and (bs.up_at is null or bs.up_at <= to_timestamp(w.since)))
        for update of i skip locked
     loop
       update private.inverter_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.sn || ':' || r.last_dev,

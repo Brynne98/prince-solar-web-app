@@ -277,9 +277,9 @@ select pg_temp.gap('strings: an input broken before it ever made power is report
   'by design since SOLAR-188: an input that never made 200 W is never checked');
 
 -- ---- No readings (logger_stale, email_sweep) --------------------------------------------
--- SOLAR-727: two uploads missed, counted from the minute the newest reading reached us:
--- 2 x the inverter's upload pace + 1 min (3 min for a 1-minute logger, 11 for a 5-minute
--- one). Back on the first new reading.
+-- SOLAR-772: 60 minutes, whatever the upload pace, counted from the minute the newest reading
+-- reached us to the last finished minute. Back on the first new reading. The edges of the 60
+-- are in no-readings-tests.sql.
 -- The local database may be in an outage left by an earlier run (plants.brand_state):
 -- email_sweep sends no No readings during one. Start from none.
 update plants.brand_state set down = false, up_at = null, clear_since = null;
@@ -296,18 +296,18 @@ $$;
 -- until it stopped (stop: minutes before now): its rows carry the old upload in between.
 create function pg_temp.dev(ts bigint, n int, stop int) returns bigint language sql as
   $$ select pg_temp.now_k((stop + (greatest((pg_temp.now_k(0) - ts) / 60, stop) - stop + n - 1) / n * n)::int) - 20 $$;
--- 9001: master every minute until now; slave every 5 minutes, last at 15 minutes back.
--- 9006: master every minute, last 4 minutes back; slave every 5 minutes, last 10 back.
--- 9007: one logger, every minute, last 4 minutes back. Its clock runs 5 minutes behind,
+-- 9001: master every minute until now; slave every 5 minutes, last at 62 minutes back.
+-- 9006: master every minute, last 62 minutes back; slave every 5 minutes, last 10 back.
+-- 9007: one logger, every minute, last 62 minutes back. Its clock runs 5 minutes behind,
 -- which must not count: the wait runs from when its reading reached us.
 do $$ declare ts bigint; begin
-  for back in reverse 60..0 loop
+  for back in reverse 80..0 loop
     ts := pg_temp.now_k(back);
     perform pg_temp.r_at(9001, ts, 'M', 239.3, pg_temp.dev(ts, 1, 0));
-    perform pg_temp.r_at(9001, ts, 'S', 238.7, pg_temp.dev(ts, 5, 15));
-    perform pg_temp.r_at(9006, ts, 'M', 239.3, pg_temp.dev(ts, 1, 4));
+    perform pg_temp.r_at(9001, ts, 'S', 238.7, pg_temp.dev(ts, 5, 62));
+    perform pg_temp.r_at(9006, ts, 'M', 239.3, pg_temp.dev(ts, 1, 62));
     perform pg_temp.r_at(9006, ts, 'S', 239.3, pg_temp.dev(ts, 5, 10));
-    perform pg_temp.r_at(9007, ts, 'M', 239.3, pg_temp.dev(ts, 1, 4) - 300);
+    perform pg_temp.r_at(9007, ts, 'M', 239.3, pg_temp.dev(ts, 1, 62) - 300);
     perform pg_temp.step_at(ts);
   end loop;
 end $$;
@@ -317,18 +317,18 @@ select pg_temp.eq('no readings: a 1-minute logger''s pace is learnt from its upl
   (select upload_s from private.inverter_alert_state where sn = '9001M'), 60);
 select pg_temp.logins('ok', now(), now());
 select public.email_sweep();
-select pg_temp.eq('no readings: a 5-minute slave 15 minutes quiet beside a live master sends one email',
+select pg_temp.eq('no readings: a 5-minute slave 62 minutes quiet beside a live master sends one email',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9001) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9001S'), 1);
 select pg_temp.eq('no readings: its email says the slave''s last reading',
-  (select (data->>'since')::bigint from public.email_queue where plant_id = pg_temp.pid(9001) and kind = 'logger_stale'), pg_temp.dev(pg_temp.now_k(0), 5, 15));
+  (select (data->>'since')::bigint from public.email_queue where plant_id = pg_temp.pid(9001) and kind = 'logger_stale'), pg_temp.dev(pg_temp.now_k(0), 5, 62));
 select pg_temp.eq('no readings: a live plant sends no plant-wide email', pg_temp.sent(9001, 'logger_stale'), 1);
-select pg_temp.eq('no readings: a 1-minute logger 4 minutes quiet beside a 5-minute one sends one email for it',
+select pg_temp.eq('no readings: a 1-minute logger 62 minutes quiet beside a 5-minute one sends one email for it',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9006M'), 1);
-select pg_temp.eq('no readings: the plant goes by its slowest logger: no plant-wide email',
+select pg_temp.eq('no readings: the plant still reports through the other logger: no plant-wide email',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and not data ? 'inverter'), 0);
 select pg_temp.eq('no readings: a 5-minute logger 10 minutes quiet sends nothing',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9006S'), 0);
-select pg_temp.eq('no readings: a plant whose 1-minute logger is 4 minutes quiet sends one email', pg_temp.sent(9007, 'logger_stale'), 1);
+select pg_temp.eq('no readings: a plant whose 1-minute logger is 62 minutes quiet sends one email', pg_temp.sent(9007, 'logger_stale'), 1);
 select pg_temp.eq('no readings: a plant quiet as a whole sends no per-inverter email as well',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9007) and kind = 'logger_stale' and data ? 'inverter'), 0);
 select public.email_sweep();
@@ -367,6 +367,7 @@ select billing.set_chosen_plants((select id from billing.accounts where user_id 
 -- Since 0277 stopping queues its history for deletion and refuses a re-choose until it is done:
 -- the delete run has finished.
 delete from private.history_delete_queue where plant_id = pg_temp.pid(9006);
+delete from public.readings where plant_id = pg_temp.pid(9006);
 update private.plant_alert_state set last_dev = pg_temp.now_k(120), new_ts = pg_temp.now_k(120), stale = false where plant_id = pg_temp.pid(9006);
 update private.inverter_alert_state set last_dev = pg_temp.now_k(120), new_ts = pg_temp.now_k(120), stale = false where plant_id = pg_temp.pid(9006);
 select billing.set_chosen_plants((select id from billing.accounts where user_id = '00000000-0000-0000-0000-000000009006'),
@@ -381,20 +382,19 @@ update private.plant_alert_state set last_dev = pg_temp.now_k(0) - 30, new_ts = 
 update private.inverter_alert_state set last_dev = pg_temp.now_k(0) - 30, new_ts = pg_temp.now_k(0) where plant_id = pg_temp.pid(9006) and sn = '9006M';
 select public.email_sweep();
 select pg_temp.eq('no readings: an inverter not heard from since a minute-old start sends nothing', pg_temp.sent(9006, 'logger_stale'), 0);
--- 12 minutes after the start (now() is fixed in a transaction, so the start is back-dated):
--- over the slave's 11.
-update private.plant_alert_state set started_at = started_at - 720 where plant_id = pg_temp.pid(9006);
+-- 61 minutes after the start (now() is fixed in a transaction, so the start is back-dated)
+update private.plant_alert_state set started_at = started_at - 3660 where plant_id = pg_temp.pid(9006);
 select public.email_sweep();
-select pg_temp.eq('no readings: a 5-minute slave quiet 12 minutes after the start sends one email',
+select pg_temp.eq('no readings: a 5-minute slave quiet 61 minutes after the start sends one email',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and data->>'inverter' = 'Inverter 9006S'), 1);
--- the whole plant: its slowest logger is 5-minute, so 11 minutes
-update private.plant_alert_state set last_dev = pg_temp.now_k(31), new_ts = pg_temp.now_k(10) where plant_id = pg_temp.pid(9006);
+-- the whole plant
+update private.plant_alert_state set last_dev = pg_temp.now_k(31), new_ts = pg_temp.now_k(50) where plant_id = pg_temp.pid(9006);
 select public.email_sweep();
-select pg_temp.eq('no readings: a plant with a 5-minute logger 10 minutes quiet sends no plant-wide email',
+select pg_temp.eq('no readings: a plant 50 minutes quiet sends no plant-wide email',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and not data ? 'inverter'), 0);
-update private.plant_alert_state set new_ts = pg_temp.now_k(12) where plant_id = pg_temp.pid(9006);
+update private.plant_alert_state set new_ts = pg_temp.now_k(62) where plant_id = pg_temp.pid(9006);
 select public.email_sweep();
-select pg_temp.eq('no readings: a plant 12 minutes quiet after the start sends one email, with its last reading',
+select pg_temp.eq('no readings: a plant 62 minutes quiet after the start sends one email, with its last reading',
   (select count(*)::int from public.email_queue where plant_id = pg_temp.pid(9006) and kind = 'logger_stale' and not data ? 'inverter'
       and (data->>'since')::bigint = pg_temp.now_k(31)), 1);
 

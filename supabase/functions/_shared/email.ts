@@ -597,7 +597,7 @@ export function report(r: Report): Email {
 //                over 200 W; every used string on one inverter is one email, "Strings 1 and 2" (0231)
 //  string_back   voltage for 15 min with no dead sample, after a string_dead (0151)
 //  logger_stale  no new reading for the whole plant, or from one inverter while the others
-//                report (inverter set), for 30 min
+//                report (inverter set), for 60 min (SOLAR-772)
 //  logger_back   readings fresh again, after a logger_stale went out
 // The words are in text.ts (alertMail, SOLAR-645), shared with the app's alert list and the
 // pop-ups; this lays them out. Times come formatted; day: "today", or the date when the alert
