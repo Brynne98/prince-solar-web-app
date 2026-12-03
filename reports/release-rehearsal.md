@@ -203,7 +203,8 @@ From 9ab8f9b3 (frozen: source of R-A to R-D). Local only.
 
 | Step | Commit | npm test / test:state / test:deno |
 |---|---|---|
-| R-E: SOLAR-769 | bce0db4e | 0 / 0 / 0 |
+| R-E: SOLAR-769 (e16ec8c0) | bce0db4e | 0 / 0 / 0 |
+| R-E again: SOLAR-769 (57c5516e), on top of R-F | be8b22c4 | 0 / 0 / 0 at 03:19 SAST |
 | R-F: SOLAR-767 (0338, 0339, 0340 now 0340, 0341, 0342) | 652bdcd4 | 0 / 1 / 0: the test file's two ends merged wrong, mine; fixed in the next |
 | Review fixes | 022f4068 | 0 / 0 / 0 |
 
@@ -247,7 +248,7 @@ Wording that doesn't match yet (nothing changed):
 ## Releases
 
 ### R-E (SOLAR-769)
-- Ships: the pages take the plant's day from the server's time and its zone; an empty graph at midnight on every device. Page only.
+- Ships (57c5516e): the pages take the plant's day from the server's time and its zone; an empty graph at midnight on every device; a reading's time and age from the server's time and the plant's zone on every screen, the offline page too. Page only.
 - Order: after R-A (it draws on 753's page). `npm run release` needs no function or migration. Own release, or with any page-only one. Can join R-A if R-A is not out yet; not R-C.
 - Old page + new backend and the reverse: nothing on the server changes.
 - Check: Live, Solar, Grid, Home open with no console error; a device 3 hours off shows the plant's day; real midnight by eye.
@@ -267,7 +268,7 @@ Wording that doesn't match yet (nothing changed):
 
 Fixed: a refund handed to an old function between 0335 and 0337 had no hold (0337); a late cancel of an unpaid first charge cleared a newer paid plan's drops (767, 0342, test GB90).
 **Must also go on 9ab8f9b3: the 0337 change in 022f4068** (the hold at its end). Proved by hand: a row made between 0335 and 0337 could be claimed at once before; now not for 10 minutes, and it is asked first. No suite can cut a migration there.
-Not fixed: an old function with the new page (R-F above). A new function on main's database leaves a card check's refund unsent until the database goes forward (database rollback is not a path). One account deleted at the second the job reads its plan makes that run fail whole; the next is 3 minutes later (on main too). Optional, 769: Grid, Live and Solar tiles still use the device clock for an old reading's date.
+Not fixed: an old function with the new page (R-F above). A new function on main's database leaves a card check's refund unsent until the database goes forward (database rollback is not a path). One account deleted at the second the job reads its plan makes that run fail whole; the next is 3 minutes later (on main too). Optional, 769: Grid, Live and Solar tiles used the device clock for an old reading's date; 57c5516e says it fixes that (not reviewed here).
 
 ## Not proven
 
@@ -290,6 +291,6 @@ t3/release-rehearsal is a5a38e60: 9ab8f9b3 plus only the four 0337 lines of 022f
 | Billing mock | exit 0, 122 |
 | Refund gap, main's function, new database | exit 0, 4 |
 | Refund gap, new function, main's database, then migrated | exit 0, 8 |
-| Billing stress 500 and 5,000 | STRESS3 |
+| Billing stress 500 and 5,000 | exit 0, 17 pass |
 
 Where the second part says 9ab8f9b3 is frozen or must get the 0337 lines: done, read a5a38e60. Legal lines for 767, drafted, not on the pages: reports/solar-767-legal-lines.md.
