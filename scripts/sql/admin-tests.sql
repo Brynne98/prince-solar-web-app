@@ -204,6 +204,7 @@ insert into billing.subscriptions (account, plan, currency, interval, amount_min
 select pg_temp.acct('lapsed'), 'home', 'ZAR', 'month', 9900, 'past_due', now() - interval '60 days', 1, now() - interval '30 days', now() + interval '1 day', now() - interval '29 days';
 select pg_temp.ok('D4b free weeks: two, soonest end first', pg_temp.up('free_week') = 2 and (select x->>'total' = '2'
   and x->'people'->0->>'email' = 'w2@admin712.test' and x->'people'->1->>'email' = 'w1@admin712.test' from public.admin_people('@admin712', 'free_week') x), public.admin_people('@admin712', 'free_week')::text);
+select pg_temp.ok('D4i a plan that ends later shows that end', (select (x->'people'->0->'plan'->>'ends')::timestamptz = now() + interval '1 day' from public.admin_people('later@admin712', 'paying') x));
 select pg_temp.ok('D4c ended: a week over, and a refused plan past its last day', pg_temp.up('ended') = 2 and pg_temp.up('refused') = 1 and pg_temp.up('paying') = 2);
 select pg_temp.ok('D4d the groups are what account_status says, for everyone', not exists (
   select 1 from private.admin_states(true) s left join lateral billing.account_status(s.account, now()) st on s.account is not null
