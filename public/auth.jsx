@@ -34,7 +34,7 @@ import React from 'react';
 import { SaveToast, toast } from './app.jsx';
 import { BusyButton } from './components.jsx';
 import { pushTurnOff } from './data.jsx';
-import { DeadPlanLink, PlanGift, PlanLinkGate, linkInAddress, markLinkSignUp, planToken, usePlanLink } from './plan-link.jsx';
+import { DeadPlanLink, PlanGift, PlanLinkGate, linkOpened, markLinkSignUp, planToken, usePlanLink } from './plan-link.jsx';
 import { sb, SESSION_KEY } from './sb.js';
 // Where emailed links (confirmation, password reset) bring the user back to.
 const SITE_URL = location.origin + location.pathname.replace(/\/[^/]*$/, '/');
@@ -626,7 +626,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
       <AuthCard title={copy.h} sub={copy.p} onSubmit={submit} noValidate busy={busy}>
         {/* Google first on sign-in and sign-up (SOLAR-118): one tap, and no confirmation
             email to wait for. */}
-        {link && (mode === 'signin' || mode === 'signup') && <PlanGift link={link} />}
+        {link && (mode === 'signup' || (mode === 'signin' && linkOpened())) && <PlanGift link={link} />}
         {(mode === 'signin' || mode === 'signup') && (<>
           {googleButton}
           <div className="login-or"><span>or with email</span></div>
@@ -702,9 +702,10 @@ export function AuthGate({ children, fallback = null }) {
   // ?signup (the showcase's Try it free and plan buttons) opens Create an account
   // A confirm or reset link shows its button even over another signed-in account (SOLAR-586).
   if (asked) {
-    if (plan.loading) return <div className="login-wrap" />;
-    if (plan.link && plan.link.status !== 'open') return <DeadPlanLink status={plan.link.status} onSignIn={() => setPlain('signin')} onSignUp={() => setPlain('signup')} />;
-    return <AuthScreen key="link" initialMode={linkInAddress() ? 'signup' : 'signin'} link={plan.link} />;
+    const opened = linkOpened(), dead = plan.link && plan.link.status !== 'open';
+    if (plan.loading && opened) return <div className="login-wrap" />;
+    if (dead && opened) return <DeadPlanLink status={plan.link.status} onSignIn={() => setPlain('signin')} onSignUp={() => setPlain('signup')} />;
+    return <AuthScreen key="link" initialMode={opened || new URLSearchParams(location.search).has('signup') ? 'signup' : 'signin'} link={dead ? null : plan.link} />;
   }
   if (!session || pendingLink) return <AuthScreen key={plain || 'signin'} initialMode={pendingLink ? 'link' : plain || (takeResetAsk() ? 'forgot' : new URLSearchParams(location.search).has('signup') ? 'signup' : 'signin')} />;
   return <PlanLinkGate key={session.user.id} user={session.user} fallback={fallback}>{children}</PlanLinkGate>;

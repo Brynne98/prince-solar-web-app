@@ -379,7 +379,7 @@ const giftTitle = (l: PlanGift) => `${l.plan_name}, free for ${l.months} months`
 const upTo = (n: number) => `Up to ${plantsWord(n)}.`;
 /** A sign-up link's screens. who: the account's email, as the screen draws it. */
 export const planLink = {
-  signIn: "Sign in", create: "Create an account", use: "Use link", notYou: "Not you? Sign out", notNow: "Not now",
+  signIn: "Sign in", create: "Create an account", use: "Use link", notYou: "Not you? Sign out",
   goOn: "Continue", account: "Go to your account",
   failed: { title: "Your link isn't used yet", sub: "Check your connection, then try again." }, again: "Try again", later: "Later",
   gift: (l: PlanGift) => ({ title: giftTitle(l), sub: `${upTo(l.places)} No card needed.` }),
