@@ -374,6 +374,8 @@ The kind in the last check is `purchase` here; `renewal`, `upgrade`, `owed` or `
 | Dispute | `billing.record_dispute('<psh_>', 'charge.dispute.create', '<status>', false, null, '<at>', '<id>')`; resolved: `charge.dispute.resolve`, lost or not, cents. A payment that can't be matched: its `refund_due` line (below) first, then this; the other way round the dispute is lost and the refund goes out |
 | Reversed | settle it as success first, then `apply_payment` with status `reversed` |
 | Cancel, undo, downgrade, interval, plants | `billing.cancel`, `undo_cancel`, `downgrade`, `switch_interval`, `set_chosen_plants` with `'<at>'` |
+| Plan given for free | `billing.given_plan('<account>', 'give', '<end>', <places>, '<why>', false, '<at>')` (extend, end alike; SOLAR-767), before a payment or booking that came after it |
+| Plan booked for a free plan's end | `billing.start_checkout('<account>', '<plan>', '<month or year>', null, array[...]::bigint[], '<at>', p_book => true)`; its card check is the row above |
 | Account deleted | last, after what cleared its way (cancel, dispute closed): `begin; select set_config('request.jwt.claims', json_build_object('sub','<user id>','role','authenticated')::text, true); select public.api_account_delete(); commit;` |
 
 Try still open in Paystack: the same try without `apply_payment`, so the daily run asks Paystack. Account made since T: the person comes back in 4.1, signs up again, links (the billing row is made then), and the payment is settled on it before 4.2. Not back in the time Brynne sets: refunded as below. Plant not linked yet: `'{}'` settles the money, but **no plant is protected from the delete job**: leave `billing-delete` off until it is chosen. A saved card comes back

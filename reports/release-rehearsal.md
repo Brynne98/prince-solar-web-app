@@ -196,3 +196,86 @@ Not run again: billing stress, midnight load, staging, migration timing.
 - The first migration run emptied its own plants (above); run again.
 - Two figures-same runs crossed midnight or 00:15 and showed false differences; a clean run passed.
 - A scratch worktree was removed with --force once (only a copied file in it).
+
+# Second part (branch t3/release-rehearsal-2, 3 Dec)
+
+From 9ab8f9b3 (frozen: source of R-A to R-D). Local only.
+
+| Step | Commit | npm test / test:state / test:deno |
+|---|---|---|
+| R-E: SOLAR-769 | bce0db4e | 0 / 0 / 0 |
+| R-F: SOLAR-767 (0338, 0339, 0340 now 0340, 0341, 0342) | 652bdcd4 | 0 / 1 / 0: the test file's two ends merged wrong, mine; fixed in the next |
+| Review fixes | 022f4068 | 0 / 0 / 0 |
+
+| Check | On | Result |
+|---|---|---|
+| Billing mock, new with new | 022f4068 | exit 0, 136 |
+| Refund gap: main's function, new database | 022f4068 | exit 0, 4 |
+| Refund gap: new function, main's database, then migrated | 022f4068 | exit 0, 8 |
+| 9ab8f9b3's function and its mock, new database | 022f4068 | exit 0, 122 |
+| New function, 9ab8f9b3's database and mock | 022f4068 | exit 0, 122 |
+| Two-connection races (offer, refund, given plan, lock order, let-go, history) | 022f4068 | in test:state, 0 |
+| Billing stress 500 and 5,000 | 9ab8f9b3 | exit 0, 17 pass |
+| Billing stress 500 and 5,000 | 022f4068 | exit 0, 17 pass |
+| Midnight load, twice each (bar 3,500 ms) | 9ab8f9b3 | 1,461 and 1,473 ms |
+| Midnight load | 022f4068 | 1,425 and 1,478 ms |
+| Staging, tenancy, settings (real functions, cron) | 022f4068 | 0 / 0 / 0; the job lease is ahead |
+| 0324-0342 on main's schema with data and saves | 022f4068 | 28-99 ms each, 170,676 saves, 0 errors, slowest save 88 ms; one session waited 38 ms at 0337 |
+
+R-F: 0340 35 ms, 0341 50 ms, 0342 37 ms, no table lock.
+
+## Conflicts and rebuilt functions
+
+- R-E: none.
+- R-F: package.json and billing-state-tests (both sides kept). billing.run (0341) and public.billing_v2 (0341, 0342) rebuilt from the merged source: 765's sum, claim and one-a-run, 767's booked plans and cancel. The other 20 functions 767 rewrites were not changed on our side since ac78b938, so they are 767's.
+- 767 adds no cron job. Its renewals, emails and notices go through call_fn, so 0339 stops them on a restored copy. The deletes it leads to are held too. Runbook: rows for a given and a booked plan.
+
+## 767 beside 749 and 748
+
+Deletion agrees: on a free plan (also with a booking) settings and readings stay; after the account is deleted they go, with LET_GO_ON. Test A16 in plant-let-go-tests.sql.
+
+Wording that doesn't match yet (nothing changed):
+- Privacy, Offers and reminders: lists free-week mails, not the two free-plan mails (14 and 2 days before, and at the end).
+- Privacy, Readings with no plan: names the free week and a paid plan, not a free plan. The code keeps 30 days there too.
+- Privacy, Readings / terms line 78: "while that account has a plan or a free week": a free plan counts, "plan" covers it.
+- Terms: "Starting a plan opens Paystack's payment page with the total": on a free plan it is booked; with a saved card no page, with none a card check of R1 that is sent back. Nothing is charged until the free plan ends.
+- Terms: "A paid plan starts as soon as you pay": a booked one starts and is charged at the free plan's end. The line on the 7-day right rests on it.
+- Terms: "Cancel any time... Your plan runs to your billing date": an unpaid first charge is cancelled at once.
+- Privacy: the reason a plan was given ("launch tester") is kept in the account log after a delete.
+- The go-live clean-up script refuses, as a whole, while a test account has a given plan ("a paid plan is running"): end it first.
+
+## Releases
+
+### R-E (SOLAR-769)
+- Ships: the pages take the plant's day from the server's time and its zone; an empty graph at midnight on every device. Page only.
+- Order: after R-A (it draws on 753's page). `npm run release` needs no function or migration. Own release, or with any page-only one. Can join R-A if R-A is not out yet; not R-C.
+- Old page + new backend and the reverse: nothing on the server changes.
+- Check: Live, Solar, Grid, Home open with no console error; a device 3 hours off shows the plant's day; real midnight by eye.
+- Roll back: Cloudflare to the older deployment, then revert with a higher version.
+
+### R-F (SOLAR-767)
+- Ships: a free plan given by command, its end, mails, notices, booking, cancel of an unpaid first charge.
+- Order: after R-C (it needs 0335-0337) and R-D (its numbers follow 0339). Backend, functions (billing, notify, all that use _shared/text.ts), page. Best outside 05:45-08:15 SAST.
+- Join: with R-E only (a page). Not with R-C or R-D.
+- Old page or function + new database: 122 of 122. Old function + new page (a function rollback with the new page still live): a booking review confirmed after the free plan ended charges at once; a first-charge cancel tapped after it was paid elsewhere books a cancel (the owner can undo). So roll back page and function together, page first. No account has a free plan until Brynne gives one, so do that last.
+- New function + old database: 122 of 122 on 9ab8f9b3's. Its `book` is ignored there: never put an older start_checkout back.
+- Migration: 35, 50, 37 ms. Dump: no table dropped or rewritten; not needed.
+- Check (read only): `select key from billing.outbox_kinds where key like 'free%'` is 2 rows; billing.alerts() as before; today's free accounts unchanged; `given-plan.mjs give <email> --months 6 --live` without --write prints a plan and changes nothing (its own read-only query).
+- Roll back: page, then functions. Database: fix forward. Booked plans keep their day.
+
+## Review (gpt-6.2-sol)
+
+Fixed: a refund handed to an old function between 0335 and 0337 had no hold (0337); a late cancel of an unpaid first charge cleared a newer paid plan's drops (767, 0342, test GB90).
+**Must also go on 9ab8f9b3: the 0337 change in 022f4068** (the hold at its end). Proved by hand: a row made between 0335 and 0337 could be claimed at once before; now not for 10 minutes, and it is asked first. No suite can cut a migration there.
+Not fixed: an old function with the new page (R-F above). A new function on main's database leaves a card check's refund unsent until the database goes forward (database rollback is not a path). One account deleted at the second the job reads its plan makes that run fail whole; the next is 3 minutes later (on main too). Optional, 769: Grid, Live and Solar tiles still use the device clock for an old reading's date.
+
+## Not proven
+
+- Everything under Not proven above, still: live, card pages, screens, real midnight.
+- 767's pages and mails on a screen; given-plan.mjs --live; the CLI push itself.
+- 767 on a restored copy with real functions and JOBS_OFF (only by the jobs-off test and by reading).
+- The frozen branch itself is unchanged. 9ab8f9b3 with only 022f4068's 0337 was run in a scratch copy: npm test, test:state, test:deno 0 / 0 / 0. Not its stress or mock.
+
+## Mistakes
+
+- Two test errors of mine in the merge (the joined test block, the account names), found by test:state and fixed.
