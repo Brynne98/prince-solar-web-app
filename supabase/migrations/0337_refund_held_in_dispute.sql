@@ -592,4 +592,8 @@ end $function$;
 
 revoke all on function billing.refund_held(billing.refunds), billing.refund_unclaimed(uuid) from public, anon, authenticated;
 
+-- and one it was given between 0335 and here, with no claim: held as 0335 holds those before it
+update billing.refunds set tries = greatest(tries, 1), claimed_until = greatest(claimed_until, now() + interval '10 minutes')
+ where status in ('due', 'failed', 'sending') and reason <> 'manual';
+
 commit;
