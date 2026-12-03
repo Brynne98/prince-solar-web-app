@@ -7,11 +7,11 @@ AS $function$
 declare n int;
 begin
   if not private.jobs_on() then return 0; end if;   -- a restored copy changes nothing (0339)
-  update billing.plan_links set lapsed_at = expires_at, start_error = null
-   where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and expires_at <= clock_timestamp();
+  update billing.plan_links set lapsed_at = link_by, start_error = null
+   where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and link_by <= clock_timestamp();
   update billing.plan_links set name = null
    where name is not null and started_at is null
-     and (cancelled_at < p_at - interval '90 days' or cancelled_at is null and expires_at < p_at - interval '90 days');
+     and (cancelled_at < p_at - interval '90 days' or cancelled_at is null and coalesce(link_by, expires_at) < p_at - interval '90 days');
   get diagnostics n = row_count;
   return n;
 end $function$;

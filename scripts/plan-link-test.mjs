@@ -32,7 +32,7 @@ const cancel = (id) => `${as(admin)} select 'got:' || (public.admin_link_cancel(
 let nth = 992000000;
 const linkup = (u) => `select 'got:' || (plants.link_login(${acct(u)}, 'sunsynk', 'race-${u}@mail.test', '[{"id":${++nth},"name":"R"}]') is not null);`;
 
-const soon = (id) => sql(`update billing.plan_links set expires_at = clock_timestamp() + interval '2 seconds' where id = '${id}' returning 1`);
+const soon = (id) => sql(`update billing.plan_links set expires_at = clock_timestamp() + interval '2 seconds', link_by = case when claimed_at is not null then clock_timestamp() + interval '2 seconds' end where id = '${id}' returning 1`);
 
 // hold: how long the first stays open once the second is seen waiting on it
 async function overlap(first, second, hold = 0) {
@@ -157,6 +157,14 @@ const races = {
     is(await overlap(`select 'got:held' from billing.plan_links where id = '${l.id}' for update;`, claim(a, l.t), 2500), 'held | expired');
     is(sql(`select claimed_by is null from billing.plan_links where id = '${l.id}'`), 't');
   },
+  'the end passes while the app opening waits: not started': async () => {
+    const a = person(), l = make(); sql(claim(a, l.t));
+    sql(`begin; select billing.begin_attempt((billing.start_checkout(${acct(a)}, 'home', 'month', null, '{}')->>'invoice')::uuid, 'card_page'); ${linkup(a)}
+      update billing.payment_attempts pa set status = 'failed' from billing.invoices i where i.id = pa.invoice and i.account = ${acct(a)}; commit; select 1`);
+    soon(l.id);
+    is(await overlap(`select 'got:held' from (select billing.lock_account(${acct(a)})) x;`, `${as(a)} select 'got:' || (public.api_account_state()->>'state');`, 2500), 'held | none');
+    is(grants(a), '0');
+  },
   'linked just before the end, the job at the end: started, not lapsed': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
     soon(l.id);
@@ -165,13 +173,13 @@ const races = {
   },
   'the job marks the end while the inverter is linked: linked, no plan': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
-    sql(`update billing.plan_links set expires_at = now() where id = '${l.id}' returning 1`);
+    sql(`update billing.plan_links set link_by = now() where id = '${l.id}' returning 1`);
     is(await overlap(`select 'got:' || (billing.plan_link_names_trim() >= 0);\nselect billing.lock_account(${acct(a)});`, linkup(a)), 'true | true');
     is(grants(a), '0');
   },
   'two opens after the end: told once': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
-    sql(`update billing.plan_links set expires_at = now() where id = '${l.id}' returning 1`);
+    sql(`update billing.plan_links set link_by = now() where id = '${l.id}' returning 1`);
     const open = `${as(a)} select 'got:' || (public.api_account_state()->>'plan_link_over');`;
     is(await overlap(open, open), 'true | false');
   },

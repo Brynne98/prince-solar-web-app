@@ -21,13 +21,14 @@ begin
     'places', p_link.places, 'months', p_link.months, 'days', p_link.days,
     'status', st, 'stage', stage, 'why_waiting', case when stage = 'waiting' then p_link.start_error end,
     'created_at', p_link.created_at, 'created_by', (select u.email from auth.users u where u.id = p_link.created_by),
-    'expires_at', p_link.expires_at,
+    'expires_at', p_link.expires_at, 'link_by', p_link.link_by, 'made_from', p_link.made_from,
     'used_at', p_link.claimed_at,
     'used_by', (select u.email from billing.accounts a join auth.users u on u.id = a.user_id where a.id = p_link.claimed_by),
     'starts_at', p_link.started_at, 'ends_at', g.ends_at,
     'cancelled_at', p_link.cancelled_at, 'cancelled_by', (select u.email from auth.users u where u.id = p_link.cancelled_by),
     'cancel_reason', p_link.cancel_reason,
     'can_copy', st = 'open', 'can_cancel', st = 'open' or coalesce(stage = 'waiting', false),
+    'can_make_again', st in ('cancelled', 'expired'),
     'url', case when p_url and st = 'open'
                 then 'https://app.princesolarhub.co.za/?signup#plan=' || billing.plan_link_token(p_link.id) end);
 end $function$;

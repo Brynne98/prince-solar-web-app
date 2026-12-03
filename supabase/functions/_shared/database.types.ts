@@ -332,6 +332,9 @@ export type Database = {
 "account_upsert":
 { Args: { "p_access": string,"p_expires": number,"p_user": string,"p_username": string }; Returns: string
                            },
+"admin_link_again":
+{ Args: { "p_from": string,"p_id": string,"p_name"?: string }; Returns: Json
+                           },
 "admin_link_cancel":
 { Args: { "p_id": string }; Returns: Json
                            },

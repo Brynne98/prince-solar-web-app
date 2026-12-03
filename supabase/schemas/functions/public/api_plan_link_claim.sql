@@ -29,7 +29,12 @@ begin
   else r := billing.plan_link_refusal(acc, l);     -- null: none
   end if;
   if r is null then
-    update billing.plan_links set claimed_at = now(), claimed_by = acc where id = l.id;
+    update billing.plan_links set claimed_at = now(), claimed_by = acc,
+           -- the end of that day on the owner's clock, so "by 3 January" is all of 3 January
+           link_by = (select (date_trunc('day', (now() + interval '30 days') at time zone z) + interval '1 day') at time zone z - interval '1 second'
+                        from (select coalesce(a.time_zone, m.default_time_zone) as z from billing.accounts a
+                                join billing.markets m on m.code = a.market where a.id = acc) t)
+     where id = l.id;
     perform billing.log_event(acc, now(), 'owner', 'plan_link_claim', null,
       jsonb_build_object('link', l.id, 'plan', l.plan, 'places', l.places, 'months', l.months));
     perform billing.plan_link_start(acc);
@@ -43,6 +48,6 @@ begin
   select * into l from billing.plan_links where id = l.id;
   return jsonb_build_object('result', r, 'plan', l.plan,
     'plan_name', (select pl.name from billing.plans pl where pl.code = l.plan), 'places', l.places, 'months', l.months)
-    || case when r in ('claimed', 'yours') then jsonb_build_object('started', l.started_at is not null,
+    || case when r in ('claimed', 'yours') then jsonb_build_object('started', l.started_at is not null, 'by', l.link_by,
          'ends_at', (select g.ends_at from billing.grants g where g.id = l.grant_id)) else '{}' end;
 end $function$;

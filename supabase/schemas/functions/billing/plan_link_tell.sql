@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION billing.plan_link_tell(p_account uuid)
 AS $function$
 begin
   if not exists (select 1 from billing.plan_links l where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null
-                    and l.told_at is null and l.expires_at <= clock_timestamp()) then return false; end if;
+                    and l.told_at is null and l.link_by <= clock_timestamp()) then return false; end if;
   perform billing.lock_account(p_account);
   perform billing.plan_link_lapse(p_account);
   update billing.plan_links set told_at = clock_timestamp() where claimed_by = p_account and lapsed_at is not null and told_at is null;
