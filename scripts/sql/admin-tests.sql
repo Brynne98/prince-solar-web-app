@@ -212,7 +212,7 @@ select g, pg_database_size(current_database()) - 8 * 10000000000, '{}' from gene
 select private.admin_snapshot_take();
 select pg_temp.ok('E1 kept: the last hour, and a row a day for 8 days', (select count(*) between 19 and 23 and min(at) >= now() - interval '8 days' from private.admin_snapshot),
   (select count(*)::text || ' from ' || min(at) from private.admin_snapshot));
-select pg_temp.ok('E2 growth is known', (select (private.admin_server()->>'growth')::bigint between 9990000000 and 10010000000), private.admin_server()->>'growth');
+select pg_temp.ok('E2 growth a day is known (the oldest kept row is 7 to 8 days old)', (select (private.admin_server()->>'growth')::bigint between 9900000000 and 11500000000), private.admin_server()->>'growth');
 select pg_temp.ok('E3 the job is on the list pg_cron is given', pg_get_functiondef('private.schedule_jobs'::regproc) ~ $r$\('admin-snapshot', +'3-58/5 \* \* \* \*', +\$c\$select private.admin_snapshot_take\(\)\$c\$\)$r$);
 
 do $$
