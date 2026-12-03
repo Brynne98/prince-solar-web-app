@@ -574,7 +574,7 @@ export function notices(s: AccountState): Notice[] {
     out.push(s.trial_ends_soon
       ? { kind: "trial_ends_soon", tone: "warn", title: `Your free week ends ${weekday(s, s.trial_ends_at)}`,
           short: `Free week ends ${weekday(s, s.trial_ends_at)}`, body: weekEnds(fit),
-          bodyShort: fit, button: billing.seePlans, action: "plans" }
+          bodyShort: null, button: billing.seePlans, action: "plans" }
       : { kind: "trial", tone: "info", title: `Free until ${weekday(s, s.trial_ends_at)}`, short: `Free until ${weekday(s, s.trial_ends_at)}`,
           body: fit ? `For your plants: ${fit}.` : null, bodyShort: fit, button: billing.seePlans, action: "plans",
           closable: `trial:${s.trial_ends_at}` });
