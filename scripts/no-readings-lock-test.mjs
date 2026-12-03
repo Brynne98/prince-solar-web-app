@@ -10,7 +10,7 @@ const V = String(977200000 + Date.now() % 100000);   // a new plant each run: a 
 let P = 0;
 function clean() {
   if (!P) return;
-  const r = psql(`delete from public.email_queue where plant_id = ${P}; delete from private.inverter_alert_state where plant_id = ${P};
+  const r = psql(`delete from public.email_queue where plant_id = ${P}; delete from public.readings where plant_id = ${P}; delete from private.inverter_alert_state where plant_id = ${P};
         delete from private.plant_alert_state where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
         delete from plants.now where plant = ${P}; delete from billing.seats where plant = ${P};
         delete from plants.login_plants where plant = ${P}; delete from plants.logins where username = 'lock772';
@@ -32,13 +32,17 @@ insert into public.plant_config (plant_id) values (${P}) on conflict do nothing;
 insert into private.inverters (sn, plant_id) values ('9772X', ${P}), ('9772Y', ${P});
 update plants.brand_state set down = false, up_at = null, clear_since = null`, 'setup');
 const state = () => must(`begin; delete from public.email_queue where plant_id = ${P};
-  delete from plants.now where plant = ${P};
+  delete from plants.now where plant = ${P}; delete from public.readings where plant_id = ${P};
   delete from private.inverter_alert_state where plant_id = ${P}; delete from private.plant_alert_state where plant_id = ${P};
   insert into private.plant_alert_state (plant_id, last_dev, new_ts, stepped_ts) select ${P}, m, m, m from (select floor(extract(epoch from now()) / 60)::bigint * 60 m) x;
   insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts, upload_s) select ${P}, '9772X', m - 3600, m - 3600, 60 from (select floor(extract(epoch from now()) / 60)::bigint * 60 m) x;
   update plants.logins set status = 'ok', last_try = 'ok', vendor_n = 0, last_try_at = now() where username = 'lock772'; commit;`, 'state');
-const count = () => Number(must(`select count(*) from public.email_queue where plant_id = ${P} and kind = 'logger_stale'`, 'count'));
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const count = (kind = 'logger_stale') => Number(must(`select count(*) from public.email_queue where plant_id = ${P} and kind = '${kind}'`, 'count'));
+// the quiet inverter's newer reading in the minute after the last step
+const MIN = `(select max(new_ts) from private.plant_alert_state where plant_id = ${P}) + 60`;
+const save = () => must(`insert into public.readings (plant_id, sn, ts, carried, device_time, status)
+  select ${P}, '9772X', m, false, to_char(to_timestamp(m - 5) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'), '1' from (select ${MIN} m) x`, 'save');
+const step = () => `select public.email_poll_step(${MIN}, '[]', array[${P}]::bigint[])`;
 let failed = 0;
 const check = (label, ok, why = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${label}${ok ? '' : ' ' + why}`); if (!ok) failed++; };
 
@@ -48,31 +52,35 @@ try {
   must('select public.email_sweep()', 'sweep');
   check('control: 60 minutes quiet, nothing held: one notice', count() === 1, String(count()));
 
-  // the step has the plant's row and has not reached the inverter's yet
+  // its newer reading saved (committed), the step running: it holds the plant's row and has not
+  // reached the inverter's, so the state still says quiet
   state();
+  save();
   const a = session();
-  a.send(`begin; select 1 from private.plant_alert_state where plant_id = ${P} for update;
-    select 'held=1';`);
+  a.send(`begin; select 1 from private.plant_alert_state where plant_id = ${P} for update;\n    select 'held=1';`);
   await said(a, 'held');
   must('select public.email_sweep()', 'sweep while the step runs');
-  check('step holds the plant: the sweep skips it', count() === 0, String(count()));
-  a.end(`update private.inverter_alert_state set new_ts = new_ts + 3600, last_dev = last_dev + 3600 where plant_id = ${P}; commit;`);
+  check('newer reading saved, step running: none', count() === 0, String(count()));
+  a.end('rollback;');
   await a.done;
-  check('the step finished', a.code === 0, a.err);
+  must(step(), 'step');
   must('select public.email_sweep()', 'sweep after the step');
   check('the step saw the new reading: none', count() === 0, String(count()));
 
-  // the sweep holds both rows: the step waits for it, then runs, no deadlock
+  // the sweep has marked the inverter, not committed; its reading is then saved: the step waits for
+  // the sweep, then sends the back, no deadlock
   state();
   const s = session();
   s.send("begin; select public.email_sweep();\nselect 'held=1';");
   await said(s, 'held');
+  save();
   const b = session();
-  b.end(`set statement_timeout = '15s'; select public.email_poll_step((select stepped_ts + 60 from private.plant_alert_state where plant_id = ${P}), '[]', array[${P}]::bigint[]);`);
-  await wait(500);
+  b.end(`set statement_timeout = '15s'; ${step()};`);
+  await new Promise((r) => setTimeout(r, 500));
   check('the step waits for the sweep', b.code === null, `ended ${b.code}`);
   s.end('commit;');
   await Promise.all([s.done, b.done]);
   check('sweep and step both finish', s.code === 0 && b.code === 0, s.err + b.err);
+  check('one notice, one back', count() === 1 && count('logger_back') === 1, `${count()} ${count('logger_back')}`);
 } finally { clean(); }
 process.exit(failed ? 1 : process.exitCode || 0);

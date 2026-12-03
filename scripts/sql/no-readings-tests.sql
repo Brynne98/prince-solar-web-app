@@ -57,13 +57,13 @@ end $$;
 create function pg_temp.sent(k text) returns int language plpgsql as $$
 begin
   perform public.email_sweep();
-  return (select count(*)::int from public.email_queue where plant_id = pg_temp.pid() and kind = 'logger_stale'
+  return (select count(*)::int from public.email_queue where user_id = '00000000-0000-0000-0000-000000000772' and plant_id = pg_temp.pid() and kind = 'logger_stale'
                                                       and (data ? 'inverter') = (k = 'inverter'));
 end $$;
 -- the minute p_ts: the master reports, the slave repeats its last upload; saved, not stepped
-create function pg_temp.save(p_ts bigint, p_new boolean default true) returns void language sql as $$
+create function pg_temp.save(p_ts bigint, p_new boolean default true, p_sn text default 'M') returns void language sql as $$
   insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc, grid_volt_v)
-  values (pg_temp.pid(), pg_temp.sn('M'), p_ts, not p_new,
+  values (pg_temp.pid(), pg_temp.sn(p_sn), p_ts, not p_new,
           to_char(to_timestamp(case when p_new then p_ts - 5 else p_ts - 86400 end) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
           '1', 0, 500, 0, 0, 80, 230);
   insert into public.agg_minute (plant_id, ts) values (pg_temp.pid(), p_ts) on conflict do nothing
@@ -100,6 +100,15 @@ select pg_temp.eq('saved again after its step: no plant notice', pg_temp.sent('p
 select pg_temp.st(0, 60, 0, 0);
 select pg_temp.save(pg_temp.k(0));
 select pg_temp.eq('saved again after its step: no inverter notice', pg_temp.sent('inverter'), 0);
+-- saved again after its step with the slave's newer reading; the next minute holds the master only
+select pg_temp.st(1, 1, 63, 1);
+select pg_temp.save(pg_temp.k(1), true, 'S');
+select pg_temp.save(pg_temp.k(0));
+select public.email_poll_step(pg_temp.k(0), '[]', array[pg_temp.pid()]) \g /dev/null
+select pg_temp.eq('a newer reading in an already stepped minute, a minute on: no inverter notice', pg_temp.sent('inverter'), 0);
+select pg_temp.st(1, 1, 124, 1);
+select pg_temp.save(pg_temp.k(61), true, 'S');
+select pg_temp.eq('... nothing newer in the 60 minutes: its notice goes', pg_temp.sent('inverter'), 1);
 -- 4. Its step run: the reading is new
 select pg_temp.st(63, 63, 63, 1);
 select pg_temp.save(pg_temp.k(0));
@@ -149,21 +158,28 @@ select pg_temp.eq('outage over 60 minutes: one', pg_temp.sent('plant'), 1);
 select pg_temp.st(0, 120, 0, 0);
 update plants.brand_state set up_at = to_timestamp(pg_temp.k(59)) where brand = 'sunsynk';
 select pg_temp.eq('outage over 59 minutes: no inverter notice', pg_temp.sent('inverter'), 0);
--- another owner's login listing the plant, not the one that reads it, failing: no say
+-- Two owners' logins may read the plant (both with a seat); the first linked reads it
 select pg_temp.st(120, 120, 120, 0);
 insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000774', 'quiet2@t.test');
-insert into billing.accounts (user_id, market) values ('00000000-0000-0000-0000-000000000774', 'ZA');
-insert into plants.logins (id, account, user_id, brand, username, status, kind, last_try, last_try_at, vendor_n)
-  select gen_random_uuid(), a.id, a.user_id, 'sunsynk', 'quiet772b', 'ok', 'login', 'vendor', now(), 1 from billing.accounts a
-   where a.user_id = '00000000-0000-0000-0000-000000000774';
-insert into plants.login_plants (login, plant, plant_name, last_seen_at) select id, pg_temp.pid(), 'Quiet', now() from plants.logins where username = 'quiet772b';
-select pg_temp.eq('a login that does not read the plant failing: one plant notice', pg_temp.sent('plant'), 1);
+do $$ declare a uuid; l uuid := gen_random_uuid(); begin
+  insert into billing.accounts (user_id, market) values ('00000000-0000-0000-0000-000000000774', 'ZA') returning id into a;
+  insert into billing.grants (account, places, reason, starts_at) values (a, 1, 'test', now() - interval '1 hour');
+  perform plants.link_login(a, 'sunsynk', 'quiet772b', jsonb_build_array(jsonb_build_object('id', '9772001', 'name', 'Quiet')), now(), 'owner', l);
+  perform billing.set_chosen_plants(a, array[pg_temp.pid()], now());
+end $$;
+select pg_temp.eq('both logins may read it', (select count(*)::int from billing.reading_routes(now()) where plant = pg_temp.pid()), 2);
+update private.plant_alert_state set started_at = null where plant_id = pg_temp.pid();
+update plants.logins set last_try = 'vendor', last_try_at = now(), vendor_n = 1 where username = 'quiet772b';
+select pg_temp.eq('the other login failing: one plant notice', pg_temp.sent('plant'), 1);
 select pg_temp.st(0, 120, 0, 0);
-select pg_temp.eq('a login that does not read the plant failing: one inverter notice', pg_temp.sent('inverter'), 1);
+select pg_temp.eq('the other login failing: one inverter notice', pg_temp.sent('inverter'), 1);
+update plants.logins set last_try = 'ok', last_try_at = now(), vendor_n = 0 where username = 'quiet772b';
 select pg_temp.st(120, 120, 120, 100, 'ok', 10);
-update plants.logins set last_try = 'ok', last_try_at = now() where username = 'quiet772b';
-select pg_temp.eq('its good read does not move the plant: no notice', pg_temp.sent('plant'), 0);
-delete from plants.login_plants where login = (select id from plants.logins where username = 'quiet772b');
+select pg_temp.eq('its good read while the reader is untried: no plant notice', pg_temp.sent('plant'), 0);
+select pg_temp.st(120, 120, 120, 0, 'vendor');
+select pg_temp.eq('its good read while the reader fails: no plant notice', pg_temp.sent('plant'), 0);
+select pg_temp.st(0, 120, 0, 0, 'vendor');
+select pg_temp.eq('its good read while the reader fails: no inverter notice', pg_temp.sent('inverter'), 0);
 -- 10. Ours failing, or poll stalled: none
 select pg_temp.st(120, 120, 120, 100, 'ours');
 select pg_temp.eq('our failure: no plant notice', pg_temp.sent('plant'), 0);
@@ -185,7 +201,7 @@ update private.plant_alert_state set stale = true, stale_key = 'logger_stale:' |
 select pg_temp.eq('already told: no second notice', pg_temp.sent('plant'), 0);
 select pg_temp.save(pg_temp.k(0));
 select public.email_poll_step(pg_temp.k(0), '[]', array[pg_temp.pid()]) \g /dev/null
-select pg_temp.eq('already told: one back', (select count(*)::int from public.email_queue where plant_id = pg_temp.pid() and kind = 'logger_back'), 1);
+select pg_temp.eq('already told: one back', (select count(*)::int from public.email_queue where user_id = '00000000-0000-0000-0000-000000000772' and plant_id = pg_temp.pid() and kind = 'logger_back'), 1);
 select pg_temp.eq('already told: nothing after it', pg_temp.sent('plant'), 0);
 
 do $$ declare f text; begin
