@@ -2634,7 +2634,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
         {/* gone from SunSynk: the owner removed the share (SOLAR-310), or the login no longer lists it */}
         {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : 'Not in SunSynk'}</span>
           : kept ? <span className="pm-state status-delayed">{kept}</span>
-          : tag === 'Locked' || tag === 'Free week used' ? <span className="pm-state"><LockIcon />{tag}</span>
+          : tag === 'Locked' || tag === AT.planNeeded ? <span className="pm-state"><LockIcon />{tag}</span>
           : tag ? <span className={'pm-state' + (tag === 'Sign-in stopped' ? ' status-offline' : '')}>{tag}</span>
           /* a login that stopped says so once, on its own line above */
           : !ok && !shared ? null
