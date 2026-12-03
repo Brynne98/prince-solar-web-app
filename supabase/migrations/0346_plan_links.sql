@@ -210,10 +210,10 @@ returns void language sql security definer set search_path = '' as $$
 $$;
 
 -- A claim past its end is over: marked so the account is free for another link. The caller holds the account.
-create function billing.plan_link_lapse(p_account uuid)
+create function billing.plan_link_lapse(p_account uuid, p_at timestamptz default clock_timestamp())
 returns void language sql security definer set search_path = '' as $$
   update billing.plan_links set lapsed_at = link_by, start_error = null
-   where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp()
+   where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= p_at
 $$;
 
 -- the owner's claim ended and they have not been told: said once, then as with no link. Nothing to say to
@@ -221,7 +221,9 @@ $$;
 create function billing.plan_link_over(p_account uuid)
 returns boolean language sql volatile set search_path = billing, pg_temp as $$
   select exists (select 1 from billing.plan_links l where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null
-                    and l.told_at is null and l.linked_plants is null and l.link_by <= clock_timestamp())
+                    and l.told_at is null and l.linked_plants is null and l.link_by <= clock_timestamp()
+                    -- not months later, after a plan they had meanwhile
+                    and l.link_by > clock_timestamp() - interval '30 days')
      and not billing.plan_link_waiting(p_account)
      and (billing.account_status(p_account, now())).state not in ('active', 'past_due')
 $$;
@@ -295,36 +297,50 @@ returns int language plpgsql security definer set search_path = billing, pg_temp
 declare n int;
 begin
   if not private.jobs_on() then return 0; end if;   -- a restored copy changes nothing (0339)
-  update billing.plan_links set lapsed_at = link_by, start_error = null
-   where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp();
-  update billing.plan_links set name = null
-   where name is not null and started_at is null and linked_plants is null
-     and (cancelled_at < p_at - interval '90 days' or cancelled_at is null and coalesce(link_by, expires_at) < p_at - interval '90 days');
+  -- in id order, as every other that locks more than one
+  update billing.plan_links set lapsed_at = link_by, start_error = null where id in (
+    select id from billing.plan_links
+     where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp()
+     order by id for update);
+  -- (linked in time and still to start: kept)
+  update billing.plan_links set name = null where id in (
+    select id from billing.plan_links
+     where name is not null and started_at is null
+       and (cancelled_at < p_at - interval '90 days'
+            or cancelled_at is null and linked_plants is null and coalesce(link_by, expires_at) < p_at - interval '90 days')
+     order by id for update);
   get diagnostics n = row_count;
   return n;
 end $$;
 
 -- a claimed link ends without starting: they paid first, or were given a plan by hand. One past its end is
 -- over, not this. The caller holds the account.
+-- p_at: when they paid, though we may be told later, after the end.
 create function billing.plan_link_end(p_account uuid, p_at timestamptz, p_reason text)
 returns void language plpgsql security definer set search_path = '' as $$
 declare l uuid;
 begin
-  perform billing.plan_link_lapse(p_account);
-  update billing.plan_links set cancelled_at = p_at, cancel_reason = p_reason, start_error = null
-   where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null returning id into l;
-  if not found then return; end if;
-  perform billing.log_event(p_account, p_at, 'system', 'plan_link_end', null, jsonb_build_object('link', l), p_reason);
-  if p_reason = 'given' and exists (select 1 from private.admins a where a.user_id = auth.uid()) then
-    perform private.admin_note('link_end_given', l);
-  end if;
+  perform billing.plan_link_lapse(p_account, case when p_reason = 'paid' then p_at else clock_timestamp() end);
+  for l in
+    update billing.plan_links set cancelled_at = p_at, cancel_reason = p_reason, start_error = null, lapsed_at = null, told_at = null
+     where claimed_by = p_account and started_at is null and cancelled_at is null
+       and (lapsed_at is null or (p_reason = 'paid' and claimed_at <= p_at and link_by > p_at))
+    returning id loop
+    perform billing.log_event(p_account, p_at, 'system', 'plan_link_end', null, jsonb_build_object('link', l), p_reason);
+    if p_reason = 'given' and exists (select 1 from private.admins a where a.user_id = auth.uid()) then
+      perform private.admin_note('link_end_given', l);
+    end if;
+  end loop;
+  -- a plan starts: a claim that ran out before is not told after it
+  update billing.plan_links set told_at = clock_timestamp() where claimed_by = p_account and lapsed_at is not null and told_at is null;
 end $$;
 
 -- the person's name goes with their account
 create function billing.plan_link_forget()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  update billing.plan_links set name = null, claimed_by = null where claimed_by = old.id;
+  update billing.plan_links set name = null, claimed_by = null
+   where id in (select id from billing.plan_links where claimed_by = old.id order by id for update);
   return old;
 end $$;
 create trigger accounts_plan_link_forget before delete on billing.accounts
@@ -392,8 +408,6 @@ begin
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
-  -- what a sign-up carried is spent by the try, whatever comes of it
-  update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link' where id = uid and raw_user_meta_data ? 'plan_link';
   delete from private.plan_link_misses where user_id = uid and at < now() - interval '1 hour';
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
@@ -421,6 +435,11 @@ begin
       jsonb_build_object('link', l.id, 'plan', l.plan, 'places', l.places, 'months', l.months));
     perform billing.plan_link_start(acc);
     r := 'claimed';
+  end if;
+  -- what the sign-up carried is done with once its own link is answered for good; another link's stays
+  if r <> 'payment_open' then
+    update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link'
+     where id = uid and (raw_user_meta_data->>'plan_link' = p_token or left(raw_user_meta_data->>'plan_link', 36) = l.id::text);
   end if;
   if l.id is null then return jsonb_build_object('result', r); end if;
   select * into l from billing.plan_links where id = l.id;
@@ -1171,7 +1190,7 @@ end $function$;
 revoke all on function private.admin_actions_keep(), private.admin_note(text, uuid, jsonb), billing.plan_link_token(uuid), billing.plan_link_hash(text), billing.plan_link_seal(uuid, text), billing.plan_link_unseal(text, uuid),
   billing.plan_link_find(text, boolean),
   billing.plan_link_status(billing.plan_links, timestamptz), billing.plan_link_out(billing.plan_links, boolean),
-  billing.plan_link_waiting(uuid), billing.plan_link_of(uuid), billing.plan_link_lapse(uuid), billing.plan_link_seen(uuid), billing.plan_link_end(uuid, timestamptz, text), billing.plan_link_over(uuid), billing.plan_link_told(uuid),
+  billing.plan_link_waiting(uuid), billing.plan_link_of(uuid), billing.plan_link_lapse(uuid, timestamptz), billing.plan_link_seen(uuid), billing.plan_link_end(uuid, timestamptz, text), billing.plan_link_over(uuid), billing.plan_link_told(uuid),
   billing.plan_link_make(uuid, text, text, int, int, uuid), billing.ever_paid(uuid), billing.plan_link_start(uuid, timestamptz, boolean),
   billing.plan_link_refusal(uuid, billing.plan_links), billing.plan_link_names_trim(timestamptz), billing.plan_link_forget() from public, anon, authenticated, service_role;
 revoke all on function public.api_plan_link(text), public.api_plan_link_seal(text, text), public.api_plan_link_claim(text), public.api_plan_link_told(), public.admin_links(text, int, timestamptz),

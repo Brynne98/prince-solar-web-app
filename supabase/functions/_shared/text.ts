@@ -541,6 +541,8 @@ export const logins = {
   addLogin: "Add login",
   oneLogin: "One login during the free week.",
   noLoginEnded: "Pay first to add a login.",
+  /** A sign-up link waits and a login is there that lists no plant (SOLAR-768). */
+  oneLoginLink: "Remove the login you have first, then add this one.",
   remove: "Remove login",
   reconnect: "Reconnect",
   removeTitle: (username: string) => `Remove ${username}?`,

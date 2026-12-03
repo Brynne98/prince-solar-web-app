@@ -95,6 +95,7 @@ export function useLinkStatus() {
 
 export async function linkSunsynk(username, password) {
   const [res, body] = await edgePost('link', { username, password });
+  if (res.status === 409 && accountNow()?.plan_link) throw new Error(AccountText.logins.oneLoginLink);
   if (!res.ok) throw new Error(LINK_ERRORS[body.error] || 'Couldn’t connect to SunSynk. Check the login and try again.');
   window.track('plant_linked');
   return body;

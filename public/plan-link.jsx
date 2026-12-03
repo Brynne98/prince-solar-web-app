@@ -30,9 +30,13 @@ export function dropPlanToken(t = token) {
 }
 // the one an email sign-up carried
 const carried = (user) => user.user_metadata?.plan_link || null;
-// the sign-in came from this page's own form, not from another tab or before
-let signingUp = false;
-export const markLinkSignUp = () => { signingUp = true; };
+// the account this page's own form signs up: its seal (email), or the address Google's pop-up answered with.
+// A session from another tab is neither
+let mySeal = null, myGoogle = null;
+export const markLinkEmail = (seal) => { mySeal = seal; };
+export const markLinkGoogle = (credential) => {
+  try { myGoogle = JSON.parse(atob(credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email?.toLowerCase() || null; } catch { myGoogle = null; }
+};
 // made by this very sign-in (Google)
 const justMade = (u) => {
   const last = Date.parse(u.last_sign_in_at);
@@ -92,7 +96,8 @@ export function DeadPlanLink({ status, onSignIn, onSignUp }) {
 export function PlanLinkGate({ user, fallback, children }) {
   const [view, setView] = React.useState(() => ({ at: token || carried(user) ? 'wait' : 'app' }));
   const mine = React.useRef(null);
-  const toApp = () => { dropPlanToken(mine.current); setView({ at: 'app' }); };
+  // the sign-up's own seal is the link open here
+  const toApp = () => { dropPlanToken(mine.current === mySeal ? token : mine.current); setView({ at: 'app' }); };
   const answer = (r, how) => {
     if (r.result === 'claimed') window.track('plan_link_claimed_done', { plan: r.plan, months: r.months, started: r.started, how });
     else if (r.result !== 'yours') window.track('plan_link_refused_done', { result: r.result });
@@ -105,16 +110,18 @@ export function PlanLinkGate({ user, fallback, children }) {
     try { r = await claimPlanLink(mine.current); }
     // kept, so the next open tries again
     catch { return setView({ at: 'failed', how }); }
-    // the token off this session too (the server took it off the account)
-    if (user.user_metadata?.plan_link) sb.auth.refreshSession().catch(() => {});
+    // off this session too (the server took it off the account), before the answer shows: a reload then
+    // does not try it again. Not answered for good: kept
+    if (carried(user) && !['payment_open', 'too_many_tries'].includes(r.result)) await sb.auth.refreshSession().catch(() => {});
     answer(r, how);
   };
   React.useEffect(() => {
     if (view.at !== 'wait') return;
     const own = carried(user);
-    // the link just opened before one carried from the sign-up; the same one is the sign-up's
-    mine.current = token || own;
-    if (!token || (signingUp && (own || justMade(user)))) { claim('sign_up'); return; }
+    // the link open here before one carried by a sign-up elsewhere; that one stays for later
+    const ours = own ? own === mySeal : !!myGoogle && myGoogle === user.email?.toLowerCase() && justMade(user);
+    mine.current = ours ? own || token : token || own;
+    if (!token || ours) { claim('sign_up'); return; }
     let alive = true;
     fetchPlanLink(mine.current).then(link => {
       if (!alive) return;

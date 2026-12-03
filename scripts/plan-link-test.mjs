@@ -212,6 +212,25 @@ const races = {
     f.end('commit;'); s.end('commit;'); await Promise.all([f.done, s.done]);
     is(`${f.code} ${s.code}`, '0 0');
   },
+  'the name job and another locker in id order: no deadlock': async () => {
+    // the higher id is the older row: a scan meets it first
+    const lo = '00000000-0000-4000-8000-000000000001', hi = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    for (const id of [hi, lo]) { links.push(id); sql(`${as(admin)} select public.admin_link_make('${id}', 'Race', 'home', 6, 7)`); }
+    sql(`update billing.plan_links set created_at = now() - interval '200 days', expires_at = now() - interval '100 days' where id in ('${lo}', '${hi}') returning 1`);
+    sql(`delete from private.jobs_lease returning 1`.replace(' returning 1', '; select 1'));
+    const z = session(), j = session(), o = session();
+    const blocked = async (pid) => { for (const end = Date.now() + STEP_MS; Date.now() < end; await wait(20)) if (sql(`select cardinality(pg_blocking_pids(${pid})) > 0`) === 't') return; throw new Error('never waited'); };
+    try {
+      z.send(`begin; select 1 from billing.plan_links where id = '${lo}' for update; select 'z=' || 1;`); await said(z, 'z');
+      o.send(`begin; select 'o=' || pg_backend_pid();`); const op = await said(o, 'o');
+      o.send(`select 1 from billing.plan_links where id in ('${lo}', '${hi}') order by id for update; commit;`); await blocked(op);
+      j.send(`set enable_indexscan = off; set enable_bitmapscan = off; begin; select 'j=' || pg_backend_pid();`); const jp = await said(j, 'j');
+      j.send(`select billing.plan_link_names_trim(); commit;`); await blocked(jp);
+      z.end('commit;'); j.end(''); o.end('');
+      await Promise.all([z.done, j.done, o.done]);
+      is(`${j.code} ${o.code} ${(j.err + o.err).includes('deadlock')}`, '0 0 false');
+    } finally { await Promise.all([z.stop(), j.stop(), o.stop()]); }
+  },
   // a third holds H; the owner's choice waits for it, then another account takes L and waits for H
   'plants chosen as the plan starts, another account choosing the same: no deadlock': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));

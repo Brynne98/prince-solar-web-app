@@ -248,7 +248,7 @@ A reverse kept in `supabase/rollback/` ages: compare each function in it with to
 
 ### The jobs' own stop (0339, SOLAR-760)
 
-Cron's calls out (`private.call_fn`: renewals, emails, reader, history) and the jobs that delete (`billing-delete`, `history-delete`, `rollup-old-days`, `agg-minute-rollup`, `client-errors-trim`, `plan-link-names`) run only while `private.jobs_lease.until` is ahead.
+Cron's calls out (`private.call_fn`: renewals, emails, reader, history) and the jobs that delete (`billing-delete`, `history-delete`, `rollup-old-days`, `agg-minute-rollup`, `client-errors-trim`, `plan-link-names`) and `admin-snapshot` run only while `private.jobs_lease.until` is ahead.
 Only a database function called from our edge functions moves it, 20 minutes at a time (`public.jobs_renew`: `job-check` every 5 minutes, the reader
 every minute). A backup over 20 minutes old starts with it lapsed, so a restored copy or a clone deletes no plant, reading or error report and calls only `job-check` (old rows of the delete log and cron's log still go). A clone's
 call renews production, never the clone: it stays off. In place, the function secret `JOBS_OFF=1` refuses that call (503), so it stays off until the secret goes.
@@ -306,7 +306,7 @@ Check **[read]**: `api_health` (After it) no longer answers `stale`; a POST to `
 2. **[ok]** As soon as it has begun, the stop loop. It succeeds only on the restored database (the old one has no active job left, step 1.5):
    `until supabase db query --remote=$REF --yes "do \$\$ begin if not exists (select 1 from cron.job where active) then raise exception 'not the restored database'; end if; perform cron.alter_job(jobid, active := false) from cron.job; end \$\$"; do sleep 1; done`
    Step 1.5 wasn't possible: tell the two apart by a row made since T.
-3. Jobs may run before the loop gets in; `private.jobs_lease` (above) keeps the deletes and the calls off when the backup is from after 0339: `select until < now() from private.jobs_lease` is true. No table or row: `billing-delete` (minutes ending 4 or 9), `history-delete` and, at 04:48 UTC, `client-errors-trim` are the risk.
+3. Jobs may run before the loop gets in; `private.jobs_lease` (above) keeps the deletes and the calls off when the backup is from after 0339: `select until < now() from private.jobs_lease` is true. No table or row: `billing-delete` (minutes ending 4 or 9), `history-delete` and, at 04:48 UTC, `client-errors-trim` are the risk (`plan-link-names` at 04:51, which clears old names, and `admin-snapshot`, which only writes its own table, stop with the lease too).
    **[read]** `select j.jobname, d.status, d.start_time from cron.job_run_details d join cron.job j using (jobid) where d.start_time > '<T>' order by 3`, and
    `select * from private.history_delete_queue`, `select * from private.history_delete_log where <newer than T>`, `select plant from billing.plant_facts where history_purged_at > '<T>'`.
    A plant wrongly deleted: restore again (the backup is still there), before step 3.
@@ -398,7 +398,7 @@ with Resend; those that went out: `update msg.outbox set status = 'sent', done_a
 3. **[ok]** Note `until`. `supabase secrets unset JOBS_OFF --remote=$REF`, then `select cron.alter_job(jobid, active := true) from cron.job where jobname = 'job-check'`; within 5 minutes `until` has moved on and is ahead of now. It stays so from here, so every other job is held by `active` alone: keep the order.
    Reader **[ok]**: `select cron.alter_job(jobid, active := true) from cron.job where jobname in ('reader','reader-watch','plant-now','plant-sync','plant-check','alerts','temps')`.
    Check in 5 minutes: a reading under 5 minutes old per chosen plant; logins by status against 1.1 (SunSynk may refuse a token from before T: those link again).
-4. History **[ok]**: `history`, `history-check`, `history-totals`, `history-trim`, `day-energy`, `grid-off`, `rollup-old-days`, `agg-minute-rollup`, `ensure-partitions`, `purge-cron-log`, `client-errors-trim`, `error-mail`.
+4. History **[ok]**: `history`, `history-check`, `history-totals`, `history-trim`, `day-energy`, `grid-off`, `rollup-old-days`, `agg-minute-rollup`, `ensure-partitions`, `purge-cron-log`, `client-errors-trim`, `plan-link-names`, `admin-snapshot`, `error-mail`.
 5. Mail **[ok]**: look at the queue once more, `NOTIFY_LIVE=1`, then jobs `notify-email`, `notify-push`. Read Resend for 15 minutes.
 6. Last **[ok]**: 3c's two previews again, then `billing-run` (not 04:00 to 06:00 UTC; watch the next morning's run), then `billing-delete`, `history-delete`, `history-delete-slow`. `select count(*) from cron.job where not active` is 0.
 7. [B] Better Stack on. Delete the dump after 30 days. Mail owners who lost something **[ok]**.

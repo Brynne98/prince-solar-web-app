@@ -13,8 +13,6 @@ begin
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
-  -- what a sign-up carried is spent by the try, whatever comes of it
-  update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link' where id = uid and raw_user_meta_data ? 'plan_link';
   delete from private.plan_link_misses where user_id = uid and at < now() - interval '1 hour';
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
@@ -42,6 +40,11 @@ begin
       jsonb_build_object('link', l.id, 'plan', l.plan, 'places', l.places, 'months', l.months));
     perform billing.plan_link_start(acc);
     r := 'claimed';
+  end if;
+  -- what the sign-up carried is done with once its own link is answered for good; another link's stays
+  if r <> 'payment_open' then
+    update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link'
+     where id = uid and (raw_user_meta_data->>'plan_link' = p_token or left(raw_user_meta_data->>'plan_link', 36) = l.id::text);
   end if;
   if l.id is null then return jsonb_build_object('result', r); end if;
   select * into l from billing.plan_links where id = l.id;

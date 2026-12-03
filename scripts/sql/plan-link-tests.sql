@@ -521,16 +521,17 @@ begin
   update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', seal) where id = pg_temp.u('g6');
   insert into private.plan_link_misses (user_id) select pg_temp.u('g6') from generate_series(1, 10);
   perform pg_temp.eq('7g6 too many tries', pg_temp.claim('g6', seal), 'too_many_tries');
-  perform pg_temp.ok('7g6 and cleared all the same', not (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('g6')));
+  perform pg_temp.ok('7g6 kept: to be tried again', (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('g6')));
   delete from private.plan_link_misses where user_id = pg_temp.u('g6');
   update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', seal) where id = pg_temp.u('g6');
   acc := pg_temp.acct(pg_temp.u('g6'));
   inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
   perform billing.begin_attempt(inv, 'card_page');
   perform pg_temp.eq('7g6 a payment open', pg_temp.claim('g6', seal), 'payment_open');
-  perform pg_temp.ok('7g6 cleared too', not (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('g6')));
+  perform pg_temp.ok('7g6 kept too', (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('g6')));
   update billing.payment_attempts set status = 'failed' where invoice = inv;
   perform pg_temp.eq('7g6 its own email', pg_temp.claim('g6', seal), 'claimed');
+  perform pg_temp.ok('7g6 cleared by the answer', not (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('g6')));
   perform pg_temp.eq('7g6 once', pg_temp.claim('g7', t), 'used');
   perform pg_temp.eq('7g6 spoilt seals', concat_ws(' ', pg_temp.claim('g7', left(seal, -1) || 'A'), pg_temp.claim('g7', 'x.y'), pg_temp.claim('g7', '.')), 'unknown unknown unknown');
   -- 7 a name is kept while its plan is still to start
@@ -544,6 +545,7 @@ begin
   -- 8 paid after the end, never linked: expired, not paid
   acc := pg_temp.acct(pg_temp.u('g9')); t := pg_temp.make();
   perform pg_temp.eq('7g8 claimed', pg_temp.claim('g9', t), 'claimed');
+  x := now() - interval '1 minute';
   update billing.plan_links set claimed_at = now() - interval '31 days', link_by = x where id = pg_temp.lid(t);
   inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
   perform billing.begin_attempt(inv, 'card_page');
@@ -593,6 +595,58 @@ begin
   perform pg_temp.eq('7g15 not ended by the try', pg_temp.row1(t)->>'stage', 'waiting');
   perform billing.apply_payment(ref, (select jsonb_build_object('status', 'success', 'reference', ref, 'currency', pa.currency, 'amount', pa.amount_minor) from billing.payment_attempts pa where pa.reference = ref));
   perform pg_temp.eq('7g15 a renewal, paid, the link ended', concat_ws(' ', (select i.kind || ':' || i.status from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id where pa.reference = ref), pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'renewal:paid cancelled paid');
+end $$;
+
+-- 7h. the second round
+do $$
+declare t text; z text; acc uuid; inv uuid; seal text;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['h1', 'h2', 'h3', 'h4', 'h5']) n;
+  -- 1 another link's claim leaves what the sign-up carried
+  t := pg_temp.make(); z := pg_temp.make();
+  perform public.admin_link_cancel(pg_temp.lid(t));
+  seal := billing.plan_link_seal(pg_temp.lid(z), 'pl-h1@links.test');
+  update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', seal) where id = pg_temp.u('h1');
+  perform pg_temp.eq('7h1 the other link', pg_temp.claim('h1', t), 'cancelled');
+  perform pg_temp.eq('7h1 its own stays', (select raw_user_meta_data->>'plan_link' from auth.users where id = pg_temp.u('h1')), seal);
+  perform pg_temp.eq('7h1 and is used', pg_temp.claim('h1', seal), 'claimed');
+  -- 2 linked in time, then cancelled: the name goes 90 days on
+  t := pg_temp.make(); acc := pg_temp.acct(pg_temp.u('h2'));
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000310'), now() - interval '1 day');
+  perform pg_temp.eq('7h2 claimed', pg_temp.claim('h2', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('h2'), 'pl-h2@mail.test', '{991000311}');
+  perform pg_temp.as_user(pg_temp.u('admin'));
+  perform public.admin_link_cancel(pg_temp.lid(t));
+  update billing.plan_links set cancelled_at = now() - interval '91 days' where id = pg_temp.lid(t);
+  perform billing.plan_link_names_trim();
+  perform pg_temp.eq('7h2 gone', coalesce(pg_temp.row1(t)->>'name', 'no name'), 'no name');
+  -- 4 paid before the end, told to us after (and after the job marked it): paid
+  t := pg_temp.make(); acc := pg_temp.acct(pg_temp.u('h3'));
+  perform pg_temp.eq('7h4 claimed', pg_temp.claim('h3', t), 'claimed');
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  update billing.payment_attempts set created_at = now() - interval '2 hours' where invoice = inv;
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '30 minutes' where id = pg_temp.lid(t);
+  perform billing.plan_link_names_trim();
+  perform pg_temp.eq('7h4 marked over', pg_temp.row1(t)->>'status', 'expired');
+  perform billing.apply_payment(pa.reference, jsonb_build_object('status', 'success', 'reference', pa.reference, 'currency', pa.currency, 'amount', pa.amount_minor,
+            'paid_at', to_char((now() - interval '1 hour') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))
+    from billing.payment_attempts pa where pa.invoice = inv;
+  perform pg_temp.eq('7h4 paid in time', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'cancelled paid');
+  -- 5 a claim that ran out long ago is not told
+  t := pg_temp.make(); acc := pg_temp.acct(pg_temp.u('h4'));
+  perform pg_temp.eq('7h5 claimed', pg_temp.claim('h4', t), 'claimed');
+  update billing.plan_links set claimed_at = now() - interval '59 days', link_by = now() - interval '29 days' where id = pg_temp.lid(t);
+  perform pg_temp.eq('7h5 29 days on', pg_temp.state('h4')->>'plan_link_over', 'true');
+  update billing.plan_links set claimed_at = now() - interval '61 days', link_by = now() - interval '31 days' where id = pg_temp.lid(t);
+  perform pg_temp.eq('7h5 31 days on', pg_temp.state('h4')->>'plan_link_over', 'false');
+  -- 5 ran out while a plan ran: that plan's start counts as told
+  t := pg_temp.make(); acc := pg_temp.acct(pg_temp.u('h5'));
+  perform pg_temp.eq('7h5 claimed 2', pg_temp.claim('h5', t), 'claimed');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 minute' where id = pg_temp.lid(t);
+  perform billing.given_plan(acc, 'give', now() + interval '6 months', 5, 'launch tester', false);
+  update billing.grants set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where account = acc;
+  perform pg_temp.eq('7h5 not told after that plan', pg_temp.state('h5')->>'plan_link_over', 'false');
 end $$;
 
 -- 7. a protected household: refused, the link not spent

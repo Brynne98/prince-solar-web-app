@@ -34,7 +34,7 @@ import React from 'react';
 import { SaveToast, toast } from './app.jsx';
 import { BusyButton } from './components.jsx';
 import { pushTurnOff, sealPlanLink } from './data.jsx';
-import { DeadPlanLink, PlanGift, PlanLinkGate, markLinkSignUp, planToken, usePlanLink } from './plan-link.jsx';
+import { DeadPlanLink, PlanGift, PlanLinkGate, markLinkEmail, markLinkGoogle, planToken, usePlanLink } from './plan-link.jsx';
 import { sb, SESSION_KEY } from './sb.js';
 // Where emailed links (confirmation, password reset) bring the user back to.
 const SITE_URL = location.origin + location.pathname.replace(/\/[^/]*$/, '/');
@@ -210,6 +210,7 @@ function GoogleSignIn({ onStart, onDone }) {
         auto_select: false,
         callback: async ({ credential }) => {
           cbs.current.onStart();
+          markLinkGoogle(credential);
           const { error } = await sb.auth.signInWithIdToken({ provider: 'google', token: credential, nonce: raw });
           if (!error) window.track('sign_in_done', { method: 'google' });
           cbs.current.onDone(error);
@@ -562,10 +563,10 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
         if (error) throw error;
         window.track('sign_in_done', { method: 'password' });
       } else if (mode === 'signup') {
-        markLinkSignUp();
         // the email may be opened on another device: it carries the link, sealed to this address (SOLAR-768)
         const seal = planToken() ? await sealPlanLink(planToken(), addr) : null;
         if (planToken() && !seal) return location.reload();      // it ended meanwhile: its screen says so
+        markLinkEmail(seal);
         const { data, error } = await sb.auth.signUp({ email: addr, password, options: { emailRedirectTo: SITE_URL, captchaToken,
           ...(seal ? { data: { plan_link: seal } } : {}) } });
         if (error) throw error;
@@ -619,7 +620,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
     {busy === 'google' && <div className="auth-wait"><span className="auth-spin" aria-hidden="true" />Signing in with Google…</div>}
     <div hidden={busy === 'google'}>
       <GoogleSignIn
-        onStart={() => { markLinkSignUp(); setBusy('google'); setBad({}); }}
+        onStart={() => { setBusy('google'); setBad({}); }}
         onDone={(error) => { if (error) { showError(error); setBusy(false); } }} />
     </div>
   </>);
