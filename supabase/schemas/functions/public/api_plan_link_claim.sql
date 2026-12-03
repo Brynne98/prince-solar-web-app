@@ -18,8 +18,8 @@ begin
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
   end if;
-  select * into l from billing.plan_links where token_hash = billing.plan_link_hash(p_token) for update;
-  if not found then
+  l := billing.plan_link_find(p_token, true);
+  if l.id is null then
     insert into private.plan_link_misses (user_id) values (uid);
     r := 'unknown';
   elsif l.cancelled_at is not null then r := 'cancelled';

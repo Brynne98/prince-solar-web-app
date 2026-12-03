@@ -9,7 +9,7 @@
 
 begin;
 
--- the key the tokens are made with; a new key ends every open link
+-- the key the tokens are made with; a new key ends every open link (plan_link_find)
 select vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'plan_link_key', 'sign-up link tokens (SOLAR-768)')
  where not exists (select 1 from vault.secrets where name = 'plan_link_key');
 
@@ -92,8 +92,20 @@ end $$;
 
 create function billing.plan_link_hash(p_token text)
 returns bytea language sql immutable set search_path = '' as $$
-  select case when p_token ~ '^[A-Za-z0-9_-]{43}$' then extensions.digest(p_token, 'sha256') end
+  select case when octet_length(p_token) = 43 and p_token ~ '^[A-Za-z0-9_-]{43}$' then extensions.digest(p_token, 'sha256') end
 $$;
+
+-- the link a token opens: its hash, and made with today's key. p_lock: for a claim
+create function billing.plan_link_find(p_token text, p_lock boolean default false)
+returns billing.plan_links language plpgsql security definer set search_path = billing, pg_temp as $$
+declare l billing.plan_links; h bytea := billing.plan_link_hash(p_token);
+begin
+  if h is null then return null; end if;
+  if p_lock then select * into l from billing.plan_links where token_hash = h for update;
+  else select * into l from billing.plan_links where token_hash = h; end if;
+  if l.id is null or billing.plan_link_hash(billing.plan_link_token(l.id)) <> h then return null; end if;
+  return l;
+end $$;
 
 create function billing.plan_link_status(p_link billing.plan_links, p_at timestamptz default now())
 returns text language sql stable set search_path = '' as $$
@@ -197,12 +209,13 @@ create trigger accounts_plan_link_forget before delete on billing.accounts
   for each row execute function billing.plan_link_forget();
 
 -- what a link gives and whether it still works, for the screen it opens (signed out too)
+-- volatile, so the API takes it by POST only: a token never sits in a logged address
 create function public.api_plan_link(p_token text)
-returns jsonb language plpgsql stable security definer set search_path = billing, pg_temp as $$
+returns jsonb language plpgsql volatile security definer set search_path = billing, pg_temp as $$
 declare l billing.plan_links;
 begin
-  select * into l from billing.plan_links where token_hash = billing.plan_link_hash(p_token);
-  if not found then return jsonb_build_object('status', 'unknown'); end if;
+  l := billing.plan_link_find(p_token);
+  if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
   return jsonb_build_object('status', billing.plan_link_status(l), 'plan', l.plan,
     'plan_name', (select pl.name from billing.plans pl where pl.code = l.plan),
     'places', l.places, 'months', l.months, 'expires_at', l.expires_at);
@@ -227,8 +240,8 @@ begin
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
   end if;
-  select * into l from billing.plan_links where token_hash = billing.plan_link_hash(p_token) for update;
-  if not found then
+  l := billing.plan_link_find(p_token, true);
+  if l.id is null then
     insert into private.plan_link_misses (user_id) values (uid);
     r := 'unknown';
   elsif l.cancelled_at is not null then r := 'cancelled';
@@ -317,7 +330,7 @@ begin
   perform private.require_admin();
   select * into l from billing.plan_links where id = p_id;
   if not found then raise exception 'no_link' using errcode = '22023'; end if;
-  if billing.plan_link_status(l) <> 'open' then raise exception 'not_open' using errcode = '22023'; end if;
+  if billing.plan_link_status(l) <> 'open' or billing.plan_link_hash(billing.plan_link_token(l.id)) <> l.token_hash then raise exception 'not_open' using errcode = '22023'; end if;
   perform private.admin_note('link_copy', l.id);
   return jsonb_build_object('at', now(), 'links', jsonb_build_array(billing.plan_link_out(l, true)));
 end $$;
@@ -537,6 +550,7 @@ begin
 end $function$;
 
 revoke all on function private.admin_actions_keep(), private.admin_note(text, uuid, jsonb), billing.plan_link_token(uuid), billing.plan_link_hash(text),
+  billing.plan_link_find(text, boolean),
   billing.plan_link_status(billing.plan_links, timestamptz), billing.plan_link_out(billing.plan_links, boolean),
   billing.plan_link_waiting(uuid), billing.plan_link_of(uuid), billing.ever_paid(uuid), billing.plan_link_start(uuid, timestamptz),
   billing.plan_link_forget() from public, anon, authenticated, service_role;

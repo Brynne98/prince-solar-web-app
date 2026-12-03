@@ -287,6 +287,17 @@ begin
   perform pg_temp.eq('7 still open', public.api_plan_link(t)->>'status', 'open');
 end $$;
 
+-- 8. a new key ends the open links; the read is POST only
+do $$
+declare t text := pg_temp.make();
+begin
+  perform pg_temp.eq('8 POST only', (select provolatile::text from pg_proc where proname = 'api_plan_link'), 'v');
+  perform vault.update_secret((select id from vault.secrets where name = 'plan_link_key'), 'another key');
+  perform pg_temp.eq('8 read', public.api_plan_link(t)->>'status', 'unknown');
+  perform pg_temp.eq('8 claim', pg_temp.claim('b', t), 'unknown');
+  perform pg_temp.fails('8 copy', format('select public.admin_link_copy(%L) from (select pg_temp.as_user(pg_temp.u(''admin''))) x', pg_temp.lid(t)), 'not_open');
+end $$;
+
 do $$
 declare r record; f int; n int;
 begin
