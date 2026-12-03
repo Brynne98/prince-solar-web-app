@@ -61,7 +61,7 @@ try {
   // the sweep holds both rows: the step waits for it, then runs, no deadlock
   state();
   const s = session();
-  s.send('begin; select public.email_sweep();\nselect 'held=1';');
+  s.send("begin; select public.email_sweep();\nselect 'held=1';");
   await said(s, 'held');
   const b = session();
   b.end(`set statement_timeout = '15s'; select public.email_poll_step((select stepped_ts + 60 from private.plant_alert_state where plant_id = ${P}), '[]', array[${P}]::bigint[]);`);
