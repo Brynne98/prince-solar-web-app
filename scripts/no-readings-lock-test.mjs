@@ -47,6 +47,21 @@ let failed = 0;
 const check = (label, ok, why = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${label}${ok ? '' : ' ' + why}`); if (!ok) failed++; };
 
 try {
+  // SOLAR-774: the day parts of readings a sweep plans over, by the locks it takes on them
+  const parts = () => Number(must(`begin;
+    select count(private.ensure_day_partition('readings', d::date)) from generate_series(current_date - 40, current_date + 2, interval '1 day') d;
+    select public.email_sweep();
+    select 'parts=' || count(distinct l.relation) from pg_locks l join pg_class c on c.oid = l.relation
+     where l.pid = pg_backend_pid() and l.mode = 'AccessShareLock' and c.relname ~ '^readings_(d|y)[0-9m]+$';
+    rollback;`, 'parts').match(/parts=(\d+)/)[1]);
+  state();
+  must(`update private.inverter_alert_state set new_ts = new_ts + 3600, last_dev = last_dev + 3600 where plant_id = ${P}`, 'fresh');
+  const none = parts();
+  check('nothing quiet: no part of readings planned', none === 0, String(none));
+  state();
+  const some = parts();
+  check('one quiet: the days around now only', some >= 1 && some <= 3, String(some));
+
   // control: with nothing held it goes out
   state();
   must('select public.email_sweep()', 'sweep');
