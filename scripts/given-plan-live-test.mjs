@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // given-plan.mjs --live: what it sends, and that a dry run cannot write. LOCAL database only
-// (STATE_DB_URL, local-db.mjs). A stand-in `supabase`, first on the PATH, writes down each call and
+// (STATE_DB_URL, local-db.mjs). A stand-in `supabase`, alone on the script's PATH so the real one is out of reach, writes down each call and
 // runs its SQL here as the hosted login would: --read-only as supabase_read_only_user (the local image's own login), else as postgres.
 // Exit 0: every check held.
 import { randomUUID } from 'node:crypto';
@@ -20,6 +20,7 @@ const calls = path.join(dir, 'calls');
 const bin = path.join(dir, 'supabase');
 writeFileSync(bin, `#!${process.execPath}
 import('node:fs').then(async (fs) => {
+  process.env.PATH = ${JSON.stringify(process.env.PATH)};      // psql's
   const args = process.argv.slice(2), ro = args.includes('--read-only');
   fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
   if (ro) process.env.STATE_DB_URL = Object.assign(new URL(process.env.STATE_DB_URL), { username: 'supabase_read_only_user', password: 'postgres' }).href;
@@ -38,7 +39,7 @@ const kept = () => sql(`select (select count(*) from billing.grants) || ':' || (
 function live(...args) {
   writeFileSync(calls, '');
   const r = spawnSync(process.execPath, [path.join(REPO, 'scripts/given-plan.mjs'), ...args, '--live'],
-    { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    { encoding: 'utf8', env: { ...process.env, PATH: dir } });
   return { ...r, sent: readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
 }
 const must = (ok, why) => { if (!ok) throw new Error(why); };
@@ -50,7 +51,9 @@ let dry;
 const dryRun = (...args) => {
   const before = kept(), r = live(...args);
   must(r.status === 0, `exit ${r.status}: ${r.stderr.trim()}`);
-  must(/Dry run: nothing changed/.test(r.stdout) && JSON.parse(r.stdout.slice(r.stdout.indexOf('{'), r.stdout.lastIndexOf('}') + 1)).dry === true, r.stdout);
+  must(/Dry run: nothing changed/.test(r.stdout), r.stdout);
+  const { action, dry: isDry } = JSON.parse(r.stdout.slice(r.stdout.indexOf('{'), r.stdout.lastIndexOf('}') + 1));
+  same([action, isDry], [args[0], true]);
   must(!`${r.stdout}${r.stderr}`.includes(email), 'the email is printed');
   same(r.sent.map((s) => s.slice(0, -1)), [FLAGS('--read-only'), FLAGS('--yes')]);
   must(shape.test(r.sent[1].at(-1)), `not a read only, rolled back dry run: ${r.sent[1].at(-1)}`);
