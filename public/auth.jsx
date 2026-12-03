@@ -34,7 +34,7 @@ import React from 'react';
 import { SaveToast, toast } from './app.jsx';
 import { BusyButton } from './components.jsx';
 import { pushTurnOff } from './data.jsx';
-import { DeadPlanLink, PlanGift, PlanLinkGate, linkInAddress, planToken, usePlanLink } from './plan-link.jsx';
+import { DeadPlanLink, PlanGift, PlanLinkGate, linkInAddress, markLinkSignUp, planToken, usePlanLink } from './plan-link.jsx';
 import { sb, SESSION_KEY } from './sb.js';
 // Where emailed links (confirmation, password reset) bring the user back to.
 const SITE_URL = location.origin + location.pathname.replace(/\/[^/]*$/, '/');
@@ -561,6 +561,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
         if (error) throw error;
         window.track('sign_in_done', { method: 'password' });
       } else if (mode === 'signup') {
+        if (link) markLinkSignUp();
         const { data, error } = await sb.auth.signUp({ email: addr, password, options: { emailRedirectTo: SITE_URL, captchaToken,
           // the email may be opened on another device (SOLAR-768)
           ...(planToken() ? { data: { plan_link: planToken() } } : {}) } });
@@ -615,7 +616,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
     {busy === 'google' && <div className="auth-wait"><span className="auth-spin" aria-hidden="true" />Signing in with Google…</div>}
     <div hidden={busy === 'google'}>
       <GoogleSignIn
-        onStart={() => { setBusy('google'); setBad({}); }}
+        onStart={() => { if (link) markLinkSignUp(); setBusy('google'); setBad({}); }}
         onDone={(error) => { if (error) { showError(error); setBusy(false); } }} />
     </div>
   </>);
@@ -688,12 +689,13 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
 export function AuthGate({ children, fallback = null }) {
   const { loading, session, recovering, doneRecovering } = useSession();
   // a sign-up link opened signed out is read first (SOLAR-768)
+  const [reset] = React.useState(resetAsked);         // the reset link's visit stays on its form
   const [plain, setPlain] = React.useState(null);   // put aside: the plain sign-in or sign-up
-  const asked = !loading && !session && !recovering && !pendingLink && !plain && !resetPending && !!planToken();
+  const asked = !loading && !session && !recovering && !pendingLink && !plain && !reset && !!planToken();
   const plan = usePlanLink(asked);
   // A stored session will almost always come back signed in, so show the dashboard's
   // shape; with none, the sign-in screen is a moment away and a skeleton would mislead.
-  if (loading) return localStorage.getItem('synsynk.auth') ? fallback : null;
+  if (loading) { try { return localStorage.getItem('synsynk.auth') ? fallback : null; } catch { return null; } }
   // Keyed apart: the two sit in one spot, so React would otherwise keep the recovery
   // card's mode (and its busy Cancel) after Cancel signs out.
   if (recovering) return <AuthScreen key="recovery" initialMode="recovery" onRecovered={doneRecovering} />;

@@ -109,7 +109,8 @@ const plantsWord = (n: number) => forms(n, { one: "1 plant", many: "{n} plants" 
 /** The plan's name, or what the account has instead. */
 export function planTitle(s: AccountState): string {
   if (s.plan_name) return s.plan_name;
-  if (s.plan_link && !s.linked) return giftTitle(s.plan_link);
+  const gift = planLink.waiting(s);
+  if (gift) return gift.title;
   if (s.state === "trialing") return "Free week";
   if (s.state === "active") return "Free plan";          // a grant: places with no billing
   return "No plan";
@@ -119,7 +120,7 @@ export const planPrice = (s: AccountState) => s.amount_minor != null ? `${money(
 
 /** The one line under the plan's name: what happens next and when. */
 export function planStatus(s: AccountState): string | null {
-  if (s.plan_link && !s.linked) return `Add your plant by ${day(s, s.plan_link.by)} to start it`;
+  if (planLink.waiting(s)) return `Add your plant by ${day(s, s.plan_link!.by)} to start it`;
   switch (s.state) {
     case "trialing": return `Free until ${weekday(s, s.trial_ends_at)}`;
     case "active":
@@ -380,11 +381,12 @@ const upTo = (n: number) => `Up to ${plantsWord(n)}.`;
 export const planLink = {
   signIn: "Sign in", create: "Create an account", use: "Use link", notYou: "Not you? Sign out", notNow: "Not now",
   goOn: "Continue", account: "Go to your account",
-  failed: "Your link isn't used yet. Reload to try again.",
+  failed: { title: "Your link isn't used yet", sub: "Check your connection, then try again." }, again: "Try again", later: "Later",
   gift: (l: PlanGift) => ({ title: giftTitle(l), sub: `${upTo(l.places)} No card needed.` }),
-  /** Claimed, no inverter linked yet. */
-  waiting: (s: AccountState) => {
-    const l = s.plan_link!;
+  /** Claimed, no inverter linked yet; null otherwise, and when money is owed first. */
+  waiting: (s: AccountState): { title: string; sub: string } | null => {
+    const l = s.plan_link;
+    if (!l || s.linked || (s.state !== "none" && s.state !== "ended") || s.owed_minor) return null;
     return { title: giftTitle(l), sub: `${upTo(l.places)} Add your plant by ${day(s, l.by)} to start the ${l.months} months.` };
   },
   ask: (l: PlanGift, who: unknown) => ({ title: giftTitle(l), sub: [`${upTo(l.places)} Use this link on `, who, "?"] }),
@@ -404,7 +406,6 @@ export const planLink = {
       case "has_plan": return { title: here, sub: [who, " already has a plan. The link still works for someone else."] };
       case "has_link": return { title: here, sub: [who, " already has a free plan waiting. Add your plant to start it."] };
       case "payment_open": return { title: "A payment is going through", sub: "Open the link again once it's done." };
-      case "too_many": return { title: here, sub: `${l.plan_name} reads ${plantsWord(l.places)}. Choose fewer in Plants, then open the link again.` };
       case "too_many_tries": return { title: "Too many tries", sub: "Try again in an hour." };
       case "refused": return { title: here, sub: ["Nothing on ", who, " has changed."] };
       default: return planLink.dead(status);

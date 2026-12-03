@@ -9,10 +9,10 @@
 // ============================================================================
 
 import React from 'react';
-import { SaveToast, toast } from './app.jsx';
+import { SaveToast } from './app.jsx';
 import { AuthCard, SignOutButton } from './auth.jsx';
 import { BusyButton } from './components.jsx';
-import { claimPlanLink, fetchPlanLink } from './data.jsx';
+import { claimPlanLink, fetchPlanLink, planLinkTold } from './data.jsx';
 import { AT } from './link.jsx';
 import { sb } from './sb.js';
 
@@ -21,7 +21,7 @@ const fromHash = () => new URLSearchParams(location.hash.slice(1)).get('plan');
 let token = fromHash();
 try {
   if (token) localStorage.setItem(STORE, JSON.stringify({ t: token, at: Date.now() }));
-  else { const kept = JSON.parse(localStorage.getItem(STORE)); if (kept && Date.now() - kept.at < KEEP_MS) token = kept.t; }
+  else { const kept = JSON.parse(localStorage.getItem(STORE)); if (kept && Date.now() - kept.at < KEEP_MS) token = kept.t; else localStorage.removeItem(STORE); }
 } catch { /* storage blocked: the address and this page have it */ }
 // the link pasted into a tab that has the app open
 window.addEventListener('hashchange', () => { const t = fromHash(); if (t && t !== token) location.reload(); });
@@ -31,16 +31,21 @@ export const planToken = () => token;
 export const linkInAddress = () => !!fromHash();
 /** The link is used or put aside: out of the page, the browser and the address. */
 export function dropPlanToken(t = token) {
-  try { localStorage.removeItem(STORE); if (t) localStorage.setItem(DONE, t); } catch { /* storage blocked */ }
+  try { if (t) localStorage.setItem(DONE, t.slice(0, 8)); } catch { /* storage blocked */ }
+  if (t !== token) return;          // another link opened meanwhile stays
+  try { localStorage.removeItem(STORE); } catch { /* storage blocked */ }
   token = null;
   if (fromHash()) history.replaceState(history.state, '', location.pathname + location.search);
 }
 // the one an email sign-up carried, unless this browser is done with it
 const carried = (user) => {
   const t = user.user_metadata?.plan_link;
-  try { return t && localStorage.getItem(DONE) !== t ? t : null; } catch { return t; }
+  try { return t && localStorage.getItem(DONE) !== t.slice(0, 8) ? t : null; } catch { return t; }
 };
-// made by this very sign-in (Google): nobody else's account
+// the sign-in came from the link's own screen, not from another tab or before
+let signingUp = false;
+export const markLinkSignUp = () => { signingUp = true; };
+// made by this very sign-in (Google)
 const justMade = (u) => {
   const last = Date.parse(u.last_sign_in_at);
   return Math.abs(last - Date.parse(u.created_at)) < 60000 && Math.abs(Date.now() - last) < 600000;
@@ -112,7 +117,7 @@ export function PlanLinkGate({ user, fallback, children }) {
     let r;
     try { r = await claimPlanLink(mine.current); }
     // kept, so the next open tries again
-    catch { toast?.(AT.planLink.failed, { error: true }); if (how === 'sign_up') setView({ at: 'app' }); return; }
+    catch { return setView({ at: 'failed', how }); }
     // the token off this session too (the server took it off the account)
     if (user.user_metadata?.plan_link) sb.auth.refreshSession().catch(() => {});
     answer(r, how);
@@ -120,14 +125,16 @@ export function PlanLinkGate({ user, fallback, children }) {
   React.useEffect(() => {
     if (view.at !== 'wait') return;
     const own = carried(user);
-    mine.current = own || token;
-    if (own || justMade(user)) { claim('sign_up'); return; }
+    // the link just opened before one carried from the sign-up
+    mine.current = linkInAddress() ? token : own || token;
+    if (mine.current === own || (signingUp && justMade(user))) { claim('sign_up'); return; }
     let alive = true;
     fetchPlanLink(mine.current).then(link => {
       if (!alive) return;
       window.track('plan_link_opened', { status: link.status, plan: link.plan, months: link.months, signed_in: true });
       if (link.mine === 'yours' && link.status === 'used') return toApp();
       const no = link.status !== 'open' ? link.status : link.mine;
+      if (link.mine === 'yours' && link.status === 'expired') planLinkTold().catch(() => {});   // said here: not again in the app
       setView(no ? { at: 'no', status: no, link } : { at: 'ask', link });
     }, () => alive && setView({ at: 'app' }));      // not read: the app, and the link is kept
     return () => { alive = false; };
@@ -137,6 +144,11 @@ export function PlanLinkGate({ user, fallback, children }) {
   if (view.at === 'ask') return (
     <PlanLinkCard t={AT.planLink.ask(view.link, <b>{user.email}</b>)} button={AT.planLink.use} onGo={() => claim('asked')}>
       {signOut}<button type="button" className="login-link quiet" onClick={toApp}>{AT.planLink.notNow}</button>
+    </PlanLinkCard>
+  );
+  if (view.at === 'failed') return (
+    <PlanLinkCard t={AT.planLink.failed} button={AT.planLink.again} onGo={() => claim(view.how)}>
+      <button type="button" className="login-link quiet" onClick={() => setView({ at: 'app' })}>{AT.planLink.later}</button>
     </PlanLinkCard>
   );
   if (view.at === 'started') return <PlanLinkCard t={AT.planLink.started(view.r)} button={AT.planLink.goOn} onGo={toApp} />;

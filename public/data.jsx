@@ -430,6 +430,7 @@ const saveChosenPlants = (ids) => must(sb.rpc('api_choose_plants', { p_plants: i
 // a sign-up link (SOLAR-768): what it gives and whether it works; claimed for this account
 const fetchPlanLink = (token) => must(withTimeout(sb.rpc('api_plan_link', { p_token: token }), 10000), null, 'RPC api_plan_link failed');
 const claimPlanLink = (token) => must(withTimeout(sb.rpc('api_plan_link_claim', { p_token: token }), 15000), null, 'RPC api_plan_link_claim failed');
+const planLinkTold = () => must(sb.rpc('api_plan_link_told'), null, 'RPC api_plan_link_told failed');
 const saveLinkRemove = (account) => must(sb.rpc('api_link_remove', { p_account: account }), null, 'RPC api_link_remove failed');
 // What a plan would charge now and next (a first plan, an upgrade, a booked change).
 const fetchPlanQuote = (plan, interval) => must(sb.rpc('api_plan_quote', { p_plan: plan, p_interval: interval }), null, 'RPC api_plan_quote failed');
@@ -571,4 +572,4 @@ function emptyText(days, fallback) {
   return fallback || 'No data for this range yet.';
 }
 
-export { aggregate, withInverters, fetchInverters, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, fetchPlanLink, claimPlanLink, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
+export { aggregate, withInverters, fetchInverters, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, fetchPlanLink, claimPlanLink, planLinkTold, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };

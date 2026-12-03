@@ -11,7 +11,6 @@ begin
   if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
   st := billing.plan_link_status(l);
   if auth.uid() is not null then acc := billing.account_of(auth.uid(), false); end if;
-  if st = 'expired' and l.claimed_by = acc then perform billing.plan_link_tell(acc); end if;    -- told here: not again in the app
   return jsonb_build_object('status', st, 'plan', l.plan,
     -- signed in: theirs already, or why it can't be used on this account
     'mine', case when acc is null then null when l.claimed_by = acc then 'yours'

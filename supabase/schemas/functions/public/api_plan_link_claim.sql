@@ -13,7 +13,6 @@ begin
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
-  perform billing.plan_link_lapse(acc);
   delete from private.plan_link_misses where user_id = uid and at < now() - interval '1 hour';
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
@@ -29,6 +28,8 @@ begin
   else r := billing.plan_link_refusal(acc, l);     -- null: none
   end if;
   if r is null then
+    -- only now: held with another's link, two claims could wait on each other
+    perform billing.plan_link_lapse(acc);
     update billing.plan_links set claimed_at = now(), claimed_by = acc,
            -- the end of that day on the owner's clock, so "by 3 January" is all of 3 January
            link_by = (select (date_trunc('day', (now() + interval '30 days') at time zone z) + interval '1 day') at time zone z - interval '1 second'
@@ -41,7 +42,7 @@ begin
     r := 'claimed';
   end if;
   -- a sign-up by email carries the token in the user's own data, so it works where the email is opened
-  if r not in ('payment_open', 'too_many') then
+  if r <> 'payment_open' then
     update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link' where id = uid and raw_user_meta_data ? 'plan_link';
   end if;
   if l.id is null then return jsonb_build_object('result', r); end if;

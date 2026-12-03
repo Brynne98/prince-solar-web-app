@@ -227,11 +227,10 @@ begin
   acc := pg_temp.acct(pg_temp.u('k'));
   perform pg_temp.linkup(pg_temp.u('k'), 'pl-k@mail.test', '{991000011,991000012,991000013}');
   perform billing.set_chosen_plants(acc, array(select billing.linked_plants(acc)));
-  perform pg_temp.eq('5 three plants, a Home link', pg_temp.claim('k', t), 'too_many');
   perform pg_temp.eq('5 the link is still open', public.api_plan_link(t)->>'status', 'open');
   -- in the free week: a Family link starts at once
-  perform pg_temp.eq('5 in the free week', pg_temp.claim('k', pg_temp.make('family')), 'claimed');
-  perform pg_temp.eq('5 started', concat_ws(' ', pg_temp.state('k')->>'state', pg_temp.state('k')->>'places', pg_temp.state('k')->>'chosen'), 'active 5 3');
+  perform pg_temp.eq('5 in the free week', pg_temp.claim('k', t), 'claimed');
+  perform pg_temp.eq('5 started', concat_ws(' ', pg_temp.state('k')->>'state', pg_temp.state('k')->>'places', pg_temp.state('k')->>'chosen', pg_temp.state('k')->>'must_choose'), 'active 2 3 true');
 end $$;
 
 -- 6. the week over, the login removed: the link still lets them link; another owner's plant; a deleted account
@@ -376,6 +375,9 @@ begin
   perform pg_temp.eq('7d linked after the end: nothing given', (select count(*)::text from billing.grants where account = acc), '0');
   s := pg_temp.state('la');
   perform pg_temp.eq('7d the account as with no link, told', concat_ws(' ', s->>'state', coalesce(s->>'plan_link', 'none'), s->>'plan_link_over'), 'none none true');
+  perform pg_temp.eq('7d a second read: still to tell', pg_temp.state('la')->>'plan_link_over', 'true');
+  perform pg_temp.as_user(pg_temp.u('la'));
+  perform public.api_plan_link_told();
   perform pg_temp.eq('7d told once', pg_temp.state('la')->>'plan_link_over', 'false');
   perform pg_temp.eq('7d the link: expired', pg_temp.claim('la', t), 'expired');
   perform pg_temp.as_user(pg_temp.u('la'));
@@ -390,10 +392,15 @@ begin
   update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
   perform pg_temp.eq('7d no login after the end', (select (billing.account_state(acc)->>'may_add_login')), 'false');
   perform pg_temp.fails('7d nor by the link itself', 'select pg_temp.linkup(pg_temp.u(''lb''), ''pl-lb@mail.test'', ''{991000092}'')', 'no login can be added without a plan');
+  -- in time: a first login that lists nothing does not shut the door to the right one
+  update billing.plan_links set claimed_at = now(), link_by = now() + interval '1 day' where id = pg_temp.lid(t);
+  perform pg_temp.linkup(pg_temp.u('lb'), 'pl-lb-empty@mail.test', '{}');
+  perform pg_temp.eq('7d an empty login: may add another', (select billing.account_state(acc)->>'may_add_login'), 'true');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
   -- told by the opened link: not again in the app
   perform pg_temp.as_user(pg_temp.u('lb'));
   perform pg_temp.eq('7d opened: expired', public.api_plan_link(t)->>'status', 'expired');
-  perform pg_temp.eq('7d not told again', pg_temp.state('lb')->>'plan_link_over', 'false');
+  perform pg_temp.eq('7d reading it tells nobody', pg_temp.state('lb')->>'plan_link_over', 'true');
   -- lapsed by the job first: still told; a second link claimed before coming back: not told of the first
   t := pg_temp.make(); z := pg_temp.make();
   perform pg_temp.eq('7d claimed 3', pg_temp.claim('lc', t), 'claimed');
@@ -431,6 +438,38 @@ begin
   perform pg_temp.eq('7e three months', (pg_temp.row1(t)->>'ends_at')::timestamptz::text, billing.given_end(pg_temp.acct(pg_temp.u('le')), 3)::text);
 end $$;
 
+-- 7f. linked in time, started late; the payment that ends a waiting link
+do $$
+declare t text; acc uuid; inv uuid; pa uuid;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['lf', 'lg', 'lh']) n;
+  acc := pg_temp.acct(pg_temp.u('lf')); t := pg_temp.make();
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000101'), now() - interval '1 day');
+  perform pg_temp.eq('7f claimed', pg_temp.claim('lf', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('lf'), 'pl-lf@mail.test', '{991000102}');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
+  perform billing.plan_link_names_trim();
+  perform pg_temp.eq('7f the job leaves it', pg_temp.row1(t)->>'stage', 'waiting');
+  perform pg_temp.eq('7f starts after the end', concat_ws(' ', pg_temp.state('lf')->>'state', pg_temp.row1(t)->>'stage'), 'active running');
+  -- linked in time, taken out again, the end passes: over
+  acc := pg_temp.acct(pg_temp.u('lh')); t := pg_temp.make();
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000103'), now() - interval '1 day');
+  perform pg_temp.eq('7f claimed 2', pg_temp.claim('lh', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('lh'), 'pl-lh@mail.test', '{991000104}');
+  perform plants.list_seen((select id from plants.logins where account = acc), '[]', now(), 'relink');
+  perform pg_temp.state('lh');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
+  perform pg_temp.eq('7f taken out: expired', pg_temp.row1(t)->>'status', 'expired');
+  -- paid: the link ends with the payment itself, the app closed
+  acc := pg_temp.acct(pg_temp.u('lg')); t := pg_temp.make();
+  perform pg_temp.eq('7f claimed 3', pg_temp.claim('lg', t), 'claimed');
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  perform billing.apply_payment(x.reference, jsonb_build_object('status', 'success', 'reference', x.reference, 'currency', x.currency, 'amount', x.amount_minor))
+    from billing.payment_attempts x where x.invoice = inv;
+  perform pg_temp.eq('7f paid: spent at once', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'cancelled paid');
+end $$;
+
 -- 7. a protected household: refused, the link not spent
 do $$
 declare t text := pg_temp.make(); u uuid := ('d0adadfe' || substr(gen_random_uuid()::text, 9))::uuid;
@@ -451,6 +490,7 @@ begin
   perform vault.update_secret((select id from vault.secrets where name = 'plan_link_key'), 'another key');
   perform pg_temp.eq('8 read', public.api_plan_link(t)->>'status', 'unknown');
   perform pg_temp.eq('8 claim', pg_temp.claim('b', t), 'unknown');
+  perform pg_temp.eq('8 admin: not open', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'can_copy', pg_temp.row1(t)->>'can_make_again'), 'expired false true');
   perform pg_temp.fails('8 copy', format('select public.admin_link_copy(%L) from (select pg_temp.as_user(pg_temp.u(''admin''))) x', pg_temp.lid(t)), 'not_open');
 end $$;
 

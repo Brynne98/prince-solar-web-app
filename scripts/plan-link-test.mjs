@@ -157,13 +157,22 @@ const races = {
     is(await overlap(`select 'got:held' from billing.plan_links where id = '${l.id}' for update;`, claim(a, l.t), 2500), 'held | expired');
     is(sql(`select claimed_by is null from billing.plan_links where id = '${l.id}'`), 't');
   },
-  'the end passes while the app opening waits: not started': async () => {
+  'the end passes while the app opening waits, no inverter linked in time: not started': async () => {
+    const a = person(), l = make(); sql(claim(a, l.t));
+    // a login that lists nothing, its plant found by a poll: nothing has started or noted it yet
+    sql(linkup(a).replace(/\[.*\]'/, "[]'"));
+    sql(`select plants.list_seen((select id from plants.logins where account = ${acct(a)}), '[{"id":${++nth}}]')`);
+    soon(l.id);
+    is(await overlap(`select 'got:held' from (select billing.lock_account(${acct(a)})) x;`, `${as(a)} select 'got:' || (public.api_account_state()->>'state');`, 2500), 'held | none');
+    is(grants(a), '0');
+  },
+  'linked in time, a payment in flight, the app opened after the end: started': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
     sql(`begin; select billing.begin_attempt((billing.start_checkout(${acct(a)}, 'home', 'month', null, '{}')->>'invoice')::uuid, 'card_page'); ${linkup(a)}
       update billing.payment_attempts pa set status = 'failed' from billing.invoices i where i.id = pa.invoice and i.account = ${acct(a)}; commit; select 1`);
     soon(l.id);
-    is(await overlap(`select 'got:held' from (select billing.lock_account(${acct(a)})) x;`, `${as(a)} select 'got:' || (public.api_account_state()->>'state');`, 2500), 'held | none');
-    is(grants(a), '0');
+    is(await overlap(`select 'got:held' from (select billing.lock_account(${acct(a)})) x;`, `${as(a)} select 'got:' || (public.api_account_state()->>'state');`, 2500), 'held | active');
+    is(grants(a), '1');
   },
   'linked just before the end, the job at the end: started, not lapsed': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
@@ -177,11 +186,22 @@ const races = {
     is(await overlap(`select 'got:' || (billing.plan_link_names_trim() >= 0);\nselect billing.lock_account(${acct(a)});`, linkup(a)), 'true | true');
     is(grants(a), '0');
   },
-  'two opens after the end: told once': async () => {
+  'two tabs say it: told once, no error': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
     sql(`update billing.plan_links set link_by = now() where id = '${l.id}' returning 1`);
-    const open = `${as(a)} select 'got:' || (public.api_account_state()->>'plan_link_over');`;
-    is(await overlap(open, open), 'true | false');
+    const tell = `${as(a)} select 'got:' || (public.api_plan_link_told() is not null);`;
+    is(sql(`${as(a)} select public.api_account_state()->>'plan_link_over'`), 'true');
+    is(await overlap(tell, tell), 'true | true');
+    is(sql(`${as(a)} select public.api_account_state()->>'plan_link_over'`), 'false');
+  },
+  'two owners each try the other\'s ended link: no deadlock': async () => {
+    const a = person(), b = person(), l = make(), m = make(); sql(claim(a, l.t)); sql(claim(b, m.t));
+    sql(`update billing.plan_links set link_by = now() where id in ('${l.id}', '${m.id}') returning 1`);
+    const f = session(), s = session();
+    f.send(`begin; ${claim(a, m.t)} select 'first=' || 1;`); await said(f, 'first');
+    s.send(`set lock_timeout = '3s'; begin; ${claim(b, l.t)} select 'second=' || 1;`); await said(s, 'second');
+    f.end('commit;'); s.end('commit;'); await Promise.all([f.done, s.done]);
+    is(`${f.code} ${s.code}`, '0 0');
   },
   'one link made twice at once: one': async () => {
     const id = randomUUID(); links.push(id);

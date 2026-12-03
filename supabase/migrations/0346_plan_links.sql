@@ -29,6 +29,7 @@ create table billing.plan_links (
   claimed_at    timestamptz,
   link_by       timestamptz,                             -- claimed: an inverter linked by then, 30 days on, the end of that day
   claimed_by    uuid references billing.accounts (id) on delete set null,
+  linked_at     timestamptz,                             -- an inverter was linked in time, the plan not started yet
   started_at    timestamptz,
   grant_id      uuid references billing.grants (id) on delete set null,
   start_error   text,                                    -- why a claimed one could not start yet
@@ -116,11 +117,14 @@ end $$;
 
 -- the clock, not the transaction's start: a call may have waited for a lock past the end
 create function billing.plan_link_status(p_link billing.plan_links, p_at timestamptz default clock_timestamp())
-returns text language sql stable set search_path = '' as $$
+returns text language sql stable security definer set search_path = '' as $$
   select case when (p_link).cancelled_at is not null then 'cancelled'
               when (p_link).started_at is not null then 'used'
-              when coalesce((p_link).link_by, (p_link).expires_at) <= p_at then 'expired'
+              when (p_link).claimed_at is not null and (p_link).link_by <= p_at and (p_link).linked_at is null then 'expired'
               when (p_link).claimed_at is not null then 'used'
+              when (p_link).expires_at <= p_at then 'expired'
+              -- made with a key since replaced: it opens nothing
+              when billing.plan_link_hash(billing.plan_link_token((p_link).id)) <> (p_link).token_hash then 'expired'
               else 'open' end
 $$;
 
@@ -161,7 +165,7 @@ create function billing.plan_link_waiting(p_account uuid)
 returns boolean language sql volatile set search_path = '' as $$
   select exists (select 1 from billing.plan_links l
                   where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null and l.lapsed_at is null
-                    and l.link_by > clock_timestamp())
+                    and (l.link_by > clock_timestamp() or l.linked_at is not null))
 $$;
 
 create function billing.plan_link_of(p_account uuid)
@@ -169,28 +173,37 @@ returns jsonb language sql volatile set search_path = '' as $$
   select jsonb_build_object('plan', l.plan, 'plan_name', pl.name, 'places', l.places, 'months', l.months, 'by', l.link_by)
     from billing.plan_links l join billing.plans pl on pl.code = l.plan
    where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null and l.lapsed_at is null
-     and l.link_by > clock_timestamp()
+     and (l.link_by > clock_timestamp() or l.linked_at is not null)
 $$;
 
 -- A claim past its end is over: marked so the account is free for another link. The caller holds the account.
 create function billing.plan_link_lapse(p_account uuid)
 returns void language sql security definer set search_path = '' as $$
   update billing.plan_links set lapsed_at = link_by, start_error = null
-   where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null and link_by <= clock_timestamp()
+   where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null and linked_at is null and link_by <= clock_timestamp()
 $$;
 
--- true once, for the owner whose claim ended: the app says so and goes on as with no link
-create function billing.plan_link_tell(p_account uuid)
-returns boolean language plpgsql security definer set search_path = '' as $$
+-- the owner's claim ended and they have not been told: said once, then as with no link. Nothing to say to
+-- someone with another link or a plan since
+create function billing.plan_link_over(p_account uuid)
+returns boolean language sql volatile set search_path = billing, pg_temp as $$
+  select exists (select 1 from billing.plan_links l where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null
+                    and l.told_at is null and l.linked_at is null and l.link_by <= clock_timestamp())
+     and not billing.plan_link_waiting(p_account)
+     and (billing.account_status(p_account, now())).state not in ('active', 'past_due')
+$$;
+create function billing.plan_link_told(p_account uuid)
+returns void language plpgsql security definer set search_path = billing, pg_temp as $$
 begin
-  if not exists (select 1 from billing.plan_links l where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null
-                    and l.told_at is null and l.link_by <= clock_timestamp()) then return false; end if;
   perform billing.lock_account(p_account);
   perform billing.plan_link_lapse(p_account);
   update billing.plan_links set told_at = clock_timestamp() where claimed_by = p_account and lapsed_at is not null and told_at is null;
-  -- nothing to say to someone with another link or a plan since
-  return found and not billing.plan_link_waiting(p_account)
-     and (billing.account_status(p_account, now())).state not in ('active', 'past_due');
+end $$;
+-- the app shows it and says so: reading the account alone never uses it up
+create function public.api_plan_link_told()
+returns void language plpgsql security definer set search_path = billing, pg_temp as $$
+begin
+  perform billing.plan_link_told(billing.account_of(auth.uid()));
 end $$;
 
 -- a plan of theirs was ever paid for: a paid bill (not the card check), or a plan row past its first
@@ -216,21 +229,30 @@ begin
    where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null for update;
   if not found then return false; end if;
   -- under both locks, by the clock: linked after the end starts nothing
-  if l.link_by <= clock_timestamp() then return false; end if;
+  if l.link_by <= clock_timestamp() and l.linked_at is null then return false; end if;
   -- bought one before linking: that is what they have
   if billing.ever_paid(p_account) then
     update billing.plan_links set cancelled_at = p_at, cancel_reason = 'paid', start_error = null where id = l.id;
     return false;
   end if;
-  if not exists (select 1 from billing.linked_plants(p_account)) then return false; end if;
+  if not exists (select 1 from billing.linked_plants(p_account)) then
+    update billing.plan_links set linked_at = null where id = l.id and linked_at is not null;   -- taken out again
+    return false;
+  end if;
+  -- in time, whatever holds the start up below
+  update billing.plan_links set linked_at = clock_timestamp() where id = l.id and linked_at is null;
   -- inside a link, plants are locked already: giving would lock the chosen ones out of order. The
   -- account is read right after, and that starts it
   if p_linking and exists (select 1 from billing.seats se where se.account = p_account and se.closed_at is null) then return false; end if;
   begin
     given := billing.given_plan(p_account, 'give', billing.given_end(p_account, l.months, p_at), l.places,
                                 'sign-up link', false, p_at, 'plan_link');
-  exception when sqlstate '22023' then
+  exception when deadlock_detected or serialization_failure or lock_not_available then
+    raise;                                                   -- tried again by whoever called
+  when others then
+    -- kept for the admin page (why_waiting); the app and the link go on without it
     update billing.plan_links set start_error = sqlerrm where id = l.id and start_error is distinct from sqlerrm;
+    if sqlstate <> '22023' then raise warning 'plan link % not started: %', l.id, sqlerrm; end if;
     return false;
   end;
   update billing.plan_links set started_at = p_at, grant_id = (given->>'grant')::uuid, start_error = null where id = l.id;
@@ -245,13 +267,20 @@ declare n int;
 begin
   if not private.jobs_on() then return 0; end if;   -- a restored copy changes nothing (0339)
   update billing.plan_links set lapsed_at = link_by, start_error = null
-   where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and link_by <= clock_timestamp();
+   where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and linked_at is null and link_by <= clock_timestamp();
   update billing.plan_links set name = null
    where name is not null and started_at is null
      and (cancelled_at < p_at - interval '90 days' or cancelled_at is null and coalesce(link_by, expires_at) < p_at - interval '90 days');
   get diagnostics n = row_count;
   return n;
 end $$;
+
+-- they paid before linking an inverter: the link is spent, nothing given (apply_purchase holds the account)
+create function billing.plan_link_paid(p_account uuid, p_at timestamptz)
+returns void language sql security definer set search_path = '' as $$
+  update billing.plan_links set cancelled_at = p_at, cancel_reason = 'paid', start_error = null
+   where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null
+$$;
 
 -- the person's name goes with their account
 create function billing.plan_link_forget()
@@ -272,12 +301,10 @@ begin
   if exists (select 1 from billing.grants g where g.account = p_account and (g.ends_at is null or g.ends_at > now())) then return 'has_plan'; end if;
   if billing.plan_link_waiting(p_account) then return 'has_link'; end if;
   perform billing.given_plan(p_account, 'give', billing.given_end(p_account, p_link.months), p_link.places, 'sign-up link', true,
-    -- an ended account can't untick first: it is asked to choose after (must_choose)
-    p_actor => case when (billing.account_status(p_account, now())).state = 'ended' then 'plan_link' else 'support' end);
+    p_actor => 'plan_link');                -- more plants chosen than it gives: they are asked to choose after (must_choose)
   return null;
 exception when sqlstate '22023' then
   return case when sqlerrm = 'a payment is in progress' then 'payment_open'
-              when sqlerrm like '% plants are chosen' then 'too_many'
               when sqlerrm = 'a paid plan is running' then 'has_plan'     -- booked, its first charge not paid
               else 'refused' end;
 end $$;
@@ -293,7 +320,6 @@ begin
   if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
   st := billing.plan_link_status(l);
   if auth.uid() is not null then acc := billing.account_of(auth.uid(), false); end if;
-  if st = 'expired' and l.claimed_by = acc then perform billing.plan_link_tell(acc); end if;    -- told here: not again in the app
   return jsonb_build_object('status', st, 'plan', l.plan,
     -- signed in: theirs already, or why it can't be used on this account
     'mine', case when acc is null then null when l.claimed_by = acc then 'yours'
@@ -304,7 +330,7 @@ end $$;
 
 -- Claims it for the signed-in account. Every answer is a result, never an error: a wrong try is kept.
 -- claimed, yours; unknown, used, cancelled, expired: no plan on this link; paid, has_plan, has_link,
--- payment_open, too_many, refused, too_many_tries: not this account now, the link is not spent.
+-- payment_open, refused, too_many_tries: not this account now, the link is not spent.
 create function public.api_plan_link_claim(p_token text)
 returns jsonb language plpgsql security definer set search_path = billing, pg_temp as $$
 declare
@@ -316,7 +342,6 @@ begin
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
-  perform billing.plan_link_lapse(acc);
   delete from private.plan_link_misses where user_id = uid and at < now() - interval '1 hour';
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
@@ -332,6 +357,8 @@ begin
   else r := billing.plan_link_refusal(acc, l);     -- null: none
   end if;
   if r is null then
+    -- only now: held with another's link, two claims could wait on each other
+    perform billing.plan_link_lapse(acc);
     update billing.plan_links set claimed_at = now(), claimed_by = acc,
            -- the end of that day on the owner's clock, so "by 3 January" is all of 3 January
            link_by = (select (date_trunc('day', (now() + interval '30 days') at time zone z) + interval '1 day') at time zone z - interval '1 second'
@@ -344,7 +371,7 @@ begin
     r := 'claimed';
   end if;
   -- a sign-up by email carries the token in the user's own data, so it works where the email is opened
-  if r not in ('payment_open', 'too_many') then
+  if r <> 'payment_open' then
     update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link' where id = uid and raw_user_meta_data ? 'plan_link';
   end if;
   if l.id is null then return jsonb_build_object('result', r); end if;
@@ -427,7 +454,7 @@ begin
   perform private.require_admin();
   select * into l from billing.plan_links where id = p_id;
   if not found then raise exception 'no_link' using errcode = '22023'; end if;
-  if billing.plan_link_status(l) <> 'open' or billing.plan_link_hash(billing.plan_link_token(l.id)) <> l.token_hash then raise exception 'not_open' using errcode = '22023'; end if;
+  if billing.plan_link_status(l) <> 'open' then raise exception 'not_open' using errcode = '22023'; end if;
   perform private.admin_note('link_copy', l.id);
   return jsonb_build_object('at', now(), 'links', jsonb_build_array(billing.plan_link_out(l, true)));
 end $$;
@@ -526,7 +553,7 @@ begin
     'past_due_since', st.past_due_since,
     'plan_ends_at', st.plan_ends_at,
     'access_ended_at', st.access_ended_at,
-    'may_add_login', case st.state when 'ended' then login_count = 0 and billing.plan_link_waiting(p_account)   -- 0346
+    'may_add_login', case st.state when 'ended' then st.linked = 0 and billing.plan_link_waiting(p_account)   -- 0346
                                    when 'none' then login_count = 0
                                    when 'trialing' then login_count = 0
                                    else true end,
@@ -563,7 +590,7 @@ begin
   st := billing.account_status(p_account, p_at);
   if is_new then
     if st.state = 'ended' and not (billing.plan_link_waiting(p_account)                       -- 0346
-                                   and not exists (select 1 from plants.logins x where x.account = p_account)) then
+                                   and not exists (select 1 from billing.linked_plants(p_account))) then
       raise exception 'no login can be added without a plan' using errcode = '22023';
     end if;
     if st.state in ('none', 'trialing') and exists (select 1 from plants.logins x where x.account = p_account) then
@@ -643,7 +670,7 @@ declare acc uuid := billing.account_of(auth.uid());
 begin
   -- a sign-up link's plan not started yet: its plants may have come since (0346)
   perform billing.plan_link_start(acc);
-  return billing.screen_state(acc) || jsonb_build_object('plan_link', billing.plan_link_of(acc), 'plan_link_over', billing.plan_link_tell(acc));
+  return billing.screen_state(acc) || jsonb_build_object('plan_link', billing.plan_link_of(acc), 'plan_link_over', billing.plan_link_over(acc));
 end $function$;
 
 CREATE OR REPLACE FUNCTION billing.given_plan(p_account uuid, p_action text, p_ends timestamp with time zone DEFAULT NULL::timestamp with time zone, p_places integer DEFAULT 5, p_reason text DEFAULT 'launch tester'::text, p_dry boolean DEFAULT true, p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'support'::text)
@@ -831,17 +858,66 @@ begin
   perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
 end $function$;
 
+CREATE OR REPLACE FUNCTION billing.apply_purchase(p_inv billing.invoices, p_at timestamp with time zone)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare
+  m billing.markets;
+  sid uuid;
+  day int;
+  pe timestamptz;
+  had bigint[];
+  restart boolean;
+  old billing.subscriptions;
+  tz text;
+begin
+  select mk.* into m from billing.markets mk join billing.accounts a on a.market = mk.code where a.id = p_inv.account;
+  tz := coalesce((select a.time_zone from billing.accounts a where a.id = p_inv.account), m.default_time_zone);
+  restart := (billing.account_status(p_inv.account, p_at)).state = 'ended';
+  old := billing.live_sub(p_inv.account);
+  if old.id is not null then
+    if old.cancel_at_period_end and old.period_end <= p_at then
+      perform billing.end_sub(old.id, old.period_end, 'cancelled', p_at, 'paystack', false);
+    else
+      perform billing.end_sub(old.id, coalesce(billing.past_due_cutoff(old.past_due_since, m.retry_days, tz), p_at),
+                              'unpaid', p_at, 'paystack', false);
+    end if;
+  end if;
+  day := extract(day from p_at at time zone m.default_time_zone)::int;
+  pe := billing.add_period(p_at, p_inv.interval, day, m.default_time_zone);
+  insert into billing.subscriptions (account, price, plan, currency, interval, amount_minor, extra_place_minor,
+                                     extra_places, offer, status, started_at, billing_day, period_start, period_end)
+  values (p_inv.account, p_inv.price, p_inv.plan, p_inv.currency, p_inv.interval, p_inv.plan_amount_minor,
+          p_inv.extra_place_minor, p_inv.extra_places, p_inv.offer, 'active', p_at, day, p_at, pe)
+  returning id into sid;
+  update billing.invoices set subscription = sid, period_start = p_at, period_end = pe where id = p_inv.id;
+  -- paying in the free week ends the week and starts billing that day
+  update billing.accounts set trial_ends_at = least(trial_ends_at, p_at)
+   where id = p_inv.account and trial_started_at is not null;
+  had := array(select plant from billing.seats where account = p_inv.account and closed_at is null);
+  perform billing.lock_plants(p_inv.plants || had);
+  perform billing.write_seats(p_inv.account, p_inv.plants, p_at);
+  -- a drop booked on a plan that ended unpaid or cancelled is not the new plan's
+  update billing.seats set drop_at_period_end = false where account = p_inv.account and closed_at is null and drop_at_period_end;
+  perform billing.plan_link_paid(p_inv.account, p_at);       -- 0346
+  if restart then
+    perform billing.request_history(p_inv.account, array(select x from unnest(p_inv.plants) x where x = any (had)), p_at, false, 'restart');
+  end if;
+end $function$;
+
 revoke all on function private.admin_actions_keep(), private.admin_note(text, uuid, jsonb), billing.plan_link_token(uuid), billing.plan_link_hash(text),
   billing.plan_link_find(text, boolean),
   billing.plan_link_status(billing.plan_links, timestamptz), billing.plan_link_out(billing.plan_links, boolean),
-  billing.plan_link_waiting(uuid), billing.plan_link_of(uuid), billing.plan_link_lapse(uuid), billing.plan_link_tell(uuid),
+  billing.plan_link_waiting(uuid), billing.plan_link_of(uuid), billing.plan_link_lapse(uuid), billing.plan_link_paid(uuid, timestamptz), billing.plan_link_over(uuid), billing.plan_link_told(uuid),
   billing.plan_link_make(uuid, text, text, int, int, uuid), billing.ever_paid(uuid), billing.plan_link_start(uuid, timestamptz, boolean),
   billing.plan_link_refusal(uuid, billing.plan_links), billing.plan_link_names_trim(timestamptz), billing.plan_link_forget() from public, anon, authenticated, service_role;
-revoke all on function public.api_plan_link(text), public.api_plan_link_claim(text), public.admin_links(text, int, timestamptz),
+revoke all on function public.api_plan_link(text), public.api_plan_link_claim(text), public.api_plan_link_told(), public.admin_links(text, int, timestamptz),
   public.admin_link_make(uuid, text, text, int, int), public.admin_link_again(uuid, uuid, text), public.admin_link_copy(uuid), public.admin_link_cancel(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.api_plan_link(text) to anon, authenticated;
-grant execute on function public.api_plan_link_claim(text), public.admin_links(text, int, timestamptz),
+grant execute on function public.api_plan_link_claim(text), public.api_plan_link_told(), public.admin_links(text, int, timestamptz),
   public.admin_link_make(uuid, text, text, int, int), public.admin_link_again(uuid, uuid, text), public.admin_link_copy(uuid), public.admin_link_cancel(uuid) to authenticated;
 
 -- the job: run as postgres, where pg_cron is

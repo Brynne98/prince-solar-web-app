@@ -108,7 +108,8 @@
    "writers": [
     "supabase/schemas/functions/billing/plan_link_start.sql",
     "supabase/schemas/functions/billing/plan_link_lapse.sql",
-    "supabase/schemas/functions/billing/plan_link_tell.sql",
+    "supabase/schemas/functions/billing/plan_link_paid.sql",
+    "supabase/schemas/functions/billing/plan_link_told.sql",
     "supabase/schemas/functions/billing/plan_link_make.sql",
     "supabase/schemas/functions/billing/plan_link_names_trim.sql",
     "supabase/schemas/functions/billing/plan_link_forget.sql",

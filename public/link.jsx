@@ -356,9 +356,6 @@ const askReview = (r, card) => new Promise(resolve => {
   close = mountNode(<PayReview r={r} card={card} onDone={done} />);
 });
 
-// A first plan, a restart, an upgrade or the same plan yearly. plants: the final choice (the checkout asked for it
-// first). The price comes from the server's quote; with a saved card it is shown before the
-// charge. paidEvent: sent once paid.
 // Paying while a sign-up link's plan waits for an inverter drops it (the server ends the link): said
 // before the checkout. true: pay all the same.
 function DropFreePlan({ acct, name, onDone }) {
@@ -380,6 +377,9 @@ const askDropFree = (acct, name) => new Promise(resolve => {
   close = mountNode(<DropFreePlan acct={acct} name={name} onDone={done} />);
 });
 
+// A first plan, a restart, an upgrade or the same plan yearly. plants: the final choice (the checkout asked for it
+// first). The price comes from the server's quote; with a saved card it is shown before the
+// charge. paidEvent: sent once paid.
 export async function startPlan(acct, plan, interval, plants, { newCard = false, paidEvent = null } = {}) {
   if (paying) return;
   paying = true;
@@ -389,7 +389,12 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
     try { q = await fetchPlanQuote(plan, interval); } finally { stop0(); }
     const saved = !!acct.card && !newCard;
     for (;;) {
-      if (q.kind === 'purchase' && acct.plan_link && !warned) { warned = true; if (!await askDropFree(acct, q.plan_name)) return; }
+      // read afresh: the link may have been used in another tab since
+      if (q.kind === 'purchase' && !warned) {
+        warned = true;
+        const now = await freshAccount().catch(() => acct);
+        if (now?.plan_link && !await askDropFree(now, q.plan_name)) return;
+      }
       // the plan changed in another tab, so this isn't a payment any more: show how things stand
       if (q.kind !== 'purchase' && q.kind !== 'upgrade' && q.kind !== 'booked') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
       const booked = q.kind === 'booked';      // charged on the free plan's last day: shown first, card or not
