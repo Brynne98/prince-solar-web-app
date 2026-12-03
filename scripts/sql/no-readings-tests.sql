@@ -138,15 +138,18 @@ select pg_temp.eq('outage over 60 minutes: one', pg_temp.sent('plant'), 1);
 select pg_temp.st(0, 120, 0, 0);
 update plants.brand_state set up_at = to_timestamp(pg_temp.k(59)) where brand = 'sunsynk';
 select pg_temp.eq('outage over 59 minutes: no inverter notice', pg_temp.sent('inverter'), 0);
--- a second login on the plant, failing beside one that answers: none
+-- another owner's login on the plant, failing beside one that answers: none
 select pg_temp.st(120, 120, 120, 0);
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000774', 'quiet2@t.test');
+insert into billing.accounts (user_id, market) values ('00000000-0000-0000-0000-000000000774', 'ZA');
 insert into plants.logins (id, account, user_id, brand, username, status, kind, last_try, last_try_at, vendor_n)
-  select gen_random_uuid(), account, user_id, brand, 'quiet772b', 'ok', kind, 'vendor', now(), 1 from plants.logins where username = 'quiet772';
+  select gen_random_uuid(), a.id, a.user_id, 'sunsynk', 'quiet772b', 'ok', 'login', 'vendor', now(), 1 from billing.accounts a
+   where a.user_id = '00000000-0000-0000-0000-000000000774';
 insert into plants.login_plants (login, plant, plant_name, last_seen_at) select id, pg_temp.pid(), 'Quiet', now() from plants.logins where username = 'quiet772b';
 select pg_temp.eq('one of two logins failing: no plant notice', pg_temp.sent('plant'), 0);
 select pg_temp.st(0, 120, 0, 0);
 select pg_temp.eq('one of two logins failing: no inverter notice', pg_temp.sent('inverter'), 0);
-delete from plants.logins where username = 'quiet772b';
+delete from plants.login_plants where login = (select id from plants.logins where username = 'quiet772b');
 -- 10. Ours failing, or poll stalled: none
 select pg_temp.st(120, 120, 120, 100, 'ours');
 select pg_temp.eq('our failure: no plant notice', pg_temp.sent('plant'), 0);

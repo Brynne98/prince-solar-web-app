@@ -130,8 +130,8 @@ begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
        cross join lateral (select extract(epoch from date_trunc('minute', min(a.last_try_at)))::bigint - 60 as at
-                             from plants.login_plants lp join plants.logins a on a.id = lp.login
-                            where lp.plant = s.plant_id and lp.gone_at is null and a.status = 'ok'
+                             from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
+                            where pu.plant_id = s.plant_id and a.status = 'ok'
                               and a.last_try_at > now() - interval '3 minutes'
                            having bool_and(a.last_try = 'ok')) t
        cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
@@ -171,8 +171,8 @@ begin
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(i.plant_id) and not bs.down
                         and (bs.up_at is null or bs.up_at <= to_timestamp(s.stepped_ts - 3600)))
-         and (select bool_and(a.last_try = 'ok') from plants.login_plants lp join plants.logins a on a.id = lp.login
-               where lp.plant = i.plant_id and lp.gone_at is null and a.status = 'ok' and a.last_try_at > now() - interval '3 minutes')
+         and (select bool_and(a.last_try = 'ok') from plants.user_plants pu join plants.login_info a on a.id = pu.account_id
+               where pu.plant_id = i.plant_id and a.status = 'ok' and a.last_try_at > now() - interval '3 minutes')
        for update of s, i skip locked
     loop
       update private.inverter_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.sn || ':' || r.last_dev,
