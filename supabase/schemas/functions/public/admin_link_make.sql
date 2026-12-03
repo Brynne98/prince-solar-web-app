@@ -18,7 +18,10 @@ begin
   insert into billing.plan_links (id, token_hash, name, plan, places, months, days, created_at, created_by, expires_at)
   values (p_id, billing.plan_link_hash(billing.plan_link_token(p_id)), who, p_plan,
           (select pl.places from billing.plans pl where pl.code = p_plan), p_months, p_days,
-          now(), auth.uid(), now() + make_interval(days => p_days))
+          now(), auth.uid(),
+          -- the end of that day, so "by 3 January" is all of 3 January
+          (select (date_trunc('day', (now() + make_interval(days => p_days)) at time zone m.default_time_zone) + interval '1 day') at time zone m.default_time_zone
+                  - interval '1 second' from billing.markets m order by m.code limit 1))
   on conflict (id) do nothing;
   made := found;
   select * into l from billing.plan_links where id = p_id;

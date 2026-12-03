@@ -9,11 +9,11 @@ declare
   acc uuid;
   l billing.plan_links;
   r text;
-  said text;
 begin
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
+  perform billing.plan_link_lapse(acc);
   delete from private.plan_link_misses where user_id = uid and at < now() - interval '1 hour';
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
@@ -23,25 +23,10 @@ begin
     insert into private.plan_link_misses (user_id) values (uid);
     r := 'unknown';
   elsif l.cancelled_at is not null then r := 'cancelled';
+  elsif billing.plan_link_status(l) = 'expired' then r := 'expired';    -- it may have waited for another claim
   elsif l.claimed_by = acc then r := 'yours';
   elsif l.claimed_at is not null then r := 'used';
-  elsif l.expires_at <= clock_timestamp() then r := 'expired';    -- it may have waited for another claim
-  elsif billing.ever_paid(acc) then r := 'paid';
-  elsif exists (select 1 from billing.grants g where g.account = acc and (g.ends_at is null or g.ends_at > now())) then r := 'has_plan';
-  elsif billing.plan_link_waiting(acc) then r := 'has_link';
-  else
-    -- what the giving itself would refuse, asked before the link is spent
-    begin
-      perform billing.given_plan(acc, 'give', billing.given_end(acc, l.months), l.places, 'sign-up link', true,
-        -- an ended account can't untick first: it is asked to choose after (must_choose)
-        p_actor => case when (billing.account_status(acc, now())).state = 'ended' then 'plan_link' else 'support' end);
-    exception when sqlstate '22023' then
-      said := sqlerrm;
-      r := case when said = 'a payment is in progress' then 'payment_open'
-                when said like '% plants are chosen' then 'too_many'
-                when said = 'a paid plan is running' then 'has_plan'     -- booked, its first charge not paid
-                else 'refused' end;
-    end;
+  else r := billing.plan_link_refusal(acc, l);     -- null: none
   end if;
   if r is null then
     update billing.plan_links set claimed_at = now(), claimed_by = acc where id = l.id;

@@ -11,8 +11,10 @@ begin
   if not billing.plan_link_waiting(p_account) then return false; end if;
   perform billing.lock_account(p_account);
   select * into l from billing.plan_links
-   where claimed_by = p_account and started_at is null and cancelled_at is null for update;
+   where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null for update;
   if not found then return false; end if;
+  -- under both locks, by the clock: linked after the end starts nothing
+  if l.expires_at <= clock_timestamp() then return false; end if;
   -- bought one before linking: that is what they have
   if billing.ever_paid(p_account) then
     update billing.plan_links set cancelled_at = p_at, cancel_reason = 'paid', start_error = null where id = l.id;
