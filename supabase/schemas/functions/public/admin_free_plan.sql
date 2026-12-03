@@ -32,7 +32,7 @@ begin
   ends := case p_action when 'give' then billing.given_end(acc, p_months)
                         when 'extend' then billing.given_end(acc, p_months, g.ends_at) end;
   -- what was asked about is what is written: a second press, other choices or any change since is refused
-  seen := concat_ws('|', ver, p_action, p_places, g.id, g.ends_at, ends);
+  seen := concat_ws('|', acc, ver, p_action, coalesce(p_months, 0), coalesce(p_places, 0), g.id, g.ends_at, ends);
   if not dry and p_seen is distinct from seen then
     raise exception 'The plan has changed. Open it again' using errcode = '22023';
   end if;

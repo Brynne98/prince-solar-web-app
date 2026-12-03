@@ -10,7 +10,7 @@ AS $function$
   select jsonb_build_object(
     'days', (select jsonb_agg(jsonb_build_object('day', g::date, 'calls', (select sum(c.calls) from c where c.day = g::date)) order by g)
                from t cross join lateral generate_series(t.d - 7, t.d, interval '1 day') g),
-    'failed', (select coalesce(sum(c.failed), 0) from c, t where c.day > t.d - 7),
+    'failed', (select sum(c.failed) from c, t where c.day > t.d - 7),
     'slowest_ms', (select max(c.ms_max) from c, t where c.day = t.d),
     'kinds', (select coalesce(jsonb_agg(jsonb_build_object('kind', c.kind, 'calls', c.calls, 'ms', round(c.ms::numeric / nullif(c.calls, 0)))
                                         order by c.calls desc, c.kind), '[]') from c, t where c.day = t.d - 1))

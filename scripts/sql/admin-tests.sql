@@ -36,7 +36,7 @@ select private.admin_snapshot_take();
 create temp table t_base as select data from private.admin_snapshot order by at desc limit 1;
 delete from private.admin_snapshot;
 
-select pg_temp.mk('boss'), pg_temp.mk('anna'), pg_temp.mk('ben'), pg_temp.mk('testy');
+select pg_temp.mk('boss'), pg_temp.mk('anna'), pg_temp.mk('ben'), pg_temp.mk('carl'), pg_temp.mk('testy');
 insert into private.admins (user_id) values (pg_temp.uid('boss'));
 insert into private.test_users (user_id) values (pg_temp.uid('testy'));
 
@@ -103,6 +103,8 @@ select pg_temp.ok('C4 a second press is refused', pg_temp.say(format('select pub
 select pg_temp.ok('C4b the other plan, same date, is refused', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 5, %L, false)', pg_temp.uid('anna'),
   (public.admin_free_plan(pg_temp.uid('anna'), 'give', 6, 2))->>'seen')) = 'The plan has changed. Open it again');
 update billing.grants set starts_at = now() - interval '1 day' where account = pg_temp.acct('ben');
+select pg_temp.ok('C4c asked about one person, pressed for another: refused', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2, %L, false)', pg_temp.uid('anna'),
+  (public.admin_free_plan(pg_temp.uid('carl'), 'give', 6, 2))->>'seen')) = 'The plan has changed. Open it again');
 create temp table t_ext as select public.admin_free_plan(pg_temp.uid('ben'), 'extend', 6) x;
 select public.admin_free_plan(pg_temp.uid('ben'), 'extend', 6, null, (select x->>'seen' from t_ext), false);
 select pg_temp.ok('C5 extended from its end', (select g.ends_at = (select (x->'would'->>'ends')::timestamptz from t_ext)
@@ -131,7 +133,6 @@ do $$ declare u uuid := 'd0adadfe-0000-4000-8000-000000000712'; begin
 end $$;
 select pg_temp.ok('C13 a protected account is refused', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2)', pg_temp.uid('kept'))) = 'a protected account is never changed');
 
-select pg_temp.mk('carl');
 -- D: the snapshot. anna reads (free week) but has no reading; ben's plan ended; testy is left out
 insert into billing.grants (account, places, reason, starts_at, ends_at)
 values (pg_temp.acct('ben'), 5, 'x', now(), now() + interval '5 days'), (pg_temp.acct('testy'), 5, 'x', now(), now() + interval '5 days');
@@ -151,7 +152,7 @@ insert into msg.outbox (event_id, channel, lane, kind, dedupe_key, not_before, e
 select 0, c, 'urgent', 'grid_down', 'admin712-' || c || s || o, now(), now(), s, now() - o
   from (values ('email', 'sent', interval '0'), ('push', 'sent', interval '0'), ('email', 'failed', interval '0'), ('email', 'sent', interval '25 hours')) v(c, s, o);
 set session_replication_role = origin;
-insert into private.mail_blocked (email, reason) values ('x@admin712.test', 'bounced'), ('y@admin712.test', 'complained');
+insert into private.mail_blocked (email, reason) values ('x@admin712.test', 'bounced'), ('y@admin712.test', 'complained'), ('testy@admin712.test', 'bounced');
 insert into private.error_notes (at, fn, kind, n, sample) values
   (now() - interval '3 days', 'f712', 'k712', 4, 'old'), (now() - interval '2 hours', 'f712', 'k712', 2, 'mid'), (now() - interval '1 hour', 'f712', 'k712', 1, 'new'),
   (now() - interval '2 days', 'g712', 'k712', 9, 'x');
@@ -177,7 +178,7 @@ insert into cron.job_run_details (jobid, runid, status, start_time, end_time) va
   (1, 2, 'succeeded', now() - interval '2 minutes', now() - interval '2 minutes' + interval '2 seconds'),
   (1, 3, 'failed', now() - interval '1 minute', now() - interval '1 minute' + interval '1.5 seconds'),
   (2, 4, 'succeeded', now() - interval '1 hour', now() - interval '1 hour' + interval '0.1 seconds'),
-  (1, 5, 'running', now(), null);
+  (1, 5, 'running', now(), null), (3, 6, 'starting', null, null);
 insert into cron.job (jobid, schedule, command, active, jobname) values (9, '* * * * *', 'select 1', true, null);
 insert into private.fn_calls (id, fn, shard, at, timeout_ms, outcome) values (-712, 'history:trim', null, now() - interval '1 hour', 5000, 'timeout');
 select private.admin_snapshot_take();
@@ -205,11 +206,14 @@ select pg_temp.ok('D9 a job that only sends a call: no time, and its answer', (s
 -- the running one ends, a thousand runs later: it is not lost, and the daily job keeps its last run
 update private.admin_snapshot set at = at - interval '5 minutes';
 update cron.job_run_details set status = 'succeeded', end_time = start_time + interval '7 seconds' where runid = 5;
+update cron.job_run_details set status = 'failed', start_time = now(), end_time = now() + interval '3 seconds' where runid = 6;
 insert into cron.job_run_details (jobid, runid, status, start_time, end_time)
 select 2, 1000 + g, 'succeeded', now(), now() + interval '1 second' from generate_series(1, 10) g;
 select private.admin_snapshot_take();
-select pg_temp.ok('D10 a run still going last time is read when it ends; a daily job keeps its last run',
-  (select j->'alerts'->>'seconds' = '7.0' and j->'agg-minute-rollup'->>'seconds' = '41.0' from (select data->'cron'->'jobs' j from private.admin_snapshot order by at desc limit 1) x));
+select pg_temp.ok('D10 a run still going, or not started, last time is read when it ends',
+  (select j->'alerts'->>'seconds' = '7.0' and j->'agg-minute-rollup'->>'seconds' = '3.0' from (select data->'cron'->'jobs' j from private.admin_snapshot order by at desc limit 1) x));
+select pg_temp.ok('D10a a job with no new run keeps its last', (select x->'jobs'->'agg-minute-rollup'->>'seconds' = '3.0'
+  from private.admin_jobs((select jsonb_set(data->'cron', '{top}', '1010') from private.admin_snapshot order by at desc limit 1)) x));
 delete from cron.job_run_details where runid > 4;
 select pg_temp.ok('D10b a restored copy numbers its runs again: nothing old is kept',
   (select x->'jobs'->'alerts'->>'seconds' = '1.5' and not x->'jobs' ? 'gone712' from private.admin_jobs('{"top": 900000, "jobs": {"alerts": {"seconds": 99}}}') x));

@@ -75,7 +75,8 @@ begin
                           and not exists (select 1 from private.test_users t where t.user_id = u.id)) x),
     'messages', (select jsonb_build_object(
                    'email', count(*) filter (where o.channel = 'email'), 'push', count(*) filter (where o.channel = 'push'),
-                   'bounced', (select count(*) from private.mail_blocked b where b.reason = 'bounced' and b.last_at >= today))
+                   'bounced', (select count(*) from private.mail_blocked b where b.reason = 'bounced' and b.last_at >= today
+                                 and not exists (select 1 from private.test_users t join auth.users u on u.id = t.user_id where lower(u.email) = b.email)))
                    from msg.outbox o where o.status = 'sent' and o.done_at >= today
                     and not exists (select 1 from private.test_users t where t.user_id = o.user_id)),
     'connections', (select sum(b.numbackends) from pg_catalog.pg_stat_database b),
