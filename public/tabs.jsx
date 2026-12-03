@@ -437,7 +437,7 @@ function trendWhen(period, tr, day, tz) {
     return 'No trend: there was no ' + d + ' ' + mon + (period === 'year' ? ' last year.' : '.');
   }
   if (tr.none) return 'No trend: ' + word + ' has too few readings to compare.';
-  if (tr.cut == null) return null; // an answer from before 0299, until its next refresh
+  if (tr.cut == null || !tz) return null; // an answer from before 0299, until its next refresh
   const at = new Date(tr.cut * 1000), hm = fmtPlantTime(at, tz), ymd = plantDateStr(tz, at);
   return { today: 'Yesterday up to ' + hm, week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }) + ' ' + hm,
     month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }) + ', ' + hm,
@@ -2548,8 +2548,11 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const [checking, setChecking] = useState(false);
   const retry = async () => { setChecking(true); await refresh(); setChecking(false); };
   // "read 2 min ago": freshness is what a login row is for, not the calendar date
-  // at its own plant's zone, which needn't be the one on screen (SOLAR-769)
-  const ago = (acc) => fmtAgo(new Date(acc.last_ok_at), undefined, (acc.plants || []).map(p => ds.states?.[p.plant_id]?.state?.tz).find(Boolean));
+  // at its plants' zone, which needn't be the one on screen's; plants in two zones: no date (SOLAR-769)
+  const ago = (acc) => {
+    const zones = new Set((acc.plants || []).map(p => ds.states?.[p.plant_id]?.state?.tz || null));
+    return fmtAgo(new Date(acc.last_ok_at), undefined, zones.size === 1 ? [...zones][0] : null);
+  };
   // Waits for the fresh list, so the form's "Connecting…" holds until the login is listed.
   const changed = async (linked) => {
     const wasAdding = mode === 'add';

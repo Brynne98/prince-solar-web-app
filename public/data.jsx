@@ -46,7 +46,8 @@ export const setCurrentPlant = (id, currency, tz) => {
   if (next !== window.CURRENT_PLANT) plantTurn += 1;
   window.CURRENT_PLANT = next;
   if (currency) plantNow.currency = currency;
-  plantNow.tz = tz || null;
+  // a plant list without a zone leaves the one the plant's own answer gave
+  plantNow.tz = tz || (next === plantNow.plant ? plantNow.tz : null);
   // the last plant's day and holes are not this one's (D1, D5)
   if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, gapDay: null, gaps: [] });
 };
