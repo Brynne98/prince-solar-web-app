@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.admin_free_plan(p_user uuid, p_action text, p_months integer DEFAULT NULL::integer, p_places integer DEFAULT NULL::integer, p_seen timestamp with time zone DEFAULT NULL::timestamp with time zone, p_dry boolean DEFAULT true)
+CREATE OR REPLACE FUNCTION public.admin_free_plan(p_user uuid, p_action text, p_months integer DEFAULT NULL::integer, p_places integer DEFAULT NULL::integer, p_seen text DEFAULT NULL::text, p_dry boolean DEFAULT true)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -6,8 +6,10 @@ CREATE OR REPLACE FUNCTION public.admin_free_plan(p_user uuid, p_action text, p_
 AS $function$
 declare
   acc uuid;
-  g_ends timestamptz;
+  ver bigint;
+  g billing.grants;
   ends timestamptz;
+  seen text;
   dry boolean := coalesce(p_dry, true);
 begin
   perform private.require_admin();
@@ -19,18 +21,21 @@ begin
   if p_action <> 'end' and (p_months is null or p_months not in (6, 12)) then
     raise exception '6 or 12 months' using errcode = '22023';
   end if;
-  -- the account first, as every billing command, so the end read here is the one extended
+  -- the account first, as every billing command, so what is read here is what is changed
   if not dry then perform billing.lock_account(acc); end if;
+  ver := (select a.version from billing.accounts a where a.id = acc);
   if p_action <> 'give' then
-    select g.ends_at into g_ends from billing.grants g
-     where g.account = acc and g.starts_at <= now() and g.ends_at > now() order by g.ends_at desc limit 1;
+    select * into g from billing.grants x
+     where x.account = acc and x.starts_at <= now() and (x.ends_at is null or x.ends_at > now())
+     order by x.ends_at desc nulls first limit 1;
   end if;
   ends := case p_action when 'give' then billing.given_end(acc, p_months)
-                        when 'extend' then billing.given_end(acc, p_months, g_ends) end;
-  -- the date asked about is the date written: a second press, or a change since, is refused
-  if not dry and (p_seen is null or p_seen is distinct from case p_action when 'end' then g_ends else ends end) then
+                        when 'extend' then billing.given_end(acc, p_months, g.ends_at) end;
+  -- what was asked about is what is written: a second press, other choices or any change since is refused
+  seen := concat_ws('|', ver, p_action, p_places, g.id, g.ends_at, ends);
+  if not dry and p_seen is distinct from seen then
     raise exception 'The plan has changed. Open it again' using errcode = '22023';
   end if;
   return billing.given_plan(acc, p_action, ends, coalesce(p_places, 5), 'launch tester', dry, now(), 'admin:' || auth.uid())
-         || jsonb_build_object('seen', case p_action when 'end' then g_ends else ends end);
+         || jsonb_build_object('seen', seen);
 end $function$;
