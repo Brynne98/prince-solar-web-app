@@ -137,7 +137,7 @@ end $$;
 -- ---------------------------------------------------------------------------
 create function pg_temp.quiet(p_plant bigint) returns void language sql as $$
   insert into private.plant_alert_state (plant_id, last_dev, stale, started_at)
-  values (p_plant, extract(epoch from now() - interval '40 minutes')::bigint, false, extract(epoch from now() - interval '2 days')::bigint)
+  values (p_plant, extract(epoch from now() - interval '70 minutes')::bigint, false, extract(epoch from now() - interval '2 days')::bigint)
   on conflict (plant_id) do update set last_dev = excluded.last_dev, stale = false, stale_key = null, started_at = excluded.started_at
 $$;
 create function pg_temp.stale_sent(p_plant bigint) returns boolean language sql as $$
