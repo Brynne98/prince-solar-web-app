@@ -21,7 +21,7 @@ const eq = (name, got, want) => {
 
 // One device: the true (server's) time t, the device clock's lead, its zone, the plant's zone.
 // mono: the timers' clock, which stands still while the device sleeps.
-async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = -5 * MIN, standalone = false, zone = null, firstRead = 20000, buildLag = 3000, slowDay = false, onAuth = null }) {
+async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = -5 * MIN, standalone = false, zone = null, firstRead = 20000, buildLag = 3000, slowDay = false, onAuth = null, quiet = false }) {
   let t = midnight + start, mono = 0, id = 0, hidden = false, net = { wait: 40, fail: false };
   const timers = new Map(), listeners = {};
   const env = { asks: [], net };
@@ -91,7 +91,7 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
   env.lead = (ms) => { lead = ms; };
   env.days = { before, after };
   app.setCurrentPlant(900001, 'ZAR', tz);
-  store.setPlant(900001); store.start(); store.request('first');
+  store.setPlant(900001); store.start(); if (quiet) return Object.assign(env, { store, app }); store.request('first');
   env.store = store; env.app = app;
   await env.advance(500);
   env.graphs.clear();
@@ -293,6 +293,10 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     const now = mount(() => app.useNow(15000), () => ({})).first();
     eq('the age of a reading, a clock 5 min early', app.fmtAgo(new RealDate(JHB - 6 * MIN), now), '1 min ago');
     eq('... the header\'s', app.plantStatus(d.store.get().snap, now).detail, 'updated ' + app.fmtAgo(d.store.get().snap.lastReading, now));
+    // the header is up before the server's time is known: its first answer, not its next tick, puts the age right
+    const g = await device({ midnight: JHB, lead: HOUR, start: -5 * MIN, quiet: true }), clock = mount(() => g.app.useNow(15000), () => ({}));
+    const early = clock.first(); g.app.serverClock?.heard(JHB - 5 * MIN, JHB - 5 * MIN + HOUR, JHB - 5 * MIN + HOUR);
+    eq('an age on screen before the server\'s time', [(early - JHB) / MIN, (clock.first() - JHB) / MIN], [55, -5]);
     // the plant list came without a zone: the answer's own
     app.setCurrentPlant(900003); app.setCurrentPlant(900001, 'ZAR', null);
     const p = app.fetchSnapshot(); await d.advance(200); await p;
