@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
 import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
 import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
-import { serverClock } from './plant-day.mjs';
+import { plantTime, serverClock } from './plant-day.mjs';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, todayBehind, watchRelease } from './plant-store.mjs';
@@ -20,23 +20,23 @@ export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" a
 try { localStorage.removeItem('synsynk.settings'); } catch (e) {}
 
 // "2 min ago" for the header; ticks with useNow so it stays honest between refreshes.
-function fmtAgo(d, now) {
+function fmtAgo(d, now = serverClock.now(), tz = plantNow.tz) {
   const s = Math.max(0, Math.round((now - d.getTime()) / 1000));
   if (s < 45) return 'just now';
   const m = Math.round(s / 60);
   if (m < 90) return m + ' min ago';
   const h = Math.round(m / 60);
   if (h < 36) return h + 'h ago';
-  return readAgo(d.getTime(), now); // older than a day and a half: the date and time
+  return readAgo(d.getTime(), now, tz); // older than a day and a half: the date and time
 }
 // How long ago a reading was, the way the cards say it: the time, and the date once it is over a day and a half old.
-const readAgo = (t, now) => now - t > 36 * 3600e3
-  ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: plantNow.tz || undefined }) + ', ' + fmtTime(new Date(t))
-  : fmtTime(new Date(t));
+// The server's time and the plant's zone, as everything that says when a reading was (SOLAR-769).
+const readAgo = (t, now = serverClock.now(), tz = plantNow.tz) => (now - t > 36 * 3600e3 && tz
+  ? plantTime(new Date(t), tz, { day: 'numeric', month: 'short' }) + ', ' : '') + fmtTime(new Date(t), tz);
 function useNow(ms) {
-  const [now, setNow] = useState(serverClock.now()); // an age is the same on every device (SOLAR-769)
-  useEffect(() => { const t = setInterval(() => setNow(serverClock.now()), ms); return () => clearInterval(t); }, [ms]);
-  return now;
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick(n => n + 1), ms); return () => clearInterval(t); }, [ms]);
+  return serverClock.now(); // read at each draw: the first is before the server's time is known (SOLAR-769)
 }
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
 
@@ -57,7 +57,7 @@ const REASON_WORD = (st) => ({
 })[st.reason];
 // the tone (colour class) for each status; Setting up and Paused read grey
 const STATUS_TONE = { live: 'live', delayed: 'delayed', offline: 'offline', setting_up: 'loading', no_reading: 'loading', paused: 'loading' };
-function plantStatus(snap, now) {
+function plantStatus(snap, now = serverClock.now()) {
   const st = snap.state || {};
   const code = st.status || 'no_reading';
   const cut = st.reason === 'login_refused';
@@ -241,7 +241,7 @@ export function StatusPill({ id }) {
     <span className={'pm-state status-' + (loading ? 'loading' : s.tone)}>
       {loading ? <><span className="sync-arc" aria-hidden="true" />Loading history<span className="mono pm-pct">{Math.round(100 * p)}%</span></> : s.word}
       {/* the last reading's time only when it is old (SOLAR-558) */}
-      {s.status === 'delayed' && s.old && s.last && <span className="mono pm-pct">{fmtTime(s.last)}</span>}
+      {s.status === 'delayed' && s.old && s.last && <span className="mono pm-pct">{fmtTime(s.last, a.tz || (mine ? plantNow.tz : null))}</span>}
     </span>
   );
 }
@@ -1471,7 +1471,7 @@ const store = createPlantStore({
   setDay: (day) => { plantNow.day = day; },
   emptyDay: (day) => ({ date: day, points: [], approx: false, peak: null }),
   // for the offline page (offline.js, SOLAR-592)
-  saved: (s) => { if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null })); } catch (e) {} },
+  saved: (s) => { if (s.lastReading) try { localStorage.setItem('ps.lastReading', JSON.stringify({ t: s.lastReading.getTime(), tz: plantNow.tz || null, lead: serverClock.now() - Date.now() })); } catch (e) {} },
   ...browser,
 }, pageClock);
 // An app left open (the home-screen app most of all) keeps running the code it opened with
@@ -1508,7 +1508,7 @@ try {
   }
 } catch (e) {}
 const usePlantStore = () => React.useSyncExternalStore(store.subscribe, store.get);
-export { usePlantStore, store as plantStore }; // the store itself: scripts/midnight-test.mjs. Settings' login line names the brand from its plants' answers
+export { App, usePlantStore, store as plantStore }; // App, the store itself: scripts/midnight-test.mjs. Settings' login line names the brand from its plants' answers
 // signed out from any page (Setup too): nothing of this user is kept
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') store.stop(); });
 export const requestStates = () => store.request('states');
@@ -1545,7 +1545,7 @@ function App({ links }) {
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).
-  const readingLive = !!rawSnap && plantStatus(rawSnap, Date.now()).status === 'live';
+  const readingLive = !!rawSnap && plantStatus(rawSnap).status === 'live';
   // a refusal while the readings are fresh leaves Live as it is: the reason turns too (SOLAR-736)
   useEffect(() => { if (rawSnap) links.refresh(); }, [readingLive, loginCut]); // eslint-disable-line react-hooks/exhaustive-deps
   const [flashSection, setFlashSection] = useState(null); // a Settings section to flash once on arrival
@@ -1778,7 +1778,7 @@ function App({ links }) {
   // The Settings area never touches the snapshot: it draws for real, in the same slot loading or
   // loaded, so the first reading doesn't remount it (the Plan section flashed back to its outline).
   // The page greys when today's figures are not now: nothing reporting, or the login stopped (SOLAR-343).
-  const old = !!snap && dataPage && plantStatus(snap, Date.now()).faded;
+  const old = !!snap && dataPage && plantStatus(snap).faded;
   const Page = snap && { live: pages.LiveTab, solar: pages.SolarTab, home: pages.HomeTab, grid: pages.GridTab, inverters: pages.InvertersTab }[tab];
   return (
     <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}

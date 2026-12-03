@@ -46,7 +46,8 @@ export const setCurrentPlant = (id, currency, tz) => {
   if (next !== window.CURRENT_PLANT) plantTurn += 1;
   window.CURRENT_PLANT = next;
   if (currency) plantNow.currency = currency;
-  plantNow.tz = tz || null;
+  // a plant list without a zone leaves the one the plant's own answer gave
+  plantNow.tz = tz || (next === plantNow.plant ? plantNow.tz : null);
   // the last plant's day and holes are not this one's (D1, D5)
   if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, gapDay: null, gaps: [] });
 };
@@ -255,6 +256,7 @@ async function fetchSnapshot() {
   // Battery capacity and reserve are not derived here (SunSynk under-reports Ah/V) —
   // they come from app_config via api_overview, which is also what the phone alerts
   // read. Pass them straight through; null until the first snapshot lands.
+  if (st.tz) plantNow.tz = st.tz; // the answer's own, when the plant list came without one
   if (api.config && api.config.currency) plantNow.currency = api.config.currency;
   const cfg = api.config || {};
   const agg = aggregate(st);
@@ -458,7 +460,7 @@ const saveEmailPref = (userId, kind, on) => saveFlag('email_prefs', 'email_pref_
 // and the notices not yet seen (0173, SOLAR-465).
 async function fetchNotifications() {
   const [n, a] = await Promise.all([must(sb.rpc('api_notifications')),
-    must(sb.rpc('api_alerts', { p_from: new Date(Date.now() - 30 * 86400000).toISOString() }))]);
+    must(sb.rpc('api_alerts', { p_from: new Date(serverClock.now() - 30 * 86400000).toISOString() }))]);
   // api_alerts sends each alert's facts; the words come from the text catalog, as the pop-up's
   // and the email's do (SOLAR-645, 0264).
   const worded = a.items.map(it => ({ ...it, ...AccountText.alertLine({ kind: it.kind, data: it.data, created: it.created, tz: it.tz }) }));

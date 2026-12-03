@@ -10,7 +10,7 @@ import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, i
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
-import { serverClock } from './plant-day.mjs';
+import { plantTime, serverClock } from './plant-day.mjs';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -151,7 +151,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
     fetchHourly(undefined, refreshKey).then((d) => { if (alive) setHourly(d); }).catch(() => {});
     return () => { alive = false; };
   }, [refreshKey]);
-  const hourNow = plantHour(tz, snap.updated instanceof Date ? snap.updated : new Date());
+  const hourNow = plantHour(tz, snap.updated);
   const typicalRow = (hourly && hourly.hours || []).find((h) => Number(h.hour) === hourNow);
   const typicalSoc = typicalRow && typicalRow.soc != null && Number.isFinite(Number(typicalRow.soc))
     ? Math.round(Number(typicalRow.soc)) : null;
@@ -167,11 +167,11 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const approx = (hrs) => hrs >= 24 ? '' : '≈ ';
   const fmtEta = (hrs) => {
     const d = new Date(snap.updated.getTime() + hrs * 3600000);
-    return fmtPlantTime(d, tz) + ', ' + d.toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short', timeZone: tz || undefined });
+    return fmtPlantTime(d, tz) + ', ' + plantTime(d, tz, { weekday: 'short', day: 'numeric', month: 'short' }, 'en');
   };
   // A silent plant's last figures aren't now: no projection from them. Today's tiles keep
   // the stored totals, as Solar's Today does; only live watts show a dash (SOLAR-348).
-  const ps = plantStatus(snap, Date.now());
+  const ps = plantStatus(snap);
   // Old readings grey the page (.page.old, SOLAR-343). A dead login: live watts are dashes,
   // as on a silent plant; Today keeps today's figures (SOLAR-386).
   const cut = !!snap.loginCut;
@@ -406,8 +406,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
               <FsEnterIcon /><span>Fullscreen</span>
             </button>
           }>POWER FLOW</SectionTitle>}
-          <PowerFlow agg={a} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime(), Date.now()) : null}
-            pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime(), Date.now()) : null} />
+          <PowerFlow agg={a} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null}
+            pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime()) : null} />
         </Card>
       </div>
 
@@ -437,7 +437,7 @@ function trendWhen(period, tr, day, tz) {
     return 'No trend: there was no ' + d + ' ' + mon + (period === 'year' ? ' last year.' : '.');
   }
   if (tr.none) return 'No trend: ' + word + ' has too few readings to compare.';
-  if (tr.cut == null) return null; // an answer from before 0299, until its next refresh
+  if (tr.cut == null || !tz) return null; // an answer from before 0299, until its next refresh
   const at = new Date(tr.cut * 1000), hm = fmtPlantTime(at, tz), ymd = plantDateStr(tz, at);
   return { today: 'Yesterday up to ' + hm, week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }) + ' ' + hm,
     month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }) + ', ' + hm,
@@ -1150,7 +1150,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   const gapDay = !view.isToday && daytime.length > 0 && !points.some(p => p.pv != null && p.pv > 20)
     && daytime.filter(p => p.pv == null).length > daytime.length / 2;
   // A silent plant's last figures aren't now: a dash and when they were read.
-  const ps = plantStatus(snap, Date.now());
+  const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
   const noReadings = dayProblem(view, day, points, silent) || (day && gapDay ? 'Readings are missing for most of this day.' : null);
   const peakOf = (d) => { const pk = dayPeak(d, 'pv'); return pk && pk.pv > 20 ? pk : null; };
@@ -1184,7 +1184,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
     <div className="stack solar-tab">
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
-          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime(), Date.now()) : kwp > 0 ? <><b>{Math.round(a.pvNow / 10 / kwp)}%</b> of your {kwp} kW of panels</>
+          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? <><b>{Math.round(a.pvNow / 10 / kwp)}%</b> of your {kwp} kW of panels</>
             : <button type="button" className="mini-link" onClick={() => onOpenSettings('plant')}>Add your panels to see this</button>} />
         {tile('TODAY', a.pvToday, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
@@ -1242,7 +1242,7 @@ function HomeTab({ snap, today, refreshKey }) {
   // less used is better, as on Grid
   const trend = (k, word) => periodTrend(snap, k, 'load', word, true);
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
-  const ps = plantStatus(snap, Date.now());
+  const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
   const solarNow = a.loadNow > 50 ? Math.round(Math.min(a.loadNow, Math.max(0, a.pvNow || 0)) / a.loadNow * 100) : null;
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
@@ -1271,7 +1271,7 @@ function HomeTab({ snap, today, refreshKey }) {
     <div className="stack solar-tab">
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
-          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime(), Date.now()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
+          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
         {tile('TODAY', a.loadToday, todayPeak ? <>Peak <b>{fmtPower(todayPeak.load)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
@@ -1360,7 +1360,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const importPeak = (d) => { const pk = dayPeak(d, 'grid'); return pk && pk.grid > 50 ? pk : null; };
   const todayPeak = importPeak(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
   // A silent plant's last figures aren't now: a dash and when they were read.
-  const ps = plantStatus(snap, Date.now());
+  const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
 
   // ---- the day on the chart: grid power signed, + bought and − exported ----
@@ -1414,7 +1414,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   return (
     <div className="stack solar-tab">
       <div className="solar-stats">
-        <StatTile label="GRID NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.grid} sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime(), Date.now()) : nowSub} />
+        <StatTile label="GRID NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.grid} sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : nowSub} />
         {tile('TODAY', a.gridFromToday, sells ? <>Exported <b>{fmtKwh(a.gridToToday)}</b></> : todayPeak ? <>Peak <b>{fmtPower(todayPeak.grid)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
@@ -2552,7 +2552,11 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const [checking, setChecking] = useState(false);
   const retry = async () => { setChecking(true); await refresh(); setChecking(false); };
   // "read 2 min ago": freshness is what a login row is for, not the calendar date
-  const ago = (iso) => fmtAgo(new Date(iso), Date.now());
+  // at its plants' zone, which needn't be the one on screen's; plants in two zones: no date (SOLAR-769)
+  const ago = (acc) => {
+    const zones = new Set((acc.plants || []).map(p => ds.states?.[p.plant_id]?.state?.tz || null));
+    return fmtAgo(new Date(acc.last_ok_at), undefined, zones.size === 1 ? [...zones][0] : null);
+  };
   // Waits for the fresh list, so the form's "Connecting…" holds until the login is listed.
   const changed = async (linked) => {
     const wasAdding = mode === 'add';
@@ -2681,7 +2685,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
                   <div className="login-who">
                     {/* a narrow card breaks a long email after the @, not mid-word */}
                     <span className="login-email">{at ? <>{who.slice(0, at)}<wbr />{who.slice(at)}</> : who}</span>
-                    {word && <Tip className={'login-state ' + word[1]} text={acc.last_ok_at ? 'Last reading ' + ago(acc.last_ok_at) : null}>{word[0]}</Tip>}
+                    {word && <Tip className={'login-state ' + word[1]} text={acc.last_ok_at ? 'Last reading ' + ago(acc) : null}>{word[0]}</Tip>}
                   </div>
                   {!ok && !shared && mode !== acc.account_id && <button type="button" className="ghost-btn login-fix" onClick={() => setMode(acc.account_id)}>Reconnect</button>}
                   <LoginMenu email={who} busy={busy === acc.account_id} removeLabel={shared ? 'Remove plants' : undefined}
@@ -3451,4 +3455,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { todayAgg, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
+export { todayAgg, DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
