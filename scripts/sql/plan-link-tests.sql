@@ -277,6 +277,57 @@ begin
   perform pg_temp.fails('6 nor cancel it', format('select public.admin_link_cancel(%L) from (select pg_temp.as_user(pg_temp.u(''admin''))) x', pg_temp.lid(t)), 'started');
 end $$;
 
+-- 7b. review: paid by a bill or an old reference only; ended with more plants than the link; a share; a choice made first; chosen plants
+do $$
+declare t text; acc uuid; sh uuid; su uuid; s jsonb; w text;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['r', 's', 't', 'v', 'w', 'x', 'y']) n;
+  t := pg_temp.make('home');
+  insert into billing.invoices (account, kind, status, plan, amount_minor, currency, created_at, paid_at)
+  values (pg_temp.acct(pg_temp.u('r')), 'purchase', 'paid', 'home', 9900, 'ZAR', now(), now());
+  perform pg_temp.eq('7b a paid bill only', pg_temp.claim('r', t), 'paid');
+  insert into billing.old_references (reference, account, status, settled_at, kind, plan, interval, amount_minor, channel)
+  values ('pl-old-1', pg_temp.acct(pg_temp.u('s')), 'paid', now() - interval '1 year', 'purchase', 'home', 'month', 9900, 'card_page'),
+         ('pl-old-2', pg_temp.acct(pg_temp.u('t')), 'paid', now() - interval '1 year', 'card_check', null, 'month', 100, 'card_page');
+  perform pg_temp.eq('7b an old payment only', pg_temp.claim('s', t), 'paid');
+  perform pg_temp.ok('7b an old card check is not paying', not billing.ever_paid(pg_temp.acct(pg_temp.u('t'))));
+  -- the week over with three chosen, a Home link: given, asked to choose
+  acc := pg_temp.acct(pg_temp.u('v'));
+  perform pg_temp.linkup(pg_temp.u('v'), 'pl-v@mail.test', '{991000051,991000052,991000053}');
+  perform billing.set_chosen_plants(acc, array(select billing.linked_plants(acc)));
+  update billing.accounts set trial_started_at = now() - interval '20 days', trial_ends_at = now() - interval '13 days' where id = acc;
+  perform pg_temp.eq('7b ended, three chosen', pg_temp.claim('v', t), 'claimed');
+  s := pg_temp.state('v');
+  perform pg_temp.eq('7b must choose, nothing lost', concat_ws(' ', s->>'state', s->>'places', s->>'chosen', s->>'must_choose'), 'active 2 3 true');
+  -- a plant chosen with no route, then linking: the link starts it only once the app reads the account
+  t := pg_temp.make();
+  acc := pg_temp.acct(pg_temp.u('w'));
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000061'), now() - interval '1 day');
+  perform pg_temp.eq('7b claimed', pg_temp.claim('w', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('w'), 'pl-w@mail.test', '{991000062}');
+  perform pg_temp.eq('7b not inside the link', pg_temp.row1(t)->>'stage', 'waiting');
+  perform pg_temp.eq('7b on the next read', concat_ws(' ', pg_temp.state('w')->>'state', pg_temp.row1(t)->>'stage'), 'active running');
+  -- a shared plant claimed starts it
+  select id into sh from plants.logins where kind = 'share' and brand = 'sunsynk';
+  if sh is null then
+    su := pg_temp.person('pl-share');
+    insert into plants.logins (user_id, brand, username, status, kind) values (su, 'sunsynk', 'pl-share', 'ok', 'share') returning id into sh;
+  end if;
+  t := pg_temp.make();
+  perform pg_temp.eq('7b share: claimed', pg_temp.claim('x', t), 'claimed');
+  perform public.share_claim_any(pg_temp.u('x'), sh, '991000071', 'Shared');
+  perform pg_temp.eq('7b a shared plant starts it', pg_temp.row1(t)->>'stage', 'running');
+  -- a plant found later by a poll, plants chosen before the account is read: the plan, not the week
+  t := pg_temp.make();
+  perform pg_temp.eq('7b poll: claimed', pg_temp.claim('y', t), 'claimed');
+  acc := pg_temp.acct(pg_temp.u('y'));
+  perform pg_temp.linkup(pg_temp.u('y'), 'pl-y@mail.test', '{}');
+  perform plants.list_seen((select id from plants.logins where account = acc), '[{"id":991000081,"name":"P"}]');
+  perform pg_temp.as_user(pg_temp.u('y'));
+  perform public.api_choose_plants(array(select billing.linked_plants(acc)));
+  perform pg_temp.eq('7b no free week', (select concat_ws(' ', trial_started_at is null, (select count(*) from billing.grants where account = acc)) from billing.accounts where id = acc), 't 1');
+end $$;
+
 -- 7. a protected household: refused, the link not spent
 do $$
 declare t text := pg_temp.make(); u uuid := ('d0adadfe' || substr(gen_random_uuid()::text, 9))::uuid;

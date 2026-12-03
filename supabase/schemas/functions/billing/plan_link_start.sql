@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION billing.plan_link_start(p_account uuid, p_at timestamp with time zone DEFAULT now())
+CREATE OR REPLACE FUNCTION billing.plan_link_start(p_account uuid, p_at timestamp with time zone DEFAULT now(), p_linking boolean DEFAULT false)
  RETURNS boolean
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -19,6 +19,9 @@ begin
     return false;
   end if;
   if not exists (select 1 from billing.linked_plants(p_account)) then return false; end if;
+  -- inside a link, plants are locked already: giving would lock the chosen ones out of order. The
+  -- account is read right after, and that starts it
+  if p_linking and exists (select 1 from billing.seats se where se.account = p_account and se.closed_at is null) then return false; end if;
   begin
     given := billing.given_plan(p_account, 'give', billing.given_end(p_account, l.months, p_at), l.places,
                                 'sign-up link', false, p_at, 'plan_link');

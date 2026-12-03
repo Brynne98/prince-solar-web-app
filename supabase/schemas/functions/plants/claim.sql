@@ -35,6 +35,6 @@ begin
   update billing.accounts set version = version + 1 where id = p_account;
   perform billing.log_event(p_account, p_at, p_actor, 'claim_plant', jsonb_build_object('state', st.state),
                             jsonb_build_object('plant', pid, 'name', p_name));
-  perform billing.plan_link_start(p_account, p_at);                                           -- 0346
+  perform billing.plan_link_start(p_account, p_at, true);                                        -- 0346
   return pid;
 end $function$;

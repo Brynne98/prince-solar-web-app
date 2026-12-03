@@ -32,11 +32,14 @@ begin
   else
     -- what the giving itself would refuse, asked before the link is spent
     begin
-      perform billing.given_plan(acc, 'give', billing.given_end(acc, l.months), l.places, 'sign-up link', true);
+      perform billing.given_plan(acc, 'give', billing.given_end(acc, l.months), l.places, 'sign-up link', true,
+        -- an ended account can't untick first: it is asked to choose after (must_choose)
+        p_actor => case when (billing.account_status(acc, now())).state = 'ended' then 'plan_link' else 'support' end);
     exception when sqlstate '22023' then
       said := sqlerrm;
       r := case when said = 'a payment is in progress' then 'payment_open'
                 when said like '% plants are chosen' then 'too_many'
+                when said = 'a paid plan is running' then 'has_plan'     -- booked, its first charge not paid
                 else 'refused' end;
     end;
   end if;

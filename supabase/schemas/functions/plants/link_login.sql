@@ -50,6 +50,6 @@ begin
   perform billing.log_event(p_account, p_at, p_actor, case when is_new then 'link_login' else 'relink_login' end,
                             jsonb_build_object('state', st.state),
                             jsonb_build_object('login', l.id, 'plants', seen->'plants'));
-  perform billing.plan_link_start(p_account, p_at);                                           -- 0346
+  perform billing.plan_link_start(p_account, p_at, true);                                        -- 0346
   return l.id;
 end $function$;
