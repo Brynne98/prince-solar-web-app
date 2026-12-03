@@ -358,6 +358,12 @@
     "supabase/schemas/functions/private/admin_note.sql"
    ]
   },
+  "private.admin_snapshot": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/private/admin_snapshot_take.sql"
+   ]
+  },
   "private.admins": {
    "part": "accounts",
    "writers": []

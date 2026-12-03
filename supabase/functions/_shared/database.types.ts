@@ -332,6 +332,12 @@ export type Database = {
 "account_upsert":
 { Args: { "p_access": string,"p_expires": number,"p_user": string,"p_username": string }; Returns: string
                            },
+"admin_free_plan":
+{ Args: { "p_action": string,"p_dry"?: boolean,"p_months"?: number,"p_places"?: number,"p_seen"?: string,"p_user": string }; Returns: Json
+                           },
+"admin_home":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "admin_link_again":
 { Args: { "p_from": string,"p_id": string,"p_name"?: string }; Returns: Json
                            },
@@ -348,6 +354,18 @@ export type Database = {
 { Args: { "p_before"?: string,"p_limit"?: number,"p_status"?: string }; Returns: Json
                            },
 "admin_overview":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_people":
+{ Args: { "p_filter"?: string,"p_offset"?: number,"p_period"?: string,"p_plan"?: string,"p_search"?: string }; Returns: Json
+                           },
+"admin_person":
+{ Args: { "p_user": string }; Returns: Json
+                           },
+"admin_plants":
+{ Args: { "p_offset"?: number }; Returns: Json
+                           },
+"admin_system":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
 "alerts_now":
