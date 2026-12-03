@@ -31,7 +31,7 @@ begin
     select distinct on (r.jobid) r.jobid, r.start_time, r.end_time, r.status
       from cron.job_run_details r
      where r.runid > seen and r.status in ('succeeded', 'failed')
-     order by r.jobid, r.start_time desc
+     order by r.jobid, r.runid desc
   )
   select coalesce(jsonb_object_agg(j.jobname, jsonb_build_object(
            'schedule', j.schedule, 'active', j.active,

@@ -8,7 +8,7 @@ begin
   perform private.require_admin();
   return jsonb_build_object(
     'now', now(),
-    'snapshot', (select jsonb_build_object('cron', (s.data->'cron') - 'top', 'tables', s.data->'tables', 'errors', s.data->'errors')
+    'snapshot', (select jsonb_build_object('cron', case jsonb_typeof(s.data->'cron') when 'object' then (s.data->'cron') - 'top' end, 'tables', s.data->'tables', 'errors', s.data->'errors')
                    from private.admin_snapshot s order by s.at desc limit 1),
     'server', private.admin_server(),
     'requests', private.admin_requests(),

@@ -34,12 +34,13 @@ end $$;
 -- before any of this test's rows: what the counts start from
 select private.admin_snapshot_take();
 create temp table t_base as select data || jsonb_build_object('c', private.admin_counts()) as data from private.admin_snapshot order by at desc limit 1;
-delete from private.admin_snapshot;
-
 select pg_temp.mk('boss'), pg_temp.mk('anna'), pg_temp.mk('ben'), pg_temp.mk('carl'), pg_temp.mk('testy');
 insert into private.admins (user_id) values (pg_temp.uid('boss'));
 insert into private.test_users (user_id) values (pg_temp.uid('testy'));
 
+select pg_temp.be('boss');
+select pg_temp.ok('A0 System opens with no job log (a local stack)', public.admin_system() is not null);
+delete from private.admin_snapshot;
 -- A: every admin function in public refuses a signed-out caller and one who is not an admin
 do $$
 declare f record; q text; n int := 0; r text;
@@ -194,13 +195,16 @@ select pg_temp.ok('D4 free plans and ended', pg_temp.up('free_plan') = 1 and pg_
 select pg_temp.mk('w1'), pg_temp.mk('w2'), pg_temp.mk('over'), pg_temp.mk('lapsed');
 update billing.accounts a set trial_started_at = now() - interval '7 days' + v.l, trial_ends_at = now() + v.l
   from (values ('w1', interval '5 days'), ('w2', interval '2 days'), ('over', interval '-1 hour')) v(x, l) where a.id = pg_temp.acct(v.x);
+-- ended later: still running until then
+select pg_temp.mk('later');
+insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end, ended_at)
+select pg_temp.acct('later'), 'family', 'ZAR', 'month', 19900, 'ended', now() - interval '2 days', 1, now() - interval '2 days', now() + interval '28 days', now() + interval '1 day';
 -- refused past its last day: the plan is over though its row says past_due
 insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end, past_due_since)
 select pg_temp.acct('lapsed'), 'home', 'ZAR', 'month', 9900, 'past_due', now() - interval '60 days', 1, now() - interval '30 days', now() + interval '1 day', now() - interval '29 days';
-select pg_temp.ok('D4b free weeks: two, soonest end first', pg_temp.up('free_week') = 2 and (select x->>'total' = (x->'counts'->>'free_week')
-  and x->'people'->0->>'email' = 'w2@admin712.test' and x->'people'->1->>'email' = 'w1@admin712.test' from public.admin_people('@admin712', 'free_week') x
-  where (private.admin_counts()->>'free_week') = '2' or x->>'total' = '2'), public.admin_people('@admin712', 'free_week')::text);
-select pg_temp.ok('D4c ended: a week over, and a refused plan past its last day', pg_temp.up('ended') = 2 and pg_temp.up('refused') = 1);
+select pg_temp.ok('D4b free weeks: two, soonest end first', pg_temp.up('free_week') = 2 and (select x->>'total' = '2'
+  and x->'people'->0->>'email' = 'w2@admin712.test' and x->'people'->1->>'email' = 'w1@admin712.test' from public.admin_people('@admin712', 'free_week') x), public.admin_people('@admin712', 'free_week')::text);
+select pg_temp.ok('D4c ended: a week over, and a refused plan past its last day', pg_temp.up('ended') = 2 and pg_temp.up('refused') = 1 and pg_temp.up('paying') = 2);
 select pg_temp.ok('D4d the groups are what account_status says, for everyone', not exists (
   select 1 from private.admin_states(true) s left join lateral billing.account_status(s.account, now()) st on s.account is not null
    where s.grp is distinct from case when st.sub is not null and st.state = 'past_due' then 'refused' when st.sub is not null then 'paying'
@@ -209,7 +213,7 @@ select pg_temp.ok('D4e a list is its count, by plan and period too', (select boo
    from unnest(array['free_week', 'free_plan', 'paying', 'refused', 'ended']) f)
   and (public.admin_people()->>'total') = (private.admin_counts()->>'all')
   and public.admin_people('@admin712', 'paying', 'home', 'year')->>'total' = '1' and public.admin_people('@admin712', 'paying', 'home', 'month')->>'total' = '0'
-  and public.admin_people('@admin712', 'paying', 'family')->>'total' = '0');
+  and public.admin_people('@admin712', 'paying', 'family')->>'total' = '1');
 select pg_temp.ok('D4f a test user is found by a search, and is in no list', public.admin_people('testy@admin712')->>'total' = '1'
   and public.admin_people('testy@admin712', 'paying')->>'total' = '0' and not (public.admin_people(null, null, null, null, 2000)->'people') @> '[{"email": "testy@admin712.test"}]');
 select pg_temp.ok('D4g the total is everyone found, not the page', (select (x->>'total')::int >= 9 and jsonb_array_length(x->'people') = 2 from public.admin_people('@admin712', null, null, null, 2) x));

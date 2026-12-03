@@ -20,7 +20,8 @@ AS $function$
          (select (s.amount_minor + s.extra_places * s.extra_place_minor) / case s.interval when 'year' then 12.0 else 1.0 end
             from billing.subscriptions s where s.id = st.sub)
     from (select u.id, u.created_at, a.id as account, a.trial_ends_at, t.user_id is not null as test,
-                 exists (select 1 from billing.subscriptions s where s.account = a.id and s.status <> 'ended' and s.started_at <= now()) as cand,
+                 exists (select 1 from billing.subscriptions s where s.account = a.id and s.started_at <= now()
+                            and (s.status <> 'ended' or s.ended_at > now())) as cand,
                  coalesce(g.n > 0, false) as granted, g.ends as grant_ends,
                  coalesce(a.trial_started_at <= now() and now() < a.trial_ends_at, false) as trial,
                  coalesce(a.trial_started_at <= now(), false)

@@ -45,7 +45,7 @@ begin
                               exists (select 1 from plants.user_plants up where up.user_id = u.id)
                               or exists (select 1 from billing.seats se where se.account = a.id) as linked,
                               exists (select 1 from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id
-                                       where i.account = a.id and pa.status = 'success' and pa.amount_minor > 0) as paid
+                                       where i.account = a.id and i.kind <> 'card_check' and pa.status = 'success' and pa.amount_minor > 0) as paid
                          from auth.users u left join billing.accounts a on a.user_id = u.id
                          left join lateral billing.account_status(a.id, now()) st on a.id is not null
                         where u.created_at > now() - interval '30 days'
