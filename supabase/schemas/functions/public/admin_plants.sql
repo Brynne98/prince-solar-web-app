@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.admin_plants(p_limit integer DEFAULT 100)
+CREATE OR REPLACE FUNCTION public.admin_plants(p_offset integer DEFAULT 0)
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -13,7 +13,7 @@ begin
       from plants.user_plants up left join private.admin_live_plants() l on l.plant = up.plant_id
      where up.share_gone_at is null and not exists (select 1 from private.test_users t where t.user_id = up.user_id)
      order by up.plant_id, (l.user_id = up.user_id) desc nulls last, up.linked_at, up.user_id
-  ), page as (select * from mine order by lower(plant_name), plant_id limit least(greatest(coalesce(p_limit, 100), 1), 2000))
+  ), page as (select * from mine order by lower(plant_name), plant_id limit 100 offset greatest(coalesce(p_offset, 0), 0))
   select jsonb_build_object('total', (select count(*) from mine),
            'plants', coalesce(jsonb_agg(jsonb_build_object('user', p.user_id, 'email', u.email, 'name', p.plant_name, 'plant', i.vendor_id, 'read', p.read,
              'last', case when p.read then (select to_timestamp(a.ts) from public.agg_minute a where a.plant_id = p.plant_id order by a.ts desc limit 1) end)

@@ -215,8 +215,11 @@ select pg_temp.ok('D4e a list is its count, by plan and period too', (select boo
   and public.admin_people('@admin712', 'paying', 'home', 'year')->>'total' = '1' and public.admin_people('@admin712', 'paying', 'home', 'month')->>'total' = '0'
   and public.admin_people('@admin712', 'paying', 'family')->>'total' = '1');
 select pg_temp.ok('D4f a test user is found by a search, and is in no list', public.admin_people('testy@admin712')->>'total' = '1'
-  and public.admin_people('testy@admin712', 'paying')->>'total' = '0' and not (public.admin_people(null, null, null, null, 2000)->'people') @> '[{"email": "testy@admin712.test"}]');
-select pg_temp.ok('D4g the total is everyone found, not the page', (select (x->>'total')::int >= 9 and jsonb_array_length(x->'people') = 2 from public.admin_people('@admin712', null, null, null, 2) x));
+  and public.admin_people('testy@admin712', 'paying')->>'total' = '0' and not (public.admin_people()->'people') @> '[{"email": "testy@admin712.test"}]');
+insert into auth.users (id, email, created_at) select gen_random_uuid(), 'many' || g || '@admin712.test', now() - interval '1 year' from generate_series(1, 60) g;
+select pg_temp.ok('D4g fifty at a time, each once, all of them', (select count(distinct e->>'id') = 60 and count(*) = 60 and min(x.t) = '60'
+  from (select x->>'total' t, jsonb_array_elements(x->'people') e from unnest(array[0, 50, 100]) o, lateral public.admin_people('many', null, null, null, o) x
+         where jsonb_array_length(x->'people') <= 50) x));
 select pg_temp.ok('D4h the plants list: one row a plant, sending or not', (select x->'plants' @> '[{"name": "Anna home", "plant": "admin712-A", "email": "anna@admin712.test", "read": true}]'
    and (x->>'total')::int = (select (data->'plants'->>'n')::int from private.admin_snapshot order by at desc limit 1) from public.admin_plants() x), public.admin_plants()::text);
 select pg_temp.ok('D5 sign-up to paying', (select (data->'funnel'->>'signed_up')::int - (select (data->'funnel'->>'signed_up')::int from t_base) = 5

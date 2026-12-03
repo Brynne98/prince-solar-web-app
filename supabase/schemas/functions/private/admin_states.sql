@@ -1,5 +1,5 @@
 CREATE OR REPLACE FUNCTION private.admin_states(p_tests boolean DEFAULT false)
- RETURNS TABLE(user_id uuid, account uuid, joined timestamp with time zone, test boolean, grp text, ends_at timestamp with time zone, plan text, period text, month_minor numeric)
+ RETURNS SETOF private.admin_state
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO ''

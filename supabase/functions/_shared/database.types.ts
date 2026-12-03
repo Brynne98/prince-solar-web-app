@@ -357,13 +357,13 @@ export type Database = {
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
 "admin_people":
-{ Args: { "p_filter"?: string,"p_limit"?: number,"p_period"?: string,"p_plan"?: string,"p_search"?: string }; Returns: Json
+{ Args: { "p_filter"?: string,"p_offset"?: number,"p_period"?: string,"p_plan"?: string,"p_search"?: string }; Returns: Json
                            },
 "admin_person":
 { Args: { "p_user": string }; Returns: Json
                            },
 "admin_plants":
-{ Args: { "p_limit"?: number }; Returns: Json
+{ Args: { "p_offset"?: number }; Returns: Json
                            },
 "admin_system":
 { Args: Record<PropertyKey, never>; Returns: Json

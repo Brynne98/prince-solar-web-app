@@ -1,11 +1,11 @@
-CREATE OR REPLACE FUNCTION private.admin_counts()
+CREATE OR REPLACE FUNCTION private.admin_counts(p_states private.admin_state[] DEFAULT NULL::private.admin_state[])
  RETURNS jsonb
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
   -- how many are in each group, over everyone, test users left out; and the paid plans by size and period
-  with s as materialized (select * from private.admin_states())
+  with s as materialized (select * from unnest(coalesce(p_states, array(select x from private.admin_states() x))) u where not u.test)
   select jsonb_build_object(
     'all', count(*), 'week', count(*) filter (where s.joined > now() - interval '7 days'),
     'free_week', count(*) filter (where s.grp = 'free_week'), 'free_plan', count(*) filter (where s.grp = 'free_plan'),
