@@ -3,7 +3,7 @@
 -- read from plants.brand_calls, already added up. Test users (private.test_users) and their plants are
 -- left out of the counts. Kept: the last hour's rows, and the first row of each of the last 8 UTC days
 -- for the database's growth.
--- Going back: schedule_jobs' body in 0338, then call it; cron.unschedule('admin-snapshot'); drop the
+-- Going back: schedule_jobs' body in 0346, then call it; cron.unschedule('admin-snapshot'); drop the
 -- functions and the table.
 
 begin;
@@ -95,6 +95,27 @@ begin
 end $function$;
 revoke all on function private.admin_jobs(jsonb) from public, anon, authenticated;
 
+CREATE OR REPLACE FUNCTION private.admin_live_plants()
+ RETURNS TABLE(plant bigint, user_id uuid, chosen_at timestamp with time zone)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- plants read now for an account that is no test user's; a shared plant once, for the first that chose it
+  with seat as (
+    select se.account, se.plant, se.chosen_at, a.user_id from billing.seats se join billing.accounts a on a.id = se.account
+     where se.closed_at is null and se.chosen_at <= now() and not private.history_deleting(se.plant)
+       and not exists (select 1 from private.test_users t where t.user_id = a.user_id)
+  )
+  select distinct on (se.plant) se.plant, se.user_id, se.chosen_at
+    from seat se
+    join billing.accounts_live(array(select distinct s.account from seat s), now()) l
+      on l.account = se.account and l.live and not l.must_choose
+   where billing.has_route(se.account, se.plant, true)
+   order by se.plant, se.chosen_at, se.account
+$function$;
+revoke all on function private.admin_live_plants() from public, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION private.admin_snapshot_take()
  RETURNS void
  LANGUAGE plpgsql
@@ -110,19 +131,9 @@ declare
   n_sending int;
   hour bigint := extract(epoch from now() - interval '60 minutes')::bigint;
 begin
-  -- plants read now by an account that is no test user's, and their last minute: none for 60 minutes is
-  -- not sending (as email_sweep, SOLAR-772). A shared plant counts once, with one such account's name for it.
-  with seat as (
-    select se.account, se.plant, se.chosen_at, a.user_id from billing.seats se join billing.accounts a on a.id = se.account
-     where se.closed_at is null and se.chosen_at <= now() and not private.history_deleting(se.plant)
-       and not exists (select 1 from private.test_users t where t.user_id = a.user_id)
-  ), live as (
-    select distinct on (se.plant) se.plant, se.user_id, se.chosen_at
-      from seat se
-      join billing.accounts_live(array(select distinct s.account from seat s), now()) l
-        on l.account = se.account and l.live and not l.must_choose
-     where billing.has_route(se.account, se.plant, true)
-     order by se.plant, se.chosen_at, se.account
+  -- none for 60 minutes is not sending (as email_sweep, SOLAR-772)
+  with live as (
+    select * from private.admin_live_plants()
   ), last as (
     select l.*, (select a.ts from public.agg_minute a where a.plant_id = l.plant order by a.ts desc limit 1) as ts from live l
   ), old as (
@@ -140,21 +151,8 @@ begin
     into n_plants, n_sending, quiet;
 
   d := jsonb_build_object(
-    'accounts', (select jsonb_build_object('n', count(*), 'week', count(*) filter (where u.created_at > now() - interval '7 days'))
-                   from auth.users u where not exists (select 1 from private.test_users t where t.user_id = u.id)),
     'plants', jsonb_build_object('n', n_plants, 'sending', n_sending),
     'quiet', quiet,
-    -- plans running now and not refused, and what they bring in a month; a yearly one counts a twelfth
-    'paying', (select jsonb_build_object('n', count(distinct s.account), 'month_minor',
-                 coalesce(round(sum((s.amount_minor + s.extra_places * s.extra_place_minor)
-                                    / case s.interval when 'year' then 12.0 else 1.0 end)), 0))
-                 from billing.subscriptions s join billing.accounts a on a.id = s.account
-                cross join lateral billing.account_status(s.account, now()) st
-                where s.status <> 'ended' and st.sub = s.id and st.state = 'active'
-                  and not exists (select 1 from private.test_users t where t.user_id = a.user_id)),
-    'free', (select count(distinct g.account) from billing.grants g join billing.accounts a on a.id = g.account
-              where g.starts_at <= now() and (g.ends_at is null or g.ends_at > now())
-                and not exists (select 1 from private.test_users t where t.user_id = a.user_id)),
     -- accounts made in the last 30 days, and how far each got
     'funnel', (select jsonb_build_object(
                  'signed_up', count(*),
@@ -254,18 +252,47 @@ begin
     'snapshot', (select s.data - 'cron' - 'tables' - 'errors' from private.admin_snapshot s order by s.at desc limit 1),
     'server', private.admin_server(),
     'requests', private.admin_requests(),
-    -- live, so a plan given or a payment made shows at once
-    'refused', (select coalesce(jsonb_agg(jsonb_build_object('user', u.id, 'email', u.email, 'since', s.past_due_since) order by s.past_due_since desc), '[]')
-                  from billing.subscriptions s join billing.accounts a on a.id = s.account join auth.users u on u.id = a.user_id
-                 where s.status = 'past_due' and (billing.account_status(a.id, now())).state = 'past_due'
-                   and not exists (select 1 from private.test_users t where t.user_id = u.id)),
-    'ending', (select coalesce(jsonb_agg(jsonb_build_object('user', u.id, 'email', u.email, 'ends', g.ends_at) order by g.ends_at), '[]')
-                 from billing.grants g join billing.accounts a on a.id = g.account join auth.users u on u.id = a.user_id
-                where g.starts_at <= now() and g.ends_at > now() and g.ends_at <= now() + interval '7 days'
-                  and not exists (select 1 from private.test_users t where t.user_id = u.id)));
+    -- live, so a plan given or a payment made shows at once, and the numbers are those of the lists they open
+    'counts', private.admin_counts(),
+    'next', (select jsonb_object_agg(x.grp, x.ends) from (select s.grp, min(s.ends_at) as ends from private.admin_states() s
+              where s.grp in ('free_week', 'free_plan') group by s.grp) x),
+    'links', (select jsonb_build_object('open', count(*) filter (where billing.plan_link_status(l) = 'open'),
+                                        'waiting', count(*) filter (where billing.plan_link_status(l) = 'used' and l.started_at is null and l.claimed_by is not null))
+                from billing.plan_links l where l.cancelled_at is null and l.started_at is null),
+    'refused', (select coalesce(jsonb_agg(jsonb_build_object('user', u.id, 'email', u.email) order by u.email), '[]')
+                  from private.admin_states() s join auth.users u on u.id = s.user_id where s.grp = 'refused'),
+    'ending', (select coalesce(jsonb_agg(jsonb_build_object('user', u.id, 'email', u.email, 'ends', s.ends_at) order by s.ends_at), '[]')
+                 from private.admin_states() s join auth.users u on u.id = s.user_id
+                where s.grp = 'free_plan' and s.ends_at <= now() + interval '7 days'));
 end $function$;
 revoke all on function public.admin_home() from public, anon;
 grant execute on function public.admin_home() to authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_plants(p_limit integer DEFAULT 100)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare out jsonb;
+begin
+  perform private.require_admin();
+  -- every plant a person who is no test user has linked, once, by name; the last reading only of those shown
+  with mine as (
+    select distinct on (up.plant_id) up.plant_id, up.user_id, up.plant_name, l.plant is not null as read
+      from plants.user_plants up left join private.admin_live_plants() l on l.plant = up.plant_id
+     where up.share_gone_at is null and not exists (select 1 from private.test_users t where t.user_id = up.user_id)
+     order by up.plant_id, (l.user_id = up.user_id) desc nulls last, up.linked_at, up.user_id
+  ), page as (select * from mine order by lower(plant_name), plant_id limit least(greatest(coalesce(p_limit, 100), 1), 2000))
+  select jsonb_build_object('total', (select count(*) from mine),
+           'plants', coalesce(jsonb_agg(jsonb_build_object('user', p.user_id, 'email', u.email, 'name', p.plant_name, 'plant', i.vendor_id, 'read', p.read,
+             'last', case when p.read then (select to_timestamp(a.ts) from public.agg_minute a where a.plant_id = p.plant_id order by a.ts desc limit 1) end)
+             order by lower(p.plant_name), p.plant_id), '[]'))
+    into out from page p join plants.plant_info i on i.id = p.plant_id join auth.users u on u.id = p.user_id;
+  return out;
+end $function$;
+revoke all on function public.admin_plants(integer) from public, anon;
+grant execute on function public.admin_plants(integer) to authenticated;
 
 CREATE OR REPLACE FUNCTION public.admin_system()
  RETURNS jsonb
@@ -339,6 +366,8 @@ begin
     ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
     -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
     ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),
+    -- SOLAR-768: names on links never used, 90 days after their end
+    ('plan-link-names',     '51 4 * * *',         $c$select billing.plan_link_names_trim()$c$),
     ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),
     -- the next minute's calls at 50 s, ahead of the round-minute crowd (SOLAR-711)
     ('reader',               '* * * * *',          $c$call private.reader_call_minute()$c$)

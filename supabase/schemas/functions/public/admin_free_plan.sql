@@ -18,8 +18,8 @@ begin
   if p_action is null or p_action not in ('give', 'extend', 'end') then
     raise exception 'give, extend or end' using errcode = '22023';
   end if;
-  if p_action <> 'end' and (p_months is null or p_months not in (6, 12)) then
-    raise exception '6 or 12 months' using errcode = '22023';
+  if p_action <> 'end' and (p_months is null or p_months not in (3, 6, 12)) then
+    raise exception '3, 6 or 12 months' using errcode = '22023';
   end if;
   -- the account first, as every billing command, so what is read here is what is changed
   if not dry then perform billing.lock_account(acc); end if;

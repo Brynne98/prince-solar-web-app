@@ -338,14 +338,32 @@ export type Database = {
 "admin_home":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"admin_link_again":
+{ Args: { "p_from": string,"p_id": string,"p_name"?: string }; Returns: Json
+                           },
+"admin_link_cancel":
+{ Args: { "p_id": string }; Returns: Json
+                           },
+"admin_link_copy":
+{ Args: { "p_id": string }; Returns: Json
+                           },
+"admin_link_make":
+{ Args: { "p_days": number,"p_id": string,"p_months": number,"p_name": string,"p_plan": string }; Returns: Json
+                           },
+"admin_links":
+{ Args: { "p_before"?: string,"p_limit"?: number,"p_status"?: string }; Returns: Json
+                           },
 "admin_overview":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
 "admin_people":
-{ Args: { "p_search"?: string }; Returns: Json
+{ Args: { "p_filter"?: string,"p_limit"?: number,"p_period"?: string,"p_plan"?: string,"p_search"?: string }; Returns: Json
                            },
 "admin_person":
 { Args: { "p_user": string }; Returns: Json
+                           },
+"admin_plants":
+{ Args: { "p_limit"?: number }; Returns: Json
                            },
 "admin_system":
 { Args: Record<PropertyKey, never>; Returns: Json
@@ -420,6 +438,12 @@ export type Database = {
                            },
 "api_overview":
 { Args: { "p_plant"?: number }; Returns: Json
+                           },
+"api_plan_link":
+{ Args: { "p_token": string }; Returns: Json
+                           },
+"api_plan_link_claim":
+{ Args: { "p_token": string }; Returns: Json
                            },
 "api_plan_quote":
 { Args: { "p_interval"?: string,"p_plan": string }; Returns: Json

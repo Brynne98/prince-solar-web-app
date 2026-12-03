@@ -24,7 +24,8 @@ begin
   is_new := l.id is null;
   st := billing.account_status(p_account, p_at);
   if is_new then
-    if st.state = 'ended' then
+    if st.state = 'ended' and not (billing.plan_link_waiting(p_account)                       -- 0346
+                                   and not exists (select 1 from plants.logins x where x.account = p_account)) then
       raise exception 'no login can be added without a plan' using errcode = '22023';
     end if;
     if st.state in ('none', 'trialing') and exists (select 1 from plants.logins x where x.account = p_account) then
@@ -49,5 +50,6 @@ begin
   perform billing.log_event(p_account, p_at, p_actor, case when is_new then 'link_login' else 'relink_login' end,
                             jsonb_build_object('state', st.state),
                             jsonb_build_object('login', l.id, 'plants', seen->'plants'));
+  perform billing.plan_link_start(p_account, p_at, true);                                        -- 0346
   return l.id;
 end $function$;

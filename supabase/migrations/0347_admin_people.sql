@@ -2,7 +2,7 @@
 -- plan (billing.given_plan, as scripts/given-plan.mjs). What was done is already kept by
 -- billing.log_event; actor 'admin:<user id>' says it was done on the page. Each function
 -- asks private.require_admin first.
--- Going back: drop the five functions and the index.
+-- Going back: drop the functions and the index.
 
 begin;
 
@@ -18,7 +18,7 @@ AS $function$
   -- one account's plan for the admin page: state, plan, dates, the free plan running now
   select jsonb_build_object(
            'state', st.state, 'plan', st.plan, 'places', st.places, 'chosen', st.chosen, 'linked', st.linked,
-           'period_end', st.period_end, 'cancel_at', st.cancel_at, 'past_due_since', st.past_due_since,
+           'period', st.interval, 'period_end', st.period_end, 'cancel_at', st.cancel_at, 'past_due_since', st.past_due_since,
            'trial_ends_at', st.trial_ends_at, 'access_ended_at', st.access_ended_at,
            'given', (select jsonb_build_object('places', g.places, 'ends', g.ends_at)
                        from billing.grants g
@@ -46,7 +46,66 @@ AS $function$
 $function$;
 revoke all on function private.admin_done(uuid) from public, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.admin_people(p_search text DEFAULT NULL::text)
+CREATE OR REPLACE FUNCTION private.admin_states(p_tests boolean DEFAULT false)
+ RETURNS TABLE(user_id uuid, account uuid, joined timestamp with time zone, test boolean, grp text, ends_at timestamp with time zone, plan text, period text, month_minor numeric)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- everyone, in one of the admin page's groups (free_week, free_plan, paying, refused, ended, none): what
+  -- billing.account_status says, asked of it only where a plan is paid for or the plain facts don't settle it.
+  -- Test users only when asked. A yearly plan is a twelfth a month.
+  select x.id, x.account, x.created_at, x.test,
+         case when x.account is null then 'none'
+              when st.sub is not null then case st.state when 'past_due' then 'refused' else 'paying' end
+              when x.cand then case st.state when 'active' then 'free_plan' when 'trialing' then 'free_week' when 'ended' then 'ended' else 'none' end
+              when x.granted then 'free_plan'
+              when x.trial then 'free_week'
+              when x.before or st.state = 'ended' then 'ended'
+              else 'none' end,
+         case when st.sub is not null then coalesce(st.plan_ends_at, st.period_end) when x.granted then x.grant_ends when x.trial then x.trial_ends_at end,
+         st.plan, st.interval,
+         (select (s.amount_minor + s.extra_places * s.extra_place_minor) / case s.interval when 'year' then 12.0 else 1.0 end
+            from billing.subscriptions s where s.id = st.sub)
+    from (select u.id, u.created_at, a.id as account, a.trial_ends_at, t.user_id is not null as test,
+                 exists (select 1 from billing.subscriptions s where s.account = a.id and s.status <> 'ended' and s.started_at <= now()) as cand,
+                 coalesce(g.n > 0, false) as granted, g.ends as grant_ends,
+                 coalesce(a.trial_started_at <= now() and now() < a.trial_ends_at, false) as trial,
+                 coalesce(a.trial_started_at <= now(), false)
+                   or exists (select 1 from billing.subscriptions s where s.account = a.id and s.started_at <= now())
+                   or exists (select 1 from billing.grants h where h.account = a.id and h.starts_at <= now()) as before
+            from auth.users u
+            left join billing.accounts a on a.user_id = u.id
+            left join private.test_users t on t.user_id = u.id
+            left join lateral (select count(*) as n, case when bool_or(h.ends_at is null) then null else max(h.ends_at) end as ends
+                                 from billing.grants h where h.account = a.id and h.starts_at <= now() and (h.ends_at is null or h.ends_at > now())) g on true
+           where p_tests or t.user_id is null) x
+    left join lateral (select s.* from billing.account_status(x.account, now()) s
+                        where x.cand or not (x.granted or x.trial or x.before)) st on x.account is not null
+$function$;
+revoke all on function private.admin_states(boolean) from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.admin_counts()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- how many are in each group, over everyone, test users left out; and the paid plans by size and period
+  with s as materialized (select * from private.admin_states())
+  select jsonb_build_object(
+    'all', count(*), 'week', count(*) filter (where s.joined > now() - interval '7 days'),
+    'free_week', count(*) filter (where s.grp = 'free_week'), 'free_plan', count(*) filter (where s.grp = 'free_plan'),
+    'paying', count(*) filter (where s.grp = 'paying'), 'refused', count(*) filter (where s.grp = 'refused'),
+    'ended', count(*) filter (where s.grp = 'ended'),
+    'month_minor', coalesce(round(sum(s.month_minor) filter (where s.grp = 'paying')), 0),
+    'plans', (select coalesce(jsonb_agg(jsonb_build_object('plan', p.plan, 'period', p.period, 'n', p.n)), '[]')
+                from (select z.plan, z.period, count(*) as n from s z where z.grp = 'paying' group by 1, 2) p))
+    from s
+$function$;
+revoke all on function private.admin_counts() from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_people(p_search text DEFAULT NULL::text, p_filter text DEFAULT NULL::text, p_plan text DEFAULT NULL::text, p_period text DEFAULT NULL::text, p_limit integer DEFAULT 50)
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -57,25 +116,31 @@ declare
   out jsonb;
 begin
   perform private.require_admin();
-  -- by part of an email (no pattern signs), or a whole plant ID, the brand's or ours; newest first
+  if p_filter not in ('free_week', 'free_plan', 'paying', 'refused', 'ended') then
+    raise exception 'no such list' using errcode = '22023';
+  end if;
+  -- by part of an email (no pattern signs), or a whole plant ID, the brand's or ours. A test user is
+  -- only found by a search, and is in no list. Soonest end first on a free week or plan, else newest first.
   with hit as (
-    select u.id, u.email, u.created_at from auth.users u
-     where s is null or strpos(lower(u.email), lower(s)) > 0
-        or u.id in (select up.user_id from plants.user_plants up join plants.plant_info p on p.id = up.plant_id
-                     where p.vendor_id = s or p.id::text = s)
-  ), page as (select * from hit order by created_at desc, id limit 50)
+    select x.*, u.email from private.admin_states(s is not null and p_filter is null) x join auth.users u on u.id = x.user_id
+     where (s is null or strpos(lower(u.email), lower(s)) > 0
+            or u.id in (select up.user_id from plants.user_plants up join plants.plant_info p on p.id = up.plant_id
+                         where p.vendor_id = s or p.id::text = s))
+       and (p_filter is null or x.grp = p_filter) and (p_plan is null or x.plan = p_plan) and (p_period is null or x.period = p_period)
+  ), page as (
+    select h.*, row_number() over (order by case when p_filter in ('free_week', 'free_plan') then h.ends_at end, h.joined desc, h.user_id) as rn
+      from hit h order by rn limit least(greatest(coalesce(p_limit, 50), 1), 2000)
+  )
   select jsonb_build_object(
-           'total', (select count(*) from hit),
+           'counts', private.admin_counts(), 'total', (select count(*) from hit),
            'people', coalesce(jsonb_agg(jsonb_build_object(
-              'id', p.id, 'email', p.email, 'joined', p.created_at,
-              'test', exists (select 1 from private.test_users t where t.user_id = p.id),
-              'plan', case when a.id is not null then private.admin_plan(a.id) end)
-              order by p.created_at desc, p.id), '[]'))
-    into out from page p left join billing.accounts a on a.user_id = p.id;
+              'id', p.user_id, 'email', p.email, 'joined', p.joined, 'test', p.test,
+              'plan', case when p.account is not null then private.admin_plan(p.account) end) order by p.rn), '[]'))
+    into out from page p;
   return out;
 end $function$;
-revoke all on function public.admin_people(text) from public, anon;
-grant execute on function public.admin_people(text) to authenticated;
+revoke all on function public.admin_people(text, text, text, text, integer) from public, anon;
+grant execute on function public.admin_people(text, text, text, text, integer) to authenticated;
 
 CREATE OR REPLACE FUNCTION public.admin_person(p_user uuid)
  RETURNS jsonb
@@ -131,8 +196,8 @@ begin
   if p_action is null or p_action not in ('give', 'extend', 'end') then
     raise exception 'give, extend or end' using errcode = '22023';
   end if;
-  if p_action <> 'end' and (p_months is null or p_months not in (6, 12)) then
-    raise exception '6 or 12 months' using errcode = '22023';
+  if p_action <> 'end' and (p_months is null or p_months not in (3, 6, 12)) then
+    raise exception '3, 6 or 12 months' using errcode = '22023';
   end if;
   -- the account first, as every billing command, so what is read here is what is changed
   if not dry then perform billing.lock_account(acc); end if;

@@ -33,7 +33,7 @@ end $$;
 
 -- before any of this test's rows: what the counts start from
 select private.admin_snapshot_take();
-create temp table t_base as select data from private.admin_snapshot order by at desc limit 1;
+create temp table t_base as select data || jsonb_build_object('c', private.admin_counts()) as data from private.admin_snapshot order by at desc limit 1;
 delete from private.admin_snapshot;
 
 select pg_temp.mk('boss'), pg_temp.mk('anna'), pg_temp.mk('ben'), pg_temp.mk('carl'), pg_temp.mk('testy');
@@ -78,7 +78,7 @@ select billing.set_chosen_plants(pg_temp.acct('anna'), array[plants.plant_for('m
 select pg_temp.ok('B1 by part of an email, any case', (select x->>'total' = '1' and x->'people'->0->>'email' = 'anna@admin712.test' from public.admin_people('ANNA@admin7') x));
 select pg_temp.ok('B2 by plant ID', (select x->>'total' = '1' and x->'people'->0->>'email' = 'anna@admin712.test' from public.admin_people(' admin712-A ') x));
 select pg_temp.ok('B3 a pattern sign is only itself', (select x->>'total' = '0' from public.admin_people('%@admin712') x));
-select pg_temp.ok('B4 none found', (select x = '{"total": 0, "people": []}' from public.admin_people('no one here') x));
+select pg_temp.ok('B4 none found', (select x - 'counts' = '{"total": 0, "people": []}' from public.admin_people('no one here') x));
 select pg_temp.ok('B5 a test user is marked', (select (x->'people'->0->>'test')::boolean from public.admin_people('testy@admin712') x));
 select pg_temp.ok('B6 one person: plan, plant, login', (select x->'plan'->>'state' = 'trialing' and x->'plants'->0->>'name' = 'Anna home'
    and x->'plants'->0->>'plant' = 'admin712-A' and (x->'plants'->0->>'read')::boolean and x->'logins'->0->>'username' = 'anna712@mock' and x->>'done' = '[]'
@@ -120,7 +120,7 @@ select pg_temp.ok('C9 each is recorded, with who did it', (select array_agg(kind
    and bool_and(actor = 'admin:' || pg_temp.uid('boss')) from billing.account_events where account = pg_temp.acct('ben') and kind like 'given%'));
 select pg_temp.ok('C10 and shown: on the person and on System', (select jsonb_array_length(x->'done') = 3 and x->'done'->0->>'kind' = 'given_plan_end' from public.admin_person(pg_temp.uid('ben')) x)
    and (select x->'done'->0->>'email' = 'ben@admin712.test' from public.admin_system() x));
-select pg_temp.ok('C11 6 or 12 months only', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 7, 2)', pg_temp.uid('ben'))) = '6 or 12 months');
+select pg_temp.ok('C11 3, 6 or 12 months only', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 7, 2)', pg_temp.uid('ben'))) = '3, 6 or 12 months');
 select pg_temp.ok('C12 a person with no account', pg_temp.say(format('select public.admin_free_plan(%L, ''give'', 6, 2)', gen_random_uuid())) = 'They open the app once first');
 -- a plan with no end date: ended too
 insert into billing.grants (account, places, reason, starts_at) values (pg_temp.acct('testy'), 2, 'x', now() - interval '1 day');
@@ -182,15 +182,39 @@ insert into cron.job_run_details (jobid, runid, status, start_time, end_time) va
 insert into cron.job (jobid, schedule, command, active, jobname) values (9, '* * * * *', 'select 1', true, null);
 insert into private.fn_calls (id, fn, shard, at, timeout_ms, outcome) values (-712, 'history:trim', null, now() - interval '1 hour', 5000, 'timeout');
 select private.admin_snapshot_take();
-select pg_temp.ok('D1 accounts, test user left out', (select (s->>'n')::int - (b->>'n')::int = 5 and (s->>'week')::int - (b->>'week')::int = 5
-  from (select x.data->'accounts' s, t.data->'accounts' b from private.admin_snapshot x, t_base t) y));
 select pg_temp.ok('D2 a plant with no minute for 60 minutes is not sending', (select (data->'plants'->>'n')::int - (select (data->'plants'->>'n')::int from t_base) = 2
   and (data->'plants'->>'sending') = (select data->'plants'->>'sending' from t_base) and data->'quiet'->'rows' @> '[{"name": "Anna home", "plant": "admin712-A"}, {"name": "Ben home", "plant": "admin712-B", "since": null}]' from private.admin_snapshot),
   (select (data->'quiet')::text from private.admin_snapshot));
-select pg_temp.ok('D3 paying, and a yearly plan counts a twelfth; a test user and a refused payment bring nothing', (select (data->'paying'->>'n')::int - (select (data->'paying'->>'n')::int from t_base) = 1
-  and (data->'paying'->>'month_minor')::int - (select (data->'paying'->>'month_minor')::int from t_base) = 4083 from private.admin_snapshot),
-  (select (data->'paying')::text from private.admin_snapshot));
-select pg_temp.ok('D4 free plans', (select (data->>'free')::int - (select (data->>'free')::int from t_base) = 1 from private.admin_snapshot));
+-- the groups and the counts, over everyone; test users in none
+create function pg_temp.up(k text) returns int language sql as $$ select (private.admin_counts()->>k)::int - (select (data->'c'->>k)::int from t_base) $$;
+select pg_temp.ok('D1 accounts and this week, test user left out', pg_temp.up('all') = 5 and pg_temp.up('week') = 5, pg_temp.up('all')::text);
+select pg_temp.ok('D3 paying, a yearly plan a twelfth; a refused payment is apart; a test user pays nothing',
+  pg_temp.up('paying') = 1 and pg_temp.up('refused') = 1 and pg_temp.up('month_minor') = 4083 and private.admin_counts()->'plans' @> '[{"plan": "home", "period": "year", "n": 1}]', private.admin_counts()::text);
+select pg_temp.ok('D4 free plans and ended', pg_temp.up('free_plan') = 1 and pg_temp.up('ended') = 0 and pg_temp.up('free_week') = 0, private.admin_counts()::text);
+select pg_temp.mk('w1'), pg_temp.mk('w2'), pg_temp.mk('over'), pg_temp.mk('lapsed');
+update billing.accounts a set trial_started_at = now() - interval '7 days' + v.l, trial_ends_at = now() + v.l
+  from (values ('w1', interval '5 days'), ('w2', interval '2 days'), ('over', interval '-1 hour')) v(x, l) where a.id = pg_temp.acct(v.x);
+-- refused past its last day: the plan is over though its row says past_due
+insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end, past_due_since)
+select pg_temp.acct('lapsed'), 'home', 'ZAR', 'month', 9900, 'past_due', now() - interval '60 days', 1, now() - interval '30 days', now() + interval '1 day', now() - interval '29 days';
+select pg_temp.ok('D4b free weeks: two, soonest end first', pg_temp.up('free_week') = 2 and (select x->>'total' = (x->'counts'->>'free_week')
+  and x->'people'->0->>'email' = 'w2@admin712.test' and x->'people'->1->>'email' = 'w1@admin712.test' from public.admin_people('@admin712', 'free_week') x
+  where (private.admin_counts()->>'free_week') = '2' or x->>'total' = '2'), public.admin_people('@admin712', 'free_week')::text);
+select pg_temp.ok('D4c ended: a week over, and a refused plan past its last day', pg_temp.up('ended') = 2 and pg_temp.up('refused') = 1);
+select pg_temp.ok('D4d the groups are what account_status says, for everyone', not exists (
+  select 1 from private.admin_states(true) s left join lateral billing.account_status(s.account, now()) st on s.account is not null
+   where s.grp is distinct from case when st.sub is not null and st.state = 'past_due' then 'refused' when st.sub is not null then 'paying'
+                                     when st.state = 'active' then 'free_plan' when st.state = 'trialing' then 'free_week' when st.state = 'ended' then 'ended' else 'none' end));
+select pg_temp.ok('D4e a list is its count, by plan and period too', (select bool_and((public.admin_people(null, f)->>'total') = (private.admin_counts()->>f))
+   from unnest(array['free_week', 'free_plan', 'paying', 'refused', 'ended']) f)
+  and (public.admin_people()->>'total') = (private.admin_counts()->>'all')
+  and public.admin_people('@admin712', 'paying', 'home', 'year')->>'total' = '1' and public.admin_people('@admin712', 'paying', 'home', 'month')->>'total' = '0'
+  and public.admin_people('@admin712', 'paying', 'family')->>'total' = '0');
+select pg_temp.ok('D4f a test user is found by a search, and is in no list', public.admin_people('testy@admin712')->>'total' = '1'
+  and public.admin_people('testy@admin712', 'paying')->>'total' = '0' and not (public.admin_people(null, null, null, null, 2000)->'people') @> '[{"email": "testy@admin712.test"}]');
+select pg_temp.ok('D4g the total is everyone found, not the page', (select (x->>'total')::int >= 9 and jsonb_array_length(x->'people') = 2 from public.admin_people('@admin712', null, null, null, 2) x));
+select pg_temp.ok('D4h the plants list: one row a plant, sending or not', (select x->'plants' @> '[{"name": "Anna home", "plant": "admin712-A", "email": "anna@admin712.test", "read": true}]'
+   and (x->>'total')::int = (select (data->'plants'->>'n')::int from private.admin_snapshot order by at desc limit 1) from public.admin_plants() x), public.admin_plants()::text);
 select pg_temp.ok('D5 sign-up to paying', (select (data->'funnel'->>'signed_up')::int - (select (data->'funnel'->>'signed_up')::int from t_base) = 5
   and (data->'funnel'->>'linked')::int - (select (data->'funnel'->>'linked')::int from t_base) = 2
   and (data->'funnel'->>'on_plan')::int - (select (data->'funnel'->>'on_plan')::int from t_base) = 2
@@ -228,7 +252,7 @@ select pg_temp.ok('D11 Overview', (select (x->'requests'->'days'->6->>'calls')::
    and x->'requests'->'kinds' @> '[{"kind": "a712", "calls": 8, "ms": 100}]' and not x->'requests'->'kinds' @> '[{"kind": "poll_run"}]'
    and x->'refused' @> jsonb_build_array(jsonb_build_object('email', 'anna@admin712.test'))
    and x->'ending' @> jsonb_build_array(jsonb_build_object('email', 'ben@admin712.test')) and not x->'ending' @> jsonb_build_array(jsonb_build_object('email', 'testy@admin712.test'))
-   and x->'snapshot'->'cron' is null and x->'server'->>'growth' is null from public.admin_home() x), public.admin_home()::text);
+   and x->'links'->>'open' is not null and x->'counts' = private.admin_counts() and (x->'next'->>'free_week')::timestamptz <= now() + interval '2 days' and x->'snapshot'->'cron' is null and x->'server'->>'growth' is null from public.admin_home() x), public.admin_home()::text);
 select pg_temp.ok('D12 System', (select x->'alarms' @> '[{"name": "cron:x712"}]' and not x->'alarms' @> '[{"name": "cron:y712"}]' and x->'feedback'->0->>'message' = 'hello 712'
    and x->'snapshot'->'cron'->'jobs' ? 'alerts' from public.admin_system() x));
 

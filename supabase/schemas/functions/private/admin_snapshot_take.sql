@@ -13,19 +13,9 @@ declare
   n_sending int;
   hour bigint := extract(epoch from now() - interval '60 minutes')::bigint;
 begin
-  -- plants read now by an account that is no test user's, and their last minute: none for 60 minutes is
-  -- not sending (as email_sweep, SOLAR-772). A shared plant counts once, with one such account's name for it.
-  with seat as (
-    select se.account, se.plant, se.chosen_at, a.user_id from billing.seats se join billing.accounts a on a.id = se.account
-     where se.closed_at is null and se.chosen_at <= now() and not private.history_deleting(se.plant)
-       and not exists (select 1 from private.test_users t where t.user_id = a.user_id)
-  ), live as (
-    select distinct on (se.plant) se.plant, se.user_id, se.chosen_at
-      from seat se
-      join billing.accounts_live(array(select distinct s.account from seat s), now()) l
-        on l.account = se.account and l.live and not l.must_choose
-     where billing.has_route(se.account, se.plant, true)
-     order by se.plant, se.chosen_at, se.account
+  -- none for 60 minutes is not sending (as email_sweep, SOLAR-772)
+  with live as (
+    select * from private.admin_live_plants()
   ), last as (
     select l.*, (select a.ts from public.agg_minute a where a.plant_id = l.plant order by a.ts desc limit 1) as ts from live l
   ), old as (
@@ -43,21 +33,8 @@ begin
     into n_plants, n_sending, quiet;
 
   d := jsonb_build_object(
-    'accounts', (select jsonb_build_object('n', count(*), 'week', count(*) filter (where u.created_at > now() - interval '7 days'))
-                   from auth.users u where not exists (select 1 from private.test_users t where t.user_id = u.id)),
     'plants', jsonb_build_object('n', n_plants, 'sending', n_sending),
     'quiet', quiet,
-    -- plans running now and not refused, and what they bring in a month; a yearly one counts a twelfth
-    'paying', (select jsonb_build_object('n', count(distinct s.account), 'month_minor',
-                 coalesce(round(sum((s.amount_minor + s.extra_places * s.extra_place_minor)
-                                    / case s.interval when 'year' then 12.0 else 1.0 end)), 0))
-                 from billing.subscriptions s join billing.accounts a on a.id = s.account
-                cross join lateral billing.account_status(s.account, now()) st
-                where s.status <> 'ended' and st.sub = s.id and st.state = 'active'
-                  and not exists (select 1 from private.test_users t where t.user_id = a.user_id)),
-    'free', (select count(distinct g.account) from billing.grants g join billing.accounts a on a.id = g.account
-              where g.starts_at <= now() and (g.ends_at is null or g.ends_at > now())
-                and not exists (select 1 from private.test_users t where t.user_id = a.user_id)),
     -- accounts made in the last 30 days, and how far each got
     'funnel', (select jsonb_build_object(
                  'signed_up', count(*),

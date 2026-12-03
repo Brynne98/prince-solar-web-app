@@ -60,7 +60,7 @@ begin
     if p_places is null or p_places not in (select places from billing.plans) then
       raise exception 'places are those of a plan' using errcode = '22023';
     end if;
-    if cardinality(had) > p_places then raise exception '% plants are chosen', cardinality(had) using errcode = '22023'; end if;
+    if cardinality(had) > p_places and p_actor <> 'plan_link' then raise exception '% plants are chosen', cardinality(had) using errcode = '22023'; end if;
     if coalesce(btrim(p_reason), '') = '' then raise exception 'say why' using errcode = '22023'; end if;
     if not p_dry then
       perform billing.lock_plants(had);

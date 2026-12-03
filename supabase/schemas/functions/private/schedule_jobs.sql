@@ -46,6 +46,8 @@ begin
     ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
     -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
     ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),
+    -- SOLAR-768: names on links never used, 90 days after their end
+    ('plan-link-names',     '51 4 * * *',         $c$select billing.plan_link_names_trim()$c$),
     ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),
     -- the next minute's calls at 50 s, ahead of the round-minute crowd (SOLAR-711)
     ('reader',               '* * * * *',          $c$call private.reader_call_minute()$c$)
