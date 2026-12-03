@@ -10,14 +10,18 @@ const V = String(977200000 + Date.now() % 100000);   // a new plant each run: a 
 let P = 0;
 function clean() {
   if (!P) return;
-  psql(`delete from public.email_queue where plant_id = ${P}; delete from private.inverter_alert_state where plant_id = ${P};
+  const r = psql(`delete from public.email_queue where plant_id = ${P}; delete from private.inverter_alert_state where plant_id = ${P};
         delete from private.plant_alert_state where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
-        delete from public.plant_config where plant_id = ${P};
-        delete from plants.logins where username = 'lock772'; delete from billing.accounts where user_id = '${U}';
-        delete from auth.users where id = '${U}';`);
+        delete from plants.now where plant = ${P}; delete from billing.seats where plant = ${P};
+        delete from plants.login_plants where plant = ${P}; delete from plants.logins where username = 'lock772';
+        delete from public.plant_config where plant_id = ${P}; delete from history.imports where plant = ${P};
+        delete from private.history_delete_queue where plant_id = ${P}; delete from billing.plant_facts where plant = ${P};
+        delete from billing.account_events where account in (select id from billing.accounts where user_id = '${U}');
+        delete from billing.accounts where user_id = '${U}'; delete from auth.users where id = '${U}';
+        delete from plants.plants where id = ${P};`);
+  if (r.status !== 0) { console.error('clean-up:', r.stderr); process.exitCode = 1; }
 }
 P = Number(must(`select plants.plant_for('sunsynk', '${V}')`, 'plant'));
-clean();
 must(`insert into auth.users (id, email) values ('${U}', 'lock772@t.test');
 do $$ declare a uuid; l uuid := gen_random_uuid(); begin
   insert into billing.accounts (user_id, market, created_at, trial_started_at, trial_ends_at) values ('${U}', 'ZA', now(), now(), now() + interval '7 days') returning id into a;
@@ -71,4 +75,4 @@ try {
   await Promise.all([s.done, b.done]);
   check('sweep and step both finish', s.code === 0 && b.code === 0, s.err + b.err);
 } finally { clean(); }
-process.exit(failed ? 1 : 0);
+process.exit(failed ? 1 : process.exitCode || 0);
