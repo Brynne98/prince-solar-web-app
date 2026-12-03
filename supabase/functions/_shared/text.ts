@@ -523,7 +523,8 @@ export function removeLogin(s: AccountState, loginId: string, shared = false) {
 
 /** No plan after the free week, or plants that had it on another account: it only asks for a
  *  plan, never says the week ended or was used (SOLAR-775). */
-const askPlan = (s: AccountState) => `Choose a plan to see your ${s.plants.length === 1 ? "plant" : "plants"}`;
+const yourPlants = (s: AccountState) => s.plants.length === 1 ? "your plant" : "your plants";
+const askPlan = (s: AccountState) => `Choose a plan to see ${yourPlants(s)}`;
 export function payScreen(s: AccountState) {
   const ended = s.state === "ended", over = s.grant_ended || s.had_plan;
   const title = !ended ? null
@@ -553,8 +554,9 @@ export function fitLine(s: AccountState): string | null {
   return p ? `${p.name}, ${money(p.amount_minor, p.currency, s.locale)} a month` : null;
 }
 
-const freeEnds = (fit: string | null) => `Readings, alerts and reports stop then.${fit ? ` For your plants: ${fit}.` : ""}`;
-const weekEnds = (fit: string | null) => `Choose a plan to keep your readings.${fit ? ` For your plants: ${fit}.` : ""}`;
+const fitFor = (s: AccountState) => fitLine(s) && `For ${yourPlants(s)}: ${fitLine(s)}.`;
+const freeEnds = (s: AccountState) => ["Readings, alerts and reports stop then.", fitFor(s)].filter(Boolean).join(" ");
+const weekEnds = (s: AccountState) => ["Choose a plan to keep your readings.", fitFor(s)].filter(Boolean).join(" ");
 export function notices(s: AccountState): Notice[] {
   const out: Notice[] = [];
   const fit = fitLine(s);
@@ -573,15 +575,15 @@ export function notices(s: AccountState): Notice[] {
   if (s.state === "trialing") {
     out.push(s.trial_ends_soon
       ? { kind: "trial_ends_soon", tone: "warn", title: `Your free week ends ${weekday(s, s.trial_ends_at)}`,
-          short: `Free week ends ${weekday(s, s.trial_ends_at)}`, body: weekEnds(fit),
+          short: `Free week ends ${weekday(s, s.trial_ends_at)}`, body: weekEnds(s),
           bodyShort: null, button: billing.seePlans, action: "plans" }
       : { kind: "trial", tone: "info", title: `Free until ${weekday(s, s.trial_ends_at)}`, short: `Free until ${weekday(s, s.trial_ends_at)}`,
-          body: fit ? `For your plants: ${fit}.` : null, bodyShort: fit, button: billing.seePlans, action: "plans",
+          body: fitFor(s), bodyShort: fit, button: billing.seePlans, action: "plans",
           closable: `trial:${s.trial_ends_at}` });
   }
   if (s.free_ends_soon) {
     out.push({ kind: "free_ends_soon", tone: "warn", title: `Your free plan ends on ${day(s, s.free_until)}`, short: `Free plan ends ${day(s, s.free_until)}`,
-      body: freeEnds(fit), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
+      body: freeEnds(s), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
   }
   if (s.state === "active" && s.cancel_at && s.cancel_soon) {
     out.push({ kind: "cancel_soon", tone: "warn", title: `${s.plan_name} ends on ${day(s, s.cancel_at)}`, short: `${s.plan_name} ends ${day(s, s.cancel_at)}`,
@@ -649,7 +651,6 @@ export function mail(m: MailInput): Mail | null {
   const groups = keptGroups(s);
   const kept = groups.length > 1 || someOnly(s, groups) ? keptEach(groups)
     : s.history_kept_until ? `History is kept until ${day(s, s.history_kept_until)}, then deleted.` : null;
-  const fit = fitLine(s);
   switch (m.key) {
     case "receipt": {
       const b = m.bill; if (!b) return null;
@@ -752,15 +753,15 @@ export function mail(m: MailInput): Mail | null {
           { button: { label: billing.changeCard, page: "card" } }] };
     case "trial_ends_soon":
       return { reminder: true, subject: `Your free week ends ${weekday(s, s.trial_ends_at)}`, title: `Your free week ends ${weekday(s, s.trial_ends_at)}`,
-        parts: [{ lead: weekEnds(fit) }, { button: { label: billing.seePlans, page: "plans" } }] };
+        parts: [{ lead: weekEnds(s) }, { button: { label: billing.seePlans, page: "plans" } }] };
     case "trial_ended": {
-      const lead = [keptLine(s), fit ? `For your plants: ${fit}.` : null].filter(Boolean).join(" ");
+      const lead = [keptLine(s), fitFor(s)].filter(Boolean).join(" ");
       return { reminder: true, subject: askPlan(s), title: askPlan(s),
         parts: [...(lead ? [{ lead }] : []), { button: { label: billing.seePlans, page: "plans" } }] };
     }
     case "free_ends_soon":
       return { reminder: true, subject: `Your free plan ends on ${day(s, s.free_until)}`, title: `Your free plan ends on ${day(s, s.free_until)}`,
-        parts: [{ lead: freeEnds(fit) }, { button: { label: billing.seePlans, page: "plans" } }] };
+        parts: [{ lead: freeEnds(s) }, { button: { label: billing.seePlans, page: "plans" } }] };
     case "free_ended": {
       const until = groups.length > 1 || someOnly(s, groups) ? keptEach(groups) : s.history_kept_until ? `History is kept until ${day(s, s.history_kept_until)}.` : null;
       return { reminder: true, subject: "Your free plan has ended", title: "Your free plan has ended",

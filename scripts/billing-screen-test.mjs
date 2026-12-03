@@ -326,7 +326,9 @@ test('week over email: asks for a plan, the history date, the plan that fits (SO
   const m = A().mail({ key: 'trial_ended', state: weekOver() });
   eq([m.subject, m.title, m.parts[0].lead], ['Choose a plan to see your plants', 'Choose a plan to see your plants',
     'History is kept until 31 Dec 2026. For your plants: Home, R49 a month.']);
-  eq(A().mail({ key: 'trial_ended', state: weekOver({ plants: [weekOver().plants[0]] }) }).subject, 'Choose a plan to see your plant');
+  const one = A().mail({ key: 'trial_ended', state: weekOver({ plants: [weekOver().plants[0]] }) });
+  eq(one.subject, 'Choose a plan to see your plant');
+  if (!/For your plant: Home/.test(one.parts[0].lead)) throw new Error(one.parts[0].lead);
 });
 test('the week ends soon: choose a plan to keep your readings, notice and email (SOLAR-775)', () => {
   const s = weekOver({ state: 'trialing', access_ended_at: null, trial_ends_at: '2026-12-04T08:00:00Z', trial_ends_soon: true, places: 5 });
