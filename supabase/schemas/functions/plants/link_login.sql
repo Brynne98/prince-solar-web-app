@@ -25,7 +25,7 @@ begin
   st := billing.account_status(p_account, p_at);
   if is_new then
     if st.state = 'ended' and not (billing.plan_link_waiting(p_account)                       -- 0346
-                                   and not exists (select 1 from billing.linked_plants(p_account))) then
+                                   and not exists (select 1 from plants.logins x where x.account = p_account)) then
       raise exception 'no login can be added without a plan' using errcode = '22023';
     end if;
     if st.state in ('none', 'trialing') and exists (select 1 from plants.logins x where x.account = p_account) then

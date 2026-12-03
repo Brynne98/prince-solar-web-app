@@ -16,6 +16,7 @@ begin
        and not billing.has_route(p_account, plant, false)
     returning plant)
   select coalesce(array_agg(plant order by plant), '{}') into closed from c;
+  perform billing.plan_link_seen(p_account);       -- 0346
   perform plants.bump(p_plants);
   perform billing.purge_now(x, p_at) from unnest(closed) x;
   update billing.accounts set version = version + 1 where id = p_account;

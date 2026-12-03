@@ -5,6 +5,7 @@
 -- Going back: drop the functions and the index.
 
 begin;
+set local lock_timeout = '5s';   -- a busy table: fails cleanly and is run again
 
 -- what was done, newest first, without reading every event
 create index account_events_given on billing.account_events (at desc) where kind like 'given\_plan\_%';

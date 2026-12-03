@@ -41,7 +41,7 @@ begin
   perform billing.write_seats(p_inv.account, p_inv.plants, p_at);
   -- a drop booked on a plan that ended unpaid or cancelled is not the new plan's
   update billing.seats set drop_at_period_end = false where account = p_inv.account and closed_at is null and drop_at_period_end;
-  perform billing.plan_link_paid(p_inv.account, p_at);       -- 0346
+  perform billing.plan_link_end(p_inv.account, p_at, 'paid');       -- 0346
   if restart then
     perform billing.request_history(p_inv.account, array(select x from unnest(p_inv.plants) x where x = any (had)), p_at, false, 'restart');
   end if;

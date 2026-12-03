@@ -212,6 +212,27 @@ const races = {
     f.end('commit;'); s.end('commit;'); await Promise.all([f.done, s.done]);
     is(`${f.code} ${s.code}`, '0 0');
   },
+  // a third holds H; the owner's choice waits for it, then another account takes L and waits for H
+  'plants chosen as the plan starts, another account choosing the same: no deadlock': async () => {
+    const a = person(), l = make(); sql(claim(a, l.t));
+    const L = ++nth, H = ++nth;
+    const [pl, ph] = sql(`select plants.plant_for('sunsynk', '${L}') || ',' || plants.plant_for('sunsynk', '${H}')`).split(',');
+    sql(`insert into billing.seats (account, plant, chosen_at) values (${acct(a)}, ${ph}, now() - interval '1 day') returning 1`);
+    sql(`select plants.link_login(${acct(a)}, 'sunsynk', 'race-${a}@mail.test', '[{"id":${L}},{"id":${H}}]')`);
+    const z = session(), o = session(), b = session();
+    const blocked = async (pid) => { for (const end = Date.now() + STEP_MS; Date.now() < end; await wait(20)) if (sql(`select cardinality(pg_blocking_pids(${pid})) > 0`) === 't') return; throw new Error('never waited'); };
+    try {
+      z.send(`begin; select billing.lock_plants(array[${ph}]); select 'z=' || 1;`); await said(z, 'z');
+      o.send(`set lock_timeout = '10s'; begin; ${as(a)} select 'o=' || pg_backend_pid();`); const op = await said(o, 'o');
+      o.send(`select 'got:' || (public.api_choose_plants(array[${pl}, ${ph}]) is not null); commit;`); await blocked(op);
+      b.send(`set lock_timeout = '10s'; begin; select 'b=' || pg_backend_pid();`); const bp = await said(b, 'b');
+      b.send(`select billing.lock_plants(array[${pl}, ${ph}]); commit;`); await blocked(bp);
+      z.end('commit;'); o.end(''); b.end('');
+      await Promise.all([z.done, o.done, b.done]);
+      is(`${o.code} ${b.code} ${(o.err + b.err).includes('deadlock')}`, '0 0 false');
+    } finally { await Promise.all([z.stop(), o.stop(), b.stop()]); }
+    is(grants(a), '1');
+  },
   'one link made twice at once: one': async () => {
     const id = randomUUID(); links.push(id);
     const q = `${as(admin)} select 'got:' || (public.admin_link_make('${id}', 'Race', 'home', 6, 7)->'links'->0->>'status');`;

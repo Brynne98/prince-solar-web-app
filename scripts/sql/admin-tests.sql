@@ -237,7 +237,7 @@ select pg_temp.ok('D4h the plants list: one row a plant, sending or not', (selec
    and (x->>'total')::int = (select (data->'plants'->>'n')::int from private.admin_snapshot order by at desc limit 1) from public.admin_plants() x), public.admin_plants()::text);
 select pg_temp.ok('D5 sign-up to paying', (select (data->'funnel'->>'signed_up')::int - (select (data->'funnel'->>'signed_up')::int from t_base) = 5
   and (data->'funnel'->>'linked')::int - (select (data->'funnel'->>'linked')::int from t_base) = 2
-  and (data->'funnel'->>'on_plan')::int - (select (data->'funnel'->>'on_plan')::int from t_base) = 2
+  and (data->'funnel'->>'on_plan')::int - (select (data->'funnel'->>'on_plan')::int from t_base) = 3
   and (data->'funnel'->>'paid')::int = (select (data->'funnel'->>'paid')::int from t_base) from private.admin_snapshot), (select (data->'funnel')::text from private.admin_snapshot));
 select pg_temp.ok('D6 messages today', (select (data->'messages'->>'email')::int - (select (data->'messages'->>'email')::int from t_base) = 1
   and (data->'messages'->>'push')::int - (select (data->'messages'->>'push')::int from t_base) = 1
@@ -284,6 +284,16 @@ select private.admin_snapshot_take();
 select pg_temp.ok('E1 kept: the last hour, and a row a day for 8 days', (select count(*) between 19 and 23 and min(at) >= now() - interval '8 days' from private.admin_snapshot),
   (select count(*)::text || ' from ' || min(at) from private.admin_snapshot));
 select pg_temp.ok('E2 growth a day is known (the oldest kept row is 7 to 8 days old)', (select (private.admin_server()->>'growth')::bigint between 9900000000 and 11500000000), private.admin_server()->>'growth');
+-- a restored copy keeps the snapshots it came with (0339)
+insert into private.jobs_lease (until) select now() where not exists (select 1 from private.jobs_lease);
+update private.jobs_lease set until = now() - interval '1 hour';
+create temp table t_shots as select * from private.admin_snapshot;
+delete from private.admin_snapshot;
+select private.admin_snapshot_take();
+select pg_temp.ok('E2b none taken while the jobs are off', not exists (select 1 from private.admin_snapshot));
+update private.jobs_lease set until = now() + interval '1 hour';
+select private.admin_snapshot_take();
+select pg_temp.ok('E2c taken again', exists (select 1 from private.admin_snapshot));
 select pg_temp.ok('E3 the job is on the list pg_cron is given', pg_get_functiondef('private.schedule_jobs'::regproc) ~ $r$\('admin-snapshot', +'3-58/5 \* \* \* \*', +\$c\$select private.admin_snapshot_take\(\)\$c\$\)$r$);
 
 do $$

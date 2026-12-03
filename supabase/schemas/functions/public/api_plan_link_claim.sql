@@ -13,11 +13,13 @@ begin
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
+  -- what a sign-up carried is spent by the try, whatever comes of it
+  update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link' where id = uid and raw_user_meta_data ? 'plan_link';
   delete from private.plan_link_misses where user_id = uid and at < now() - interval '1 hour';
   if (select count(*) from private.plan_link_misses where user_id = uid) >= 10 then
     return jsonb_build_object('result', 'too_many_tries');
   end if;
-  l := billing.plan_link_find(p_token, true);
+  l := billing.plan_link_find(case when p_token like '%.%' then billing.plan_link_unseal(p_token, uid) else p_token end, true);
   if l.id is null then
     insert into private.plan_link_misses (user_id) values (uid);
     r := 'unknown';
@@ -40,10 +42,6 @@ begin
       jsonb_build_object('link', l.id, 'plan', l.plan, 'places', l.places, 'months', l.months));
     perform billing.plan_link_start(acc);
     r := 'claimed';
-  end if;
-  -- a sign-up by email carries the token in the user's own data, so it works where the email is opened
-  if r <> 'payment_open' then
-    update auth.users set raw_user_meta_data = raw_user_meta_data - 'plan_link' where id = uid and raw_user_meta_data ? 'plan_link';
   end if;
   if l.id is null then return jsonb_build_object('result', r); end if;
   select * into l from billing.plan_links where id = l.id;

@@ -17,7 +17,7 @@ create function pg_temp.as_user(u uuid) returns void language sql as $$
   select set_config('request.jwt.claims', case when u is null then '' else jsonb_build_object('sub', u, 'role', 'authenticated')::text end, true) $$;
 create function pg_temp.person(n text) returns uuid language plpgsql as $$
 declare u uuid := gen_random_uuid();
-begin insert into auth.users (id, email, created_at) values (u, n || '@links.test', now()); return u; end $$;
+begin insert into auth.users (id, email, created_at, email_confirmed_at) values (u, n || '@links.test', now(), now()); return u; end $$;
 create function pg_temp.acct(u uuid) returns uuid language sql as $$ select billing.account_of(u) $$;
 create function pg_temp.linkup(u uuid, n text, ids bigint[]) returns void language sql as $$
   select plants.link_login(billing.account_of(u), 'sunsynk', n, (select jsonb_agg(jsonb_build_object('id', x, 'name', 'P' || x)) from unnest(ids) x)) $$;
@@ -392,11 +392,6 @@ begin
   update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
   perform pg_temp.eq('7d no login after the end', (select (billing.account_state(acc)->>'may_add_login')), 'false');
   perform pg_temp.fails('7d nor by the link itself', 'select pg_temp.linkup(pg_temp.u(''lb''), ''pl-lb@mail.test'', ''{991000092}'')', 'no login can be added without a plan');
-  -- in time: a first login that lists nothing does not shut the door to the right one
-  update billing.plan_links set claimed_at = now(), link_by = now() + interval '1 day' where id = pg_temp.lid(t);
-  perform pg_temp.linkup(pg_temp.u('lb'), 'pl-lb-empty@mail.test', '{}');
-  perform pg_temp.eq('7d an empty login: may add another', (select billing.account_state(acc)->>'may_add_login'), 'true');
-  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
   -- told by the opened link: not again in the app
   perform pg_temp.as_user(pg_temp.u('lb'));
   perform pg_temp.eq('7d opened: expired', public.api_plan_link(t)->>'status', 'expired');
@@ -467,8 +462,137 @@ begin
   perform billing.begin_attempt(inv, 'card_page');
   perform billing.apply_payment(x.reference, jsonb_build_object('status', 'success', 'reference', x.reference, 'currency', x.currency, 'amount', x.amount_minor))
     from billing.payment_attempts x where x.invoice = inv;
-  perform pg_temp.eq('7f the renewal path ends one too', (select count(*)::text from pg_proc where proname in ('apply_purchase', 'apply_renewal') and prosrc like '%billing.plan_link_paid(p_inv.account, p_at)%'), '2');
   perform pg_temp.eq('7f paid: spent at once', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'cancelled paid');
+end $$;
+
+-- 7g. the last reviews
+do $$
+declare t text; acc uuid; lg uuid; v jsonb; ref text; inv uuid; sid uuid; sh uuid; x timestamptz := clock_timestamp(); seal text;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8', 'g9', 'ga', 'gb', 'gc', 'gd', 'ge', 'gf']) n;
+  -- 1 a payment under way while an inverter is linked: sent back as before links (9fe81862 does the same), never both
+  acc := pg_temp.acct(pg_temp.u('g1')); t := pg_temp.make();
+  perform pg_temp.eq('7g1 claimed', pg_temp.claim('g1', t), 'claimed');
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  perform pg_temp.linkup(pg_temp.u('g1'), 'pl-g1@mail.test', '{991000201}');
+  select jsonb_build_object('r', billing.apply_payment(pa.reference, jsonb_build_object('status', 'success', 'reference', pa.reference, 'currency', pa.currency, 'amount', pa.amount_minor)))
+    into v from billing.payment_attempts pa where pa.invoice = inv;
+  perform pg_temp.eq('7g1 sent back once, no plan bought', concat_ws(' ', v->'r'->>'action', (select count(*) from billing.refunds where account = acc), (select count(*) from billing.subscriptions where account = acc)), 'refund 1 0');
+  perform pg_temp.eq('7g1 the free plan starts', concat_ws(' ', pg_temp.state('g1')->>'state', pg_temp.row1(t)->>'stage'), 'active running');
+  -- 3 inverter A in time and gone, B after the end: nothing; in one list, and by a removed login
+  acc := pg_temp.acct(pg_temp.u('g2')); t := pg_temp.make();
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000210'), now() - interval '1 day');
+  perform pg_temp.eq('7g3 claimed', pg_temp.claim('g2', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('g2'), 'pl-g2@mail.test', '{991000211}');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = x where id = pg_temp.lid(t);
+  lg := (select id from plants.logins where account = acc);
+  perform plants.list_seen(lg, '[{"id":991000212}]', now(), 'relink');
+  perform pg_temp.eq('7g3 swapped in one list: expired', pg_temp.row1(t)->>'status', 'expired');
+  perform pg_temp.eq('7g3 nothing given', (pg_temp.state('g2')->>'plan_link_over') || (select count(*) from billing.grants where account = acc), 'true0');
+  acc := pg_temp.acct(pg_temp.u('g3')); t := pg_temp.make();
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000210'), now() - interval '1 day');
+  perform pg_temp.eq('7g3 claimed 2', pg_temp.claim('g3', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('g3'), 'pl-g3@mail.test', '{991000213}');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = x where id = pg_temp.lid(t);
+  perform plants.remove_login(acc, (select id from plants.logins where account = acc));
+  perform pg_temp.eq('7g3 its login removed: expired at once', pg_temp.row1(t)->>'status', 'expired');
+  -- the same by a share let go
+  select id into sh from plants.logins where kind = 'share' and brand = 'sunsynk';
+  acc := pg_temp.acct(pg_temp.u('g4')); t := pg_temp.make();
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000210'), now() - interval '1 day');
+  perform pg_temp.eq('7g3 claimed 3', pg_temp.claim('g4', t), 'claimed');
+  perform public.share_claim_any(pg_temp.u('g4'), sh, '991000214', 'S');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = x where id = pg_temp.lid(t);
+  perform plants.unclaim(acc, array[plants.plant_for('sunsynk', '991000214')]);
+  perform pg_temp.eq('7g3 its share let go: expired at once', pg_temp.row1(t)->>'status', 'expired');
+  -- 4 in the free week, no inverter left: waits, and the app is told
+  acc := pg_temp.acct(pg_temp.u('g5')); t := pg_temp.make();
+  update billing.accounts set trial_started_at = now() - interval '1 day', trial_ends_at = now() + interval '6 days' where id = acc;
+  perform pg_temp.eq('7g4 claimed', pg_temp.claim('g5', t), 'claimed');
+  perform pg_temp.eq('7g4 waiting in the week', concat_ws(' ', pg_temp.state('g5')->>'state', pg_temp.state('g5')->'plan_link'->>'plan', pg_temp.state('g5')->>'linked'), 'trialing family 0');
+  -- 6 what an email sign-up carries opens for that email only
+  t := pg_temp.make();
+  perform pg_temp.as_user(null);
+  seal := public.api_plan_link_seal(t, ' PL-G6@links.test ');
+  perform pg_temp.ok('7g6 sealed: no token in it', position(t in seal) = 0 and public.api_plan_link(seal)->>'status' = 'unknown');
+  perform pg_temp.eq('7g6 a dead link is not sealed', coalesce(public.api_plan_link_seal(repeat('A', 43), 'pl-g6@links.test'), 'none'), 'none');
+  perform pg_temp.eq('7g6 another account', pg_temp.claim('g7', seal), 'unknown');
+  update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', seal) where id = pg_temp.u('g6');
+  insert into private.plan_link_misses (user_id) select pg_temp.u('g6') from generate_series(1, 10);
+  perform pg_temp.eq('7g6 too many tries', pg_temp.claim('g6', seal), 'too_many_tries');
+  perform pg_temp.ok('7g6 and cleared all the same', not (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('g6')));
+  delete from private.plan_link_misses where user_id = pg_temp.u('g6');
+  update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', seal) where id = pg_temp.u('g6');
+  acc := pg_temp.acct(pg_temp.u('g6'));
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  perform pg_temp.eq('7g6 a payment open', pg_temp.claim('g6', seal), 'payment_open');
+  perform pg_temp.ok('7g6 cleared too', not (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('g6')));
+  update billing.payment_attempts set status = 'failed' where invoice = inv;
+  perform pg_temp.eq('7g6 its own email', pg_temp.claim('g6', seal), 'claimed');
+  perform pg_temp.eq('7g6 once', pg_temp.claim('g7', t), 'used');
+  perform pg_temp.eq('7g6 spoilt seals', concat_ws(' ', pg_temp.claim('g7', left(seal, -1) || 'A'), pg_temp.claim('g7', 'x.y'), pg_temp.claim('g7', '.')), 'unknown unknown unknown');
+  -- 7 a name is kept while its plan is still to start
+  acc := pg_temp.acct(pg_temp.u('g8')); t := pg_temp.make();
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000210'), now() - interval '1 day');
+  perform pg_temp.eq('7g7 claimed', pg_temp.claim('g8', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('g8'), 'pl-g8@mail.test', '{991000215}');
+  update billing.plan_links set claimed_at = now() - interval '200 days', link_by = now() - interval '100 days' where id = pg_temp.lid(t);
+  perform billing.plan_link_names_trim();
+  perform pg_temp.eq('7g7 kept', pg_temp.row1(t)->>'name', 'Test person');
+  -- 8 paid after the end, never linked: expired, not paid
+  acc := pg_temp.acct(pg_temp.u('g9')); t := pg_temp.make();
+  perform pg_temp.eq('7g8 claimed', pg_temp.claim('g9', t), 'claimed');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = x where id = pg_temp.lid(t);
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  perform billing.apply_payment(pa.reference, jsonb_build_object('status', 'success', 'reference', pa.reference, 'currency', pa.currency, 'amount', pa.amount_minor))
+    from billing.payment_attempts pa where pa.invoice = inv;
+  perform pg_temp.eq('7g8 expired', concat_ws(' ', pg_temp.row1(t)->>'status', coalesce(pg_temp.row1(t)->>'cancel_reason', 'none')), 'expired none');
+  -- 9 an old payment of no known kind is a payment
+  acc := pg_temp.acct(pg_temp.u('ga'));
+  insert into billing.old_references (reference, account, status, settled_at, kind, plan, interval, amount_minor, channel)
+  values ('pl-old-3', acc, 'paid', now() - interval '1 year', null, 'home', 'month', 9900, 'card_page');
+  perform pg_temp.ok('7g9 an old payment with no kind', billing.ever_paid(acc));
+  -- 10 no actor is no way round the seat check
+  acc := pg_temp.acct(pg_temp.u('gb'));
+  perform pg_temp.linkup(pg_temp.u('gb'), 'pl-gb@mail.test', '{991000221,991000222,991000223}');
+  perform billing.set_chosen_plants(acc, array(select billing.linked_plants(acc)));
+  perform pg_temp.fails('7g10 no actor', format('select billing.given_plan(%L, ''give'', now() + interval ''6 months'', 2, ''x'', true, p_actor => null)', acc), '3 plants are chosen');
+  -- 11 a plan given by hand while one waits: the link ends, recorded
+  acc := pg_temp.acct(pg_temp.u('gc')); t := pg_temp.make();
+  perform pg_temp.eq('7g11 claimed', pg_temp.claim('gc', t), 'claimed');
+  perform billing.given_plan(acc, 'give', now() + interval '6 months', 5, 'launch tester', true);
+  perform pg_temp.eq('7g11 a dry run ends nothing', pg_temp.row1(t)->>'stage', 'waiting');
+  perform pg_temp.as_user(pg_temp.u('admin'));
+  perform billing.given_plan(acc, 'give', now() + interval '6 months', 5, 'launch tester', false, p_actor => 'admin:' || pg_temp.u('admin'));
+  perform pg_temp.eq('7g11 ended', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'cancelled given');
+  perform pg_temp.eq('7g11 recorded', concat_ws(' ', (select count(*) from billing.account_events where account = acc and kind = 'plan_link_end'), (select string_agg(action, ',') from private.admin_actions where target = pg_temp.lid(t) and action <> 'link_make')), '1 link_end_given');
+  -- 12 ended, a link waiting, a login that lists nothing: no second login, as with no link
+  acc := pg_temp.acct(pg_temp.u('gd')); t := pg_temp.make();
+  update billing.accounts set trial_started_at = now() - interval '20 days', trial_ends_at = now() - interval '13 days' where id = acc;
+  perform pg_temp.eq('7g12 claimed', pg_temp.claim('gd', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('gd'), 'pl-gd@mail.test', '{}');
+  perform pg_temp.eq('7g12 no second', billing.account_state(acc)->>'may_add_login', 'false');
+  perform pg_temp.fails('7g12 nor by the link itself', 'select pg_temp.linkup(pg_temp.u(''gd''), ''pl-gd2@mail.test'', ''{}'')', 'no login can be added without a plan');
+  perform plants.remove_login(acc, (select id from plants.logins where account = acc limit 1));
+  perform pg_temp.eq('7g12 the empty one removed: may add', billing.account_state(acc)->>'may_add_login', 'true');
+  -- 15 a booked plan's first charge, by the job and the card's answer, ends a waiting link
+  acc := pg_temp.acct(pg_temp.u('ge')); t := pg_temp.make();
+  insert into billing.payment_methods (account, provider, auth_ref, reusable, active, created_at) values (acc, 'paystack', 'PL-GE', true, true, now());
+  perform billing.given_plan(acc, 'give', now() + interval '6 months', 5, 'launch tester', false);
+  update billing.grants set starts_at = now() - interval '9 days' where account = acc;
+  perform billing.start_checkout(acc, 'home', 'month', null, '{}');
+  -- its link: waiting beside the booking (held from before rule 11)
+  update billing.plan_links set claimed_at = now(), claimed_by = acc, link_by = now() + interval '30 days' where id = pg_temp.lid(t);
+  update billing.grants set ends_at = now() - interval '4 days' where account = acc;
+  update billing.subscriptions set started_at = now() - interval '4 days', period_start = now() - interval '9 days', period_end = now() - interval '4 days' where account = acc returning id into sid;
+  ref := billing.run_one(sid, now())->'charge'->>'reference';
+  perform pg_temp.ok('7g15 the job tries the card', ref is not null);
+  perform pg_temp.eq('7g15 not ended by the try', pg_temp.row1(t)->>'stage', 'waiting');
+  perform billing.apply_payment(ref, (select jsonb_build_object('status', 'success', 'reference', ref, 'currency', pa.currency, 'amount', pa.amount_minor) from billing.payment_attempts pa where pa.reference = ref));
+  perform pg_temp.eq('7g15 a renewal, paid, the link ended', concat_ws(' ', (select i.kind || ':' || i.status from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id where pa.reference = ref), pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'renewal:paid cancelled paid');
 end $$;
 
 -- 7. a protected household: refused, the link not spent

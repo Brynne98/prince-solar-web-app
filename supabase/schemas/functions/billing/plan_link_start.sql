@@ -10,22 +10,18 @@ declare
 begin
   if not billing.plan_link_waiting(p_account) then return false; end if;
   perform billing.lock_account(p_account);
+  perform billing.plan_link_seen(p_account);
   select * into l from billing.plan_links
    where claimed_by = p_account and started_at is null and cancelled_at is null and lapsed_at is null for update;
   if not found then return false; end if;
   -- under both locks, by the clock: linked after the end starts nothing
-  if l.link_by <= clock_timestamp() and l.linked_at is null then return false; end if;
+  if l.link_by <= clock_timestamp() and l.linked_plants is null then return false; end if;
   -- bought one before linking: that is what they have
   if billing.ever_paid(p_account) then
-    update billing.plan_links set cancelled_at = p_at, cancel_reason = 'paid', start_error = null where id = l.id;
+    perform billing.plan_link_end(p_account, p_at, 'paid');
     return false;
   end if;
-  if not exists (select 1 from billing.linked_plants(p_account)) then
-    update billing.plan_links set linked_at = null where id = l.id and linked_at is not null;   -- taken out again
-    return false;
-  end if;
-  -- in time, whatever holds the start up below
-  update billing.plan_links set linked_at = clock_timestamp() where id = l.id and linked_at is null;
+  if l.linked_plants is null then return false; end if;
   -- inside a link, plants are locked already: giving would lock the chosen ones out of order. The
   -- account is read right after, and that starts it
   if p_linking and exists (select 1 from billing.seats se where se.account = p_account and se.closed_at is null) then return false; end if;

@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION billing.plan_link_status(p_link billing.plan_links, p
 AS $function$
   select case when (p_link).cancelled_at is not null then 'cancelled'
               when (p_link).started_at is not null then 'used'
-              when (p_link).claimed_at is not null and (p_link).link_by <= p_at and (p_link).linked_at is null then 'expired'
+              when (p_link).claimed_at is not null and (p_link).link_by <= p_at and (p_link).linked_plants is null then 'expired'
               when (p_link).claimed_at is not null then 'used'
               when (p_link).expires_at <= p_at then 'expired'
               -- made with a key since replaced: it opens nothing

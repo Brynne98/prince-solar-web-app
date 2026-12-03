@@ -445,6 +445,9 @@ export type Database = {
 "api_plan_link_claim":
 { Args: { "p_token": string }; Returns: Json
                            },
+"api_plan_link_seal":
+{ Args: { "p_email": string,"p_token": string }; Returns: string
+                           },
 "api_plan_link_told":
 { Args: Record<PropertyKey, never>; Returns: undefined
                            },

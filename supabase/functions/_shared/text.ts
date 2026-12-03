@@ -109,7 +109,7 @@ const plantsWord = (n: number) => forms(n, { one: "1 plant", many: "{n} plants" 
 /** The plan's name, or what the account has instead. */
 export function planTitle(s: AccountState): string {
   if (s.plan_name) return s.plan_name;
-  const gift = planLink.waiting(s);
+  const gift = s.state !== "trialing" && planLink.waiting(s);
   if (gift) return gift.title;
   if (s.state === "trialing") return "Free week";
   if (s.state === "active") return "Free plan";          // a grant: places with no billing
@@ -120,7 +120,7 @@ export const planPrice = (s: AccountState) => s.amount_minor != null ? `${money(
 
 /** The one line under the plan's name: what happens next and when. */
 export function planStatus(s: AccountState): string | null {
-  if (planLink.waiting(s)) return `Add your plant by ${day(s, s.plan_link!.by)} to start it`;
+  if (s.state !== "trialing" && planLink.waiting(s)) return `Add your plant by ${day(s, s.plan_link!.by)} to start it`;
   switch (s.state) {
     case "trialing": return `Free until ${weekday(s, s.trial_ends_at)}`;
     case "active":
@@ -387,7 +387,7 @@ export const planLink = {
   /** Claimed, no inverter linked yet; null otherwise, and when money is owed first. */
   waiting: (s: AccountState): { title: string; sub: string } | null => {
     const l = s.plan_link;
-    if (!l || s.linked || (s.state !== "none" && s.state !== "ended") || s.owed_minor) return null;
+    if (!l || s.linked || s.state === "active" || s.state === "past_due" || s.owed_minor) return null;
     return { title: giftTitle(l), sub: `${upTo(l.places)} Add your plant by ${day(s, l.by)} to start the ${l.months} months.` };
   },
   ask: (l: PlanGift, who: unknown) => ({ title: giftTitle(l), sub: [`${upTo(l.places)} Use this link on `, who, "?"] }),

@@ -7,6 +7,7 @@
 -- functions and the table.
 
 begin;
+set local lock_timeout = '5s';   -- a busy table: fails cleanly and is run again
 
 create table private.admin_snapshot (
   at       timestamptz primary key,
@@ -131,6 +132,7 @@ declare
   n_sending int;
   hour bigint := extract(epoch from now() - interval '60 minutes')::bigint;
 begin
+  if not private.jobs_on() then return; end if;   -- a restored copy changes nothing (0339)
   -- none for 60 minutes is not sending (as email_sweep, SOLAR-772)
   with live as (
     select * from private.admin_live_plants()
@@ -157,9 +159,9 @@ begin
     'funnel', (select jsonb_build_object(
                  'signed_up', count(*),
                  'linked', count(*) filter (where x.linked),
-                 'on_plan', count(*) filter (where coalesce(x.ends <= now(), true) and x.state in ('active', 'past_due')),
+                 'on_plan', count(*) filter (where x.state in ('active', 'past_due')),
                  'paid', count(*) filter (where x.paid))
-                 from (select a.trial_ends_at as ends, st.state,
+                 from (select st.state,
                               exists (select 1 from plants.user_plants up where up.user_id = u.id)
                               or exists (select 1 from billing.seats se where se.account = a.id) as linked,
                               exists (select 1 from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id

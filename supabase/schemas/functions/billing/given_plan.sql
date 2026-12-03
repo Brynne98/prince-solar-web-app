@@ -60,7 +60,7 @@ begin
     if p_places is null or p_places not in (select places from billing.plans) then
       raise exception 'places are those of a plan' using errcode = '22023';
     end if;
-    if cardinality(had) > p_places and p_actor <> 'plan_link' then raise exception '% plants are chosen', cardinality(had) using errcode = '22023'; end if;
+    if cardinality(had) > p_places and p_actor is distinct from 'plan_link' then raise exception '% plants are chosen', cardinality(had) using errcode = '22023'; end if;
     if coalesce(btrim(p_reason), '') = '' then raise exception 'say why' using errcode = '22023'; end if;
     if not p_dry then
       perform billing.lock_plants(had);
@@ -68,6 +68,8 @@ begin
       values (p_account, p_places, btrim(p_reason), p_at, p_ends) returning * into g;
       -- as a restart does (apply_purchase): the plants chosen before go on, with the days missed
       perform billing.write_seats(p_account, had, p_at);
+      -- a sign-up link waiting on them would start by itself when this ends (0346)
+      if p_actor is distinct from 'plan_link' then perform billing.plan_link_end(p_account, p_at, 'given'); end if;
       if st.state = 'ended' then perform billing.request_history(p_account, had, p_at, false, 'restart'); end if;
     end if;
   else

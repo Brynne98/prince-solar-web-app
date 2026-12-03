@@ -113,7 +113,7 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 
 | Name | Use it for |
 |---|---|
-| `planToken`, `dropPlanToken` | The link's token in this page, browser and address, and putting it aside (SOLAR-768). |
+| `planToken`, `dropPlanToken` | The link's token in this page and its address, and putting it aside (SOLAR-768). |
 | `PlanLinkGate` | Signed in, before the app: uses a new sign-up's link, asks anyone else, says why not. |
 | `PlanLinkCard`, `DeadPlanLink`, `PlanGift`, `usePlanLink` | Its one-button card, the signed-out card of a dead link, what it gives over the sign-up form, and the read. Words: `AccountText.planLink`. |
 
