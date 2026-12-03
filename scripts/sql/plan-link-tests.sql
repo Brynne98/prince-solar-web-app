@@ -467,6 +467,7 @@ begin
   perform billing.begin_attempt(inv, 'card_page');
   perform billing.apply_payment(x.reference, jsonb_build_object('status', 'success', 'reference', x.reference, 'currency', x.currency, 'amount', x.amount_minor))
     from billing.payment_attempts x where x.invoice = inv;
+  perform pg_temp.eq('7f the renewal path ends one too', (select count(*)::text from pg_proc where proname in ('apply_purchase', 'apply_renewal') and prosrc like '%billing.plan_link_paid(p_inv.account, p_at)%'), '2');
   perform pg_temp.eq('7f paid: spent at once', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'cancelled paid');
 end $$;
 

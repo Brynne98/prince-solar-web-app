@@ -157,14 +157,23 @@ const races = {
     is(await overlap(`select 'got:held' from billing.plan_links where id = '${l.id}' for update;`, claim(a, l.t), 2500), 'held | expired');
     is(sql(`select claimed_by is null from billing.plan_links where id = '${l.id}'`), 't');
   },
-  'the end passes while the app opening waits, no inverter linked in time: not started': async () => {
+  'the end passes while a poll that finds the inverter waits: not started': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
-    // a login that lists nothing, its plant found by a poll: nothing has started or noted it yet
+    // a login that lists nothing; a poll finds its plant
+    sql(linkup(a).replace(/\[.*\]'/, "[]'"));
+    const poll = `select 'got:' || (plants.list_seen((select id from plants.logins where account = ${acct(a)}), '[{"id":${++nth}}]') is not null);`;
+    soon(l.id);
+    is(await overlap(`select 'got:held' from (select billing.lock_account(${acct(a)})) x;`, poll, 2500), 'held | true');
+    is(sql(`${as(a)} select public.api_account_state()->>'state'`), 'none');
+    is(grants(a), '0');
+  },
+  'a poll finds the inverter in time, the app opened after the end: started': async () => {
+    const a = person(), l = make(); sql(claim(a, l.t));
     sql(linkup(a).replace(/\[.*\]'/, "[]'"));
     sql(`select plants.list_seen((select id from plants.logins where account = ${acct(a)}), '[{"id":${++nth}}]')`);
-    soon(l.id);
-    is(await overlap(`select 'got:held' from (select billing.lock_account(${acct(a)})) x;`, `${as(a)} select 'got:' || (public.api_account_state()->>'state');`, 2500), 'held | none');
-    is(grants(a), '0');
+    sql(`update billing.plan_links set link_by = now() where id = '${l.id}' returning 1`);
+    is(sql(`${as(a)} select public.api_account_state()->>'state'`), 'active');
+    is(grants(a), '1');
   },
   'linked in time, a payment in flight, the app opened after the end: started': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
