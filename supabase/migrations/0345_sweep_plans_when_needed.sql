@@ -1,6 +1,6 @@
 -- SOLAR-774: email_sweep planned its two "No readings" queries, over every day part of readings, each
 -- minute, with no one to tell: about 110 ms on 3 Dec. They run only when one could be told, and the
--- plan holds the days around now. Who is told is the same.
+-- plan leaves out the older days. Who is told is the same.
 -- Going back: the email_sweep body in 0344.
 
 begin;
@@ -157,7 +157,7 @@ begin
        where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes';
     end if;
     -- planned only then: the checks read the day parts of readings, and planning them costs (SOLAR-774).
-    -- w.since is never over 3,900 s back: the two fixed bounds only keep the other days out of the plan
+    -- w.since is never over 3,900 s back: the fixed bound only keeps the older days out of the plan
     if rd_plant is not null then
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
@@ -165,7 +165,7 @@ begin
        cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
        where not s.stale and coalesce(s.new_ts, s.last_dev) <= w.since
          and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(s.plant_id)) > s.last_dev
-                             from public.readings x where x.plant_id = s.plant_id and x.ts > w.since and x.ts > now_s - 4000 and x.ts < now_s + 86400
+                             from public.readings x where x.plant_id = s.plant_id and x.ts > w.since and x.ts > now_s - 4000
                               and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
@@ -194,7 +194,7 @@ begin
        where not i.stale and coalesce(i.new_ts, i.last_dev) <= w.since
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
          and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(i.plant_id)) > i.last_dev
-                             from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since and x.ts > now_s - 4000 and x.ts < now_s + 86400
+                             from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since and x.ts > now_s - 4000
                               and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          and not private.readings_said_elsewhere(i.plant_id)
