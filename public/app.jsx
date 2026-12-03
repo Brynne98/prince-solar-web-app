@@ -34,9 +34,9 @@ function fmtAgo(d, now = serverClock.now(), tz = plantNow.tz) {
 const readAgo = (t, now = serverClock.now(), tz = plantNow.tz) => (now - t > 36 * 3600e3 && tz
   ? plantTime(new Date(t), tz, { day: 'numeric', month: 'short' }) + ', ' : '') + fmtTime(new Date(t), tz);
 function useNow(ms) {
-  const [now, setNow] = useState(serverClock.now()); // an age is the same on every device (SOLAR-769)
-  useEffect(() => { const t = setInterval(() => setNow(serverClock.now()), ms); return () => clearInterval(t); }, [ms]);
-  return now;
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick(n => n + 1), ms); return () => clearInterval(t); }, [ms]);
+  return serverClock.now(); // read at each draw: the first is before the server's time is known (SOLAR-769)
 }
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
 
