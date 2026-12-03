@@ -332,6 +332,18 @@ export type Database = {
 "account_upsert":
 { Args: { "p_access": string,"p_expires": number,"p_user": string,"p_username": string }; Returns: string
                            },
+"admin_link_cancel":
+{ Args: { "p_id": string }; Returns: Json
+                           },
+"admin_link_copy":
+{ Args: { "p_id": string }; Returns: Json
+                           },
+"admin_link_make":
+{ Args: { "p_days": number,"p_id": string,"p_months": number,"p_name": string,"p_plan": string }; Returns: Json
+                           },
+"admin_links":
+{ Args: { "p_before"?: string,"p_limit"?: number,"p_status"?: string }; Returns: Json
+                           },
 "admin_overview":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
@@ -405,6 +417,12 @@ export type Database = {
                            },
 "api_overview":
 { Args: { "p_plant"?: number }; Returns: Json
+                           },
+"api_plan_link":
+{ Args: { "p_token": string }; Returns: Json
+                           },
+"api_plan_link_claim":
+{ Args: { "p_token": string }; Returns: Json
                            },
 "api_plan_quote":
 { Args: { "p_interval"?: string,"p_plan": string }; Returns: Json

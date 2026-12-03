@@ -1,0 +1,297 @@
+-- SOLAR-768 sign-up links: run by scripts/plan-link-test.mjs in one transaction, rolled back.
+create temp table t_results (n serial, label text, pass boolean, detail text);
+grant all on t_results to anon, authenticated; grant all on sequence t_results_n_seq to anon, authenticated;
+create function pg_temp.eq(l text, got text, want text) returns void language sql as $$
+  insert into t_results (label, pass, detail) values (l, got is not distinct from want, format('got %s, want %s', coalesce(got, 'null'), coalesce(want, 'null'))) $$;
+create function pg_temp.ok(l text, c boolean) returns void language sql as $$
+  insert into t_results (label, pass) values (l, coalesce(c, false)) $$;
+create function pg_temp.fails(l text, q text, want text) returns void language plpgsql as $$
+begin
+  begin execute q; exception when others then
+    insert into t_results (label, pass, detail) values (l, sqlstate || ' ' || sqlerrm = want or sqlerrm = want, sqlstate || ' ' || sqlerrm); return;
+  end;
+  insert into t_results (label, pass, detail) values (l, false, 'no error');
+end $$;
+-- who the calls come from
+create function pg_temp.as_user(u uuid) returns void language sql as $$
+  select set_config('request.jwt.claims', case when u is null then '' else jsonb_build_object('sub', u, 'role', 'authenticated')::text end, true) $$;
+create function pg_temp.person(n text) returns uuid language plpgsql as $$
+declare u uuid := gen_random_uuid();
+begin insert into auth.users (id, email, created_at) values (u, n || '@links.test', now()); return u; end $$;
+create function pg_temp.acct(u uuid) returns uuid language sql as $$ select billing.account_of(u) $$;
+create function pg_temp.linkup(u uuid, n text, ids bigint[]) returns void language sql as $$
+  select plants.link_login(billing.account_of(u), 'sunsynk', n, (select jsonb_agg(jsonb_build_object('id', x, 'name', 'P' || x)) from unnest(ids) x)) $$;
+create temp table who (n text primary key, u uuid);
+insert into who select n, pg_temp.person('pl-' || n) from unnest(array['admin', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm', 'n', 'o', 'p', 'q']) n;
+insert into private.admins (user_id) select u from who where n = 'admin';
+create function pg_temp.u(p text) returns uuid language sql as $$ select u from who where n = p $$;
+-- an admin makes one; its token
+create function pg_temp.make(p_plan text default 'family', p_months int default 6, p_days int default 7) returns text language plpgsql as $$
+declare t text;
+begin
+  perform pg_temp.as_user(pg_temp.u('admin'));
+  t := split_part(public.admin_link_make(gen_random_uuid(), 'Test person', p_plan, p_months, p_days)->'links'->0->>'url', '#plan=', 2);
+  return t;
+end $$;
+create function pg_temp.claim(p text, t text) returns text language plpgsql as $$
+begin perform pg_temp.as_user(pg_temp.u(p)); return public.api_plan_link_claim(t)->>'result'; end $$;
+create function pg_temp.lid(t text) returns uuid language sql as $$ select id from billing.plan_links where token_hash = extensions.digest(t, 'sha256') $$;
+create function pg_temp.row1(t text) returns jsonb language plpgsql as $$
+begin perform pg_temp.as_user(pg_temp.u('admin'));
+  return (select x from jsonb_array_elements(public.admin_links()->'links') x where x->>'id' = pg_temp.lid(t)::text); end $$;
+create function pg_temp.state(p text) returns jsonb language plpgsql as $$
+begin perform pg_temp.as_user(pg_temp.u(p)); return public.api_account_state(); end $$;
+
+-- 1. the gate: not an admin, signed out, by role
+do $$
+declare f text; id uuid := gen_random_uuid();
+begin
+  foreach f in array array['public.admin_links()', format('public.admin_link_make(%L, ''x'', ''home'', 6, 7)', id),
+                           format('public.admin_link_copy(%L)', id), format('public.admin_link_cancel(%L)', id)] loop
+    perform pg_temp.as_user(pg_temp.u('a'));
+    perform pg_temp.fails('1 not an admin: ' || f, 'select ' || f, '42501 not allowed');
+    perform pg_temp.as_user(null);
+    perform pg_temp.fails('1 nobody: ' || f, 'select ' || f, '42501 not allowed');
+    perform pg_temp.ok('1 anon has no right to ' || f, not has_function_privilege('anon', (select p.oid from pg_proc p where p.proname = split_part(split_part(f, '.', 2), '(', 1)), 'execute'));
+  end loop;
+  perform pg_temp.fails('1 a claim signed out', 'select public.api_plan_link_claim(''x'')', '42501 sign in first');
+  perform pg_temp.ok('1 anon may not claim', not has_function_privilege('anon', 'public.api_plan_link_claim(text)', 'execute'));
+  perform pg_temp.ok('1 anon may read one link', has_function_privilege('anon', 'public.api_plan_link(text)', 'execute'));
+  perform pg_temp.ok('1 no one reaches the tables', not exists (
+    select 1 from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['billing.plan_links', 'private.admin_actions', 'private.plan_link_misses']) t,
+                  unnest(array['select', 'insert', 'update', 'delete', 'truncate']) pr where has_table_privilege(r, t, pr)));
+  perform pg_temp.ok('1 no one reaches the inner functions', not exists (
+    select 1 from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace, unnest(array['anon', 'authenticated', 'service_role']) r
+     where (ns.nspname = 'billing' and p.proname like 'plan\_link%' or p.proname in ('admin_note', 'ever_paid')) and has_function_privilege(r, p.oid, 'execute')));
+end $$;
+
+-- 2. make: values, the same id twice, copy, what is kept
+do $$
+declare link uuid := gen_random_uuid(); one jsonb; two jsonb; tok text;
+begin
+  perform pg_temp.as_user(pg_temp.u('admin'));
+  perform pg_temp.fails('2 no id', 'select public.admin_link_make(null, ''x'', ''home'', 6, 7)', 'bad_id');
+  perform pg_temp.fails('2 no name', format('select public.admin_link_make(%L, ''  '', ''home'', 6, 7)', link), 'bad_name');
+  perform pg_temp.fails('2 a long name', format('select public.admin_link_make(%L, repeat(''x'', 81), ''home'', 6, 7)', link), 'bad_name');
+  perform pg_temp.fails('2 a plan', format('select public.admin_link_make(%L, ''x'', ''free'', 6, 7)', link), 'bad_plan');
+  perform pg_temp.fails('2 months', format('select public.admin_link_make(%L, ''x'', ''home'', 7, 7)', link), 'bad_months');
+  perform pg_temp.fails('2 no months', format('select public.admin_link_make(%L, ''x'', ''home'', null, 7)', link), 'bad_months');
+  perform pg_temp.fails('2 days', format('select public.admin_link_make(%L, ''x'', ''home'', 6, 8)', link), 'bad_days');
+  one := public.admin_link_make(link, ' Sam Nel ', 'home', 12, 30);
+  perform pg_temp.eq('2 one link', jsonb_array_length(one->'links')::text, '1');
+  one := one->'links'->0;
+  perform pg_temp.eq('2 its values', concat_ws(' ', one->>'name', one->>'plan', one->>'places', one->>'months', one->>'days', one->>'status', one->>'created_by'), 'Sam Nel home 2 12 30 open pl-admin@links.test');
+  perform pg_temp.eq('2 works 30 days', one->>'expires_at', to_jsonb(now() + interval '30 days')#>>'{}');
+  perform pg_temp.ok('2 the link', one->>'url' ~ '^https://app\.princesolarhub\.co\.za/\?signup#plan=[A-Za-z0-9_-]{43}$');
+  tok := split_part(one->>'url', '#plan=', 2);
+  two := public.admin_link_make(link, 'Sam Nel', 'home', 12, 30)->'links'->0;
+  perform pg_temp.eq('2 the same id again: the same link', two->>'url', one->>'url');
+  perform pg_temp.fails('2 the same id, other values', format('select public.admin_link_make(%L, ''Sam Nel'', ''family'', 12, 30)', link), 'bad_id');
+  perform pg_temp.eq('2 copy: the same link', public.admin_link_copy(link)->'links'->0->>'url', one->>'url');
+  perform pg_temp.ok('2 the list has no link in it', pg_temp.row1(tok) ? 'url' and pg_temp.row1(tok)->>'url' is null);
+  perform pg_temp.fails('2 copy: no such link', format('select public.admin_link_copy(%L)', gen_random_uuid()), 'no_link');
+  perform pg_temp.fails('2 a bad status', 'select public.admin_links(''x'')', 'bad_status');
+  perform pg_temp.ok('2 the token is nowhere in the row', position(tok in (select l::text from billing.plan_links l where l.id = pg_temp.lid(tok))) = 0);
+  perform pg_temp.eq('2 recorded: once made, once copied', (select string_agg(action || ':' || (actor = pg_temp.u('admin')), ',' order by x.id) from private.admin_actions x where target = link), 'link_make:true,link_copy:true');
+  perform pg_temp.ok('2 no name or token in the record', not exists (select 1 from private.admin_actions x where x::text like '%Sam%' or position(tok in x::text) > 0));
+  perform pg_temp.fails('2 the record stays: update', 'update private.admin_actions set action = ''x''', '42501 admin actions are only added');
+  perform pg_temp.fails('2 the record stays: delete', 'delete from private.admin_actions', '42501 admin actions are only added');
+  perform pg_temp.fails('2 the record stays: truncate', 'truncate private.admin_actions', '42501 admin actions are only added');
+  perform pg_temp.as_user(null);
+  perform pg_temp.eq('2 read signed out', (public.api_plan_link(tok) - 'expires_at')::text, '{"plan": "home", "months": 12, "places": 2, "status": "open", "plan_name": "Home"}');
+  perform pg_temp.eq('2 read: the row id is not a token', public.api_plan_link(link::text)->>'status', 'unknown');
+  perform pg_temp.eq('2 read: the stored hash is not a token', public.api_plan_link((select translate(encode(token_hash, 'base64'), '+/=', '-_') from billing.plan_links l where l.id = pg_temp.lid(tok)))::text, '{"status": "unknown"}');
+  perform pg_temp.eq('2 read: null', public.api_plan_link(null)->>'status', 'unknown');
+  -- the rights a real caller has
+  set local role anon;
+  two := public.api_plan_link(tok);
+  reset role;
+  perform pg_temp.eq('2 read as anon', two->>'status', 'open');
+end $$;
+
+-- 3. a new sign-up: claimed, waits, starts with the inverter (no free week), ends 6 months on
+do $$
+declare t text := pg_temp.make(); acc uuid := pg_temp.acct(pg_temp.u('a')); s jsonb;
+begin
+  update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', t, 'x', 1) where id = pg_temp.u('a');
+  perform pg_temp.as_user(pg_temp.u('a'));
+  set local role authenticated;
+  s := public.api_plan_link_claim(t);
+  reset role;
+  perform pg_temp.eq('3 claimed', s::text, '{"plan": "family", "months": 6, "places": 5, "result": "claimed", "ends_at": null, "started": false, "plan_name": "Family"}');
+  perform pg_temp.eq('3 the token is off the user', (select raw_user_meta_data::text from auth.users where id = pg_temp.u('a')), '{"x": 1}');
+  perform pg_temp.eq('3 waiting', (pg_temp.state('a')->'plan_link')::text, '{"plan": "family", "months": 6, "places": 5, "plan_name": "Family"}');
+  perform pg_temp.eq('3 no plan yet', pg_temp.state('a')->>'state', 'none');
+  perform pg_temp.eq('3 admin: used, waiting', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'stage', pg_temp.row1(t)->>'used_by', pg_temp.row1(t)->>'can_cancel', pg_temp.row1(t)->>'can_copy'), 'used waiting pl-a@links.test true false');
+  perform pg_temp.eq('3 again: yours', pg_temp.claim('a', t), 'yours');
+  perform pg_temp.eq('3 someone else: used', pg_temp.claim('b', t), 'used');
+  perform pg_temp.fails('3 a used link is not copied', format('select public.admin_link_copy(%L) from (select pg_temp.as_user(pg_temp.u(''admin''))) x', pg_temp.lid(t)), 'not_open');
+  -- claimed long ago: it does not expire
+  update billing.plan_links set created_at = now() - interval '60 days', expires_at = now() - interval '53 days' where id = pg_temp.lid(t);
+  -- a login that lists nothing yet: still waiting
+  perform pg_temp.linkup(pg_temp.u('a'), 'pl-a@mail.test', '{}');
+  perform pg_temp.eq('3 a login with no plant: waiting', pg_temp.row1(t)->>'stage', 'waiting');
+  perform pg_temp.linkup(pg_temp.u('a'), 'pl-a@mail.test', '{991000001}');
+  s := pg_temp.state('a');
+  perform pg_temp.eq('3 started', concat_ws(' ', s->>'state', s->>'places', coalesce(s->>'trial_ends_at', 'no week'), coalesce(s->>'plan_link', 'none waiting')), 'active 5 no week none waiting');
+  perform pg_temp.eq('3 the plan is billing''s own grant', (select concat_ws(' ', places, reason, starts_at = now(), ends_at = billing.given_end(acc, 6)) from billing.grants where account = acc), '5 sign-up link t t');
+  perform pg_temp.eq('3 logged', (select string_agg(kind || ':' || actor, ',' order by id) from billing.account_events where account = acc and kind in ('plan_link_claim', 'given_plan_give')), 'plan_link_claim:owner,given_plan_give:plan_link');
+  perform pg_temp.eq('3 admin: running, its dates', concat_ws(' ', pg_temp.row1(t)->>'stage', pg_temp.row1(t)->>'can_cancel', (pg_temp.row1(t)->>'ends_at')::timestamptz = billing.given_end(acc, 6)), 'running false t');
+  perform pg_temp.fails('3 a started one is not cancelled', format('select public.admin_link_cancel(%L)', pg_temp.lid(t)), 'started');
+  perform pg_temp.as_user(pg_temp.u('a'));
+  perform billing.set_chosen_plants(acc, array(select billing.linked_plants(acc)));
+  perform pg_temp.eq('3 plants chosen, no free week', (select concat_ws(' ', trial_started_at is null) from billing.accounts where id = acc), 't');
+  -- extended: the admin's date follows; ended: the stage
+  perform billing.given_plan(acc, 'extend', now() + interval '12 months', p_dry => false, p_at => now() + interval '1 minute');
+  perform pg_temp.eq('3 extended', ((pg_temp.row1(t)->>'ends_at')::timestamptz = now() + interval '12 months')::text, 'true');
+  update billing.grants set starts_at = now() - interval '9 months', ends_at = now() - interval '1 day' where account = acc;
+  perform pg_temp.eq('3 ended', pg_temp.row1(t)->>'stage', 'ended');
+  -- and a later link works again for them: never paid
+  perform pg_temp.eq('3 a second link after the first ended', pg_temp.claim('a', pg_temp.make('home', 6)), 'claimed');
+  perform pg_temp.eq('3 it starts at once: an inverter is linked', pg_temp.state('a')->>'places', '2');
+end $$;
+
+-- 4. used, cancelled, expired, unknown; tries
+do $$
+declare t text := pg_temp.make(); x text := pg_temp.make(); w text; i int;
+begin
+  perform public.admin_link_cancel(pg_temp.lid(t));
+  perform pg_temp.eq('4 cancelled: read', public.api_plan_link(t)->>'status', 'cancelled');
+  perform pg_temp.eq('4 cancelled: claim', pg_temp.claim('c', t), 'cancelled');
+  perform pg_temp.as_user(pg_temp.u('admin'));
+  perform public.admin_link_cancel(pg_temp.lid(t));
+  perform pg_temp.eq('4 cancelled twice: recorded once', (select count(*)::text from private.admin_actions where target = pg_temp.lid(t) and action = 'link_cancel'), '1');
+  perform pg_temp.eq('4 who and why', concat_ws(' ', pg_temp.row1(t)->>'cancelled_by', pg_temp.row1(t)->>'cancel_reason'), 'pl-admin@links.test admin');
+  update billing.plan_links set created_at = now() - interval '8 days', expires_at = now() where id = pg_temp.lid(x);
+  perform pg_temp.eq('4 expired: read', public.api_plan_link(x)->>'status', 'expired');
+  perform pg_temp.eq('4 expired: claim', pg_temp.claim('c', x), 'expired');
+  perform pg_temp.as_user(pg_temp.u('admin'));
+  perform pg_temp.fails('4 expired: not cancelled', format('select public.admin_link_cancel(%L)', pg_temp.lid(x)), 'expired');
+  perform pg_temp.fails('4 expired: not copied', format('select public.admin_link_copy(%L)', pg_temp.lid(x)), 'not_open');
+  perform pg_temp.ok('4 the list by status', (select bool_and(v->>'status' = 'expired') and count(*) = 1 from jsonb_array_elements(public.admin_links('expired')->'links') v));
+  -- waiting, then cancelled: the account is as it was
+  w := pg_temp.make();
+  perform pg_temp.eq('4 claimed', pg_temp.claim('c', w), 'claimed');
+  perform pg_temp.as_user(pg_temp.u('admin'));
+  perform public.admin_link_cancel(pg_temp.lid(w));
+  perform pg_temp.eq('4 a waiting one cancelled: gone from the owner', coalesce(pg_temp.state('c')->>'plan_link', 'gone'), 'gone');
+  perform pg_temp.eq('4 opened again: cancelled', pg_temp.claim('c', w), 'cancelled');
+  perform pg_temp.linkup(pg_temp.u('c'), 'pl-c@mail.test', '{991000003}');
+  perform pg_temp.eq('4 an inverter linked after: no plan', (select count(*)::text from billing.grants where account = pg_temp.acct(pg_temp.u('c'))), '0');
+  -- ten wrong tries an hour, theirs only
+  for i in 1..10 loop perform pg_temp.eq('4 wrong try ' || i, pg_temp.claim('d', case when i % 2 = 0 then repeat('A', 43) else 'nonsense' end), 'unknown'); end loop;
+  w := pg_temp.make();
+  perform pg_temp.eq('4 then a good one too', pg_temp.claim('d', w), 'too_many_tries');
+  perform pg_temp.eq('4 not for someone else', pg_temp.claim('e', w), 'claimed');
+  update private.plan_link_misses set at = at - interval '2 hours';
+  perform pg_temp.eq('4 an hour on: answered again', pg_temp.claim('d', w), 'used');
+end $$;
+
+-- 5. accounts that may not, and the link is not spent
+do $$
+declare t text := pg_temp.make('home'); acc uuid; inv uuid; pr billing.prices;
+begin
+  -- pays now
+  acc := pg_temp.acct(pg_temp.u('f'));
+  select * into pr from billing.prices where plan = 'home' and interval = 'month' and offer is null and active_until is null;
+  insert into billing.subscriptions (account, price, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end)
+  values (acc, pr.id, 'home', 'ZAR', 'month', 9900, 'active', now() - interval '1 day', 1, now() - interval '1 day', now() + interval '29 days');
+  perform pg_temp.eq('5 pays now', pg_temp.claim('f', t), 'paid');
+  -- paid once, ended long ago
+  update billing.subscriptions set status = 'ended', ended_at = now() - interval '1 hour' where account = acc;
+  perform pg_temp.eq('5 paid before', pg_temp.claim('f', t), 'paid');
+  -- a first charge after a free plan, refused and ended: never paid
+  acc := pg_temp.acct(pg_temp.u('g'));
+  insert into billing.subscriptions (account, price, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end, ended_at)
+  values (acc, pr.id, 'home', 'ZAR', 'month', 9900, 'ended', now() - interval '40 days', 1, now() - interval '50 days', now() - interval '40 days', now() - interval '20 days');
+  perform pg_temp.ok('5 a refused first charge is not paying', not billing.ever_paid(acc));
+  insert into billing.invoices (account, kind, status, amount_minor, currency, created_at, paid_at) values (acc, 'card_check', 'paid', 100, 'ZAR', now(), now());
+  perform pg_temp.ok('5 a card check is not paying', not billing.ever_paid(acc));
+  -- a plan of ours already: running, and one with no end
+  acc := pg_temp.acct(pg_temp.u('h'));
+  perform billing.given_plan(acc, 'give', now() + interval '6 months', p_dry => false);
+  perform pg_temp.eq('5 has a given plan', pg_temp.claim('h', t), 'has_plan');
+  update billing.grants set ends_at = null where account = acc;
+  perform pg_temp.eq('5 has one with no end', pg_temp.claim('h', t), 'has_plan');
+  -- another link waiting
+  perform pg_temp.eq('5 claims one', pg_temp.claim('i', pg_temp.make()), 'claimed');
+  perform pg_temp.eq('5 a second link: not spent', pg_temp.claim('i', t), 'has_link');
+  -- a payment in flight
+  acc := pg_temp.acct(pg_temp.u('j'));
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  perform pg_temp.eq('5 a payment in flight', pg_temp.claim('j', t), 'payment_open');
+  -- more plants chosen than the plan has
+  acc := pg_temp.acct(pg_temp.u('k'));
+  perform pg_temp.linkup(pg_temp.u('k'), 'pl-k@mail.test', '{991000011,991000012,991000013}');
+  perform billing.set_chosen_plants(acc, array(select billing.linked_plants(acc)));
+  perform pg_temp.eq('5 three plants, a Home link', pg_temp.claim('k', t), 'too_many');
+  perform pg_temp.eq('5 the link is still open', public.api_plan_link(t)->>'status', 'open');
+  -- in the free week: a Family link starts at once
+  perform pg_temp.eq('5 in the free week', pg_temp.claim('k', pg_temp.make('family')), 'claimed');
+  perform pg_temp.eq('5 started', concat_ws(' ', pg_temp.state('k')->>'state', pg_temp.state('k')->>'places', pg_temp.state('k')->>'chosen'), 'active 5 3');
+end $$;
+
+-- 6. the week over, the login removed: the link still lets them link; another owner's plant; a deleted account
+do $$
+declare t text := pg_temp.make('home'); acc uuid := pg_temp.acct(pg_temp.u('m')); s jsonb;
+begin
+  update billing.accounts set trial_started_at = now() - interval '20 days', trial_ends_at = now() - interval '13 days' where id = acc;
+  perform pg_temp.eq('6 the week is over', concat_ws(' ', pg_temp.state('m')->>'state', pg_temp.state('m')->>'may_add_login'), 'ended false');
+  perform pg_temp.fails('6 no login without a plan', 'select pg_temp.linkup(pg_temp.u(''m''), ''pl-m@mail.test'', ''{991000021}'')', 'no login can be added without a plan');
+  perform pg_temp.eq('6 claimed', pg_temp.claim('m', t), 'claimed');
+  perform pg_temp.eq('6 may link one now', pg_temp.state('m')->>'may_add_login', 'true');
+  -- the plant another account reads, its free week used there
+  perform pg_temp.linkup(pg_temp.u('n'), 'pl-n@mail.test', '{991000021}');
+  perform billing.set_chosen_plants(pg_temp.acct(pg_temp.u('n')), array(select billing.linked_plants(pg_temp.acct(pg_temp.u('n')))));
+  perform pg_temp.linkup(pg_temp.u('m'), 'pl-m@mail.test', '{991000021}');
+  s := pg_temp.state('m');
+  perform pg_temp.eq('6 a shared plant: the plan is theirs', concat_ws(' ', s->>'state', s->>'places'), 'active 2');
+  perform pg_temp.eq('6 the other owner is as before', pg_temp.state('n')->>'state', 'trialing');
+  perform billing.set_chosen_plants(acc, array(select billing.linked_plants(acc)));
+  perform pg_temp.eq('6 and it is read for both', pg_temp.state('m')->>'chosen', '1');
+  -- paid between claiming and linking
+  t := pg_temp.make();
+  perform pg_temp.eq('6 claimed, not linked', pg_temp.claim('o', t), 'claimed');
+  insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end)
+  values (pg_temp.acct(pg_temp.u('o')), 'home', 'ZAR', 'month', 9900, 'active', now(), 1, now(), now() + interval '30 days');
+  perform pg_temp.linkup(pg_temp.u('o'), 'pl-o@mail.test', '{991000031}');
+  perform pg_temp.eq('6 paid first: nothing given', (select count(*)::text from billing.grants where account = pg_temp.acct(pg_temp.u('o'))), '0');
+  perform pg_temp.eq('6 admin: cancelled, paid', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason', pg_temp.row1(t)->>'used_by'), 'cancelled paid pl-o@links.test');
+  -- a payment in flight when they link: linked all the same, started on a later open
+  t := pg_temp.make();
+  perform pg_temp.eq('6 claimed 2', pg_temp.claim('p', t), 'claimed');
+  acc := pg_temp.acct(pg_temp.u('p'));
+  perform billing.begin_attempt((billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid, 'card_page');
+  perform pg_temp.linkup(pg_temp.u('p'), 'pl-p@mail.test', '{991000041}');
+  perform pg_temp.eq('6 in flight: waits, says why', concat_ws(' ', pg_temp.row1(t)->>'stage', pg_temp.row1(t)->>'why_waiting'), 'waiting a payment is in progress');
+  update billing.payment_attempts pa set status = 'failed' from billing.invoices i where i.id = pa.invoice and i.account = acc;
+  perform pg_temp.eq('6 starts when the app is opened', concat_ws(' ', pg_temp.state('p')->>'state', pg_temp.state('p')->>'places'), 'active 5');
+  -- claimed, then the account is deleted: never open again, the name gone
+  t := pg_temp.make();
+  perform pg_temp.eq('6 claimed 3', pg_temp.claim('q', t), 'claimed');
+  perform pg_temp.as_user(pg_temp.u('q'));
+  perform public.api_account_delete();
+  perform pg_temp.eq('6 deleted', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'stage', coalesce(pg_temp.row1(t)->>'name', 'no name'), coalesce(pg_temp.row1(t)->>'used_by', 'nobody')), 'used deleted no name nobody');
+  perform pg_temp.eq('6 nobody else can use it', pg_temp.claim('e', t), 'used');
+  perform pg_temp.fails('6 nor cancel it', format('select public.admin_link_cancel(%L) from (select pg_temp.as_user(pg_temp.u(''admin''))) x', pg_temp.lid(t)), 'started');
+end $$;
+
+-- 7. a protected household: refused, the link not spent
+do $$
+declare t text := pg_temp.make(); u uuid := ('d0adadfe' || substr(gen_random_uuid()::text, 9))::uuid;
+begin
+  insert into auth.users (id, email, created_at) values (u, 'pl-protected@links.test', now());
+  perform pg_temp.as_user(u);
+  perform pg_temp.eq('7 protected', public.api_plan_link_claim(t)->>'result', 'refused');
+  perform pg_temp.eq('7 still open', public.api_plan_link(t)->>'status', 'open');
+end $$;
+
+do $$
+declare r record; f int; n int;
+begin
+  for r in select * from t_results where not pass order by n loop raise warning 'FAIL  %  (%)', r.label, r.detail; end loop;
+  select count(*) filter (where not pass), count(*) into f, n from t_results;
+  raise notice '% checks, % failed', n, f;
+  if f > 0 then raise exception 'plan link test failed'; end if;
+end $$;

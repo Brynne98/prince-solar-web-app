@@ -1,0 +1,31 @@
+CREATE OR REPLACE FUNCTION billing.plan_link_start(p_account uuid, p_at timestamp with time zone DEFAULT now())
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare
+  l billing.plan_links;
+  given jsonb;
+begin
+  if not billing.plan_link_waiting(p_account) then return false; end if;
+  perform billing.lock_account(p_account);
+  select * into l from billing.plan_links
+   where claimed_by = p_account and started_at is null and cancelled_at is null for update;
+  if not found then return false; end if;
+  -- bought one before linking: that is what they have
+  if billing.ever_paid(p_account) then
+    update billing.plan_links set cancelled_at = p_at, cancel_reason = 'paid', start_error = null where id = l.id;
+    return false;
+  end if;
+  if not exists (select 1 from billing.linked_plants(p_account)) then return false; end if;
+  begin
+    given := billing.given_plan(p_account, 'give', billing.given_end(p_account, l.months, p_at), l.places,
+                                'sign-up link', false, p_at, 'plan_link');
+  exception when sqlstate '22023' then
+    update billing.plan_links set start_error = sqlerrm where id = l.id and start_error is distinct from sqlerrm;
+    return false;
+  end;
+  update billing.plan_links set started_at = p_at, grant_id = (given->>'grant')::uuid, start_error = null where id = l.id;
+  return true;
+end $function$;
