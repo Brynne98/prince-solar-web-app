@@ -88,3 +88,5 @@ Privacy, Payments:
 - "If you buy or book at an offer price, such as the launch price, we keep which offer..." (a cancelled booking's offer stays in the account log)
 
 Every line was checked against the code of t3/release-rehearsal-2; none was left out as untrue. "On the day the free plan ends" holds for plans given by scripts/given-plan.mjs: it ends them at midnight, and the job runs that morning.
+
+Privacy, offer line: "If your paid plan ends, the offer ends with it. If the first payment of a booked plan failed and you cancel, you can still get the offer while it runs and has places left." (`cancel` deletes the plan, `offer_for`)
