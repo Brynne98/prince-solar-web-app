@@ -91,6 +91,9 @@ returns void language sql as $$
 create function pg_temp.days(p bigint) returns void language sql as $$
   insert into plants.day_energy select r.* from public.plant_energy pe cross join lateral plants.day_figures(p, pe.period) r
    where pe.plant_id = p and pe.bucket = 'day' on conflict do nothing $$;
+-- the figures' trends at a moment, with no today yet
+create function pg_temp.figs(p bigint, t bigint) returns jsonb language sql as $$
+  select plants.now_figures(p, pg_temp.at(t), plants.now_base(p, (pg_temp.at(t) at time zone plants.tz(p))::date), null, null, null) $$;
 create function pg_temp.st(p bigint, at bigint default null) returns jsonb language sql as $$
   update plants.now set built_at = '-infinity' where plant = p;
   select plants.now_save(p, pg_temp.at(coalesce(at, pg_temp.noon()))) $$;
@@ -296,6 +299,38 @@ begin
   update billing.seats set closed_at = pg_temp.at(t - 3600), close_reason = 'switched' where plant = q and closed_at is null;
   s := pg_temp.st(q, t);
   perform pg_temp.ok('R2 a paused (unpaid) plant: Paused', s->>'status' = 'paused', s->>'status');
+end $$;
+-- SOLAR-745: a plant with no reading, paused, resumed, then its first reading; one paused straight
+-- after its first reading
+do $$
+declare p bigint := pg_temp.plant('990705745'); q bigint := pg_temp.plant('990705746'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  update history.imports set status = 'done' where plant in (p, q) and status = 'open';
+  -- landed before the pause (a paused plant's rows are refused), not yet built
+  perform pg_temp.inv(q, 'Q745');
+  perform pg_temp.rd(q, 'Q745', t + 30, t + 20);
+  perform pg_temp.am(q, t + 30, 1000, 800, 0);
+  create temp table seat745 on commit drop as select id, closed_at, close_reason from billing.seats where plant in (p, q) and closed_at is null;
+  update billing.seats set closed_at = pg_temp.at(t - 3600), close_reason = 'switched' where id in (select id from seat745);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-745 no reading, paused: Paused', s->>'status' = 'paused' and not (select first_read from plants.now where plant = p), s::text);
+  s := pg_temp.st(q, t);
+  perform pg_temp.ok('SOLAR-745 a reading later than the build''s moment is not yet one', not (select first_read from plants.now where plant = q), s::text);
+  s := pg_temp.st(q, t + 60);
+  perform pg_temp.ok('SOLAR-745 paused straight after its first reading: Paused, and kept as read', s->>'status' = 'paused' and (select first_read from plants.now where plant = q), s::text);
+  update billing.seats x set closed_at = null, close_reason = null from seat745 k where x.id = k.id;
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('SOLAR-745 resumed with no reading: No reading yet', s->>'status' = 'no_reading', s->>'status');
+  s := pg_temp.st(q, t + 120);
+  perform pg_temp.ok('SOLAR-745 resumed with a reading: Live', s->>'status' = 'live', s->>'status');
+  perform pg_temp.inv(p, 'P745');
+  perform pg_temp.rd(p, 'P745', t + 180, t + 170);
+  perform pg_temp.am(p, t + 180, 1000, 800, 0);
+  s := pg_temp.st(p, t + 180);
+  perform pg_temp.ok('SOLAR-745 the first reading, the minute it lands: Live', s->>'status' = 'live' and (select first_read from plants.now where plant = p), s->>'status');
+  delete from public.readings where plant_id = p;
+  s := pg_temp.st(p, t + 240);
+  perform pg_temp.ok('SOLAR-745 its readings gone: still one that has been read', (select first_read from plants.now where plant = p) and s->>'status' <> 'no_reading', s->>'status');
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -532,6 +567,129 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- SOLAR-754: Saved's % comes from the shown kWh, before its rand are rounded, so with no grid use
+-- it is Home's %, and both go over to an amount together. Its amount and earlier figure stay the
+-- whole rand the card prints. 495944 on 2 Dec: Home 38%, Saved 37%.
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare t jsonb; bad text; i int; a float8; b float8; ia float8; ib float8; r float8;
+        p bigint := pg_temp.plant('990754001', 'Saved'); d date := public.today_tz((select z from tz));
+begin
+  t := plants.figure_trends(array[60, 51.3, 0], array[60, 37.3, 0], 3.4);
+  perform pg_temp.ok('SOLAR-754 37.3 to 51.3 kWh, no grid: 37.5% on Home and Saved',
+    (t->'load'->>'pct')::numeric = 37.5 and (t->'saved'->>'pct')::numeric = 37.5 and t->'saved'->>'as' = 'pct', t::text);
+  -- R 127 (126.82) and R 174 (174.42) on the cards
+  perform pg_temp.ok('SOLAR-754 ... its amount and earlier figure the whole rand shown',
+    (t->'saved'->>'prev')::numeric = 127 and (t->'saved'->>'delta')::numeric = 47, t::text);
+  perform pg_temp.ok('SOLAR-754 ... Home as before',
+    t->'load' = jsonb_build_object('as', 'pct', 'pct', 37.5, 'delta', 14, 'prev', 37.3), t::text);
+
+  -- no grid use: the same % and the same way of showing it, for any kWh, MWh and rate
+  bad := null;
+  for i in 1..20000 loop
+    a := random() * power(10, random() * 6 - 1); b := random() * power(10, random() * 6 - 1);
+    -- shown kWh close to each other, and on the 200% edge, where a float would tip it
+    if i % 4 = 1 then b := a * (0.9 + random() * 0.2); elsif i % 4 = 2 then b := round(a::numeric, 1); a := b * 3; end if;
+    r := case when i % 3 = 0 then round((0.01 + random() * 9)::numeric, 2) when i % 3 = 1 then 3.4 else random() * 5 + 0.001 end;
+    -- an import that prints 0.0 is none
+    t := plants.figure_trends(array[0, a, random() * 0.04], array[0, b, 0], r);
+    if t->'load'->'as' is distinct from t->'saved'->'as' or t->'load'->'pct' is distinct from t->'saved'->'pct' then
+      bad := format('%s to %s at %s: %s', b, a, r, t); exit;
+    end if;
+    -- the amount is the difference of the two rand figures as printed, never against the %
+    if (t->'saved'->>'prev')::float8 is distinct from (plants.day_ratios(b, 0, r)).saved
+       or (t->'saved'->>'delta')::float8 is distinct from (plants.day_ratios(a, 0, r)).saved - (plants.day_ratios(b, 0, r)).saved
+       or (t->'saved'->>'kwh')::numeric is distinct from round((t->'load'->>'delta')::numeric, 1)
+       or (t->'saved'->>'delta')::float8 * coalesce((t->'saved'->>'pct')::float8, 1) < 0 then
+      bad := format('rand: %s to %s at %s: %s', b, a, r, t); exit;
+    end if;
+  end loop;
+  perform pg_temp.ok('SOLAR-754 20,000 random pairs with no grid use: Home and Saved agree', bad is null, bad);
+
+  -- grid used in both: 10.0 - 4.0 = 6.0 kWh against 8.0 - 3.0 = 5.0 kWh is 20%
+  t := plants.figure_trends(array[0, 10, 4], array[0, 8, 3], 3.4);
+  perform pg_temp.ok('SOLAR-754 with grid use: the % of the kWh the grid did not supply',
+    t->'saved' = jsonb_build_object('as', 'pct', 'pct', 20, 'delta', 3, 'prev', 17, 'kwh', 1) and (t->'load'->>'pct')::numeric = 25, t::text);
+  bad := null;
+  for i in 1..5000 loop
+    a := round((random() * 900)::numeric, 1); b := round((random() * 900)::numeric, 1);
+    ia := round((random() * a)::numeric, 1); ib := round((random() * b)::numeric, 1);
+    t := plants.figure_trends(array[0, a, ia], array[0, b, ib], 2.75)->'saved';
+    -- 0.051: to 0.1%, a tie either way (Home's own rounding)
+    if b > ib and coalesce(abs((t->>'pct')::numeric -
+       100 * ((a::numeric - ia::numeric) - (b::numeric - ib::numeric)) / (b::numeric - ib::numeric)), 1) > 0.051 then
+      bad := format('%s-%s to %s-%s: %s', b, ib, a, ia, t); exit;
+    end if;
+  end loop;
+  perform pg_temp.ok('SOLAR-754 5,000 random pairs with grid use: the right %', bad is null, bad);
+  -- what grid use left counts as the same kWh with none: 1.2 - 1.0 to 1.6 - 1.0 is 0.2 to 0.6
+  -- kWh, at 200% (binary 1.2 - 1.0 is a hair under 0.2)
+  t := plants.figure_trends(array[0, 1.6, 1], array[0, 1.2, 1], 100);
+  perform pg_temp.ok('SOLAR-754 ... the same as that many kWh with no grid use',
+    t->'saved' = plants.figure_trends(array[0, 0.6, 0], array[0, 0.2, 0], 100)->'saved'
+    and (t->'saved'->>'pct')::numeric = 200 and (t->'saved'->>'delta')::numeric = 40, t::text);
+  -- all of it from the grid, then less: from nothing
+  t := plants.figure_trends(array[0, 10, 4], array[0, 8, 8], 3.4);
+  perform pg_temp.ok('SOLAR-754 nothing saved before: the amount, no %', t->'saved'->>'as' = 'delta'
+    and t->'saved'->'pct' = 'null' and (t->'saved'->>'delta')::numeric = 20 and (t->'saved'->>'prev')::numeric = 0, t::text);
+  perform pg_temp.ok('SOLAR-754 nothing saved in either: flat',
+    plants.figure_trends(array[0, 5, 5], array[0, 8, 9], 3.4)->'saved' = '{"as":"pct","pct":0,"delta":0,"prev":0,"kwh":0}'::jsonb);
+  -- zero base
+  t := plants.figure_trends(array[0, 4, 0], array[0, 0, 0], 3.4);
+  perform pg_temp.ok('SOLAR-754 no home use before: both an amount', t->'load'->>'as' = 'delta' and t->'saved'->>'as' = 'delta'
+    and t->'saved'->'pct' = 'null' and (t->'saved'->>'delta')::numeric = 14 and (t->'saved'->>'prev')::numeric = 0, t::text);
+  t := plants.figure_trends(array[0, 0, 0], array[0, 4, 0], 3.4);
+  perform pg_temp.ok('SOLAR-754 to nothing: -100% on both', (t->'load'->>'pct')::numeric = -100 and (t->'saved'->>'pct')::numeric = -100
+    and (t->'saved'->>'delta')::numeric = -14, t::text);
+  -- the 200% switch: 1.4 to 4.2 kWh at R 1 printed R 1 to R 4 (300%) and 1.4 to 4.1 R 1 to R 4 too,
+  -- so Saved switched when Home had not
+  t := plants.figure_trends(array[0, 4.1, 0], array[0, 1.4, 0], 1);
+  perform pg_temp.ok('SOLAR-754 under 200%: both a %', t->'load'->>'as' = 'pct' and t->'saved'->>'as' = 'pct'
+    and t->'saved'->'pct' = t->'load'->'pct' and (t->'saved'->>'delta')::numeric = 3, t::text);
+  t := plants.figure_trends(array[0, 4.3, 0], array[0, 1.4, 0], 1);
+  perform pg_temp.ok('SOLAR-754 over 200%: both an amount, Saved''s in whole rand', t->'load'->>'as' = 'delta'
+    and t->'saved'->>'as' = 'delta' and (t->'load'->>'delta')::numeric = 2.9 and (t->'saved'->>'delta')::numeric = 3, t::text);
+  -- the same rand both times: the % is Home's; over 200% the amount is R 0
+  t := plants.figure_trends(array[0, 5.3, 0], array[0, 5.2, 0], 1);
+  perform pg_temp.ok('SOLAR-754 R 5 both times: Home''s %', (t->'load'->>'pct')::numeric = 1.9 and t->'saved'
+    = '{"as":"pct","pct":1.9,"delta":0,"prev":5,"kwh":0.1}'::jsonb, t::text);
+  t := plants.figure_trends(array[0, 0.4, 0], array[0, 0.1, 0], 1);
+  perform pg_temp.ok('SOLAR-754 R 0 both times, over 200%: an amount of R 0', t->'load'->>'as' = 'delta'
+    and t->'saved' = '{"as":"delta","pct":300,"delta":0,"prev":0,"kwh":0.3}'::jsonb, t::text);
+  -- no rate
+  perform pg_temp.ok('SOLAR-754 no rate: no Saved trend', plants.figure_trends(array[0, 5, 0], array[0, 4, 0], null)->'saved' = 'null'
+    and plants.figure_trends(array[0, 5, 0], array[0, 4, 0], 0)->'saved' = 'null');
+  -- MWh and R 10,000: 1.23 MWh to 1.35 MWh is 9.8%; R 33,000 to R 36,200 (printed to R 100) was 9.7%
+  t := plants.figure_trends(array[0, 1345.6, 0], array[0, 1230.3, 0], 26.8);
+  perform pg_temp.ok('SOLAR-754 MWh and R 10,000 up', (t->'load'->>'pct')::numeric = 9.8 and (t->'saved'->>'pct')::numeric = 9.8
+    and (t->'saved'->>'prev')::numeric = 33000 and (t->'saved'->>'delta')::numeric = 3200, t::text);
+  -- Independence unchanged
+  perform pg_temp.ok('SOLAR-754 Independence as before', plants.figure_trends(array[0, 10, 4], array[0, 8, 2], 3.4)->'independence'
+    = '{"as":"pct","pct":-15,"prev":75}'::jsonb);
+
+  -- the report emails (public.period_trends) and the app (plants.now_save's answer): the same rule
+  update public.plant_config set tariff_import = 3.4 where plant_id = p;
+  insert into plants.day_energy (plant_id, day, pv, load, imp, exp, chg, dischg, pv_home, pv_batt, pv_grid, batt_home,
+                                 batt_grid, grid_home, grid_batt, measured, independence, final, has_batt, has_grid)
+  select p, x.day, 60, x.load, 0, 0, 0, 0, x.load, 0, 0, 0, 0, 0, 0, true, 100, true, true, true
+    from (values (d - 20, 37.3), (d - 19, 51.3)) x(day, load);
+  t := public.period_trends(p, d - 19, d - 19, d - 20, d - 20);
+  perform pg_temp.ok('SOLAR-754 the emails: 37.5% on both', (t->'load'->>'pct')::numeric = 37.5 and (t->'saved'->>'pct')::numeric = 37.5
+    and (t->'saved'->>'prev')::numeric = 127, t::text);
+  perform pg_temp.inv(p, 'S754');
+  insert into public.readings (plant_id, sn, ts, device_time, status)
+  select p, 'S754', m, pg_temp.dt(m), 1 from generate_series((select d0 from tz) - 86400, (select d0 from tz) - 86400 + 43200, 60) m;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 5000, 37300.0 / 12.0166667, 0 from generate_series((select d0 from tz) - 86400, (select d0 from tz) - 86400 + 43200, 60) m
+  union all
+  select p, m, 5000, 51300.0 / 12.0166667, 0 from generate_series((select d0 from tz), (select d0 from tz) + 43200, 60) m;
+  update plants.now set trends_at = null, sums = null where plant = p;
+  t := pg_temp.st(p, pg_temp.noon())->'trends'->'today';
+  perform pg_temp.ok('SOLAR-754 the app: 37.5% on both', (t->'load'->>'pct')::numeric = 37.5 and (t->'saved'->>'pct')::numeric = 37.5
+    and (t->'saved'->>'prev')::numeric = 127, t::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 -- D4, SOLAR-708: the month trend's matching day 31 days back, after the rollups. The same data
 -- kept three ways: every minute row (M), only the five-minute rows (F: agg_minute and readings
 -- both rolled up, as on a plant with no readings that day), and readings from 00:00 UTC with
@@ -601,7 +759,7 @@ begin
 
   foreach p in array array[pm, pf, ph] loop
     perform pg_temp.days(p);
-    r := (plants.now_figures(p, pg_temp.at(t))->'trends')->'month';
+    r := (pg_temp.figs(p, t)->'trends')->'month';
     got := got || jsonb_build_object(p::text, r);
   end loop;
   perform pg_temp.ok('D4 SOLAR-708 every minute kept: a month figure', not coalesce((got->(pm::text)->>'none')::boolean, false), got::text);
@@ -614,7 +772,7 @@ begin
   -- under 90% of the slice in five-minute rows: still "none" (the same rule on whatever table)
   delete from public.readings_5m where plant_id = pf and ts >= a_lo + 21600;
   perform pg_temp.ok('D4 SOLAR-708 five-minute rows under 90%: No data, as for minutes',
-    ((plants.now_figures(pf, pg_temp.at(t))->'trends')->'month'->>'none')::boolean);
+    ((pg_temp.figs(pf, t)->'trends')->'month'->>'none')::boolean);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -664,8 +822,8 @@ begin
   insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
   select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
   perform pg_temp.days(pm); perform pg_temp.days(pf);
-  ym := (plants.now_figures(pm, pg_temp.at(t))->'trends')->'year';
-  yf := (plants.now_figures(pf, pg_temp.at(t))->'trends')->'year';
+  ym := (pg_temp.figs(pm, t)->'trends')->'year';
+  yf := (pg_temp.figs(pf, t)->'trends')->'year';
   perform pg_temp.ok('D4 SOLAR-708 year back, five-minute rows only: a year figure', not coalesce((yf->>'none')::boolean, false), yf::text);
   perform pg_temp.ok('D4 SOLAR-708 ... the same as with every minute kept', yf = ym, jsonb_build_object('minutes', ym, 'five', yf)::text);
 end $$;
@@ -888,6 +1046,10 @@ declare zn text := (select tz.z from tz); t bigint := pg_temp.noon(); d0 bigint 
         lt date; want numeric; n int; rev text;
 begin
   update public.plant_config set tariff_import = 3 where plant_id = p;
+  -- the setting's own build ran at the real clock and kept today's sums up to 10 min before it: run
+  -- between 11:10 and noon, the build below would add on from there and miss the minutes before
+  -- (SOLAR-744). That row goes, so the build below is the plant's first
+  delete from plants.now where plant = p;
   perform pg_temp.inv(p, 'FG1');
   -- 40 past days of 10 kWh solar, 8 home, 2 imported (finished brand rows), and a month row before them
   for g in select generate_series(d - 40, d - 1, interval '1 day')::date loop
@@ -1009,6 +1171,49 @@ begin
   s := pg_temp.st(r, t);
   perform pg_temp.ok('SOLAR-715 a fresh link''s month: the brand''s month row', (s->'figures'->'month'->>'pv')::numeric = 300
     and (s->'figures'->'year'->>'pv')::numeric >= 300 and (s->'figures'->'week'->>'pv')::numeric < 300, s->>'figures');
+end $$;
+
+-- SOLAR-753
+do $$
+declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); d date := public.today_tz((select tz.z from tz)); s jsonb;
+        m0 date := date_trunc('month', d)::date; p bigint := pg_temp.plant('990753001', 'Month'); q bigint := pg_temp.plant('990753002', 'Turn');
+        was numeric;
+begin
+  -- an older month's row corrected with a stamp older than the newest month's
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
+  values (p, 'month', (m0 - interval '1 month')::date, 300, 200, 50, 0, 0, 0, pg_temp.at(t)),
+         (p, 'month', (m0 - interval '2 months')::date, 300, 200, 50, 0, 0, 0, pg_temp.at(t - 90000));
+  s := pg_temp.st(p, t);
+  was := (s->'figures'->'lifetime'->>'pv')::numeric;
+  update public.plant_energy set pv_kwh = 340, synced_at = pg_temp.at(t - 3600)
+   where plant_id = p and bucket = 'month' and period = (m0 - interval '2 months')::date;
+  s := pg_temp.st(p, t + 60);
+  perform pg_temp.ok('SOLAR-753 an older month''s correction reaches lifetime', was = 600 and (s->'figures'->'lifetime'->>'pv')::numeric = 640,
+    format('%s then %s', was, s->'figures'->'lifetime'->>'pv'));
+  -- two months' rows synced again at one moment, between their two stamps
+  update public.plant_energy set synced_at = pg_temp.at(t - 4000 + case when period < (m0 - interval '1 month')::date then 0 else 2 end) where plant_id = p and bucket = 'month';
+  perform pg_temp.st(p, t + 120);
+  update public.plant_energy set pv_kwh = pv_kwh + 5, synced_at = (select min(x.synced_at) + (max(x.synced_at) - min(x.synced_at)) / 2 from public.plant_energy x where x.plant_id = p and x.bucket = 'month')
+   where plant_id = p and bucket = 'month';
+  s := pg_temp.st(p, t + 180);
+  perform pg_temp.ok('SOLAR-753 ... whatever the stamps add up to', (s->'figures'->'lifetime'->>'pv')::numeric = 650, s->'figures'->>'lifetime');
+  -- a save begun before midnight waits for the plant's lock; the job has built the new day, with
+  -- nothing read yesterday yet. The save brings yesterday's minutes and is built at the job's
+  -- moment: it is the new day's build, so yesterday's row is its to make
+  delete from plants.now where plant = q;
+  perform plants.now_save(q, pg_temp.at(d0 + 5));                         -- the job
+  perform pg_temp.am(q, m, 6000, 3000, 0) from generate_series(d0 - 3600, d0 - 60, 60) m;
+  s := plants.now_save(q, pg_temp.at(d0 - 2), false, false);               -- the save begun at 23:59:58
+  perform pg_temp.ok('SOLAR-753 a save begun before midnight and built after it has yesterday''s row',
+    s->>'day' = d::text and (s->'figures'->'days'->0->>1)::numeric = 6, (s->'figures'->>'days'));
+  if extract(isodow from d) > 1 then
+    perform pg_temp.ok('SOLAR-753 ... and yesterday in the week', (s->'figures'->'week'->>'pv')::numeric = 6, s->'figures'->>'week');
+  end if;
+  -- built before midnight, so no new day yet: yesterday's row is left until the day turns
+  delete from plants.day_energy where plant_id = q; delete from plants.now where plant = q;
+  s := plants.now_save(q, pg_temp.at(d0 - 2));
+  perform pg_temp.ok('SOLAR-753 a build before midnight makes no row for the day it is in',
+    s->>'day' = (d - 1)::text and not exists (select 1 from plants.day_energy e where e.plant_id = q and e.day = d - 1));
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

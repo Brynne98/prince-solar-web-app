@@ -29,7 +29,7 @@ function q(sql) {
 // plants.slice_coverage's own body, run as plain SQL with its arguments put in (SOLAR-715 c)
 const COVER = (() => {
   const f = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/plants/slice_coverage.sql'), 'utf8');
-  return f.slice(f.indexOf('AS $function$') + 13, f.lastIndexOf('$function$'));
+  return f.slice(f.indexOf('return query') + 12, f.lastIndexOf(';\nend $function$'));
 })();
 const coverage = (plant, lo, cut) => 'select * from (' + COVER.replace(/\bp_plant\b/g, String(plant)).replace(/\bp_lo\b/g, String(lo)).replace(/\bp_cut\b/g, String(cut)) + ') x(sn, n)';
 const J = (v) => (typeof v === 'string' ? JSON.parse(v) : v);

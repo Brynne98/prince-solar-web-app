@@ -11,6 +11,7 @@ const day = (period: string) => ({ period, pv_kwh: 10, load_kwh: 8, imp_kwh: 1 }
 let rows = [...days("2026-10-01", 31), ...days("2026-11-01", 30)].map(day);
 const spans: string[] = [];
 // the server's changes (public.period_trends): what the app's cards show for the same spans
+let rate = 0;
 let trends: Record<string, unknown> = {
   pv: { as: "pct", pct: 3.3, delta: 10, prev: 300 }, load: { as: "delta", pct: null, delta: 0.3, prev: 0 },
   imp: { as: "pct", pct: 0, delta: 0, prev: 0 }, independence: { as: "pct", pct: 0, prev: 100 }, saved: null,
@@ -23,10 +24,10 @@ let trends: Record<string, unknown> = {
     case "period_figures": {
       spans.push(`${a.p_from}..${a.p_to}`);
       const n = rows.filter((r) => r.period >= a.p_from && r.period <= a.p_to).length;
-      return answer({ made_kwh: 10 * n, home_kwh: 8 * n, import_kwh: n, independence_pct: 87.5, saved_rand: null });
+      return answer({ made_kwh: 10 * n, home_kwh: 8 * n, import_kwh: n, independence_pct: 87.5, saved_rand: rate ? 5 : null });
     }
     case "period_trends": spans.push(`${a.p_prev_from}..${a.p_prev_to}`); return answer(trends);
-    case "plant_cfg": return answer([{ tariff_import: 0 }]);
+    case "plant_cfg": return answer([{ tariff_import: rate }]);
     case "plant_now_get": return answer({ grid: { kind: "grid" } });
   }
   throw new Error(`unexpected rpc ${fn}`);
@@ -91,4 +92,23 @@ Deno.test("worded as the app's badge: a decimal under 1%, kWh as the badge round
   eq(line("Home").includes("↑ 10 kWh vs October"), true, `Home: ${line("Home")}`);
   eq(line("Imported").includes("→ 0% vs October"), true, `Imported: ${line("Imported")}`);
   eq(line("Independence").includes("↓ 3% vs October"), true, `Independence: ${line("Independence")}`);
+});
+
+Deno.test("Saved's % is the server's, also with the same rand both times (SOLAR-754)", async () => {
+  rate = 1;
+  const saved = async (t: unknown) => {
+    trends = { pv: null, load: { as: "pct", pct: 1.9, delta: 0.1, prev: 5.2 }, imp: null, independence: null, saved: t };
+    const m = await build(row("report_month", "2026-12-01"));
+    const line = (label: string) => m?.text.split("\n").find((l) => l.startsWith(label + ":")) ?? "";
+    return line("Est. saved");
+  };
+  const same = await saved({ as: "pct", pct: 1.9, delta: 0, prev: 5, kwh: 0.1 });
+  eq(same.includes("↑ 2% vs October"), true, `Est. saved: ${same}`);
+  const none = await saved({ as: "delta", pct: 300, delta: 0, prev: 0, kwh: 0.3 });
+  eq(none.includes("vs October"), false, `Est. saved, an amount of R 0: ${none}`);
+  // 500.0 to 500.1 kWh: Home says 0%, so does Saved; the same kWh both times has no line
+  const tiny = await saved({ as: "pct", pct: 0, delta: 0, prev: 500, kwh: 0.1 });
+  eq(tiny.includes("→ 0% vs October"), true, `Est. saved, under 0.05%: ${tiny}`);
+  eq((await saved({ as: "pct", pct: 0, delta: 0, prev: 500, kwh: 0 })).includes("vs October"), false, "Est. saved, flat");
+  rate = 0;
 });

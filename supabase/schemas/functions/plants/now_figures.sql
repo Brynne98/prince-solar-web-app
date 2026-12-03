@@ -1,13 +1,12 @@
-CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_base jsonb DEFAULT NULL::jsonb, p_today jsonb DEFAULT NULL::jsonb, p_trends jsonb DEFAULT NULL::jsonb, p_raw double precision[] DEFAULT NULL::double precision[])
+CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone, p_base jsonb, p_today jsonb, p_trends jsonb, p_raw double precision[])
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
 -- SOLAR-715: every energy figure a plant shows, from one place. The finished days come from
--- plants.now_base (p_base; worked out here when none is given for the day), today from
--- plants.now_build's minute sums (p_today: answer.today; read from plants.now when no base is
--- given either; p_raw: today's pv, load, imp unrounded, for the trends, as the matching slice is).
+-- plants.now_base (p_base, whose day is the answer's), today from plants.now_build's minute sums
+-- (p_today: answer.today; p_raw: its pv, load, imp unrounded, for the trends, as the matching slice is).
 -- Saved and independence: plants.day_ratios only, from the kWh as shown (SOLAR-729).
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
@@ -18,7 +17,7 @@ AS $function$
 declare
   tz text := plants.tz(p_plant);
   now_s bigint := extract(epoch from p_at)::bigint;
-  d date := (p_at at time zone tz)::date;
+  d date := p_base->>'day';
   lo bigint := public.day_start_epoch_tz(d, tz);
   rate double precision := (select c.tariff_import from public.plant_config c where c.plant_id = p_plant);
   b jsonb := p_base;
@@ -31,10 +30,6 @@ declare
   trs jsonb := '{}'::jsonb;
   out jsonb;
 begin
-  if b is null and t is null then
-    t := (select n.answer->'today' from plants.now n where n.plant = p_plant and n.answer->>'day' = d::text);
-  end if;
-  if b is null or b->>'day' is distinct from d::text then b := plants.now_base(p_plant, d); end if;
   if jsonb_typeof(t) = 'object' then
     td := array[(t->>'pv')::float8, (t->>'load')::float8, (t->>'imp')::float8, (t->>'exp')::float8,
                 (t->>'chg')::float8, (t->>'dischg')::float8,
