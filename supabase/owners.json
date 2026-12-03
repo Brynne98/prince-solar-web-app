@@ -420,6 +420,12 @@
     "supabase/schemas/functions/public/job_check_save.sql"
    ]
   },
+  "private.jobs_lease": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/public/jobs_renew.sql"
+   ]
+  },
   "private.link_attempts": {
    "part": "plants",
    "writers": [

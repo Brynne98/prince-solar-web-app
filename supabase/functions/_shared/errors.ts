@@ -16,7 +16,7 @@ const POSTHOG_URL = Deno.env.get("POSTHOG_URL")
   ?? (Deno.env.get("POSTHOG_SEND") === "1" ? "https://eu.i.posthog.com/i/v0/e/" : null);
 // The release on every error and event: the web app version these functions were last
 // deployed with. npm test fails when it is not public/config.js's APP_VERSION.
-export const APP_VERSION = "v0.76.16";
+export const APP_VERSION = "v0.76.17";
 
 const scrub = (s: string) => s.replace(/[^\s"'<>@]+@[^\s"'<>@]+\.[a-z]{2,}/gi, "[email]");
 
@@ -218,6 +218,11 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
     // noted here; its own errors are reported as before.
     // only for the server's own calls: a caller from outside cannot turn a public function into a
     // background run
+    // JOBS_OFF=1: set before a restore (DEPLOY.md), outside the database, so no cron job of a restored
+    // database does anything, and job-check does not turn its jobs on (0339). Whatever key the call carries.
+    if (req.headers.get("x-run-background") === "1" && Deno.env.get("JOBS_OFF") === "1") {
+      return new Response(JSON.stringify({ error: "jobs off" }), { status: 503, headers: { "Content-Type": "application/json" } });
+    }
     const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (req.headers.get("x-run-background") === "1" && key && req.headers.get("Authorization") === `Bearer ${key}`) {
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
