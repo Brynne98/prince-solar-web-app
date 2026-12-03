@@ -662,6 +662,63 @@ T.dispute = async () => {
   check('B19.16', 'no reference charged twice', doubles.length === 0, doubles);
 };
 
+// SOLAR-767: a plan picked on a free plan is booked for its end; nothing is charged before.
+T.booked = async () => {
+  const start = async (s, plants = 3) => {
+    const n = nm(s);
+    await L.user(n, Array.from({ length: plants }, () => ++plantSeq));
+    qj(`select billing.given_plan('${L.acc(n)}', 'give', now() + interval '6 months', 5, 'e2e', false)`);
+    return n;
+  };
+  const card = (n) => q(`insert into billing.payment_methods (account, provider, auth_ref, auth_email, reusable, card_type, last4, exp_month, exp_year, active, created_at, activated_at)
+    values ('${L.acc(n)}', 'paystack', 'AUTH_ok_${n}', '${L.email(n)}', true, 'visa', '4081', 12, 2031, true, now(), now())`);
+  // time passing: the free plan's dates too
+  const toEnd = (n) => { const iv = '6 months 1 minute';
+    q(`update billing.grants set starts_at = starts_at - '${iv}'::interval, ends_at = ends_at - '${iv}'::interval where account = '${L.acc(n)}'`); L.shift(n, iv); };
+  const a = await start('bk-a'), two = L.plantIds(a).slice(0, 2);
+  const qt = L.quote(a, 'home', 'monthly') || {};
+  const p = await L.pay(a, { plan: 'home', period: 'monthly', plants: two, newCard: true, due: 4900 });
+  check('BK1', 'no card: the card page for the smallest charge, nothing booked yet', !!p.url && lastInv(a).kind === 'card_check' && !L.state(a).booked, { p, qt, i: lastInv(a) });
+  await mock('/settle', { reference: p.reference, auth: `AUTH_ok_${a}` });
+  const v = await L.verify(a, p.reference);
+  check('BK2', 'card saved: booked from the free plan\'s end, the card check goes back', v.status === 'applied' && L.state(a).booked?.plan === 'home' && (L.rows(a).refunds || []).length === 1, { v, b: L.state(a).booked, r: L.rows(a).refunds });
+  await runFor();
+  check('BK3', 'nothing charged before the end', !(L.rows(a).inv || []).some((i) => i.kind !== 'card_check') && !L.state(a).plan, L.rows(a).inv);
+  toEnd(a); await runFor();
+  check('BK4', 'charged on its day, like a renewal; the plan runs, the third plant goes', sub(a).st === 'active' && lastInv(a).kind === 'renewal' && lastInv(a).st === 'paid' && L.state(a).plan === 'home'
+    && L.state(a).places === 2 && L.state(a).chosen === 2, { s: sub(a), i: lastInv(a) });
+  check('BK4m', 'one receipt, no email for the booking', count(mails(a), 'receipt') === 1 && count(mails(a), 'change_booked') === 0, mails(a));
+  const b = await start('bk-b', 1);
+  card(b);
+  const pb = await L.pay(b, { plan: 'home', period: 'yearly', plants: L.plantIds(b), due: 1 });
+  check('BK5', 'another sum than shown: the new quote, nothing booked', pb.status === 200 && pb.quote?.kind === 'booked' && !L.state(b).booked, pb);
+  const pb2 = await L.pay(b, { plan: 'home', period: 'yearly', plants: L.plantIds(b), due: pb.quote.next_amount_minor });
+  check('BK6', 'a saved card books at once, no try written', pb2.status === 'applied' && pb2.booked === true && (L.rows(b).tries || []).length === 0, pb2);
+  setAuth(b, 'AUTH_soft'); toEnd(b); await runFor();
+  check('BK7', 'declined on its day: past due, plants read, the email', L.state(b).state === 'past_due' && L.state(b).plants.every((x) => x.read_now) && count(mails(b), 'payment_failed') === 1, { st: L.state(b).state, m: mails(b) });
+  const un = L.screen(b).unpaid_plan;
+  const pg = await L.pay(b, { settle: true, newCard: true });
+  const no = await L.change(b, { action: 'cancel', unpaid: un });
+  check('BK11', 'a card page open: cancel refused', !!pg.url && no.status >= 400 && /in progress/.test(no.error || ''), { pg, no });
+  await mock('/settle', { reference: pg.reference, status: 'failed', auth: `AUTH_soft_pg_${b}` }); await L.verify(b, pg.reference);
+  const yes = await L.change(b, { action: 'cancel', unpaid: un }), again = await L.change(b, { action: 'cancel', unpaid: un });
+  check('BK12', 'answered: cancelled at once, a second tap is fine', yes.status === 200 && again.status === 200 && L.state(b).state === 'ended' && L.state(b).owed_minor === 0, { yes: yes.error, again: again.error, st: L.state(b) });
+  L.shift(b, '3 days'); await runFor();
+  const left = L.rows(b).tries || [], gone = await L.del(b);
+  check('BK13', 'no retry after it, then the account is deleted', !left.some((t) => t.st === 'success') && left.length === 2 && gone.status === 200, { left, gone });
+  const c = await start('bk-c', 1);
+  card(c);
+  await L.pay(c, { plan: 'family', period: 'monthly', plants: L.plantIds(c) });
+  const cc = await L.change(c, { action: 'cancel' });
+  toEnd(c); await runFor();
+  check('BK8', 'cancelled: no charge, the free plan ends', cc.status === 200 && !(L.rows(c).tries || []).length && L.state(c).state === 'ended', { cc: cc.status, st: L.state(c).state });
+  const e = await start('bk-d', 1); card(e);
+  await L.pay(e, { plan: 'home', period: 'monthly', plants: L.plantIds(e) });
+  const d = await L.del(e);
+  check('BK9', 'the account is deleted with a plan booked', d.status === 200, d);
+  check('BK10', 'no reference charged twice', (await mock('/stats')).doubles.length === 0);
+};
+
 for (const [k, f] of Object.entries(T)) {
   if (only && k !== only) continue;
   try { await f(); } catch (e) { check(k, 'section crashed', false, String(e.stack || e)); }

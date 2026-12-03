@@ -25,7 +25,8 @@ begin
      where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
      -- tries the card service did not answer last time go to the back, so they cannot starve the rest
      order by verify_unanswered_at nulls first, created_at limit 200) v;
-  for r in select id from billing.subscriptions where status in ('active', 'past_due') order by account loop
+  for r in select id from billing.subscriptions where status in ('active', 'past_due')
+              and started_at <= p_at order by account loop      -- not one booked for a free plan's end
     exit when jsonb_array_length(charges) >= 300;
     one := billing.run_one(r.id, p_at);
     continue when one is null;

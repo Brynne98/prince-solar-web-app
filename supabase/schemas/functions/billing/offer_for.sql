@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION billing.offer_for(p_account uuid, p_at timestamp with
 AS $function$
   select o.code from billing.offers o
    where o.valid_from <= p_at and (o.valid_until is null or o.valid_until > p_at)
-     and (not o.first_time_only or not exists (select 1 from billing.subscriptions s where s.account = p_account))
+     and (not o.first_time_only or not exists (select 1 from billing.subscriptions s where s.account = p_account and s.started_at <= p_at))
      and (o.max_members is null
           or (select count(*) from (
                 select s.account from billing.subscriptions s where s.offer = o.code and s.account <> p_account

@@ -525,6 +525,28 @@ select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A13 user removed outside the app: readings and settings gone', pg_temp.settings_gone('a13x'), pg_temp.left_of('a13x')::text);
 
+-- A16 a free plan (SOLAR-767): kept while it runs; its account deleted, alone and with a plan booked for its end
+select pg_temp.mk('f1', now() - interval '40 days', now() - interval '33 days'), pg_temp.mk('f2', now() - interval '40 days', now() - interval '33 days');
+select billing.given_plan(pg_temp.acct(x), 'give', now() + interval '6 months', 5, 'test', false) from unnest('{f1,f2}'::text[]) x \g /dev/null
+select pg_temp.link('f1', '{f1x}'), pg_temp.choose('f1', '{f1x}'), pg_temp.link('f2', '{f2x}'), pg_temp.choose('f2', '{f2x}');
+select pg_temp.fill('f1x'), pg_temp.fill('f2x');
+insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end)
+select pg_temp.acct('f2'), 'home', 'ZAR', 'month', 9900, 'active', now() + interval '6 months', 1, now() + interval '6 months' - interval '1 month', now() + interval '6 months';
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A16 on a free plan: settings and readings kept', pg_temp.settings_kept('f1x') and pg_temp.settings_kept('f2x') and pg_temp.readings_left('f1x') = 5 and pg_temp.readings_left('f2x') = 5);
+select pg_temp.as_user('f1');
+select public.api_account_delete() \g /dev/null
+select pg_temp.as_user('f2');
+select public.api_account_delete() \g /dev/null
+select pg_temp.nobody();
+select pg_temp.ok('A16 ... its account and booked plan are gone', pg_temp.acct('f1') is null and pg_temp.acct('f2') is null
+  and not exists (select 1 from billing.grants where reason = 'test') and not exists (select 1 from billing.subscriptions where started_at > now() and plan = 'home' and amount_minor = 9900));
+select billing.delete_due() \g /dev/null
+call private.history_delete_run();
+select pg_temp.ok('A16 ... readings and settings gone', pg_temp.settings_gone('f1x') and pg_temp.settings_gone('f2x') and pg_temp.readings_left('f1x') = 0 and pg_temp.readings_left('f2x') = 0,
+  pg_temp.left_of('f1x')::text || pg_temp.left_of('f2x')::text);
+
 update public.app_config set value = 0 where key = 'LET_GO_ON';
 select pg_temp.clean();
 do $$

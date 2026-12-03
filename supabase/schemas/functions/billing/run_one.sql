@@ -14,9 +14,10 @@ declare
   cut timestamptz;
 begin
   select * into s from billing.subscriptions where id = p_sub;
+  if not found then return null; end if;         -- a booking cancelled meanwhile
   perform billing.lock_account(s.account);
   select * into s from billing.subscriptions where id = p_sub for update;
-  if s.status not in ('active', 'past_due') then return null; end if;
+  if not found or s.status not in ('active', 'past_due') or s.started_at > p_at then return null; end if;
   select mk.* into m from billing.markets mk join billing.accounts a on a.market = mk.code where a.id = s.account;
   tz := coalesce((select a.time_zone from billing.accounts a where a.id = s.account), m.default_time_zone);
   cut := billing.past_due_cutoff(s.past_due_since, m.retry_days, tz);

@@ -64,6 +64,10 @@ begin
       left join billing.prices pr on pr.id = sub.next_price
       left join billing.plans np on np.code = pr.plan
      where sub.id = st.sub and (sub.next_price is not null or sub.next_extra_places is not null);
+    -- or a plan booked for the free plan's end
+    if st.sub is null then
+      next_places := (select pl.places from billing.plans pl where pl.code = (billing.booked_sub(p_account, p_at)).plan);
+    end if;
     if next_places is not null and
        (select count(*) from unnest(want) x
          where not exists (select 1 from billing.seats se where se.account = p_account and se.plant = x
