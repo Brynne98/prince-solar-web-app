@@ -126,10 +126,25 @@ begin
   -- an outage of the brand (that has its own message), nor for 60 minutes after one or after the
   -- plant started again (0174).
   begin
-    if exists (select 1 from private.plant_alert_state x where not x.stale and coalesce(x.new_ts, x.last_dev) <= now_s - 3600)
-       or exists (select 1 from private.inverter_alert_state x where not x.stale and coalesce(x.new_ts, x.last_dev) <= now_s - 3600) then
+    -- The reading logins are looked up only when a plant or inverter quiet 59 minutes by the clock
+    -- (a step can be a minute ahead of it) could be told: an open seat and a login that may read it, answering now (SOLAR-774)
+    if exists (
+      select 1 from (
+        select x.plant_id from private.plant_alert_state x
+         where not x.stale and coalesce(x.new_ts, x.last_dev) <= now_s - 3540
+        union
+        select i.plant_id from private.inverter_alert_state i join private.plant_alert_state x on x.plant_id = i.plant_id
+         where not i.stale and coalesce(i.new_ts, i.last_dev) <= now_s - 3540
+           and not x.stale and x.stepped_ts > now_s - 180
+           and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)) q
+       where exists (select 1 from billing.seats se
+                      where se.plant = q.plant_id and se.chosen_at <= now() and (se.closed_at is null or se.closed_at > now()))
+         and exists (select 1 from plants.login_info a
+                      where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes'
+                        and (exists (select 1 from plants.list_info l where l.login = a.id and l.plant = q.plant_id and l.gone_at is null)
+                             or a.kind = 'share' and exists (select 1 from plants.claim_info c where c.plant = q.plant_id)))) then
       select array_agg(k.plant), array_agg(extract(epoch from date_trunc('minute', a.last_try_at))::bigint - 60) into rd_plant, rd_at
-        from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes(now()) x
+        from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes_set(now()) x
                order by x.plant, x.via_share, x.since, x.lane) k
         join plants.login_info a on a.id = k.lane
        where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes';
