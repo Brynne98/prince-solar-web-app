@@ -47,6 +47,28 @@ let failed = 0;
 const check = (label, ok, why = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${label}${ok ? '' : ' ' + why}`); if (!ok) failed++; };
 
 try {
+  // SOLAR-774: the parts of readings a sweep plans over, by the locks it takes on them; old: those
+  // of days before yesterday, of which `had` are there
+  const parts = () => {
+    const out = must(`begin;
+    select count(private.ensure_day_partition('readings', d::date)) from generate_series(current_date - 40, current_date - 3, interval '1 day') d;
+    select public.email_sweep();
+    select 'had=' || count(*) from pg_class where relkind = 'r' and relname ~ '^readings_d\\d{8}$' and relname < 'readings_d' || to_char(current_date - 1, 'YYYYMMDD');
+    select 'any=' || count(distinct c.oid) || ' old=' || count(distinct c.oid) filter (where c.relname ~ '^readings_d' and c.relname < 'readings_d' || to_char(current_date - 1, 'YYYYMMDD'))
+      from pg_locks l join pg_class c on c.oid = l.relation
+     where l.pid = pg_backend_pid() and l.mode = 'AccessShareLock' and c.relkind = 'r' and c.relname ~ '^readings_(d|y)[0-9m]+$';
+    rollback;`, 'parts');
+    const n = (k) => Number(out.match(new RegExp(`${k}=(\\d+)`))[1]);
+    return { had: n('had'), any: n('any'), old: n('old') };
+  };
+  state();
+  must(`update private.inverter_alert_state set new_ts = new_ts + 3600, last_dev = last_dev + 3600 where plant_id = ${P}`, 'fresh');
+  const none = parts();
+  check('nothing quiet: no part of readings planned', none.had >= 10 && none.any === 0, JSON.stringify(none));
+  state();
+  const some = parts();
+  check('one quiet: no day before yesterday planned', some.had >= 10 && some.any >= 1 && some.old === 0, JSON.stringify(some));
+
   // control: with nothing held it goes out
   state();
   must('select public.email_sweep()', 'sweep');

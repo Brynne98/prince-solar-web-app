@@ -149,13 +149,16 @@ begin
         join plants.login_info a on a.id = k.lane
        where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes';
     end if;
+    -- planned only then: the checks read the day parts of readings, and planning them costs (SOLAR-774).
+    -- w.since is never over 3,900 s back: the fixed bound only keeps the older days out of the plan
+    if rd_plant is not null then
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
         join unnest(rd_plant, rd_at) as t(plant, at) on t.plant = s.plant_id
        cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
        where not s.stale and coalesce(s.new_ts, s.last_dev) <= w.since
          and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(s.plant_id)) > s.last_dev
-                             from public.readings x where x.plant_id = s.plant_id and x.ts > w.since
+                             from public.readings x where x.plant_id = s.plant_id and x.ts > w.since and x.ts > now_s - 4000
                               and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
@@ -184,7 +187,7 @@ begin
        where not i.stale and coalesce(i.new_ts, i.last_dev) <= w.since
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
          and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(i.plant_id)) > i.last_dev
-                             from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since
+                             from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since and x.ts > now_s - 4000
                               and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          and not private.readings_said_elsewhere(i.plant_id)
@@ -202,6 +205,7 @@ begin
         jsonb_build_object('since', r.last_dev, 'inverter', r.inverter));
       n_stale := n_stale + 1;
     end loop;
+    end if;
   end;
 
   -- No once-a-day repeat while battery hot, uneven charge or panels stopped last: each
