@@ -29,7 +29,10 @@ begin
     if gone.started_at <= p_at then
       update billing.grants set ends_at = greatest(ended, ends_at) where account = p_account and ends_at = gone.started_at;
     end if;
-    update billing.seats set drop_at_period_end = false where account = p_account and closed_at is null;
+    -- (a plan paid since has drops of its own)
+    if not exists (select 1 from billing.subscriptions where account = p_account and status in ('active', 'past_due')) then
+      update billing.seats set drop_at_period_end = false where account = p_account and closed_at is null;
+    end if;
     perform billing.bump(p_account);
     perform billing.log_event(p_account, p_at, p_actor, 'booking_cancelled',
                               jsonb_build_object('plan', gone.plan, 'interval', gone.interval, 'from', gone.started_at,

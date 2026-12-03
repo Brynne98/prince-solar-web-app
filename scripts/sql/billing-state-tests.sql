@@ -5873,6 +5873,8 @@ begin
   select billing.refund_rest(pa, a, 'stale', now()) into rf from billing.payment_attempts pa where pa.reference = ref;
   perform pg_temp.ok('RGn the job list names the sum', billing.run(now())->'refunds' @> jsonb_build_array(jsonb_build_object('refund', rf, 'amount_minor', (select amount_minor from billing.refunds where id = rf))));
 exception when others then perform pg_temp.ok('RG runs', false, sqlerrm);
+end $$;
+
 -- ===========================================================================
 -- SOLAR-767: a given plan, start to end (billing.given_plan)
 -- ===========================================================================
@@ -6493,6 +6495,21 @@ begin
   perform pg_temp.job(a, pe + interval '1 hour', 'ok');
   perform pg_temp.fails('GB9 a booking confirmed on a running plan: shown again', format('select billing.start_checkout(%L, ''home'', ''year'', 0, pg_temp.pids(''{990768910}''), %L, p_due => 49000, p_book => true)', a, pe + interval '2 hours'), 'price changed');
 exception when others then perform pg_temp.ok('GB9 runs', false, sqlerrm);
+end $$;
+
+-- GB90 a first charge that ended unpaid, a plan paid since with its own drops: a cancel tapped late on the first leaves them
+do $$
+declare a uuid; sid uuid; x timestamptz := pg_temp.t(200);
+begin
+  a := pg_temp.refused('gb90', 990768990); sid := (pg_temp.sub(a)).id;
+  update billing.subscriptions set status = 'ended', ended_at = pg_temp.t(196), past_due_since = null where id = sid;
+  insert into billing.subscriptions (account, plan, currency, interval, amount_minor, status, started_at, billing_day, period_start, period_end)
+  values (a, 'family', 'ZAR', 'month', 19900, 'active', pg_temp.t(198), 1, pg_temp.t(198), pg_temp.t(228));
+  update billing.seats set drop_at_period_end = true where account = a and closed_at is null;
+  perform billing.cancel(a, x, p_unpaid => sid);
+  perform pg_temp.ok('GB90 the paid plan''s drops stay', (select count(*) > 0 and bool_and(drop_at_period_end) from billing.seats where account = a and closed_at is null)
+    and exists (select 1 from billing.subscriptions where account = a and status = 'active'));
+exception when others then perform pg_temp.ok('GB90 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------
