@@ -64,7 +64,6 @@ Web (`public/*.jsx`):
 | `plan_link_opened` | A sign-up link opened (`status`: open, used, cancelled, expired, unknown; `plan`, `months`, `signed_in`). Never the token (SOLAR-768) |
 | `plan_link_claimed_done` | A sign-up link used (`plan`, `months`; `started`: an inverter was linked already; `how`: `sign_up` or `asked`) (SOLAR-768) |
 | `plan_link_refused_done` | A sign-up link not usable on that account (`result`: e.g. `paid`, `used`, `expired`) (SOLAR-768) |
-| `plan_link_pay_warned_done` | The warning before paying while a link's free plan waits (`choice`: `pay`, `keep`) (SOLAR-768) |
 | `plan_start_done` | A first plan or a restart paid (`plan`, `period`) (SOLAR-641; an upgrade stays `upgrade_done`) |
 | `renewal_paid_done` | An unpaid renewal paid by the owner, on Paystack's page (`plan`, `period`); once per payment, also when the webhook settled it first (SOLAR-644) |
 | `owed_paid_done` | Money the owner's bank took back (a lost dispute), paid again by the owner on Paystack's page (SOLAR-683) |

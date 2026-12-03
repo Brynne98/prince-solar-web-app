@@ -411,12 +411,6 @@ export const planLink = {
       default: return planLink.dead(status);
     }
   },
-  /** About to pay while it waits. */
-  drop: (s: AccountState, planName: string) => ({
-    title: "Paying ends your free plan",
-    text: `${giftTitle(s.plan_link!)}, is waiting for your plant. If you pay for ${planName} now, you lose it. To keep it, add your plant instead.`,
-    stop: "Keep free plan", go: `Pay for ${planName}`,
-  }),
 };
 
 // ------------------------------------------------------------------ choosing plants
