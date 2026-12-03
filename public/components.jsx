@@ -5,7 +5,7 @@
 // CSS variables, so charts and the flow follow Dark or Light (SOLAR-318). Values live on :root.
 import React from 'react';
 import { plantNow } from './data.jsx';
-import { plantDateStr } from './plant-day.mjs';
+import { plantDateStr, plantTime } from './plant-day.mjs';
 import { minutesText } from '../supabase/functions/_shared/text.ts';
 import { energyParts } from '../supabase/functions/_shared/figures.ts';
 const COLORS = {
@@ -35,15 +35,12 @@ function fmtPower(w) {
 }
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
 // plant in another country, must see "typical at this hour" for the plant's hour.
-function plantHour(tz, d = new Date()) {
-  try {
-    if (tz) return Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hour12: false }).format(d)) % 24;
-  } catch (e) {}
-  return d.getHours();
+// No zone: NaN, an hour that is no hour.
+function plantHour(tz, d) {
+  return Number(plantTime(d, tz, { hour: '2-digit', hour12: false })) % 24;
 }
 function fmtPlantTime(d, tz) {
-  try { return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz || undefined }); }
-  catch (e) { return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
+  return plantTime(d, tz, { hour: '2-digit', minute: '2-digit' });
 }
 // a whole number of days on a YYYY-MM-DD, by the calendar alone (UTC), not any clock
 function shiftDate(s, days) {

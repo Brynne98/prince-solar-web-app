@@ -34,3 +34,8 @@ export function plantDay(st, at) {
   if (!st.nextMidnight || at < st.nextMidnight * 1000) return st.day;
   return plantDateStr(st.tz || 'UTC', new Date(st.tz ? at : Date.parse(st.day + 'T00:00:00Z') + 86400000));
 }
+// A time or date as it reads at the plant, for every reading on screen (opts and locale as
+// toLocaleString's). No zone: a dash, never the device's.
+export function plantTime(d, tz, opts, locale = 'en-GB') {
+  try { return tz ? new Intl.DateTimeFormat(locale, { ...opts, timeZone: tz }).format(d) : '—'; } catch (e) { return '—'; }
+}
