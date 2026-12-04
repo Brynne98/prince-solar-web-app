@@ -42,6 +42,15 @@ begin
   if not found or d.status <> 'queued' then return jsonb_build_object('status', coalesce(d.status, 'gone')); end if;
   if d.claim is distinct from p_claim or d.claimed_until <= p_at then return jsonb_build_object('status', 'not_yours'); end if;
   perform history.spent(d.shard, d.calls, p_calls, p_at);
+  -- SOLAR-778: an import day still waiting for inverter serials a day after the import started gives
+  -- up, so an import that can't finish closes and the plant no longer reads "Setting up" for good.
+  -- The 6-hourly check still queues the last 14 days' holes if serials turn up later.
+  if p_result = 'wait' and exists (select 1 from history.imports i
+                                    where i.id = d.import and i.started_at < p_at - interval '24 hours') then
+    p_result := 'failed';
+    p_note := coalesce(p_note, 'no inverter serials') || '; gave up after 24 h';
+    d.tries := 2;
+  end if;
 
   if p_result = 'throttled' then
     wait_s := history.back_off(d.lane, p_at);

@@ -1,14 +1,17 @@
 -- SOLAR-778: an import that waits for inverter serials gives up a day after it started (history.step_done,
 -- one branch added at the top of the day path). A plant whose inverter the brand never shows kept its
 -- import open for good, so its status read "Setting up" for good (0328).
--- Going back: history.step_done's body in 0285.
+-- Going back: history.step_done's body in 0292.
 
 begin;
 set local lock_timeout = '5s';
 
-create or replace function history.step_done(p_step text, p_id bigint, p_claim uuid, p_result text, p_note text default null,
-                                  p_at timestamptz default now(), p_calls integer default null) returns jsonb
-  language plpgsql security definer set search_path to '' as $$
+CREATE OR REPLACE FUNCTION history.step_done(p_step text, p_id bigint, p_claim uuid, p_result text, p_note text DEFAULT NULL::text, p_at timestamp with time zone DEFAULT now(), p_calls integer DEFAULT NULL::integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare
   d history.days;
   t history.totals;
@@ -80,6 +83,9 @@ begin
      where id = p_id;
   end if;
 
+  -- a refill day closed: "Fetching missing readings" and the gaps turn at once (SOLAR-705 D5)
+  if d.why = 'gap' and p_result in ('ok', 'failed') then perform plants.now_save(d.plant, greatest(p_at, clock_timestamp()), true); end if;
+
   if d.import is not null then
     select count(*) filter (where x.status <> 'queued'), count(*) into done_n, total_n from history.days x where x.import = d.import;
     if done_n = total_n then
@@ -95,6 +101,6 @@ begin
   end if;
   return jsonb_build_object('status', (select x.status from history.days x where x.id = p_id),
                             'next_at', (select i.next_at from history.imports i where i.id = d.import));
-end $$;
+end $function$;
 
 commit;
