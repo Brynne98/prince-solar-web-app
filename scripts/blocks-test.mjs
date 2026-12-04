@@ -14,7 +14,7 @@
 //   9. grid off: a dated 0 V is Off for the seconds it holds; one inverter On is On for the plant
 //  10. strings every 5 minutes: 100 Wh a block at 1,200 W
 //  11. the battery's own sign is kept: +500 W is batt_pos, -500 W batt_neg
-//  12. three-phase volts kept per leg
+//  12. three-phase: L1 kept in history (the other legs are shown live only)
 //  13. poll_commit builds the blocks of the readings it saves
 //  14. the day check: blocks that match the inverter's counters pass (no alarm row); a counter twice
 //      the blocks fails the plant's admin alarm, with the figure named
@@ -180,9 +180,11 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   check(near(sum(a, 'grid_pos_wh'), 1000, 1) && sum(a, 'grid_neg_wh') === 0 && near(sum(bb, 'grid_neg_wh'), 400, 1),
     '8. each inverter keeps its own in and out', [sum(a, 'grid_pos_wh'), sum(bb, 'grid_neg_wh')]);
   const p = pblocks(P + 6).filter((x) => x.ts >= H && x.ts < H + 3600);
-  // C uploads every minute, so its 10:19 reading holds 90 s (1.5 x its gap), to 10:20:30
-  check(near(sum(p, 'bought_wh'), 600 * (3600 - 570) / 3600, 1) && sum(p, 'sold_wh') === 0 && sum(p, 'covered_s') === 3030,
+  // C uploads every minute, so its 10:19 reading holds 120 s (its usual gap x 1.25, at least 120 s), to 10:21
+  check(near(sum(p, 'bought_wh'), 600 * (3600 - 540) / 3600, 1) && sum(p, 'sold_wh') === 0 && sum(p, 'covered_s') === 3060,
     '8. the plant buys the net; a moment one inverter is unknown does not count', [sum(p, 'bought_wh'), sum(p, 'sold_wh'), sum(p, 'covered_s')]);
+  check(p.every((x) => x.covered_s === 0 || (x.grid_max_w === 600 && x.grid_max_s === 0)), '8. the plant\'s grid peak is the net at one moment, not each inverter\'s',
+    p.map((x) => [x.grid_max_w, x.grid_max_s]));
 }
 
 // 9. grid off: A 0 V (dated) 10:10-10:20, B 230 V throughout vs B 0 V too
@@ -197,8 +199,10 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   build(P + 7, H, H + 1801); build(P + 8, H, H + 1801);
   const b = blocks(P + 7, 'b790n');
   const p7 = pblocks(P + 7), p8 = pblocks(P + 8);
-  check(sum(b, 'grid_off_s') === 600 && Math.min(...b.filter((x) => x.off_from).map((x) => x.off_from)) === H + 600
-    && Math.max(...b.filter((x) => x.off_to).map((x) => x.off_to)) === H + 1200, '9. Off for the 600 s a dated 0 V holds, with start and end', sum(b, 'grid_off_s'));
+  // outage start and end are seconds into their blocks
+  const offs = b.filter((x) => x.off_from != null);
+  check(sum(b, 'grid_off_s') === 600 && offs[0].ts + offs[0].off_from === H + 600
+    && offs.at(-1).ts + offs.at(-1).off_to === H + 1200, '9. Off for the 600 s a dated 0 V holds, with start and end', sum(b, 'grid_off_s'));
   check(sum(p7, 'grid_off_s') === 600 && sum(p8, 'grid_off_s') === 0, '9. plant Off only when no inverter is On', [sum(p7, 'grid_off_s'), sum(p8, 'grid_off_s')]);
 }
 
@@ -223,7 +227,8 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   const at = (ts) => b.find((x) => x.ts === ts) || {};
   check(near(at(H).batt_pos_wh, 500 * 300 / 3600) && at(H).batt_neg_wh === 0 && near(at(H + 300).batt_neg_wh, 500 * 300 / 3600),
     '11. battery kept in the brand\'s sign', [at(H).batt_pos_wh, at(H + 300).batt_neg_wh]);
-  check(at(H).grid_v2_min >= 228 && at(H).grid_v2_max <= 234 && at(H).grid_v3_max === 240 && at(H).grid_v_avg === 231, '12. three-phase legs kept', at(H));
+  // only L1 is kept in history (the grid screen's line); the legs are shown live
+  check(at(H).grid_v_avg === 231 && !('grid_v2_min' in at(H)), '12. three-phase: L1 kept, the other legs not stored', at(H));
 }
 
 // 13. poll_commit builds the blocks of what it saves (rolled back: the day's tables stay as they were)
@@ -290,8 +295,8 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   must(sql(`set session_replication_role = replica; delete from public.readings where plant_id = ${P + 16} and ts > ${t} and ts < ${t + 600}`), 'thin');
   build(P + 16, t, t + 601);
   const c = blocks(P + 16, 'b790x').find((x) => x.ts === t);
-  // a 1-minute uploader holds 90 s: the readings left in the first block are its first minute's
-  check(c && c.covered_s === 90, '18. raw readings kept: a rebuild with fewer readings stands', c);
+  // a 1-minute uploader holds 120 s: the readings left in the first block are its first minute's
+  check(c && c.covered_s === 120, '18. raw readings kept: a rebuild with fewer readings stands', c);
 }
 
 // 19. two inverters: A's reading at 10:02 says On (230 V), B's newer reading at 10:04 says Off (dated 0 V)

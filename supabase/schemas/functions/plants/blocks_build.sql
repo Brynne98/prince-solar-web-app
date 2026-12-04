@@ -28,20 +28,12 @@ begin
     union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
   ),
   n_inv as (select count(*) as cnt from inv),
-  hcap as (
-    -- history samples hold by the same rule as live ones (private.upload_hold): their median gap
-    -- times 1.5, gaps of 30 s to 1 h, with 5 or more seen; else 360 s
-    select g.sn, case when count(*) >= 5 then round(1.5 * percentile_cont(0.5) within group (order by g.gap))::int end as hc
-      from (select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts) as gap
-              from public.inverter_history h
-             where h.plant_id = p_plant and h.ts >= a - 86400 and h.ts < b and h.pv_w is not null) g
-     where g.gap between 30 and 3600
-     group by g.sn
-  ),
   cap as (
-    -- live readings hold to the next one, at most their inverter's own usual upload gap (SOLAR-785)
-    select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hc, 360), maxcap) as hc
-      from inv i left join private.upload_hold(p_plant, b) u on u.sn = i.sn left join hcap h on h.sn = i.sn
+    -- a reading holds to the next one, at most its inverter's usual upload gap (SOLAR-785, one rule
+    -- for live readings and history samples)
+    select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hold_s, 360), maxcap) as hc
+      from inv i left join private.upload_hold(p_plant, b, 'live') u on u.sn = i.sn
+      left join private.upload_hold(p_plant, b, 'history') h on h.sn = i.sn
   ),
   lr as (
     -- a live reading's time is its upload's (device time, in the plant's zone), when that is sane:
@@ -256,7 +248,7 @@ begin
   with cap as (
     select st.sn, least(coalesce(max(u.hold_s), 360), maxcap) as lc
       from (select distinct sn from public.strings where plant_id = p_plant and ts >= a - maxcap and ts < b) st
-      left join private.upload_hold(p_plant, b) u on u.sn = st.sn group by st.sn
+      left join private.upload_hold(p_plant, b, 'live') u on u.sn = st.sn group by st.sn
   ),
   rd as (
     select r.sn, r.ts,
