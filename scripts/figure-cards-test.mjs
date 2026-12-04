@@ -143,6 +143,18 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     eq('a range held over midnight', err, null);
   }
   eq('LIFETIME keeps its since line', draw(SolarTab, turned()).find(e => e.props.label === 'LIFETIME').props.sub, 'since Sep 2026');
+  // SOLAR-789: with the inverters' own counters the Lifetime tile shows them, with no since line and
+  // its own (?); Where it went's Lifetime keeps the rows it splits and says from when
+  {
+    const own = (() => { const x = turned(); x.state.figures.lifetime.own = { pv: 27867, load: 41401.9, imp: 16647.6, exp: 99.7, chg: 22547.4, dischg: 22125.7 }; return x; })();
+    for (const [T, name, want] of [[SolarTab, 'Solar', '27.87MWh'], [HomeTab, 'Home', '41.40MWh'], [GridTab, 'Grid', '16.65MWh']]) {
+      const t = draw(T, own).find(e => e.props.label === 'LIFETIME').props;
+      eq(name + ': LIFETIME from the counters, no since line, its own (?)', [t.value + t.unit, typeof t.sub === 'string' ? t.sub.trim() : t.sub, t.info],
+        [want, '', 'Each inverter’s own total since it was installed.']);
+    }
+    const made = draw(LiveTab, own, 'lifetime').find(e => e.type === MiniStat && e.props.label === 'Made').props;
+    eq('Where it went, Lifetime: the day rows, and from when', [text(made.value), made.trendNote], ['101.7kWh', 'History here starts Sep 2026.']);
+  }
   Date.now = real;
 }
 // SOLAR-788: Equipment's battery voltage is the mean of the inverters that read one, not halved by one

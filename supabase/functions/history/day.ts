@@ -20,9 +20,8 @@ const plantSns = async (plant: number) =>
 
 /** The plant's one battery sign (0041, batt_sign_detect): what a brand battery series' + means. */
 async function plantSign(plant: number): Promise<string | null> {
-  const { data, error } = await db.from("plant_config").select("batt_positive_means").eq("plant_id", plant).maybeSingle();
-  if (error) throw new Error(`plant_config: ${error.message}`);
-  return data?.batt_positive_means ?? null;
+  const rows = await rpc<any[]>("plant_cfg", { p_plant: plant });
+  return rows?.[0]?.batt_positive_means ?? null;
 }
 
 /** A spine row is usable only when every series the chart needs is present. */

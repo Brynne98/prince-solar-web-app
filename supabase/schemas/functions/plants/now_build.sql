@@ -25,7 +25,7 @@ declare
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
   g_lo bigint; g3_lo bigint; offs bigint[];
-  t record; today jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
+  t record; ic record; today jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
   fetching boolean; gaps jsonb;
@@ -259,6 +259,10 @@ begin
   select s.k, coalesce(s.pv, 0) / 60000 as pv, coalesce(s.load, 0) / 60000 as load, coalesce(s.imp, 0) / 60000 as imp,
          coalesce(s.exp, 0) / 60000 as exp, coalesce(s.chg, 0) / 60000 as chg, coalesce(s.dischg, 0) / 60000 as dischg
     into t from plants.minute_sums(p_plant, cut, nxt, n.sums) s;
+  -- SOLAR-789: battery in and out today are the inverters' own day counters, summed per inverter as
+  -- the finished days are; the minutes' plant sum nets two inverters charging and discharging at once
+  select * into ic from plants.inverter_counters(p_plant, lo);
+  if t.k > 0 and ic.chg is not null then t.chg := ic.chg; t.dischg := ic.dischg; end if;
   -- D4: every 5 min, and at once on a new day, whoever builds it, so no minute shows today's figures
   -- with yesterday's trends; a reader's save leaves the 5-minute ones to the job (p_trends)
   tick := newday or o.trends_at is null or (p_trends and extract(epoch from o.trends_at) < slot);
@@ -292,7 +296,7 @@ begin
   n.base := case when not p_full and not newday and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
-                            case when t.k > 0 then array[t.pv, t.load, t.imp] end);
+                            case when t.k > 0 then array[t.pv, t.load, t.imp] end, ic.life);
   n.trends := fig->'trends';
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot
