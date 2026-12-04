@@ -28,6 +28,8 @@ export function dropPlanToken(t = token) {
   token = null;
   if (fromHash()) history.replaceState(history.state, '', location.pathname + location.search);
 }
+// answers that are not for good
+const FOR_NOW = ['payment_open', 'too_many_tries'];
 // the one an email sign-up carried
 const carried = (user) => user.user_metadata?.plan_link || null;
 // the account this page's own form signs up: its seal (email), or the address Google's pop-up answered with.
@@ -97,22 +99,27 @@ export function PlanLinkGate({ user, fallback, children }) {
   const [view, setView] = React.useState(() => ({ at: token || carried(user) ? 'wait' : 'app' }));
   const mine = React.useRef(null);
   // the sign-up's own seal is the link open here
-  const toApp = () => { dropPlanToken(mine.current === mySeal ? token : mine.current); setView({ at: 'app' }); };
+  const drop = () => dropPlanToken(mine.current === mySeal ? token : mine.current);
+  const toApp = () => { drop(); setView({ at: 'app' }); };
+  // refused for good: out of the address at once. For now: it stays, for later
+  const refuse = (status, link) => { if (!FOR_NOW.includes(status)) drop(); setView({ at: 'no', status, link }); };
   const answer = (r, how) => {
     if (r.result === 'claimed') window.track('plan_link_claimed_done', { plan: r.plan, months: r.months, started: r.started, how });
     else if (r.result !== 'yours') window.track('plan_link_refused_done', { result: r.result });
     if (r.result === 'claimed' && r.started) return setView({ at: 'started', r });
     if (r.result === 'claimed' || r.result === 'yours') return toApp();
-    setView({ at: 'no', status: r.result, link: r });
+    refuse(r.result, r);
   };
   const claim = async (how) => {
     let r;
-    try { r = await claimPlanLink(mine.current); }
+    try { r = await claimPlanLink(mine.current, user.id); }
     // kept, so the next open tries again
     catch { return setView({ at: 'failed', how }); }
+    // signed in as someone else meanwhile (another tab): asked again, for them
+    if (r.result === 'other_account') return location.reload();
     // off this session too (the server took it off the account), before the answer shows: a reload then
     // does not try it again. Not answered for good: kept
-    if (carried(user) && !['payment_open', 'too_many_tries'].includes(r.result)) await sb.auth.refreshSession().catch(() => {});
+    if (carried(user) && !FOR_NOW.includes(r.result)) await sb.auth.refreshSession().catch(() => {});
     answer(r, how);
   };
   React.useEffect(() => {
@@ -129,7 +136,7 @@ export function PlanLinkGate({ user, fallback, children }) {
       if (link.mine === 'yours' && link.status === 'used') return toApp();
       const no = link.status !== 'open' ? link.status : link.mine;
       if (link.mine === 'yours' && link.status === 'expired') planLinkTold().catch(() => {});   // said here: not again in the app
-      setView(no ? { at: 'no', status: no, link } : { at: 'ask', link });
+      if (no) refuse(no, link); else setView({ at: 'ask', link });
     }, () => alive && setView({ at: 'app' }));      // not read: the app, and the link is kept
     return () => { alive = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -147,7 +154,7 @@ export function PlanLinkGate({ user, fallback, children }) {
   );
   if (view.at === 'started') return <PlanLinkCard t={AT.planLink.started(view.r)} button={AT.planLink.goOn} onGo={toApp} />;
   if (view.at === 'no') return (
-    <PlanLinkCard t={AT.planLink.no(view.status, view.link, <b>{user.email}</b>)} button={AT.planLink.account} onGo={toApp}>{signOut}</PlanLinkCard>
+    <PlanLinkCard t={AT.planLink.no(view.status, view.link, <b>{user.email}</b>)} button={AT.planLink.account} onGo={() => setView({ at: 'app' })}>{signOut}</PlanLinkCard>
   );
   return children;
 }

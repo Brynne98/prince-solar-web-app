@@ -443,7 +443,7 @@ export type Database = {
 { Args: { "p_token": string }; Returns: Json
                            },
 "api_plan_link_claim":
-{ Args: { "p_token": string }; Returns: Json
+{ Args: { "p_token": string,"p_user": string }; Returns: Json
                            },
 "api_plan_link_seal":
 { Args: { "p_email": string,"p_token": string }; Returns: string

@@ -27,7 +27,7 @@ const person = () => {
 };
 const as = (u) => `select set_config('request.jwt.claims', '{"sub":"${u}"}', false);`;
 const acct = (u) => `(select id from billing.accounts where user_id = '${u}')`;
-const claim = (u, t) => `${as(u)} select 'got:' || (public.api_plan_link_claim('${t}')->>'result');`;
+const claim = (u, t) => `${as(u)} select 'got:' || (public.api_plan_link_claim('${t}', '${u}')->>'result');`;
 const cancel = (id) => `${as(admin)} select 'got:' || (public.admin_link_cancel('${id}')->'links'->0->>'status');`;
 let nth = 992000000;
 const linkup = (u) => `select 'got:' || (plants.link_login(${acct(u)}, 'sunsynk', 'race-${u}@mail.test', '[{"id":${++nth},"name":"R"}]') is not null);`;
@@ -225,6 +225,27 @@ const races = {
       o.send(`begin; select 'o=' || pg_backend_pid();`); const op = await said(o, 'o');
       o.send(`select 1 from billing.plan_links where id in ('${lo}', '${hi}') order by id for update; commit;`); await blocked(op);
       j.send(`set enable_indexscan = off; set enable_bitmapscan = off; begin; select 'j=' || pg_backend_pid();`); const jp = await said(j, 'j');
+      j.send(`select billing.plan_link_names_trim(); commit;`); await blocked(jp);
+      z.end('commit;'); j.end(''); o.end('');
+      await Promise.all([z.done, j.done, o.done]);
+      is(`${j.code} ${o.code} ${(j.err + o.err).includes('deadlock')}`, '0 0 false');
+    } finally { await Promise.all([z.stop(), j.stop(), o.stop()]); }
+  },
+  'an account is deleted while the name job runs: no deadlock': async () => {
+    const a = person();
+    const lo = '00000000-0000-4000-8000-000000000002', hi = 'ffffffff-ffff-4fff-8fff-fffffffffffe';
+    for (const id of [lo, hi]) { links.push(id); sql(`${as(admin)} select public.admin_link_make('${id}', 'Race', 'home', 6, 7)`); }
+    // lo: cancelled long ago (its name goes); hi: claimed, its time over (to be marked)
+    sql(`update billing.plan_links set claimed_at = now() - interval '200 days', link_by = now() - interval '170 days', claimed_by = ${acct(a)},
+           cancelled_at = now() - interval '100 days', cancelled_by = '${admin}', cancel_reason = 'admin' where id = '${lo}';
+      update billing.plan_links set claimed_at = now() - interval '40 days', link_by = now() - interval '10 days', claimed_by = ${acct(a)} where id = '${hi}'; select 1`);
+    const z = session(), j = session(), o = session();
+    const blocked = async (pid) => { for (const end = Date.now() + STEP_MS; Date.now() < end; await wait(20)) if (sql(`select cardinality(pg_blocking_pids(${pid})) > 0`) === 't') return; throw new Error('never waited'); };
+    try {
+      z.send(`begin; select 1 from billing.plan_links where id = '${lo}' for update; select 'z=' || 1;`); await said(z, 'z');
+      o.send(`begin; ${as(a)} select 'o=' || pg_backend_pid();`); const op = await said(o, 'o');
+      o.send(`select public.api_account_delete(); commit;`); await blocked(op);
+      j.send(`begin; select 'j=' || pg_backend_pid();`); const jp = await said(j, 'j');
       j.send(`select billing.plan_link_names_trim(); commit;`); await blocked(jp);
       z.end('commit;'); j.end(''); o.end('');
       await Promise.all([z.done, j.done, o.done]);

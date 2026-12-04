@@ -34,7 +34,7 @@ begin
   return t;
 end $$;
 create function pg_temp.claim(p text, t text) returns text language plpgsql as $$
-begin perform pg_temp.as_user(pg_temp.u(p)); return public.api_plan_link_claim(t)->>'result'; end $$;
+begin perform pg_temp.as_user(pg_temp.u(p)); return public.api_plan_link_claim(t, pg_temp.u(p))->>'result'; end $$;
 create function pg_temp.lid(t text) returns uuid language sql as $$ select id from billing.plan_links where token_hash = extensions.digest(t, 'sha256') $$;
 create function pg_temp.row1(t text) returns jsonb language plpgsql as $$
 begin perform pg_temp.as_user(pg_temp.u('admin'));
@@ -54,8 +54,8 @@ begin
     perform pg_temp.fails('1 nobody: ' || f, 'select ' || f, '42501 not allowed');
     perform pg_temp.ok('1 anon has no right to ' || f, not has_function_privilege('anon', (select p.oid from pg_proc p where p.proname = split_part(split_part(f, '.', 2), '(', 1)), 'execute'));
   end loop;
-  perform pg_temp.fails('1 a claim signed out', 'select public.api_plan_link_claim(''x'')', '42501 sign in first');
-  perform pg_temp.ok('1 anon may not claim', not has_function_privilege('anon', 'public.api_plan_link_claim(text)', 'execute'));
+  perform pg_temp.fails('1 a claim signed out', 'select public.api_plan_link_claim(''x'', null)', '42501 sign in first');
+  perform pg_temp.ok('1 anon may not claim', not has_function_privilege('anon', 'public.api_plan_link_claim(text, uuid)', 'execute'));
   perform pg_temp.ok('1 anon may read one link', has_function_privilege('anon', 'public.api_plan_link(text)', 'execute'));
   perform pg_temp.ok('1 no one reaches the tables', not exists (
     select 1 from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['billing.plan_links', 'private.admin_actions', 'private.plan_link_misses']) t,
@@ -116,7 +116,7 @@ begin
   update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', t, 'x', 1) where id = pg_temp.u('a');
   perform pg_temp.as_user(pg_temp.u('a'));
   set local role authenticated;
-  s := public.api_plan_link_claim(t);
+  s := public.api_plan_link_claim(t, auth.uid());
   reset role;
   perform pg_temp.eq('3 an inverter by the end of the 30th day', s->>'by', to_jsonb(((date_trunc('day', (now() + interval '30 days') at time zone 'Africa/Johannesburg') + interval '1 day') at time zone 'Africa/Johannesburg') - interval '1 second')#>>'{}');
   perform pg_temp.eq('3 claimed', (s - 'by' - 'time_zone')::text, '{"plan": "family", "months": 6, "places": 5, "result": "claimed", "ends_at": null, "started": false, "plan_name": "Family"}');
@@ -649,13 +649,53 @@ begin
   perform pg_temp.eq('7h5 not told after that plan', pg_temp.state('h5')->>'plan_link_over', 'false');
 end $$;
 
+-- 7i. the third round
+do $$
+declare t text; acc uuid; inv uuid; lg uuid;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['i1', 'i2']) n;
+  -- 1 the screen named another account: nothing spent, cleared or counted
+  t := pg_temp.make();
+  update auth.users set raw_user_meta_data = jsonb_build_object('plan_link', billing.plan_link_seal(pg_temp.lid(t), 'pl-i1@links.test')) where id = pg_temp.u('i1');
+  perform pg_temp.as_user(pg_temp.u('i1'));
+  perform pg_temp.eq('7i1 another account', public.api_plan_link_claim(t, pg_temp.u('i2'))->>'result', 'other_account');
+  perform pg_temp.eq('7i1 nor with no account named', public.api_plan_link_claim(t, null)->>'result', 'other_account');
+  perform pg_temp.eq('7i1 nor by a seal', public.api_plan_link_claim((select raw_user_meta_data->>'plan_link' from auth.users where id = pg_temp.u('i1')), pg_temp.u('i2'))->>'result', 'other_account');
+  perform pg_temp.eq('7i1 nor a wrong one counted', public.api_plan_link_claim('x', pg_temp.u('i2'))->>'result' || (select count(*) from private.plan_link_misses where user_id = pg_temp.u('i1')), 'other_account0');
+  perform pg_temp.ok('7i1 the link open, the seal there', public.api_plan_link(t)->>'status' = 'open' and (select raw_user_meta_data ? 'plan_link' from auth.users where id = pg_temp.u('i1')));
+  -- 3 a payment still open: nothing said until it is answered
+  t := pg_temp.make(); acc := pg_temp.acct(pg_temp.u('i1'));
+  perform pg_temp.eq('7i3 claimed', pg_temp.claim('i1', t), 'claimed');
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 minute' where id = pg_temp.lid(t);
+  perform pg_temp.eq('7i3 a payment open: not told', pg_temp.state('i1')->>'plan_link_over', 'false');
+  update billing.payment_attempts set status = 'failed' where invoice = inv;
+  perform pg_temp.eq('7i3 answered: told', pg_temp.state('i1')->>'plan_link_over', 'true');
+  -- 5 held past the end by an inverter: the windows start when it goes
+  t := pg_temp.make(); acc := pg_temp.acct(pg_temp.u('i2'));
+  insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000310'), now() - interval '1 day');
+  perform pg_temp.eq('7i5 claimed', pg_temp.claim('i2', t), 'claimed');
+  perform pg_temp.linkup(pg_temp.u('i2'), 'pl-i2@mail.test', '{991000411}');
+  update billing.plan_links set claimed_at = now() - interval '130 days', link_by = now() - interval '100 days' where id = pg_temp.lid(t);
+  lg := (select id from plants.logins where account = acc);
+  perform plants.list_seen(lg, '[]', now(), 'relink');
+  perform pg_temp.eq('7i5 over now', pg_temp.row1(t)->>'status', 'expired');
+  perform pg_temp.eq('7i5 told, though link_by is 100 days back', pg_temp.state('i2')->>'plan_link_over', 'true');
+  perform billing.plan_link_names_trim();
+  perform pg_temp.eq('7i5 its name stays 90 days from now', coalesce(pg_temp.row1(t)->>'name', 'no name'), 'Test person');
+  update billing.plan_links set lapsed_at = now() - interval '91 days' where id = pg_temp.lid(t);
+  perform billing.plan_link_names_trim();
+  perform pg_temp.eq('7i5 then goes', coalesce(pg_temp.row1(t)->>'name', 'no name'), 'no name');
+end $$;
+
 -- 7. a protected household: refused, the link not spent
 do $$
 declare t text := pg_temp.make(); u uuid := ('d0adadfe' || substr(gen_random_uuid()::text, 9))::uuid;
 begin
   insert into auth.users (id, email, created_at) values (u, 'pl-protected@links.test', now());
   perform pg_temp.as_user(u);
-  perform pg_temp.eq('7 protected', public.api_plan_link_claim(t)->>'result', 'refused');
+  perform pg_temp.eq('7 protected', public.api_plan_link_claim(t, u)->>'result', 'refused');
   perform pg_temp.eq('7 still open', public.api_plan_link(t)->>'status', 'open');
 end $$;
 

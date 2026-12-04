@@ -203,9 +203,13 @@ $$;
 create function billing.plan_link_seen(p_account uuid)
 returns void language sql security definer set search_path = '' as $$
   update billing.plan_links l
-     set linked_plants = (select array_agg(x order by x) from billing.linked_plants(p_account) x
-                           where l.link_by > clock_timestamp() or x = any (l.linked_plants))
-   where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null and l.lapsed_at is null
+     set linked_plants = n.left_of,
+         -- held past its end by an inverter that is gone now: over from now
+         lapsed_at = case when n.left_of is null and l.link_by <= clock_timestamp() then clock_timestamp() end
+    from (select o.id, (select array_agg(x order by x) from billing.linked_plants(p_account) x
+                         where o.link_by > clock_timestamp() or x = any (o.linked_plants)) as left_of
+            from billing.plan_links o where o.claimed_by = p_account) n
+   where n.id = l.id and l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null and l.lapsed_at is null
      and (l.link_by > clock_timestamp() or l.linked_plants is not null)
 $$;
 
@@ -223,7 +227,8 @@ returns boolean language sql volatile set search_path = billing, pg_temp as $$
   select exists (select 1 from billing.plan_links l where l.claimed_by = p_account and l.started_at is null and l.cancelled_at is null
                     and l.told_at is null and l.linked_plants is null and l.link_by <= clock_timestamp()
                     -- not months later, after a plan they had meanwhile
-                    and l.link_by > clock_timestamp() - interval '30 days')
+                    and coalesce(l.lapsed_at, l.link_by) > clock_timestamp() - interval '30 days')
+     and not billing.try_open(p_account)                  -- a payment may still be answered: it decides what is said
      and not billing.plan_link_waiting(p_account)
      and (billing.account_status(p_account, now())).state not in ('active', 'past_due')
 $$;
@@ -297,7 +302,13 @@ returns int language plpgsql security definer set search_path = billing, pg_temp
 declare n int;
 begin
   if not private.jobs_on() then return 0; end if;   -- a restored copy changes nothing (0339)
-  -- in id order, as every other that locks more than one
+  -- everything both updates may touch, in id order, before either (as every other that locks more than one)
+  perform 1 from billing.plan_links
+   where started_at is null
+     and ((claimed_at is not null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp())
+          or (name is not null and (cancelled_at < p_at - interval '90 days'
+                                    or cancelled_at is null and linked_plants is null and coalesce(lapsed_at, link_by, expires_at) < p_at - interval '90 days')))
+   order by id for update;
   update billing.plan_links set lapsed_at = link_by, start_error = null where id in (
     select id from billing.plan_links
      where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp()
@@ -307,7 +318,7 @@ begin
     select id from billing.plan_links
      where name is not null and started_at is null
        and (cancelled_at < p_at - interval '90 days'
-            or cancelled_at is null and linked_plants is null and coalesce(link_by, expires_at) < p_at - interval '90 days')
+            or cancelled_at is null and linked_plants is null and coalesce(lapsed_at, link_by, expires_at) < p_at - interval '90 days')
      order by id for update);
   get diagnostics n = row_count;
   return n;
@@ -340,7 +351,9 @@ create function billing.plan_link_forget()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   update billing.plan_links set name = null, claimed_by = null
-   where id in (select id from billing.plan_links where claimed_by = old.id order by id for update);
+   where id in (select id from billing.plan_links where claimed_by = old.id
+                   or grant_id in (select g.id from billing.grants g where g.account = old.id) order by id for update)
+     and claimed_by = old.id;
   return old;
 end $$;
 create trigger accounts_plan_link_forget before delete on billing.accounts
@@ -397,7 +410,8 @@ end $$;
 -- Claims it for the signed-in account. Every answer is a result, never an error: a wrong try is kept.
 -- claimed, yours; unknown, used, cancelled, expired: no plan on this link; paid, has_plan, has_link,
 -- payment_open, refused, too_many_tries: not this account now, the link is not spent.
-create function public.api_plan_link_claim(p_token text)
+-- p_user: the account the screen named. Signed in as another by now: nothing is spent or cleared (other_account).
+create function public.api_plan_link_claim(p_token text, p_user uuid)
 returns jsonb language plpgsql security definer set search_path = billing, pg_temp as $$
 declare
   uid uuid := auth.uid();
@@ -405,6 +419,7 @@ declare
   l billing.plan_links;
   r text;
 begin
+  if uid is not null and p_user is distinct from uid then return jsonb_build_object('result', 'other_account'); end if;
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
@@ -1193,11 +1208,11 @@ revoke all on function private.admin_actions_keep(), private.admin_note(text, uu
   billing.plan_link_waiting(uuid), billing.plan_link_of(uuid), billing.plan_link_lapse(uuid, timestamptz), billing.plan_link_seen(uuid), billing.plan_link_end(uuid, timestamptz, text), billing.plan_link_over(uuid), billing.plan_link_told(uuid),
   billing.plan_link_make(uuid, text, text, int, int, uuid), billing.ever_paid(uuid), billing.plan_link_start(uuid, timestamptz, boolean),
   billing.plan_link_refusal(uuid, billing.plan_links), billing.plan_link_names_trim(timestamptz), billing.plan_link_forget() from public, anon, authenticated, service_role;
-revoke all on function public.api_plan_link(text), public.api_plan_link_seal(text, text), public.api_plan_link_claim(text), public.api_plan_link_told(), public.admin_links(text, int, timestamptz),
+revoke all on function public.api_plan_link(text), public.api_plan_link_seal(text, text), public.api_plan_link_claim(text, uuid), public.api_plan_link_told(), public.admin_links(text, int, timestamptz),
   public.admin_link_make(uuid, text, text, int, int), public.admin_link_again(uuid, uuid, text), public.admin_link_copy(uuid), public.admin_link_cancel(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.api_plan_link(text), public.api_plan_link_seal(text, text) to anon, authenticated;
-grant execute on function public.api_plan_link_claim(text), public.api_plan_link_told(), public.admin_links(text, int, timestamptz),
+grant execute on function public.api_plan_link_claim(text, uuid), public.api_plan_link_told(), public.admin_links(text, int, timestamptz),
   public.admin_link_make(uuid, text, text, int, int), public.admin_link_again(uuid, uuid, text), public.admin_link_copy(uuid), public.admin_link_cancel(uuid) to authenticated;
 
 -- the job: run as postgres, where pg_cron is

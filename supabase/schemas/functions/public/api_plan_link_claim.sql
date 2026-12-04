@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.api_plan_link_claim(p_token text)
+CREATE OR REPLACE FUNCTION public.api_plan_link_claim(p_token text, p_user uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -10,6 +10,7 @@ declare
   l billing.plan_links;
   r text;
 begin
+  if uid is not null and p_user is distinct from uid then return jsonb_build_object('result', 'other_account'); end if;
   acc := billing.account_of(uid);          -- 42501 when signed out
   perform pg_advisory_xact_lock_shared(3, 0);
   perform billing.lock_account(acc);
