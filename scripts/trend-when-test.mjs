@@ -30,6 +30,11 @@ eq('leap day', trendWhen('year', { none: true, why: 'no-day' }, '2028-02-29', SA
 eq('an answer from before 0299', trendWhen('week', { pv: {} }, day, SA), null);
 eq('no trends yet', trendWhen('week', null, day, SA), null);
 eq('lifetime has none', trendWhen('lifetime', at('2026-11-29T21:23:06+02:00'), day, SA), null);
+// SOLAR-792: no rows on the matching day: finished days only, to the day before it (cut = its last second)
+const days = (iso) => ({ cut: Date.parse(iso) / 1000, days: true });
+eq('year, whole days', trendWhen('year', days('2025-12-04T23:59:59+02:00'), '2026-12-05', SA), 'Last year up to 4 Dec 2025');
+eq('month, whole days', trendWhen('month', days('2026-11-04T23:59:59+02:00'), '2026-12-05', SA), 'Last month up to 4 Nov');
+eq('week, whole days', trendWhen('week', days('2026-11-26T23:59:59+02:00'), '2026-12-03', SA), 'Last week up to Thu');
 if (bad) { console.error(bad + ' of ' + n + ' trend-when case(s) failed'); process.exit(1); }
 console.log('trend-when: ' + n + ' cases pass');
 process.exit(0);

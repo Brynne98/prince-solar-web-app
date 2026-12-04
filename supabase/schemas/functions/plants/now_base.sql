@@ -12,7 +12,8 @@ AS $function$
 --   mrow  this month's brand row when no day of this month before today has figures (a fresh
 --         link): the month then shows the larger of it and today, as before
 --   tr    each trend's finished days: this period's before today (cur), and the period before's
---         up to the matching day (prev, with ok: every one of them has figures)
+--         up to the matching day (prev, with ok: every one of them has figures; okc: every one of
+--         this period's has, SOLAR-792)
 --   days  the 29 days before p_day: date, 6 totals, 7 flows, measured
 declare
   d date := p_day;
@@ -52,7 +53,7 @@ begin
   -- D4's finished days: this period's before today, and the period before's up to the matching day
   -- (no such day before: 31 Oct has no 31 Sep)
   select jsonb_object_agg(t.k, case when t.pa is null then jsonb_build_object('pa', null)
-           else jsonb_build_object('pa', t.pa, 'ok', p.n >= t.pa - t.ps,
+           else jsonb_build_object('pa', t.pa, 'ok', p.n >= t.pa - t.ps, 'okc', c.n >= d - t.cs,
                   'cur', jsonb_build_array(c.pv, c.load, c.imp), 'prev', jsonb_build_array(p.pv, p.load, p.imp)) end)
     into tr
     from (select x.k, x.cs, x.ps, case when x.k in ('today', 'week') or extract(day from x.back) = extract(day from d) then x.back end as pa
