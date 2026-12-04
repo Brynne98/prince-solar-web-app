@@ -265,7 +265,8 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
   // above sums only the rest, so its row is marked partial: recover replaces it
   // from the inverters' own uploads, where it would skip a whole row (SOLAR-296).
   const plantIds = [...new Set(readings.map((r) => r.plant_id as number))];
-  const short = new Set(perInv.filter(noAnchor).map((f) => Number(f.inv.plantId)));
+  // An inverter whose battery, grid or load call failed holds old watts: partial too (SOLAR-788)
+  const short = new Set(perInv.filter((f) => noAnchor(f) || brand.heldPower(f)).map((f) => Number(f.inv.plantId)));
   const agg = plantIds.map((plantId) => ({
     plant_id: plantId,
     ...brand.aggregate(readings.filter((r) => r.plant_id === plantId)),

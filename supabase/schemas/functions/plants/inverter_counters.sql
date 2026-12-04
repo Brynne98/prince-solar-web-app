@@ -1,0 +1,53 @@
+CREATE OR REPLACE FUNCTION plants.inverter_counters(p_plant bigint, p_from bigint)
+ RETURNS TABLE(chg double precision, dischg double precision, life double precision[])
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- SOLAR-789: the inverters' own kWh counters, summed per inverter, never netted across them
+  -- (parallel inverters can charge and discharge at once; a sum of plant minutes nets that away).
+  --   chg, dischg  today's battery in and out: each inverter's newest row since p_from (the plant's
+  --                midnight), as the brand's day rows sum them, so today matches the finished days;
+  --                null unless every inverter has a row today (a partial sum is worse than the minutes')
+  --   life         lifetime pv, load, imp, exp, chg, dischg: each inverter's newest row however old,
+  --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
+  with inv as (select i.sn from public.plant_inverters(p_plant) i),
+  x as (
+    select t.c, t.d, coalesce(l.pv, o.pv) as pv, coalesce(l.ld, o.ld) as ld, coalesce(l.imp, o.imp) as imp,
+           coalesce(l.ex, o.ex) as ex, coalesce(l.lc, o.lc) as lc, coalesce(l.lx, o.lx) as lx
+      from inv
+      left join lateral (
+        select r.batt_chg_today_kwh as c, r.batt_dischg_today_kwh as d from public.readings r
+         where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from
+           and r.batt_chg_today_kwh is not null and r.batt_dischg_today_kwh is not null
+         order by r.ts desc limit 1) t on true
+      -- the newest row: today's (the usual case opens today's rows only), else however old, asked
+      -- only when today has none
+      left join lateral (
+        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
+               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+          from public.readings r
+         where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
+         order by r.ts desc limit 1) l on true
+      left join lateral (
+        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
+               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+          from public.readings r
+         where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
+         order by r.ts desc limit 1) o on true
+  ),
+  -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
+  s as (
+    select count(*) as n,
+           case when count(x.c) = count(*) then sum(x.c) end as c, case when count(x.d) = count(*) then sum(x.d) end as d,
+           case when count(x.pv) = count(*) then sum(x.pv) end as pv, case when count(x.ld) = count(*) then sum(x.ld) end as ld,
+           case when count(x.imp) = count(*) then sum(x.imp) end as imp, case when count(x.ex) = count(*) then sum(x.ex) end as ex,
+           case when count(x.lc) = count(*) then sum(x.lc) end as lc, case when count(x.lx) = count(*) then sum(x.lx) end as lx
+      from x)
+  select s.c, s.d,
+         case when s.n > 0 and s.pv is not null then
+           array[s.pv, s.ld, s.imp * coalesce(g.k, 1), s.ex * coalesce(g.k, 1), s.lc, s.lx] end
+    from s
+    -- grid x the CT scale (the one rule, q_grid_feed_scale), asked only when there is a lifetime grid to scale
+    left join lateral (select public.q_grid_feed_scale(p_plant) as k where s.imp is not null or s.ex is not null) g on true
+$function$;

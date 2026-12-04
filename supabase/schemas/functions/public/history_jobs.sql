@@ -18,6 +18,7 @@ begin
     when 'totals'    then to_jsonb(history.bank_totals((p_args->>'id')::bigint, (p_args->>'claim')::uuid, p_args->'rows'))
     when 'has_extras' then to_jsonb(history.has_extras((p_args->>'plant')::bigint, (p_args->>'day')::date))
     when 'check'     then history.check_queue()
+    when 'day_months' then history.day_months((p_args->>'plant')::bigint)
     when 'totals_now' then to_jsonb(history.totals_now((p_args->>'plant')::bigint))
     when 'trim_plants' then coalesce((select jsonb_agg(p.id order by p.id) from plants.plant_info p), '[]')
     when 'stuck'     then history.stuck()

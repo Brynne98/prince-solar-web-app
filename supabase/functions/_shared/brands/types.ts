@@ -129,6 +129,8 @@ export interface Brand {
   anchored(f: Fetched): boolean;
   /** which parts of a non-carried read did not arrive (shown in the poll log) */
   missingParts(f: Fetched): string[];
+  /** a power reading this minute is the last one held, as a call failed: the minute is partial (SOLAR-788) */
+  heldPower(f: Fetched): boolean;
   /** a reading looks like a grid outage */
   outage(row: Record<string, unknown>): string | null;
   readingRow(f: Fetched, ts: number, tz: string): Record<string, unknown>;
@@ -152,6 +154,8 @@ export interface Brand {
 /** One minute of the plant from its inverters' history (all of them summed). */
 export type SpineRow = {
   pv_w: number | null; load_w: number | null; batt_w: number | null; grid_w: number | null; soc: number | null;
+  /** batt_w is worked out from the balance (pv + grid - load), not the brand's own reading (SOLAR-787) */
+  batt_calc: boolean;
 };
 /** How the brand's plant feed scales against our own sums. */
 export type FeedScale = { pv: number; batt: number; grid: number; load: number };
@@ -168,7 +172,8 @@ export interface BrandHistory {
   /** inverter_history rows from either day shape, at the local day's clock (SOLAR-686 H20) */
   historyRows(day: any, clock: DayClock): Record<string, unknown>[];
   /** the plant's minute spine from its inverters' days: 1380, 1440 or 1500 minutes */
-  plantSpine(days: any[], clock: DayClock): Map<number, SpineRow>;
+  /** positiveMeans: the plant's stored battery sign (plant_config.batt_positive_means), for a brand battery series */
+  plantSpine(days: any[], clock: DayClock, positiveMeans?: string | null): Map<number, SpineRow>;
   /** the plant's own day feed (5-minute buckets), null when the brand has none */
   plantDay(acc: Account, id: VendorPlantId, day: string): Promise<any | null>;
   /** scale of the plant feed against our own buckets */

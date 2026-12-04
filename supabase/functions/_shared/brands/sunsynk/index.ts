@@ -6,7 +6,7 @@ import {
   SHARE_USERNAME, throttledCounts, tokenLogin,
 } from "./api.ts";
 import { aggregate, DEFAULT_BATT_POSITIVE_MEANS, extractMeta, extractStrings } from "./extract.ts";
-import { anchored, fetchInverter, missingParts, outageSignal, readingRow, todayTemps, type Fetched } from "./realtime.ts";
+import { anchored, fetchInverter, heldPower, missingParts, outageSignal, readingRow, todayTemps, type Fetched } from "./realtime.ts";
 import { fetchInverterDay, fetchInverterExtras, historyRows, plantSpine } from "./invhistory.ts";
 import { bucketizeAgg, calibrateFeedScale, fetchMonthRows, fetchYearRows, plantFeedForDay } from "./plantfeed.ts";
 
@@ -39,6 +39,7 @@ export const sunsynk: Brand = {
   readNow: (inv, acc, ts, o) => fetchInverter(inv, acc, ts, o.sign, o.offGrid),
   anchored: (x) => anchored(f(x)),
   missingParts: (x) => missingParts(f(x)),
+  heldPower: (x) => heldPower(f(x)),
   outage: (row) => outageSignal(row),
   readingRow: (x, ts, tz) => readingRow(f(x), ts, tz),
   stringRows: (x) => extractStrings(x.inv, f(x).raw),

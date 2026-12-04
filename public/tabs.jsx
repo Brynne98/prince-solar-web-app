@@ -347,7 +347,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const when = trendWhen(period, tr, plantDayNow(tz), tz);
   const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : when + ': ' + fmt(t.prev);
   const kwh = (v) => fmtEnergyParts(v).join(' ');
-  const nGen = note(tGen, kwh), nCon = note(tCon, kwh), nImp = note(tImp, kwh), nSaved = note(tSaved, fmtRandSmart);
+  // Lifetime here splits the days it has rows for, not the inverters' own totals: from when (SOLAR-789)
+  const lifeFrom = period === 'lifetime' ? lifetimeStart(figs(snap)?.since) : null;
+  const nGen = note(tGen, kwh) || lifeFrom, nCon = note(tCon, kwh) || lifeFrom, nImp = note(tImp, kwh) || lifeFrom, nSaved = note(tSaved, fmtRandSmart);
   const nSuff = note(tSuff, (v) => Math.round(v) + '%');
 
   // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309)
@@ -511,8 +513,10 @@ const figs = (snap) => snap.state?.figures || null;
 // dash (Brynne, SOLAR-753); independence stays a dash. Until when: App's todayZeroUntil.
 const todayZero = (snap) => serverClock.now() < (snap.todayZeroUntil || 0);
 const todayAgg = (snap) => (todayZero(snap) ? { ...snap.aggregate, pvToday: 0, loadToday: 0, gridFromToday: 0, gridToToday: 0, savedToday: 0 } : snap.aggregate);
-// a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer
-const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, figs(snap)?.[k]?.[key] ?? null]));
+// a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer. The
+// Lifetime tile's is the inverters' own counters when the server has them (lifetime.own, SOLAR-789)
+const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k =>
+  [k, (k === 'lifetime' ? figs(snap)?.lifetime?.own?.[key] : null) ?? figs(snap)?.[k]?.[key] ?? null]));
 const FIG_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
 const FLOW_KEYS = ['pvHome', 'pvBatt', 'pvGrid', 'battHome', 'battGrid', 'gridHome', 'gridBatt'];
 // The last 30 days, today last: { date, pv … dischg, flows, measured }; null until the answer
@@ -541,8 +545,13 @@ function lifetimeSince(since, earliest) {
 // The Lifetime tile's (?): the inverters' own totals (Equipment) count from their install,
 // so they can be larger (SOLAR-675).
 function lifetimeInfo(since) {
-  return since ? 'History here starts ' + dayText(since.slice(0, 7) + '-01', { month: 'short', year: 'numeric' }) + '. Each inverter’s total counts from its own install.' : null;
+  return since ? lifetimeStart(since) + ' Each inverter’s total counts from its own install.' : null;
 }
+const lifetimeStart = (since) => since ? 'History here starts ' + dayText(since.slice(0, 7) + '-01', { month: 'short', year: 'numeric' }) + '.' : null;
+// The Lifetime tile's second line and (?): no since line on the inverters' own counters (SOLAR-789)
+const lifetimeLines = (snap, earliest, key) => figs(snap)?.lifetime?.own?.[key] != null
+  ? [null, false, 'Each inverter’s own total since it was installed.']
+  : [lifetimeSince(figs(snap)?.since, earliest), false, lifetimeInfo(figs(snap)?.since)];
 
 // The day's flows from its 5-minute points, worked out once so Solar, Home and Grid show the
 // same number for the same flow (SOLAR-332; each card used to scale its own estimate to its
@@ -1190,7 +1199,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, lifetimeSince(figs(snap)?.since, earliest), false, lifetimeInfo(figs(snap)?.since))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'pv'))}
       </div>
 
       <Card id="solar-day">
@@ -1276,7 +1285,7 @@ function HomeTab({ snap, today, refreshKey }) {
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, lifetimeSince(figs(snap)?.since, earliest), false, lifetimeInfo(figs(snap)?.since))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'load'))}
       </div>
 
       <Card id="home-day">
@@ -1417,7 +1426,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, lifetimeSince(figs(snap)?.since, earliest), false, lifetimeInfo(figs(snap)?.since))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'imp'))}
       </div>
 
       <Card id="grid-day" className="grid-day">

@@ -227,12 +227,13 @@ function withInverters(snap, list) {
     .map(i => from == null || (i.readAt != null && i.readAt >= from) ? i
       : { ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null,
           strings: i.strings.map(x => ({ ...x, today: null })) });
-  const n = invs.length || 1;
+  // battery volts: the mean of the inverters that read one (SOLAR-788)
+  const withVolts = invs.filter((x) => Number(x.battVolt) > 0);
   const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
   const gf = invs.find((x) => x.gridFreq > 0);
   const r1 = (v) => Math.round(v * 10) / 10; // 1-decimal (kills float-sum artifacts like 18.29999)
   return { ...snap, inverters: invs, aggregate: { ...snap.aggregate,
-    battVoltage: r1(sum((x) => x.battVolt) / n),
+    battVoltage: withVolts.length ? r1(withVolts.reduce((a, x) => a + Number(x.battVolt), 0) / withVolts.length) : 0,
     battCurrent: r1(sum((x) => x.battCurrent)),
     battChgTotal: r1(sum((x) => x.chgTotal)),
     battDischgTotal: r1(sum((x) => x.dischgTotal)),
