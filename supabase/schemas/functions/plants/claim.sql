@@ -26,7 +26,8 @@ begin
     update plants.claims set plant_name = coalesce(p_name, plant_name) where plant = pid;
     return pid;
   end if;
-  if st.state = 'ended' and not billing.has_route(p_account, pid, false) then
+  if st.state = 'ended' and not billing.has_route(p_account, pid, false)
+     and not billing.plan_link_waiting(p_account) then                                          -- 0346
     raise exception 'no plant can be added without a plan' using errcode = '22023';
   end if;
   insert into plants.claims (plant, account, claimed_at, plant_name) values (pid, p_account, p_at, p_name);
@@ -34,5 +35,6 @@ begin
   update billing.accounts set version = version + 1 where id = p_account;
   perform billing.log_event(p_account, p_at, p_actor, 'claim_plant', jsonb_build_object('state', st.state),
                             jsonb_build_object('plant', pid, 'name', p_name));
+  perform billing.plan_link_start(p_account, p_at, true);                                        -- 0346
   return pid;
 end $function$;

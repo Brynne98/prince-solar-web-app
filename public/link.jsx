@@ -23,7 +23,7 @@ import { BusyButton, Segmented, plantLabel } from './components.jsx';
 import { fetchAccountState, fetchPlanQuote, saveChosenPlants } from './data.jsx';
 import { sb } from './sb.js';
 import { pageClock } from './plant-store.mjs';
-const withTimeout = (call, ms) => Promise.race([call,
+export const withTimeout = (call, ms) => Promise.race([call,
   new Promise(r => setTimeout(() => r({ data: null, error: { message: 'timed out' } }), ms))]);
 // A POST to one of our Edge Functions as the signed-in user: [response, its JSON or {}]. x-app-version:
 // a crash a cached old copy of the app causes is not mailed (errors.ts, SOLAR-711).
@@ -95,6 +95,7 @@ export function useLinkStatus() {
 
 export async function linkSunsynk(username, password) {
   const [res, body] = await edgePost('link', { username, password });
+  if (res.status === 409 && accountNow()?.plan_link) throw new Error(AccountText.logins.oneLoginLink);
   if (!res.ok) throw new Error(LINK_ERRORS[body.error] || 'Couldn’t connect to SunSynk. Check the login and try again.');
   window.track('plant_linked');
   return body;

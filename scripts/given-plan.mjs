@@ -2,8 +2,8 @@
 // A free plan for one account, by email (SOLAR-767): billing.given_plan does it and logs it.
 // Dry run unless --write is there: it reads only, and prints what would change.
 //
-//   node scripts/given-plan.mjs give   <email> --months 6|12 [--places 5] [--reason "launch tester"] --live
-//   node scripts/given-plan.mjs extend <email> --months 6|12 --live      from its end, at most 13 months from today
+//   node scripts/given-plan.mjs give   <email> --months 3|6|12 [--places 5] [--reason "launch tester"] --live
+//   node scripts/given-plan.mjs extend <email> --months 3|6|12 --live      from its end, at most 13 months from today
 //   node scripts/given-plan.mjs end    <email> --live                    now: readings stop, history kept 30 days
 //
 // The owner signs up first. --live is the linked project named below, through the Supabase CLI;
@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 
 const PROJECT = 'pmakzojwhouamawgszrc';
-const USAGE = 'given-plan.mjs give|extend|end <email> [--months 6|12] [--places 2|5] [--reason text] --live|--local [--write]';
+const USAGE = 'given-plan.mjs give|extend|end <email> [--months 3|6|12] [--places 2|5] [--reason text] --live|--local [--write]';
 const stop = (why) => { console.error(why); process.exit(1); };
 
 let args;
@@ -23,7 +23,7 @@ try {
 const { values: v, positionals: [action, email, ...more] } = args;
 if (!['give', 'extend', 'end'].includes(action) || !email || more.length || !!v.live === !!v.local) stop(USAGE);
 if (!/^[^\s'"\\@]+@[^\s'"\\@]+\.[^\s'"\\@]+$/.test(email)) stop('that is not an email');
-if (action === 'end' ? v.months : !['6', '12'].includes(v.months)) stop(action === 'end' ? 'end takes no --months' : '--months 6 or --months 12');
+if (action === 'end' ? v.months : !['3', '6', '12'].includes(v.months)) stop(action === 'end' ? 'end takes no --months' : '--months 3, 6 or 12');
 if (action !== 'give' && v.places) stop('--places goes with give');
 if (v.places && !/^\d{1,2}$/.test(v.places)) stop('--places 2 or 5');
 

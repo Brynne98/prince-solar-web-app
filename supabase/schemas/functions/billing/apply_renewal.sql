@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION billing.apply_renewal(p_inv billing.invoices, p_at ti
 AS $function$
 declare dropped bigint[];
 begin
+  perform billing.plan_link_end(p_inv.account, p_at, 'paid');       -- 0346: a booked plan's first charge
   update billing.subscriptions
      set status = 'active', past_due_since = null, ended_at = null, price = p_inv.price, plan = p_inv.plan, interval = p_inv.interval,
          amount_minor = p_inv.plan_amount_minor, extra_place_minor = p_inv.extra_place_minor,

@@ -84,6 +84,7 @@ begin
           on conflict do nothing;
           perform billing.lock_account(acc);
           delete from plants.claims c where c.account = acc and c.plant = g.plant;
+          perform billing.plan_link_seen(acc);       -- 0346
           update billing.accounts set version = version + 1 where id = acc;
           perform billing.log_event(acc, p_at, 'share_gone', 'unclaim', null,
                                     jsonb_build_object('plants', jsonb_build_array(g.plant), 'closed', '[]'::jsonb));
@@ -102,5 +103,6 @@ begin
                                 jsonb_build_object('gone', to_jsonb(gone), 'new', to_jsonb(back)));
     end if;
   end if;
+  if l.account is not null then perform billing.plan_link_seen(l.account); end if;       -- 0346
   return jsonb_build_object('gone', to_jsonb(gone), 'new', to_jsonb(back), 'plants', listed);
 end $function$;

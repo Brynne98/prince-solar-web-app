@@ -30,6 +30,7 @@ begin
        and not billing.has_route(p_account, plant, false)
     returning plant)
   select coalesce(array_agg(plant order by plant), '{}') into closed from c;
+  perform billing.plan_link_seen(p_account);       -- 0346
   perform plants.bump(closed);
   unprotected := array(select x from unnest(closed) x
                         where not (billing.plant_state(x, p_at)->>'protected')::boolean);

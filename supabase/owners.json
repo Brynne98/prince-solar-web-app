@@ -103,6 +103,21 @@
    "part": "billing",
    "writers": []
   },
+  "billing.plan_links": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/billing/plan_link_start.sql",
+    "supabase/schemas/functions/billing/plan_link_lapse.sql",
+    "supabase/schemas/functions/billing/plan_link_end.sql",
+    "supabase/schemas/functions/billing/plan_link_seen.sql",
+    "supabase/schemas/functions/billing/plan_link_told.sql",
+    "supabase/schemas/functions/billing/plan_link_make.sql",
+    "supabase/schemas/functions/billing/plan_link_names_trim.sql",
+    "supabase/schemas/functions/billing/plan_link_forget.sql",
+    "supabase/schemas/functions/public/api_plan_link_claim.sql",
+    "supabase/schemas/functions/public/admin_link_cancel.sql"
+   ]
+  },
   "billing.plans": {
    "part": "billing",
    "writers": []
@@ -338,6 +353,18 @@
     "supabase/schemas/functions/public/plant_config_seed.sql"
    ]
   },
+  "private.admin_actions": {
+   "part": "accounts",
+   "writers": [
+    "supabase/schemas/functions/private/admin_note.sql"
+   ]
+  },
+  "private.admin_snapshot": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/private/admin_snapshot_take.sql"
+   ]
+  },
   "private.admins": {
    "part": "accounts",
    "writers": []
@@ -467,6 +494,12 @@
    "writers": [
     "supabase/schemas/functions/private/rollup_old_days.sql",
     "supabase/schemas/functions/private/split_partition.sql"
+   ]
+  },
+  "private.plan_link_misses": {
+   "part": "billing",
+   "writers": [
+    "supabase/schemas/functions/public/api_plan_link_claim.sql"
    ]
   },
   "private.plant_alert_state": {

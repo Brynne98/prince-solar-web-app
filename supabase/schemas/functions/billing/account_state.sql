@@ -75,7 +75,7 @@ begin
     'past_due_since', st.past_due_since,
     'plan_ends_at', st.plan_ends_at,
     'access_ended_at', st.access_ended_at,
-    'may_add_login', case st.state when 'ended' then false
+    'may_add_login', case st.state when 'ended' then login_count = 0 and billing.plan_link_waiting(p_account)   -- 0346
                                    when 'none' then login_count = 0
                                    when 'trialing' then login_count = 0
                                    else true end,
