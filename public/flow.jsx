@@ -10,7 +10,7 @@
 // width: upright is stacked, sideways is wide (SOLAR-550).
 import React from 'react';
 import { useChartSize } from './chart.jsx';
-import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts } from './components.jsx';
+import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts, gridWord } from './components.jsx';
 export function useFlowMobile(wall) {
   const q = wall ? '(orientation:portrait)' : '(max-width:900px)';
   const [mobile, setMobile] = React.useState(
@@ -101,12 +101,12 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
     // flows both ways: an export runs the animation back towards the grid and prints
     // negative (SOLAR-41), as a discharging battery does
     grid: hasGrid && { key: 'grid', label: 'Grid', color: C.grid, w: gridExport > 0 ? gridExport : gridImport,
-      val: gridExport > 0 ? -gridExport : gridImport, icon: 'bolt',
+      icon: 'bolt',
       reverse: gridExport > 0, off: gridOff, known: gridKnown,
       // on and idle is one line, so the Grid on foot below goes (SOLAR-91); off is the red
       // Grid off foot alone, so it is not said twice; no voltage read yet is Not known yet,
       // since the grid may be off (SOLAR-417)
-      state: gridOff ? null : gridExport > 0 ? 'Exporting' : gridImport > 0 ? 'Importing' : gridKnown ? 'On, not in use' : 'Not known yet',
+      state: gridOff ? null : gridWord(gridImport - gridExport) || (gridKnown ? 'On, not in use' : 'Not known yet'),
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', agg.gridFromToday], ['Exported', agg.gridToToday]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow, icon: 'home',

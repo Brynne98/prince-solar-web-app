@@ -14,7 +14,7 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtPower, shiftDate } from './components.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtPower, shiftDate } from './components.jsx';
 import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
@@ -633,7 +633,8 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     if (!cur) return (loading || (isToday && !dayData)) ? <span style={{ visibility: 'hidden' }}>{k === 'soc' ? '00%' : '000 W'}</span> : null;
     if (k === 'soc') return cur.soc != null ? cur.soc + '%' : null;
     const v = cur[k];
-    return v != null ? fmtPower(v) : null;
+    // grid with no sign (SOLAR-791): the line above or below zero says which way
+    return v != null ? fmtPower(k === 'grid' ? Math.abs(v) : v) : null;
   };
 
   // ---------------------------- DAY (power) ----------------------------
@@ -787,7 +788,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     const rows = [
       ['Solar', p.pv, C.pv, 'W'],
       ['Battery', p.batt, C.batt, 'W'], // + = the house is using it, − = charging
-      ['Grid', p.grid, C.grid, 'W'], // signed: − = exporting
+      ['Grid', p.grid, C.grid, 'G'], // no sign, the word says which way (SOLAR-791)
       ['Home', p.load, C.load, 'W'],
       ['Charge', p.soc, C.soc, '%'],
     ].filter((r, i) => has(['pv', 'batt', 'grid', 'load', 'soc'][i]));
@@ -797,7 +798,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
             marks them in the data if that ever wants surfacing again */}
         <div className="tip-time">{HM(p.t)}</div>
         {rows.map(([l, v, c, u]) => (
-          <TipRow key={l} color={c} label={l}>{u === 'W' ? fmtPower(v) : v + ' ' + u}</TipRow>
+          <TipRow key={l} color={c} label={l}>{u === 'W' ? fmtPower(v) : u === 'G' ? fmtGridPower(v) : v + ' ' + u}</TipRow>
         ))}
       </div>
     );
