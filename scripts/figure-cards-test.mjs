@@ -6,7 +6,7 @@
 import { browser, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayShares, dayTurned, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
+const { dayShares, dayTurned, withInverters, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -144,6 +144,16 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   }
   eq('LIFETIME keeps its since line', draw(SolarTab, turned()).find(e => e.props.label === 'LIFETIME').props.sub, 'since Sep 2026');
   Date.now = real;
+}
+// SOLAR-788: Equipment's battery voltage is the mean of the inverters that read one, not halved by one
+// that reads none
+{
+  const inv = (sn, voltage) => ({ sn, pv: { strings: [] }, output: {}, grid: {}, load: {}, battery: { voltage, current: 10 } });
+  const volts = (list) => withInverters({ state: {}, aggregate: {} }, list).aggregate.battVoltage;
+  eq('battery volts, both inverters read', volts([inv('A', 52.4), inv('B', 52.0)]), 52.2);
+  eq('battery volts, one inverter reads none', volts([inv('A', 52.4), inv('B', null)]), 52.4);
+  eq('battery volts, one inverter reads 0', volts([inv('A', 52.4), inv('B', 0)]), 52.4);
+  eq('battery volts, none read', volts([inv('A', null)]), 0);
 }
 console.log(`${n} card checks, ${bad} failed`);
 process.exit(bad ? 1 : 0);

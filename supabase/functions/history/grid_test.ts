@@ -12,6 +12,12 @@ Deno.test("a failed q_grid_feed_scale gives 1 and the error, not a throw", () =>
 Deno.test("a good lookup keeps its multiplier", () => {
   eq(gridScale({ data: 2, error: null }).gridMul, 2, "two inverters, one CT");
   eq(gridScale({ data: 2, error: null }).gridErr, undefined, "no error");
-  eq(gridScale({ data: null, error: null }).gridMul, 1, "null reads as 1");
   eq(gridScale({ data: 0, error: null }).gridMul, 1, "0 reads as 1");
+});
+
+Deno.test("SOLAR-788 a grid scale not known yet (no reading from a parallel plant) waits, not 1", () => {
+  const r = gridScale({ data: null, error: null });
+  eq(r.wait, true, "wait");
+  eq(gridScale({ data: 2, error: null }).wait, false, "known: no wait");
+  eq(gridScale({ data: null, error: { message: "x" } }).wait, false, "a failed lookup still writes (SOLAR-522)");
 });

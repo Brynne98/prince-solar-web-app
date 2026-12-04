@@ -21,9 +21,20 @@ begin
        and not carried
        and batt_soc between 1 and 100
   ),
+  -- each row against the other inverter's nearest row within 150 s, not the same second: two
+  -- 5-minute uploaders on different minutes never share one (SOLAR-788)
+  sns as (select distinct sn from r),
   p as (
     select abs(a.soc - b.soc) as ds, abs(a.v - b.v) as dv
-      from r a join r b on a.ts = b.ts and a.sn < b.sn
+      from r a
+      join sns o on o.sn > a.sn
+      cross join lateral (
+        select x.batt_soc as soc, x.batt_voltage_v as v
+          from public.readings x
+         where x.sn = o.sn and x.plant_id = p_plant and x.ts between a.ts - 150 and a.ts + 150
+           and not x.carried and x.batt_soc between 1 and 100
+         order by abs(x.ts - a.ts), x.ts
+         limit 1) b
   )
   select count(*),
          avg((ds <= 2 and coalesce(dv, 0) <= 1)::int),

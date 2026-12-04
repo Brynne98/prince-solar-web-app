@@ -14,10 +14,12 @@ const NIGHTLY_MONTHS = 2;
 const MAX_YEARS_BACK = 10;
 
 /** The grid multiplier from q_grid_feed_scale. A failed lookup gives 1 and the error, so the
- *  day rows are still written (SOLAR-522); the next run puts the right figure back. */
+ *  day rows are still written (SOLAR-522); the next run puts the right figure back. Null: a
+ *  parallel plant with no reading yet says nothing of which inverter holds the CT, so the step
+ *  waits for one rather than store Bought/Sold at a fraction (SOLAR-788). */
 export function gridScale(res: { data: unknown; error: { message: string } | null }) {
-  if (res.error) return { gridMul: 1, gridErr: `q_grid_feed_scale: ${res.error.message}` };
-  return { gridMul: Number(res.data ?? 1) || 1, gridErr: undefined };
+  if (res.error) return { gridMul: 1, gridErr: `q_grid_feed_scale: ${res.error.message}`, wait: false };
+  return { gridMul: Number(res.data ?? 1) || 1, gridErr: undefined, wait: res.data == null };
 }
 
 function localParts(tz: string, d = new Date()) {
@@ -30,7 +32,8 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   const h = brandOf(s.login.brand).history;
   // the brand counts grid only on CT-bearing inverters (the slave has none): scale it up so
   // these rows share the live grid tile's convention
-  const { gridMul, gridErr } = gridScale(await db.rpc("q_grid_feed_scale", { p_plant: s.plant }));
+  const { gridMul, gridErr, wait } = gridScale(await db.rpc("q_grid_feed_scale", { p_plant: s.plant }));
+  if (wait) return { result: "wait", note: "no reading yet: which inverter counts the grid is not known" };
   if (gridErr) noteError("grid_scale_failed", new Error(gridErr), { plant: s.plant, hourly: true });
   const now = localParts(s.timezone);
   const syncedAt = new Date().toISOString();

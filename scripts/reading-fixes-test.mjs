@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// SOLAR-788: the database part of the 4 Dec audit's small reading fixes. LOCAL database only, at
+// the newest migration (STATE_DB_URL, local-db.mjs). Made-up plants:
+//   1. grid scale: a two-inverter plant whose slave last read 4 days ago still scales x2; one with
+//      no reading yet gives null (the totals step waits); one inverter gives 1; three inverters
+//      that all count the grid give 1
+//   2. shared battery: two 5-minute inverters uploading 2 minutes apart, same charge and volts,
+//      are found sharing one bank
+//   3. strings: a 5-minute uploader also read every minute in between (the same upload again)
+//      counts the same kWh as without the repeats, so a repeat never counts twice
+// The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
+import fs from 'node:fs';
+import path from 'node:path';
+import { REPO, psql } from './local-db.mjs';
+
+const P0 = 788000000;
+const sql = (q) => psql(q, ['-At']);
+const made = [];
+const clean = () => {
+  const r = sql(`set session_replication_role = replica;
+    delete from public.readings where plant_id between ${P0} and ${P0 + 9};
+    delete from public.strings where plant_id between ${P0} and ${P0 + 9};
+    delete from private.inverters where plant_id between ${P0} and ${P0 + 9};
+    delete from public.plant_config where plant_id between ${P0} and ${P0 + 9};
+    ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
+  if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
+};
+const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed++; };
+
+clean();
+for (const t of ['readings', 'strings']) {
+  made.push(...must(sql(`select '${t}_d' || to_char(d, 'YYYYMMDD') from (
+      select (now() at time zone 'UTC')::date - g as d from generate_series(-1, 5) g) x
+    where private.ensure_day_partition('${t}', d)`), `${t} day tables`).split('\n').filter(Boolean));
+}
+const now = Math.floor(Date.now() / 1000);
+
+// 1. grid scale
+const G2 = P0 + 1, G0 = P0 + 2, G1 = P0 + 3, G3 = P0 + 4;
+must(sql(`
+  set session_replication_role = replica; -- made-up plants: past the guard that drops rows of a plant nobody has
+  insert into private.inverters (sn, plant_id) values
+    ('g2m', ${G2}), ('g2s', ${G2}), ('g0m', ${G0}), ('g0s', ${G0}), ('g1', ${G1}), ('g3a', ${G3}), ('g3b', ${G3}), ('g3c', ${G3});
+  insert into public.readings (plant_id, sn, ts, carried, grid_import_total_kwh) values
+    (${G2}, 'g2m', ${now - 120}, false, 340), (${G2}, 'g2s', ${now - 4 * 86400}, false, 0),
+    (${G1}, 'g1', ${now - 120}, false, 50),
+    (${G3}, 'g3a', ${now - 120}, false, 5000), (${G3}, 'g3b', ${now - 120}, false, 5100), (${G3}, 'g3c', ${now - 120}, false, 5200);`), 'grid setup');
+const scale = (p) => must(sql(`select coalesce(public.q_grid_feed_scale(${p})::text, 'null')`), `scale ${p}`);
+check(scale(G2) === '2', `parallel plant, slave quiet 4 days: x${scale(G2)} (want x2)`);
+check(scale(G0) === 'null', `parallel plant, no reading yet: ${scale(G0)} (want null: wait)`);
+check(scale(G1) === '1', `one inverter: x${scale(G1)}`);
+check(scale(G3) === '1', `three inverters, each with its own grid counter: x${scale(G3)}`);
+
+// 2. shared battery, two 5-minute uploaders 2 minutes apart
+const B = P0 + 5;
+must(sql(`
+  set session_replication_role = replica;
+  insert into public.plant_config (plant_id, battery_banks) values (${B}, 'per-inverter');
+  insert into public.readings (plant_id, sn, ts, carried, batt_soc, batt_voltage_v)
+  select ${B}, 'b' || k, t + 120 * k, false, 40 + (t - ${now - 20 * 3600}) / 3600, 52.1
+    from generate_series(${now - 20 * 3600}, ${now - 600}, 300) t, generate_series(0, 1) k;`), 'battery setup');
+const banks = JSON.parse(must(sql(`select public.battery_banks_detect(${B}, true)`), 'banks'));
+check(banks.decided === true && banks.detected === 'shared', `two 5-minute uploaders, 2 min apart: ${banks.detected || 'nothing'} (${banks.pairs} pairs)`);
+
+// 3. strings: repeats of the same upload do not add energy
+const S1 = P0 + 6, S2 = P0 + 7, t1 = now - (now % 300) - 300, t0 = t1 - 1800;
+// a zone whose midnight was over an hour ago, so the half hour is all today's
+const tz = (now % 86400) > 2 * 3600 ? 'UTC' : 'Etc/GMT+6';
+must(sql(`
+  set session_replication_role = replica;
+  insert into public.strings (ts, sn, no, volt_v, current_a, power_w, today_kwh, plant_id)
+  select t, 'once', 1, 300, 4, 1200, 0, ${S1} from generate_series(${t0}, ${t1}, 300) t;
+  insert into public.strings (ts, sn, no, volt_v, current_a, power_w, today_kwh, plant_id)
+  select t, 'again', 1, 300, 4, 1200, 0, ${S2} from generate_series(${t0}, ${t1}, 60) t;`), 'strings setup');
+const def = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/public/api_string_health.sql'), 'utf8').split('$function$')[1].trim().replace(/;$/, '');
+const kwh = (p) => {
+  const body = def.replace('public.my_plant(p_plant)', `${p}::bigint`).replace('public.plant_tz((select id from pl))', `'${tz}'::text`);
+  if (!body.includes(`${p}::bigint`) || !body.includes(`'${tz}'`)) { console.error('api_string_health changed shape: fix this test'); clean(); process.exit(1); }
+  return JSON.parse(must(sql(`select (${body})`), `strings ${p}`)).todayKwh;
+};
+const once = kwh(S1), again = kwh(S2);
+check(once > 0 && once === again, `strings today: one row per upload ${once} kWh, the same upload read every minute ${again} kWh`);
+
+clean();
+console.log(failed ? `${failed} failed` : 'all held');
+process.exit(failed ? 1 : 0);

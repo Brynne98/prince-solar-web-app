@@ -129,6 +129,8 @@ export interface Brand {
   anchored(f: Fetched): boolean;
   /** which parts of a non-carried read did not arrive (shown in the poll log) */
   missingParts(f: Fetched): string[];
+  /** a power reading this minute is the last one held, as a call failed: the minute is partial (SOLAR-788) */
+  heldPower(f: Fetched): boolean;
   /** a reading looks like a grid outage */
   outage(row: Record<string, unknown>): string | null;
   readingRow(f: Fetched, ts: number, tz: string): Record<string, unknown>;
