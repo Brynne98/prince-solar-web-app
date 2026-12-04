@@ -9,6 +9,7 @@
 //   3. Equipment's inverter list: the newest reading is a minute with no strings row (a skipped
 //      upload); each inverter's strings of its last upload still show
 //   4. a 10-minute logger's strings 8 min old still show; 20 min old (over its hold) don't
+//   (two readings carry an impossible upload time, '2026-02-30' and '0000-00-00': skipped, nothing throws)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,6 +57,11 @@ must(sql(`
   -- yesterday 10:00: one slot with 2 minutes, the next with all 5, all solar going to the home
   insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w)
   select ${t0} - 14 * 3600 + m * 60, ${P}, 1000, 1000, 0, 0 from unnest(array[0, 1, 5, 6, 7, 8, 9]) m;`), 'setup');
+
+// two older readings with an impossible upload time (they fit the pattern): skipped, nothing throws
+must(sql(`set session_replication_role = replica;
+  update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3600;
+  update public.readings set device_time = '0000-00-00 00:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3540;`), 'bad times');
 
 // 1. the string check, its own statement with the plant and zone put in (as string-health-read-test)
 const sh = body('public/api_string_health.sql').split('$function$')[1].trim().replace(/;$/, '')

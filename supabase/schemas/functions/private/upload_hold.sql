@@ -19,7 +19,8 @@ AS $function$
               from public.readings r
              where p_source = 'live'
                and r.plant_id = p_plant and r.ts >= p_to - 21600 and r.ts < p_to
-               and r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$') x
+               and r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+               and pg_input_is_valid(r.device_time, 'timestamp')) x   -- '2026-02-30 ...' fits the pattern and would throw
     union all
     select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts)
       from public.inverter_history h
