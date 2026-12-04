@@ -8,7 +8,7 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
@@ -775,7 +775,7 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
       const t = t0 + ((mx - m.l) / innerW) * (t1 - t0);
       return Math.max(i0, Math.min(i1, Math.round((t - points[0].t) / 5)));
     };
-    const fmt = val => (pct ? Math.round(val) + '%' : fmtPower(val));
+    const fmt = val => (pct ? Math.round(val) + '%' : field === 'grid' ? fmtGridPower(val) : fmtPower(val));
     // drag-to-range is a mouse interaction, as on Live; a tap on a phone just reads a point
     const canRange = !!sums && !mobile;
     const onDown = e => {
@@ -859,7 +859,7 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
       );
     } else if (hp != null && !drag) {
       tip = (
-        <div className="chart-tip" style={{ left: tipLeftFor(x(hp), width, 168), top: 12 }}>
+        <div className="chart-tip" style={{ left: tipLeftFor(x(hp), width, field === 'grid' ? 210 : 168), top: 12 }}>
           <div className="tip-time">{HM(points[hp].t)}</div>
           <TipRow color={color} label={label}>{fmt(v(hp))}</TipRow>
           {outages && <OutageTipRow span={outageAt(outages, Math.round(points[hp].t / 5))} what="Grid" />}
@@ -1357,15 +1357,13 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const tot = periodFig(snap, 'imp');
   const tile = totalTile(CC.grid);
   const trend = (k, word) => periodTrend(snap, k, 'imp', word, true);
-  // Any power out is exporting, as Live's Grid box says (no deadband, 2026-11-07; SOLAR-628)
-  const exporting = a.gridPower < 0;
-  // signed as the chart is: + bought, − exported
-  const [nowN, nowU] = fmtPowerParts(a.gridPower);
+  // no sign: the line under it says which way; any power out is exporting, as Live's Grid box
+  // says (no deadband, SOLAR-628; SOLAR-791)
+  const [nowN, nowU] = fmtGridPowerParts(a.gridPower);
   // Presence is mains voltage, not usage: nothing is bought on a sunny afternoon with the
   // grid live, and a blackout reads 0 W too.
   const nowSub = a.gridPresent === false ? <span style={{ color: 'var(--bad)' }}>The grid is off</span>
-    : exporting ? 'Exporting'
-    : a.gridPower > 0 ? 'Importing' : 'Not importing';
+    : gridWord(a.gridPower); // zero or not known: no word (SOLAR-791)
   const importPeak = (d) => { const pk = dayPeak(d, 'grid'); return pk && pk.grid > 50 ? pk : null; };
   const todayPeak = importPeak(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
   // A silent plant's last figures aren't now: a dash and when they were read.

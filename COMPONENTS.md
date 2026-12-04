@@ -44,6 +44,7 @@ Formatting and dates (also `components.jsx`). The plant's today is `plantToday()
 | Name | Gives |
 |---|---|
 | `fmtPower`, `fmtPowerParts` | W/kW text, or `[number, unit]`. |
+| `fmtGridPower`, `fmtGridPowerParts`, `gridWord` | Grid watts with no sign (SOLAR-791): `Importing`/`Exporting` by the sign, none at zero; `fmtGridPower` puts the word first (tooltips). |
 | `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`; one function with the emails: `energyParts` in `supabase/functions/_shared/figures.ts`. The server rounds the same way (`plants.shown_kwh`) before it works out saved, independence and trends. |
 | `fmtMoney`, `fmtMoneySmart`, `moneySymbol` | Money in the user's currency. |
 | `fmtTime`, `fmtPlantTime`, `plantHour` | Times, in the plant's time zone where it matters. |

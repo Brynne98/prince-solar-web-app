@@ -6,7 +6,7 @@
 import { browser, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayShares, dayTurned, withInverters, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
+const { dayShares, dayTurned, withInverters, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -167,5 +167,12 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   eq('battery volts, one inverter reads 0', volts([inv('A', 52.4), inv('B', 0)]), 52.4);
   eq('battery volts, none read', volts([inv('A', null)]), 0);
 }
+// SOLAR-791: grid watts never carry a minus; the word says which way, any non-zero counts
+eq('grid out: no minus', fmtGridPowerParts(-40), ['40', 'W']);
+eq('grid out kW: no minus', fmtGridPowerParts(-1530), ['1.53', 'kW']);
+eq('grid in', fmtGridPowerParts(820), ['820', 'W']);
+eq('grid unknown', fmtGridPowerParts(null), ['—', '']);
+eq('words', [gridWord(-40), gridWord(-1), gridWord(5), gridWord(0), gridWord(null)], ['Exporting', 'Exporting', 'Importing', null, null]);
+eq('tooltip text', [fmtGridPower(-40), fmtGridPower(1200), fmtGridPower(0)], ['Exporting 40 W', 'Importing 1.20 kW', '0 W']);
 console.log(`${n} card checks, ${bad} failed`);
 process.exit(bad ? 1 : 0);

@@ -33,6 +33,11 @@ function fmtPower(w) {
   const [v, u] = fmtPowerParts(w);
   return u ? v + ' ' + u : v;
 }
+// Grid watts never carry a sign (SOLAR-791): the word says which way, + bought, − sent out.
+// Any non-zero watts count; zero has no word.
+const gridWord = (w) => w > 0 ? 'Importing' : w < 0 ? 'Exporting' : null;
+const fmtGridPowerParts = (w) => fmtPowerParts(w == null ? w : Math.abs(w));
+const fmtGridPower = (w) => [gridWord(w), fmtPower(w == null ? w : Math.abs(w))].filter(Boolean).join(' ');
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
 // plant in another country, must see "typical at this hour" for the plant's hour.
 // No zone: NaN, an hour that is no hour.
@@ -304,4 +309,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, cleanTemp, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };
