@@ -1,0 +1,704 @@
+-- SOLAR-790 step 1: history as per-inverter 5-minute blocks, built in one place.
+--
+-- plants.inverter_5m  one row per inverter per 5 minutes (ts = the block's start, epoch s). Energy in
+--                     and out kept apart in the brand's own sign (no sign or scale applied: readers do
+--                     that), the seconds the block is covered, peaks and when, SOC, battery and grid
+--                     detail, grid-off seconds with the first and last Off second, the counters at the
+--                     block's last live reading. sn = '' is a whole plant: old history that was only
+--                     ever stored summed (agg_minute, agg_5m), converted once.
+-- plants.string_5m    one row per string per 5 minutes: kWh, peak and when, volts.
+-- plants.plant_5m     one row per plant per 5 minutes: grid bought and sold from the plant's net grid
+--                     at each moment (inverters can import and export at once), grid-off seconds.
+-- plants.inverter_facts  per inverter: how long a reading is trusted (a high percentile of its own
+--                     gaps between fresh uploads, live and history apart; 360 s until 50 gaps).
+--
+-- plants.blocks_build(plant, from, to) recomputes every block a reading in [from, to) touches from the
+-- raw readings (public.readings live, public.inverter_history history), so a late upload, a history
+-- refill or a reading held across a block edge or midnight lands the same however often it runs. A
+-- reading counts from its time to the next one, at most its inverter's cap after the last fresh
+-- upload; past that the time is not known. A history sample a live reading already covers is not
+-- used. A rebuilt block replaces the stored one only when it covers at least as many seconds, so a
+-- block whose raw readings are gone (kept ~8 days) is never cut down by a partial rebuild.
+--
+-- Nothing reads the blocks yet (step 3 moves the readers). poll_commit builds them for every saved
+-- reading from here on (a failed build only warns: the minute is kept); plants.blocks_nightly
+-- (03:23 UTC) learns each inverter's caps and rebuilds the last two days; the past is converted
+-- once, separately.
+
+begin;
+set local lock_timeout = '5s';
+
+-- the history step's samples get power, so blocks can be built from them (step 2 writes them);
+-- the 0355 columns again, so this stands without it
+alter table public.inverter_history
+  add column if not exists pv_w real, add column if not exists load_w real, add column if not exists grid_w real,
+  add column if not exists batt_w real, add column if not exists soc real,
+  add column if not exists batt_c real, add column if not exists batt_v real, add column if not exists grid_v real,
+  add column if not exists relay smallint, add column if not exists import_kwh real, add column if not exists export_kwh real;
+
+create table if not exists plants.inverter_facts (
+  sn text primary key,
+  plant_id bigint not null,
+  live_cap_s int, live_gaps int,      -- null: 360 s until 50 fresh gaps are seen
+  hist_cap_s int, hist_gaps int,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists plants.inverter_5m (
+  plant_id bigint not null,
+  ts bigint not null,
+  sn text not null,
+  covered_s smallint not null,
+  live_s smallint not null,
+  pv_wh real, load_wh real,
+  grid_pos_wh real, grid_neg_wh real,      -- the brand's sign: SunSynk + is import
+  batt_pos_wh real, batt_neg_wh real,      -- the brand's sign: which way is charging is a fact per plant
+  pv_max_w real, pv_max_ts bigint, load_max_w real, load_max_ts bigint,
+  grid_pos_max_w real, grid_neg_max_w real, batt_pos_max_w real, batt_neg_max_w real,
+  soc_last real, soc_min real, soc_max real,
+  batt_v_avg real, batt_c_avg real, batt_c_max real,
+  grid_v_avg real, grid_v_min real, grid_v_max real,
+  grid_v2_min real, grid_v2_max real, grid_v3_min real, grid_v3_max real,
+  grid_hz_min real, grid_hz_max real,
+  out_v_min real, out_v_max real, out_hz_min real, out_hz_max real,
+  ac_c_max real, dc_c_min real, dc_c_max real,
+  voted_s smallint, grid_off_s smallint, off_from bigint, off_to bigint,
+  pv_total real, load_total real, grid_in_total real, grid_out_total real, batt_chg_total real, batt_dis_total real,
+  pv_today real, load_today real, grid_in_today real, grid_out_today real, batt_chg_today real, batt_dis_today real,
+  built_at timestamptz not null default now(),
+  primary key (plant_id, ts, sn)
+);
+
+create table if not exists plants.string_5m (
+  plant_id bigint not null,
+  ts bigint not null,
+  sn text not null,
+  no int not null,
+  covered_s smallint not null,
+  wh real, max_w real, max_ts bigint, volt_avg real, today_kwh real,
+  primary key (plant_id, ts, sn, no)
+);
+
+create table if not exists plants.plant_5m (
+  plant_id bigint not null,
+  ts bigint not null,
+  covered_s smallint not null,              -- seconds every inverter of the plant was known
+  bought_wh real, sold_wh real,            -- the net of every inverter's grid, the brand's sign
+  voted_s smallint, grid_off_s smallint, off_from bigint, off_to bigint,
+  primary key (plant_id, ts)
+);
+
+alter table plants.inverter_facts enable row level security;
+alter table plants.inverter_5m enable row level security;
+alter table plants.string_5m enable row level security;
+alter table plants.plant_5m enable row level security;
+revoke all on plants.inverter_facts, plants.inverter_5m, plants.string_5m, plants.plant_5m from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION plants.blocks_build(p_plant bigint, p_from bigint, p_to bigint)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+-- SOLAR-790: every 5-minute block a reading in [p_from, p_to) touches, recomputed from the raw
+-- readings. Returns the inverter blocks written.
+declare
+  maxcap constant int := 1800;              -- the longest any reading may be held
+  a bigint := p_from - p_from % 300;
+  b bigint := (p_to + maxcap) - (p_to + maxcap) % 300 + 300;
+  nogrid boolean := coalesce((select s.features_source = 'user' and s.has_grid = false
+                                from plants.settings s where s.plant_id = p_plant), false);
+  n int;
+begin
+  if p_from is null or p_to is null or p_to <= p_from then return 0; end if;
+  -- blocks not yet over stop at now: a reading's time ahead is not known yet
+  b := least(b, extract(epoch from now())::bigint + 300 - extract(epoch from now())::bigint % 300);
+
+  create temporary table if not exists blk_piece (
+    sn text, t bigint, dur int, live boolean, pv real, load real, grid real, batt real, soc real,
+    batt_v real, batt_c real, grid_v real, grid_v2 real, grid_v3 real, grid_hz real, out_v real, out_hz real,
+    ac_c real, dc_c real, present boolean) on commit drop;
+  truncate blk_piece;
+
+  insert into blk_piece
+  with inv as (
+    select i.sn from private.inverters i where i.plant_id = p_plant
+    union select r.sn from public.readings r where r.plant_id = p_plant and r.ts >= a - maxcap and r.ts < b
+    union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
+  ),
+  cap as (
+    select i.sn, least(coalesce(f.live_cap_s, 360), maxcap) as lc, least(coalesce(f.hist_cap_s, 360), maxcap) as hc
+      from inv i left join plants.inverter_facts f on f.sn = i.sn
+  ),
+  lr as (
+    select r.*, lag(r.device_time) over (partition by r.sn order by r.ts) as prev_dt,
+           lead(r.ts) over (partition by r.sn order by r.ts) as nx
+      from public.readings r
+     where r.plant_id = p_plant and r.ts >= a - maxcap and r.ts < b
+  ),
+  lf as (
+    -- a reading is fresh when its upload time moved; carried and held rows repeat the last upload
+    select lr.*, max(case when lr.device_time is null or lr.device_time is distinct from lr.prev_dt then lr.ts end)
+                   over (partition by lr.sn order by lr.ts rows unbounded preceding) as fresh_ts
+      from lr
+  ),
+  live as (
+    select lf.sn, lf.ts as s, least(coalesce(lf.nx, b), coalesce(lf.fresh_ts, lf.ts) + c.lc) as e, true as live,
+           lf.pv_w::real as pv, lf.load_w::real as load, lf.grid_w::real as grid, lf.batt_power_w::real as batt,
+           nullif(lf.batt_soc, 0)::real as soc, nullif(lf.batt_voltage_v, 0)::real as batt_v,
+           (case when lf.batt_temp_c between -40 and 100 then lf.batt_temp_c end)::real as batt_c,
+           lf.grid_volt_v::real as grid_v, lf.grid_volt_l2_v::real as grid_v2, lf.grid_volt_l3_v::real as grid_v3,
+           nullif(lf.grid_freq_hz, 0)::real as grid_hz, lf.output_volt_v::real as out_v, nullif(lf.output_freq_hz, 0)::real as out_hz,
+           null::real as ac_c, null::real as dc_c,
+           -- L1 over 100 V is On; a dated 0 V or a low voltage is Off; an undated 0 V does not vote
+           case when lf.grid_volt_v is not null and (lf.grid_volt_v <> 0 or lf.device_time is not null)
+                then public.grid_live(lf.grid_volt_v) end as present
+      from lf join cap c on c.sn = lf.sn
+  ),
+  hr as (
+    -- a history sample under a live reading's hold starts where that hold ends, and stops at the
+    -- next live reading: the live reading is the better one
+    select h.*, lead(h.ts) over (partition by h.sn order by h.ts) as nx,
+           greatest(h.ts, coalesce((select max(l.e) from live l where l.sn = h.sn and l.s <= h.ts and h.ts < l.e), h.ts)) as s0
+      from public.inverter_history h
+     where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
+  ),
+  hist as (
+    select x.sn, x.s0 as s,
+           least(coalesce(x.nx, b), coalesce((select min(l.s) from live l where l.sn = x.sn and l.s >= x.s0), b), x.ts + c.hc, b) as e,
+           false as live,
+           x.pv_w as pv, x.load_w as load, x.grid_w as grid, x.batt_w as batt, nullif(x.soc, 0) as soc,
+           nullif(x.batt_v, 0) as batt_v, (case when x.batt_c between -40 and 100 then x.batt_c end) as batt_c,
+           x.grid_v, null::real as grid_v2, null::real as grid_v3, nullif(x.grid_fac_hz, 0) as grid_hz,
+           x.vac_v as out_v, nullif(x.fac_hz, 0) as out_hz, x.ac_c, x.dc_c,
+           -- the brand's history: grid volts when it has them, else 40 Hz or more is On; an owner
+           -- with no grid: the frequency is the inverter's own
+           case when nogrid then null when x.grid_v is not null then public.grid_live(x.grid_v)
+                when x.grid_fac_hz is not null then x.grid_fac_hz >= 40 end as present
+      from hr x join cap c on c.sn = x.sn
+  ),
+  iv as (
+    select * from live where e > s
+    union all
+    select * from hist where e > s
+  ),
+  bp as (
+    -- every moment something changes: a reading starts or stops, a block starts
+    select distinct t from (
+      select greatest(iv.s, a) as t from iv where iv.e > a and iv.s < b
+      union all select least(iv.e, b) from iv where iv.e > a and iv.s < b
+      union all select g from generate_series(a, b, 300) g) z
+     where t >= a and t <= b
+  ),
+  seg as (select t, lead(t) over (order by t) as t2 from bp),
+  ev as (
+    -- per inverter, the newest reading started at or before each moment
+    select z.sn, z.t, z.t2, max(z.s) over (partition by z.sn order by z.t, z.k rows unbounded preceding) as s
+      from (select i.sn, sg.t, sg.t2, null::bigint as s, 1 as k from inv i cross join seg sg where sg.t2 is not null
+            union all
+            select iv.sn, greatest(iv.s, a - maxcap), null, iv.s, 0 from iv) z
+  )
+  select ev.sn, ev.t, (ev.t2 - ev.t)::int, iv.live, iv.pv, iv.load, iv.grid, iv.batt, iv.soc,
+         iv.batt_v, iv.batt_c, iv.grid_v, iv.grid_v2, iv.grid_v3, iv.grid_hz, iv.out_v, iv.out_hz, iv.ac_c, iv.dc_c, iv.present
+    from ev
+    join iv on iv.sn = ev.sn and iv.s = ev.s
+   where ev.t2 is not null and ev.t < iv.e;
+
+  insert into plants.inverter_5m as o (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
+    batt_pos_wh, batt_neg_wh, pv_max_w, pv_max_ts, load_max_w, load_max_ts, grid_pos_max_w, grid_neg_max_w,
+    batt_pos_max_w, batt_neg_max_w, soc_last, soc_min, soc_max, batt_v_avg, batt_c_avg, batt_c_max,
+    grid_v_avg, grid_v_min, grid_v_max, grid_v2_min, grid_v2_max, grid_v3_min, grid_v3_max, grid_hz_min, grid_hz_max,
+    out_v_min, out_v_max, out_hz_min, out_hz_max, ac_c_max, dc_c_min, dc_c_max, voted_s, grid_off_s, off_from, off_to,
+    pv_total, load_total, grid_in_total, grid_out_total, batt_chg_total, batt_dis_total,
+    pv_today, load_today, grid_in_today, grid_out_today, batt_chg_today, batt_dis_today, built_at)
+  select p_plant, k.blk, k.sn, k.covered_s, k.live_s, k.pv_wh, k.load_wh, k.grid_pos_wh, k.grid_neg_wh,
+         k.batt_pos_wh, k.batt_neg_wh, k.pv_max_w, k.pv_max_ts, k.load_max_w, k.load_max_ts, k.grid_pos_max_w, k.grid_neg_max_w,
+         k.batt_pos_max_w, k.batt_neg_max_w, k.soc_last, k.soc_min, k.soc_max, k.batt_v_avg, k.batt_c_avg, k.batt_c_max,
+         k.grid_v_avg, k.grid_v_min, k.grid_v_max, k.grid_v2_min, k.grid_v2_max, k.grid_v3_min, k.grid_v3_max, k.grid_hz_min, k.grid_hz_max,
+         k.out_v_min, k.out_v_max, k.out_hz_min, k.out_hz_max, k.ac_c_max, k.dc_c_min, k.dc_c_max,
+         k.voted_s, k.grid_off_s, k.off_from, k.off_to,
+         c.pv_total_kwh, c.load_total_kwh, c.grid_import_total_kwh, c.grid_export_total_kwh, c.batt_chg_total_kwh, c.batt_dischg_total_kwh,
+         c.pv_today_kwh, c.load_today_kwh, c.grid_import_today_kwh, c.grid_export_today_kwh, c.batt_chg_today_kwh, c.batt_dischg_today_kwh,
+         now()
+    from (
+      select p.sn, p.t - p.t % 300 as blk,
+             sum(p.dur)::smallint as covered_s,
+             coalesce(sum(p.dur) filter (where p.live), 0)::smallint as live_s,
+             (sum(greatest(p.pv, 0) * p.dur) / 3600)::real as pv_wh,
+             (sum(greatest(p.load, 0) * p.dur) / 3600)::real as load_wh,
+             (sum(greatest(p.grid, 0) * p.dur) / 3600)::real as grid_pos_wh,
+             (sum(greatest(-p.grid, 0) * p.dur) / 3600)::real as grid_neg_wh,
+             (sum(greatest(p.batt, 0) * p.dur) / 3600)::real as batt_pos_wh,
+             (sum(greatest(-p.batt, 0) * p.dur) / 3600)::real as batt_neg_wh,
+             max(p.pv) as pv_max_w, (array_agg(p.t order by p.pv desc nulls last, p.t))[1] as pv_max_ts,
+             max(p.load) as load_max_w, (array_agg(p.t order by p.load desc nulls last, p.t))[1] as load_max_ts,
+             max(greatest(p.grid, 0)) as grid_pos_max_w, max(greatest(-p.grid, 0)) as grid_neg_max_w,
+             max(greatest(p.batt, 0)) as batt_pos_max_w, max(greatest(-p.batt, 0)) as batt_neg_max_w,
+             (array_agg(p.soc order by p.t desc) filter (where p.soc is not null))[1] as soc_last,
+             min(p.soc) as soc_min, max(p.soc) as soc_max,
+             (sum(p.batt_v * p.dur) / nullif(sum(p.dur) filter (where p.batt_v is not null), 0))::real as batt_v_avg,
+             (sum(p.batt_c * p.dur) / nullif(sum(p.dur) filter (where p.batt_c is not null), 0))::real as batt_c_avg,
+             max(p.batt_c) as batt_c_max,
+             (sum(p.grid_v * p.dur) / nullif(sum(p.dur) filter (where p.grid_v is not null), 0))::real as grid_v_avg,
+             min(p.grid_v) as grid_v_min, max(p.grid_v) as grid_v_max,
+             min(p.grid_v2) as grid_v2_min, max(p.grid_v2) as grid_v2_max, min(p.grid_v3) as grid_v3_min, max(p.grid_v3) as grid_v3_max,
+             min(p.grid_hz) as grid_hz_min, max(p.grid_hz) as grid_hz_max,
+             min(p.out_v) as out_v_min, max(p.out_v) as out_v_max, min(p.out_hz) as out_hz_min, max(p.out_hz) as out_hz_max,
+             max(p.ac_c) as ac_c_max, min(p.dc_c) as dc_c_min, max(p.dc_c) as dc_c_max,
+             coalesce(sum(p.dur) filter (where p.present is not null), 0)::smallint as voted_s,
+             coalesce(sum(p.dur) filter (where not p.present), 0)::smallint as grid_off_s,
+             min(p.t) filter (where not p.present) as off_from,
+             max(p.t + p.dur) filter (where not p.present) as off_to
+        from blk_piece p
+       group by p.sn, p.t - p.t % 300) k
+    left join lateral (
+      -- the counters of the block's last live reading
+      select r.* from public.readings r
+       where r.plant_id = p_plant and r.sn = k.sn and r.ts >= k.blk and r.ts < k.blk + 300
+       order by r.ts desc limit 1) c on true
+  on conflict (plant_id, ts, sn) do update set
+    covered_s = excluded.covered_s, live_s = excluded.live_s, pv_wh = excluded.pv_wh, load_wh = excluded.load_wh,
+    grid_pos_wh = excluded.grid_pos_wh, grid_neg_wh = excluded.grid_neg_wh, batt_pos_wh = excluded.batt_pos_wh,
+    batt_neg_wh = excluded.batt_neg_wh, pv_max_w = excluded.pv_max_w, pv_max_ts = excluded.pv_max_ts,
+    load_max_w = excluded.load_max_w, load_max_ts = excluded.load_max_ts, grid_pos_max_w = excluded.grid_pos_max_w,
+    grid_neg_max_w = excluded.grid_neg_max_w, batt_pos_max_w = excluded.batt_pos_max_w, batt_neg_max_w = excluded.batt_neg_max_w,
+    soc_last = excluded.soc_last, soc_min = excluded.soc_min, soc_max = excluded.soc_max, batt_v_avg = excluded.batt_v_avg,
+    batt_c_avg = excluded.batt_c_avg, batt_c_max = excluded.batt_c_max, grid_v_avg = excluded.grid_v_avg,
+    grid_v_min = excluded.grid_v_min, grid_v_max = excluded.grid_v_max, grid_v2_min = excluded.grid_v2_min,
+    grid_v2_max = excluded.grid_v2_max, grid_v3_min = excluded.grid_v3_min, grid_v3_max = excluded.grid_v3_max,
+    grid_hz_min = excluded.grid_hz_min, grid_hz_max = excluded.grid_hz_max, out_v_min = excluded.out_v_min,
+    out_v_max = excluded.out_v_max, out_hz_min = excluded.out_hz_min, out_hz_max = excluded.out_hz_max,
+    ac_c_max = excluded.ac_c_max, dc_c_min = excluded.dc_c_min, dc_c_max = excluded.dc_c_max,
+    voted_s = excluded.voted_s, grid_off_s = excluded.grid_off_s, off_from = excluded.off_from, off_to = excluded.off_to,
+    pv_total = coalesce(excluded.pv_total, o.pv_total), load_total = coalesce(excluded.load_total, o.load_total),
+    grid_in_total = coalesce(excluded.grid_in_total, o.grid_in_total), grid_out_total = coalesce(excluded.grid_out_total, o.grid_out_total),
+    batt_chg_total = coalesce(excluded.batt_chg_total, o.batt_chg_total), batt_dis_total = coalesce(excluded.batt_dis_total, o.batt_dis_total),
+    pv_today = coalesce(excluded.pv_today, o.pv_today), load_today = coalesce(excluded.load_today, o.load_today),
+    grid_in_today = coalesce(excluded.grid_in_today, o.grid_in_today), grid_out_today = coalesce(excluded.grid_out_today, o.grid_out_today),
+    batt_chg_today = coalesce(excluded.batt_chg_today, o.batt_chg_today), batt_dis_today = coalesce(excluded.batt_dis_today, o.batt_dis_today),
+    built_at = excluded.built_at
+   where excluded.covered_s >= o.covered_s;
+  get diagnostics n = row_count;
+
+  -- the plant: at each moment, every inverter known or nothing
+  insert into plants.plant_5m as o (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, off_from, off_to)
+  select p_plant, m.t - m.t % 300,
+         coalesce(sum(m.dur) filter (where m.all_in), 0)::smallint,
+         (sum(greatest(m.grid, 0) * m.dur) filter (where m.all_in) / 3600)::real,
+         (sum(greatest(-m.grid, 0) * m.dur) filter (where m.all_in) / 3600)::real,
+         coalesce(sum(m.dur) filter (where m.present is not null), 0)::smallint,
+         -- one inverter On is On
+         coalesce(sum(m.dur) filter (where not m.present), 0)::smallint,
+         min(m.t) filter (where not m.present), max(m.t + m.dur) filter (where not m.present)
+    from (select p.t, min(p.dur) as dur, bool_or(p.present) as present,
+                 sum(p.grid) as grid,
+                 count(p.grid) = (select count(*) from (
+                   select i.sn from private.inverters i where i.plant_id = p_plant
+                   union select q.sn from blk_piece q) n) as all_in
+            from blk_piece p group by p.t) m
+   group by m.t - m.t % 300
+  on conflict (plant_id, ts) do update set
+    covered_s = excluded.covered_s, bought_wh = excluded.bought_wh, sold_wh = excluded.sold_wh,
+    voted_s = excluded.voted_s, grid_off_s = excluded.grid_off_s, off_from = excluded.off_from, off_to = excluded.off_to
+   where excluded.covered_s >= o.covered_s
+      or (excluded.covered_s = 0 and o.covered_s = 0 and excluded.voted_s >= o.voted_s);
+
+  -- strings: each row holds to the next of its string, at most its inverter's live cap
+  insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_ts, volt_avg, today_kwh)
+  select p_plant, g.blk, x.sn, x.no,
+         sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk))::smallint,
+         (sum(greatest(x.power_w, 0) * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk))) / 3600)::real,
+         max(x.power_w)::real, (array_agg(greatest(x.ts, g.blk) order by x.power_w desc nulls last, x.ts))[1],
+         (sum(x.volt_v * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk)))
+            / nullif(sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk)) filter (where x.volt_v is not null), 0))::real,
+         (array_agg(x.today_kwh order by x.ts desc))[1]::real
+    from (select st.sn, st.no, st.ts, st.power_w, st.volt_v, st.today_kwh,
+                 least(coalesce(lead(st.ts) over (partition by st.sn, st.no order by st.ts), b),
+                       st.ts + least(coalesce(f.live_cap_s, 360), maxcap), b) as e
+            from public.strings st left join plants.inverter_facts f on f.sn = st.sn
+           where st.plant_id = p_plant and st.ts >= a - maxcap and st.ts < b) x
+    cross join lateral generate_series(greatest(x.ts, a) - greatest(x.ts, a) % 300, x.e - 1, 300) g(blk)
+   where x.e > x.ts and x.e > a
+   group by g.blk, x.sn, x.no
+  on conflict (plant_id, ts, sn, no) do update set
+    covered_s = excluded.covered_s, wh = excluded.wh, max_w = excluded.max_w, max_ts = excluded.max_ts,
+    volt_avg = excluded.volt_avg, today_kwh = coalesce(excluded.today_kwh, o.today_kwh)
+   where excluded.covered_s >= o.covered_s;
+
+  return n;
+end $function$;
+
+revoke all on function plants.blocks_build(bigint, bigint, bigint) from public, anon, authenticated;
+grant execute on function plants.blocks_build(bigint, bigint, bigint) to service_role;
+
+CREATE OR REPLACE FUNCTION plants.inverter_facts_learn(p_plant bigint)
+ RETURNS void
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- SOLAR-790: how long each inverter's reading is trusted: the 95th percentile of its own gaps
+  -- between fresh uploads over the raw readings kept, plus a minute (a reading lands on the next
+  -- minute's read); 360 s until 50 gaps are seen. Live and history apart. Gaps over an hour are
+  -- outages, not the upload rhythm.
+  with lv as (
+    select x.sn, x.ts - lag(x.ts) over (partition by x.sn order by x.ts) as gap
+      from (select r.sn, r.ts, r.device_time, lag(r.device_time) over (partition by r.sn order by r.ts) as prev_dt
+              from public.readings r
+             where r.plant_id = p_plant and r.ts >= extract(epoch from now())::bigint - 8 * 86400) x
+     where x.device_time is null or x.device_time is distinct from x.prev_dt
+  ),
+  hv as (
+    select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts) as gap
+      from public.inverter_history h
+     where h.plant_id = p_plant and h.pv_w is not null
+  ),
+  l as (select sn, count(*)::int as n, percentile_cont(0.95) within group (order by gap) as p95
+          from lv where gap > 0 and gap <= 3600 group by sn),
+  h as (select sn, count(*)::int as n, percentile_cont(0.95) within group (order by gap) as p95
+          from hv where gap > 0 and gap <= 3600 group by sn)
+  insert into plants.inverter_facts (sn, plant_id, live_cap_s, live_gaps, hist_cap_s, hist_gaps, updated_at)
+  select coalesce(l.sn, h.sn), p_plant,
+         case when l.n >= 50 then ceil(l.p95)::int + 60 end, coalesce(l.n, 0),
+         case when h.n >= 50 then ceil(h.p95)::int + 60 end, coalesce(h.n, 0), now()
+    from l full join h on h.sn = l.sn
+  on conflict (sn) do update set
+    plant_id = excluded.plant_id,
+    -- a count that dropped (raw readings aged out) keeps what was learned
+    live_cap_s = case when excluded.live_gaps >= 50 then excluded.live_cap_s else plants.inverter_facts.live_cap_s end,
+    live_gaps = greatest(excluded.live_gaps, plants.inverter_facts.live_gaps),
+    hist_cap_s = case when excluded.hist_gaps >= 50 then excluded.hist_cap_s else plants.inverter_facts.hist_cap_s end,
+    hist_gaps = greatest(excluded.hist_gaps, plants.inverter_facts.hist_gaps),
+    updated_at = now()
+$function$;
+
+CREATE OR REPLACE PROCEDURE plants.blocks_nightly()
+ LANGUAGE plpgsql
+AS $procedure$
+-- SOLAR-790: once a night, each plant with readings in the last two days learns its inverters' caps
+-- and rebuilds those two days' blocks: a build that failed inside a poll, or an upload that came
+-- late, lands here. One plant per commit.
+declare
+  pl bigint;
+  t1 bigint := extract(epoch from now())::bigint;
+begin
+  for pl in select distinct r.plant_id from public.readings r where r.ts >= t1 - 2 * 86400 order by 1 loop
+    perform plants.inverter_facts_learn(pl);
+    perform plants.blocks_build(pl, t1 - 2 * 86400, t1);
+    commit;
+  end loop;
+end $procedure$;
+
+revoke all on function plants.inverter_facts_learn(bigint) from public, anon, authenticated;
+revoke all on procedure plants.blocks_nightly() from public, anon, authenticated;
+
+-- poll_commit builds the blocks of what it saved
+CREATE OR REPLACE FUNCTION public.poll_commit(p_account uuid, p_ts bigint, p_readings jsonb, p_strings jsonb, p_agg jsonb, p_meta jsonb, p_inverters jsonb, p_access text, p_expires bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_temp'
+AS $function$
+declare
+  n_readings int := 0;
+  n_strings  int := 0;
+  gaps       bigint[] := '{}';
+  plant_list     bigint[] := '{}';
+  a          record;
+  prev_ts    bigint;
+begin
+  if to_regclass('pg_temp._rd') is not null then drop table _rd; end if;
+  if to_regclass('pg_temp._st') is not null then drop table _st; end if;
+
+  create temp table _rd on commit drop as
+    select * from jsonb_populate_recordset(null::public.readings, coalesce(p_readings, '[]'::jsonb))
+     where plant_id is not null;
+  delete from public.readings r using _rd where r.ts = p_ts and r.ts = _rd.ts and r.sn = _rd.sn;
+  insert into public.readings select * from _rd on conflict do nothing;
+  select count(*) into n_readings from _rd;
+
+  create temp table _st on commit drop as
+    select * from jsonb_populate_recordset(null::public.strings, coalesce(p_strings, '[]'::jsonb))
+     where plant_id is not null;
+  -- Remember every input that has ever produced, and how many inputs each inverter
+  -- reports (0061). An input that has never produced is not wired to anything: its
+  -- all-zero row is dropped rather than stored every minute. An input that has
+  -- produced keeps every row, zeros included, so a string that dies still shows.
+  update private.meta m
+     set used_strings = (select array_agg(distinct x order by x)
+                           from unnest(m.used_strings || array(
+                             select t.no from _st t
+                              where t.sn = m.sn and private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh))) x)
+   where exists (select 1 from _st t
+                  where t.sn = m.sn and not (t.no = any(m.used_strings))
+                    and private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh));
+  update private.meta m set string_slots = c.n
+    from (select sn, count(*)::int as n from _st group by sn) c
+   where m.sn = c.sn and m.string_slots is distinct from c.n;
+  delete from _st t
+   where not private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh)
+     and not exists (select 1 from plants.meta_info m where m.sn = t.sn and t.no = any(m.used_strings));
+  delete from public.strings s using _st where s.ts = p_ts and s.ts = _st.ts and s.sn = _st.sn and s.no = _st.no;
+  insert into public.strings select * from _st on conflict do nothing;
+  select count(*) into n_strings from _st;
+
+  -- SOLAR-790: the 5-minute blocks these readings touch, from each inverter's reading before. A
+  -- failed build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
+  for a in select r.plant_id, min(coalesce((select max(p.ts) from public.readings p
+                                               where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts)) as lo,
+                  max(r.ts) + 1 as hi
+             from _rd r group by r.plant_id order by r.plant_id loop
+    begin
+      perform plants.blocks_build(a.plant_id, a.lo, a.hi);
+    exception when others then
+      raise warning 'blocks_build % failed: %', a.plant_id, sqlerrm;
+    end;
+  end loop;
+
+  for a in
+    select (r->>'plant_id')::bigint as plant_id,
+           nullif(r->>'pv_w',   '')::int as pv_w,
+           nullif(r->>'load_w', '')::int as load_w,
+           nullif(r->>'batt_w', '')::int as batt_w,
+           nullif(r->>'grid_w', '')::int as grid_w,
+           nullif(r->>'soc',    '')::int as soc,
+           coalesce((r->>'partial')::boolean, false) as partial
+      from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) r
+     where r->>'plant_id' is not null
+  loop
+    plant_list := plant_list || a.plant_id;
+
+    select max(ts) into prev_ts from public.agg_minute where plant_id = a.plant_id;
+    if prev_ts is not null and p_ts - prev_ts > 90 then
+      insert into private.gaps (plant_id, from_ts, to_ts) values (a.plant_id, prev_ts, p_ts)
+      on conflict (plant_id, from_ts) do nothing;
+      gaps := gaps || a.plant_id;
+      -- SOLAR-378: a hole over 10 minutes is refilled by History (SOLAR-686 H11).
+      if p_ts - prev_ts > 600 then
+        perform history.gap_queue(a.plant_id, prev_ts, p_ts);
+      end if;
+    end if;
+
+    insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+    values (a.plant_id, p_ts, a.pv_w, a.load_w, a.batt_w, a.grid_w, a.soc,
+            case when a.partial then 'poller_partial' else 'poller' end)
+    on conflict (plant_id, ts) do nothing;
+  end loop;
+
+  perform public.meta_upsert(coalesce(p_meta, '[]'::jsonb));
+  perform public.inverters_seed(coalesce(p_inverters, '[]'::jsonb));
+  -- the newer token wins: a shard that started on an older token (it slept up to 20 s)
+  -- must not overwrite one renewed since (SOLAR-649)
+  perform plants.tokens_saved(jsonb_build_array(jsonb_build_object('account', p_account, 'access', p_access, 'expires', p_expires)));
+  -- The other logins that can see these plant_list were served this minute too.
+  perform plants.logins_served(plant_list, array[p_account]);
+
+  return jsonb_build_object(
+    'readings', n_readings,
+    'strings',  n_strings,
+    'plants',   to_jsonb(plant_list),
+    'gaps',     to_jsonb(gaps));
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION private.schedule_jobs()
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_temp'
+AS $function$
+declare j record;
+begin
+  -- pg_cron keys a job by name and user: run as anyone else, every job would be made twice
+  if current_user <> 'postgres' then
+    raise exception 'run private.schedule_jobs() as postgres, not %', current_user using errcode = '42501';
+  end if;
+  -- Off :00 and :30 (SOLAR-711): the edge platform is crowded at round minutes, and the reader's
+  -- minute starts there. Every-minute jobs stay; jobs every 5 or 15 minutes, hourly or daily, don't
+  -- start on a multiple of 5.
+  for j in select * from (values
+    ('agg-minute-rollup',    '40 4 * * *',         $c$select private.agg_minute_rollup(31)$c$),
+    ('alerts',               '* * * * *',          $c$select private.alerts_minute()$c$),
+    ('plant-check',          '* * * * *',          $c$select private.plant_checks()$c$),
+    ('plant-now',            '* * * * *',          $c$call plants.now_due_run()$c$),
+    ('plant-sync',           '* * * * *',          $c$select private.call_fn('plant-jobs', '{"task":"sync"}', 55000)$c$),
+    ('temps',                '* * * * *',          $c$select private.call_fn('history', '{"task":"temps"}', 55000)$c$),
+    ('billing-delete',       '4-59/5 * * * *',     $c$select billing.delete_due()$c$),
+    -- every 3 minutes, 04:01-05:58 UTC (40 calls; was 24 every 5): at 5-10 s a charge one call starts
+    -- about 175, so 5,000 due renewals fit one window. 3 minutes, not 2: a call ends inside 150 s, so
+    -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
+    ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
+    -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
+    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000)$c$),
+    ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
+    ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
+    ('history-check',        '6 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
+    -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)
+    ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
+    ('history-totals',       '15 2 * * *',         $c$select history.totals_queue()$c$),
+    ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
+    ('grid-off',             '10 4 * * *',         $c$select private.grid_off_update_all()$c$),
+    ('history-delete',       '* * * * *',          $c$call private.history_delete_run()$c$),
+    ('history-delete-slow',  '7-59/15 * * * *',    $c$call private.history_delete_check()$c$),
+    -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
+    ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
+    ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
+    ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
+    ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000)$c$),
+    ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),
+    -- SOLAR-757: error reports over 364 days
+    ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
+    -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
+    ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),
+    -- SOLAR-768: names on links never used, 90 days after their end
+    ('plan-link-names',     '51 4 * * *',         $c$select billing.plan_link_names_trim()$c$),
+    -- SOLAR-790: each plant's inverter caps and its last two days of blocks, rebuilt from raw
+    ('blocks-nightly',       '23 3 * * *',         $c$call plants.blocks_nightly()$c$),
+    ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),
+    -- the next minute's calls at 50 s, ahead of the round-minute crowd (SOLAR-711)
+    ('reader',               '* * * * *',          $c$call private.reader_call_minute()$c$)
+  ) t(name, sched, cmd) loop
+    perform cron.schedule(j.name, j.sched, j.cmd);   -- by name: an existing job is updated in place
+  end loop;
+  -- the names before SOLAR-681 R16: gone, so no job runs twice
+  perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
+end $function$;
+
+-- a plant's history delete takes its blocks too
+CREATE OR REPLACE PROCEDURE private.history_delete_run(IN p_cap interval DEFAULT '00:00:45'::interval, IN p_batch integer DEFAULT 5000)
+ LANGUAGE plpgsql
+AS $procedure$  -- no SET clause: a procedure with one cannot COMMIT
+declare
+  started timestamptz := clock_timestamp();
+  q record;
+  c record;
+  t text;
+  k text;
+  n bigint;
+  pass_rows bigint;
+  t0 timestamptz;
+  got boolean;
+  no_fence boolean := false;
+  busy bigint[] := '{}';   -- plants whose last step met a lock: the next run takes them
+  details jsonb;
+begin
+  if not private.jobs_on() then return; end if;   -- a restored copy deletes nothing (0339)
+  -- one run at a time; a session lock, as each commit lets transaction locks go
+  if not pg_try_advisory_lock(8, 6590) then return; end if;
+
+  <<plants>>
+  loop
+    exit when clock_timestamp() - started > p_cap;
+    -- without the fence this run, only plants already fenced
+    select * into q from private.history_delete_queue where (not no_fence or fenced_at is not null)
+       and plant_id <> all (busy)
+     order by queued_at, plant_id limit 1;
+    exit when not found;
+
+    -- the writers with no version check that began before the plant was listed end first;
+    -- try, never queue for it (a queued take would stall every writer behind it)
+    if q.fenced_at is null then
+      t0 := clock_timestamp();
+      got := false;
+      for i in 1..50 loop
+        if pg_try_advisory_xact_lock(8, 659) then got := true; exit; end if;
+        perform pg_sleep(0.1);
+      end loop;
+      if not got then no_fence := true; continue; end if;
+      update private.history_delete_queue
+         set fenced_at = clock_timestamp(), wait_ms = wait_ms + round(extract(epoch from clock_timestamp() - t0) * 1000)
+       where plant_id = q.plant_id;
+      commit;
+    end if;
+
+    pass_rows := 0;
+    -- raw minutes: one day partition at a time
+    for c in select ch.oid::regclass::text as rel, pa.relname as parent
+               from pg_inherits i join pg_class ch on ch.oid = i.inhrelid join pg_class pa on pa.oid = i.inhparent
+              where i.inhparent in ('public.readings'::regclass, 'public.strings'::regclass)
+              order by pa.relname, ch.relname loop
+      loop
+        exit plants when clock_timestamp() - started > p_cap;
+        t0 := clock_timestamp();
+        begin
+          execute format('delete from %s where ctid = any (array(select ctid from %s where plant_id = $1 limit $2))', c.rel, c.rel)
+            using q.plant_id, p_batch;
+          get diagnostics n = row_count;
+        exception when undefined_table then
+          n := 0;   -- the nightly rollup dropped the day meanwhile
+        end;
+        update private.history_delete_queue
+           set raw_ms = raw_ms + round(extract(epoch from clock_timestamp() - t0) * 1000),
+               counts = counts || jsonb_build_object(c.parent, coalesce((counts->>c.parent)::bigint, 0) + n)
+         where plant_id = q.plant_id;
+        commit;
+        pass_rows := pass_rows + n;
+        exit when n < p_batch;
+      end loop;
+    end loop;
+
+    -- a rollup slice that read the raw rows before they went ends first, so its 5-minute
+    -- rows are there to delete below (it holds (8, 651) exclusive; nothing is locked here).
+    -- Tried, not waited for: the run keeps to its cap; the next run carries on.
+    t0 := clock_timestamp();
+    got := false;
+    for i in 1..50 loop
+      if pg_try_advisory_xact_lock_shared(8, 651) then got := true; exit; end if;
+      perform pg_sleep(0.1);
+    end loop;
+    exit plants when not got;
+    update private.history_delete_queue set wait_ms = wait_ms + round(extract(epoch from clock_timestamp() - t0) * 1000)
+     where plant_id = q.plant_id;
+    commit;
+
+    -- sources before what is made from them
+    foreach t in array array['public.agg_minute', 'public.inverter_history', 'public.readings_5m', 'public.strings_5m',
+                             'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
+                             'private.gaps', 'private.grid_off_progress', 'plants.day_energy', 'plants.inverter_5m',
+                             'plants.string_5m', 'plants.plant_5m', 'plants.inverter_facts'] loop
+      k := split_part(t, '.', 2);
+      loop
+        exit plants when clock_timestamp() - started > p_cap;
+        t0 := clock_timestamp();
+        execute format('delete from %s where ctid = any (array(select ctid from %s where plant_id = $1 limit $2))', t, t)
+          using q.plant_id, p_batch;
+        get diagnostics n = row_count;
+        update private.history_delete_queue
+           set rest_ms = rest_ms + round(extract(epoch from clock_timestamp() - t0) * 1000),
+               counts = counts || jsonb_build_object(k, coalesce((counts->>k)::bigint, 0) + n)
+         where plant_id = q.plant_id;
+        commit;
+        pass_rows := pass_rows + n;
+        exit when n < p_batch;
+      end loop;
+    end loop;
+
+    -- a whole pass found nothing: the last step takes the settings of a plant nobody keeps
+    -- (SOLAR-749; plants.purge looks again, under the plant's lock), then it is done
+    update private.history_delete_queue set passes = passes + 1 where plant_id = q.plant_id;
+    if pass_rows = 0 then
+      begin
+        details := plants.purge(q.plant_id);
+      exception when lock_not_available or deadlock_detected then
+        busy := busy || q.plant_id;
+      end;
+    end if;
+    if pass_rows = 0 and q.plant_id <> all (busy) then
+      insert into private.history_delete_log (plant_id, caller, timeout, wait_ms, raw_ms, rest_ms, counts)
+      select plant_id, 'worker', current_setting('statement_timeout', true), wait_ms, raw_ms, rest_ms, counts || coalesce(details, '{}')
+        from private.history_delete_queue where plant_id = q.plant_id;
+      delete from private.history_delete_queue where plant_id = q.plant_id;
+    end if;
+    commit;
+  end loop;
+
+  perform pg_advisory_unlock(8, 6590);
+end $procedure$;
+
+-- the job: run as postgres, where pg_cron is
+do $$ begin
+  if current_user = 'postgres' and exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform private.schedule_jobs();
+  end if;
+end $$;
+
+commit;

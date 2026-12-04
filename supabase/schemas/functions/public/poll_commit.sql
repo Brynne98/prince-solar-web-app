@@ -47,6 +47,19 @@ begin
   insert into public.strings select * from _st on conflict do nothing;
   select count(*) into n_strings from _st;
 
+  -- SOLAR-790: the 5-minute blocks these readings touch, from each inverter's reading before. A
+  -- failed build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
+  for a in select r.plant_id, min(coalesce((select max(p.ts) from public.readings p
+                                               where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts)) as lo,
+                  max(r.ts) + 1 as hi
+             from _rd r group by r.plant_id order by r.plant_id loop
+    begin
+      perform plants.blocks_build(a.plant_id, a.lo, a.hi);
+    exception when others then
+      raise warning 'blocks_build % failed: %', a.plant_id, sqlerrm;
+    end;
+  end loop;
+
   for a in
     select (r->>'plant_id')::bigint as plant_id,
            nullif(r->>'pv_w',   '')::int as pv_w,
