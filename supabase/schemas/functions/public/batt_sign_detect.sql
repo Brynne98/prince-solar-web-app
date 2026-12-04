@@ -34,9 +34,9 @@ begin
   -- By time, not by row: a 5-minute uploader has a real row every ~5 min, so the row 30 back
   -- was ~150 min back and never voted (SOLAR-786). The earlier row: the newest 28-35 min back;
   -- the power's sign must not change from that row on (k counts each inverter's sign changes),
-  -- and the span needs 3 real rows with no gap over the inverter's usual gap (median of its real
-  -- rows' gaps of 30 s to 1 h, times 1.5; loggers upload every 1, 2, 5, 10 minutes or other), so
-  -- samples with an unseen stretch between them don't vote.
+  -- and the span needs 3 real rows with no gap over the inverter's hold (upload_hold; loggers
+  -- upload every 1, 2, 5, 10 minutes or other), so samples with an unseen stretch between them
+  -- don't vote.
   with r0 as (
     select sn, ts, batt_soc, batt_power_w,
            sign(batt_power_w) is distinct from lag(sign(batt_power_w)) over (partition by sn order by ts) as ch,
@@ -48,10 +48,7 @@ begin
        and batt_soc between 1 and 100
        and batt_power_w is not null
   ),
-  pace as (
-    select sn, round(1.5 * percentile_cont(0.5) within group (order by gap)) as hold
-      from r0 where gap between 30 and 3600 group by sn
-  ),
+  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint) u),
   r1 as (
     select sn, ts, batt_soc, batt_power_w, gap,
            count(*) filter (where ch) over (partition by sn order by ts rows unbounded preceding) as k
@@ -76,7 +73,7 @@ begin
       from r
      where ts0 is not null and ts - ts0 between 1700 and 2100
        and abs(batt_power_w) >= 200 and k = k0 and n_span >= 3
-       and max_gap <= (select p.hold from pace p where p.sn = r.sn)
+       and max_gap <= coalesce((select p.hold from pace p where p.sn = r.sn), 360)
        and abs(batt_soc - soc0) >= 1
   )
   select count(*) filter (where vote = 'charging'), count(*) filter (where vote = 'discharging')

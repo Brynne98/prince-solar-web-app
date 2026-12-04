@@ -12,7 +12,7 @@ AS $function$
     select r.ts, r.grid_volt_v, r.device_time
       from public.readings r
      where r.plant_id = p_plant
-       and r.ts >= p_from - 3600 and r.ts < p_to   -- an hour before: where a held sample stops (hist)
+       and r.ts >= p_from - 900 and r.ts < p_to   -- 15 min before (the longest hold): where a held sample stops (hist)
        and r.grid_volt_v is not null
        and (r.grid_volt_v <> 0 or r.device_time is not null)
   ),
@@ -35,25 +35,22 @@ AS $function$
                        from plants.settings c where c.plant_id = p_plant), false) as yes
   ),
   hs as materialized (
-    select h.sn, h.ts, h.grid_fac_hz >= 40 as present, h.ts - lag(h.ts) over (partition by h.sn order by h.ts) as gap
+    select h.sn, h.ts, h.grid_fac_hz >= 40 as present
       from public.inverter_history h
      where h.plant_id = p_plant
-       and h.ts >= p_from - 3600 and h.ts < p_to
+       and h.ts >= p_from - 900 and h.ts < p_to
        and h.grid_fac_hz is not null
        and not (select yes from nogrid)
   ),
-  -- each inverter's usual gap between samples: median of its gaps of 30 s to 1 h, times 1.5 for
-  -- a late one; 360 s (toMinutes' HOLD_S) with under 5 gaps
-  hh as (
-    select hs.sn, case when count(*) >= 5 then round(1.5 * percentile_cont(0.5) within group (order by hs.gap))::bigint end as hold
-      from hs where hs.gap between 30 and 3600 group by hs.sn
-  ),
+  -- how long each inverter's sample holds: the one shared rule (upload_hold)
+  -- (materialized: read only when there are samples, and once)
+  hh as materialized (select u.sn, u.hold_s::bigint as hold from private.upload_hold(p_plant, p_to) u),
   hist as (
     -- a history sample holds each minute up to the next sample of its inverter, as toMinutes
     -- does (minute m takes the newest sample at or before m*60+59, under the hold older): samples
     -- come every 1, 5, 10 minutes or other, so one minute per sample counted a fraction of an
-    -- outage and broke the band between samples (SOLAR-783). At most the inverter's usual gap
-    -- (hh): a longer gap is an outage of the feed and stays empty. It stops at the next minute our
+    -- outage and broke the band between samples (SOLAR-783). At most the inverter's hold
+    -- (hh, upload_hold): a longer gap is an outage of the feed and stays empty. It stops at the next minute our
     -- own reading votes: that is newer evidence. And only past minutes, besides the sample's own:
     -- a minute read now must not be taken before its reading lands. A minute any inverter has
     -- 40 Hz or more for is On.

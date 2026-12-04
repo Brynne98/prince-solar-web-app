@@ -291,9 +291,10 @@ export function historyRows(t: Extras, clock: DayClock) {
 export const HOLD_S = 360;
 
 /**
- * How long a series' samples hold (SOLAR-785): loggers upload every 1, 2, 5, 10 minutes or other.
- * The median of its gaps of 30 s to 1 h, times 1.5 for a late sample; a longer gap is an outage
- * and stays empty. HOLD_S with under 5 such gaps.
+ * How long a series' samples hold (SOLAR-785), the same rule as private.upload_hold in the database:
+ * loggers upload every 1, 2, 5, 10 minutes or other, and some jitter. The 95th percentile of its
+ * gaps of 30 s to 1 h (a longer one is an outage and stays empty), times 1.25, kept to 120-900 s.
+ * HOLD_S with under 5 such gaps.
  */
 export function usualHold(samples: Sample[] | null): number {
   const gaps: number[] = [];
@@ -303,8 +304,10 @@ export function usualHold(samples: Sample[] | null): number {
   }
   if (gaps.length < 5) return HOLD_S;
   gaps.sort((x, y) => x - y);
-  const h = gaps.length >> 1;
-  return Math.round(1.5 * (gaps.length % 2 ? gaps[h] : (gaps[h - 1] + gaps[h]) / 2));
+  // percentile_cont(0.95): linear between the two nearest ranks, as Postgres does
+  const r = 0.95 * (gaps.length - 1), lo = Math.floor(r);
+  const p95 = gaps[lo] + (gaps[Math.min(lo + 1, gaps.length - 1)] - gaps[lo]) * (r - lo);
+  return Math.min(900, Math.max(120, Math.round(1.25 * p95)));
 }
 
 /**
