@@ -41,7 +41,7 @@ begin
   ),
   st as (
     select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w, 'voltage', s.volt_v, 'current', s.current_a,
-             'today', case when r.is_today then s.today_kwh end) order by s.no) as strings
+             'today', case when r.is_today and s.ts >= v_glo then s.today_kwh end) order by s.no) as strings
       -- the inverter's newest strings at or before its row, at most 360 s older: a 5-minute
       -- uploader's skipped minutes have a reading but no strings row (SOLAR-785)
       from r cross join lateral (select max(x.ts) as ts from public.strings x

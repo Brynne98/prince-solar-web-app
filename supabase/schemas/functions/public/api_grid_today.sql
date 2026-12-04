@@ -25,9 +25,11 @@ AS $function$
       from lo join public.readings r on r.plant_id = lo.id and r.ts >= lo.t0 and r.ts < lo.t1
      group by 1
     union all
-    -- past 31 days the minutes are rolled up: the 5-minute rows' voltage (SOLAR-783)
+    -- past 31 days the minutes are rolled up: the 5-minute rows' voltage (SOLAR-783). A slot with
+    -- a dead minute has its average pulled down: its live top stands in
     select ((f.ts - lo.t0) / 300)::int,
-           avg(f.grid_volt_v_avg) filter (where public.grid_live(f.grid_volt_v_avg))
+           avg(case when public.grid_live(f.grid_volt_v_min) then f.grid_volt_v_avg else f.grid_volt_v_max end)
+             filter (where public.grid_live(f.grid_volt_v_max))
       from lo join public.readings_5m f on f.plant_id = lo.id and f.ts >= lo.t0 and f.ts < lo.t1
      where lo.t0 < extract(epoch from now())::bigint - 30 * 86400
        and not exists (select 1 from public.readings r where r.plant_id = lo.id and r.ts >= f.ts and r.ts < f.ts + 300)

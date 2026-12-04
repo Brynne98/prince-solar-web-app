@@ -4,10 +4,12 @@
 -- band. Every grid reader goes through it: the Grid screen and card (api_grid_today), outage history
 -- (grid_off_update), the outage start (grid_off_began, grid_off_start), the now build's Off count
 -- (off-grid after 24 h) and the alert step.
---   private.grid_minutes: a sample holds each minute up to its inverter's next sample, at most
---     360 s (toMinutes' HOLD_S). Live-read minutes are as before. Past 31 days the minutes are
---     rolled up: a 5-minute slot with no minutes left takes readings_5m (its dated low-voltage
---     minutes Off, the rest On), else inverter_history_5m (the slot On at 40 Hz or more).
+--   private.grid_minutes: a sample holds each minute up to its inverter's next sample, as
+--     toMinutes does (HOLD_S 360), and stops at the next minute our own reading votes and at
+--     minutes not yet past. Live-read minutes are as before. Past 31 days the minutes are rolled
+--     up: for a window of about a day, a 5-minute slot with no minutes left takes readings_5m
+--     (Off for the fewest dated low-voltage minutes of its inverters, the rest On), else
+--     inverter_history_5m (the slot On at 40 Hz or more).
 --   public.api_grid_today: the voltage line takes readings_5m past 31 days too.
 -- Read time only; no stored row changes (grid_off rows already written stay as they are). Going
 -- back: grid_minutes in 0292, api_grid_today in 0283.
@@ -52,33 +54,48 @@ AS $function$
                        from plants.settings c where c.plant_id = p_plant), false) as yes
   ),
   hist as (
-    -- a history sample holds each minute up to the next sample of its inverter, at most 360 s
-    -- (toMinutes' HOLD_S): samples come every ~5 min, so one minute per sample counted a fifth of
-    -- an outage and broke the band between samples (SOLAR-783). A minute any inverter has 40 Hz
-    -- or more for is On.
-    select m.ts, bool_or(s.present) as present, max(s.ts) as at
-      from (select h.ts, h.grid_fac_hz >= 40 as present, lead(h.ts) over (partition by h.sn order by h.ts) as nx
-              from public.inverter_history h
-             where h.plant_id = p_plant
-               and h.ts >= p_from - 360 and h.ts < p_to
-               and h.grid_fac_hz is not null
-               and not (select yes from nogrid)) s
-      cross join lateral generate_series((s.ts / 60) * 60, least(s.ts + 301, coalesce(s.nx - 60, s.ts + 301)), 60) m(ts)
+    -- a history sample holds each minute up to the next sample of its inverter, as toMinutes
+    -- does (HOLD_S 360: minute m takes the newest sample at or before m*60+59, under 360 s older):
+    -- samples come every ~5 min, so one minute per sample counted a fifth of an outage and broke
+    -- the band between samples (SOLAR-783). It stops at the next minute our own reading votes:
+    -- that is newer evidence. And only past minutes, besides the sample's own: a minute read now
+    -- must not be taken before its reading lands. A minute any inverter has 40 Hz or more for is On.
+    select m.ts, bool_or(s.present) as present,
+           coalesce(max(s.ts) filter (where s.present), max(s.ts)) as at   -- the evidence that decided
+      from (select e.ts, e.present, lead(e.ts) over (partition by e.sn order by e.ts) as nx, e.nv
+              from (select x.sn, x.ts, x.present,
+                           -- the next minute with a vote of ours: newest first, so the frame only grows
+                           min(x.ts) filter (where x.sn is null) over (order by x.ts desc, x.sn nulls last
+                                                                       rows between unbounded preceding and 1 preceding) as nv
+                      from (select h.sn, h.ts, h.grid_fac_hz >= 40 as present
+                              from public.inverter_history h
+                             where h.plant_id = p_plant
+                               and h.ts >= p_from - 360 and h.ts < p_to
+                               and h.grid_fac_hz is not null
+                               and not (select yes from nogrid)
+                            union all
+                            select null, o.ts, null from ours o) x) e
+             where e.sn is not null) s
+      cross join lateral generate_series((s.ts / 60) * 60,
+                                         least(s.ts + 300, coalesce(s.nx - 60, s.ts + 300), coalesce(s.nv - 60, s.ts + 300),
+                                               greatest(s.ts, extract(epoch from now())::bigint - 120)), 60) m(ts)
      where m.ts >= p_from and m.ts < p_to
      group by m.ts
   ),
   -- past 31 days the minutes are rolled up (SOLAR-783): a 5-minute slot with no minutes left takes
-  -- its 5-minute rows. Readings: the slot's dated low-voltage minutes are Off, its other minutes On;
-  -- brand history: the whole slot On at 40 Hz or more. Only read for a window that reaches back.
+  -- its 5-minute rows. Readings: Off for as many minutes as the inverter with the fewest dated
+  -- low-voltage minutes had (one inverter with voltage is On, as above), the rest On; brand
+  -- history: the whole slot On at 40 Hz or more. Only for a window of about a day that reaches
+  -- back (the Grid screen's day), not for the callers that read back to the last On.
   r5 as (
     select f.ts + i * 60 as ts, i >= f.k as present, f.ts + i * 60 as at
-      from (select r.ts, least(max(r.n), 5) as n, least(max(coalesce(r.grid_off_min, 0)), 5) as k
+      from (select r.ts, least(max(r.n), 5) as n, least(min(coalesce(r.grid_off_min, 0)), 5) as k
               from public.readings_5m r
              where r.plant_id = p_plant
                and r.ts >= p_from - p_from % 300 and r.ts < p_to
-               and p_from < extract(epoch from now())::bigint - 30 * 86400
-               and r.grid_volt_v_max is not null
-               and not exists (select 1 from voters v where v.ts >= r.ts and v.ts < r.ts + 300)
+               and p_from < extract(epoch from now())::bigint - 30 * 86400 and p_to - p_from <= 90000
+               and (r.grid_volt_v_max > 0 or r.grid_off_min > 0)   -- an undated 0 V does not vote
+               and not exists (select 1 from voters v where v.ts - v.ts % 300 = r.ts)
              group by r.ts) f
       cross join lateral generate_series(0, f.n - 1) i
      where f.ts + i * 60 >= p_from and f.ts + i * 60 < p_to
@@ -89,11 +106,11 @@ AS $function$
               from public.inverter_history_5m h
              where h.plant_id = p_plant
                and h.ts >= p_from - p_from % 300 and h.ts < p_to
-               and p_from < extract(epoch from now())::bigint - 30 * 86400
+               and p_from < extract(epoch from now())::bigint - 30 * 86400 and p_to - p_from <= 90000
                and h.gfac_max is not null
                and not (select yes from nogrid)
-               and not exists (select 1 from voters v where v.ts >= h.ts and v.ts < h.ts + 300)
-               and not exists (select 1 from r5 where r5.ts >= h.ts and r5.ts < h.ts + 300)
+               and not exists (select 1 from voters v where v.ts - v.ts % 300 = h.ts)
+               and not exists (select 1 from r5 where r5.ts - r5.ts % 300 = h.ts)
              group by h.ts) f
       cross join generate_series(0, 4) i
      where f.ts + i * 60 >= p_from and f.ts + i * 60 < p_to
@@ -136,9 +153,11 @@ AS $function$
       from lo join public.readings r on r.plant_id = lo.id and r.ts >= lo.t0 and r.ts < lo.t1
      group by 1
     union all
-    -- past 31 days the minutes are rolled up: the 5-minute rows' voltage (SOLAR-783)
+    -- past 31 days the minutes are rolled up: the 5-minute rows' voltage (SOLAR-783). A slot with
+    -- a dead minute has its average pulled down: its live top stands in
     select ((f.ts - lo.t0) / 300)::int,
-           avg(f.grid_volt_v_avg) filter (where public.grid_live(f.grid_volt_v_avg))
+           avg(case when public.grid_live(f.grid_volt_v_min) then f.grid_volt_v_avg else f.grid_volt_v_max end)
+             filter (where public.grid_live(f.grid_volt_v_max))
       from lo join public.readings_5m f on f.plant_id = lo.id and f.ts >= lo.t0 and f.ts < lo.t1
      where lo.t0 < extract(epoch from now())::bigint - 30 * 86400
        and not exists (select 1 from public.readings r where r.plant_id = lo.id and r.ts >= f.ts and r.ts < f.ts + 300)

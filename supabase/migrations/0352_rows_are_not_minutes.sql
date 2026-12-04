@@ -6,7 +6,8 @@
 --     5-minute inverters.
 --   plants.day_flows_raw: each 5-minute slot's watts count for the minutes it holds (row_n), not 5.
 --   public.api_inverters: an inverter's strings are its newest strings row at or before its reading,
---     at most 360 s older, so they don't vanish on a skipped minute.
+--     at most 360 s older, so they don't vanish on a skipped minute; a string row from before
+--     today shows no today counter.
 -- Read time only; no stored row changes. Going back: api_string_health in 0204, day_flows_raw in
 -- 0328, api_inverters in 0303.
 
@@ -181,7 +182,7 @@ begin
   ),
   st as (
     select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w, 'voltage', s.volt_v, 'current', s.current_a,
-             'today', case when r.is_today then s.today_kwh end) order by s.no) as strings
+             'today', case when r.is_today and s.ts >= v_glo then s.today_kwh end) order by s.no) as strings
       -- the inverter's newest strings at or before its row, at most 360 s older: a 5-minute
       -- uploader's skipped minutes have a reading but no strings row (SOLAR-785)
       from r cross join lateral (select max(x.ts) as ts from public.strings x

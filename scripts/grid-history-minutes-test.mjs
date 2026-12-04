@@ -4,15 +4,20 @@
 // at the newest migration (STATE_DB_URL, local-db.mjs). One made-up plant, three days:
 //   1. 3 days ago, history only, grid off all day (0 Hz every 306 s): about 1,440 Off minutes
 //      and no 5-minute slot of the day left out of the band
-//   2. 2 days ago, a reading every minute, 30 of them Off: 30 Off minutes, as before
+//   2. 2 days ago, a reading every minute, 30 of them Off: 30 Off minutes, as before. Two of the
+//      Off minutes have no reading, and a history sample at 50 Hz two minutes before them: the Off
+//      reading in between is newer, so the sample fills neither
 //   3. 40 days ago, only the 5-minute tables (the minutes rolled up): an hour of readings_5m Off
-//      slots reads 60 Off minutes; an hour of brand-history 5-minute slots at 0 Hz reads 60
+//      slots on both inverters reads 60 Off minutes, an hour Off on one inverter only reads On; an
+//      hour of brand-history 5-minute slots at 0 Hz reads 60
+//   4. a history sample half a minute old fills no minute after its own (the poller's reading of
+//      the next minute has not landed yet)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO, psql } from './local-db.mjs';
 
-const P = 783000001, SN = 'gh783', TZ = 'Africa/Johannesburg';
+const P = 783000001, SN = 'gh783', SN2 = 'gh783b', TZ = 'Africa/Johannesburg';
 const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
@@ -43,9 +48,20 @@ must(sql(`
   select ${P}, '${SN}', t, case when t < ${b} + 36000 + 1800 and t >= ${b} + 36000 then 0 else 230 end,
          to_char(to_timestamp(t) at time zone '${TZ}', 'YYYY-MM-DD HH24:MI:SS')
     from generate_series(${b}, ${b} + 86400 - 60, 60) t;
+  delete from public.readings where plant_id = ${P} and ts in (${b} + 36000 + 180, ${b} + 36000 + 240);
+  insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) values (${P}, '${SN}', ${b} + 36000 + 10, 50);
   insert into public.readings_5m (plant_id, sn, ts, n, grid_off_min, grid_volt_v_avg, grid_volt_v_max)
   select ${P}, '${SN}', t, 5, case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 5 else 0 end,
          case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 230 end,
+         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 231 end
+    from generate_series(${c}, ${c} + 43200 - 300, 300) t;
+  -- a second inverter: Off with the first at 10:00, On while the first alone is Off at 08:00
+  update public.readings_5m set grid_off_min = 5, grid_volt_v_avg = 0, grid_volt_v_max = 0
+   where plant_id = ${P} and ts >= ${c} + 28800 and ts < ${c} + 32400;
+  insert into public.readings_5m (plant_id, sn, ts, n, grid_off_min, grid_volt_v_avg, grid_volt_v_min, grid_volt_v_max)
+  select ${P}, '${SN2}', t, 5, case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 5 else 0 end,
+         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 230 end,
+         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 229 end,
          case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 231 end
     from generate_series(${c}, ${c} + 43200 - 300, 300) t;
   insert into public.inverter_history_5m (plant_id, sn, ts, n, gfac_min, gfac_max)
@@ -67,12 +83,22 @@ const offSlots = g1.buckets.filter((x) => x.off).map((x) => x.i);
 check(g1.offMinutes === n1 && offSlots.length === 288, `history day on the Grid screen: ${g1.offMinutes} min, ${offSlots.length} of 288 slots red`);
 
 // 2. live minutes count as before
-check(off(b, b + 86400) === 30, `live day: ${off(b, b + 86400)} Off minutes, 30 stored`);
+check(off(b, b + 86400) === 28, `live day: ${off(b, b + 86400)} Off minutes, 28 stored`);
+const held = must(sql(`select coalesce(string_agg((ts - ${b} - 36000) / 60 || ':' || present, ' ' order by ts), '') from private.grid_minutes(${P}, ${b} + 36000, ${b} + 36000 + 600)
+  where ts in (${b} + 36000 + 180, ${b} + 36000 + 240)`), 'held minutes');
+check(held === '', `a held sample stops at a newer reading: minutes 10:03, 10:04 ${held ? 'read ' + held : 'say nothing'}`);
 
 // 3. past 31 days, from the 5-minute tables
 const g3 = grid(40);
-check(g3.offMinutes === 120, `40 days back: ${g3.offMinutes} Off minutes, 60 from readings and 60 from brand history`);
+check(g3.offMinutes === 120, `40 days back: ${g3.offMinutes} Off minutes, 60 from readings (both inverters) and 60 from brand history`);
 check(g3.buckets.filter((x) => x.v != null).length === 132, `40 days back: ${g3.buckets.filter((x) => x.v != null).length} slots with a voltage, 132 stored on`);
+
+// 4. no minute taken ahead of its reading
+const nw = Math.floor(Date.now() / 1000);
+must(sql(`set session_replication_role = replica;
+  insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) values (${P}, '${SN}', ${nw - 30}, 0)`), 'fresh sample');
+const top = Number(must(sql(`select coalesce(max(ts), 0) from private.grid_minutes(${P}, ${nw - 600}, ${nw + 60})`), 'fresh minutes'));
+check(top === nw - 30 - ((nw - 30) % 60), `a sample 30 s old fills only its own minute (newest minute ${nw - top} s ago)`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
