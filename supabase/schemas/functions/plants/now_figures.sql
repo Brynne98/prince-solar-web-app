@@ -17,6 +17,8 @@ AS $function$
 --           minute (p_trends: the ones worked out before, kept between 5-minute ticks). Shown only
 --           when the matching day has 90% of its minutes up to now (from its 5th) from every inverter, and the
 --           finished days before it have figures; else none. kWh in place of % at 200% or more.
+--           A matching day with no rows at all (older than our own rows): the finished days only,
+--           both sides, marked 'days' (SOLAR-792).
 declare
   tz text := plants.tz(p_plant);
   now_s bigint := extract(epoch from p_at)::bigint;
@@ -27,7 +29,7 @@ declare
   t jsonb := p_today;
   td double precision[];
   x double precision[];
-  k text; e jsonb; pa date; a_lo bigint; a_cut bigint; w int; ok boolean;
+  k text; e jsonb; pa date; a_lo bigint; a_cut bigint; w int; ok boolean; empty boolean;
   mat record; r record;
   cur double precision[]; prv double precision[];
   trs jsonb := '{}'::jsonb;
@@ -60,10 +62,21 @@ begin
       -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708);
       -- the finished days before it need figures too
       ok := (e->>'ok')::boolean;
+      empty := false;
       if ok then
         -- counted from the day's 5th minute: a 5-minute logger's first upload of a day lands at ~00:04,
         -- so a day filled from history may start there (SOLAR-789)
-        select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false) into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
+        select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false), coalesce(sum(c.n), 0) = 0
+          into ok, empty from plants.slice_coverage(p_plant, a_lo, a_cut) c;
+      end if;
+      -- SOLAR-792: no rows at all on the matching day (older than our own rows, e.g. a year back): the
+      -- finished days only, both sides, this period to yesterday against the one before to the day
+      -- before the matching day; 'days' tells the card's (?). Today has no finished days: none
+      if not ok and empty and (e->>'ok')::boolean and k <> 'today' and coalesce((e->'prev'->>1)::float8, 0) > 0 then
+        trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_lo - 1, 'days', true)
+                 || plants.figure_trends(array[(e->'cur'->>0)::float8, (e->'cur'->>1)::float8, (e->'cur'->>2)::float8],
+                                         array[(e->'prev'->>0)::float8, (e->'prev'->>1)::float8, (e->'prev'->>2)::float8], rate));
+        continue;
       end if;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
