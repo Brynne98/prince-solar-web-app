@@ -697,7 +697,7 @@ export { pickLogins };
 // The pick's button: 'close' (nothing changed), 'confirm' (SwitchConfirm first: any change of
 // the plants read now, or a chosen plant going in the checkout pick), 'save' (the pick after a
 // link: no confirm, SOLAR-781), else 'done'.
-const pickNext = (mode, going, coming, from = null) => mode === 'choose' ? (!going.length && !coming.length ? 'close' : from === 'link' ? 'save' : 'confirm')
+const pickNext = (mode, going, coming, from = null) => mode === 'choose' ? (!going.length && !coming.length ? 'close' : from === 'link' && !going.length ? 'save' : 'confirm')
   : mode === 'checkout' && going.length ? 'confirm' : 'done';
 export { pickNext };
 // After a payment: a place open and a plant not read yet.
@@ -880,20 +880,20 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
   // lists every plant on the login), so one the owner turned off stays off
   const linked = async (r, before) => {
     const ids = (r.plants || []).map(p => Number(p.id ?? p.plantId)).filter(Boolean);
-    if (relink || !ids.length) return onLinked(r);
+    // Reconnect or nothing listed: the state is read again (a login back on), nothing chosen
+    if (relink || !ids.length) { await reloadAccount().catch(() => null); return onLinked(r); }
     const fresh = ids.filter(id => !before?.plants.some(p => p.plant === id));
     // a read already on its way may have started before the link: wait it out, then read again
     await acctLoad?.catch(() => {});
     const acct = await reloadAccount().catch(() => null);
     const { on: fit, pick: ask } = linkPick(acct, fresh);
-    let on = fit;
+    let on = fit, refusal = null;
     if (fit.length) {
       try {
         await saveChosenPlants([...acct.plants.filter(p => p.chosen).map(p => p.plant), ...fit]);
         window.track('plant_switch_done', { from: 'link', going: 0, coming: fit.length, state: acct.state });
-        toast(AT.chosenToast(acct, fit, []));
       } catch (e) {
-        toast(AT.refused(e?.message || ''), { error: true });
+        refusal = AT.refused(e?.message || '');
         on = [];
       }
     } else if (ask.length) {
@@ -902,7 +902,10 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
     }
     // paused: the login's plants not read now (the state not read: nothing was turned on)
     const was = (acct || before)?.plants.filter(p => p.chosen).map(p => p.plant) || [];
-    return onLinked({ ...r, paused: ids.filter(id => !on.includes(id) && !was.includes(id)) });
+    const done = await onLinked({ ...r, paused: ids.filter(id => !on.includes(id) && !was.includes(id)) });
+    // after the caller's own toast ("Login added."), so the refusal is the one left showing
+    if (refusal) toast(refusal, { error: true });
+    return done;
   };
 
   const check = async () => {

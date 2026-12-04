@@ -81,6 +81,7 @@ test('no place free, a plant being deleted, or no choosing: nothing on, no pick 
 test('the pick after a link saves with no confirm (SOLAR-781)', () => {
   eq(ctx.pickNext('choose', [], [2], 'link'), 'save');
   eq(ctx.pickNext('choose', [], [], 'link'), 'close');
+  eq(ctx.pickNext('choose', [1], [2], 'link'), 'confirm'); // a plant going is always confirmed
 });
 test('Choose plants shows only when a choice exists (SOLAR-781, SOLAR-700 #13)', () => {
   eq(ctx.mayPick(acct({ places: 2, chosen: 2, open: 0, plants: [plant(1, { chosen: true }), plant(2, { chosen: true })] })), true); // turn one off
