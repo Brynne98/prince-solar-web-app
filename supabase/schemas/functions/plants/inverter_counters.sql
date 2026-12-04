@@ -13,28 +13,28 @@ AS $function$
   --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
   x as (
-    select t.c, t.d, l.pv, l.ld, l.imp, l.ex, l.lc, l.lx
+    select t.c, t.d, coalesce(l.pv, o.pv) as pv, coalesce(l.ld, o.ld) as ld, coalesce(l.imp, o.imp) as imp,
+           coalesce(l.ex, o.ex) as ex, coalesce(l.lc, o.lc) as lc, coalesce(l.lx, o.lx) as lx
       from inv
       left join lateral (
         select r.batt_chg_today_kwh as c, r.batt_dischg_today_kwh as d from public.readings r
          where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from
            and r.batt_chg_today_kwh is not null and r.batt_dischg_today_kwh is not null
          order by r.ts desc limit 1) t on true
-      -- the newest row: today's first (the usual case opens today's rows only), else however old
+      -- the newest row: today's (the usual case opens today's rows only), else however old, asked
+      -- only when today has none
       left join lateral (
-        select * from (
-          (select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
-                  r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx, 0 as k
-             from public.readings r
-            where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
-            order by r.ts desc limit 1)
-          union all
-          (select r.pv_total_kwh, r.load_total_kwh, r.grid_import_total_kwh, r.grid_export_total_kwh,
-                  r.batt_chg_total_kwh, r.batt_dischg_total_kwh, 1
-             from public.readings r
-            where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
-            order by r.ts desc limit 1)) z
-         order by z.k limit 1) l on true
+        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
+               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+          from public.readings r
+         where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
+         order by r.ts desc limit 1) l on true
+      left join lateral (
+        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
+               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+          from public.readings r
+         where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
+         order by r.ts desc limit 1) o on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
   s as (
