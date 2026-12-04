@@ -15,7 +15,7 @@ AS $function$
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
 --   trends  D4: so far this period against the same slice of the one before, up to the same plant
 --           minute (p_trends: the ones worked out before, kept between 5-minute ticks). Shown only
---           when the matching day has 90% of its minutes up to now from every inverter, and the
+--           when the matching day has 90% of its minutes up to now (from its 5th) from every inverter, and the
 --           finished days before it have figures; else none. kWh in place of % at 200% or more.
 declare
   tz text := plants.tz(p_plant);
@@ -61,7 +61,9 @@ begin
       -- the finished days before it need figures too
       ok := (e->>'ok')::boolean;
       if ok then
-        select coalesce(bool_and(c.n >= 0.9 * w), false) into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
+        -- counted from the day's 5th minute: a 5-minute logger's first upload of a day lands at ~00:04,
+        -- so a day filled from history may start there (SOLAR-789)
+        select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false) into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
       end if;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);

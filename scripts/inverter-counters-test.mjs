@@ -7,6 +7,7 @@
 //   2. lifetime: each inverter's newest lifetime counters, however old, grid x2 (one CT of two)
 //   3. an inverter with no reading: no lifetime from the counters (null), today from the other
 //   4. plants.now_figures puts them in lifetime.own and leaves lifetime's own rows as they were
+//   5. a matching day filled from history from 00:04 still gives a month trend at 00:08 (SOLAR-789 item 2)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -15,7 +16,7 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${P}, ${P2}); delete from private.inverters where plant_id in (${P}, ${P2});
+    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.agg_minute where plant_id = ${P2}; delete from private.inverters where plant_id in (${P}, ${P2});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -55,6 +56,20 @@ const f = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, n
 check(f.own?.pv === 5135 && f.own?.imp === 674.6 && f.pv === 1 && f.flows?.pvHome === 7, `now_figures: lifetime.own ${JSON.stringify(f.own)}, rows' pv ${f.pv}`);
 const f0 = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null)->'lifetime'`), 'now_figures without'));
 check(f0.own === undefined, 'no counters: no lifetime.own');
+
+// 5. now 00:08 at the plant (default zone); the matching day a month back holds history from 00:04
+const tz = must(sql(`select plants.tz(${P2})`), 'tz');
+const at = must(sql(`select extract(epoch from (date_trunc('day', now() at time zone '${tz}') + interval '8 minutes') at time zone '${tz}')::bigint`), 'at');
+const pa = must(sql(`select ((now() at time zone '${tz}')::date - interval '1 month')::date`), 'pa');
+const aLo = Number(must(sql(`select public.day_start_epoch_tz('${pa}'::date, '${tz}')`), 'a_lo'));
+must(sql(`set session_replication_role = replica;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w, source)
+  select ${P2}, ${aLo} + m * 60, 0, 400, 0, -400, 'invhistory' from generate_series(4, 30) m;
+  delete from private.inverters where plant_id = ${P2} and sn = 'b789';`), 'month-back rows');
+const trBase = `jsonb_build_object('day', (to_timestamp(${at}) at time zone '${tz}')::date, 'tot', '{}'::jsonb, 'days', '[]'::jsonb,
+  'tr', jsonb_build_object('month', jsonb_build_object('pa', '${pa}', 'ok', true, 'cur', jsonb_build_array(0, 0, 0), 'prev', jsonb_build_array(0, 0, 0))))`;
+const m = JSON.parse(must(sql(`select plants.now_figures(${P2}, to_timestamp(${at}), ${trBase}, null, null, null)->'trends'->'month'`), 'trend'));
+check(!m.none, `month trend at 00:08 over a history day starting 00:04: ${JSON.stringify(m)}`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
