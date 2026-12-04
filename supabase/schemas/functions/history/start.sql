@@ -10,6 +10,8 @@ declare
   tz text := plants.tz(p_plant);
   top date;
   n int := history.days_back();
+  gone timestamptz;
+  want text[];
 begin
   if p_reason not in ('link', 'restart', 'switch') then
     raise exception 'history.start: unknown reason %', p_reason;
@@ -25,12 +27,24 @@ begin
 
   select i.id into imp from history.imports i where i.plant = p_plant and i.status = 'open' for update;
   if imp is null then
+    -- a day already fetched in full is not asked for again (SOLAR-780): a second account turning
+    -- the plant on found every day there and fetched all 60 anew. Done rows live 7 days
+    -- (history.clean); one closed before the plant's history was last deleted does not count.
+    -- Nothing left to fetch: no import, so no "Loading history".
+    gone := (select max(l.at) from private.history_delete_log l where l.plant_id = p_plant);
+    want := array(select (top - g)::text || ':' || x.k
+                    from generate_series(0, n - 1) g cross join (values ('minutes'), ('extras')) x(k)
+                   where not exists (select 1 from history.days d
+                                      where d.plant = p_plant and d.day = top - g and d.kind = x.k
+                                        and d.status = 'done' and not d.grid_only
+                                        and d.closed_at > coalesce(gone, '-infinity')));
+    if cardinality(want) = 0 then return null; end if;
     insert into history.imports (plant, reason, requested_at, floor_day, top_day)
     values (p_plant, p_reason, p_at, top - (n - 1), top) returning id into imp;
     -- newest first (H5): the walk orders by day; a gap or check row already open joins the import
     insert into history.days as d (plant, import, day, kind, why, due_at)
-    select p_plant, imp, top - g, k, 'import', p_at
-      from generate_series(0, n - 1) g cross join (values ('minutes'), ('extras')) x(k)
+    select p_plant, imp, split_part(w, ':', 1)::date, split_part(w, ':', 2), 'import', p_at
+      from unnest(want) w
     on conflict (plant, day, kind) where status = 'queued'
     do update set import = excluded.import, why = 'import', grid_only = false;
     -- the kWh totals back to the first year (H2)
