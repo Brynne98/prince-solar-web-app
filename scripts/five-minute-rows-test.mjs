@@ -4,11 +4,11 @@
 // database only, at the newest migration (STATE_DB_URL, local-db.mjs). One made-up plant with four
 // inverters uploading every 1, 2, 5 and 10 minutes (their readings' device times say so):
 //   1. the string check's kWh: each inverter's string at 1,200 W counts each row for the time to the
-//      next one, at most its usual gap x 1.5, so each reads 1.2 kW x the hours
+//      next one, at most its hold (95th-percentile gap x 1.25, 120-900 s), so each reads 1.2 kW x the hours
 //   2. the day's flows: a slot with 2 minutes at 1,000 W counts 2 minutes, not 5
 //   3. Equipment's inverter list: the newest reading is a minute with no strings row (a skipped
 //      upload); each inverter's strings of its last upload still show
-//   4. a 10-minute logger's strings 8 min old still show; 20 min old (over its usual gap x 1.5) don't
+//   4. a 10-minute logger's strings 8 min old still show; 20 min old (over its hold) don't
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -64,7 +64,7 @@ if (!sh.includes(`${P}::bigint`) || !sh.includes(`'${TZ}'`)) { console.error('ap
 const health = JSON.parse(must(sql(sh), 'string check'));
 for (const c of PACES) {
   const got = Number(health.inverters.find((i) => i.sn === sn(c)).strings[0].todayKwh);
-  const want = 1.2 * (last(c) - t0 + Math.min(now - last(c), 1.5 * c * 60)) / 3600;
+  const want = 1.2 * (last(c) - t0 + Math.min(now - last(c), Math.min(900, Math.max(120, Math.round(1.25 * c * 60))))) / 3600;
   check(Math.abs(got - want) <= Math.max(0.02, want * 0.01), `every ${c} min: string kWh today ${got.toFixed(2)}, held rows say ${want.toFixed(2)}`);
 }
 
@@ -83,7 +83,7 @@ for (const i of listed()) {
   check(st.length === 1 && st[0].power === 1200, `${i.sn}: strings shown ${nowMin - Math.max(...PACES.map((c) => i.sn === sn(c) ? last(c) : 0))} s after its last upload`);
 }
 
-// 4. the 10-minute logger's last upload 8 min back: still shown (its hold is 15 min, not 6);
+// 4. the 10-minute logger's last upload 8 min back: still shown (its hold is 12.5 min, not 6);
 //    20 min back: not shown, an outage
 const lastAt = (age) => must(sql(`set session_replication_role = replica;
   delete from public.strings where plant_id = ${P} and sn = '${sn(10)}' and ts >= ${nowMin} - ${age};

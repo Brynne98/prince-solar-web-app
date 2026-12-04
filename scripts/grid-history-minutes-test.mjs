@@ -14,7 +14,7 @@
 //   4. a history sample half a minute old fills no minute after its own (the poller's reading of
 //      the next minute has not landed yet)
 //   5. history every 1, 2, 5 and 10 minutes (one plant each), grid off all day, with an hour of no
-//      samples at noon: each sample holds to the next, at most 1.5 x its pace, so the day reads Off
+//      samples at noon: each sample holds to the next, at most its hold (upload_hold), so the day reads Off
 //      but for the part of the hour past the hold, which says nothing
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
@@ -112,7 +112,7 @@ for (const c of PACES) {
   for (let t = a + 30; t < a + 86400; t += c * 60) if (t < a + 43200 || t >= a + 46800) samples.push(t);
   must(sql(`set session_replication_role = replica;
     insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) select ${P} + ${c}, '${SN}-' || ${c}, t, 0 from unnest(array[${samples}]::bigint[]) t;`), 'pace');
-  const hold = 1.5 * c * 60;
+  const hold = Math.min(900, Math.max(120, Math.round(1.25 * c * 60)));
   let want = 0;
   for (let m = 0; m < 1440; m++) {
     const end = a + m * 60 + 59, s = samples.filter((t) => t <= end).at(-1);

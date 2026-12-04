@@ -68,8 +68,9 @@ for (const c of PACES) {
   const q = P + 10 + c, s0 = now - 3 * 3600;
   must(sql(`set session_replication_role = replica;
     insert into public.plant_config (plant_id) values (${q});
-    insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
-    select ${q}, '${SN}-' || ${c}, t, 1, 20 + (t - ${s0}) / 300, -2000, 2000, false from generate_series(${s0}, ${now} - 60, ${c * 60}) t;`), 'pace');
+    insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried, device_time)
+    select ${q}, '${SN}-' || ${c}, t, 1, 20 + (t - ${s0}) / 300, -2000, 2000, false, to_char(to_timestamp(t) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+      from generate_series(${s0}, ${now} - 60, ${c * 60}) t;`), 'pace');
   const rc = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${q}, 'charging');`), 'pace check'));
   check(rc.decided === true && rc.detected === 'discharging', `every ${c} min: ${JSON.stringify(rc.votes)} -> ${rc.detected || 'nothing'}`);
 }
