@@ -100,6 +100,10 @@ begin
     update public.agg_minute set batt_w = -batt_w
      where plant_id = p_plant and ts >= since and source in ('poller', 'poller_partial') and batt_w is not null;
     get diagnostics n_agg = row_count;
+    -- minutes of the brand's battery reading (P-bat), banked from history in the sign then stored
+    -- (SOLAR-787), whenever they were banked: the import of a new plant runs before any decision
+    update public.agg_minute set batt_w = -batt_w
+     where plant_id = p_plant and source = 'invhistory' and batt_calc = false and batt_w is not null;
     -- days already rolled up, raw rows gone, hold the old sign too (SOLAR-786): their 5-minute
     -- rows turn round. Only a slot with no raw row left: a day still raw is redone above.
     update public.readings_5m f

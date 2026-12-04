@@ -38,18 +38,20 @@ for (const t of ['readings', 'strings']) {
 const now = Math.floor(Date.now() / 1000);
 
 // 1. grid scale
-const G2 = P0 + 1, G0 = P0 + 2, G1 = P0 + 3, G3 = P0 + 4;
+const G2 = P0 + 1, G0 = P0 + 2, G1 = P0 + 3, G3 = P0 + 4, GS = P0 + 8;
 must(sql(`
   set session_replication_role = replica; -- made-up plants: past the guard that drops rows of a plant nobody has
   insert into private.inverters (sn, plant_id) values
-    ('g2m', ${G2}), ('g2s', ${G2}), ('g0m', ${G0}), ('g0s', ${G0}), ('g1', ${G1}), ('g3a', ${G3}), ('g3b', ${G3}), ('g3c', ${G3});
+    ('g2m', ${G2}), ('g2s', ${G2}), ('g0m', ${G0}), ('g0s', ${G0}), ('g1', ${G1}), ('g3a', ${G3}), ('g3b', ${G3}), ('g3c', ${G3}), ('gsm', ${GS}), ('gss', ${GS});
   insert into public.readings (plant_id, sn, ts, carried, grid_import_total_kwh) values
     (${G2}, 'g2m', ${now - 120}, false, 340), (${G2}, 'g2s', ${now - 4 * 86400}, false, 0),
     (${G1}, 'g1', ${now - 120}, false, 50),
+    (${GS}, 'gss', ${now - 120}, false, 0),
     (${G3}, 'g3a', ${now - 120}, false, 5000), (${G3}, 'g3b', ${now - 120}, false, 5100), (${G3}, 'g3c', ${now - 120}, false, 5200);`), 'grid setup');
 const scale = (p) => must(sql(`select coalesce(public.q_grid_feed_scale(${p})::text, 'null')`), `scale ${p}`);
 check(scale(G2) === '2', `parallel plant, slave quiet 4 days: x${scale(G2)} (want x2)`);
 check(scale(G0) === 'null', `parallel plant, no reading yet: ${scale(G0)} (want null: wait)`);
+check(scale(GS) === 'null', `parallel plant, only the slave read yet: ${scale(GS)} (want null: the CT one is unread)`);
 check(scale(G1) === '1', `one inverter: x${scale(G1)}`);
 check(scale(G3) === '1', `three inverters, each with its own grid counter: x${scale(G3)}`);
 

@@ -5,7 +5,7 @@
 //   1. today's battery in and out: each inverter's newest day counter since the plant's midnight,
 //      summed per inverter; yesterday's rows do not count
 //   2. lifetime: each inverter's newest lifetime counters, however old, grid x2 (one CT of two)
-//   3. an inverter with no reading: no lifetime from the counters (null), today from the other
+//   3. an inverter with no reading: neither from the counters (null): a partial sum is worse
 //   4. plants.now_figures puts them in lifetime.own and leaves lifetime's own rows as they were
 //   5. a matching day filled from history from 00:04 still gives a month trend at 00:08 (SOLAR-789 item 2)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
@@ -49,7 +49,7 @@ const want = [5135, 4745, 674.6, 283.4, 3016.1, 2412.4];
 check(JSON.stringify(r.life.map((v) => Math.round(v * 10) / 10)) === JSON.stringify(want), `lifetime ${JSON.stringify(r.life)} (want ${JSON.stringify(want)}: grid x2)`);
 
 const r2 = JSON.parse(must(sql(`select to_jsonb(c) from plants.inverter_counters(${P2}, ${lo}) c`), 'counters 2'));
-check(r2.life === null && r2.chg === 2, `an inverter with no reading: lifetime ${JSON.stringify(r2.life)}, today in ${r2.chg}`);
+check(r2.life === null && r2.chg === null, `an inverter with no reading: lifetime ${JSON.stringify(r2.life)}, today ${r2.chg} (want null both: the minutes stand)`);
 
 const base = `jsonb_build_object('day', current_date, 'tot', jsonb_build_object('lifetime', to_jsonb(array[1,2,3,4,5,6,7,8,9,10,11,12,13]::float8[])), 'tr', '{}'::jsonb, 'days', '[]'::jsonb)`;
 const f = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null, array[5135, 4745, 674.6, 283.4, 3016.1, 2412.4]::float8[])->'lifetime'`), 'now_figures'));

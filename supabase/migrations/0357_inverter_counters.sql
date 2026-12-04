@@ -26,7 +26,7 @@ AS $function$
   -- (parallel inverters can charge and discharge at once; a sum of plant minutes nets that away).
   --   chg, dischg  today's battery in and out: each inverter's newest row since p_from (the plant's
   --                midnight), as the brand's day rows sum them, so today matches the finished days;
-  --                null when no inverter has a row today
+  --                null unless every inverter has a row today (a partial sum is worse than the minutes')
   --   life         lifetime pv, load, imp, exp, chg, dischg: each inverter's newest row however old,
   --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
@@ -45,7 +45,7 @@ AS $function$
          where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null
          order by r.ts desc limit 1) l on true
   )
-  select sum(x.c), sum(x.d),
+  select case when count(x.c) = count(*) then sum(x.c) end, case when count(x.c) = count(*) then sum(x.d) end,
          case when count(*) > 0 and count(x.pv) = count(*) then
            array[sum(x.pv), sum(x.ld), sum(x.imp) * g.k, sum(x.ex) * g.k, sum(x.lc), sum(x.lx)] end
     from x, (select coalesce(public.q_grid_feed_scale(p_plant), 1) as k) g

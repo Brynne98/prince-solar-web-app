@@ -14,7 +14,7 @@ begin
            nullif(r->>'pv_w','')::integer,   nullif(r->>'load_w','')::integer,
            nullif(r->>'batt_w','')::integer, nullif(r->>'grid_w','')::integer,
            nullif(r->>'soc','')::integer,    p_source,
-           case when (r->>'batt_calc')::boolean then true end
+           (r->>'batt_calc')::boolean
       from jsonb_array_elements(p_rows) r
     on conflict (plant_id, ts) do update
       set pv_w = excluded.pv_w, load_w = excluded.load_w, batt_w = excluded.batt_w,

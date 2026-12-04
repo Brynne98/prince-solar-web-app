@@ -32,7 +32,7 @@ AS $function$
   )
   select case when inv <= 1 then 1
               when ct > 0 then inv::double precision / ct
-              when seen = 0 then null
+              when seen < inv then null   -- the unread one may hold the CT
               else 1 end
     from n
 $function$;
