@@ -45,7 +45,8 @@ begin
       -- the inverter's newest strings at or before its row, at most 360 s older: a 5-minute
       -- uploader's skipped minutes have a reading but no strings row (SOLAR-785)
       from r cross join lateral (select max(x.ts) as ts from public.strings x
-                                  where x.plant_id = v_plant and x.sn = r.sn and x.ts <= r.ts and x.ts >= greatest(r.ts - 360, v_from)) l
+                                  where x.plant_id = v_plant and x.sn = r.sn and x.ts >= v_from and x.ts <= v_ts
+                                    and x.ts <= r.ts and x.ts >= r.ts - 360) l
       join public.strings s on s.plant_id = v_plant and s.sn = r.sn and s.ts = l.ts
      where s.ts >= v_from and s.ts <= v_ts
      group by s.sn

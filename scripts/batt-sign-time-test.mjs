@@ -9,16 +9,17 @@
 //   2. the raw rows turn round
 //   3. the rolled-up rows turn round too: readings_5m, and agg_5m with no refill; the refill slot
 //      is left as it is
+//   4. a second plant with one real row every 30 min only: no vote (too few rows to see the sign hold)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
-const P = 786000001, SN = 'bs786';
+const P = 786000001, P2 = 786000002, SN = 'bs786';
 const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id = ${P}; delete from public.readings_5m where plant_id = ${P};
-    delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id = ${P};
+    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.readings_5m where plant_id = ${P};
+    delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id in (${P}, ${P2});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -40,7 +41,10 @@ must(sql(`
   values (${P}, '${SN}', ${(now - 40 * 86400) - (now % 300)}, 5, 1000, 500, 1500, 1000, 0);
   insert into public.agg_5m (plant_id, ts, n, n_poller, n_refill, batt_w_avg, batt_w_min, batt_w_max, batt_pos_w_avg, batt_neg_w_avg)
   values (${P}, ${(now - 70 * 86400) - (now % 300)}, 5, 5, 0, 1000, 500, 1500, 1000, 0),
-         (${P}, ${(now - 70 * 86400) - (now % 300) + 300}, 5, 2, 3, 1000, 500, 1500, 1000, 0);`), 'setup');
+         (${P}, ${(now - 70 * 86400) - (now % 300) + 300}, 5, 2, 3, 1000, 500, 1500, 1000, 0);
+  insert into public.plant_config (plant_id) values (${P2});
+  insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
+  select ${P2}, '${SN}b', t, 1, 20 + (t - ${now - 6 * 3600}) / 600, -2000, 2000, false from generate_series(${now - 6 * 3600}, ${now} - 60, 1800) t;`), 'setup');
 
 const r = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${P}, 'charging');`), 'sign check'));
 check(r.decided === true && r.detected === 'discharging', `5-minute uploads decide: ${JSON.stringify(r.votes)} -> ${r.detected || 'nothing'}`);
@@ -49,6 +53,8 @@ const r5 = must(sql(`select batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max
 check(r5 === '-1000 -1500 -500 0 1000', `readings_5m 40 days back turns round: ${r5}`);
 const a5 = must(sql(`select string_agg(n_refill || ':' || batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max || ' ' || batt_pos_w_avg || ' ' || batt_neg_w_avg, ', ' order by ts) from public.agg_5m where plant_id = ${P}`), 'agg_5m');
 check(a5 === '0:-1000 -1500 -500 0 1000, 3:1000 500 1500 1000 0', `agg_5m 70 days back: the poller's slot turns round, the refill slot stays: ${a5}`);
+const r2 = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${P2}, 'charging');`), 'sparse check'));
+check(r2.decided === false, `one row every 30 min: no decision (${JSON.stringify(r2.votes)})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

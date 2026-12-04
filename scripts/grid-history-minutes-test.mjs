@@ -8,7 +8,8 @@
 //      Off minutes have no reading, and a history sample at 50 Hz two minutes before them: the Off
 //      reading in between is newer, so the sample fills neither
 //   3. 40 days ago, only the 5-minute tables (the minutes rolled up): an hour of readings_5m Off
-//      slots on both inverters reads 60 Off minutes, an hour Off on one inverter only reads On; an
+//      slots on both inverters reads 60 Off minutes (one of them dropping out after a minute in a
+//      slot of it), an hour Off on one inverter only reads On; an
 //      hour of brand-history 5-minute slots at 0 Hz reads 60
 //   4. a history sample half a minute old fills no minute after its own (the poller's reading of
 //      the next minute has not landed yet)
@@ -64,6 +65,7 @@ must(sql(`
          case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 229 end,
          case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 231 end
     from generate_series(${c}, ${c} + 43200 - 300, 300) t;
+  update public.readings_5m set n = 1, grid_off_min = 1 where plant_id = ${P} and sn = '${SN2}' and ts = ${c} + 36000;
   insert into public.inverter_history_5m (plant_id, sn, ts, n, gfac_min, gfac_max)
   select ${P}, '${SN}', t, 1, 0, 0 from generate_series(${c} + 43200, ${c} + 43200 + 3600 - 300, 300) t;`), 'setup');
 

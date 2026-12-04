@@ -558,7 +558,8 @@
   "public.agg_5m": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/agg_minute_rollup.sql"
+    "supabase/schemas/functions/private/agg_minute_rollup.sql",
+    "supabase/schemas/functions/public/batt_sign_detect.sql"
    ]
   },
   "public.agg_minute": {
@@ -682,7 +683,8 @@
    "part": "history",
    "writers": [
     "supabase/schemas/functions/private/rollup_old_days.sql",
-    "supabase/schemas/functions/private/rollup_partition.sql"
+    "supabase/schemas/functions/private/rollup_partition.sql",
+    "supabase/schemas/functions/public/batt_sign_detect.sql"
    ]
   },
   "public.strings": {

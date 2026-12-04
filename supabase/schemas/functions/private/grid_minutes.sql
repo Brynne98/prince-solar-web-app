@@ -12,7 +12,7 @@ AS $function$
     select r.ts, r.grid_volt_v, r.device_time
       from public.readings r
      where r.plant_id = p_plant
-       and r.ts >= p_from and r.ts < p_to
+       and r.ts >= p_from - 360 and r.ts < p_to   -- 6 min before: where a held sample stops (hist)
        and r.grid_volt_v is not null
        and (r.grid_volt_v <> 0 or r.device_time is not null)
   ),
@@ -46,16 +46,17 @@ AS $function$
       from (select e.ts, e.present, lead(e.ts) over (partition by e.sn order by e.ts) as nx, e.nv
               from (select x.sn, x.ts, x.present,
                            -- the next minute with a vote of ours: newest first, so the frame only grows
-                           min(x.ts) filter (where x.sn is null) over (order by x.ts desc, x.sn nulls last
-                                                                       rows between unbounded preceding and 1 preceding) as nv
-                      from (select h.sn, h.ts, h.grid_fac_hz >= 40 as present
+                           min(x.m) filter (where x.sn is null) over (order by x.ts desc, x.sn nulls last
+                                                                      rows between unbounded preceding and 1 preceding) as nv
+                      from (select h.sn, h.ts, h.grid_fac_hz >= 40 as present, null::bigint as m
                               from public.inverter_history h
                              where h.plant_id = p_plant
                                and h.ts >= p_from - 360 and h.ts < p_to
                                and h.grid_fac_hz is not null
                                and not (select yes from nogrid)
                             union all
-                            select null, o.ts, null from ours o) x) e
+                            -- ours by its evidence's time: a reading taken after the sample
+                            select null, o.at, null, o.ts from ours o) x) e
              where e.sn is not null) s
       cross join lateral generate_series((s.ts / 60) * 60,
                                          least(s.ts + 300, coalesce(s.nx - 60, s.ts + 300), coalesce(s.nv - 60, s.ts + 300),
@@ -64,13 +65,17 @@ AS $function$
      group by m.ts
   ),
   -- past 31 days the minutes are rolled up (SOLAR-783): a 5-minute slot with no minutes left takes
-  -- its 5-minute rows. Readings: Off for as many minutes as the inverter with the fewest dated
-  -- low-voltage minutes had (one inverter with voltage is On, as above), the rest On; brand
+  -- its 5-minute rows. Readings: On for as many minutes as the inverter with the most On minutes
+  -- had (one inverter with voltage is On, as above), the rest Off; brand
   -- history: the whole slot On at 40 Hz or more. Only for a window of about a day that reaches
   -- back (the Grid screen's day), not for the callers that read back to the last On.
   r5 as (
     select f.ts + i * 60 as ts, i >= f.k as present, f.ts + i * 60 as at
-      from (select r.ts, least(max(r.n), 5) as n, least(min(coalesce(r.grid_off_min, 0)), 5) as k
+      from (select r.ts, least(max(r.n), 5) as n,
+                   -- Off: the slot's minutes less the most any inverter had On. An inverter with
+                   -- nothing over 100 V had none On (an undated low voltage votes Off too)
+                   greatest(least(max(r.n), 5) - max(case when r.grid_volt_v_max <= 100 then 0
+                                                         else greatest(r.n - coalesce(r.grid_off_min, 0), 0) end), 0) as k
               from public.readings_5m r
              where r.plant_id = p_plant
                and r.ts >= p_from - p_from % 300 and r.ts < p_to
@@ -97,7 +102,7 @@ AS $function$
      where f.ts + i * 60 >= p_from and f.ts + i * 60 < p_to
        and not exists (select 1 from hist x where x.ts = f.ts + i * 60)
   )
-  select o.ts, o.present, o.at from ours o
+  select o.ts, o.present, o.at from ours o where o.ts >= p_from
   union all
   select h.ts, h.present, h.at from hist h where not exists (select 1 from voters v where v.ts = h.ts)
                                             and not exists (select 1 from r5 where r5.ts = h.ts)
