@@ -54,7 +54,9 @@ begin
   -- up, so an import that can't finish closes and the plant no longer reads "Setting up" for good.
   -- The 6-hourly check still queues the last 14 days' holes if serials turn up later.
   if p_result = 'wait' and exists (select 1 from history.imports i
-                                    where i.id = d.import and i.started_at < p_at - interval '24 hours') then
+                                    where i.id = d.import and i.started_at < p_at - interval '24 hours')
+     -- serials the reader stored since the step looked: the day runs on its next try instead
+     and not exists (select 1 from private.inverters v where v.plant_id = d.plant) then
     p_result := 'failed';
     p_note := coalesce(p_note, 'no inverter serials') || '; gave up after 24 h';
     d.tries := 2;
