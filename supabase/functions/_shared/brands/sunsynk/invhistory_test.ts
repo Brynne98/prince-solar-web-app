@@ -3,7 +3,7 @@
 // read as grid watts.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { dayClock } from "../../localtime.ts";
-import { type InverterDay, parseSeries, plantSpine, spineSeries, type Sample, WEB_DAY_PARAMS } from "./invhistory.ts";
+import { historyRows, type InverterDay, parseSeries, plantSpine, spineSeries, type Sample, WEB_DAY_PARAMS } from "./invhistory.ts";
 import { brandOf } from "../index.ts";
 
 const clock = dayClock("Africa/Johannesburg", "2026-11-20");
@@ -18,35 +18,36 @@ const at = (m: number) => clock.at(36000 + m * 60);
 
 Deno.test("SOLAR-787 battery is SunSynk's P-bat, not the balance: losses are not charging", () => {
   // 3 kW solar, 1 kW home, no grid: the balance says 2 kW into the battery, the battery took 1.8 kW.
-  // This firmware reports discharging as positive, so P-bat reads -1800.
+  // The plant's stored sign: + means discharging, so P-bat reads -1800.
   const d = day({ pv: flat(() => 3000), load: flat(() => 1000), grid: flat(() => 0), batt: flat(() => -1800), soc: flat(() => 50) });
-  const r = plantSpine([d], clock).get(at(10))!;
+  const r = plantSpine([d], clock, "discharging").get(at(10))!;
   assertEquals(r.batt_w, 1800);
   assertEquals(r.batt_calc, false);
+  // the same firmware reading + as charging
+  assertEquals(plantSpine([day({ ...d, batt: flat(() => 1800) })], clock, "charging").get(at(10))!.batt_w, 1800);
 });
 
-Deno.test("SOLAR-787 the P-bat sign is set per inverter: one reads charging positive, one negative", () => {
-  const a = day({ sn: "A", pv: flat(() => 3000), load: flat(() => 1000), grid: flat(() => 0), batt: flat(() => 1900) });
+Deno.test("SOLAR-787 two inverters: P-bat summed per inverter, one charging, one discharging", () => {
+  const a = day({ sn: "A", pv: flat(() => 3000), load: flat(() => 1000), grid: flat(() => 0), batt: flat(() => -1900) });
   const b = day({ sn: "B", pv: flat(() => 0), load: flat(() => 1500), grid: flat(() => 0), batt: flat(() => 1600) });
-  // A charges 1.9 kW (reads +), B discharges 1.6 kW (its firmware reads discharging +)
-  const r = plantSpine([a, b], clock).get(at(30))!;
+  const r = plantSpine([a, b], clock, "discharging").get(at(30))!;
   assertEquals(r.batt_w, 1900 - 1600);
   assertEquals(r.batt_calc, false);
 });
 
 Deno.test("SOLAR-787 an inverter without P-bat: the minute uses the balance, marked worked out", () => {
-  const a = day({ sn: "A", pv: flat(() => 3000), load: flat(() => 1000), grid: flat(() => 0), batt: flat(() => 1800) });
+  const a = day({ sn: "A", pv: flat(() => 3000), load: flat(() => 1000), grid: flat(() => 0), batt: flat(() => -1800) });
   const b = day({ sn: "B", pv: flat(() => 1000), load: flat(() => 500), grid: flat(() => 0) });
-  const r = plantSpine([a, b], clock).get(at(30))!;
+  const r = plantSpine([a, b], clock, "discharging").get(at(30))!;
   assertEquals(r.batt_w, 2500);
   assertEquals(r.batt_calc, true);
 });
 
-Deno.test("SOLAR-787 P-bat with no sign to learn from (never above the noise): the balance, marked", () => {
-  const d = day({ pv: flat(() => 0), load: flat(() => 40), grid: flat(() => 40), batt: flat(() => 0) });
-  const r = plantSpine([d], clock).get(at(30))!;
-  assertEquals(r.batt_w, 0);
-  assertEquals(r.batt_calc, true);
+Deno.test("SOLAR-787 the extra web-host series are banked with the temperatures", () => {
+  const rows = historyRows({ acTemp: null, dcTemp: null, vac: null, fac: null, gridFac: null,
+    battT: [{ t: 60, v: 24 }], battV: [{ t: 60, v: 52.3 }], gridV: [{ t: 60, v: 231 }], relay: [{ t: 60, v: 1 }],
+    impKwh: [{ t: 60, v: 6198.6 }], expKwh: [{ t: 60, v: 21.3 }] }, clock);
+  assertEquals(rows, [{ ts: clock.at(60), bt: 24, bv: 52.3, gv: 231, relay: 1, imp: 6198.6, exp: 21.3 }]);
 });
 
 Deno.test("SOLAR-787 F-grid (Hz) is never grid power", () => {
@@ -62,7 +63,7 @@ Deno.test("SOLAR-787 F-grid (Hz) is never grid power", () => {
 });
 
 Deno.test("SOLAR-787 web host: P-bat rides along in the one call", () => {
-  assert(WEB_DAY_PARAMS.split(",").includes("20"), "param 20 is P-bat");
+  for (const id of ["20", "17", "18", "44", "751", "84", "85"]) assert(WEB_DAY_PARAMS.split(",").includes(id), `param ${id}`);
 });
 
 Deno.test("SOLAR-787 an answer with no samples counts as not answered, so the day is tried again", async () => {
@@ -76,4 +77,12 @@ Deno.test("SOLAR-787 an answer with no samples counts as not answered, so the da
   assert(empty.failed > 0, `failed ${empty.failed}`);
   const recent = new Date(Date.now() - 2 * 86400e3).toISOString().slice(0, 10);
   assertEquals((await b.history.inverterDay(acc, inv.sn, recent, false)).failed, 0);
+});
+
+Deno.test("SOLAR-789 a history day has no hole before its first sample at ~00:04", async () => {
+  const { toMinutes } = await import("./invhistory.ts");
+  const m = toMinutes([{ t: 250, v: 700 }, { t: 550, v: 900 }]);
+  assertEquals(m.slice(0, 10), [700, 700, 700, 700, 700, 700, 700, 700, 700, 900]);
+  // a first sample later than the hold leaves the start empty, as before
+  assertEquals(toMinutes([{ t: 1200, v: 5 }]).slice(0, 2), [null, null]);
 });

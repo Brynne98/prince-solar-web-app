@@ -120,14 +120,14 @@ export type Database = {
                   ]
                 },"inverter_history": {
                   Row: {
-                    "ac_c": number | null,"dc_c": number | null,"fac_hz": number | null,"grid_fac_hz": number | null,"plant_id": number,"sn": string,"ts": number,"vac_v": number | null
+                    "ac_c": number | null,"batt_c": number | null,"batt_v": number | null,"dc_c": number | null,"export_kwh": number | null,"fac_hz": number | null,"grid_fac_hz": number | null,"grid_v": number | null,"import_kwh": number | null,"plant_id": number,"relay": number | null,"sn": string,"ts": number,"vac_v": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "ac_c"?: number | null,"dc_c"?: number | null,"fac_hz"?: number | null,"grid_fac_hz"?: number | null,"plant_id": number,"sn": string,"ts": number,"vac_v"?: number | null
+                    "ac_c"?: number | null,"batt_c"?: number | null,"batt_v"?: number | null,"dc_c"?: number | null,"export_kwh"?: number | null,"fac_hz"?: number | null,"grid_fac_hz"?: number | null,"grid_v"?: number | null,"import_kwh"?: number | null,"plant_id": number,"relay"?: number | null,"sn": string,"ts": number,"vac_v"?: number | null
                   }
                   Update: {
-                    "ac_c"?: number | null,"dc_c"?: number | null,"fac_hz"?: number | null,"grid_fac_hz"?: number | null,"plant_id"?: number,"sn"?: string,"ts"?: number,"vac_v"?: number | null
+                    "ac_c"?: number | null,"batt_c"?: number | null,"batt_v"?: number | null,"dc_c"?: number | null,"export_kwh"?: number | null,"fac_hz"?: number | null,"grid_fac_hz"?: number | null,"grid_v"?: number | null,"import_kwh"?: number | null,"plant_id"?: number,"relay"?: number | null,"sn"?: string,"ts"?: number,"vac_v"?: number | null
                   }
                   Relationships: [
                     
