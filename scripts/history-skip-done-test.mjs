@@ -8,6 +8,7 @@
 //   5. done grid only: not counted as fetched
 //   6. done by a gap or check row (no import, may be part of a day): not counted as fetched
 //   7. nothing left: the kWh totals sweep is still queued
+//   8. done but the day holds no reading: asked for again
 // Each case runs in a transaction that is rolled back. Exit 0: all held. Exit 1: one did not.
 import { randomUUID } from 'node:crypto';
 import { psql } from './local-db.mjs';
@@ -28,11 +29,14 @@ const setup = `
     insert into history.imports (plant, reason, status, requested_at, floor_day, top_day, finished_at)
     select id, 'link', 'done', now(), (select d from top) - 59, (select d from top), now() from p returning id) select id from i;`;
 // done rows for the days the filter picks, closed at the given time
-const done = (where, closed = 'now()', gridOnly = false, imp = '(select id from old)') => `
+const done = (where, closed = 'now()', gridOnly = false, imp = '(select id from old)', readings = true) => `
   insert into history.days (plant, import, day, kind, why, status, grid_only, due_at, closed_at)
   select (select id from p), ${imp}, (select d from top) - g, k, 'import', 'done', ${gridOnly}, now(), ${closed}
     from generate_series(0, history.days_back() - 1) g cross join (values ('minutes'), ('extras')) x(k)
-   where ${where};`;
+   where ${where};${readings ? `
+  insert into public.agg_minute (plant_id, ts, pv_w)
+  select (select id from p), public.day_start_epoch_tz((select d from top) - g, plants.tz((select id from p))) + 43200, 1000
+    from generate_series(0, history.days_back() - 1) g;` : ''}`;
 // two statements: one statement's reads would not see the rows its own history.start wrote
 const result = `
   create temp table r on commit drop as select coalesce(history.start((select id from p), '${a}', 'switch')::text, 'none') imp;
@@ -66,5 +70,7 @@ r = run(done('true', 'now()', true));
 check(r.imp !== 'none' && r.queued === 120, '5. done grid only: every day again', r);
 r = run(done('true', 'now()', false, 'null'));
 check(r.imp !== 'none' && r.queued === 120, '6. done by a gap or check row: every day again', r);
+r = run(done('true', 'now()', false, '(select id from old)', false));
+check(r.imp !== 'none' && r.queued === 120, '8. done but no reading that day: every day again', r);
 
 process.exit(failed ? 1 : 0);

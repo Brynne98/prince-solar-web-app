@@ -2,7 +2,7 @@
 -- plant that already had its 60 days (1000000000047, 4 Dec) opened a new import and asked the brand
 -- for every day again, and showed "Loading history 0%". A day counts as fetched when an import's
 -- done row (not grid only) closed after the plant's history was last deleted; done rows live 7
--- days (history.clean). Nothing left: no import. The kWh totals sweep is queued either way.
+-- days (history.clean), on a day that holds a reading. Nothing left: no import. The kWh totals sweep is queued either way.
 -- Going back: history.start's body in 0285.
 
 begin;
@@ -44,14 +44,23 @@ begin
     -- the plant on found every day there and fetched all 60 anew. Only an import's done row
     -- counts: it asked for the whole day (history.missing); a gap or check row may have asked for
     -- part of it. Done rows live 7 days (history.clean); one closed before the plant's history
-    -- was last deleted does not count. Nothing left to fetch: no import, so no "Loading history".
+    -- was last deleted does not count, nor a day that holds no reading (the cloud may have had
+    -- none then and send it later). Nothing left to fetch: no import, so no "Loading history".
     gone := (select max(l.at) from private.history_delete_log l where l.plant_id = p_plant);
     want := array(select (top - g)::text || ':' || x.k
                     from generate_series(0, n - 1) g cross join (values ('minutes'), ('extras')) x(k)
                    where not exists (select 1 from history.days d
                                       where d.plant = p_plant and d.day = top - g and d.kind = x.k
                                         and d.status = 'done' and not d.grid_only and d.import is not null
-                                        and d.closed_at > coalesce(gone, '-infinity')));
+                                        and d.closed_at > coalesce(gone, '-infinity'))
+                     or not exists (select 1 from public.agg_minute a
+                                     where a.plant_id = p_plant
+                                       and a.ts >= public.day_start_epoch_tz(top - g, tz)
+                                       and a.ts <  public.day_start_epoch_tz(top - g + 1, tz))
+                        and not exists (select 1 from public.agg_5m f
+                                         where f.plant_id = p_plant
+                                           and f.ts >= public.day_start_epoch_tz(top - g, tz)
+                                           and f.ts <  public.day_start_epoch_tz(top - g + 1, tz)));
     if cardinality(want) = 0 then return null; end if;
     insert into history.imports (plant, reason, requested_at, floor_day, top_day)
     values (p_plant, p_reason, p_at, top - (n - 1), top) returning id into imp;
