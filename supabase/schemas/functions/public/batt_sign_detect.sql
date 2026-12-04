@@ -13,6 +13,8 @@ declare
   since    bigint;
   n_read   int := 0;
   n_agg    int := 0;
+  n_r5     int := 0;
+  n_a5     int := 0;
 begin
   -- the nightly rollup is working: decide on a later poll (SOLAR-651). First, before
   -- the vote reads readings, so this never waits for the key holding a table lock.
@@ -29,19 +31,22 @@ begin
   -- hard enough that SoC must move a whole percent, and power keeping one sign
   -- for the whole window. (A 26 kWh pack at 900 W moves ~0.6 %/10 min, which an
   -- integer SoC cannot show; 30 min is the shortest window that always can.)
+  -- By time, not by row: a 5-minute uploader has a real row every ~5 min, so the row 30 back
+  -- was ~150 min back and never voted (SOLAR-786). The earlier row: the newest 28-35 min back.
   with r as (
     select sn, ts, batt_soc, batt_power_w,
-           lag(batt_soc, 30) over w as soc0,
-           lag(ts, 30)       over w as ts0,
-           min(sign(batt_power_w)) over (partition by sn order by ts rows between 30 preceding and current row) as smin,
-           max(sign(batt_power_w)) over (partition by sn order by ts rows between 30 preceding and current row) as smax
+           last_value(batt_soc) over b as soc0,
+           last_value(ts)       over b as ts0,
+           min(sign(batt_power_w)) over w as smin,
+           max(sign(batt_power_w)) over w as smax
       from public.readings
      where plant_id = p_plant
        and ts > extract(epoch from now())::bigint - 86400
        and not carried
        and batt_soc between 1 and 100
        and batt_power_w is not null
-    window w as (partition by sn order by ts)
+    window b as (partition by sn order by ts range between 2100 preceding and 1700 preceding),
+           w as (partition by sn order by ts range between 2100 preceding and current row)
   ),
   v as (
     select case when batt_power_w > 0 and batt_soc > soc0 then 'charging'
@@ -80,6 +85,22 @@ begin
     update public.agg_minute set batt_w = -batt_w
      where plant_id = p_plant and ts >= since and source in ('poller', 'poller_partial') and batt_w is not null;
     get diagnostics n_agg = row_count;
+    -- days already rolled up, raw rows gone, hold the old sign too (SOLAR-786): their 5-minute
+    -- rows turn round. Only before the plant's oldest raw row: a day still raw is redone above.
+    update public.readings_5m
+       set batt_w_avg = -batt_w_avg, batt_w_min = -batt_w_max, batt_w_max = -batt_w_min,
+           batt_pos_w_avg = batt_neg_w_avg, batt_neg_w_avg = batt_pos_w_avg
+     where plant_id = p_plant and ts >= since
+       and ts < coalesce((select min(x.ts) from public.readings x where x.plant_id = p_plant), 9223372036854775807);
+    get diagnostics n_r5 = row_count;
+    -- the plant's 5-minute rows with no minutes left; a slot with the brand's refill minutes
+    -- mixes signs (theirs come from the balance, not the poller), so it is left as it is
+    update public.agg_5m
+       set batt_w_avg = -batt_w_avg, batt_w_min = -batt_w_max, batt_w_max = -batt_w_min,
+           batt_pos_w_avg = batt_neg_w_avg, batt_neg_w_avg = batt_pos_w_avg
+     where plant_id = p_plant and ts >= since and coalesce(n_refill, 0) = 0
+       and ts < coalesce((select min(x.ts) from public.agg_minute x where x.plant_id = p_plant), 9223372036854775807);
+    get diagnostics n_a5 = row_count;
   end if;
 
   update public.plant_config
@@ -88,5 +109,6 @@ begin
 
   return jsonb_build_object('plant', p_plant, 'detected', detected, 'was', used,
                             'votes', jsonb_build_object('charging', votes_c, 'discharging', votes_d),
-                            'flipped', jsonb_build_object('readings', n_read, 'agg', n_agg), 'decided', true);
+                            'flipped', jsonb_build_object('readings', n_read, 'agg', n_agg, 'readings_5m', n_r5, 'agg_5m', n_a5),
+                            'decided', true);
 end $function$;
