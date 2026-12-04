@@ -48,6 +48,10 @@ check(r.chg === 16.1 && r.dischg === 12.4, `today: in ${r.chg}, out ${r.dischg} 
 const want = [5135, 4745, 674.6, 283.4, 3016.1, 2412.4];
 check(JSON.stringify(r.life.map((v) => Math.round(v * 10) / 10)) === JSON.stringify(want), `lifetime ${JSON.stringify(r.life)} (want ${JSON.stringify(want)}: grid x2)`);
 
+// an inverter whose lifetime grid counter is missing: no lifetime grid from the counters, the rest stand
+must(sql(`update public.readings set grid_import_total_kwh = null where plant_id = ${P} and sn = 's789' and ts = ${now - 300}`), 'null grid');
+const rn = JSON.parse(must(sql(`select to_jsonb(c) from plants.inverter_counters(${P}, ${lo}) c`), 'counters null grid'));
+check(rn.life[2] === null && rn.life[0] === 5135, `one inverter without a grid counter: lifetime import ${rn.life[2]} (want null), solar ${rn.life[0]}`);
 const r2 = JSON.parse(must(sql(`select to_jsonb(c) from plants.inverter_counters(${P2}, ${lo}) c`), 'counters 2'));
 check(r2.life === null && r2.chg === null, `an inverter with no reading: lifetime ${JSON.stringify(r2.life)}, today ${r2.chg} (want null both: the minutes stand)`);
 

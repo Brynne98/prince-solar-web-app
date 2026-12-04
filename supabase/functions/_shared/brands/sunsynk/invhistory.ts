@@ -294,8 +294,8 @@ export const HOLD_S = 360;
  * Samples (seconds since the day's start) -> per-minute values, `minutes` of them (1440, or
  * 1380 / 1500 on a day the clocks change). Minute m takes the last sample at or before its end
  * (m*60+59) that is no older than HOLD_S, else null. Minutes before the day's first sample take it
- * when it is within HOLD_S of them: a 5-minute logger's first upload lands at ~00:04, and the
- * day before's last one is in that day's answer (SOLAR-789).
+ * when it lands within HOLD_S of the day's start: a 5-minute logger's first upload lands at ~00:04,
+ * and the day before's last one is in that day's answer (SOLAR-789).
  */
 export function toMinutes(samples: Sample[] | null, holdS = HOLD_S, minutes = 1440): (number | null)[] {
   const out: (number | null)[] = new Array(minutes).fill(null);
@@ -305,7 +305,7 @@ export function toMinutes(samples: Sample[] | null, holdS = HOLD_S, minutes = 14
     const end = m * 60 + 59;
     while (j + 1 < samples.length && samples[j + 1].t <= end) j++;
     const s = samples[j];
-    if (s.t <= end ? s.t > end - holdS : j === 0 && s.t - m * 60 <= holdS) out[m] = s.v;
+    if (s.t <= end ? s.t > end - holdS : j === 0 && s.t <= holdS) out[m] = s.v;
   }
   return out;
 }
@@ -320,6 +320,8 @@ export function toMinutes(samples: Sample[] | null, holdS = HOLD_S, minutes = 14
  */
 export function plantSpine(days: InverterDay[], clock: DayClock, positiveMeans: string | null = null): Map<number, SpineRow> {
   const sign = (positiveMeans ?? DEFAULT_BATT_POSITIVE_MEANS) === "charging" ? 1 : -1;
+  // no inverter's day (history failed): no spine; an empty sum would read as 0 W all day
+  if (!days.length) return new Map();
   const minutes = (clock.end - clock.start) / 60;
   // wall-clock sample times -> seconds since the day's start, right across a clock change (SOLAR-686 H20)
   const el = (xs: Sample[] | null) => xs && xs.map((s) => ({ t: clock.at(s.t) - clock.start, v: s.v })).sort((a, b) => a.t - b.t);

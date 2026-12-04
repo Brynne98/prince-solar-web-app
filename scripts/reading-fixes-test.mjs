@@ -6,6 +6,7 @@
 //      that all count the grid give 1
 //   2. shared battery: two 5-minute inverters uploading 2 minutes apart, same charge and volts,
 //      are found sharing one bank
+//   4. day totals back to the first month: what the next full totals step starts from (history.day_months)
 //   3. strings: a 5-minute uploader also read every minute in between (the same upload again)
 //      counts the same kWh as without the repeats, so a repeat never counts twice
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
@@ -22,6 +23,7 @@ const clean = () => {
     delete from public.strings where plant_id between ${P0} and ${P0 + 9};
     delete from private.inverters where plant_id between ${P0} and ${P0 + 9};
     delete from public.plant_config where plant_id between ${P0} and ${P0 + 9};
+    delete from public.plant_energy where plant_id between ${P0} and ${P0 + 9};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -38,20 +40,21 @@ for (const t of ['readings', 'strings']) {
 const now = Math.floor(Date.now() / 1000);
 
 // 1. grid scale
-const G2 = P0 + 1, G0 = P0 + 2, G1 = P0 + 3, G3 = P0 + 4, GS = P0 + 8;
+const G2 = P0 + 1, G0 = P0 + 2, G1 = P0 + 3, G3 = P0 + 4, GS = P0 + 8, G31 = P0 + 9;
 must(sql(`
   set session_replication_role = replica; -- made-up plants: past the guard that drops rows of a plant nobody has
   insert into private.inverters (sn, plant_id) values
-    ('g2m', ${G2}), ('g2s', ${G2}), ('g0m', ${G0}), ('g0s', ${G0}), ('g1', ${G1}), ('g3a', ${G3}), ('g3b', ${G3}), ('g3c', ${G3}), ('gsm', ${GS}), ('gss', ${GS});
+    ('g2m', ${G2}), ('g2s', ${G2}), ('g0m', ${G0}), ('g0s', ${G0}), ('g1', ${G1}), ('g3a', ${G3}), ('g3b', ${G3}), ('g3c', ${G3}), ('gsm', ${GS}), ('gss', ${GS}), ('h3a', ${G31}), ('h3b', ${G31}), ('h3c', ${G31});
   insert into public.readings (plant_id, sn, ts, carried, grid_import_total_kwh) values
     (${G2}, 'g2m', ${now - 120}, false, 340), (${G2}, 'g2s', ${now - 4 * 86400}, false, 0),
     (${G1}, 'g1', ${now - 120}, false, 50),
-    (${GS}, 'gss', ${now - 120}, false, 0),
+    (${GS}, 'gss', ${now - 120}, false, 0), (${G31}, 'h3a', ${now - 120}, false, 4000),
     (${G3}, 'g3a', ${now - 120}, false, 5000), (${G3}, 'g3b', ${now - 120}, false, 5100), (${G3}, 'g3c', ${now - 120}, false, 5200);`), 'grid setup');
 const scale = (p) => must(sql(`select coalesce(public.q_grid_feed_scale(${p})::text, 'null')`), `scale ${p}`);
 check(scale(G2) === '2', `parallel plant, slave quiet 4 days: x${scale(G2)} (want x2)`);
 check(scale(G0) === 'null', `parallel plant, no reading yet: ${scale(G0)} (want null: wait)`);
 check(scale(GS) === 'null', `parallel plant, only the slave read yet: ${scale(GS)} (want null: the CT one is unread)`);
+check(scale(G31) === '1', `three inverters with their own grid counters, one read yet: x${scale(G31)} (want x1, not x3)`);
 check(scale(G1) === '1', `one inverter: x${scale(G1)}`);
 check(scale(G3) === '1', `three inverters, each with its own grid counter: x${scale(G3)}`);
 
@@ -84,6 +87,17 @@ const kwh = (p) => {
 };
 const once = kwh(S1), again = kwh(S2);
 check(once > 0 && once === again, `strings today: one row per upload ${once} kWh, the same upload read every minute ${again} kWh`);
+
+// 4. history.day_months
+const D = P0 + 9;
+must(sql(`set session_replication_role = replica;
+  insert into public.plant_energy (plant_id, bucket, period, pv_kwh, synced_at) values
+    (${D}, 'month', '2021-06-01', 0, now()), (${D}, 'month', '2021-07-01', 300, now()),
+    (${D}, 'day', '2021-07-03', 10, now() - interval '2 days'),
+    (${D}, 'day', date_trunc('month', now())::date, 20, now() - interval '10 minutes');`), 'energy rows');
+const dm = JSON.parse(must(sql(`select history.day_months(${D})`), 'day_months'));
+check(dm.first === '2021-07-01' && dm.have.includes('2021-07-01') && dm.fresh === true,
+  `day_months: first month with solar ${dm.first}, months with day rows ${JSON.stringify(dm.have)}, recent fetched within the hour ${dm.fresh}`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

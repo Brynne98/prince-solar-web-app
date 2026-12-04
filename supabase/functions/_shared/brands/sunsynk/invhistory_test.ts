@@ -85,4 +85,10 @@ Deno.test("SOLAR-789 a history day has no hole before its first sample at ~00:04
   assertEquals(m.slice(0, 10), [700, 700, 700, 700, 700, 700, 700, 700, 700, 900]);
   // a first sample later than the hold leaves the start empty, as before
   assertEquals(toMinutes([{ t: 1200, v: 5 }]).slice(0, 2), [null, null]);
+  // an inverter that starts at 10:00 has nothing before it (only a day's start is filled)
+  assertEquals(toMinutes([{ t: 36000, v: 5 }]).slice(594, 601), [null, null, null, null, null, null, 5]);
+});
+
+Deno.test("SOLAR-787 no inverter day (history failed): no spine, not a day of 0 W", () => {
+  assertEquals(plantSpine([], clock, "discharging").size, 0);
 });

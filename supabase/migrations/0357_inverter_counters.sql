@@ -38,18 +38,36 @@ AS $function$
          where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from
            and r.batt_chg_today_kwh is not null and r.batt_dischg_today_kwh is not null
          order by r.ts desc limit 1) t on true
+      -- the newest row: today's first (the usual case opens today's rows only), else however old
       left join lateral (
-        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
-               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
-          from public.readings r
-         where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null
-         order by r.ts desc limit 1) l on true
-  )
-  select case when count(x.c) = count(*) then sum(x.c) end, case when count(x.c) = count(*) then sum(x.d) end,
-         case when count(*) > 0 and count(x.pv) = count(*) then
-           array[sum(x.pv), sum(x.ld), sum(x.imp) * g.k, sum(x.ex) * g.k, sum(x.lc), sum(x.lx)] end
-    from x, (select coalesce(public.q_grid_feed_scale(p_plant), 1) as k) g
-   group by g.k
+        select * from (
+          (select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
+                  r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx, 0 as k
+             from public.readings r
+            where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
+            order by r.ts desc limit 1)
+          union all
+          (select r.pv_total_kwh, r.load_total_kwh, r.grid_import_total_kwh, r.grid_export_total_kwh,
+                  r.batt_chg_total_kwh, r.batt_dischg_total_kwh, 1
+             from public.readings r
+            where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
+            order by r.ts desc limit 1)) z
+         order by z.k limit 1) l on true
+  ),
+  -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
+  s as (
+    select count(*) as n,
+           case when count(x.c) = count(*) then sum(x.c) end as c, case when count(x.d) = count(*) then sum(x.d) end as d,
+           case when count(x.pv) = count(*) then sum(x.pv) end as pv, case when count(x.ld) = count(*) then sum(x.ld) end as ld,
+           case when count(x.imp) = count(*) then sum(x.imp) end as imp, case when count(x.ex) = count(*) then sum(x.ex) end as ex,
+           case when count(x.lc) = count(*) then sum(x.lc) end as lc, case when count(x.lx) = count(*) then sum(x.lx) end as lx
+      from x)
+  select s.c, s.d,
+         case when s.n > 0 and s.pv is not null then
+           array[s.pv, s.ld, s.imp * coalesce(g.k, 1), s.ex * coalesce(g.k, 1), s.lc, s.lx] end
+    from s
+    -- grid x the CT scale (the one rule, q_grid_feed_scale), asked only when there is a lifetime grid to scale
+    left join lateral (select public.q_grid_feed_scale(p_plant) as k where s.imp is not null or s.ex is not null) g on true
 $function$;
 revoke all on function plants.inverter_counters(bigint, bigint) from public, anon, authenticated;
 

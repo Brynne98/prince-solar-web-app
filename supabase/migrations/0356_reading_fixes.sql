@@ -3,7 +3,8 @@
 --     CT inverter by each one's newest reading, however old (was: readings of the last 3 days).
 --     A first link (totals queued before any reading) or a slave quiet for 3 days dropped the
 --     x inverters rule to x1, storing past months' Bought/Sold at half on a parallel plant.
---     A parallel plant with no reading at all gives null: the totals step waits for one.
+--     Scale = inverters read / those with a grid counter. A parallel plant with no CT inverter read
+--     yet gives null: the totals step waits for one.
 --   public.battery_banks_detect: pairs each row with the other inverter's nearest row within
 --     150 s, not the same second, so two 5-minute uploaders on different minutes pair.
 -- Read time only; no stored row changes. Going back: both functions in their last migration.
@@ -17,21 +18,24 @@ CREATE OR REPLACE FUNCTION public.q_grid_feed_scale(p_plant bigint)
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  -- the plant's inverters from its inverter list, each by its newest reading, however old:
-  -- a slave quiet for days still counts, and a new link waits for the first reading (null)
+  -- the plant's inverters from its inverter list, each by its newest reading, however old (the last
+  -- 2 days first, so the usual call opens 2 days of rows): a slave quiet for days still counts.
+  -- Scale = inverters read / those with a grid counter; a parallel plant with no CT inverter read
+  -- yet (a new link, or only the slave so far) gives null and the totals step waits for one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
-  n as (
-    select count(*) as inv,
-           count(*) filter (where x.imp > 0) as ct,
-           count(x.imp) as seen
+  x as (
+    select coalesce(
+             (select r.grid_import_total_kwh from public.readings r
+               where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
+                 and r.ts > extract(epoch from now())::bigint - 2 * 86400 order by r.ts desc limit 1),
+             (select r.grid_import_total_kwh from public.readings r
+               where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
+               order by r.ts desc limit 1)) as imp
       from inv
-      left join lateral (
-        select r.grid_import_total_kwh as imp from public.readings r
-         where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
-         order by r.ts desc limit 1) x on true
-  )
+  ),
+  n as (select count(*) as inv, count(x.imp) filter (where x.imp > 0) as ct, count(x.imp) as seen from x)
   select case when inv <= 1 then 1
-              when ct > 0 then inv::double precision / ct
+              when ct > 0 then seen::double precision / ct
               when seen < inv then null   -- the unread one may hold the CT
               else 1 end
     from n
