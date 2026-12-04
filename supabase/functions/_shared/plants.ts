@@ -45,10 +45,36 @@ async function idsOfLogin(acc: Account): Promise<Map<string, number>> {
 export const withPlantIds = (invs: InverterInfo[], ids: Map<string, number>): InverterInfo[] =>
   invs.map((i) => ({ ...i, plantId: i.vendorPlantId != null ? ids.get(i.vendorPlantId) : undefined }));
 
-/** The login's inverters from its brand, each with our plant id. */
-export async function liveInverters(acc: Account): Promise<InverterInfo[]> {
+/** The login's inverters from its brand, each with our plant id. A plant in `wanted` the list
+ *  shows no inverter on gets its own list asked too (withOwnLists). */
+export async function liveInverters(acc: Account, wanted?: Set<number>): Promise<InverterInfo[]> {
   const [invs, ids] = await Promise.all([brandOf(acc.brand).listInverters(acc), idsOfLogin(acc)]);
-  return withPlantIds(invs, ids);
+  const out = withPlantIds(invs, ids);
+  return wanted ? withOwnLists(acc, out, new Map([...ids].filter(([, id]) => wanted.has(id)))) : out;
+}
+
+/**
+ * SOLAR-778: the brand can leave a plant's inverter off the login-wide list (or list it with no
+ * plant) while the plant's own list has it. Each plant in `want` (brand id to our id) with no
+ * inverter in `invs` gets its own list asked; one call per such plant. A failed ask is noted and
+ * that plant left without.
+ */
+export async function withOwnLists(acc: Account, invs: InverterInfo[], want: Map<string, number>,
+  own = (id: VendorPlantId) => brandOf(acc.brand).plantInverters(acc, id)): Promise<InverterInfo[]> {
+  const out = [...invs];
+  for (const [vendor, id] of want) {
+    if (out.some((i) => i.plantId != null && Number(i.plantId) === id)) continue;
+    try {
+      for (const inv of await own(vendorPlantId(vendor))) {
+        const k = out.findIndex((o) => o.sn === inv.sn);
+        if (k < 0) out.push({ ...inv, plantId: id });
+        else if (out[k].plantId == null) out[k] = { ...out[k], plantId: id };
+      }
+    } catch (e) {
+      noteError("plant_inverters_failed", e, { plant: id, user: acc.user_id, hourly: true });
+    }
+  }
+  return out;
 }
 
 /**
@@ -193,7 +219,9 @@ export async function seedPlants(acc: Account, all: PlantInfo[], paused: Set<num
     const seededIds = activeRows.map((r) => r.plant_id);
     const wanted = new Set(seededIds);
     try {
-      const seed = (invs ?? await liveInverters(acc)).filter((i) => i.plantId != null && wanted.has(Number(i.plantId)));
+      const want = new Map(plants.filter((p) => wanted.has(p.id)).map((p) => [String(p.vendorId), p.id]));
+      const seed = (await withOwnLists(acc, invs ?? await liveInverters(acc), want))
+        .filter((i) => i.plantId != null && wanted.has(Number(i.plantId)));
       if (seed.length) {
         await rpc("inverters_seed", { p_rows: seed.map((i) => ({ sn: i.sn, plant_id: i.plantId, account_id: acc.id })) });
       }

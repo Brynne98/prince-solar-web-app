@@ -2,7 +2,7 @@
 // (one minute of one inverter), extract.ts (fields), invhistory.ts and plantfeed.ts (past days).
 import type { Brand } from "../types.ts";
 import {
-  apiCallCounts, expiresAt, getInverters, getPlantDetail, getPlants, isShareAccount, saveCallTally,
+  apiCallCounts, expiresAt, getInverters, getPlantInverters, getPlantDetail, getPlants, isShareAccount, saveCallTally,
   SHARE_USERNAME, throttledCounts, tokenLogin,
 } from "./api.ts";
 import { aggregate, DEFAULT_BATT_POSITIVE_MEANS, extractMeta, extractStrings } from "./extract.ts";
@@ -34,6 +34,7 @@ export const sunsynk: Brand = {
   listPlants: getPlants,
   plantDetail: getPlantDetail,
   listInverters: getInverters,
+  plantInverters: getPlantInverters,
 
   readNow: (inv, acc, ts, o) => fetchInverter(inv, acc, ts, o.sign, o.offGrid),
   anchored: (x) => anchored(f(x)),

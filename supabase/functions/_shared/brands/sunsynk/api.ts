@@ -496,8 +496,16 @@ export async function getPlantDetail(acc: Account, id: VendorPlantId): Promise<V
 
 /** All inverters visible to this account. */
 export async function getInverters(acc: Account): Promise<InverterInfo[]> {
-  const list = await apiGetAll("/inverters?total=0&status=-1&type=-2", acc);
-  return list.map((i: any) => ({
+  return (await apiGetAll("/inverters?total=0&status=-1&type=-2", acc)).map(inverterOf);
+}
+
+/** One plant's own inverter list: some logins' /inverters leaves a plant's inverter out (SOLAR-778). */
+export async function getPlantInverters(acc: Account, id: VendorPlantId): Promise<InverterInfo[]> {
+  return (await apiGetAll(`/plant/${id}/inverters?status=-1&type=-2`, acc)).map(inverterOf);
+}
+
+function inverterOf(i: any): InverterInfo {
+  return {
     sn: i.sn,
     alias: i.alias || i.sn,
     vendorPlantId: i.plant && (i.plant.id || i.plantId) ? vendorPlantId(i.plant.id || i.plantId) : undefined,
@@ -508,7 +516,7 @@ export async function getInverters(acc: Account): Promise<InverterInfo[]> {
     soft: (i.version && i.version.softVer) || i.softVer,
     hmi: i.version && i.version.hmiVer,
     commType: i.commTypeName,
-  }));
+  };
 }
 
 export { num, pick };

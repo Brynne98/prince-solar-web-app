@@ -120,6 +120,8 @@ export interface Brand {
   listPlants(acc: Account): Promise<VendorPlant[]>;
   plantDetail(acc: Account, id: VendorPlantId): Promise<VendorPlantDetail>;
   listInverters(acc: Account): Promise<InverterInfo[]>;
+  /** one plant's own inverter list, for a plant the login-wide list shows none on (SOLAR-778) */
+  plantInverters(acc: Account, id: VendorPlantId): Promise<InverterInfo[]>;
 
   // reading now
   readNow(inv: InverterInfo, acc: Account, ts: number, opts: ReadOptions): Promise<Fetched>;

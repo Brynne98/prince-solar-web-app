@@ -17,6 +17,7 @@ export function withSerialPrefix(base: Brand, code: string, displayName: string)
   return {
     ...base, code, displayName,
     listInverters: async (acc) => (await base.listInverters(acc)).map((i) => ({ ...i, sn: pre + own(i.sn) })),
+    plantInverters: async (acc, id) => (await base.plantInverters(acc, id)).map((i) => ({ ...i, sn: pre + own(i.sn) })),
     readNow: async (inv, acc, ts, o) => ours(await base.readNow(theirs(inv), acc, ts, o), inv),
     todayTemps: (inv, acc, tz) => base.todayTemps(theirs(inv), acc, tz),
     stringRows: (f) => base.stringRows(f).map((r) => ({ ...r, sn: f.inv.sn })),

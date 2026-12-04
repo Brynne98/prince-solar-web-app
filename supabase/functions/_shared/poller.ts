@@ -7,6 +7,7 @@ import { rpc } from "./db.ts";
 import { type Account, brandOf, faultOf, type Fetched, type InverterInfo } from "./brands/index.ts";
 import { getInvertersCached, liveInverters, type PlantJob } from "./plants.ts";
 import { holdLastGood } from "../poll/hold.mts";
+import { isListMinute } from "../poll/minutes.mts";
 // The inverter and plant lists change rarely: the plant-sync job re-reads them on each
 // login's own minutes (sidejobs.ts, R18) and the reader serves them from
 // private.inverters/meta (0031).
@@ -32,6 +33,8 @@ export type AccountResult = {
   answered?: number;
   /** inverters whose today's temperatures were fetched this minute: rows banked, or the error (SOLAR-398) */
   temps?: Record<string, number | string>;
+  /** read plants the brand shows no inverter for, on the login's list or the plant's own (SOLAR-778) */
+  noInverters?: number[];
   /** inverter list re-read from the brand this minute (else served from cache) */
   listRefreshed: boolean;
   /** the brand requests spent on the inverter / plant lists this minute (0, 1 or 2+) */
@@ -166,10 +169,12 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
   const noStatus = cached.some((c) => c.status == null && wanted.has(Number(c.plantId)));
   const uncached = [...wanted].some((p) => !cached.some((c) => Number(c.plantId) === p));
   let all = cached;
-  if (noStatus || uncached || !cached.length) {
+  // A plant still without inverters is asked again on the login's list minute only: the brand
+  // found none for it last time, so every minute would spend two calls for the same answer (SOLAR-778).
+  if (noStatus || ((uncached || !cached.length) && isListMinute(acc.id, ts))) {
     result.listRefreshed = true;
     const bySn = new Map(cached.map((c) => [c.sn, c]));
-    all = (await (opts.liveList ?? (() => liveInverters(acc)))()).map((inv) => {
+    all = (await (opts.liveList ?? (() => liveInverters(acc, wanted)))()).map((inv) => {
       const c = bySn.get(inv.sn);
       return c ? { ...inv, lastReading: c.lastReading, carriedRun: c.carriedRun, uploadS: c.uploadS } : inv;
     });
@@ -179,6 +184,11 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
   const skipped = all.filter((inv) => !inverters.includes(inv)).map((inv) => inv.sn);
   if (skipped.length) result.skipped = skipped;
   result.apiCalls = callsSince(acc, callsAtStart);
+  const none = [...wanted].filter((p) => !inverters.some((inv) => Number(inv.plantId) === p));
+  if (none.length && result.listRefreshed) {
+    result.noInverters = none;
+    for (const p of none) noteError("plant_no_inverters", new Error("the brand lists no inverter for this plant"), { plant: p, user: acc.user_id, hourly: true });
+  }
   if (!inverters.length) return done();
   result.inverters = inverters.length;
 
