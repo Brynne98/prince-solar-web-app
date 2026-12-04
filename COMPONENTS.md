@@ -90,7 +90,7 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 | `directDb(url)` (`_shared/pgdb.ts`) | A `Db` over one direct Postgres connection, answering as PostgREST does. For the always-on poller (stage 2); nothing uses it yet. |
 | `setFleetCap(n)`, `watchCalls(f)` (`_shared/sunsynk.ts`) | A cap on SunSynk calls in flight across logins, and a listener on every call's time and result. |
 | `private.device_ts(text)` | An inverter's upload time (`readings.device_time`) as a timestamp, or null when missing or impossible ('2026-02-30 ...'). Every reader of `device_time` goes through it; never cast it yourself (SOLAR-785). |
-| `private.upload_hold(plant, to, source)` | How long a row of each inverter holds when rows become time: 95th percentile of its gaps x 1.25, 120-900 s; `'live'` (uploads) or `'history'` (brand samples). Every reader that turns rows into time uses it; `usualHold` in `invhistory.ts` is the same rule for the history import (SOLAR-785). |
+| `private.upload_hold(plant, to, source)` | How long a row of each inverter holds when rows become time: 95th percentile of its gaps over 24 h x 1.25, 120-900 s, 360 s until 50 gaps are seen; `'live'` (uploads) or `'history'` (brand samples). Every reader that turns rows into time uses it; `usualHold` in `invhistory.ts` is the same rule for the history import (SOLAR-785). |
 
 ## Fake SunSynk (`supabase/functions/_shared/mock-fetch.mts`)
 

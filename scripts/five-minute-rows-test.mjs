@@ -43,7 +43,7 @@ if (now - t0 < 1800) { console.log('skip  under 30 min since local midnight: run
 // each pace's newest row, a minute or more ago
 const last = (c) => t0 + Math.floor((now - t0 - 60) / (c * 60)) * (c * 60);
 const nowMin = now - (now % 60);
-const h0 = t0 - 6 * 3600; // readings from 6 h before midnight, so each pace has its gaps to measure
+const h0 = t0 - 24 * 3600; // readings from a day before midnight, so each pace has its 50 gaps to measure
 must(sql(`
   set session_replication_role = replica; -- made-up plant: past the guard that drops rows of a plant nobody has
   insert into private.inverters (sn, plant_id) select '${SN}-' || c, ${P} from unnest(array[${PACES}]) c;
