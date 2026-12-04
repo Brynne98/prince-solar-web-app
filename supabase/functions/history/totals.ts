@@ -1,23 +1,48 @@
 // A totals step (SOLAR-686 H2): the brand's kWh totals for a plant, moved from sync-plant-energy.
 // These cover the plant's whole life, back to commissioning, so they cannot be derived from our
 // minutes. Nightly: this year and the last 2 months (3 calls). In full (a link, a restart, the
-// plant's Sunday, a mail that needs them): every year back to commissioning and 6 months of days.
+// plant's Sunday, a mail that needs them): every year back to commissioning, the last 6 months of
+// days, and the days of every older month back to the plant's first that has none yet, newest
+// first, FULL_CALLS calls a step; what is left waits 5 minutes for the next step, which skips the
+// years and the recent months it finds fetched within the hour (history.day_months).
 //   * monthly rows for every year with data (Lifetime / Monthly / Year)
-//   * daily rows for the recent months (Week, Month, Daily trends, the Overview arrows)
+//   * daily rows back to the first month (Week, Month, Year and Daily trends, the Overview arrows)
 import { db } from "../_shared/db.ts";
 import { brandOf } from "../_shared/brands/index.ts";
 import { noteError } from "../_shared/errors.ts";
-import { type Result, type Step, write } from "./step.ts";
+import { jobs, type Result, type Step, write } from "./step.ts";
 
 const DAILY_MONTHS = 6;
 const NIGHTLY_MONTHS = 2;
 const MAX_YEARS_BACK = 10;
+/** a full step's calls, as history.cost reserves them */
+const FULL_CALLS = 17;
+
+type YM = { y: number; m: number };
+const ymKey = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
+/**
+ * The months a full step asks for day rows: the recent DAILY_MONTHS (after a step that did them,
+ * `cont`, only those still without a day row), then older months back to `first` that hold no day row, newest first, `budget` calls in
+ * all. `more`: older months left for the next step. "YYYY-MM" each.
+ */
+export function planMonths(now: YM, first: string | null, have: string[], budget: number, cont: boolean) {
+  const floor = first ? first.slice(0, 7) : null;
+  const held = new Set(have.map((d) => d.slice(0, 7)));
+  const back = (k: number) => { const a = now.y * 12 + (now.m - 1) - k; return ymKey(Math.floor(a / 12), (a % 12) + 1); };
+  const recent: string[] = [], older: string[] = [];
+  for (let k = 0; k < DAILY_MONTHS && (!floor || back(k) >= floor); k++) if (!cont || !held.has(back(k))) recent.push(back(k));
+  if (floor) for (let k = DAILY_MONTHS; back(k) >= floor; k++) if (!held.has(back(k))) older.push(back(k));
+  const take = older.slice(0, Math.max(0, budget - recent.length));
+  return { months: [...recent, ...take], more: older.length > take.length };
+}
 
 /** The grid multiplier from q_grid_feed_scale. A failed lookup gives 1 and the error, so the
- *  day rows are still written (SOLAR-522); the next run puts the right figure back. */
+ *  day rows are still written (SOLAR-522); the next run puts the right figure back. Null: a
+ *  parallel plant with no reading yet says nothing of which inverter holds the CT, so the step
+ *  waits for one rather than store Bought/Sold at a fraction (SOLAR-788). */
 export function gridScale(res: { data: unknown; error: { message: string } | null }) {
-  if (res.error) return { gridMul: 1, gridErr: `q_grid_feed_scale: ${res.error.message}` };
-  return { gridMul: Number(res.data ?? 1) || 1, gridErr: undefined };
+  if (res.error) return { gridMul: 1, gridErr: `q_grid_feed_scale: ${res.error.message}`, wait: false };
+  return { gridMul: Number(res.data ?? 1) || 1, gridErr: undefined, wait: res.data == null };
 }
 
 function localParts(tz: string, d = new Date()) {
@@ -30,38 +55,65 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   const h = brandOf(s.login.brand).history;
   // the brand counts grid only on CT-bearing inverters (the slave has none): scale it up so
   // these rows share the live grid tile's convention
-  const { gridMul, gridErr } = gridScale(await db.rpc("q_grid_feed_scale", { p_plant: s.plant }));
+  const { gridMul, gridErr, wait } = gridScale(await db.rpc("q_grid_feed_scale", { p_plant: s.plant }));
+  if (wait) return { result: "wait", note: "no reading yet: which inverter counts the grid is not known" };
   if (gridErr) noteError("grid_scale_failed", new Error(gridErr), { plant: s.plant, hourly: true });
   const now = localParts(s.timezone);
   const syncedAt = new Date().toISOString();
   const rows: any[] = [];
-
-  const months = s.full ? DAILY_MONTHS : NIGHTLY_MONTHS;
-  for (let k = 0; k < months; k++) {
-    const mAbs = now.y * 12 + (now.m - 1) - k;
-    const yr = Math.floor(mAbs / 12), mo = (mAbs % 12) + 1;
-    for (const r of (await h.monthRows(s.login, s.vendor_plant_id, yr, mo, gridMul)).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.time)))) {
+  const dayRows = async (yr: number, mo: number) => {
+    const got = (await h.monthRows(s.login, s.vendor_plant_id, yr, mo, gridMul)).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.time)));
+    for (const r of got) {
       rows.push({ plant_id: s.plant, bucket: "day", period: r.time, pv_kwh: r.pv, load_kwh: r.load, imp_kwh: r.imp,
         exp_kwh: r.exp, chg_kwh: r.chg, dischg_kwh: r.dischg, synced_at: syncedAt });
     }
+    return got.length;
+  };
+  const at = s.full ? await jobs<{ first: string | null; have: string[]; fresh: boolean }>("day_months", { plant: s.plant }) : null;
+  const cont = !!at?.fresh;
+  let calls = 0, first: string | null = null;
+
+  if (!s.full) {
+    for (let k = 0; k < NIGHTLY_MONTHS; k++) {
+      const mAbs = now.y * 12 + (now.m - 1) - k;
+      await dayRows(Math.floor(mAbs / 12), (mAbs % 12) + 1);
+    }
   }
   // monthly rows back to the commission year: data is contiguous, so the first empty older year
-  // is the floor. Nightly: only this year (and last year in January).
-  let foundAny = false;
-  const lastYear = s.full ? now.y - MAX_YEARS_BACK : now.m === 1 ? now.y - 1 : now.y;
-  for (let yr = now.y; yr >= lastYear; yr--) {
-    const got = (await h.yearRows(s.login, s.vendor_plant_id, yr, gridMul))
-      .filter((r) => (r.pv ?? 0) > 0 || (r.load ?? 0) > 0 || (r.imp ?? 0) > 0 || (r.exp ?? 0) > 0);
-    if (!got.length) { if (foundAny) break; continue; }
-    foundAny = true;
-    for (const r of got) {
-      const mi = Number(r.time);
-      if (!Number.isFinite(mi) || mi < 1 || mi > 12) continue;
-      rows.push({ plant_id: s.plant, bucket: "month", period: `${yr}-${String(mi).padStart(2, "0")}-01`, pv_kwh: r.pv,
-        load_kwh: r.load, imp_kwh: r.imp, exp_kwh: r.exp, chg_kwh: r.chg, dischg_kwh: r.dischg, synced_at: syncedAt });
+  // is the floor. Nightly: only this year (and last year in January). A full step that follows
+  // another within the hour has them already.
+  if (!cont) {
+    let foundAny = false;
+    const lastYear = s.full ? now.y - MAX_YEARS_BACK : now.m === 1 ? now.y - 1 : now.y;
+    for (let yr = now.y; yr >= lastYear; yr--) {
+      calls++;
+      const got = (await h.yearRows(s.login, s.vendor_plant_id, yr, gridMul))
+        .filter((r) => (r.pv ?? 0) > 0 || (r.load ?? 0) > 0 || (r.imp ?? 0) > 0 || (r.exp ?? 0) > 0);
+      if (!got.length) { if (foundAny) break; continue; }
+      foundAny = true;
+      for (const r of got) {
+        const mi = Number(r.time);
+        if (!Number.isFinite(mi) || mi < 1 || mi > 12) continue;
+        const period = `${yr}-${String(mi).padStart(2, "0")}-01`;
+        if ((r.pv ?? 0) > 0 && (!first || period < first)) first = period;
+        rows.push({ plant_id: s.plant, bucket: "month", period, pv_kwh: r.pv,
+          load_kwh: r.load, imp_kwh: r.imp, exp_kwh: r.exp, chg_kwh: r.chg, dischg_kwh: r.dischg, synced_at: syncedAt });
+      }
+    }
+  }
+  // the days of each month back to the first (SOLAR-787 release): newest first, within the step's calls
+  let more = false, olderGot = 0;
+  if (s.full) {
+    const plan = planMonths(now, first ?? at?.first ?? null, at?.have ?? [], Math.max(DAILY_MONTHS, FULL_CALLS - calls), cont);
+    more = plan.more;
+    for (const [i, ym] of plan.months.entries()) {
+      const n = await dayRows(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)));
+      if (i >= (cont ? 0 : Math.min(DAILY_MONTHS, plan.months.length))) olderGot += n;
     }
   }
   // written only while the plant is read and the claim holds (H8)
   const banked = rows.length ? await write(s, "totals", { rows }) : 0;
-  return s.refused ? { result: "refused" } : { result: "ok", banked };
+  if (s.refused) return { result: "refused" };
+  // older months left: the next step goes on in 5 minutes; a step whose older months came back empty stops
+  return more && olderGot > 0 ? { result: "wait", note: "more months of day rows to fetch", banked } : { result: "ok", banked };
 }
