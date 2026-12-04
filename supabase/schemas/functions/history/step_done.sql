@@ -48,7 +48,7 @@ begin
   if p_result = 'wait' and exists (select 1 from history.imports i
                                     where i.id = d.import and i.started_at < p_at - interval '24 hours')
      -- serials the reader stored since the step looked: the day runs on its next try instead
-     and not exists (select 1 from private.inverters v where v.plant_id = d.plant) then
+     and not exists (select 1 from public.plant_inverters(d.plant)) then
     p_result := 'failed';
     p_note := coalesce(p_note, 'no inverter serials') || '; gave up after 24 h';
     d.tries := 2;
