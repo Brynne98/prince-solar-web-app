@@ -132,27 +132,38 @@ begin
     union select r.sn from public.readings r where r.plant_id = p_plant and r.ts >= a - maxcap and r.ts < b
     union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
   ),
+  -- the strings' inverters too, for their hold (not counted as the plant's inverters)
+  cap_sn as (select sn from inv union select st.sn from public.strings st where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + 120),
   n_inv as (select count(*) as cnt from inv),
   cap as (
     -- a reading holds to the next one, at most its inverter's usual upload gap (SOLAR-785, one rule
     -- for live readings and history samples)
     select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hold_s, 360), maxcap) as hc
-      from inv i left join private.upload_hold(p_plant, b, 'live') u on u.sn = i.sn
+      from cap_sn i left join private.upload_hold(p_plant, b, 'live') u on u.sn = i.sn
       left join private.upload_hold(p_plant, b, 'history') h on h.sn = i.sn
   ),
-  lr as (
-    -- a live reading's time is its upload's (device time, in the plant's zone), when that is sane:
-    -- the read can land up to a minute after it. Carried and held rows repeat an upload: one
-    -- sample per upload, its first read's values
-    select distinct on (y.sn, y.s) y.*
+  lrun as (
+    -- each read, with its upload's time (device time, in the plant's zone) and its run: rows in a
+    -- row with one upload time (carried and held minutes) are one upload. A device time that does
+    -- not parse does not date the read
+    select z.*, sum(z.chg) over (partition by z.sn order by z.ts rows unbounded preceding) as run
       from (select r.*,
-                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                         and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
-                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint
-                        else r.ts end as s
+                   case when r.device_time is null or r.device_time is distinct from lag(r.device_time) over (partition by r.sn order by r.ts)
+                        then 1 else 0 end as chg,
+                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$' and pg_input_is_valid(r.device_time, 'timestamp')
+                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev
               from public.readings r
-             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b) y
-     order by y.sn, y.s, y.ts
+             -- reads up to two minutes past b still date samples before it
+             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b + 120) z
+  ),
+  lr as (
+    -- one sample per upload: a settled read before a held one (a held read repeats the last
+    -- balanced watts), then the first. Its time is the upload's when that is no more than 30 min
+    -- before the run's first read and no later than a minute after it (else a wrong clock: the read's)
+    select distinct on (y.sn, y.run) y.*,
+           case when y.dev between y.t0 - 1800 and y.t0 + 60 then y.dev else y.t0 end as s
+      from (select lrun.*, min(lrun.ts) over (partition by lrun.sn, lrun.run) as t0 from lrun) y
+     order by y.sn, y.run, (y.held is not null), y.ts
   ),
   live as (
     select x.* from (
@@ -345,34 +356,22 @@ begin
    where o.ts >= keep or excluded.covered_s > o.covered_s
       or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s)
   returning 1
-  )
-  select count(*) into n from ins;
-
-  -- strings: each upload holds to the next of its string, at most its inverter's usual upload gap
-  -- (a string row is written on carried minutes too: those repeat the upload)
-  with cap as (
-    select st.sn, least(coalesce(max(u.hold_s), 360), maxcap) as lc
-      from (select distinct sn from public.strings where plant_id = p_plant and ts >= a - maxcap and ts < b) st
-      left join private.upload_hold(p_plant, b, 'live') u on u.sn = st.sn group by st.sn
   ),
-  rd as (
-    select r.sn, r.ts,
-           case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                 and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
-                then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint else r.ts end as s
-      from public.readings r where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b
+  xs0 as (
+    -- strings: one sample per upload, its read's (or, with no read that minute, its own time)
+    select distinct on (st.sn, st.no, coalesce(l.run, -st.ts)) st.sn, st.no, coalesce(l.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh
+      from public.strings st
+      left join (select lrun.sn, lrun.ts, lrun.run, lrun.held, lr.s from lrun join lr on lr.sn = lrun.sn and lr.run = lrun.run) l
+        on l.sn = st.sn and l.ts = st.ts
+     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + 120
+     order by st.sn, st.no, coalesce(l.run, -st.ts), (l.held is not null), st.ts
   ),
-  x0 as (
-    -- one sample per upload, timed by the upload (as readings above)
-    select distinct on (st.sn, st.no, coalesce(rd.s, st.ts)) st.sn, st.no, coalesce(rd.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh
-      from public.strings st left join rd on rd.sn = st.sn and rd.ts = st.ts
-     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b
-     order by st.sn, st.no, coalesce(rd.s, st.ts), st.ts
+  xs as (
+    -- each upload holds to the next of its string, at most its inverter's usual upload gap
+    select xs0.*, least(coalesce(lead(xs0.ts) over (partition by xs0.sn, xs0.no order by xs0.ts), b), xs0.ts + c.lc, b) as e
+      from xs0 join cap c on c.sn = xs0.sn
   ),
-  x as (
-    select x0.*, least(coalesce(lead(x0.ts) over (partition by x0.sn, x0.no order by x0.ts), b), x0.ts + c.lc, b) as e
-      from x0 join cap c on c.sn = x0.sn
-  )
+  sins as (
   insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_s, volt_avg, today_kwh)
   select p_plant, g.blk, x.sn, x.no,
          sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk))::smallint,
@@ -382,7 +381,7 @@ begin
             / nullif(sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk)) filter (where x.volt_v is not null), 0))::real,
          -- the block's own counter: one held over from before midnight is yesterday's
          (array_agg(x.today_kwh order by x.ts desc) filter (where x.ts >= g.blk and x.today_kwh is not null))[1]::real
-    from x
+    from xs x
     cross join lateral generate_series(greatest(x.ts, a) - greatest(x.ts, a) % 300, x.e - 1, 300) g(blk)
    where x.e > x.ts and x.e > a
    group by g.blk, x.sn, x.no
@@ -390,7 +389,10 @@ begin
   on conflict (plant_id, ts, sn, no) do update set
     covered_s = excluded.covered_s, wh = excluded.wh, max_w = excluded.max_w, max_s = excluded.max_s,
     volt_avg = excluded.volt_avg, today_kwh = coalesce(excluded.today_kwh, o.today_kwh)
-   where o.ts >= keep or excluded.covered_s >= o.covered_s;
+   where o.ts >= keep or excluded.covered_s >= o.covered_s
+  returning 1
+  )
+  select count(*) into n from ins;
 
   return n;
 end $function$;
@@ -419,9 +421,7 @@ declare
   tz text := plants.tz(p_plant);
   d0 bigint := public.day_start_epoch_tz(p_day, plants.tz(p_plant));
   d1 bigint := public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant));
-  dprev bigint := public.day_start_epoch_tz(p_day - 1, plants.tz(p_plant));
   d7 bigint := public.day_start_epoch_tz(p_day - 6, plants.tz(p_plant));
-  d7prev bigint := public.day_start_epoch_tz(p_day - 7, plants.tz(p_plant));
   pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
   scale double precision := public.q_grid_feed_scale(p_plant);
   n int;
@@ -437,30 +437,31 @@ begin
            sum(grid_pos_wh) / 1000 as gin, sum(grid_neg_wh) / 1000 as gout
       from plants.inverter_5m where plant_id = p_plant and ts >= d0 and ts < d1 and sn <> '' group by sn
   ),
-  -- each counter's last value in the day and in the day before
+  -- each counter's last value in the half hour before each midnight (a counter read long before
+  -- midnight would leave energy out)
   c as (
     select k.sn,
-           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d0 and k.pv_total is not null))[1] as pv1,
-           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts < d0 and k.pv_total is not null))[1] as pv0,
-           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d0 and k.load_total is not null))[1] as ld1,
-           (array_agg(k.load_total order by k.ts desc) filter (where k.ts < d0 and k.load_total is not null))[1] as ld0,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_chg_total is not null))[1] as ch1,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d0 and k.batt_chg_total is not null))[1] as ch0,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_dis_total is not null))[1] as ds1,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d0 and k.batt_dis_total is not null))[1] as ds0,
-           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_in_total is not null))[1] as gi1,
-           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts < d0 and k.grid_in_total is not null))[1] as gi0,
-           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_out_total is not null))[1] as go1,
-           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts < d0 and k.grid_out_total is not null))[1] as go0
+           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.pv_total is not null))[1] as pv1,
+           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.pv_total is not null))[1] as pv0,
+           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.load_total is not null))[1] as ld1,
+           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.load_total is not null))[1] as ld0,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_chg_total is not null))[1] as ch1,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.batt_chg_total is not null))[1] as ch0,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_dis_total is not null))[1] as ds1,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.batt_dis_total is not null))[1] as ds0,
+           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.grid_in_total is not null))[1] as gi1,
+           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.grid_in_total is not null))[1] as gi0,
+           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.grid_out_total is not null))[1] as go1,
+           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.grid_out_total is not null))[1] as go0
       from plants.inverter_5m k
-     where k.plant_id = p_plant and k.ts >= dprev and k.ts < d1 and k.sn <> ''
+     where k.plant_id = p_plant and (k.ts >= d0 - 1800 and k.ts < d0 or k.ts >= d1 - 1800 and k.ts < d1) and k.sn <> ''
      group by k.sn
   ),
   t as (
     select c.sn,
-           c.pv1 - c.pv0 as pv, c.ld1 - c.ld0 as load,
-           c.ch1 - c.ch0 as batt_in, c.ds1 - c.ds0 as batt_out,
-           c.gi1 - c.gi0 as gin, c.go1 - c.go0 as gout
+           case when c.pv1 >= c.pv0 then c.pv1 - c.pv0 end as pv, case when c.ld1 >= c.ld0 then c.ld1 - c.ld0 end as load,
+           case when c.ch1 >= c.ch0 then c.ch1 - c.ch0 end as batt_in, case when c.ds1 >= c.ds0 then c.ds1 - c.ds0 end as batt_out,
+           case when c.gi1 >= c.gi0 then c.gi1 - c.gi0 end as gin, case when c.go1 >= c.go0 then c.go1 - c.go0 end as gout
       from c
   ),
   -- a 5-minute logger's battery: the 7 days to p_day, the lifetime counters' rise over them
@@ -472,12 +473,12 @@ begin
   ),
   t7 as (
     select k.sn,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_chg_total is not null))[1]
-             - (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d7 and k.batt_chg_total is not null))[1] as batt_in,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_dis_total is not null))[1]
-             - (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d7 and k.batt_dis_total is not null))[1] as batt_out
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_chg_total is not null))[1]
+             - (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d7 - 1800 and k.ts < d7 and k.batt_chg_total is not null))[1] as batt_in,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_dis_total is not null))[1]
+             - (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d7 - 1800 and k.ts < d7 and k.batt_dis_total is not null))[1] as batt_out
       from plants.inverter_5m k
-     where k.plant_id = p_plant and k.ts >= d7prev and k.ts < d1 and k.sn in (select sn from slow)
+     where k.plant_id = p_plant and (k.ts >= d7 - 1800 and k.ts < d7 or k.ts >= d1 - 1800 and k.ts < d1) and k.sn in (select sn from slow)
      group by k.sn
   ),
   inv as (
@@ -491,7 +492,7 @@ begin
     select b7.sn, f.figure, f.ours, f.theirs, b7.covered, 7
       from b7 join t7 on t7.sn = b7.sn
      cross join lateral (values ('batt_in', b7.batt_in, t7.batt_in), ('batt_out', b7.batt_out, t7.batt_out)) f(figure, ours, theirs)
-     where f.theirs is not null
+     where f.theirs >= 0   -- a counter that went back (a reset) says nothing
   ),
   p as (
     select sum(covered_s) / (d1 - d0)::real as covered, sum(bought_wh) / 1000 as bought, sum(sold_wh) / 1000 as sold
@@ -506,6 +507,11 @@ begin
         ('balance', (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) from b) + p.bought - p.sold,
                     (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) + (sum(gin) - sum(gout)) * scale from t))) f(figure, ours, theirs)
      where p.covered > 0 and f.theirs is not null and f.ours is not null
+       -- every inverter with blocks has its counters, or the plant's figures would compare all of
+       -- ours with part of theirs
+       and (select count(*) from b) = (select count(*) from t join b using (sn)
+                                        where t.pv is not null and t.load is not null and t.batt_in is not null
+                                          and t.batt_out is not null and t.gin is not null and t.gout is not null)
   )
   insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, days, flagged)
   select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3), x.days,
@@ -543,10 +549,18 @@ begin
              where r.ts >= t1 - 2 * 86400
                and not exists (select 1 from private.history_delete_queue q where q.plant_id = r.plant_id)
              order by 1 loop
-    -- up to an hour ago: the poll is building the newest blocks
-    perform plants.blocks_build(pl, t1 - 2 * 86400, t1 - 3600);
-    -- yesterday, finished, judged against the inverters' own counters
-    perform plants.day_check(pl, (now() at time zone plants.tz(pl))::date - 1);
+    -- a delete queued since the list was read: the plant is left to it
+    perform private.history_fence();
+    if private.history_deleting(pl) then commit; continue; end if;
+    begin
+      -- up to an hour ago: the poll is building the newest blocks
+      perform plants.blocks_build(pl, t1 - 2 * 86400, t1 - 3600);
+      -- yesterday, finished, judged against the inverters' own counters
+      perform plants.day_check(pl, (now() at time zone plants.tz(pl))::date - 1);
+    exception when others then
+      -- one plant's failure does not stop the rest
+      raise warning 'blocks_nightly % failed: %', pl, sqlerrm;
+    end;
     commit;
   end loop;
 end $procedure$;
@@ -645,8 +659,10 @@ begin
   -- build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
   begin
     perform plants.blocks_build(x.plant_id, x.lo, x.hi)
-       from (select r.plant_id, min(coalesce((select max(p.ts) from public.readings p
-                                               where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts)) as lo,
+       -- from 10 min back at least: a 5-minute logger's new upload can be timed in the block before
+       -- this read's
+       from (select r.plant_id, min(least(coalesce((select max(p.ts) from public.readings p
+                                                     where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts), r.ts - 600)) as lo,
                     max(r.ts) + 1 as hi
                from _rd r group by r.plant_id order by r.plant_id) x;
   exception when others then

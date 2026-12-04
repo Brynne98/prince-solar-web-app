@@ -27,27 +27,38 @@ begin
     union select r.sn from public.readings r where r.plant_id = p_plant and r.ts >= a - maxcap and r.ts < b
     union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
   ),
+  -- the strings' inverters too, for their hold (not counted as the plant's inverters)
+  cap_sn as (select sn from inv union select st.sn from public.strings st where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + 120),
   n_inv as (select count(*) as cnt from inv),
   cap as (
     -- a reading holds to the next one, at most its inverter's usual upload gap (SOLAR-785, one rule
     -- for live readings and history samples)
     select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hold_s, 360), maxcap) as hc
-      from inv i left join private.upload_hold(p_plant, b, 'live') u on u.sn = i.sn
+      from cap_sn i left join private.upload_hold(p_plant, b, 'live') u on u.sn = i.sn
       left join private.upload_hold(p_plant, b, 'history') h on h.sn = i.sn
   ),
-  lr as (
-    -- a live reading's time is its upload's (device time, in the plant's zone), when that is sane:
-    -- the read can land up to a minute after it. Carried and held rows repeat an upload: one
-    -- sample per upload, its first read's values
-    select distinct on (y.sn, y.s) y.*
+  lrun as (
+    -- each read, with its upload's time (device time, in the plant's zone) and its run: rows in a
+    -- row with one upload time (carried and held minutes) are one upload. A device time that does
+    -- not parse does not date the read
+    select z.*, sum(z.chg) over (partition by z.sn order by z.ts rows unbounded preceding) as run
       from (select r.*,
-                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                         and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
-                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint
-                        else r.ts end as s
+                   case when r.device_time is null or r.device_time is distinct from lag(r.device_time) over (partition by r.sn order by r.ts)
+                        then 1 else 0 end as chg,
+                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$' and pg_input_is_valid(r.device_time, 'timestamp')
+                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev
               from public.readings r
-             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b) y
-     order by y.sn, y.s, y.ts
+             -- reads up to two minutes past b still date samples before it
+             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b + 120) z
+  ),
+  lr as (
+    -- one sample per upload: a settled read before a held one (a held read repeats the last
+    -- balanced watts), then the first. Its time is the upload's when that is no more than 30 min
+    -- before the run's first read and no later than a minute after it (else a wrong clock: the read's)
+    select distinct on (y.sn, y.run) y.*,
+           case when y.dev between y.t0 - 1800 and y.t0 + 60 then y.dev else y.t0 end as s
+      from (select lrun.*, min(lrun.ts) over (partition by lrun.sn, lrun.run) as t0 from lrun) y
+     order by y.sn, y.run, (y.held is not null), y.ts
   ),
   live as (
     select x.* from (
@@ -240,34 +251,22 @@ begin
    where o.ts >= keep or excluded.covered_s > o.covered_s
       or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s)
   returning 1
-  )
-  select count(*) into n from ins;
-
-  -- strings: each upload holds to the next of its string, at most its inverter's usual upload gap
-  -- (a string row is written on carried minutes too: those repeat the upload)
-  with cap as (
-    select st.sn, least(coalesce(max(u.hold_s), 360), maxcap) as lc
-      from (select distinct sn from public.strings where plant_id = p_plant and ts >= a - maxcap and ts < b) st
-      left join private.upload_hold(p_plant, b, 'live') u on u.sn = st.sn group by st.sn
   ),
-  rd as (
-    select r.sn, r.ts,
-           case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                 and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
-                then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint else r.ts end as s
-      from public.readings r where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b
+  xs0 as (
+    -- strings: one sample per upload, its read's (or, with no read that minute, its own time)
+    select distinct on (st.sn, st.no, coalesce(l.run, -st.ts)) st.sn, st.no, coalesce(l.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh
+      from public.strings st
+      left join (select lrun.sn, lrun.ts, lrun.run, lrun.held, lr.s from lrun join lr on lr.sn = lrun.sn and lr.run = lrun.run) l
+        on l.sn = st.sn and l.ts = st.ts
+     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + 120
+     order by st.sn, st.no, coalesce(l.run, -st.ts), (l.held is not null), st.ts
   ),
-  x0 as (
-    -- one sample per upload, timed by the upload (as readings above)
-    select distinct on (st.sn, st.no, coalesce(rd.s, st.ts)) st.sn, st.no, coalesce(rd.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh
-      from public.strings st left join rd on rd.sn = st.sn and rd.ts = st.ts
-     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b
-     order by st.sn, st.no, coalesce(rd.s, st.ts), st.ts
+  xs as (
+    -- each upload holds to the next of its string, at most its inverter's usual upload gap
+    select xs0.*, least(coalesce(lead(xs0.ts) over (partition by xs0.sn, xs0.no order by xs0.ts), b), xs0.ts + c.lc, b) as e
+      from xs0 join cap c on c.sn = xs0.sn
   ),
-  x as (
-    select x0.*, least(coalesce(lead(x0.ts) over (partition by x0.sn, x0.no order by x0.ts), b), x0.ts + c.lc, b) as e
-      from x0 join cap c on c.sn = x0.sn
-  )
+  sins as (
   insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_s, volt_avg, today_kwh)
   select p_plant, g.blk, x.sn, x.no,
          sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk))::smallint,
@@ -277,7 +276,7 @@ begin
             / nullif(sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk)) filter (where x.volt_v is not null), 0))::real,
          -- the block's own counter: one held over from before midnight is yesterday's
          (array_agg(x.today_kwh order by x.ts desc) filter (where x.ts >= g.blk and x.today_kwh is not null))[1]::real
-    from x
+    from xs x
     cross join lateral generate_series(greatest(x.ts, a) - greatest(x.ts, a) % 300, x.e - 1, 300) g(blk)
    where x.e > x.ts and x.e > a
    group by g.blk, x.sn, x.no
@@ -285,7 +284,10 @@ begin
   on conflict (plant_id, ts, sn, no) do update set
     covered_s = excluded.covered_s, wh = excluded.wh, max_w = excluded.max_w, max_s = excluded.max_s,
     volt_avg = excluded.volt_avg, today_kwh = coalesce(excluded.today_kwh, o.today_kwh)
-   where o.ts >= keep or excluded.covered_s >= o.covered_s;
+   where o.ts >= keep or excluded.covered_s >= o.covered_s
+  returning 1
+  )
+  select count(*) into n from ins;
 
   return n;
 end $function$;

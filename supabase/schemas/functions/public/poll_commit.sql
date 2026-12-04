@@ -91,8 +91,10 @@ begin
   -- build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
   begin
     perform plants.blocks_build(x.plant_id, x.lo, x.hi)
-       from (select r.plant_id, min(coalesce((select max(p.ts) from public.readings p
-                                               where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts)) as lo,
+       -- from 10 min back at least: a 5-minute logger's new upload can be timed in the block before
+       -- this read's
+       from (select r.plant_id, min(least(coalesce((select max(p.ts) from public.readings p
+                                                     where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts), r.ts - 600)) as lo,
                     max(r.ts) + 1 as hi
                from _rd r group by r.plant_id order by r.plant_id) x;
   exception when others then

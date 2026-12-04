@@ -22,9 +22,7 @@ declare
   tz text := plants.tz(p_plant);
   d0 bigint := public.day_start_epoch_tz(p_day, plants.tz(p_plant));
   d1 bigint := public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant));
-  dprev bigint := public.day_start_epoch_tz(p_day - 1, plants.tz(p_plant));
   d7 bigint := public.day_start_epoch_tz(p_day - 6, plants.tz(p_plant));
-  d7prev bigint := public.day_start_epoch_tz(p_day - 7, plants.tz(p_plant));
   pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
   scale double precision := public.q_grid_feed_scale(p_plant);
   n int;
@@ -40,30 +38,31 @@ begin
            sum(grid_pos_wh) / 1000 as gin, sum(grid_neg_wh) / 1000 as gout
       from plants.inverter_5m where plant_id = p_plant and ts >= d0 and ts < d1 and sn <> '' group by sn
   ),
-  -- each counter's last value in the day and in the day before
+  -- each counter's last value in the half hour before each midnight (a counter read long before
+  -- midnight would leave energy out)
   c as (
     select k.sn,
-           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d0 and k.pv_total is not null))[1] as pv1,
-           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts < d0 and k.pv_total is not null))[1] as pv0,
-           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d0 and k.load_total is not null))[1] as ld1,
-           (array_agg(k.load_total order by k.ts desc) filter (where k.ts < d0 and k.load_total is not null))[1] as ld0,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_chg_total is not null))[1] as ch1,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d0 and k.batt_chg_total is not null))[1] as ch0,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_dis_total is not null))[1] as ds1,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d0 and k.batt_dis_total is not null))[1] as ds0,
-           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_in_total is not null))[1] as gi1,
-           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts < d0 and k.grid_in_total is not null))[1] as gi0,
-           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_out_total is not null))[1] as go1,
-           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts < d0 and k.grid_out_total is not null))[1] as go0
+           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.pv_total is not null))[1] as pv1,
+           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.pv_total is not null))[1] as pv0,
+           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.load_total is not null))[1] as ld1,
+           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.load_total is not null))[1] as ld0,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_chg_total is not null))[1] as ch1,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.batt_chg_total is not null))[1] as ch0,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_dis_total is not null))[1] as ds1,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.batt_dis_total is not null))[1] as ds0,
+           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.grid_in_total is not null))[1] as gi1,
+           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.grid_in_total is not null))[1] as gi0,
+           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.grid_out_total is not null))[1] as go1,
+           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.grid_out_total is not null))[1] as go0
       from plants.inverter_5m k
-     where k.plant_id = p_plant and k.ts >= dprev and k.ts < d1 and k.sn <> ''
+     where k.plant_id = p_plant and (k.ts >= d0 - 1800 and k.ts < d0 or k.ts >= d1 - 1800 and k.ts < d1) and k.sn <> ''
      group by k.sn
   ),
   t as (
     select c.sn,
-           c.pv1 - c.pv0 as pv, c.ld1 - c.ld0 as load,
-           c.ch1 - c.ch0 as batt_in, c.ds1 - c.ds0 as batt_out,
-           c.gi1 - c.gi0 as gin, c.go1 - c.go0 as gout
+           case when c.pv1 >= c.pv0 then c.pv1 - c.pv0 end as pv, case when c.ld1 >= c.ld0 then c.ld1 - c.ld0 end as load,
+           case when c.ch1 >= c.ch0 then c.ch1 - c.ch0 end as batt_in, case when c.ds1 >= c.ds0 then c.ds1 - c.ds0 end as batt_out,
+           case when c.gi1 >= c.gi0 then c.gi1 - c.gi0 end as gin, case when c.go1 >= c.go0 then c.go1 - c.go0 end as gout
       from c
   ),
   -- a 5-minute logger's battery: the 7 days to p_day, the lifetime counters' rise over them
@@ -75,12 +74,12 @@ begin
   ),
   t7 as (
     select k.sn,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_chg_total is not null))[1]
-             - (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d7 and k.batt_chg_total is not null))[1] as batt_in,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_dis_total is not null))[1]
-             - (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d7 and k.batt_dis_total is not null))[1] as batt_out
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_chg_total is not null))[1]
+             - (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d7 - 1800 and k.ts < d7 and k.batt_chg_total is not null))[1] as batt_in,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_dis_total is not null))[1]
+             - (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d7 - 1800 and k.ts < d7 and k.batt_dis_total is not null))[1] as batt_out
       from plants.inverter_5m k
-     where k.plant_id = p_plant and k.ts >= d7prev and k.ts < d1 and k.sn in (select sn from slow)
+     where k.plant_id = p_plant and (k.ts >= d7 - 1800 and k.ts < d7 or k.ts >= d1 - 1800 and k.ts < d1) and k.sn in (select sn from slow)
      group by k.sn
   ),
   inv as (
@@ -94,7 +93,7 @@ begin
     select b7.sn, f.figure, f.ours, f.theirs, b7.covered, 7
       from b7 join t7 on t7.sn = b7.sn
      cross join lateral (values ('batt_in', b7.batt_in, t7.batt_in), ('batt_out', b7.batt_out, t7.batt_out)) f(figure, ours, theirs)
-     where f.theirs is not null
+     where f.theirs >= 0   -- a counter that went back (a reset) says nothing
   ),
   p as (
     select sum(covered_s) / (d1 - d0)::real as covered, sum(bought_wh) / 1000 as bought, sum(sold_wh) / 1000 as sold
@@ -109,6 +108,11 @@ begin
         ('balance', (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) from b) + p.bought - p.sold,
                     (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) + (sum(gin) - sum(gout)) * scale from t))) f(figure, ours, theirs)
      where p.covered > 0 and f.theirs is not null and f.ours is not null
+       -- every inverter with blocks has its counters, or the plant's figures would compare all of
+       -- ours with part of theirs
+       and (select count(*) from b) = (select count(*) from t join b using (sn)
+                                        where t.pv is not null and t.load is not null and t.batt_in is not null
+                                          and t.batt_out is not null and t.gin is not null and t.gout is not null)
   )
   insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, days, flagged)
   select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3), x.days,

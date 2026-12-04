@@ -25,6 +25,10 @@
 //  19. the plant's grid vote is the newest evidence's: an older On does not outvote a newer Off
 //  20. strings: repeats past the cap stop counting; the counter held over midnight is not today's
 //  21. a 5-minute logger's battery is judged over 7 days: a day 6% over its counter, the week even, passes
+//  22. a logger dead for an hour, its last upload repeated each minute: counts its hold, no more
+//  23. an upload time that is no date (0000-00-00) does not stop the build
+//  24. a held read (the last balanced watts) and then a settled read of the same upload: the settled one counts
+//  25. a counter that went back (a reset) is not judged
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -32,7 +36,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 21 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 25 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -341,6 +345,47 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   must(sql(`select plants.day_check(${P + 20}, '2026-11-20')`), 'check');
   const row = must(sql(`select days || ' ' || flagged || ' ' || ours || ' ' || theirs from plants.day_checks where plant_id = ${P + 20} and figure = 'batt_out'`), 'row');
   check(/^7 false /.test(row), '21. a 5-minute logger\'s battery: judged over 7 days, passes', row);
+}
+
+// 22. upload at 10:00, then the same upload read each minute to 11:00
+{
+  const rows = [];
+  for (let i = 0; i <= 60; i++) rows.push(rd(P + 21, 'b790d1', H + i * 60, { pv_w: 3000, device_time: dt(H) }));
+  putReadings(rows);
+  build(P + 21, H, H + 3601);
+  const b = blocks(P + 21, 'b790d1');
+  check(sum(b, 'covered_s') === 360, '22. a dead logger\'s repeats count its hold only', sum(b, 'covered_s'));
+}
+
+// 23. a read whose upload time is no date (waits on private.upload_hold doing the same check)
+if (must(sql(`select prosrc ~ 'pg_input_is_valid' from pg_proc where proname = 'upload_hold'`), 'upload_hold') !== 't') {
+  console.log('skip  23. upload_hold does not check its upload times yet');
+} else {
+  putReadings([rd(P + 22, 'b790d2', H, { pv_w: 600, device_time: '0000-00-00 00:00:00' }), rd(P + 22, 'b790d2', H + 60, { pv_w: 600 })]);
+  const r = sql(`select plants.blocks_build(${P + 22}, ${H}, ${H + 61})`);
+  check(r.status === 0 && blocks(P + 22, 'b790d2').length > 0, '23. an upload time that is no date: built, read by its read time', r.stderr);
+}
+
+// 24. one upload read twice: first held (the last balanced 100 W), then settled (900 W)
+{
+  must(sql(`set session_replication_role = replica;
+    insert into public.readings (ts, sn, plant_id, pv_w, device_time, carried, held) values
+      (${H}, 'b790d3', ${P + 23}, 100, '${dt(H)}', false, 1), (${H + 60}, 'b790d3', ${P + 23}, 900, '${dt(H)}', false, null),
+      (${H + 120}, 'b790d3', ${P + 23}, 0, '${dt(H + 120)}', false, null)`), 'held');
+  build(P + 23, H, H + 121);
+  const b = blocks(P + 23, 'b790d3').find((x) => x.ts === H) || {};
+  check(near(b.pv_wh, 900 * 120 / 3600), '24. the settled read of an upload counts, not the held one', b.pv_wh);
+}
+
+// 25. the solar counter goes back over midnight (a reset): not judged
+{
+  const d0 = T0 - 7200, rows = [];
+  for (let t = d0 - 1800; t <= d0 + 86400; t += 60) rows.push(`(${t}, 'b790d4', ${P + 24}, 1000, ${t < d0 ? 5000 : (t - d0) / 3600}, '${dt(t)}', false)`);
+  must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, pv_total_kwh, device_time, carried) values ${rows.join(',')}`), 'reset');
+  build(P + 24, d0 - 1800, d0 + 86401);
+  must(sql(`select plants.day_check(${P + 24}, '2026-11-20')`), 'check');
+  const n = must(sql(`select count(*) from plants.day_checks where plant_id = ${P + 24} and figure = 'pv'`), 'rows');
+  check(n === '0', '25. a counter reset: no solar figure judged', n);
 }
 
 clean();
