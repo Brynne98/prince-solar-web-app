@@ -39,11 +39,13 @@ Deno.test("a failed own-list ask leaves the rest", async () => {
   assertEquals(out, []);
 });
 
-Deno.test("no inverter found: asked again only on the list minute, and said in the result", async () => {
+Deno.test("no inverter found: asked at once, then again only on the list minute, and said in the result", async () => {
   let calls = 0;
   const liveList = async () => { calls++; return []; };
+  const first = await readAccount(acc, jobs, minute(false), { cached: [], liveList });
+  assertEquals([calls, first.result.listRefreshed, first.result.noInverters], [1, true, [47]]);
   const off = await readAccount(acc, jobs, minute(false), { cached: [], liveList });
-  assertEquals([calls, off.result.listRefreshed, off.result.noInverters], [0, false, undefined]);
+  assertEquals([calls, off.result.listRefreshed, off.result.noInverters], [1, false, undefined]);
   const on = await readAccount(acc, jobs, minute(true), { cached: [], liveList });
-  assertEquals([calls, on.result.listRefreshed, on.result.noInverters], [1, true, [47]]);
+  assertEquals([calls, on.result.listRefreshed, on.result.noInverters], [2, true, [47]]);
 });

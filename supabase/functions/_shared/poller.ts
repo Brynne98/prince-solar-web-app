@@ -148,6 +148,9 @@ export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): P
   return read.finish(committed);
 }
 
+/** Logins whose last list read in this isolate found a read plant with no inverter (SOLAR-778). */
+const foundNone = new Set<string>();
+
 /** Read every inverter of a login's plants for one minute; the save is the caller's. */
 export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, opts: ReadOptions = {}): Promise<ReadMinute> {
   const result = emptyResult(acc);
@@ -169,9 +172,10 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
   const noStatus = cached.some((c) => c.status == null && wanted.has(Number(c.plantId)));
   const uncached = [...wanted].some((p) => !cached.some((c) => Number(c.plantId) === p));
   let all = cached;
-  // A plant still without inverters is asked again on the login's list minute only: the brand
-  // found none for it last time, so every minute would spend two calls for the same answer (SOLAR-778).
-  if (noStatus || ((uncached || !cached.length) && isListMinute(acc.id, ts))) {
+  // A plant still without inverters, once a list read here found none for it, is asked again on the
+  // login's list minute only: every minute would spend two calls for the same answer (SOLAR-778).
+  // The first ask (a fresh link, a new isolate) is never held back.
+  if (noStatus || ((uncached || !cached.length) && (isListMinute(acc.id, ts) || !foundNone.has(acc.id)))) {
     result.listRefreshed = true;
     const bySn = new Map(cached.map((c) => [c.sn, c]));
     all = (await (opts.liveList ?? (() => liveInverters(acc, wanted)))()).map((inv) => {
@@ -185,6 +189,10 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
   if (skipped.length) result.skipped = skipped;
   result.apiCalls = callsSince(acc, callsAtStart);
   const none = [...wanted].filter((p) => !inverters.some((inv) => Number(inv.plantId) === p));
+  if (result.listRefreshed) {
+    if (none.length) foundNone.add(acc.id);
+    else foundNone.delete(acc.id);
+  }
   if (none.length && result.listRefreshed) {
     result.noInverters = none;
     for (const p of none) noteError("plant_no_inverters", new Error("the brand lists no inverter for this plant"), { plant: p, user: acc.user_id, hourly: true });
