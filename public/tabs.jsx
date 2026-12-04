@@ -441,6 +441,10 @@ function trendWhen(period, tr, day, tz) {
   if (tr.none) return 'No trend: ' + word + ' has too few readings to compare.';
   if (tr.cut == null || !tz) return null; // an answer from before 0299, until its next refresh
   const at = new Date(tr.cut * 1000), hm = fmtPlantTime(at, tz), ymd = plantDateStr(tz, at);
+  // SOLAR-792: no rows on the matching day: the finished days only, to the day before it
+  if (tr.days) return { week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }),
+    month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }),
+    year: 'Last year up to ' + dayText(ymd, { day: 'numeric', month: 'short', year: 'numeric' }) }[period];
   return { today: 'Yesterday up to ' + hm, week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }) + ' ' + hm,
     month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }) + ', ' + hm,
     year: 'Last year up to ' + dayText(ymd, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + hm }[period];
