@@ -46,18 +46,16 @@ create table if not exists plants.inverter_5m (
   pv_wh real, load_wh real,
   grid_pos_wh real, grid_neg_wh real,      -- the brand's sign: SunSynk + is import
   batt_pos_wh real, batt_neg_wh real,      -- the brand's sign: which way is charging is a fact per plant
-  pv_max_w real, pv_max_ts bigint, load_max_w real, load_max_ts bigint,
-  grid_pos_max_w real, grid_neg_max_w real, batt_pos_max_w real, batt_neg_max_w real,
-  soc_last real, soc_min real, soc_max real,
-  batt_v_avg real, batt_c_avg real, batt_c_max real,
-  grid_v_avg real, grid_v_min real, grid_v_max real,
-  grid_v2_min real, grid_v2_max real, grid_v3_min real, grid_v3_max real,
+  soc_last real,
+  batt_v_avg real, batt_c_max real,
+  grid_v_avg real, grid_v_min real, grid_v_max real,        -- L1, the grid screen's line
   grid_hz_min real, grid_hz_max real,
   out_v_min real, out_v_max real, out_hz_min real, out_hz_max real,
   ac_c_max real, dc_c_min real, dc_c_max real,
-  voted_s smallint, grid_off_s smallint, off_from bigint, off_to bigint,
+  voted_s smallint, grid_off_s smallint,
+  off_from smallint, off_to smallint,       -- seconds into the block: the first and last Off second
+  -- the lifetime counters at the block's last live reading (the self-check's, and lifetime figures)
   pv_total real, load_total real, grid_in_total real, grid_out_total real, batt_chg_total real, batt_dis_total real,
-  pv_today real, load_today real, grid_in_today real, grid_out_today real, batt_chg_today real, batt_dis_today real,
   built_at timestamptz not null default now(),
   primary key (plant_id, ts, sn)
 );
@@ -68,7 +66,7 @@ create table if not exists plants.string_5m (
   sn text not null,
   no int not null,
   covered_s smallint not null,
-  wh real, max_w real, max_ts bigint, volt_avg real, today_kwh real,
+  wh real, max_w real, max_s smallint, volt_avg real, today_kwh real,   -- max_s: seconds into the block
   primary key (plant_id, ts, sn, no)
 );
 
@@ -77,7 +75,10 @@ create table if not exists plants.plant_5m (
   ts bigint not null,
   covered_s smallint not null,              -- seconds every inverter of the plant was known
   bought_wh real, sold_wh real,            -- the net of every inverter's grid, the brand's sign
-  voted_s smallint, grid_off_s smallint, off_from bigint, off_to bigint,
+  voted_s smallint, grid_off_s smallint, off_from smallint, off_to smallint,
+  -- the plant's peaks (every inverter summed at one moment), seconds into the block: the day
+  -- chart's peaks
+  pv_max_w real, pv_max_s smallint, load_max_w real, load_max_s smallint, grid_max_w real, grid_max_s smallint,
   primary key (plant_id, ts)
 );
 

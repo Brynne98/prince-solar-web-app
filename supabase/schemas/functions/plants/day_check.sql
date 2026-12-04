@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION plants.day_check(p_plant bigint, p_day date)
 AS $function$
 -- SOLAR-790: one plant-day of blocks judged against the inverters' own counters. Per inverter: solar,
 -- home, battery in and out (the plant's battery sign says which raw side is which), counters as the
--- lifetime counter's rise over the day (the day counter when the day before has none). Per plant:
+-- lifetime counter's rise over the day (not judged when the day before has no counter). Per plant:
 -- grid bought and sold against the import and export counters times the grid scale, and the balance
 -- (solar + bought + battery out less home + sold + battery in: the losses, ours against the
 -- counters', 5% of what came in). A figure is flagged when it is off
@@ -45,31 +45,25 @@ begin
     select k.sn,
            (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d0 and k.pv_total is not null))[1] as pv1,
            (array_agg(k.pv_total order by k.ts desc) filter (where k.ts < d0 and k.pv_total is not null))[1] as pv0,
-           (array_agg(k.pv_today order by k.ts desc) filter (where k.ts >= d0 and k.pv_today is not null))[1] as pvd,
            (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d0 and k.load_total is not null))[1] as ld1,
            (array_agg(k.load_total order by k.ts desc) filter (where k.ts < d0 and k.load_total is not null))[1] as ld0,
-           (array_agg(k.load_today order by k.ts desc) filter (where k.ts >= d0 and k.load_today is not null))[1] as ldd,
            (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_chg_total is not null))[1] as ch1,
            (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d0 and k.batt_chg_total is not null))[1] as ch0,
-           (array_agg(k.batt_chg_today order by k.ts desc) filter (where k.ts >= d0 and k.batt_chg_today is not null))[1] as chd,
            (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_dis_total is not null))[1] as ds1,
            (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d0 and k.batt_dis_total is not null))[1] as ds0,
-           (array_agg(k.batt_dis_today order by k.ts desc) filter (where k.ts >= d0 and k.batt_dis_today is not null))[1] as dsd,
            (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_in_total is not null))[1] as gi1,
            (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts < d0 and k.grid_in_total is not null))[1] as gi0,
-           (array_agg(k.grid_in_today order by k.ts desc) filter (where k.ts >= d0 and k.grid_in_today is not null))[1] as gid,
            (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_out_total is not null))[1] as go1,
-           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts < d0 and k.grid_out_total is not null))[1] as go0,
-           (array_agg(k.grid_out_today order by k.ts desc) filter (where k.ts >= d0 and k.grid_out_today is not null))[1] as god
+           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts < d0 and k.grid_out_total is not null))[1] as go0
       from plants.inverter_5m k
      where k.plant_id = p_plant and k.ts >= dprev and k.ts < d1 and k.sn <> ''
      group by k.sn
   ),
   t as (
     select c.sn,
-           coalesce(c.pv1 - c.pv0, c.pvd) as pv, coalesce(c.ld1 - c.ld0, c.ldd) as load,
-           coalesce(c.ch1 - c.ch0, c.chd) as batt_in, coalesce(c.ds1 - c.ds0, c.dsd) as batt_out,
-           coalesce(c.gi1 - c.gi0, c.gid) as gin, coalesce(c.go1 - c.go0, c.god) as gout
+           c.pv1 - c.pv0 as pv, c.ld1 - c.ld0 as load,
+           c.ch1 - c.ch0 as batt_in, c.ds1 - c.ds0 as batt_out,
+           c.gi1 - c.gi0 as gin, c.go1 - c.go0 as gout
       from c
   ),
   -- a 5-minute logger's battery: the 7 days to p_day, the lifetime counters' rise over them

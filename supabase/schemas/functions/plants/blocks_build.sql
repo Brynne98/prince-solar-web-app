@@ -63,7 +63,7 @@ begin
              lr.pv_w::real as pv, lr.load_w::real as load, lr.grid_w::real as grid, lr.batt_power_w::real as batt,
              nullif(lr.batt_soc, 0)::real as soc, nullif(lr.batt_voltage_v, 0)::real as batt_v,
              (case when lr.batt_temp_c between -40 and 100 then lr.batt_temp_c end)::real as batt_c,
-             lr.grid_volt_v::real as grid_v, lr.grid_volt_l2_v::real as grid_v2, lr.grid_volt_l3_v::real as grid_v3,
+             lr.grid_volt_v::real as grid_v,
              nullif(lr.grid_freq_hz, 0)::real as grid_hz, lr.output_volt_v::real as out_v, nullif(lr.output_freq_hz, 0)::real as out_hz,
              -- L1 over 100 V is On; a dated 0 V or a low voltage is Off; an undated 0 V does not vote
              case when lr.grid_volt_v is not null and (lr.grid_volt_v <> 0 or lr.device_time is not null)
@@ -96,7 +96,7 @@ begin
              false as live,
              hr.pv_w as pv, hr.load_w as load, hr.grid_w as grid, hr.batt_w as batt, nullif(hr.soc, 0) as soc,
              nullif(hr.batt_v, 0) as batt_v, (case when hr.batt_c between -40 and 100 then hr.batt_c end) as batt_c,
-             hr.grid_v, null::real as grid_v2, null::real as grid_v3, nullif(hr.grid_fac_hz, 0) as grid_hz,
+             hr.grid_v, nullif(hr.grid_fac_hz, 0) as grid_hz,
              hr.vac_v as out_v, nullif(hr.fac_hz, 0) as out_hz,
              -- grid volts when the brand has them, else 40 Hz or more is On; an owner with no grid:
              -- the frequency is the inverter's own
@@ -125,7 +125,7 @@ begin
   ),
   piece as materialized (
     select ev.sn, ev.t, (ev.t2 - ev.t)::int as dur, iv.s, iv.live, iv.pv, iv.load, iv.grid, iv.batt, iv.soc,
-           iv.batt_v, iv.batt_c, iv.grid_v, iv.grid_v2, iv.grid_v3, iv.grid_hz, iv.out_v, iv.out_hz, iv.present,
+           iv.batt_v, iv.batt_c, iv.grid_v, iv.grid_hz, iv.out_v, iv.out_hz, iv.present,
            (iv.pv is not null or iv.load is not null or iv.grid is not null or iv.batt is not null) as powered
       from ev join iv on iv.sn = ev.sn and iv.s = ev.s
      where ev.t2 is not null and ev.t < iv.e
@@ -149,47 +149,36 @@ begin
            (sum(greatest(-p.grid, 0) * p.dur) filter (where p.grid is not null) / 3600)::real as grid_neg_wh,
            (sum(greatest(p.batt, 0) * p.dur) filter (where p.batt is not null) / 3600)::real as batt_pos_wh,
            (sum(greatest(-p.batt, 0) * p.dur) filter (where p.batt is not null) / 3600)::real as batt_neg_wh,
-           max(p.pv) as pv_max_w, (array_agg(p.t order by p.pv desc nulls last, p.t))[1] as pv_max_ts,
-           max(p.load) as load_max_w, (array_agg(p.t order by p.load desc nulls last, p.t))[1] as load_max_ts,
-           max(greatest(p.grid, 0)) as grid_pos_max_w, max(greatest(-p.grid, 0)) as grid_neg_max_w,
-           max(greatest(p.batt, 0)) as batt_pos_max_w, max(greatest(-p.batt, 0)) as batt_neg_max_w,
            (array_agg(p.soc order by p.t desc) filter (where p.soc is not null))[1] as soc_last,
-           min(p.soc) as soc_min, max(p.soc) as soc_max,
            (sum(p.batt_v * p.dur) / nullif(sum(p.dur) filter (where p.batt_v is not null), 0))::real as batt_v_avg,
-           (sum(p.batt_c * p.dur) / nullif(sum(p.dur) filter (where p.batt_c is not null), 0))::real as batt_c_avg,
            max(p.batt_c) as batt_c_max,
            (sum(p.grid_v * p.dur) / nullif(sum(p.dur) filter (where p.grid_v is not null), 0))::real as grid_v_avg,
            min(p.grid_v) as grid_v_min, max(p.grid_v) as grid_v_max,
-           min(p.grid_v2) as grid_v2_min, max(p.grid_v2) as grid_v2_max, min(p.grid_v3) as grid_v3_min, max(p.grid_v3) as grid_v3_max,
            min(p.grid_hz) as grid_hz_min, max(p.grid_hz) as grid_hz_max,
            min(p.out_v) filter (where p.live) as out_v_min, max(p.out_v) filter (where p.live) as out_v_max,
            min(p.out_hz) filter (where p.live) as out_hz_min, max(p.out_hz) filter (where p.live) as out_hz_max,
            coalesce(sum(p.dur) filter (where p.present is not null), 0)::smallint as voted_s,
            coalesce(sum(p.dur) filter (where not p.present), 0)::smallint as grid_off_s,
-           min(p.t) filter (where not p.present) as off_from,
-           max(p.t + p.dur) filter (where not p.present) as off_to
+           (min(p.t) filter (where not p.present) - (p.t - p.t % 300))::smallint as off_from,
+           (max(p.t + p.dur) filter (where not p.present) - (p.t - p.t % 300))::smallint as off_to
       from piece p
      group by p.sn, p.t - p.t % 300
   ),
   ins as (
     insert into plants.inverter_5m as o (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
-      batt_pos_wh, batt_neg_wh, pv_max_w, pv_max_ts, load_max_w, load_max_ts, grid_pos_max_w, grid_neg_max_w,
-      batt_pos_max_w, batt_neg_max_w, soc_last, soc_min, soc_max, batt_v_avg, batt_c_avg, batt_c_max,
-      grid_v_avg, grid_v_min, grid_v_max, grid_v2_min, grid_v2_max, grid_v3_min, grid_v3_max, grid_hz_min, grid_hz_max,
+      batt_pos_wh, batt_neg_wh, soc_last, batt_v_avg, batt_c_max,
+      grid_v_avg, grid_v_min, grid_v_max, grid_hz_min, grid_hz_max,
       out_v_min, out_v_max, out_hz_min, out_hz_max, ac_c_max, dc_c_min, dc_c_max, voted_s, grid_off_s, off_from, off_to,
-      pv_total, load_total, grid_in_total, grid_out_total, batt_chg_total, batt_dis_total,
-      pv_today, load_today, grid_in_today, grid_out_today, batt_chg_today, batt_dis_today, built_at)
+      pv_total, load_total, grid_in_total, grid_out_total, batt_chg_total, batt_dis_total, built_at)
     select p_plant, coalesce(k.blk, tp.blk), coalesce(k.sn, tp.sn), coalesce(k.covered_s, 0), coalesce(k.live_s, 0),
            k.pv_wh, k.load_wh, k.grid_pos_wh, k.grid_neg_wh,
-           k.batt_pos_wh, k.batt_neg_wh, k.pv_max_w, k.pv_max_ts, k.load_max_w, k.load_max_ts, k.grid_pos_max_w, k.grid_neg_max_w,
-           k.batt_pos_max_w, k.batt_neg_max_w, k.soc_last, k.soc_min, k.soc_max, k.batt_v_avg, k.batt_c_avg, k.batt_c_max,
-           k.grid_v_avg, k.grid_v_min, k.grid_v_max, k.grid_v2_min, k.grid_v2_max, k.grid_v3_min, k.grid_v3_max, k.grid_hz_min, k.grid_hz_max,
+           k.batt_pos_wh, k.batt_neg_wh, k.soc_last, k.batt_v_avg, k.batt_c_max,
+           k.grid_v_avg, k.grid_v_min, k.grid_v_max, k.grid_hz_min, k.grid_hz_max,
            least(k.out_v_min, tp.out_v_min), greatest(k.out_v_max, tp.out_v_max),
            least(k.out_hz_min, tp.out_hz_min), greatest(k.out_hz_max, tp.out_hz_max),
            tp.ac_c_max, tp.dc_c_min, tp.dc_c_max,
            coalesce(k.voted_s, 0), coalesce(k.grid_off_s, 0), k.off_from, k.off_to,
            c.pv_total_kwh, c.load_total_kwh, c.grid_import_total_kwh, c.grid_export_total_kwh, c.batt_chg_total_kwh, c.batt_dischg_total_kwh,
-           c.pv_today_kwh, c.load_today_kwh, c.grid_import_today_kwh, c.grid_export_today_kwh, c.batt_chg_today_kwh, c.batt_dischg_today_kwh,
            now()
       from k full join temps tp on tp.sn = k.sn and tp.blk = k.blk
       left join lateral (
@@ -203,13 +192,9 @@ begin
     on conflict (plant_id, ts, sn) do update set
       covered_s = excluded.covered_s, live_s = excluded.live_s, pv_wh = excluded.pv_wh, load_wh = excluded.load_wh,
       grid_pos_wh = excluded.grid_pos_wh, grid_neg_wh = excluded.grid_neg_wh, batt_pos_wh = excluded.batt_pos_wh,
-      batt_neg_wh = excluded.batt_neg_wh, pv_max_w = excluded.pv_max_w, pv_max_ts = excluded.pv_max_ts,
-      load_max_w = excluded.load_max_w, load_max_ts = excluded.load_max_ts, grid_pos_max_w = excluded.grid_pos_max_w,
-      grid_neg_max_w = excluded.grid_neg_max_w, batt_pos_max_w = excluded.batt_pos_max_w, batt_neg_max_w = excluded.batt_neg_max_w,
-      soc_last = excluded.soc_last, soc_min = excluded.soc_min, soc_max = excluded.soc_max, batt_v_avg = excluded.batt_v_avg,
-      batt_c_avg = excluded.batt_c_avg, batt_c_max = excluded.batt_c_max, grid_v_avg = excluded.grid_v_avg,
-      grid_v_min = excluded.grid_v_min, grid_v_max = excluded.grid_v_max, grid_v2_min = excluded.grid_v2_min,
-      grid_v2_max = excluded.grid_v2_max, grid_v3_min = excluded.grid_v3_min, grid_v3_max = excluded.grid_v3_max,
+      batt_neg_wh = excluded.batt_neg_wh, soc_last = excluded.soc_last, batt_v_avg = excluded.batt_v_avg,
+      batt_c_max = excluded.batt_c_max, grid_v_avg = excluded.grid_v_avg,
+      grid_v_min = excluded.grid_v_min, grid_v_max = excluded.grid_v_max,
       grid_hz_min = excluded.grid_hz_min, grid_hz_max = excluded.grid_hz_max, out_v_min = excluded.out_v_min,
       out_v_max = excluded.out_v_max, out_hz_min = excluded.out_hz_min, out_hz_max = excluded.out_hz_max,
       ac_c_max = coalesce(excluded.ac_c_max, o.ac_c_max), dc_c_min = coalesce(excluded.dc_c_min, o.dc_c_min),
@@ -218,9 +203,6 @@ begin
       pv_total = coalesce(excluded.pv_total, o.pv_total), load_total = coalesce(excluded.load_total, o.load_total),
       grid_in_total = coalesce(excluded.grid_in_total, o.grid_in_total), grid_out_total = coalesce(excluded.grid_out_total, o.grid_out_total),
       batt_chg_total = coalesce(excluded.batt_chg_total, o.batt_chg_total), batt_dis_total = coalesce(excluded.batt_dis_total, o.batt_dis_total),
-      pv_today = coalesce(excluded.pv_today, o.pv_today), load_today = coalesce(excluded.load_today, o.load_today),
-      grid_in_today = coalesce(excluded.grid_in_today, o.grid_in_today), grid_out_today = coalesce(excluded.grid_out_today, o.grid_out_today),
-      batt_chg_today = coalesce(excluded.batt_chg_today, o.batt_chg_today), batt_dis_today = coalesce(excluded.batt_dis_today, o.batt_dis_today),
       built_at = excluded.built_at
      -- raw readings complete: the rebuild is the truth; older: only more seconds, or as many with
      -- as many of them live
@@ -232,14 +214,16 @@ begin
     -- the plant at each moment: every inverter known, or the moment does not count. The grid vote is
     -- the newest evidence's: an inverter whose reading started over a minute before another's
     -- newest does not vote
-    select p.t, min(p.dur) as dur, sum(p.grid) as grid,
+    select p.t, min(p.dur) as dur, sum(p.grid) as grid, sum(p.pv) as pv, sum(p.load) as load,
+           count(p.pv) = (select cnt from n_inv) as pv_in, count(p.load) = (select cnt from n_inv) as load_in,
            count(p.grid) = (select cnt from n_inv) as all_in,
            bool_or(p.present) filter (where p.present is not null and p.s >= p.newest - 60) as present
       from (select q.*, max(q.s) filter (where q.present is not null) over (partition by q.t) as newest from piece q) p
      group by p.t
   ),
   pins as (
-  insert into plants.plant_5m as o (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, off_from, off_to)
+  insert into plants.plant_5m as o (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, off_from, off_to,
+                                    pv_max_w, pv_max_s, load_max_w, load_max_s, grid_max_w, grid_max_s)
   select p_plant, m.t - m.t % 300,
          coalesce(sum(m.dur) filter (where m.all_in), 0)::smallint,
          (sum(greatest(m.grid, 0) * m.dur) filter (where m.all_in) / 3600)::real,
@@ -247,13 +231,20 @@ begin
          coalesce(sum(m.dur) filter (where m.present is not null), 0)::smallint,
          -- one inverter On is On
          coalesce(sum(m.dur) filter (where not m.present), 0)::smallint,
-         min(m.t) filter (where not m.present), max(m.t + m.dur) filter (where not m.present)
+         (min(m.t) filter (where not m.present) - (m.t - m.t % 300))::smallint,
+         (max(m.t + m.dur) filter (where not m.present) - (m.t - m.t % 300))::smallint,
+         -- the peaks: the highest moment with every inverter known, its first second
+         max(m.pv) filter (where m.pv_in), ((array_agg(m.t order by m.pv desc, m.t) filter (where m.pv_in))[1] - (m.t - m.t % 300))::smallint,
+         max(m.load) filter (where m.load_in), ((array_agg(m.t order by m.load desc, m.t) filter (where m.load_in))[1] - (m.t - m.t % 300))::smallint,
+         max(m.grid) filter (where m.all_in), ((array_agg(m.t order by m.grid desc, m.t) filter (where m.all_in))[1] - (m.t - m.t % 300))::smallint
     from m
    group by m.t - m.t % 300
    order by 2
   on conflict (plant_id, ts) do update set
     covered_s = excluded.covered_s, bought_wh = excluded.bought_wh, sold_wh = excluded.sold_wh,
-    voted_s = excluded.voted_s, grid_off_s = excluded.grid_off_s, off_from = excluded.off_from, off_to = excluded.off_to
+    voted_s = excluded.voted_s, grid_off_s = excluded.grid_off_s, off_from = excluded.off_from, off_to = excluded.off_to,
+    pv_max_w = excluded.pv_max_w, pv_max_s = excluded.pv_max_s, load_max_w = excluded.load_max_w, load_max_s = excluded.load_max_s,
+    grid_max_w = excluded.grid_max_w, grid_max_s = excluded.grid_max_s
    where o.ts >= keep or excluded.covered_s > o.covered_s
       or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s)
   returning 1
@@ -285,11 +276,11 @@ begin
     select x0.*, least(coalesce(lead(x0.ts) over (partition by x0.sn, x0.no order by x0.ts), b), x0.ts + c.lc, b) as e
       from x0 join cap c on c.sn = x0.sn
   )
-  insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_ts, volt_avg, today_kwh)
+  insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_s, volt_avg, today_kwh)
   select p_plant, g.blk, x.sn, x.no,
          sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk))::smallint,
          (sum(greatest(x.power_w, 0) * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk))) filter (where x.power_w is not null) / 3600)::real,
-         max(x.power_w)::real, (array_agg(greatest(x.ts, g.blk) order by x.power_w desc nulls last, x.ts))[1],
+         max(x.power_w)::real, ((array_agg(greatest(x.ts, g.blk) order by x.power_w desc nulls last, x.ts))[1] - g.blk)::smallint,
          (sum(x.volt_v * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk)))
             / nullif(sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk)) filter (where x.volt_v is not null), 0))::real,
          -- the block's own counter: one held over from before midnight is yesterday's
@@ -300,7 +291,7 @@ begin
    group by g.blk, x.sn, x.no
    order by 2, 3, 4
   on conflict (plant_id, ts, sn, no) do update set
-    covered_s = excluded.covered_s, wh = excluded.wh, max_w = excluded.max_w, max_ts = excluded.max_ts,
+    covered_s = excluded.covered_s, wh = excluded.wh, max_w = excluded.max_w, max_s = excluded.max_s,
     volt_avg = excluded.volt_avg, today_kwh = coalesce(excluded.today_kwh, o.today_kwh)
    where o.ts >= keep or excluded.covered_s >= o.covered_s;
 
