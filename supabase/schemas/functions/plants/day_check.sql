@@ -14,19 +14,25 @@ AS $function$
 -- judged: an inverter's grid watts are its own current, its counter the plant's meter. Only days
 -- the blocks cover at least 95% are judged (a hole is the history refill's job, and a plant's link
 -- day starts mid-day); the rest are kept, unflagged, with what they cover. Fake plants (brand mock)
--- are not checked: their counters never move. Returns the figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
+-- are not checked: their counters never move. A logger that uploads about every 5 minutes (its
+-- usual gap, private.upload_hold, 300 s or more) has its battery judged over the 7 days to p_day:
+-- one reading per 5 minutes stands for 5 minutes while battery power swings each minute, so a day
+-- runs up to ~6% either side of the counter while a week sums within ~2%. Returns the figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
 declare
   tz text := plants.tz(p_plant);
   d0 bigint := public.day_start_epoch_tz(p_day, plants.tz(p_plant));
   d1 bigint := public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant));
   dprev bigint := public.day_start_epoch_tz(p_day - 1, plants.tz(p_plant));
+  d7 bigint := public.day_start_epoch_tz(p_day - 6, plants.tz(p_plant));
+  d7prev bigint := public.day_start_epoch_tz(p_day - 7, plants.tz(p_plant));
   pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
   scale double precision := public.q_grid_feed_scale(p_plant);
   n int;
 begin
   if (select i.brand from plants.plant_info i where i.id = p_plant) = 'mock' then return 0; end if;
   delete from plants.day_checks where plant_id = p_plant and day = p_day;
-  with b as (
+  with slow as (select u.sn from private.upload_hold(p_plant, d1) u where u.hold_s >= 300),
+  b as (
     select sn, sum(covered_s) / (d1 - d0)::real as covered,
            sum(pv_wh) / 1000 as pv, sum(load_wh) / 1000 as load,
            sum(case when pos_out then batt_neg_wh else batt_pos_wh end) / 1000 as batt_in,
@@ -66,11 +72,34 @@ begin
            coalesce(c.gi1 - c.gi0, c.gid) as gin, coalesce(c.go1 - c.go0, c.god) as gout
       from c
   ),
+  -- a 5-minute logger's battery: the 7 days to p_day, the lifetime counters' rise over them
+  b7 as (
+    select sn, sum(covered_s) / (d1 - d7)::real as covered,
+           sum(case when pos_out then batt_neg_wh else batt_pos_wh end) / 1000 as batt_in,
+           sum(case when pos_out then batt_pos_wh else batt_neg_wh end) / 1000 as batt_out
+      from plants.inverter_5m where plant_id = p_plant and ts >= d7 and ts < d1 and sn in (select sn from slow) group by sn
+  ),
+  t7 as (
+    select k.sn,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_chg_total is not null))[1]
+             - (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d7 and k.batt_chg_total is not null))[1] as batt_in,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_dis_total is not null))[1]
+             - (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d7 and k.batt_dis_total is not null))[1] as batt_out
+      from plants.inverter_5m k
+     where k.plant_id = p_plant and k.ts >= d7prev and k.ts < d1 and k.sn in (select sn from slow)
+     group by k.sn
+  ),
   inv as (
-    select b.sn, f.figure, f.ours, f.theirs, b.covered
+    select b.sn, f.figure, f.ours, f.theirs, b.covered, 1 as days
       from b join t on t.sn = b.sn
      cross join lateral (values ('pv', b.pv, t.pv), ('load', b.load, t.load),
                                 ('batt_in', b.batt_in, t.batt_in), ('batt_out', b.batt_out, t.batt_out)) f(figure, ours, theirs)
+     where f.theirs is not null
+       and not (f.figure like 'batt%' and b.sn in (select sn from slow))
+    union all
+    select b7.sn, f.figure, f.ours, f.theirs, b7.covered, 7
+      from b7 join t7 on t7.sn = b7.sn
+     cross join lateral (values ('batt_in', b7.batt_in, t7.batt_in), ('batt_out', b7.batt_out, t7.batt_out)) f(figure, ours, theirs)
      where f.theirs is not null
   ),
   p as (
@@ -78,7 +107,7 @@ begin
       from plants.plant_5m where plant_id = p_plant and ts >= d0 and ts < d1
   ),
   pl as (
-    select '' as sn, f.figure, f.ours, f.theirs, p.covered
+    select '' as sn, f.figure, f.ours, f.theirs, p.covered, 1 as days
       from p cross join lateral (values
         ('bought', p.bought, (select sum(gin) * scale from t having count(gin) > 0)),
         ('sold', p.sold, (select sum(gout) * scale from t having count(gout) > 0)),
@@ -87,8 +116,8 @@ begin
                     (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) + (sum(gin) - sum(gout)) * scale from t))) f(figure, ours, theirs)
      where p.covered > 0 and f.theirs is not null and f.ours is not null
   )
-  insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, flagged)
-  select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3),
+  insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, days, flagged)
+  select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3), x.days,
          x.covered >= 0.95 and abs(x.ours - x.theirs) > greatest(0.05 * case when x.figure = 'balance' then x.base else abs(x.theirs) end, 0.3)
     from (select inv.*, null::double precision as base from inv
           union all
@@ -100,7 +129,8 @@ begin
      and (n > 0 or exists (select 1 from private.job_checks c where c.name = 'reading:' || p_plant)) then
     perform public.job_check_save(jsonb_build_array(jsonb_build_object(
       'name', 'reading:' || p_plant, 'failing', n > 0,
-      'detail', (select jsonb_build_object('day', p_day) || coalesce(jsonb_object_agg(coalesce(nullif(d.sn, '') || ' ', '') || d.figure,
+      'detail', (select jsonb_build_object('day', p_day) || coalesce(jsonb_object_agg(coalesce(nullif(d.sn, '') || ' ', '') || d.figure
+                          || case when d.days > 1 then ' (' || d.days || ' days)' else '' end,
                           d.ours || ' vs ' || d.theirs), '{}')
                    from plants.day_checks d where d.plant_id = p_plant and d.day = p_day and d.flagged))));
   end if;

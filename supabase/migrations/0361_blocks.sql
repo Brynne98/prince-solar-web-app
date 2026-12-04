@@ -12,40 +12,30 @@
 -- plants.day_checks  each plant-day's blocks against the inverters' own counters (plants.day_check, run
 --                     nightly for yesterday); a plant with a figure off by over 5% fails its admin
 --                     alarm 'reading:<plant>' (the System page's list; error-alert mails admin@ once).
--- plants.inverter_facts  per inverter: how long a reading is trusted (a high percentile of its own
---                     gaps between fresh uploads, live and history apart; 360 s until 50 gaps).
 --
 -- plants.blocks_build(plant, from, to) recomputes every block a reading in [from, to) touches from the
 -- raw readings (public.readings live, public.inverter_history history), so a late upload, a history
 -- refill or a reading held across a block edge or midnight lands the same however often it runs. A
--- reading counts from its time to the next one, at most its inverter's cap after the last fresh
--- upload; past that the time is not known. A history sample a live reading already covers is not
--- used. A rebuilt block replaces the stored one only when it covers at least as many seconds, so a
--- block whose raw readings are gone (kept ~8 days) is never cut down by a partial rebuild.
+-- reading counts from its time to the next one, at most its inverter's usual upload gap
+-- (private.upload_hold, SOLAR-785) after the last fresh upload; history samples by the same rule over
+-- their own gaps; past that the time is not known. A history sample under a live reading's hold
+-- starts where it ends. Inside the raw readings' days (7) a rebuild is the truth; before that a
+-- rebuild may only add seconds, so a block whose raw readings are gone is never cut down.
 --
 -- Nothing reads the blocks yet (step 3 moves the readers). poll_commit builds them for every saved
 -- reading from here on (a failed build only warns: the minute is kept); plants.blocks_nightly
--- (03:23 UTC) learns each inverter's caps and rebuilds the last two days; the past is converted
--- once, separately.
+-- (03:23 UTC) rebuilds the last two days and checks yesterday; the past is converted once,
+-- separately.
 
 begin;
 set local lock_timeout = '5s';
 
 -- the history step's samples get power, so blocks can be built from them (step 2 writes them);
--- the 0355 columns again, so this stands without it
 alter table public.inverter_history
   add column if not exists pv_w real, add column if not exists load_w real, add column if not exists grid_w real,
   add column if not exists batt_w real, add column if not exists soc real,
   add column if not exists batt_c real, add column if not exists batt_v real, add column if not exists grid_v real,
   add column if not exists relay smallint, add column if not exists import_kwh real, add column if not exists export_kwh real;
-
-create table if not exists plants.inverter_facts (
-  sn text primary key,
-  plant_id bigint not null,
-  live_cap_s int, live_gaps int,      -- null: 360 s until 50 fresh gaps are seen
-  hist_cap_s int, hist_gaps int,
-  updated_at timestamptz not null default now()
-);
 
 create table if not exists plants.inverter_5m (
   plant_id bigint not null,
@@ -91,11 +81,10 @@ create table if not exists plants.plant_5m (
   primary key (plant_id, ts)
 );
 
-alter table plants.inverter_facts enable row level security;
 alter table plants.inverter_5m enable row level security;
 alter table plants.string_5m enable row level security;
 alter table plants.plant_5m enable row level security;
-revoke all on plants.inverter_facts, plants.inverter_5m, plants.string_5m, plants.plant_5m from public, anon, authenticated;
+revoke all on plants.inverter_5m, plants.string_5m, plants.plant_5m from public, anon, authenticated;
 
 create table if not exists plants.day_checks (
   plant_id bigint not null,
@@ -105,6 +94,7 @@ create table if not exists plants.day_checks (
   ours real,                        -- kWh from the blocks
   theirs real,                      -- kWh from the inverters' own counters (balance: in less out, both sides)
   covered real,                     -- share of the day the blocks cover, 0..1
+  days smallint not null default 1, -- the days judged together: 7 for a 5-minute logger's battery
   flagged boolean not null,
   checked_at timestamptz not null default now(),
   primary key (plant_id, day, sn, figure)
@@ -129,6 +119,7 @@ declare
   -- raw readings are complete from here on (kept ~8 days): a rebuild there is the truth; before it a
   -- rebuild may only add
   keep bigint := extract(epoch from now())::bigint - 7 * 86400;
+  tz text := plants.tz(p_plant);
   nogrid boolean := coalesce((select s.features_source = 'user' and s.has_grid = false
                                 from plants.settings s where s.plant_id = p_plant), false);
   n int;
@@ -141,34 +132,47 @@ begin
     union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
   ),
   n_inv as (select count(*) as cnt from inv),
+  hcap as (
+    -- history samples hold by the same rule as live ones (private.upload_hold): their median gap
+    -- times 1.5, gaps of 30 s to 1 h, with 5 or more seen; else 360 s
+    select g.sn, case when count(*) >= 5 then round(1.5 * percentile_cont(0.5) within group (order by g.gap))::int end as hc
+      from (select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts) as gap
+              from public.inverter_history h
+             where h.plant_id = p_plant and h.ts >= a - 86400 and h.ts < b and h.pv_w is not null) g
+     where g.gap between 30 and 3600
+     group by g.sn
+  ),
   cap as (
-    select i.sn, least(coalesce(f.live_cap_s, 360), maxcap) as lc, least(coalesce(f.hist_cap_s, 360), maxcap) as hc
-      from inv i left join plants.inverter_facts f on f.sn = i.sn
+    -- live readings hold to the next one, at most their inverter's own usual upload gap (SOLAR-785)
+    select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hc, 360), maxcap) as hc
+      from inv i left join private.upload_hold(p_plant, b) u on u.sn = i.sn left join hcap h on h.sn = i.sn
   ),
   lr as (
-    select r.*, lag(r.device_time) over (partition by r.sn order by r.ts) as prev_dt,
-           lead(r.ts) over (partition by r.sn order by r.ts) as nx
-      from public.readings r
-     where r.plant_id = p_plant and r.ts >= a - maxcap and r.ts < b
-  ),
-  lf as (
-    -- a reading is fresh when its upload time moved; carried and held rows repeat the last upload
-    select lr.*, max(case when lr.device_time is null or lr.device_time is distinct from lr.prev_dt then lr.ts end)
-                   over (partition by lr.sn order by lr.ts rows unbounded preceding) as fresh_ts
-      from lr
+    -- a live reading's time is its upload's (device time, in the plant's zone), when that is sane:
+    -- the read can land up to a minute after it. Carried and held rows repeat an upload: one
+    -- sample per upload, its first read's values
+    select distinct on (y.sn, y.s) y.*
+      from (select r.*,
+                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                         and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
+                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint
+                        else r.ts end as s
+              from public.readings r
+             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b) y
+     order by y.sn, y.s, y.ts
   ),
   live as (
     select x.* from (
-      select lf.sn, lf.ts as s, least(coalesce(lf.nx, b), coalesce(lf.fresh_ts, lf.ts) + c.lc, b) as e, true as live,
-             lf.pv_w::real as pv, lf.load_w::real as load, lf.grid_w::real as grid, lf.batt_power_w::real as batt,
-             nullif(lf.batt_soc, 0)::real as soc, nullif(lf.batt_voltage_v, 0)::real as batt_v,
-             (case when lf.batt_temp_c between -40 and 100 then lf.batt_temp_c end)::real as batt_c,
-             lf.grid_volt_v::real as grid_v, lf.grid_volt_l2_v::real as grid_v2, lf.grid_volt_l3_v::real as grid_v3,
-             nullif(lf.grid_freq_hz, 0)::real as grid_hz, lf.output_volt_v::real as out_v, nullif(lf.output_freq_hz, 0)::real as out_hz,
+      select lr.sn, lr.s, least(coalesce(lead(lr.s) over (partition by lr.sn order by lr.s), b), lr.s + c.lc, b) as e, true as live,
+             lr.pv_w::real as pv, lr.load_w::real as load, lr.grid_w::real as grid, lr.batt_power_w::real as batt,
+             nullif(lr.batt_soc, 0)::real as soc, nullif(lr.batt_voltage_v, 0)::real as batt_v,
+             (case when lr.batt_temp_c between -40 and 100 then lr.batt_temp_c end)::real as batt_c,
+             lr.grid_volt_v::real as grid_v, lr.grid_volt_l2_v::real as grid_v2, lr.grid_volt_l3_v::real as grid_v3,
+             nullif(lr.grid_freq_hz, 0)::real as grid_hz, lr.output_volt_v::real as out_v, nullif(lr.output_freq_hz, 0)::real as out_hz,
              -- L1 over 100 V is On; a dated 0 V or a low voltage is Off; an undated 0 V does not vote
-             case when lf.grid_volt_v is not null and (lf.grid_volt_v <> 0 or lf.device_time is not null)
-                  then public.grid_live(lf.grid_volt_v) end as present
-        from lf join cap c on c.sn = lf.sn) x
+             case when lr.grid_volt_v is not null and (lr.grid_volt_v <> 0 or lr.device_time is not null)
+                  then public.grid_live(lr.grid_volt_v) end as present
+        from lr join cap c on c.sn = lr.sn) x
      where x.e > x.s
   ),
   hr as (
@@ -360,27 +364,30 @@ begin
   )
   select count(*) into n from ins;
 
-  -- strings: each row holds to the next of its string, at most its inverter's live cap after the
-  -- inverter's last fresh upload (a string row is written on carried minutes too)
+  -- strings: each upload holds to the next of its string, at most its inverter's usual upload gap
+  -- (a string row is written on carried minutes too: those repeat the upload)
   with cap as (
-    select st.sn, least(coalesce(max(f.live_cap_s), 360), maxcap) as lc
+    select st.sn, least(coalesce(max(u.hold_s), 360), maxcap) as lc
       from (select distinct sn from public.strings where plant_id = p_plant and ts >= a - maxcap and ts < b) st
-      left join plants.inverter_facts f on f.sn = st.sn group by st.sn
+      left join private.upload_hold(p_plant, b) u on u.sn = st.sn group by st.sn
   ),
-  fr as (
-    select r.sn, r.ts, max(case when r.device_time is null or r.device_time is distinct from r.prev_dt then r.ts end)
-                         over (partition by r.sn order by r.ts rows unbounded preceding) as fresh_ts
-      from (select r.sn, r.ts, r.device_time, lag(r.device_time) over (partition by r.sn order by r.ts) as prev_dt
-              from public.readings r where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b) r
+  rd as (
+    select r.sn, r.ts,
+           case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                 and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
+                then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint else r.ts end as s
+      from public.readings r where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b
+  ),
+  x0 as (
+    -- one sample per upload, timed by the upload (as readings above)
+    select distinct on (st.sn, st.no, coalesce(rd.s, st.ts)) st.sn, st.no, coalesce(rd.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh
+      from public.strings st left join rd on rd.sn = st.sn and rd.ts = st.ts
+     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b
+     order by st.sn, st.no, coalesce(rd.s, st.ts), st.ts
   ),
   x as (
-    select st.sn, st.no, st.ts, st.power_w, st.volt_v, st.today_kwh,
-           least(coalesce(lead(st.ts) over (partition by st.sn, st.no order by st.ts), b),
-                 coalesce(fr.fresh_ts, st.ts) + c.lc, b) as e
-      from public.strings st
-      join cap c on c.sn = st.sn
-      left join fr on fr.sn = st.sn and fr.ts = st.ts
-     where st.plant_id = p_plant and st.ts >= a - maxcap and st.ts < b
+    select x0.*, least(coalesce(lead(x0.ts) over (partition by x0.sn, x0.no order by x0.ts), b), x0.ts + c.lc, b) as e
+      from x0 join cap c on c.sn = x0.sn
   )
   insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_ts, volt_avg, today_kwh)
   select p_plant, g.blk, x.sn, x.no,
@@ -404,47 +411,6 @@ begin
   return n;
 end $function$;
 
-CREATE OR REPLACE FUNCTION plants.inverter_facts_learn(p_plant bigint)
- RETURNS void
- LANGUAGE sql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-  -- SOLAR-790: how long each inverter's reading is trusted: the 95th percentile of its own gaps
-  -- between fresh uploads over the raw readings kept, plus a minute (a reading lands on the next
-  -- minute's read); 360 s until 50 gaps are seen. Live and history apart. Gaps over an hour are
-  -- outages, not the upload rhythm.
-  with lv as (
-    select x.sn, x.ts - lag(x.ts) over (partition by x.sn order by x.ts) as gap
-      from (select r.sn, r.ts, r.device_time, lag(r.device_time) over (partition by r.sn order by r.ts) as prev_dt
-              from public.readings r
-             where r.plant_id = p_plant and r.ts >= extract(epoch from now())::bigint - 8 * 86400) x
-     where x.device_time is null or x.device_time is distinct from x.prev_dt
-  ),
-  hv as (
-    select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts) as gap
-      from public.inverter_history h
-     where h.plant_id = p_plant and h.pv_w is not null
-  ),
-  l as (select sn, count(*)::int as n, percentile_cont(0.95) within group (order by gap) as p95
-          from lv where gap > 0 and gap <= 3600 group by sn),
-  h as (select sn, count(*)::int as n, percentile_cont(0.95) within group (order by gap) as p95
-          from hv where gap > 0 and gap <= 3600 group by sn)
-  insert into plants.inverter_facts (sn, plant_id, live_cap_s, live_gaps, hist_cap_s, hist_gaps, updated_at)
-  select coalesce(l.sn, h.sn), p_plant,
-         case when l.n >= 50 then ceil(l.p95)::int + 60 end, coalesce(l.n, 0),
-         case when h.n >= 50 then ceil(h.p95)::int + 60 end, coalesce(h.n, 0), now()
-    from l full join h on h.sn = l.sn
-  on conflict (sn) do update set
-    plant_id = excluded.plant_id,
-    -- a count that dropped (raw readings aged out) keeps what was learned
-    live_cap_s = case when excluded.live_gaps >= 50 then excluded.live_cap_s else plants.inverter_facts.live_cap_s end,
-    live_gaps = greatest(excluded.live_gaps, plants.inverter_facts.live_gaps),
-    hist_cap_s = case when excluded.hist_gaps >= 50 then excluded.hist_cap_s else plants.inverter_facts.hist_cap_s end,
-    hist_gaps = greatest(excluded.hist_gaps, plants.inverter_facts.hist_gaps),
-    updated_at = now()
-$function$;
-
 CREATE OR REPLACE FUNCTION plants.day_check(p_plant bigint, p_day date)
  RETURNS integer
  LANGUAGE plpgsql
@@ -461,19 +427,25 @@ AS $function$
 -- judged: an inverter's grid watts are its own current, its counter the plant's meter. Only days
 -- the blocks cover at least 95% are judged (a hole is the history refill's job, and a plant's link
 -- day starts mid-day); the rest are kept, unflagged, with what they cover. Fake plants (brand mock)
--- are not checked: their counters never move. Returns the figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
+-- are not checked: their counters never move. A logger that uploads about every 5 minutes (its
+-- usual gap, private.upload_hold, 300 s or more) has its battery judged over the 7 days to p_day:
+-- one reading per 5 minutes stands for 5 minutes while battery power swings each minute, so a day
+-- runs up to ~6% either side of the counter while a week sums within ~2%. Returns the figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
 declare
   tz text := plants.tz(p_plant);
   d0 bigint := public.day_start_epoch_tz(p_day, plants.tz(p_plant));
   d1 bigint := public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant));
   dprev bigint := public.day_start_epoch_tz(p_day - 1, plants.tz(p_plant));
+  d7 bigint := public.day_start_epoch_tz(p_day - 6, plants.tz(p_plant));
+  d7prev bigint := public.day_start_epoch_tz(p_day - 7, plants.tz(p_plant));
   pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
   scale double precision := public.q_grid_feed_scale(p_plant);
   n int;
 begin
   if (select i.brand from plants.plant_info i where i.id = p_plant) = 'mock' then return 0; end if;
   delete from plants.day_checks where plant_id = p_plant and day = p_day;
-  with b as (
+  with slow as (select u.sn from private.upload_hold(p_plant, d1) u where u.hold_s >= 300),
+  b as (
     select sn, sum(covered_s) / (d1 - d0)::real as covered,
            sum(pv_wh) / 1000 as pv, sum(load_wh) / 1000 as load,
            sum(case when pos_out then batt_neg_wh else batt_pos_wh end) / 1000 as batt_in,
@@ -513,11 +485,34 @@ begin
            coalesce(c.gi1 - c.gi0, c.gid) as gin, coalesce(c.go1 - c.go0, c.god) as gout
       from c
   ),
+  -- a 5-minute logger's battery: the 7 days to p_day, the lifetime counters' rise over them
+  b7 as (
+    select sn, sum(covered_s) / (d1 - d7)::real as covered,
+           sum(case when pos_out then batt_neg_wh else batt_pos_wh end) / 1000 as batt_in,
+           sum(case when pos_out then batt_pos_wh else batt_neg_wh end) / 1000 as batt_out
+      from plants.inverter_5m where plant_id = p_plant and ts >= d7 and ts < d1 and sn in (select sn from slow) group by sn
+  ),
+  t7 as (
+    select k.sn,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_chg_total is not null))[1]
+             - (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d7 and k.batt_chg_total is not null))[1] as batt_in,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d7 and k.batt_dis_total is not null))[1]
+             - (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d7 and k.batt_dis_total is not null))[1] as batt_out
+      from plants.inverter_5m k
+     where k.plant_id = p_plant and k.ts >= d7prev and k.ts < d1 and k.sn in (select sn from slow)
+     group by k.sn
+  ),
   inv as (
-    select b.sn, f.figure, f.ours, f.theirs, b.covered
+    select b.sn, f.figure, f.ours, f.theirs, b.covered, 1 as days
       from b join t on t.sn = b.sn
      cross join lateral (values ('pv', b.pv, t.pv), ('load', b.load, t.load),
                                 ('batt_in', b.batt_in, t.batt_in), ('batt_out', b.batt_out, t.batt_out)) f(figure, ours, theirs)
+     where f.theirs is not null
+       and not (f.figure like 'batt%' and b.sn in (select sn from slow))
+    union all
+    select b7.sn, f.figure, f.ours, f.theirs, b7.covered, 7
+      from b7 join t7 on t7.sn = b7.sn
+     cross join lateral (values ('batt_in', b7.batt_in, t7.batt_in), ('batt_out', b7.batt_out, t7.batt_out)) f(figure, ours, theirs)
      where f.theirs is not null
   ),
   p as (
@@ -525,7 +520,7 @@ begin
       from plants.plant_5m where plant_id = p_plant and ts >= d0 and ts < d1
   ),
   pl as (
-    select '' as sn, f.figure, f.ours, f.theirs, p.covered
+    select '' as sn, f.figure, f.ours, f.theirs, p.covered, 1 as days
       from p cross join lateral (values
         ('bought', p.bought, (select sum(gin) * scale from t having count(gin) > 0)),
         ('sold', p.sold, (select sum(gout) * scale from t having count(gout) > 0)),
@@ -534,8 +529,8 @@ begin
                     (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) + (sum(gin) - sum(gout)) * scale from t))) f(figure, ours, theirs)
      where p.covered > 0 and f.theirs is not null and f.ours is not null
   )
-  insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, flagged)
-  select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3),
+  insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, days, flagged)
+  select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3), x.days,
          x.covered >= 0.95 and abs(x.ours - x.theirs) > greatest(0.05 * case when x.figure = 'balance' then x.base else abs(x.theirs) end, 0.3)
     from (select inv.*, null::double precision as base from inv
           union all
@@ -547,7 +542,8 @@ begin
      and (n > 0 or exists (select 1 from private.job_checks c where c.name = 'reading:' || p_plant)) then
     perform public.job_check_save(jsonb_build_array(jsonb_build_object(
       'name', 'reading:' || p_plant, 'failing', n > 0,
-      'detail', (select jsonb_build_object('day', p_day) || coalesce(jsonb_object_agg(coalesce(nullif(d.sn, '') || ' ', '') || d.figure,
+      'detail', (select jsonb_build_object('day', p_day) || coalesce(jsonb_object_agg(coalesce(nullif(d.sn, '') || ' ', '') || d.figure
+                          || case when d.days > 1 then ' (' || d.days || ' days)' else '' end,
                           d.ours || ' vs ' || d.theirs), '{}')
                    from plants.day_checks d where d.plant_id = p_plant and d.day = p_day and d.flagged))));
   end if;
@@ -557,8 +553,7 @@ end $function$;
 CREATE OR REPLACE PROCEDURE plants.blocks_nightly()
  LANGUAGE plpgsql
 AS $procedure$
--- SOLAR-790: once a night, each plant with readings in the last two days learns its inverters' caps,
--- rebuilds those two days' blocks (a build that failed inside a poll, or an upload that came late,
+-- SOLAR-790: once a night, each plant with readings in the last two days rebuilds those two days' blocks (a build that failed inside a poll, or an upload that came late,
 -- lands here) and has yesterday checked (plants.day_check). One plant per commit.
 declare
   pl bigint;
@@ -570,7 +565,6 @@ begin
              where r.ts >= t1 - 2 * 86400
                and not exists (select 1 from private.history_delete_queue q where q.plant_id = r.plant_id)
              order by 1 loop
-    perform plants.inverter_facts_learn(pl);
     -- up to an hour ago: the poll is building the newest blocks
     perform plants.blocks_build(pl, t1 - 2 * 86400, t1 - 3600);
     -- yesterday, finished, judged against the inverters' own counters
@@ -780,7 +774,7 @@ begin
     foreach t in array array['public.agg_minute', 'public.inverter_history', 'public.readings_5m', 'public.strings_5m',
                              'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
                              'private.gaps', 'private.grid_off_progress', 'plants.day_energy', 'plants.inverter_5m',
-                             'plants.string_5m', 'plants.plant_5m', 'plants.inverter_facts', 'plants.day_checks'] loop
+                             'plants.string_5m', 'plants.plant_5m', 'plants.day_checks'] loop
       k := split_part(t, '.', 2);
       loop
         exit plants when clock_timestamp() - started > p_cap;
@@ -883,9 +877,31 @@ begin
   perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
 end $function$;
 
+-- the System page's alarms carry their detail (a reading check names its figures)
+CREATE OR REPLACE FUNCTION public.admin_system()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  perform private.require_admin();
+  return jsonb_build_object(
+    'now', now(),
+    'snapshot', (select jsonb_build_object('cron', case jsonb_typeof(s.data->'cron') when 'object' then (s.data->'cron') - 'top' end, 'tables', s.data->'tables', 'errors', s.data->'errors')
+                   from private.admin_snapshot s order by s.at desc limit 1),
+    'server', private.admin_server(),
+    'requests', private.admin_requests(),
+    'alarms', (select coalesce(jsonb_agg(jsonb_build_object('name', c.name, 'since', c.since, 'detail', c.detail) order by c.since desc), '[]')
+                 from private.job_checks c where c.failing),
+    'feedback', (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'at', f.created_at, 'user', u.id, 'email', u.email,
+                                                              'message', f.message, 'image', f.has_image) order by f.id desc), '[]')
+                   from (select * from private.feedback order by id desc limit 20) f left join auth.users u on u.id = f.user_id),
+    'done', private.admin_done());
+end $function$;
+
 revoke all on function plants.blocks_build(bigint, bigint, bigint) from public, anon, authenticated;
 grant execute on function plants.blocks_build(bigint, bigint, bigint) to service_role;
-revoke all on function plants.inverter_facts_learn(bigint) from public, anon, authenticated;
 revoke all on function plants.day_check(bigint, date) from public, anon, authenticated;
 revoke all on procedure plants.blocks_nightly() from public, anon, authenticated;
 

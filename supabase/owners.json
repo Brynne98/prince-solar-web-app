@@ -316,13 +316,6 @@
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
-  "plants.inverter_facts": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/plants/inverter_facts_learn.sql",
-    "supabase/schemas/functions/private/history_delete_run.sql"
-   ]
-  },
   "plants.login_events": {
    "part": "plants",
    "writers": [

@@ -15,6 +15,7 @@ declare
   -- raw readings are complete from here on (kept ~8 days): a rebuild there is the truth; before it a
   -- rebuild may only add
   keep bigint := extract(epoch from now())::bigint - 7 * 86400;
+  tz text := plants.tz(p_plant);
   nogrid boolean := coalesce((select s.features_source = 'user' and s.has_grid = false
                                 from plants.settings s where s.plant_id = p_plant), false);
   n int;
@@ -27,34 +28,47 @@ begin
     union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
   ),
   n_inv as (select count(*) as cnt from inv),
+  hcap as (
+    -- history samples hold by the same rule as live ones (private.upload_hold): their median gap
+    -- times 1.5, gaps of 30 s to 1 h, with 5 or more seen; else 360 s
+    select g.sn, case when count(*) >= 5 then round(1.5 * percentile_cont(0.5) within group (order by g.gap))::int end as hc
+      from (select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts) as gap
+              from public.inverter_history h
+             where h.plant_id = p_plant and h.ts >= a - 86400 and h.ts < b and h.pv_w is not null) g
+     where g.gap between 30 and 3600
+     group by g.sn
+  ),
   cap as (
-    select i.sn, least(coalesce(f.live_cap_s, 360), maxcap) as lc, least(coalesce(f.hist_cap_s, 360), maxcap) as hc
-      from inv i left join plants.inverter_facts f on f.sn = i.sn
+    -- live readings hold to the next one, at most their inverter's own usual upload gap (SOLAR-785)
+    select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hc, 360), maxcap) as hc
+      from inv i left join private.upload_hold(p_plant, b) u on u.sn = i.sn left join hcap h on h.sn = i.sn
   ),
   lr as (
-    select r.*, lag(r.device_time) over (partition by r.sn order by r.ts) as prev_dt,
-           lead(r.ts) over (partition by r.sn order by r.ts) as nx
-      from public.readings r
-     where r.plant_id = p_plant and r.ts >= a - maxcap and r.ts < b
-  ),
-  lf as (
-    -- a reading is fresh when its upload time moved; carried and held rows repeat the last upload
-    select lr.*, max(case when lr.device_time is null or lr.device_time is distinct from lr.prev_dt then lr.ts end)
-                   over (partition by lr.sn order by lr.ts rows unbounded preceding) as fresh_ts
-      from lr
+    -- a live reading's time is its upload's (device time, in the plant's zone), when that is sane:
+    -- the read can land up to a minute after it. Carried and held rows repeat an upload: one
+    -- sample per upload, its first read's values
+    select distinct on (y.sn, y.s) y.*
+      from (select r.*,
+                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                         and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
+                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint
+                        else r.ts end as s
+              from public.readings r
+             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b) y
+     order by y.sn, y.s, y.ts
   ),
   live as (
     select x.* from (
-      select lf.sn, lf.ts as s, least(coalesce(lf.nx, b), coalesce(lf.fresh_ts, lf.ts) + c.lc, b) as e, true as live,
-             lf.pv_w::real as pv, lf.load_w::real as load, lf.grid_w::real as grid, lf.batt_power_w::real as batt,
-             nullif(lf.batt_soc, 0)::real as soc, nullif(lf.batt_voltage_v, 0)::real as batt_v,
-             (case when lf.batt_temp_c between -40 and 100 then lf.batt_temp_c end)::real as batt_c,
-             lf.grid_volt_v::real as grid_v, lf.grid_volt_l2_v::real as grid_v2, lf.grid_volt_l3_v::real as grid_v3,
-             nullif(lf.grid_freq_hz, 0)::real as grid_hz, lf.output_volt_v::real as out_v, nullif(lf.output_freq_hz, 0)::real as out_hz,
+      select lr.sn, lr.s, least(coalesce(lead(lr.s) over (partition by lr.sn order by lr.s), b), lr.s + c.lc, b) as e, true as live,
+             lr.pv_w::real as pv, lr.load_w::real as load, lr.grid_w::real as grid, lr.batt_power_w::real as batt,
+             nullif(lr.batt_soc, 0)::real as soc, nullif(lr.batt_voltage_v, 0)::real as batt_v,
+             (case when lr.batt_temp_c between -40 and 100 then lr.batt_temp_c end)::real as batt_c,
+             lr.grid_volt_v::real as grid_v, lr.grid_volt_l2_v::real as grid_v2, lr.grid_volt_l3_v::real as grid_v3,
+             nullif(lr.grid_freq_hz, 0)::real as grid_hz, lr.output_volt_v::real as out_v, nullif(lr.output_freq_hz, 0)::real as out_hz,
              -- L1 over 100 V is On; a dated 0 V or a low voltage is Off; an undated 0 V does not vote
-             case when lf.grid_volt_v is not null and (lf.grid_volt_v <> 0 or lf.device_time is not null)
-                  then public.grid_live(lf.grid_volt_v) end as present
-        from lf join cap c on c.sn = lf.sn) x
+             case when lr.grid_volt_v is not null and (lr.grid_volt_v <> 0 or lr.device_time is not null)
+                  then public.grid_live(lr.grid_volt_v) end as present
+        from lr join cap c on c.sn = lr.sn) x
      where x.e > x.s
   ),
   hr as (
@@ -246,27 +260,30 @@ begin
   )
   select count(*) into n from ins;
 
-  -- strings: each row holds to the next of its string, at most its inverter's live cap after the
-  -- inverter's last fresh upload (a string row is written on carried minutes too)
+  -- strings: each upload holds to the next of its string, at most its inverter's usual upload gap
+  -- (a string row is written on carried minutes too: those repeat the upload)
   with cap as (
-    select st.sn, least(coalesce(max(f.live_cap_s), 360), maxcap) as lc
+    select st.sn, least(coalesce(max(u.hold_s), 360), maxcap) as lc
       from (select distinct sn from public.strings where plant_id = p_plant and ts >= a - maxcap and ts < b) st
-      left join plants.inverter_facts f on f.sn = st.sn group by st.sn
+      left join private.upload_hold(p_plant, b) u on u.sn = st.sn group by st.sn
   ),
-  fr as (
-    select r.sn, r.ts, max(case when r.device_time is null or r.device_time is distinct from r.prev_dt then r.ts end)
-                         over (partition by r.sn order by r.ts rows unbounded preceding) as fresh_ts
-      from (select r.sn, r.ts, r.device_time, lag(r.device_time) over (partition by r.sn order by r.ts) as prev_dt
-              from public.readings r where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b) r
+  rd as (
+    select r.sn, r.ts,
+           case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                 and extract(epoch from (r.device_time::timestamp at time zone tz))::bigint between r.ts - 1800 and r.ts + 60
+                then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint else r.ts end as s
+      from public.readings r where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b
+  ),
+  x0 as (
+    -- one sample per upload, timed by the upload (as readings above)
+    select distinct on (st.sn, st.no, coalesce(rd.s, st.ts)) st.sn, st.no, coalesce(rd.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh
+      from public.strings st left join rd on rd.sn = st.sn and rd.ts = st.ts
+     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b
+     order by st.sn, st.no, coalesce(rd.s, st.ts), st.ts
   ),
   x as (
-    select st.sn, st.no, st.ts, st.power_w, st.volt_v, st.today_kwh,
-           least(coalesce(lead(st.ts) over (partition by st.sn, st.no order by st.ts), b),
-                 coalesce(fr.fresh_ts, st.ts) + c.lc, b) as e
-      from public.strings st
-      join cap c on c.sn = st.sn
-      left join fr on fr.sn = st.sn and fr.ts = st.ts
-     where st.plant_id = p_plant and st.ts >= a - maxcap and st.ts < b
+    select x0.*, least(coalesce(lead(x0.ts) over (partition by x0.sn, x0.no order by x0.ts), b), x0.ts + c.lc, b) as e
+      from x0 join cap c on c.sn = x0.sn
   )
   insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_ts, volt_avg, today_kwh)
   select p_plant, g.blk, x.sn, x.no,
