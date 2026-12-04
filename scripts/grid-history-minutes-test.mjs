@@ -16,6 +16,10 @@
 //   5. history every 1, 2, 5 and 10 minutes (one plant each), grid off all day, with an hour of no
 //      samples at noon: each sample holds to the next, at most its hold (upload_hold), so the day reads Off
 //      but for the part of the hour past the hold, which says nothing
+//   6. two inverters, live readings and history overlapping on one: 10:00-11:00 A reads 230 V live
+//      (and has 50 Hz history), B has 0 Hz history; 11:00-12:00 both 0 Hz history. 60 On, 60 Off,
+//      and the same again after the history is imported a second time. A sample at 23:59:30 holds
+//      across midnight: 1 Off minute on the day before, 5 on the day, 6 over both, none twice
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +31,7 @@ const made = [];
 const PACES = [1, 2, 5, 10];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id = ${P}; delete from public.inverter_history where plant_id between ${P} and ${P} + 10;
+    delete from public.readings where plant_id in (${P}, ${P} + 30); delete from public.inverter_history where plant_id between ${P} and ${P} + 30;
     delete from public.readings_5m where plant_id = ${P}; delete from public.inverter_history_5m where plant_id = ${P};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -41,7 +45,7 @@ const today = must(sql(`select public.today_tz('${TZ}')`), 'today');
 const day = (k) => must(sql(`select '${today}'::date - ${k}`), 'day');
 const d0 = (k) => Number(must(sql(`select public.day_start_epoch_tz('${today}'::date - ${k}, '${TZ}')`), 'd0'));
 made.push(...must(sql(`select 'readings_d' || to_char(d, 'YYYYMMDD') from (
-    select (now() at time zone 'UTC')::date - g as d from generate_series(1, 4) g) x
+    select (now() at time zone 'UTC')::date - g as d from generate_series(1, 6) g) x
   where private.ensure_day_partition('readings', d)`), 'day tables').split('\n').filter(Boolean));
 
 const [a, b, c] = [d0(3), d0(2), d0(40)];
@@ -121,6 +125,26 @@ for (const c of PACES) {
   const got = must(sql(`select count(*) filter (where not present) || ' ' || count(*) from private.grid_minutes(${P} + ${c}, ${a}, ${a} + 86400)`), 'pace minutes');
   check(got === `${want} ${want}`, `history every ${c} min: ${got.split(' ')[0]} Off minutes, the hold says ${want} (an hour gap leaves ${1440 - want} empty)`);
 }
+
+// 6. live and history overlapping on one of two inverters, imported twice; a sample across midnight
+const e = d0(4), Q = P + 30;
+const hist = `insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz)
+  select ${Q}, 'ovA', t, case when t < ${e} + 39600 then 50 else 0 end from generate_series(${e} + 36000, ${e} + 43199, 300) t
+  union all select ${Q}, 'ovB', t, 0 from generate_series(${e} + 36000, ${e} + 43199, 300) t
+  union all select ${Q}, 'ovB', ${e} - 30, 0
+  on conflict (sn, ts) do update set grid_fac_hz = excluded.grid_fac_hz, plant_id = excluded.plant_id`;
+must(sql(`set session_replication_role = replica;
+  insert into public.readings (plant_id, sn, ts, grid_volt_v, device_time)
+  select ${Q}, 'ovA', t, 230, to_char(to_timestamp(t) at time zone '${TZ}', 'YYYY-MM-DD HH24:MI:SS') from generate_series(${e} + 36000, ${e} + 39599, 60) t;
+  ${hist};`), 'overlap');
+const both = () => must(sql(`select count(*) filter (where present) || ' ' || count(*) filter (where not present) from private.grid_minutes(${Q}, ${e} + 36000, ${e} + 43200)`), 'overlap minutes');
+const first = both();
+must(sql(`set session_replication_role = replica; ${hist};`), 'second import');
+const second = both();
+check(first === '60 60' && second === first, `live and history on one of two inverters: On/Off ${first}, after a second import ${second}`);
+const offIn = (lo, hi) => Number(must(sql(`select count(*) from private.grid_minutes(${Q}, ${lo}, ${hi}) where not present`), 'midnight'));
+const before = offIn(e - 86400, e), after = offIn(e, e + 600), across = offIn(e - 600, e + 600);
+check(before === 1 && after === 5 && across === 6, `a sample at 23:59:30: ${before} Off minute before midnight, ${after} after, ${across} over both`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
