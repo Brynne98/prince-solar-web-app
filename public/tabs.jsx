@@ -515,8 +515,8 @@ const todayZero = (snap) => serverClock.now() < (snap.todayZeroUntil || 0);
 const todayAgg = (snap) => (todayZero(snap) ? { ...snap.aggregate, pvToday: 0, loadToday: 0, gridFromToday: 0, gridToToday: 0, savedToday: 0 } : snap.aggregate);
 // a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer. The
 // Lifetime tile's is the inverters' own counters when the server has them (lifetime.own, SOLAR-789)
-const periodFig = (snap, key) => ({ key, ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k =>
-  [k, (k === 'lifetime' ? figs(snap)?.lifetime?.own?.[key] : null) ?? figs(snap)?.[k]?.[key] ?? null])) });
+const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k =>
+  [k, (k === 'lifetime' ? figs(snap)?.lifetime?.own?.[key] : null) ?? figs(snap)?.[k]?.[key] ?? null]));
 const FIG_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
 const FLOW_KEYS = ['pvHome', 'pvBatt', 'pvGrid', 'battHome', 'battGrid', 'gridHome', 'gridBatt'];
 // The last 30 days, today last: { date, pv … dischg, flows, measured }; null until the answer
@@ -1199,7 +1199,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, tot.key))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'pv'))}
       </div>
 
       <Card id="solar-day">
@@ -1285,7 +1285,7 @@ function HomeTab({ snap, today, refreshKey }) {
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, tot.key))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'load'))}
       </div>
 
       <Card id="home-day">
@@ -1426,7 +1426,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, tot.key))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'imp'))}
       </div>
 
       <Card id="grid-day" className="grid-day">
