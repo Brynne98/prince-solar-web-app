@@ -46,7 +46,8 @@ begin
      where x.id = l.id returning * into l;
   end if;
   seen := plants.list_seen(l.id, p_plants, p_at, 'relink');
-  update billing.accounts set version = version + 1 where id = p_account;
+  -- no account version bump: a plant added changes nothing bought, so a checkout open now stays
+  -- good, as when the poller finds one (list_seen). SOLAR-776
   perform billing.log_event(p_account, p_at, p_actor, case when is_new then 'link_login' else 'relink_login' end,
                             jsonb_build_object('state', st.state),
                             jsonb_build_object('login', l.id, 'plants', seen->'plants'));

@@ -32,7 +32,8 @@ begin
   end if;
   insert into plants.claims (plant, account, claimed_at, plant_name) values (pid, p_account, p_at, p_name);
   perform plants.bump(array[pid]);
-  update billing.accounts set version = version + 1 where id = p_account;
+  -- no account version bump: a plant added changes nothing bought, so a checkout open now stays
+  -- good, as when the poller finds one (list_seen). SOLAR-776
   perform billing.log_event(p_account, p_at, p_actor, 'claim_plant', jsonb_build_object('state', st.state),
                             jsonb_build_object('plant', pid, 'name', p_name));
   perform billing.plan_link_start(p_account, p_at, true);                                        -- 0346

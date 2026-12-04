@@ -470,7 +470,8 @@ do $$
 declare t text; acc uuid; lg uuid; v jsonb; ref text; inv uuid; sid uuid; sh uuid; x timestamptz := clock_timestamp(); seal text;
 begin
   insert into who select n, pg_temp.person('pl-' || n) from unnest(array['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8', 'g9', 'ga', 'gb', 'gc', 'gd', 'ge', 'gf']) n;
-  -- 1 a payment under way while an inverter is linked: sent back as before links (9fe81862 does the same), never both
+  -- 1 a payment under way while an inverter is linked: the payment stands (SOLAR-776), and as when
+  --   paid before linking (7f) the link is spent: never both, never charged twice
   acc := pg_temp.acct(pg_temp.u('g1')); t := pg_temp.make();
   perform pg_temp.eq('7g1 claimed', pg_temp.claim('g1', t), 'claimed');
   inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
@@ -478,8 +479,9 @@ begin
   perform pg_temp.linkup(pg_temp.u('g1'), 'pl-g1@mail.test', '{991000201}');
   select jsonb_build_object('r', billing.apply_payment(pa.reference, jsonb_build_object('status', 'success', 'reference', pa.reference, 'currency', pa.currency, 'amount', pa.amount_minor)))
     into v from billing.payment_attempts pa where pa.invoice = inv;
-  perform pg_temp.eq('7g1 sent back once, no plan bought', concat_ws(' ', v->'r'->>'action', (select count(*) from billing.refunds where account = acc), (select count(*) from billing.subscriptions where account = acc)), 'refund 1 0');
-  perform pg_temp.eq('7g1 the free plan starts', concat_ws(' ', pg_temp.state('g1')->>'state', pg_temp.row1(t)->>'stage'), 'active running');
+  perform pg_temp.eq('7g1 the payment stands, once', concat_ws(' ', v->'r'->>'action', (select count(*) from billing.refunds where account = acc), (select count(*) from billing.subscriptions where account = acc)), 'applied 0 1');
+  perform pg_temp.eq('7g1 the bought plan runs, the link is spent', concat_ws(' ', pg_temp.state('g1')->>'state', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'active cancelled paid');
+  perform pg_temp.ok('7g1 ... no free months given', not exists (select 1 from billing.grants where account = acc));
   -- 3 inverter A in time and gone, B after the end: nothing; in one list, and by a removed login
   acc := pg_temp.acct(pg_temp.u('g2')); t := pg_temp.make();
   insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000210'), now() - interval '1 day');

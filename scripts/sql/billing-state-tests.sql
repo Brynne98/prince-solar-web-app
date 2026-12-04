@@ -623,7 +623,9 @@ begin
   perform pg_temp.eq('S13 restart pays list price', pg_temp.st(a, pg_temp.t(6), 'amount_minor'), '9900');
   v := (select version from billing.accounts where id = a);
   perform pg_temp.link(a, 's13', '{990001301}', pg_temp.t(6));
-  perform pg_temp.ok('S13 a command bumps the version', (select version = v + 1 from billing.accounts where id = a));
+  perform pg_temp.ok('S13 a link leaves the version: nothing bought changes (SOLAR-776)', (select version = v from billing.accounts where id = a));
+  perform pg_temp.choose(a, pg_temp.pids('{990001301}'), pg_temp.t(6));
+  perform pg_temp.ok('S13 a command bumps the version', (select version > v from billing.accounts where id = a));
   perform pg_temp.ok('S13 a command is logged', exists (select 1 from billing.account_events where account = a and kind = 'link_login'));
   perform pg_temp.fails('S13 a plant not on the account cannot be chosen',
     format('select billing.set_chosen_plants(%L, pg_temp.pids(''{990000101}''), %L)', a, pg_temp.t(6)), 'not on this account');
@@ -862,12 +864,18 @@ begin
 end $$;
 
 do $$
-declare a uuid := pg_temp.acct('p3'); inv uuid; ref text; r jsonb;
+declare a uuid := pg_temp.acct('p3'); inv uuid; ref text; r jsonb; su uuid := gen_random_uuid();
 begin
   perform pg_temp.link(a, 'p3', '{990010301}', pg_temp.t(0));
+  -- plants.claim needs the share login (pg_temp.share_login comes later in the file)
+  if not exists (select 1 from plants.logins where kind = 'share') then
+    insert into auth.users (id, email, created_at) values (su, 'p3share@state.test', now());
+    insert into plants.logins (user_id, brand, username, status, kind) values (su, 'sunsynk', 'p3share', 'ok', 'share');
+  end if;
+  perform plants.claim(a, 'sunsynk', '990010303', 'P3 shared', pg_temp.t(0));
   inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990010301}'), pg_temp.t(0))->>'invoice')::uuid;
   ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
-  perform pg_temp.link_login(a, 'sunsynk', 'p3', null, '[{"id":990010301},{"id":990010302}]', pg_temp.t(0) + interval '5 minutes');
+  perform plants.unclaim(a, pg_temp.pids('{990010303}'), pg_temp.t(0) + interval '5 minutes');
   r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '10 minutes');
   perform pg_temp.eq('P3 account changed after checkout: stale, refunded', r->>'reason', 'stale');
   perform pg_temp.eq('P3 nothing applied', pg_temp.st(a, pg_temp.t(1), 'state'), 'none');
@@ -889,6 +897,34 @@ begin
   ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(1))->>'reference';
   r := pg_temp.answer(ref, 'abandoned', pg_temp.t(1));
   perform pg_temp.eq('P3 abandoned page: void, not a decline', r->>'action', 'void');
+end $$;
+
+-- P3b an inverter linked or a plant claimed while paying changes nothing bought (SOLAR-776):
+--     the payment stands, once, with the plants on the bill
+do $$
+declare a uuid := pg_temp.acct('p3b'); c uuid := pg_temp.acct('p3c'); inv uuid; ref text; r jsonb;
+begin
+  perform pg_temp.link(a, 'p3b', '{990010311}', pg_temp.t(0));
+  inv := (billing.start_checkout(a, 'home', 'month', 0, pg_temp.pids('{990010311}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform pg_temp.link_login(a, 'sunsynk', 'p3b', null, '[{"id":990010311},{"id":990010312}]', pg_temp.t(0) + interval '5 minutes');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '10 minutes');
+  perform pg_temp.eq('P3b a plant linked while paying: applied', r->>'action', 'applied');
+  perform pg_temp.eq('P3b ... the plan runs', pg_temp.st(a, pg_temp.t(1), 'state'), 'active');
+  perform pg_temp.ok('P3b ... nothing sent back', not exists (select 1 from billing.refunds where account = a));
+  perform pg_temp.ok('P3b ... one success', (select count(*) = 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
+                                              where i.account = a and pa.status = 'success'));
+  perform pg_temp.eq('P3b ... the bill''s plant chosen', pg_temp.st(a, pg_temp.t(1), 'chosen'), '1');
+
+  perform pg_temp.link(c, 'p3c', '{990010321}', pg_temp.t(0));
+  inv := (billing.start_checkout(c, 'home', 'month', 0, pg_temp.pids('{990010321}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform plants.claim(c, 'sunsynk', '990010322', 'P3c shared', pg_temp.t(0) + interval '5 minutes');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '10 minutes');
+  perform pg_temp.eq('P3b a shared plant claimed while paying: applied', r->>'action', 'applied');
+  perform pg_temp.eq('P3b ... the plan runs', pg_temp.st(c, pg_temp.t(1), 'state'), 'active');
+  perform pg_temp.ok('P3b ... nothing sent back', not exists (select 1 from billing.refunds where account = c));
+exception when others then perform pg_temp.ok('P3b runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------

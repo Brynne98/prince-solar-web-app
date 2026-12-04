@@ -1,0 +1,110 @@
+-- SOLAR-776: linking an inverter (plants.link_login) or claiming a shared plant (plants.claim) no longer
+-- moves billing.accounts.version. A checkout open at the time kept the old version, so its payment
+-- was refunded as stale and the owner had to pay again. A plant added changes nothing a bill bought
+-- (plan, interval, extra places, the bill's own plants); list_seen already leaves the version alone
+-- for a plant found by the poller. Removals (unclaim, remove_login) and plan changes still move it.
+-- Going back: both bodies in 0346.
+
+begin;
+set local lock_timeout = '5s';
+
+CREATE OR REPLACE FUNCTION plants.link_login(p_account uuid, p_brand text, p_username text, p_plants jsonb, p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text, p_id uuid DEFAULT NULL::uuid, p_access text DEFAULT NULL::text, p_expires bigint DEFAULT NULL::bigint)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  st billing.status;
+  l plants.logins;
+  uid uuid := (select a.user_id from billing.accounts a where a.id = p_account);
+  is_new boolean;
+  seen jsonb;
+begin
+  -- the same login whatever the case of its email (the brand ignores it)
+  select * into l from plants.logins x
+   where x.account = p_account and x.brand = p_brand and lower(x.username) = lower(p_username)
+   order by x.username = p_username desc, x.id limit 1;
+  if l.id is not null then perform pg_advisory_xact_lock(1, hashtext(l.id::text)); end if;
+  perform billing.lock_account(p_account);
+  -- read again under the locks: a remove or another link may have finished while this waited
+  select * into l from plants.logins x
+   where x.account = p_account and x.brand = p_brand and lower(x.username) = lower(p_username)
+   order by x.username = p_username desc, x.id limit 1;
+  is_new := l.id is null;
+  st := billing.account_status(p_account, p_at);
+  if is_new then
+    if st.state = 'ended' and not (billing.plan_link_waiting(p_account)                       -- 0346
+                                   and not exists (select 1 from plants.logins x where x.account = p_account)) then
+      raise exception 'no login can be added without a plan' using errcode = '22023';
+    end if;
+    if st.state in ('none', 'trialing') and exists (select 1 from plants.logins x where x.account = p_account) then
+      raise exception 'one login during the free week' using errcode = '22023';
+    end if;
+    insert into plants.logins (id, account, user_id, brand, kind, username, status, linked_at,
+                               access_token, access_expires_at, last_ok_at)
+    values (coalesce(p_id, gen_random_uuid()), p_account, uid, p_brand, 'login', p_username, 'ok', p_at,
+            p_access, p_expires, case when p_access is not null then p_at end)
+    returning * into l;
+  else
+    -- before the update wipes status and last_error
+    insert into plants.login_events (account_id, event, reason, last_ok_at, access_expires_at)
+    values (l.id, 'relinked', l.status || coalesce(': ' || l.last_error, ''), l.last_ok_at, l.access_expires_at);
+    update plants.logins x set status = 'ok', last_error = null,
+           access_token = coalesce(p_access, x.access_token), access_expires_at = coalesce(p_expires, x.access_expires_at),
+           last_ok_at = case when p_access is not null then p_at else x.last_ok_at end
+     where x.id = l.id returning * into l;
+  end if;
+  seen := plants.list_seen(l.id, p_plants, p_at, 'relink');
+  -- no account version bump: a plant added changes nothing bought, so a checkout open now stays
+  -- good, as when the poller finds one (list_seen). SOLAR-776
+  perform billing.log_event(p_account, p_at, p_actor, case when is_new then 'link_login' else 'relink_login' end,
+                            jsonb_build_object('state', st.state),
+                            jsonb_build_object('login', l.id, 'plants', seen->'plants'));
+  perform billing.plan_link_start(p_account, p_at, true);                                        -- 0346
+  return l.id;
+end $function$;
+
+CREATE OR REPLACE FUNCTION plants.claim(p_account uuid, p_brand text, p_vendor_id text, p_name text, p_at timestamp with time zone DEFAULT now(), p_actor text DEFAULT 'owner'::text)
+ RETURNS bigint
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  st billing.status;
+  holder uuid;
+  pid bigint;
+  share uuid := (select s.id from plants.logins s where s.kind = 'share' and s.brand = p_brand);
+begin
+  if share is null then raise exception 'claim: no share login for %', p_brand; end if;
+  perform pg_advisory_xact_lock(1, hashtext(share::text));
+  perform billing.lock_account(p_account);
+  st := billing.account_status(p_account, p_at);
+  pid := plants.plant_for(p_brand, p_vendor_id);
+  perform billing.lock_plants(array[pid]);
+  select c.account into holder from plants.claims c where c.plant = pid;
+  if holder is not null and holder <> p_account then raise exception 'taken' using errcode = '22023'; end if;
+  insert into plants.login_plants as lp (login, plant, plant_name, last_seen_at, linked_at)
+  values (share, pid, p_name, p_at, p_at)
+  on conflict (login, plant) do update set gone_at = null, missing_since = null, last_seen_at = excluded.last_seen_at,
+                                           plant_name = coalesce(excluded.plant_name, lp.plant_name);
+  if holder is not null then
+    update plants.claims set plant_name = coalesce(p_name, plant_name) where plant = pid;
+    return pid;
+  end if;
+  if st.state = 'ended' and not billing.has_route(p_account, pid, false)
+     and not billing.plan_link_waiting(p_account) then                                          -- 0346
+    raise exception 'no plant can be added without a plan' using errcode = '22023';
+  end if;
+  insert into plants.claims (plant, account, claimed_at, plant_name) values (pid, p_account, p_at, p_name);
+  perform plants.bump(array[pid]);
+  -- no account version bump: a plant added changes nothing bought, so a checkout open now stays
+  -- good, as when the poller finds one (list_seen). SOLAR-776
+  perform billing.log_event(p_account, p_at, p_actor, 'claim_plant', jsonb_build_object('state', st.state),
+                            jsonb_build_object('plant', pid, 'name', p_name));
+  perform billing.plan_link_start(p_account, p_at, true);                                        -- 0346
+  return pid;
+end $function$;
+
+commit;
