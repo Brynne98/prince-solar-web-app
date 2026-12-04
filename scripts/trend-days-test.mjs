@@ -22,13 +22,14 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); i
 clean();
 must(sql(`set session_replication_role = replica; insert into private.inverters (sn, plant_id) values ('t792', ${P});`), 'inverter');
 const tz = must(sql(`select plants.tz(${P})`), 'tz');
-// noon at the plant today
-const at = Number(must(sql(`select extract(epoch from (date_trunc('day', now() at time zone '${tz}') + interval '12 hours') at time zone '${tz}')::bigint`), 'at'));
+// noon at the plant on Wed 18 Nov 2026: mid-week, mid-month, mid-year
+const atOf = (hm) => Number(must(sql(`select extract(epoch from ('2026-11-18 ${hm}'::timestamp at time zone '${tz}'))::bigint`), 'at'));
+const at = atOf('12:00');
 const today = must(sql(`select (to_timestamp(${at}) at time zone '${tz}')::date`), 'today');
 const back = (days) => must(sql(`select '${today}'::date - ${days}`), 'date');
-const entry = (pa, ok = true) => `jsonb_build_object('pa', '${pa}', 'ok', ${ok}, 'cur', jsonb_build_array(110, 100, 10), 'prev', jsonb_build_array(100, 100, 20))`;
+const entry = (pa, ok = true, okc = true) => `jsonb_build_object('pa', '${pa}', 'ok', ${ok}, 'okc', ${okc}, 'cur', jsonb_build_array(110, 100, 10), 'prev', jsonb_build_array(100, 100, 20))`;
 const base = (tr) => `jsonb_build_object('day', '${today}', 'tot', '{}'::jsonb, 'days', '[]'::jsonb, 'tr', ${tr})`;
-const trends = (tr) => JSON.parse(must(sql(`select plants.now_figures(${P}, to_timestamp(${at}), ${base(tr)}, null, null, null)->'trends'`), 'trends'));
+const trends = (tr, t0 = at) => JSON.parse(must(sql(`select plants.now_figures(${P}, to_timestamp(${t0}), ${base(tr)}, null, null, null)->'trends'`), 'trends'));
 
 const yearDay = back(365), monthDay = back(30), weekDay = back(7);
 const t = trends(`jsonb_build_object('year', ${entry(yearDay)}, 'month', ${entry(monthDay)}, 'week', ${entry(weekDay)}, 'today', ${entry(back(1))})`);
@@ -39,6 +40,19 @@ for (const [k, d] of [['year', yearDay], ['month', monthDay], ['week', weekDay]]
     `${k}: no rows on ${d} -> finished days, solar +${x.pv?.pct}%, import ${x.imp?.pct}% (${JSON.stringify(x).slice(0, 90)})`);
 }
 check(t.today?.none === true, `today: none (${JSON.stringify(t.today)})`);
+
+// 00:03: a slice too short to judge still takes the finished days when the matching day is empty
+const t1 = trends(`jsonb_build_object('year', ${entry(yearDay)})`, atOf('00:03'));
+check(t1.year?.days === true, `year at 00:03, no rows on the matching day: finished days (${JSON.stringify(t1.year).slice(0, 60)})`);
+// this period's finished days lack figures (okc false): none
+const t4 = trends(`jsonb_build_object('week', ${entry(weekDay, true, false)})`);
+check(t4.week?.none === true, `week: a finished day this week without figures -> none (${JSON.stringify(t4.week)})`);
+// rows on the matching day only after now (rows start at 18:00): not empty, none
+const aLoM = Number(must(sql(`select public.day_start_epoch_tz('${monthDay}'::date, '${tz}')`), 'a_lo month'));
+must(sql(`set session_replication_role = replica;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w, source) select ${P}, ${aLoM} + 18 * 3600 + m * 60, 1, 1, 0, 0, 'invhistory' from generate_series(0, 59) m;`), 'evening rows');
+const t5 = trends(`jsonb_build_object('month', ${entry(monthDay)})`);
+check(t5.month?.none === true, `month: the matching day has rows from 18:00 only -> none, not whole days (${JSON.stringify(t5.month)})`);
 
 // rows on the matching day, too few: none as before
 const aLo = Number(must(sql(`select public.day_start_epoch_tz('${weekDay}'::date, '${tz}')`), 'a_lo'));

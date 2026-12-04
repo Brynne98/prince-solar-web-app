@@ -68,11 +68,18 @@ begin
         -- so a day filled from history may start there (SOLAR-789)
         select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false), coalesce(sum(c.n), 0) = 0
           into ok, empty from plants.slice_coverage(p_plant, a_lo, a_cut) c;
+        -- empty means the whole matching day, not only its slice so far (a day whose rows start at noon
+        -- would flip at noon)
+        if empty then
+          select coalesce(sum(c.n), 0) = 0 into empty
+            from plants.slice_coverage(p_plant, a_cut + 1, public.day_start_epoch_tz(pa + 1, tz) - 1) c;
+        end if;
       end if;
       -- SOLAR-792: no rows at all on the matching day (older than our own rows, e.g. a year back): the
       -- finished days only, both sides, this period to yesterday against the one before to the day
-      -- before the matching day; 'days' tells the card's (?). Today has no finished days: none
-      if not ok and empty and (e->>'ok')::boolean and k <> 'today' and coalesce((e->'prev'->>1)::float8, 0) > 0 then
+      -- before the matching day; 'days' tells the card's (?). Only with finished days this period, all
+      -- with figures (okc; a base built before 0361 has none and counts as yes); today has none
+      if empty and (e->>'ok')::boolean and coalesce((e->>'okc')::boolean, true) and k <> 'today' and date_trunc(k, d)::date < d then
         trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_lo - 1, 'days', true)
                  || plants.figure_trends(array[(e->'cur'->>0)::float8, (e->'cur'->>1)::float8, (e->'cur'->>2)::float8],
                                          array[(e->'prev'->>0)::float8, (e->'prev'->>1)::float8, (e->'prev'->>2)::float8], rate));
