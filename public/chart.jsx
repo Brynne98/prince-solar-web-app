@@ -633,7 +633,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     if (!cur) return (loading || (isToday && !dayData)) ? <span style={{ visibility: 'hidden' }}>{k === 'soc' ? '00%' : '000 W'}</span> : null;
     if (k === 'soc') return cur.soc != null ? cur.soc + '%' : null;
     const v = cur[k];
-    // grid with no sign (SOLAR-791): the line above or below zero says which way
+    // grid with no sign and no word: too narrow on a phone; the line, Power flow and the tip say which way (SOLAR-791)
     return v != null ? fmtPower(k === 'grid' ? Math.abs(v) : v) : null;
   };
 

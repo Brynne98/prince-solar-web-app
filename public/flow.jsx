@@ -98,8 +98,8 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
     bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: agg.battPower,
       icon: 'battery', soc: agg.battSoc, reverse: charging, state: battState, charge: agg.battSoc,
       today: today(['Charged', agg.battChgToday], ['Discharged', agg.battDischgToday]) },
-    // flows both ways: an export runs the animation back towards the grid and prints
-    // negative (SOLAR-41), as a discharging battery does
+    // flows both ways: an export runs the animation back towards the grid (SOLAR-41); the
+    // watts print with no sign, the state word says which way (SOLAR-791)
     grid: hasGrid && { key: 'grid', label: 'Grid', color: C.grid, w: gridExport > 0 ? gridExport : gridImport,
       icon: 'bolt',
       reverse: gridExport > 0, off: gridOff, known: gridKnown,

@@ -850,7 +850,7 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
       );
     } else if (hp != null && !drag) {
       tip = (
-        <div className="chart-tip" style={{ left: tipLeftFor(x(hp), width, 168), top: 12 }}>
+        <div className="chart-tip" style={{ left: tipLeftFor(x(hp), width, field === 'grid' ? 210 : 168), top: 12 }}>
           <div className="tip-time">{HM(points[hp].t)}</div>
           <TipRow color={color} label={label}>{fmt(v(hp))}</TipRow>
           {outages && <OutageTipRow span={outageAt(outages, Math.round(points[hp].t / 5))} what="Grid" />}
@@ -1354,7 +1354,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // Presence is mains voltage, not usage: nothing is bought on a sunny afternoon with the
   // grid live, and a blackout reads 0 W too.
   const nowSub = a.gridPresent === false ? <span style={{ color: 'var(--bad)' }}>The grid is off</span>
-    : gridWord(a.gridPower) || 'Not importing';
+    : gridWord(a.gridPower); // zero or not known: no word (SOLAR-791)
   const importPeak = (d) => { const pk = dayPeak(d, 'grid'); return pk && pk.grid > 50 ? pk : null; };
   const todayPeak = importPeak(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
   // A silent plant's last figures aren't now: a dash and when they were read.
