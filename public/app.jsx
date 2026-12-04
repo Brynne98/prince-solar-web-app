@@ -9,7 +9,7 @@ import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySy
 import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard } from './plan-link.jsx';
-import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
+import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, todayBehind, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
@@ -1365,7 +1365,8 @@ function Setup({ links, acct }) {
     if (on || n) setAdding(false);
     return linked(r);
   };
-  const turnOnBtn = (cls) => (
+  // nothing to choose with no place free (SOLAR-781); not known yet: shown, as before
+  const turnOnBtn = (cls) => acct && !mayPick(acct) ? null : (
     <button type="button" className={'save-btn setup-btn ' + cls} onClick={turnOn} aria-label="Choose plants"><Icon id="power" /><span>Choose plants</span></button>
   );
   // App opens on the page the address names. A plant just added opens on Live, as in App

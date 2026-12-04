@@ -52,6 +52,42 @@ test('plants to list: the checkout pick opens', () => {
   eq(ctx.planStep(acct({ state: 'ended', plan: null, plants: [plant(1)] }), prices[0]), { mode: 'checkout', pick: true });
 });
 
+// ---- SOLAR-781: a link turns on every new plant that fits; the pick only when they don't ----
+test('plan: new plants that fit all go on, no pick (SOLAR-781)', () => {
+  const a = acct({ places: 5, chosen: 1, open: 4, plants: [plant(1, { chosen: true }), plant(2), plant(3)] });
+  eq(ctx.linkPick(a, [2, 3]), { on: [2, 3], ask: false });
+});
+test('plan: more new plants than open places: the pick, nothing on yet (SOLAR-781)', () => {
+  const a = acct({ places: 2, chosen: 1, open: 1, plants: [plant(1, { chosen: true }), plant(2), plant(3)] });
+  eq(ctx.linkPick(a, [2, 3]), { on: [], ask: true });
+});
+test('free week: fits the free places, a used plant stays off and is not counted (SOLAR-781)', () => {
+  const a = acct({ state: 'none', places: 0, open: 0, trial_places: 5, chosen: 0,
+    plants: [plant(2), plant(3, { trial_used_elsewhere: true })] });
+  eq(ctx.linkPick(a, [2, 3]), { on: [2], ask: false });
+  const t = acct({ state: 'trialing', places: 0, open: 0, trial_places: 2, chosen: 1,
+    plants: [plant(1, { chosen: true }), plant(2), plant(3)] });
+  eq(ctx.linkPick(t, [2, 3]), { on: [], ask: true });
+});
+test('no place free, a plant being deleted, or no choosing: nothing on, no pick (SOLAR-781)', () => {
+  eq(ctx.linkPick(acct({ places: 1, chosen: 1, open: 0, plants: [plant(1, { chosen: true }), plant(2)] }), [2]), { on: [], ask: false });
+  eq(ctx.linkPick(acct({ places: 2, chosen: 0, open: 2, plants: [plant(2, { deleting: true }), plant(3)] }), [2, 3]), { on: [3], ask: false });
+  eq(ctx.linkPick(acct({ may_choose: false, plants: [plant(2)] }), [2]), { on: [], ask: false });
+  eq(ctx.linkPick(null, [2]), { on: [], ask: false });
+});
+test('the pick after a link saves with no confirm (SOLAR-781)', () => {
+  eq(ctx.pickNext('choose', [], [2], 'link'), 'save');
+  eq(ctx.pickNext('choose', [], [], 'link'), 'close');
+});
+test('Choose plants shows only when a choice exists (SOLAR-781, SOLAR-700 #13)', () => {
+  eq(ctx.mayPick(acct({ places: 2, chosen: 2, open: 0, plants: [plant(1, { chosen: true }), plant(2, { chosen: true })] })), true); // turn one off
+  eq(ctx.mayPick(acct({ places: 1, chosen: 0, open: 1, plants: [plant(1)] })), true);
+  eq(ctx.mayPick(acct({ places: 0, chosen: 0, open: 0, plants: [plant(1)] })), false);
+  eq(ctx.mayPick(acct({ plants: [] })), false);
+  eq(ctx.mayPick(acct({ may_choose: false, plants: [plant(1, { chosen: true })] })), false);
+  eq(ctx.placesFree(acct({ state: 'trialing', trial_places: 5, chosen: 2, open: 0 })), 3);
+});
+
 // ---- 12: every change of plants read now is confirmed ------------------------------------
 test('adding a plant opens the confirm (fix 12)', () => {
   eq(ctx.pickNext('choose', [], [2]), 'confirm');

@@ -695,13 +695,31 @@ export { acctLogins };
 const pickLogins = (a, mode) => acctLogins(a, p => mode !== 'keep' || p.chosen);
 export { pickLogins };
 // The pick's button: 'close' (nothing changed), 'confirm' (SwitchConfirm first: any change of
-// the plants read now, or a chosen plant going in the checkout pick), else 'done'.
-const pickNext = (mode, going, coming) => mode === 'choose' ? (going.length || coming.length ? 'confirm' : 'close')
+// the plants read now, or a chosen plant going in the checkout pick), 'save' (the pick after a
+// link: no confirm, SOLAR-781), else 'done'.
+const pickNext = (mode, going, coming, from = null) => mode === 'choose' ? (!going.length && !coming.length ? 'close' : from === 'link' ? 'save' : 'confirm')
   : mode === 'checkout' && going.length ? 'confirm' : 'done';
 export { pickNext };
 // After a payment: a place open and a plant not read yet.
 const pickWaiting = (a) => !!a && a.may_choose && a.open > 0 && a.plants.some(p => !p.chosen);
 export { pickWaiting };
+// Places not yet taken: the free week's, else the plan's.
+const placesFree = (a) => a.state === 'none' || a.state === 'trialing' ? Math.max(a.trial_places - a.chosen, 0) : a.open;
+export { placesFree };
+// Choose plants has something to do: a plant to turn off, or one to turn on with a place free.
+const mayPick = (a) => !!a && a.may_choose && a.plants.some(p => p.chosen || placesFree(a) > 0);
+export { mayPick };
+// After a login or a shared plant is linked (SOLAR-781): the new plants that can be read now go
+// on at once when they all fit ({ on }); more than the free places: the pick ({ ask }).
+// Not a plant still being deleted, nor in the free week one that had its free week elsewhere.
+const linkPick = (a, fresh) => {
+  if (!a || !a.may_choose) return { on: [], ask: false };
+  const trial = a.state === 'none' || a.state === 'trialing', room = placesFree(a);
+  const on = a.plants.filter(p => fresh.includes(p.plant) && !p.chosen && !p.deleting && !(trial && p.trial_used_elsewhere)).map(p => p.plant);
+  if (!on.length || room <= 0) return { on: [], ask: false };
+  return on.length <= room ? { on, ask: false } : { on: [], ask: true };
+};
+export { linkPick };
 
 // Every change of chosen plants is confirmed here (pickNext): it names the plants that go and
 // says whether each one's history is deleted now or kept by another account, the plants that
@@ -740,6 +758,8 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
   const logins = pickLogins(acct, mode);
   // a plant whose old history is still being deleted can't be picked until it's gone (SOLAR-659)
   const deleting = (id) => !chosen.includes(id) && !!acct.plants.find(x => x.plant === id)?.deleting;
+  // after a link the plants read now stay on: no history is deleted with no confirm (SOLAR-781)
+  const held = (id) => from === 'link' && chosen.includes(id);
   const all = logins.flatMap(g => g.plants.map(x => x.plant_id)).filter(id => !deleting(id));
   // choose: as chosen now, plus a new login's plants; checkout: every plant that fits, chosen
   // ones first; keep: the chosen ones that fit
@@ -769,8 +789,9 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
   };
   const next = () => {
     if (mode !== 'choose' && !picked.length) return;
-    const n = pickNext(mode, going, coming);
+    const n = pickNext(mode, going, coming, from);
     if (n === 'close') return onDone(null);
+    if (n === 'save') return save();
     if (n === 'confirm') return setConfirm(true);
     onDone(picked);
   };
@@ -782,7 +803,7 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
       {/* pick-steady: the line under the rows keeps two lines' height, so the pop-up does not jump (SOLAR-572) */}
       <div className="pick-steady">
         <KeepPicker logins={logins} room={room} value={picked} onChange={setPicked} min={mode === 'choose' ? 0 : 1}
-          verb={mode === 'keep' ? 'Keep' : 'Read'} tag={tag} lock={p => deleting(p.plant_id)} ask={t.note} full={t.tooMany} />
+          verb={mode === 'keep' ? 'Keep' : 'Read'} tag={tag} lock={p => deleting(p.plant_id) || held(p.plant_id)} ask={t.note} full={t.tooMany} />
       </div>
       <div className="conn-form-actions">
         <button type="button" className="ghost-btn" onClick={() => onDone(null)} disabled={busy}>{AT.pay.cancel}</button>
@@ -846,19 +867,33 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
   // A plant someone else has: its id, for the line on how to get it back.
   const [taken, setTaken] = useState(null);
   const share = mode === 'share' && !relink;
-  // The plants a link brought that are locked with a place open: the owner ticks which run
-  // (SOLAR-537). { logins, done }: the pop-up is up; done(ids) carries on with the plants ticked.
+  // The plants a link brought when more than the places open: the owner ticks which run
+  // (SOLAR-537). { acct, prefill, done }: the pop-up is up; done(ids) carries on with the plants ticked.
   const [pick, setPick] = useState(null);
-  // The first choice after a login or a shared plant is linked: the new plants ticked, up to the
-  // places open. Not after Reconnect or a new password: no login was added.
+  // After a login or a shared plant is linked (SOLAR-781): every new plant that fits goes on at
+  // once; more than the places open, the pick. Not after Reconnect or a new password: no login
+  // was added.
   const linked = async (r) => {
     const fresh = relink ? [] : (r.plants || []).map(p => Number(p.id ?? p.plantId)).filter(Boolean);
-    const acct = await reloadAccount().catch(() => null);
-    const waiting = acct && acct.may_choose && acct.plants.filter(p => fresh.includes(p.plant) && !p.chosen).map(p => p.plant);
-    if (!waiting || !waiting.length || !(acct.state === 'none' || acct.state === 'trialing' ? acct.trial_places > acct.chosen : acct.open > 0)) return onLinked(r);
-    const on = await new Promise(done => setPick({ acct, prefill: waiting, done }));
-    setPick(null);
-    return onLinked({ ...r, paused: fresh.filter(id => !(on || []).includes(id)) });
+    const acct = fresh.length ? await reloadAccount().catch(() => null) : null;
+    const { on: fit, ask } = linkPick(acct, fresh);
+    let on = fit;
+    if (fit.length) {
+      try {
+        await saveChosenPlants([...acct.plants.filter(p => p.chosen).map(p => p.plant), ...fit]);
+        window.track('plant_switch_done', { from: 'link', going: 0, coming: fit.length, state: acct.state });
+        toast(AT.chosenToast(acct, fit, []));
+      } catch (e) {
+        toast(AT.refused(e?.message || ''), { error: true });
+        on = [];
+      }
+    } else if (ask) {
+      on = (await new Promise(done => setPick({ acct, prefill: fresh, done }))) || [];
+      setPick(null);
+    }
+    if (!acct) return onLinked(r);
+    const was = acct.plants.filter(p => p.chosen).map(p => p.plant);
+    return onLinked({ ...r, paused: fresh.filter(id => !on.includes(id) && !was.includes(id)) });
   };
 
   const check = async () => {
