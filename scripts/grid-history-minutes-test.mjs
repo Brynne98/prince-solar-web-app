@@ -13,6 +13,9 @@
 //      hour of brand-history 5-minute slots at 0 Hz reads 60
 //   4. a history sample half a minute old fills no minute after its own (the poller's reading of
 //      the next minute has not landed yet)
+//   5. history every 1, 2, 5 and 10 minutes (one plant each), grid off all day, with an hour of no
+//      samples at noon: each sample holds to the next, at most 1.5 x its pace, so the day reads Off
+//      but for the part of the hour past the hold, which says nothing
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,9 +24,10 @@ import { REPO, psql } from './local-db.mjs';
 const P = 783000001, SN = 'gh783', SN2 = 'gh783b', TZ = 'Africa/Johannesburg';
 const sql = (q) => psql(q, ['-At']);
 const made = [];
+const PACES = [1, 2, 5, 10];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id = ${P}; delete from public.inverter_history where plant_id = ${P};
+    delete from public.readings where plant_id = ${P}; delete from public.inverter_history where plant_id between ${P} and ${P} + 10;
     delete from public.readings_5m where plant_id = ${P}; delete from public.inverter_history_5m where plant_id = ${P};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -101,6 +105,22 @@ must(sql(`set session_replication_role = replica;
   insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) values (${P}, '${SN}', ${nw - 30}, 0)`), 'fresh sample');
 const top = Number(must(sql(`select coalesce(max(ts), 0) from private.grid_minutes(${P}, ${nw - 600}, ${nw + 60})`), 'fresh minutes'));
 check(top === nw - 30 - ((nw - 30) % 60), `a sample 30 s old fills only its own minute (newest minute ${nw - top} s ago)`);
+
+// 5. each pace, as toMinutes says: minute m takes the newest sample at or before m*60+59, under the hold older
+for (const c of PACES) {
+  const samples = [];
+  for (let t = a + 30; t < a + 86400; t += c * 60) if (t < a + 43200 || t >= a + 46800) samples.push(t);
+  must(sql(`set session_replication_role = replica;
+    insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) select ${P} + ${c}, '${SN}-' || ${c}, t, 0 from unnest(array[${samples}]::bigint[]) t;`), 'pace');
+  const hold = 1.5 * c * 60;
+  let want = 0;
+  for (let m = 0; m < 1440; m++) {
+    const end = a + m * 60 + 59, s = samples.filter((t) => t <= end).at(-1);
+    if (s != null && end - s < hold) want++;
+  }
+  const got = must(sql(`select count(*) filter (where not present) || ' ' || count(*) from private.grid_minutes(${P} + ${c}, ${a}, ${a} + 86400)`), 'pace minutes');
+  check(got === `${want} ${want}`, `history every ${c} min: ${got.split(' ')[0]} Off minutes, the hold says ${want} (an hour gap leaves ${1440 - want} empty)`);
+}
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

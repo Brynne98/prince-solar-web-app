@@ -12,7 +12,7 @@ AS $function$
     select r.ts, r.grid_volt_v, r.device_time
       from public.readings r
      where r.plant_id = p_plant
-       and r.ts >= p_from - 360 and r.ts < p_to   -- 6 min before: where a held sample stops (hist)
+       and r.ts >= p_from - 3600 and r.ts < p_to   -- an hour before: where a held sample stops (hist)
        and r.grid_volt_v is not null
        and (r.grid_volt_v <> 0 or r.device_time is not null)
   ),
@@ -34,32 +34,44 @@ AS $function$
     select coalesce((select c.features_source = 'user' and c.has_grid = false
                        from plants.settings c where c.plant_id = p_plant), false) as yes
   ),
+  hs as materialized (
+    select h.sn, h.ts, h.grid_fac_hz >= 40 as present, h.ts - lag(h.ts) over (partition by h.sn order by h.ts) as gap
+      from public.inverter_history h
+     where h.plant_id = p_plant
+       and h.ts >= p_from - 3600 and h.ts < p_to
+       and h.grid_fac_hz is not null
+       and not (select yes from nogrid)
+  ),
+  -- each inverter's usual gap between samples: median of its gaps of 30 s to 1 h, times 1.5 for
+  -- a late one; 360 s (toMinutes' HOLD_S) with under 5 gaps
+  hh as (
+    select hs.sn, case when count(*) >= 5 then round(1.5 * percentile_cont(0.5) within group (order by hs.gap))::bigint end as hold
+      from hs where hs.gap between 30 and 3600 group by hs.sn
+  ),
   hist as (
     -- a history sample holds each minute up to the next sample of its inverter, as toMinutes
-    -- does (HOLD_S 360: minute m takes the newest sample at or before m*60+59, under 360 s older):
-    -- samples come every ~5 min, so one minute per sample counted a fifth of an outage and broke
-    -- the band between samples (SOLAR-783). It stops at the next minute our own reading votes:
-    -- that is newer evidence. And only past minutes, besides the sample's own: a minute read now
-    -- must not be taken before its reading lands. A minute any inverter has 40 Hz or more for is On.
+    -- does (minute m takes the newest sample at or before m*60+59, under the hold older): samples
+    -- come every 1, 5, 10 minutes or other, so one minute per sample counted a fraction of an
+    -- outage and broke the band between samples (SOLAR-783). At most the inverter's usual gap
+    -- (hh): a longer gap is an outage of the feed and stays empty. It stops at the next minute our
+    -- own reading votes: that is newer evidence. And only past minutes, besides the sample's own:
+    -- a minute read now must not be taken before its reading lands. A minute any inverter has
+    -- 40 Hz or more for is On.
     select m.ts, bool_or(s.present) as present,
            coalesce(max(s.ts) filter (where s.present), max(s.ts)) as at   -- the evidence that decided
-      from (select e.ts, e.present, lead(e.ts) over (partition by e.sn order by e.ts) as nx, e.nv
+      from (select e.ts, e.present, lead(e.ts) over (partition by e.sn order by e.ts) as nx, e.nv,
+                   coalesce((select hh.hold from hh where hh.sn = e.sn), 360) as hold
               from (select x.sn, x.ts, x.present,
                            -- the next minute with a vote of ours: newest first, so the frame only grows
                            min(x.m) filter (where x.sn is null) over (order by x.ts desc, x.sn nulls last
                                                                       rows between unbounded preceding and 1 preceding) as nv
-                      from (select h.sn, h.ts, h.grid_fac_hz >= 40 as present, null::bigint as m
-                              from public.inverter_history h
-                             where h.plant_id = p_plant
-                               and h.ts >= p_from - 360 and h.ts < p_to
-                               and h.grid_fac_hz is not null
-                               and not (select yes from nogrid)
+                      from (select hs.sn, hs.ts, hs.present, null::bigint as m from hs
                             union all
                             -- ours by its evidence's time: a reading taken after the sample
                             select null, o.at, null, o.ts from ours o) x) e
              where e.sn is not null) s
       cross join lateral generate_series((s.ts / 60) * 60,
-                                         least(s.ts + 300, coalesce(s.nx - 60, s.ts + 300), coalesce(s.nv - 60, s.ts + 300),
+                                         least(s.ts + s.hold - 60, coalesce(s.nx - 60, s.ts + s.hold - 60), coalesce(s.nv - 60, s.ts + s.hold - 60),
                                                greatest(s.ts, extract(epoch from now())::bigint - 120)), 60) m(ts)
      where m.ts >= p_from and m.ts < p_to
      group by m.ts

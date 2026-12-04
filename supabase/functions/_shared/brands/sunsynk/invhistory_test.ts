@@ -89,6 +89,24 @@ Deno.test("SOLAR-789 a history day has no hole before its first sample at ~00:04
   assertEquals(toMinutes([{ t: 36000, v: 5 }]).slice(594, 601), [null, null, null, null, null, null, 5]);
 });
 
+Deno.test("SOLAR-785 samples every 1, 2, 5, 10 minutes hold to the next, at most 1.5 x the pace; an hour gap stays empty", async () => {
+  const { toMinutes, usualHold } = await import("./invhistory.ts");
+  for (const c of [1, 2, 5, 10]) {
+    const samples = [];
+    for (let t = 30; t < 86400; t += c * 60) if (t < 43200 || t >= 46800) samples.push({ t, v: 1000 });
+    assertEquals(usualHold(samples), 1.5 * c * 60, `hold at every ${c} min`);
+    const m = toMinutes(samples);
+    // every minute before noon is held; past noon only the hold's reach
+    assertEquals(m.slice(0, 720).every((v) => v === 1000), true, `morning at every ${c} min`);
+    const after = m.slice(720, 780).filter((v) => v !== null).length;
+    const last = samples.filter((s) => s.t < 43200).at(-1)!.t;
+    assertEquals(after, Math.max(0, Math.ceil((last + 1.5 * c * 60 - 59 - 43200) / 60)), `noon gap at every ${c} min`);
+    assertEquals(m.slice(781, 1440).every((v) => v === 1000), true, `afternoon at every ${c} min`);
+  }
+  // under 5 gaps to measure: toMinutes' 360 s
+  assertEquals(usualHold([{ t: 0, v: 1 }, { t: 600, v: 1 }]), 360);
+});
+
 Deno.test("SOLAR-787 no inverter day (history failed): no spine, not a day of 0 W", () => {
   assertEquals(plantSpine([], clock, "discharging").size, 0);
 });

@@ -10,17 +10,18 @@
 //   3. the rolled-up rows turn round too: readings_5m, and agg_5m with no refill; the refill slot
 //      is left as it is
 //   4. a second plant with one real row every 30 min only: no vote (too few rows to see the sign hold)
+//   5. inverters uploading every 1, 2, 5 and 10 minutes (one plant each), reversed sign: each decides
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
-const P = 786000001, P2 = 786000002, SN = 'bs786';
+const P = 786000001, P2 = 786000002, SN = 'bs786', PACES = [1, 2, 5, 10];
 const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.readings_5m where plant_id = ${P};
+    delete from public.readings where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 20; delete from public.readings_5m where plant_id = ${P};
     delete from public.agg_minute where plant_id = ${P};
-    delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id in (${P}, ${P2});
+    delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 20;
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -61,6 +62,17 @@ const hist = must(sql(`select string_agg(batt_calc || ':' || batt_w, ' ' order b
 check(hist === 'false:-1500 true:1500', `history minutes: the P-bat one turns round, the worked-out one stays: ${hist}`);
 const r2 = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${P2}, 'charging');`), 'sparse check'));
 check(r2.decided === false, `one row every 30 min: no decision (${JSON.stringify(r2.votes)})`);
+
+// 5. each pace: three hours of real rows, charge climbing 1 % per 5 min, raw power negative
+for (const c of PACES) {
+  const q = P + 10 + c, s0 = now - 3 * 3600;
+  must(sql(`set session_replication_role = replica;
+    insert into public.plant_config (plant_id) values (${q});
+    insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
+    select ${q}, '${SN}-' || ${c}, t, 1, 20 + (t - ${s0}) / 300, -2000, 2000, false from generate_series(${s0}, ${now} - 60, ${c * 60}) t;`), 'pace');
+  const rc = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${q}, 'charging');`), 'pace check'));
+  check(rc.decided === true && rc.detected === 'discharging', `every ${c} min: ${JSON.stringify(rc.votes)} -> ${rc.detected || 'nothing'}`);
+}
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
