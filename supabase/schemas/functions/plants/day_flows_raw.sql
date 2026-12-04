@@ -16,7 +16,9 @@ begin
     cross join lateral (select least(v.pv, v.load) as ph) a
     cross join lateral (select least(v.pv - a.ph, v.chg) as pb, least(v.load - a.ph, v.dis) as bh) b
     cross join lateral (select least(v.load - a.ph - b.bh, v.imp) as gh, least(v.pv - a.ph - b.pb, v.exp) as pg) c
-    cross join lateral (select a.ph / 12000.0 as pv_home, b.pb / 12000.0 as pv_batt, c.pg / 12000.0 as pv_grid,
-                               b.bh / 12000.0 as batt_home, least(v.dis - b.bh, v.exp - c.pg) / 12000.0 as batt_grid,
-                               c.gh / 12000.0 as grid_home, greatest(0, least(v.imp - c.gh, v.chg - b.pb)) / 12000.0 as grid_batt) f);
+    -- a slot's watts for the minutes it holds (row_n), not 5: a slot can hold fewer (SOLAR-785)
+    cross join lateral (select q.row_n / 60000.0 as h) n
+    cross join lateral (select a.ph * n.h as pv_home, b.pb * n.h as pv_batt, c.pg * n.h as pv_grid,
+                               b.bh * n.h as batt_home, least(v.dis - b.bh, v.exp - c.pg) * n.h as batt_grid,
+                               c.gh * n.h as grid_home, greatest(0, least(v.imp - c.gh, v.chg - b.pb)) * n.h as grid_batt) f);
 end $function$;

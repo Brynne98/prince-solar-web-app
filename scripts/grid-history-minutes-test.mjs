@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+// SOLAR-783: a brand-history sample is not a minute. History comes every ~5 min, so a day filled
+// from it counted a fifth of an outage, and the band broke between samples. LOCAL database only,
+// at the newest migration (STATE_DB_URL, local-db.mjs). One made-up plant, three days:
+//   1. 3 days ago, history only, grid off all day (0 Hz every 306 s): about 1,440 Off minutes
+//      and no 5-minute slot of the day left out of the band
+//   2. 2 days ago, a reading every minute, 30 of them Off: 30 Off minutes, as before
+//   3. 40 days ago, only the 5-minute tables (the minutes rolled up): an hour of readings_5m Off
+//      slots reads 60 Off minutes; an hour of brand-history 5-minute slots at 0 Hz reads 60
+// The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
+import fs from 'node:fs';
+import path from 'node:path';
+import { REPO, psql } from './local-db.mjs';
+
+const P = 783000001, SN = 'gh783', TZ = 'Africa/Johannesburg';
+const sql = (q) => psql(q, ['-At']);
+const made = [];
+const clean = () => {
+  const r = sql(`set session_replication_role = replica;
+    delete from public.readings where plant_id = ${P}; delete from public.inverter_history where plant_id = ${P};
+    delete from public.readings_5m where plant_id = ${P}; delete from public.inverter_history_5m where plant_id = ${P};
+    ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
+  if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
+};
+const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed++; };
+
+clean();
+const today = must(sql(`select public.today_tz('${TZ}')`), 'today');
+const day = (k) => must(sql(`select '${today}'::date - ${k}`), 'day');
+const d0 = (k) => Number(must(sql(`select public.day_start_epoch_tz('${today}'::date - ${k}, '${TZ}')`), 'd0'));
+made.push(...must(sql(`select 'readings_d' || to_char(d, 'YYYYMMDD') from (
+    select (now() at time zone 'UTC')::date - g as d from generate_series(1, 4) g) x
+  where private.ensure_day_partition('readings', d)`), 'day tables').split('\n').filter(Boolean));
+
+const [a, b, c] = [d0(3), d0(2), d0(40)];
+must(sql(`
+  set session_replication_role = replica; -- made-up plant: past the guard that drops rows of a plant nobody has
+  insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz)
+  select ${P}, '${SN}', t, 0 from generate_series(${a} + 240, ${a} + 86400 - 1, 306) t;
+  insert into public.readings (plant_id, sn, ts, grid_volt_v, device_time)
+  select ${P}, '${SN}', t, case when t < ${b} + 36000 + 1800 and t >= ${b} + 36000 then 0 else 230 end,
+         to_char(to_timestamp(t) at time zone '${TZ}', 'YYYY-MM-DD HH24:MI:SS')
+    from generate_series(${b}, ${b} + 86400 - 60, 60) t;
+  insert into public.readings_5m (plant_id, sn, ts, n, grid_off_min, grid_volt_v_avg, grid_volt_v_max)
+  select ${P}, '${SN}', t, 5, case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 5 else 0 end,
+         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 230 end,
+         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 231 end
+    from generate_series(${c}, ${c} + 43200 - 300, 300) t;
+  insert into public.inverter_history_5m (plant_id, sn, ts, n, gfac_min, gfac_max)
+  select ${P}, '${SN}', t, 1, 0, 0 from generate_series(${c} + 43200, ${c} + 43200 + 3600 - 300, 300) t;`), 'setup');
+
+const off = (lo, hi) => Number(must(sql(`select count(*) from private.grid_minutes(${P}, ${lo}, ${hi}) where not present`), 'grid minutes'));
+
+// 1. history-only outage day: every minute from the first sample on, and the band unbroken
+const n1 = off(a, a + 86400);
+check(n1 >= 1436 - 4 && n1 <= 1440, `history day: ${n1} Off minutes, all day is ~1,436 (first sample 00:04)`);
+const fn = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/public/api_grid_today.sql'), 'utf8').split('$function$')[1].trim().replace(/;$/, '');
+const grid = (k) => {
+  const q = fn.replace('public.my_plant(p_plant)', `${P}::bigint`).replaceAll('p_date', `'${day(k)}'::date`);
+  if (!q.includes(`${P}::bigint`)) { console.error('api_grid_today changed shape: fix this test'); clean(); process.exit(1); }
+  return JSON.parse(must(sql(q), 'grid today'));
+};
+const g1 = grid(3);
+const offSlots = g1.buckets.filter((x) => x.off).map((x) => x.i);
+check(g1.offMinutes === n1 && offSlots.length === 288, `history day on the Grid screen: ${g1.offMinutes} min, ${offSlots.length} of 288 slots red`);
+
+// 2. live minutes count as before
+check(off(b, b + 86400) === 30, `live day: ${off(b, b + 86400)} Off minutes, 30 stored`);
+
+// 3. past 31 days, from the 5-minute tables
+const g3 = grid(40);
+check(g3.offMinutes === 120, `40 days back: ${g3.offMinutes} Off minutes, 60 from readings and 60 from brand history`);
+check(g3.buckets.filter((x) => x.v != null).length === 132, `40 days back: ${g3.buckets.filter((x) => x.v != null).length} slots with a voltage, 132 stored on`);
+
+clean();
+console.log(failed ? `${failed} failed` : 'all held');
+process.exit(failed ? 1 : 0);

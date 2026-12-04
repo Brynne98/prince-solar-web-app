@@ -27,11 +27,15 @@ AS $function$
     select d.k, x.sn, x.no, x.kwh
       from days d
       cross join lateral (
-        select st.sn, st.no, sum(greatest(st.power_w, 0)) / 60000.0 as kwh
-          from public.strings st
-         where st.plant_id = (select id from pl)
-           and st.ts >= d.d0 and st.ts < d.d0 + (select len from w)
-         group by st.sn, st.no
+        -- a row holds until the next one, at most 360 s (toMinutes' HOLD_S): a 5-minute uploader
+        -- leaves a row every ~5 minutes, so a row is not a minute (SOLAR-785)
+        select y.sn, y.no, sum(greatest(y.power_w, 0) * y.held) / 3600000.0 as kwh
+          from (select st.sn, st.no, st.power_w,
+                       least(coalesce(lead(st.ts) over (partition by st.sn, st.no order by st.ts), d.d0 + (select len from w)) - st.ts, 360) as held
+                  from public.strings st
+                 where st.plant_id = (select id from pl)
+                   and st.ts >= d.d0 and st.ts < d.d0 + (select len from w)) y
+         group by y.sn, y.no
       ) x
       join used u on u.sn = x.sn and u.no = x.no
   ),
