@@ -4,7 +4,7 @@
 -- plant linked this year) has none, so the year trend never showed. Now, when the matching day has
 -- no rows and the finished days before it have figures, both sides are the finished days: this
 -- period to yesterday against the one before to the day before the matching day, marked days: true
--- (the card's (?) says "(whole days)"). Today has no finished days and stays none. Emails already
+-- (the card's (?) gives the date, no time). Today has no finished days and stays none. Emails already
 -- compare finished periods (public.period_trends).
 --   plants.now_base: each trend entry also says whether this period's finished days all have figures (okc).
 --   plants.now_figures: that path in D4; the matching day is empty only with no rows all day.
