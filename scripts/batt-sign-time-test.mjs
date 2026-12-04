@@ -19,6 +19,7 @@ const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.readings where plant_id in (${P}, ${P2}); delete from public.readings_5m where plant_id = ${P};
+    delete from public.agg_minute where plant_id = ${P};
     delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id in (${P}, ${P2});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -42,6 +43,9 @@ must(sql(`
   insert into public.agg_5m (plant_id, ts, n, n_poller, n_refill, batt_w_avg, batt_w_min, batt_w_max, batt_pos_w_avg, batt_neg_w_avg)
   values (${P}, ${(now - 70 * 86400) - (now % 300)}, 5, 5, 0, 1000, 500, 1500, 1000, 0),
          (${P}, ${(now - 70 * 86400) - (now % 300) + 300}, 5, 2, 3, 1000, 500, 1500, 1000, 0);
+  -- history minutes (SOLAR-787): one of the brand's P-bat, banked in the sign then stored, one worked out
+  insert into public.agg_minute (plant_id, ts, batt_w, source, batt_calc) values
+    (${P}, ${now - 10 * 86400 - now % 60}, 1500, 'invhistory', false), (${P}, ${now - 10 * 86400 - now % 60 + 60}, 1500, 'invhistory', true);
   insert into public.plant_config (plant_id) values (${P2});
   insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
   select ${P2}, '${SN}b', t, 1, 20 + (t - ${now - 6 * 3600}) / 600, -2000, 2000, false from generate_series(${now - 6 * 3600}, ${now} - 60, 1800) t;`), 'setup');
@@ -53,6 +57,8 @@ const r5 = must(sql(`select batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max
 check(r5 === '-1000 -1500 -500 0 1000', `readings_5m 40 days back turns round: ${r5}`);
 const a5 = must(sql(`select string_agg(n_refill || ':' || batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max || ' ' || batt_pos_w_avg || ' ' || batt_neg_w_avg, ', ' order by ts) from public.agg_5m where plant_id = ${P}`), 'agg_5m');
 check(a5 === '0:-1000 -1500 -500 0 1000, 3:1000 500 1500 1000 0', `agg_5m 70 days back: the poller's slot turns round, the refill slot stays: ${a5}`);
+const hist = must(sql(`select string_agg(batt_calc || ':' || batt_w, ' ' order by ts) from public.agg_minute where plant_id = ${P} and source = 'invhistory'`), 'history minutes');
+check(hist === 'false:-1500 true:1500', `history minutes: the P-bat one turns round, the worked-out one stays: ${hist}`);
 const r2 = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${P2}, 'charging');`), 'sparse check'));
 check(r2.decided === false, `one row every 30 min: no decision (${JSON.stringify(r2.votes)})`);
 

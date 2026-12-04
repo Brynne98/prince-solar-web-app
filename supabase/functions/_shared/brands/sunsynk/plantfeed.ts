@@ -141,7 +141,8 @@ export function rowsFromEnergy(infos: any[], granularity: "day" | "month", gridM
     const key = energyKey(info.label);
     if (!key) continue;
     byKey[key] = {};
-    for (const r of info.records || []) byKey[key][r.time] = num(r.value);
+    // no value is no figure, not 0 kWh (SOLAR-788): a key left out reads null below
+    for (const r of info.records || []) if (r.value != null && r.value !== "") byKey[key][r.time] = num(r.value);
     if ((info.records || []).length > times.length) times = (info.records || []).map((r: any) => r.time);
   }
   return times.map((t) => ({

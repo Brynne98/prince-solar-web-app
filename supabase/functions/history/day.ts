@@ -18,6 +18,12 @@ const H = (s: Step) => brandOf(s.login.brand).history;
 const plantSns = async (plant: number) =>
   (((await rpc("plant_inverters", { p_plant: plant })) ?? []) as any[]).map((r) => String(r.sn ?? r));
 
+/** The plant's one battery sign (0041, batt_sign_detect): what a brand battery series' + means. */
+async function plantSign(plant: number): Promise<string | null> {
+  const rows = await rpc<any[]>("plant_cfg", { p_plant: plant });
+  return rows?.[0]?.batt_positive_means ?? null;
+}
+
 /** A spine row is usable only when every series the chart needs is present. */
 const complete = (r: SpineRow | undefined): r is SpineRow => !!r && r.pv_w != null && r.grid_w != null && r.load_w != null;
 
@@ -81,7 +87,7 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
     if (rows.length) await write(s, "extras", { sn: sns[k], rows });
     if (s.refused) return { result: "refused" };
   }
-  const spine = H(s).plantSpine(days, clock);
+  const spine = H(s).plantSpine(days, clock, days.length ? await plantSign(s.plant) : null);
   const spineRows = gaps.map((ts) => ({ ts, row: spine.get(ts) }))
     .filter((x): x is { ts: number; row: SpineRow } => complete(x.row))
     .map(({ ts, row }) => ({ ts, ...row }));
@@ -156,7 +162,7 @@ export async function dryRun(s: Pick<Step, "plant" | "timezone" | "login" | "day
   const h = brandOf(s.login.brand).history;
   const days = [];
   for (const sn of sns) days.push(await h.inverterDay(s.login, sn, s.day!, web));
-  const spine = h.plantSpine(days, clock);
+  const spine = h.plantSpine(days, clock, await plantSign(s.plant));
   const { data, error } = await db.from("agg_minute").select("ts, pv_w, load_w, batt_w, grid_w, soc")
     .eq("plant_id", s.plant).eq("source", "poller").gte("ts", clock.start).lt("ts", clock.end);
   if (error) throw new Error(`agg_minute: ${error.message}`);

@@ -4,11 +4,25 @@ CREATE OR REPLACE FUNCTION public.q_grid_feed_scale(p_plant bigint)
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  with n as (
-    select count(distinct sn) as inv,
-           count(distinct sn) filter (where grid_import_total_kwh > 0) as ct
-      from public.readings
-     where plant_id = p_plant and ts >= extract(epoch from now())::bigint - 3 * 86400
-  )
-  select case when inv > 0 and ct > 0 then inv::double precision / ct else 1 end from n
+  -- the plant's inverters from its inverter list, each by its newest reading, however old (the last
+  -- 2 days first, so the usual call opens 2 days of rows): a slave quiet for days still counts.
+  -- Scale = inverters read / those with a grid counter; a parallel plant with no CT inverter read
+  -- yet (a new link, or only the slave so far) gives null and the totals step waits for one
+  with inv as (select i.sn from public.plant_inverters(p_plant) i),
+  x as (
+    select coalesce(
+             (select r.grid_import_total_kwh from public.readings r
+               where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
+                 and r.ts > extract(epoch from now())::bigint - 2 * 86400 order by r.ts desc limit 1),
+             (select r.grid_import_total_kwh from public.readings r
+               where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
+               order by r.ts desc limit 1)) as imp
+      from inv
+  ),
+  n as (select count(*) as inv, count(x.imp) filter (where x.imp > 0) as ct, count(x.imp) as seen from x)
+  select case when inv <= 1 then 1
+              when ct > 0 then seen::double precision / ct
+              when seen < inv then null   -- the unread one may hold the CT
+              else 1 end
+    from n
 $function$;
