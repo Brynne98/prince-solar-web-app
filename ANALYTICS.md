@@ -58,7 +58,7 @@ Web (`public/*.jsx`):
 | `plant_change_refused_done` | The owner tried to untick a running plant; picks are final while a plan runs, fixed in the free week (`plan`) (SOLAR-583). Not sent since SOLAR-641 |
 | `plant_swap_email_done` | "Email us" tapped under that refusal, to swap a plant by hand (`plan`). Not sent since SOLAR-641 |
 | `plant_kept_done` | Plant kept from deletion. Not sent since SOLAR-641 |
-| `plant_switch_done` | Chosen plants saved in the one plant pick, after its confirm when a plant goes out (`from`: plants, link, billing, upgrade; `going`, `coming`: how many; `state`) (SOLAR-641) |
+| `plant_switch_done` | Chosen plants saved in the one plant pick, after its confirm when a plant goes out, or at once after a link when every new plant fits (`from`: plants, link, billing, upgrade; `going`, `coming`: how many; `state`) (SOLAR-641) |
 | `checkout_pick_done` | The final plant choice made before a first plan, a restart or an upgrade is paid (`plan`, `count`) (SOLAR-641) |
 | `plan_booked_done`, `plan_booking_cancelled` | A plan picked on a free plan, booked for its end; that booking cancelled (`plan`, `period`) (SOLAR-767) |
 | `plan_link_opened` | A sign-up link opened (`status`: open, used, cancelled, expired, unknown; `plan`, `months`, `signed_in`). Never the token (SOLAR-768) |

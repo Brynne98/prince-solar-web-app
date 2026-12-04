@@ -12,7 +12,7 @@ import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmen
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
-import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
+import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
 
 
@@ -2648,7 +2648,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   return (
     <SettingsSection id="connection" title={title} head={head}
       action={!unread && <div className="plants-acts">
-        {acct?.may_choose && acct.plants.length > 0 && <button type="button" className="ghost-btn" onClick={() => setChoosing(true)}>{AT.billing.choosePlants}</button>}
+        {mayPick(acct) && <button type="button" className="ghost-btn" onClick={() => setChoosing(true)}>{AT.billing.choosePlants}</button>}
         {acct?.may_add_login && <button type="button" className="save-btn" onClick={() => setMode('add')}>Add plant</button>}
       </div>}>
       {!unread && mode === 'add' && (
