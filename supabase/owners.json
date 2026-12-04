@@ -294,6 +294,13 @@
     "supabase/schemas/functions/plants/unclaim.sql"
    ]
   },
+  "plants.day_checks": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/plants/day_check.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql"
+   ]
+  },
   "plants.day_energy": {
    "part": "state",
    "writers": [
@@ -483,7 +490,8 @@
   "private.job_checks": {
    "part": "system",
    "writers": [
-    "supabase/schemas/functions/public/job_check_save.sql"
+    "supabase/schemas/functions/public/job_check_save.sql",
+    "supabase/schemas/functions/plants/day_check.sql"
    ]
   },
   "private.jobs_lease": {

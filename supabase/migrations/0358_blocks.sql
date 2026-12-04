@@ -9,6 +9,9 @@
 -- plants.string_5m    one row per string per 5 minutes: kWh, peak and when, volts.
 -- plants.plant_5m     one row per plant per 5 minutes: grid bought and sold from the plant's net grid
 --                     at each moment (inverters can import and export at once), grid-off seconds.
+-- plants.day_checks  each plant-day's blocks against the inverters' own counters (plants.day_check, run
+--                     nightly for yesterday); a plant with a figure off by over 5% fails its admin
+--                     alarm 'reading:<plant>' (the System page's list; error-alert mails admin@ once).
 -- plants.inverter_facts  per inverter: how long a reading is trusted (a high percentile of its own
 --                     gaps between fresh uploads, live and history apart; 360 s until 50 gaps).
 --
@@ -372,12 +375,134 @@ AS $function$
     updated_at = now()
 $function$;
 
+create table if not exists plants.day_checks (
+  plant_id bigint not null,
+  day date not null,
+  sn text not null,                 -- '' for the plant's own figures
+  figure text not null,             -- pv, load, batt_in, batt_out, bought, sold, balance
+  ours real,                        -- kWh from the blocks
+  theirs real,                      -- kWh from the inverters' own counters (balance: in less out, both sides)
+  covered real,                     -- share of the day the blocks cover, 0..1
+  flagged boolean not null,
+  checked_at timestamptz not null default now(),
+  primary key (plant_id, day, sn, figure)
+);
+alter table plants.day_checks enable row level security;
+revoke all on plants.day_checks from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION plants.day_check(p_plant bigint, p_day date)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+-- SOLAR-790: one plant-day of blocks judged against the inverters' own counters. Per inverter: solar,
+-- home, battery in and out (the plant's battery sign says which raw side is which), counters as the
+-- lifetime counter's rise over the day (the day counter when the day before has none). Per plant:
+-- grid bought and sold against the import and export counters times the grid scale, and the balance
+-- (solar + bought + battery out less home + sold + battery in: the losses, ours against the
+-- counters', 5% of what came in). A figure is flagged when it is off
+-- by over 5% and over 0.3 kWh (a small figure's percent says nothing). Grid per inverter is not
+-- judged: an inverter's grid watts are its own current, its counter the plant's meter. Returns the
+-- figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
+declare
+  tz text := plants.tz(p_plant);
+  d0 bigint := public.day_start_epoch_tz(p_day, plants.tz(p_plant));
+  d1 bigint := public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant));
+  dprev bigint := public.day_start_epoch_tz(p_day - 1, plants.tz(p_plant));
+  pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
+  scale double precision := public.q_grid_feed_scale(p_plant);
+  n int;
+begin
+  delete from plants.day_checks where plant_id = p_plant and day = p_day;
+  with b as (
+    select sn, sum(covered_s) / (d1 - d0)::real as covered,
+           sum(pv_wh) / 1000 as pv, sum(load_wh) / 1000 as load,
+           sum(case when pos_out then batt_neg_wh else batt_pos_wh end) / 1000 as batt_in,
+           sum(case when pos_out then batt_pos_wh else batt_neg_wh end) / 1000 as batt_out,
+           sum(grid_pos_wh) / 1000 as gin, sum(grid_neg_wh) / 1000 as gout
+      from plants.inverter_5m where plant_id = p_plant and ts >= d0 and ts < d1 and sn <> '' group by sn
+  ),
+  -- each counter's last value in the day and in the day before
+  c as (
+    select k.sn,
+           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d0 and k.pv_total is not null))[1] as pv1,
+           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts < d0 and k.pv_total is not null))[1] as pv0,
+           (array_agg(k.pv_today order by k.ts desc) filter (where k.ts >= d0 and k.pv_today is not null))[1] as pvd,
+           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d0 and k.load_total is not null))[1] as ld1,
+           (array_agg(k.load_total order by k.ts desc) filter (where k.ts < d0 and k.load_total is not null))[1] as ld0,
+           (array_agg(k.load_today order by k.ts desc) filter (where k.ts >= d0 and k.load_today is not null))[1] as ldd,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_chg_total is not null))[1] as ch1,
+           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts < d0 and k.batt_chg_total is not null))[1] as ch0,
+           (array_agg(k.batt_chg_today order by k.ts desc) filter (where k.ts >= d0 and k.batt_chg_today is not null))[1] as chd,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d0 and k.batt_dis_total is not null))[1] as ds1,
+           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts < d0 and k.batt_dis_total is not null))[1] as ds0,
+           (array_agg(k.batt_dis_today order by k.ts desc) filter (where k.ts >= d0 and k.batt_dis_today is not null))[1] as dsd,
+           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_in_total is not null))[1] as gi1,
+           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts < d0 and k.grid_in_total is not null))[1] as gi0,
+           (array_agg(k.grid_in_today order by k.ts desc) filter (where k.ts >= d0 and k.grid_in_today is not null))[1] as gid,
+           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d0 and k.grid_out_total is not null))[1] as go1,
+           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts < d0 and k.grid_out_total is not null))[1] as go0,
+           (array_agg(k.grid_out_today order by k.ts desc) filter (where k.ts >= d0 and k.grid_out_today is not null))[1] as god
+      from plants.inverter_5m k
+     where k.plant_id = p_plant and k.ts >= dprev and k.ts < d1 and k.sn <> ''
+     group by k.sn
+  ),
+  t as (
+    select c.sn,
+           coalesce(c.pv1 - c.pv0, c.pvd) as pv, coalesce(c.ld1 - c.ld0, c.ldd) as load,
+           coalesce(c.ch1 - c.ch0, c.chd) as batt_in, coalesce(c.ds1 - c.ds0, c.dsd) as batt_out,
+           coalesce(c.gi1 - c.gi0, c.gid) as gin, coalesce(c.go1 - c.go0, c.god) as gout
+      from c
+  ),
+  inv as (
+    select b.sn, f.figure, f.ours, f.theirs, b.covered
+      from b join t on t.sn = b.sn
+     cross join lateral (values ('pv', b.pv, t.pv), ('load', b.load, t.load),
+                                ('batt_in', b.batt_in, t.batt_in), ('batt_out', b.batt_out, t.batt_out)) f(figure, ours, theirs)
+     where f.theirs is not null
+  ),
+  p as (
+    select sum(covered_s) / (d1 - d0)::real as covered, sum(bought_wh) / 1000 as bought, sum(sold_wh) / 1000 as sold
+      from plants.plant_5m where plant_id = p_plant and ts >= d0 and ts < d1
+  ),
+  pl as (
+    select '' as sn, f.figure, f.ours, f.theirs, p.covered
+      from p cross join lateral (values
+        ('bought', p.bought, (select sum(gin) * scale from t having count(gin) > 0)),
+        ('sold', p.sold, (select sum(gout) * scale from t having count(gout) > 0)),
+        -- what went in less what came out: the inverters' losses, ours against the counters'
+        ('balance', (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) from b) + p.bought - p.sold,
+                    (select sum(pv) + sum(batt_out) - sum(load) - sum(batt_in) + (sum(gin) - sum(gout)) * scale from t))) f(figure, ours, theirs)
+     where p.covered > 0 and f.theirs is not null and f.ours is not null
+  )
+  insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, flagged)
+  select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3),
+         abs(x.ours - x.theirs) > greatest(0.05 * case when x.figure = 'balance' then x.base else abs(x.theirs) end, 0.3)
+    from (select inv.*, null::double precision as base from inv
+          union all
+          -- the balance's 5% is of everything that came in by the counters
+          select pl.*, (select sum(pv) + sum(batt_out) + coalesce(sum(gin), 0) * scale from t) from pl) x;
+  select count(*) into n from plants.day_checks where plant_id = p_plant and day = p_day and flagged;
+  -- the admin alarm follows the newest day checked
+  if not exists (select 1 from plants.day_checks where plant_id = p_plant and day > p_day) then
+    perform public.job_check_save(jsonb_build_array(jsonb_build_object(
+      'name', 'reading:' || p_plant, 'failing', n > 0,
+      'detail', (select jsonb_build_object('day', p_day) || coalesce(jsonb_object_agg(coalesce(nullif(d.sn, '') || ' ', '') || d.figure,
+                          d.ours || ' vs ' || d.theirs), '{}')
+                   from plants.day_checks d where d.plant_id = p_plant and d.day = p_day and d.flagged))));
+  end if;
+  return n;
+end $function$;
+
+revoke all on function plants.day_check(bigint, date) from public, anon, authenticated;
+
 CREATE OR REPLACE PROCEDURE plants.blocks_nightly()
  LANGUAGE plpgsql
 AS $procedure$
--- SOLAR-790: once a night, each plant with readings in the last two days learns its inverters' caps
--- and rebuilds those two days' blocks: a build that failed inside a poll, or an upload that came
--- late, lands here. One plant per commit.
+-- SOLAR-790: once a night, each plant with readings in the last two days learns its inverters' caps,
+-- rebuilds those two days' blocks (a build that failed inside a poll, or an upload that came late,
+-- lands here) and has yesterday checked (plants.day_check). One plant per commit.
 declare
   pl bigint;
   t1 bigint := extract(epoch from now())::bigint;
@@ -385,6 +510,8 @@ begin
   for pl in select distinct r.plant_id from public.readings r where r.ts >= t1 - 2 * 86400 order by 1 loop
     perform plants.inverter_facts_learn(pl);
     perform plants.blocks_build(pl, t1 - 2 * 86400, t1);
+    -- yesterday, finished, judged against the inverters' own counters
+    perform plants.day_check(pl, (now() at time zone plants.tz(pl))::date - 1);
     commit;
   end loop;
 end $procedure$;
@@ -654,7 +781,7 @@ begin
     foreach t in array array['public.agg_minute', 'public.inverter_history', 'public.readings_5m', 'public.strings_5m',
                              'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
                              'private.gaps', 'private.grid_off_progress', 'plants.day_energy', 'plants.inverter_5m',
-                             'plants.string_5m', 'plants.plant_5m', 'plants.inverter_facts'] loop
+                             'plants.string_5m', 'plants.plant_5m', 'plants.inverter_facts', 'plants.day_checks'] loop
       k := split_part(t, '.', 2);
       loop
         exit plants when clock_timestamp() - started > p_cap;

@@ -16,6 +16,8 @@
 //  11. the battery's own sign is kept: +500 W is batt_pos, -500 W batt_neg
 //  12. three-phase volts kept per leg
 //  13. poll_commit builds the blocks of the readings it saves
+//  14. the day check: blocks that match the inverter's counters pass; a counter twice the blocks fails
+//      the plant's admin alarm, with the figure named
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -23,7 +25,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 12 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 14 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -31,7 +33,8 @@ const clean = () => {
     delete from public.readings where plant_id in (${ids}); delete from public.strings where plant_id in (${ids});
     delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
     delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
-    delete from plants.inverter_facts where plant_id in (${ids});
+    delete from plants.inverter_facts where plant_id in (${ids}); delete from plants.day_checks where plant_id in (${ids});
+    delete from private.job_checks where name in (${PLANTS.map((p) => `'reading:${p}'`).join(',')});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -224,6 +227,25 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
     rollback;`), 'poll_commit');
   const [n, cov] = r.split('\n').at(-1).split(' ').map(Number);
   check(n >= 1 && cov > 0, '13. poll_commit builds the blocks of what it saved', r);
+}
+
+// 14. the day check, on 2026-11-20 local (Johannesburg, UTC+2): 1,000 W of solar all day, counters
+// rising 1 kWh an hour; the second plant's counter rises twice that
+{
+  const d0 = T0 - 7200, rows = { [P + 12]: [], [P + 13]: [] };
+  for (let t = d0 - 600; t <= d0 + 86400; t += 60) for (const [pl, k] of [[P + 12, 1], [P + 13, 2]]) {
+    const kwh = Math.max(0, t - d0) / 3600 * k;
+    rows[pl].push(`(${t}, 'b790${pl === P + 12 ? 't' : 'u'}', ${pl}, 1000, ${100 + kwh}, ${kwh}, 't${t}', false)`);
+  }
+  for (const pl of [P + 12, P + 13]) {
+    must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, pv_total_kwh, pv_today_kwh, device_time, carried) values ${rows[pl].join(',')}`), 'readings');
+    build(pl, d0 - 600, d0 + 86401);
+    must(sql(`select plants.day_check(${pl}, '2026-11-20')`), 'check');
+  }
+  const got = (pl) => must(sql(`select string_agg(figure || '=' || ours || '/' || theirs || '/' || flagged, ' ') from plants.day_checks where plant_id = ${pl}`), 'checks');
+  const alarm = (pl) => must(sql(`select failing || ' ' || coalesce(detail->>'b790u pv', '') from private.job_checks where name = 'reading:${pl}'`), 'alarm');
+  check(/pv=24\/23\.9\d\/false/.test(got(P + 12)) && alarm(P + 12).startsWith('false'), '14. blocks that match the counters pass', [got(P + 12), alarm(P + 12)]);
+  check(/pv=24\/47\.9\d\/true/.test(got(P + 13)) && /^true 24 vs 47\.9\d$/.test(alarm(P + 13)), '14. a counter twice the blocks fails the alarm, figure named', [got(P + 13), alarm(P + 13)]);
 }
 
 clean();
