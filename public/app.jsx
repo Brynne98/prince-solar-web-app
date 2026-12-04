@@ -1366,7 +1366,7 @@ function Setup({ links, acct }) {
     return linked(r);
   };
   // nothing to choose with no place free (SOLAR-781); not known yet: shown, as before
-  const turnOnBtn = (cls) => acct && !mayPick(acct) ? null : (
+  const turnOnBtn = (cls) => acct && !mayPick(acct, true) ? null : (
     <button type="button" className={'save-btn setup-btn ' + cls} onClick={turnOn} aria-label="Choose plants"><Icon id="power" /><span>Choose plants</span></button>
   );
   // App opens on the page the address names. A plant just added opens on Live, as in App

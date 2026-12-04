@@ -706,18 +706,20 @@ export { pickWaiting };
 // Places not yet taken: the free week's, else the plan's.
 const placesFree = (a) => a.state === 'none' || a.state === 'trialing' ? Math.max(a.trial_places - a.chosen, 0) : a.open;
 export { placesFree };
+// A plant not read now that can be turned on: not one still being deleted, nor in the free
+// week one that had its free week elsewhere.
+const mayStart = (a, p) => !p.chosen && !p.deleting && !((a.state === 'none' || a.state === 'trialing') && p.trial_used_elsewhere);
 // Choose plants has something to do: a plant to turn off, or one to turn on with a place free.
-const mayPick = (a) => !!a && a.may_choose && a.plants.some(p => p.chosen || placesFree(a) > 0);
+// starting: only turning one on counts (the locked-plants screen).
+const mayPick = (a, starting = false) => !!a && a.may_choose && a.plants.some(p => (!starting && p.chosen) || (placesFree(a) > 0 && mayStart(a, p)));
 export { mayPick };
-// After a login or a shared plant is linked (SOLAR-781): the new plants that can be read now go
-// on at once when they all fit ({ on }); more than the free places: the pick ({ ask }).
-// Not a plant still being deleted, nor in the free week one that had its free week elsewhere.
+// After a login or a shared plant is linked (SOLAR-781): the new plants that can start go on at
+// once when they all fit ({ on }); more than the free places: the pick, with them ({ pick }).
 const linkPick = (a, fresh) => {
-  if (!a || !a.may_choose) return { on: [], ask: false };
-  const trial = a.state === 'none' || a.state === 'trialing', room = placesFree(a);
-  const on = a.plants.filter(p => fresh.includes(p.plant) && !p.chosen && !p.deleting && !(trial && p.trial_used_elsewhere)).map(p => p.plant);
-  if (!on.length || room <= 0) return { on: [], ask: false };
-  return on.length <= room ? { on, ask: false } : { on: [], ask: true };
+  const none = { on: [], pick: [] };
+  if (!a || !a.may_choose || placesFree(a) <= 0) return none;
+  const can = a.plants.filter(p => fresh.includes(p.plant) && mayStart(a, p)).map(p => p.plant);
+  return !can.length ? none : can.length <= placesFree(a) ? { on: can, pick: [] } : { on: [], pick: can };
 };
 export { linkPick };
 
@@ -755,7 +757,8 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
     : mode === 'keep' ? AT.keepPick(acct, plan.name, plan.places)
     : acct.state === 'none' ? { ...AT.choosePlants(acct), ...AT.weekPick(acct) } : AT.choosePlants(acct);
   const room = mode === 'choose' ? (trial ? acct.trial_places : acct.places) : plan.places;
-  const logins = pickLogins(acct, mode);
+  // after a link: the plants read now (held on) and the new ones, nothing else (SOLAR-781)
+  const logins = from === 'link' ? acctLogins(acct, p => p.chosen || prefill.includes(p.plant)) : pickLogins(acct, mode);
   // a plant whose old history is still being deleted can't be picked until it's gone (SOLAR-659)
   const deleting = (id) => !chosen.includes(id) && !!acct.plants.find(x => x.plant === id)?.deleting;
   // after a link the plants read now stay on: no history is deleted with no confirm (SOLAR-781)
@@ -873,10 +876,16 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
   // After a login or a shared plant is linked (SOLAR-781): every new plant that fits goes on at
   // once; more than the places open, the pick. Not after Reconnect or a new password: no login
   // was added.
-  const linked = async (r) => {
-    const fresh = relink ? [] : (r.plants || []).map(p => Number(p.id ?? p.plantId)).filter(Boolean);
-    const acct = fresh.length ? await reloadAccount().catch(() => null) : null;
-    const { on: fit, ask } = linkPick(acct, fresh);
+  // before: the account as it was before the link; a plant it already had is not new (the link
+  // lists every plant on the login), so one the owner turned off stays off
+  const linked = async (r, before) => {
+    const ids = (r.plants || []).map(p => Number(p.id ?? p.plantId)).filter(Boolean);
+    if (relink || !ids.length) return onLinked(r);
+    const fresh = ids.filter(id => !before?.plants.some(p => p.plant === id));
+    // a read already on its way may have started before the link: wait it out, then read again
+    await acctLoad?.catch(() => {});
+    const acct = await reloadAccount().catch(() => null);
+    const { on: fit, pick: ask } = linkPick(acct, fresh);
     let on = fit;
     if (fit.length) {
       try {
@@ -887,20 +896,21 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
         toast(AT.refused(e?.message || ''), { error: true });
         on = [];
       }
-    } else if (ask) {
-      on = (await new Promise(done => setPick({ acct, prefill: fresh, done }))) || [];
+    } else if (ask.length) {
+      on = (await new Promise(done => setPick({ acct, prefill: ask, done }))) || [];
       setPick(null);
     }
-    if (!acct) return onLinked(r);
-    const was = acct.plants.filter(p => p.chosen).map(p => p.plant);
-    return onLinked({ ...r, paused: fresh.filter(id => !on.includes(id) && !was.includes(id)) });
+    // paused: the login's plants not read now (the state not read: nothing was turned on)
+    const was = (acct || before)?.plants.filter(p => p.chosen).map(p => p.plant) || [];
+    return onLinked({ ...r, paused: ids.filter(id => !on.includes(id) && !was.includes(id)) });
   };
 
   const check = async () => {
     if (!ref.trim()) return flag({ 'ss-ref': 'Enter a plant ID or serial' });
     setBusy(true); setBad({}); setTaken(null);
     try {
-      await linked(await claimShare(ref.trim()));
+      const before = accountNow();
+      await linked(await claimShare(ref.trim()), before);
     } catch (ex) {
       if (ex.taken) setTaken(ex.taken);
       else if (ex.field) flag({ 'ss-ref': ex.message });
@@ -920,6 +930,7 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
     setBusy(true); setBad({});
     findTimer.current = setTimeout(() => setFinding(true), 2500);
     try {
+      const before = accountNow();
       const r = await linkSunsynk(username.trim(), password);
       // No plant yet. Nothing on the server looks at this login again, so Retry has to
       // ask SunSynk afresh: the password stays in memory while the form is up, no longer.
@@ -929,7 +940,7 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
         return;
       }
       // Busy until the caller has the new login list, or the screen sits idle before it changes.
-      await linked(r);
+      await linked(r, before);
       setPassword(''); setNoPlants(false);
     } catch (ex) {
       fail(ex instanceof TypeError ? 'Can’t reach Prince Solar Hub. Check your connection and try again.' : ex.message);
