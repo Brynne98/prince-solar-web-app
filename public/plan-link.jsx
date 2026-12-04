@@ -26,10 +26,14 @@ export const planToken = () => token;
 export function dropPlanToken(t = token) {
   if (t !== token) return;          // another link opened meanwhile stays
   token = null;
+  hidePlanToken();
+}
+// out of the address, kept in this page
+function hidePlanToken() {
   if (fromHash()) history.replaceState(history.state, '', location.pathname + location.search);
 }
-// answers that are not for good
-const FOR_NOW = ['payment_open', 'too_many_tries'];
+// answers that are not for good, and those about the link itself; any other is about this account
+const FOR_NOW = ['payment_open', 'too_many_tries'], OF_LINK = ['used', 'cancelled', 'expired', 'unknown'];
 // the one an email sign-up carried
 const carried = (user) => user.user_metadata?.plan_link || null;
 // the account this page's own form signs up: its seal (email), or the address Google's pop-up answered with.
@@ -101,8 +105,12 @@ export function PlanLinkGate({ user, fallback, children }) {
   // the sign-up's own seal is the link open here
   const drop = () => dropPlanToken(mine.current === mySeal ? token : mine.current);
   const toApp = () => { drop(); setView({ at: 'app' }); };
-  // refused for good: out of the address at once. For now: it stays, for later
-  const refuse = (status, link) => { if (!FOR_NOW.includes(status)) drop(); setView({ at: 'no', status, link }); };
+  // Refused for good: out of the address at once. The link is over: gone. This account may not: kept in this
+  // page, so "Not you? Sign out" hands it to the next person. For now: it stays in the address, for later
+  const refuse = (status, link) => {
+    if (OF_LINK.includes(status)) drop(); else if (!FOR_NOW.includes(status)) hidePlanToken();
+    setView({ at: 'no', status, link });
+  };
   const answer = (r, how) => {
     if (r.result === 'claimed') window.track('plan_link_claimed_done', { plan: r.plan, months: r.months, started: r.started, how });
     else if (r.result !== 'yours') window.track('plan_link_refused_done', { result: r.result });
@@ -154,7 +162,7 @@ export function PlanLinkGate({ user, fallback, children }) {
   );
   if (view.at === 'started') return <PlanLinkCard t={AT.planLink.started(view.r)} button={AT.planLink.goOn} onGo={toApp} />;
   if (view.at === 'no') return (
-    <PlanLinkCard t={AT.planLink.no(view.status, view.link, <b>{user.email}</b>)} button={AT.planLink.account} onGo={() => setView({ at: 'app' })}>{signOut}</PlanLinkCard>
+    <PlanLinkCard t={AT.planLink.no(view.status, view.link, <b>{user.email}</b>)} button={AT.planLink.account} onGo={FOR_NOW.includes(view.status) ? () => setView({ at: 'app' }) : toApp}>{signOut}</PlanLinkCard>
   );
   return children;
 }

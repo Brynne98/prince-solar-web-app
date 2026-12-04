@@ -334,7 +334,7 @@ begin
   for l in
     update billing.plan_links set cancelled_at = p_at, cancel_reason = p_reason, start_error = null, lapsed_at = null, told_at = null
      where claimed_by = p_account and started_at is null and cancelled_at is null
-       and (lapsed_at is null or (p_reason = 'paid' and claimed_at <= p_at and link_by > p_at))
+       and (lapsed_at is null or (p_reason = 'paid' and claimed_at <= p_at and lapsed_at > p_at))
     returning id loop
     perform billing.log_event(p_account, p_at, 'system', 'plan_link_end', null, jsonb_build_object('link', l), p_reason);
     if p_reason = 'given' and exists (select 1 from private.admins a where a.user_id = auth.uid()) then

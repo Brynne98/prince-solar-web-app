@@ -696,6 +696,25 @@ begin
   perform pg_temp.eq('7i5 then goes', coalesce(pg_temp.row1(t)->>'name', 'no name'), 'no name');
 end $$;
 
+-- 7k. held past link_by by an inverter, paid before it went, told after: paid. Paid after it went: expired
+do $$
+declare t text; acc uuid; w text;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['k1', 'k2']) n;
+  foreach w in array array['k1', 'k2'] loop
+    t := pg_temp.make(); acc := pg_temp.acct(pg_temp.u(w));
+    insert into billing.seats (account, plant, chosen_at) values (acc, plants.plant_for('sunsynk', '991000310'), now() - interval '1 day');
+    perform pg_temp.eq('7k claimed ' || w, pg_temp.claim(w, t), 'claimed');
+    perform pg_temp.linkup(pg_temp.u(w), 'pl-' || w || '@mail.test', case w when 'k1' then '{991000511}' else '{991000512}' end::bigint[]);
+    update billing.plan_links set claimed_at = now() - interval '40 days', link_by = now() - interval '10 days' where id = pg_temp.lid(t);
+    perform plants.list_seen((select id from plants.logins where account = acc), '[]', now(), 'relink');
+    update billing.plan_links set lapsed_at = now() - interval '2 days' where id = pg_temp.lid(t);
+    perform billing.lock_account(acc);
+    perform billing.plan_link_end(acc, now() - case w when 'k1' then interval '3 days' else interval '1 day' end, 'paid');
+    perform pg_temp.eq('7k ' || w, concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), case w when 'k1' then 'cancelled paid' else 'expired' end);
+  end loop;
+end $$;
+
 -- 7. a protected household: refused, the link not spent
 do $$
 declare t text := pg_temp.make(); u uuid := ('d0adadfe' || substr(gen_random_uuid()::text, 9))::uuid;
