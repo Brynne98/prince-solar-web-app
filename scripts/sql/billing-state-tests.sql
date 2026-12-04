@@ -924,6 +924,16 @@ begin
   perform pg_temp.eq('P3b a shared plant claimed while paying: applied', r->>'action', 'applied');
   perform pg_temp.eq('P3b ... the plan runs', pg_temp.st(c, pg_temp.t(1), 'state'), 'active');
   perform pg_temp.ok('P3b ... nothing sent back', not exists (select 1 from billing.refunds where account = c));
+
+  -- a relink that takes the bill's plant away does change what was bought: sent back (review, Astra)
+  c := pg_temp.acct('p3d');
+  perform pg_temp.link(c, 'p3d', '{990010331}', pg_temp.t(0));
+  inv := (billing.start_checkout(c, 'home', 'month', 0, pg_temp.pids('{990010331}'), pg_temp.t(0))->>'invoice')::uuid;
+  ref := billing.begin_attempt(inv, 'card_page', pg_temp.t(0))->>'reference';
+  perform pg_temp.link_login(c, 'sunsynk', 'p3d', null, '[{"id":990010332}]', pg_temp.t(0) + interval '5 minutes');
+  r := pg_temp.answer(ref, 'ok', pg_temp.t(0) + interval '10 minutes');
+  perform pg_temp.eq('P3b a relink dropped the bill''s plant: sent back', r->>'reason', 'stale');
+  perform pg_temp.eq('P3b ... no plan', pg_temp.st(c, pg_temp.t(1), 'state'), 'none');
 exception when others then perform pg_temp.ok('P3b runs', false, sqlerrm);
 end $$;
 

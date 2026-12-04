@@ -2,7 +2,8 @@
 -- moves billing.accounts.version. A checkout open at the time kept the old version, so its payment
 -- was refunded as stale and the owner had to pay again. A plant added changes nothing a bill bought
 -- (plan, interval, extra places, the bill's own plants); list_seen already leaves the version alone
--- for a plant found by the poller. Removals (unclaim, remove_login) and plan changes still move it.
+-- for a plant found by the poller. Removals (a relink that drops a plant, unclaim, remove_login) and
+-- plan changes still move it.
 -- Going back: both bodies in 0346.
 
 begin;
@@ -56,8 +57,11 @@ begin
      where x.id = l.id returning * into l;
   end if;
   seen := plants.list_seen(l.id, p_plants, p_at, 'relink');
-  -- no account version bump: a plant added changes nothing bought, so a checkout open now stays
-  -- good, as when the poller finds one (list_seen). SOLAR-776
+  -- a plant added changes nothing bought, so a checkout open now stays good (SOLAR-776); a relink
+  -- that took a plant away does change it, so the version moves and that payment goes back
+  if jsonb_array_length(coalesce(seen->'gone', '[]')) > 0 then
+    update billing.accounts set version = version + 1 where id = p_account;
+  end if;
   perform billing.log_event(p_account, p_at, p_actor, case when is_new then 'link_login' else 'relink_login' end,
                             jsonb_build_object('state', st.state),
                             jsonb_build_object('login', l.id, 'plants', seen->'plants'));
