@@ -11,6 +11,8 @@ begin
   if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
   st := billing.plan_link_status(l);
   if auth.uid() is not null then acc := billing.account_of(auth.uid(), false); end if;
+  -- theirs, its time over and a payment not answered yet: nothing said (plan_link_over)
+  if st = 'expired' and l.claimed_by = acc and billing.try_open(acc) then st := 'used'; end if;
   return jsonb_build_object('status', st, 'plan', l.plan,
     -- signed in: theirs already, or why it can't be used on this account
     'mine', case when acc is null then null when l.claimed_by = acc then 'yours'

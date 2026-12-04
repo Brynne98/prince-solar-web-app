@@ -236,6 +236,7 @@ create function billing.plan_link_told(p_account uuid)
 returns void language plpgsql security definer set search_path = billing, pg_temp as $$
 begin
   perform billing.lock_account(p_account);
+  if billing.try_open(p_account) then return; end if;      -- the payment decides what is said
   perform billing.plan_link_lapse(p_account);
   update billing.plan_links set told_at = clock_timestamp() where claimed_by = p_account and lapsed_at is not null and told_at is null;
 end $$;
@@ -299,27 +300,25 @@ end $$;
 -- and the claims past their end are marked, whoever never comes back
 create function billing.plan_link_names_trim(p_at timestamptz default now())
 returns int language plpgsql security definer set search_path = billing, pg_temp as $$
-declare n int;
+declare n int; ids uuid[];
 begin
   if not private.jobs_on() then return 0; end if;   -- a restored copy changes nothing (0339)
-  -- everything both updates may touch, in id order, before either (as every other that locks more than one)
-  perform 1 from billing.plan_links
-   where started_at is null
-     and ((claimed_at is not null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp())
-          or (name is not null and (cancelled_at < p_at - interval '90 days'
-                                    or cancelled_at is null and linked_plants is null and coalesce(lapsed_at, link_by, expires_at) < p_at - interval '90 days')))
-   order by id for update;
-  update billing.plan_links set lapsed_at = link_by, start_error = null where id in (
+  -- one anyone holds is left for tomorrow, so this job never waits for a row and can't be part of a deadlock.
+  -- Every other that changes more than one link holds its account, and changes that account's only
+  ids := array(
     select id from billing.plan_links
-     where claimed_at is not null and started_at is null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp()
-     order by id for update);
+     where started_at is null
+       and ((claimed_at is not null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp())
+            or (name is not null and (cancelled_at < p_at - interval '90 days'
+                                      or cancelled_at is null and linked_plants is null and coalesce(lapsed_at, link_by, expires_at) < p_at - interval '90 days')))
+     order by id for update skip locked);
+  update billing.plan_links set lapsed_at = link_by, start_error = null
+   where id = any (ids) and claimed_at is not null and cancelled_at is null and lapsed_at is null and linked_plants is null and link_by <= clock_timestamp();
   -- (linked in time and still to start: kept)
-  update billing.plan_links set name = null where id in (
-    select id from billing.plan_links
-     where name is not null and started_at is null
-       and (cancelled_at < p_at - interval '90 days'
-            or cancelled_at is null and linked_plants is null and coalesce(lapsed_at, link_by, expires_at) < p_at - interval '90 days')
-     order by id for update);
+  update billing.plan_links set name = null
+   where id = any (ids) and name is not null
+     and (cancelled_at < p_at - interval '90 days'
+          or cancelled_at is null and linked_plants is null and coalesce(lapsed_at, link_by, expires_at) < p_at - interval '90 days');
   get diagnostics n = row_count;
   return n;
 end $$;
@@ -387,6 +386,8 @@ begin
   if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
   st := billing.plan_link_status(l);
   if auth.uid() is not null then acc := billing.account_of(auth.uid(), false); end if;
+  -- theirs, its time over and a payment not answered yet: nothing said (plan_link_over)
+  if st = 'expired' and l.claimed_by = acc and billing.try_open(acc) then st := 'used'; end if;
   return jsonb_build_object('status', st, 'plan', l.plan,
     -- signed in: theirs already, or why it can't be used on this account
     'mine', case when acc is null then null when l.claimed_by = acc then 'yours'
@@ -432,6 +433,7 @@ begin
     insert into private.plan_link_misses (user_id) values (uid);
     r := 'unknown';
   elsif l.cancelled_at is not null then r := 'cancelled';
+  elsif billing.plan_link_status(l) = 'expired' and l.claimed_by = acc and billing.try_open(acc) then r := 'payment_open';
   elsif billing.plan_link_status(l) = 'expired' then r := 'expired';    -- it may have waited for another claim
   elsif l.claimed_by = acc then r := 'yours';
   elsif l.claimed_at is not null then r := 'used';

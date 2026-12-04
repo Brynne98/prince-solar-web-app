@@ -186,7 +186,14 @@ const races = {
   'linked just before the end, the job at the end: started, not lapsed': async () => {
     const a = person(), l = make(); sql(claim(a, l.t));
     soon(l.id);
-    is(await overlap(linkup(a), `select pg_sleep(2.2); select 'got:' || (billing.plan_link_names_trim() >= 0);`, 2500), 'true | true');
+    const f = session();
+    try {
+      f.send(`begin; ${linkup(a)} select 'f=' || 1;`); await said(f, 'f');
+      await wait(2200);
+      sql('select billing.plan_link_names_trim()');     // past the end: steps over the row that is being linked
+      f.end('commit;'); await f.done;
+      is(`${f.code}`, '0');
+    } finally { await f.stop(); }
     is(grants(a), '1'); is(status(l.id), 'used:true');
   },
   'the job marks the end while the inverter is linked: linked, no plan': async () => {
@@ -224,8 +231,8 @@ const races = {
       z.send(`begin; select 1 from billing.plan_links where id = '${lo}' for update; select 'z=' || 1;`); await said(z, 'z');
       o.send(`begin; select 'o=' || pg_backend_pid();`); const op = await said(o, 'o');
       o.send(`select 1 from billing.plan_links where id in ('${lo}', '${hi}') order by id for update; commit;`); await blocked(op);
-      j.send(`set enable_indexscan = off; set enable_bitmapscan = off; begin; select 'j=' || pg_backend_pid();`); const jp = await said(j, 'j');
-      j.send(`select billing.plan_link_names_trim(); commit;`); await blocked(jp);
+      j.send(`set enable_indexscan = off; set enable_bitmapscan = off; begin; select 'j=' || pg_backend_pid();`); await said(j, 'j');
+      j.send(`select billing.plan_link_names_trim(); select 'through=' || 1; commit;`); await said(j, 'through');   // past the held rows, no wait
       z.end('commit;'); j.end(''); o.end('');
       await Promise.all([z.done, j.done, o.done]);
       is(`${j.code} ${o.code} ${(j.err + o.err).includes('deadlock')}`, '0 0 false');
@@ -245,12 +252,34 @@ const races = {
       z.send(`begin; select 1 from billing.plan_links where id = '${lo}' for update; select 'z=' || 1;`); await said(z, 'z');
       o.send(`begin; ${as(a)} select 'o=' || pg_backend_pid();`); const op = await said(o, 'o');
       o.send(`select public.api_account_delete(); commit;`); await blocked(op);
-      j.send(`begin; select 'j=' || pg_backend_pid();`); const jp = await said(j, 'j');
-      j.send(`select billing.plan_link_names_trim(); commit;`); await blocked(jp);
+      j.send(`begin; select 'j=' || pg_backend_pid();`); await said(j, 'j');
+      j.send(`select billing.plan_link_names_trim(); select 'through=' || 1; commit;`); await said(j, 'through');   // past the held rows, no wait
       z.end('commit;'); j.end(''); o.end('');
       await Promise.all([z.done, j.done, o.done]);
       is(`${j.code} ${o.code} ${(j.err + o.err).includes('deadlock')}`, '0 0 false');
     } finally { await Promise.all([z.stop(), j.stop(), o.stop()]); }
+  },
+  // the payment has marked the newer claim and wants the older; the job has the older and meets the newer
+  'a payment ends claims while the name job runs: no deadlock, what it skips waits a day': async () => {
+    const a = person();
+    const lo = '00000000-0000-4000-8000-000000000003', hi = 'ffffffff-ffff-4fff-8fff-fffffffffffd';
+    for (const id of [lo, hi]) { links.push(id); sql(`${as(admin)} select public.admin_link_make('${id}', 'Race', 'home', 6, 7)`); }
+    sql(`update billing.plan_links set claimed_at = now() - interval '250 days', link_by = now() - interval '150 days', lapsed_at = now() - interval '150 days', claimed_by = ${acct(a)} where id = '${lo}';
+      update billing.plan_links set claimed_at = now() - interval '240 days', link_by = now() - interval '210 days', claimed_by = ${acct(a)} where id = '${hi}'; select 1`);
+    const p = session(), j = session();
+    try {
+      p.send(`begin; select billing.lock_account(${acct(a)}); select billing.plan_link_lapse(${acct(a)}, now() - interval '200 days'); select 'p=' || 1;`); await said(p, 'p');
+      j.send(`begin; select billing.plan_link_names_trim(); select 'j=' || 1;`);
+      await wait(700);                              // the old job is waiting for the newer by now; the new one is through
+      p.end(`select billing.plan_link_end(${acct(a)}, now() - interval '200 days', 'paid'); commit;`);
+      await wait(1500); j.end('commit;');
+      await Promise.all([p.done, j.done]);
+      is(`${p.code} ${j.code} ${(p.err + j.err).includes('deadlock')}`, '0 0 false');
+    } finally { await Promise.all([p.stop(), j.stop()]); }
+    is(sql(`select cancel_reason || (name is null) from billing.plan_links where id = '${lo}'`), 'paidtrue');
+    is(sql(`select name from billing.plan_links where id = '${hi}'`), 'Race');
+    sql('select billing.plan_link_names_trim()');
+    is(sql(`select name is null from billing.plan_links where id = '${hi}'`), 't');
   },
   // a third holds H; the owner's choice waits for it, then another account takes L and waits for H
   'plants chosen as the plan starts, another account choosing the same: no deadlock': async () => {
