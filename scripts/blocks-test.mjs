@@ -16,8 +16,14 @@
 //  11. the battery's own sign is kept: +500 W is batt_pos, -500 W batt_neg
 //  12. three-phase volts kept per leg
 //  13. poll_commit builds the blocks of the readings it saves
-//  14. the day check: blocks that match the inverter's counters pass; a counter twice the blocks fails
-//      the plant's admin alarm, with the figure named
+//  14. the day check: blocks that match the inverter's counters pass (no alarm row); a counter twice
+//      the blocks fails the plant's admin alarm, with the figure named
+//  15. a dead logger's repeats past the cap do not stop history taking over
+//  16. temperature-only history rows cover nothing; a block with no power reading has no kWh
+//  17. no block covers time not yet come
+//  18. within the raw readings' days a rebuild is the truth: a cap learned shorter cuts the block
+//  19. the plant's grid vote is the newest evidence's: an older On does not outvote a newer Off
+//  20. strings: repeats past the cap stop counting; the counter held over midnight is not today's
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -25,7 +31,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 14 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 20 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -244,8 +250,70 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   }
   const got = (pl) => must(sql(`select string_agg(figure || '=' || ours || '/' || theirs || '/' || flagged, ' ') from plants.day_checks where plant_id = ${pl}`), 'checks');
   const alarm = (pl) => must(sql(`select failing || ' ' || coalesce(detail->>'b790u pv', '') from private.job_checks where name = 'reading:${pl}'`), 'alarm');
-  check(/pv=24\/23\.9\d\/false/.test(got(P + 12)) && alarm(P + 12).startsWith('false'), '14. blocks that match the counters pass', [got(P + 12), alarm(P + 12)]);
+  check(/pv=24\/23\.9\d\/false/.test(got(P + 12)) && alarm(P + 12) === '', '14. blocks that match the counters pass, and get no alarm row', [got(P + 12), alarm(P + 12)]);
   check(/pv=24\/47\.9\d\/true/.test(got(P + 13)) && /^true 24 vs 47\.9\d$/.test(alarm(P + 13)), '14. a counter twice the blocks fails the alarm, figure named', [got(P + 13), alarm(P + 13)]);
+}
+
+// 15. a fresh upload at 10:00, its repeats to 10:15, history samples at 10:05 and 10:10
+{
+  const rows = [rd(P + 14, 'b790v', H, { pv_w: 1000, device_time: 'same' })];
+  for (let i = 1; i <= 15; i++) rows.push(rd(P + 14, 'b790v', H + i * 60, { pv_w: 1000, device_time: 'same', carried: true }));
+  putReadings(rows);
+  must(sql(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, pv_w) values (${P + 14}, 'b790v', ${H + 300}, 1000), (${P + 14}, 'b790v', ${H + 600}, 1000)`), 'history');
+  build(P + 14, H, H + 961);
+  const b = blocks(P + 14, 'b790v').filter((x) => x.ts >= H && x.ts < H + 900);
+  check(sum(b, 'covered_s') === 900, '15. past a dead logger\'s cap, history takes over', b.map((x) => x.covered_s));
+}
+
+// 16. temperature-only history rows at 11:00 and 11:05
+{
+  must(sql(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c) values (${P + 15}, 'b790w', ${H + 3600}, 40), (${P + 15}, 'b790w', ${H + 3900}, 42)`), 'history');
+  build(P + 15, H + 3600, H + 3901);
+  const b = blocks(P + 15, 'b790w');
+  check(b.length >= 1 && b.every((x) => x.covered_s === 0 && x.pv_wh === null) && b[0].ac_c_max === 40,
+    '16. temperature-only rows: no time covered, no kWh, temperature kept', b.map((x) => [x.covered_s, x.pv_wh, x.ac_c_max]));
+}
+
+// 17-18. the last hours (inside the raw readings' days)
+{
+  const now = Math.floor(Date.now() / 1000), t = now - (now % 300) - 7200;
+  const rows = [];
+  for (let x = t; x <= now - 60; x += 60) rows.push(rd(P + 16, 'b790x', x, { pv_w: 600 }));
+  putReadings(rows);
+  build(P + 16, t, now);
+  const b = blocks(P + 16, 'b790x'), after = Math.ceil(Date.now() / 1000);
+  check(b.length > 0 && b.every((x) => x.ts + x.covered_s <= after), '17. no block covers time not yet come', b.slice(-2).map((x) => [x.ts, x.covered_s, now]));
+  must(sql(`set session_replication_role = replica; delete from public.readings where plant_id = ${P + 16} and ts > ${t} and ts < ${t + 600}`), 'thin');
+  must(sql(`insert into plants.inverter_facts (sn, plant_id, live_cap_s, live_gaps) values ('b790x', ${P + 16}, 120, 60)`), 'facts');
+  build(P + 16, t, t + 601);
+  const c = blocks(P + 16, 'b790x').find((x) => x.ts === t);
+  check(c && c.covered_s === 120, '18. raw readings kept: the rebuild with a shorter cap stands', c);
+}
+
+// 19. two inverters: A's reading at 10:02 says On (230 V), B's newer reading at 10:04 says Off (dated 0 V)
+{
+  putReadings([rd(P + 17, 'b790y', H + 120, { grid_volt_v: 230 }), rd(P + 17, 'b790z', H + 240, { grid_volt_v: 0 }),
+    rd(P + 17, 'b790y', H + 300, { grid_volt_v: 230 }), rd(P + 17, 'b790z', H + 300, { grid_volt_v: 230 })]);
+  build(P + 17, H, H + 301);
+  const p = pblocks(P + 17).find((x) => x.ts === H) || {};
+  check(p.grid_off_s === 60, '19. a newer Off is not outvoted by an older On', p);
+}
+
+// 20. strings: an upload at 10:00 repeated each minute to 10:15; a row at 23:59 with yesterday's counter
+{
+  const rows = [], rr = [rd(P + 18, 'b790q2', H, { device_time: 'same' })];
+  rows.push(`(${H}, 'b790q2', 1, ${P + 18}, 300, 4, 1200, 5)`);
+  for (let i = 1; i <= 15; i++) { rows.push(`(${H + i * 60}, 'b790q2', 1, ${P + 18}, 300, 4, 1200, 5)`); rr.push(rd(P + 18, 'b790q2', H + i * 60, { device_time: 'same', carried: true })); }
+  const m = T0 + 86400 - 60;
+  rows.push(`(${m}, 'b790q2', 1, ${P + 18}, 300, 4, 1200, 9.5)`);
+  rr.push(rd(P + 18, 'b790q2', m, {}));
+  putReadings(rr);
+  must(sql(`set session_replication_role = replica; insert into public.strings (ts, sn, no, plant_id, volt_v, current_a, power_w, today_kwh) values ${rows.join(',')}`), 'strings');
+  build(P + 18, H, H + 961); build(P + 18, m, m + 1);
+  const st = JSON.parse(must(sql(`select json_agg(s order by ts) from plants.string_5m s where plant_id = ${P + 18}`), 'strings'));
+  const day = st.filter((x) => x.ts < H + 900), mid = st.find((x) => x.ts === T0 + 86400);
+  check(sum(day, 'covered_s') === 360, '20. string repeats past the cap stop counting', day.map((x) => x.covered_s));
+  check(mid && mid.covered_s === 300 && mid.today_kwh === null, '20. a counter held over midnight is not today\'s', mid);
 }
 
 clean();

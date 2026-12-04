@@ -47,18 +47,6 @@ begin
   insert into public.strings select * from _st on conflict do nothing;
   select count(*) into n_strings from _st;
 
-  -- SOLAR-790: the 5-minute blocks these readings touch, from each inverter's reading before. A
-  -- failed build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
-  for a in select r.plant_id, min(coalesce((select max(p.ts) from public.readings p
-                                               where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts)) as lo,
-                  max(r.ts) + 1 as hi
-             from _rd r group by r.plant_id order by r.plant_id loop
-    begin
-      perform plants.blocks_build(a.plant_id, a.lo, a.hi);
-    exception when others then
-      raise warning 'blocks_build % failed: %', a.plant_id, sqlerrm;
-    end;
-  end loop;
 
   for a in
     select (r->>'plant_id')::bigint as plant_id,
@@ -97,6 +85,19 @@ begin
   perform plants.tokens_saved(jsonb_build_array(jsonb_build_object('account', p_account, 'access', p_access, 'expires', p_expires)));
   -- The other logins that can see these plant_list were served this minute too.
   perform plants.logins_served(plant_list, array[p_account]);
+
+  -- SOLAR-790: the 5-minute blocks these readings touch, from each inverter's reading before; after
+  -- the inverter list is saved, so a new plant's first minute counts all its inverters. A failed
+  -- build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
+  begin
+    perform plants.blocks_build(x.plant_id, x.lo, x.hi)
+       from (select r.plant_id, min(coalesce((select max(p.ts) from public.readings p
+                                               where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts)) as lo,
+                    max(r.ts) + 1 as hi
+               from _rd r group by r.plant_id order by r.plant_id) x;
+  exception when others then
+    raise warning 'blocks_build failed: %', sqlerrm;
+  end;
 
   return jsonb_build_object(
     'readings', n_readings,

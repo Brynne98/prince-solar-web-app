@@ -11,8 +11,10 @@ AS $function$
 -- (solar + bought + battery out less home + sold + battery in: the losses, ours against the
 -- counters', 5% of what came in). A figure is flagged when it is off
 -- by over 5% and over 0.3 kWh (a small figure's percent says nothing). Grid per inverter is not
--- judged: an inverter's grid watts are its own current, its counter the plant's meter. Returns the
--- figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
+-- judged: an inverter's grid watts are its own current, its counter the plant's meter. Only days
+-- the blocks cover at least 95% are judged (a hole is the history refill's job, and a plant's link
+-- day starts mid-day); the rest are kept, unflagged, with what they cover. Fake plants (brand mock)
+-- are not checked: their counters never move. Returns the figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
 declare
   tz text := plants.tz(p_plant);
   d0 bigint := public.day_start_epoch_tz(p_day, plants.tz(p_plant));
@@ -22,6 +24,7 @@ declare
   scale double precision := public.q_grid_feed_scale(p_plant);
   n int;
 begin
+  if (select i.brand from plants.plant_info i where i.id = p_plant) = 'mock' then return 0; end if;
   delete from plants.day_checks where plant_id = p_plant and day = p_day;
   with b as (
     select sn, sum(covered_s) / (d1 - d0)::real as covered,
@@ -86,14 +89,15 @@ begin
   )
   insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, flagged)
   select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3),
-         abs(x.ours - x.theirs) > greatest(0.05 * case when x.figure = 'balance' then x.base else abs(x.theirs) end, 0.3)
+         x.covered >= 0.95 and abs(x.ours - x.theirs) > greatest(0.05 * case when x.figure = 'balance' then x.base else abs(x.theirs) end, 0.3)
     from (select inv.*, null::double precision as base from inv
           union all
           -- the balance's 5% is of everything that came in by the counters
           select pl.*, (select sum(pv) + sum(batt_out) + coalesce(sum(gin), 0) * scale from t) from pl) x;
   select count(*) into n from plants.day_checks where plant_id = p_plant and day = p_day and flagged;
-  -- the admin alarm follows the newest day checked
-  if not exists (select 1 from plants.day_checks where plant_id = p_plant and day > p_day) then
+  -- the admin alarm follows the newest day checked; a plant that never failed gets no row
+  if not exists (select 1 from plants.day_checks where plant_id = p_plant and day > p_day)
+     and (n > 0 or exists (select 1 from private.job_checks c where c.name = 'reading:' || p_plant)) then
     perform public.job_check_save(jsonb_build_array(jsonb_build_object(
       'name', 'reading:' || p_plant, 'failing', n > 0,
       'detail', (select jsonb_build_object('day', p_day) || coalesce(jsonb_object_agg(coalesce(nullif(d.sn, '') || ' ', '') || d.figure,

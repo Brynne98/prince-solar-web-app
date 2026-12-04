@@ -32,6 +32,12 @@ begin
   delete from history.lanes; delete from history.calls;
   if to_regclass('lt3.late') is not null then truncate lt3.late; end if;
   delete from private.history_delete_queue where plant_id >= 980000000 and plant_id < 990000000;
+  delete from plants.inverter_5m where plant_id >= 980000000 and plant_id < 990000000;
+  delete from plants.string_5m where plant_id >= 980000000 and plant_id < 990000000;
+  delete from plants.plant_5m where plant_id >= 980000000 and plant_id < 990000000;
+  delete from plants.inverter_facts where plant_id >= 980000000 and plant_id < 990000000;
+  delete from plants.day_checks where plant_id >= 980000000 and plant_id < 990000000;
+  delete from private.job_checks where name like 'reading:98%';
 end $$;
 
 create or replace function lt3.load(p jsonb) returns int language plpgsql as $$
