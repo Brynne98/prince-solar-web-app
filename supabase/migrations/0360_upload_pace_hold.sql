@@ -1,21 +1,22 @@
 -- SOLAR-785, Brynne's design point: loggers upload every 1, 2, 5, 10 minutes or other, so no fixed
 -- ~6 min hold. One shared rule for every reader that turns rows into time: a row holds to the next
--- row, at most its inverter's hold, the 95th percentile of its gaps between fresh uploads over the
--- last 6 h (gaps of 30 s to 1 h; a longer one is an outage), times 1.25, kept to 120-900 s. Fresh uploads: the
--- readings' device times, else the brand's history samples; 360 s (toMinutes' HOLD_S) with neither.
--- Not the stored upload_s (the smaller of the last two gaps: too short on a jittery logger).
---   private.upload_hold (new): the rule.
---   public.api_string_health, public.api_inverters: strings held by it.
---   private.grid_minutes: history samples held by it.
---   public.batt_sign_detect: the half hour needs 3 real rows with no gap over the hold (was 6 rows
---     and 10 min, which a 10-minute logger can't meet).
+-- row, at most its inverter's hold, the 95th percentile of its gaps over the last 6 h (gaps of 30 s
+-- to 1 h; a longer one is an outage), times 1.25, kept to 120-900 s; 360 s (toMinutes' HOLD_S) with
+-- under 5 gaps. Not the stored upload_s (the smaller of the last two gaps: too short on a jittery
+-- logger).
+--   private.upload_hold(p_plant, p_to, p_source 'live' | 'history') (new): the rule. 'live': gaps
+--     between fresh uploads (readings' device times); 'history': gaps between brand history samples.
+--   public.api_string_health, public.api_inverters: strings held by it ('live').
+--   private.grid_minutes: history samples held by it ('history').
+--   public.batt_sign_detect: the half hour needs 3 real rows with no gap over the hold ('live')
+--     (was 6 rows and 10 min, which a 10-minute logger can't meet).
 -- The history import's toMinutes takes the same rule (usualHold, invhistory.ts).
 -- Read time only; no stored row changes. Going back: the earlier bodies in 0352, 0353, 0355, 0357.
 
 begin;
 set local lock_timeout = '5s';
 
-CREATE OR REPLACE FUNCTION private.upload_hold(p_plant bigint, p_to bigint)
+CREATE OR REPLACE FUNCTION private.upload_hold(p_plant bigint, p_to bigint, p_source text DEFAULT 'live'::text)
  RETURNS TABLE(sn text, hold_s integer)
  LANGUAGE sql
  STABLE
@@ -24,29 +25,30 @@ AS $function$
   -- How long a row of each inverter holds, for every reader that turns rows into time (SOLAR-785):
   -- loggers upload every 1, 2, 5, 10 minutes or other, and some jitter (a 1-minute logger with a
   -- 6-minute gap now and then, or one switching between ~1 and ~2 minutes). The 95th percentile of
-  -- its gaps between fresh uploads in the 6 h before p_to (gaps of 30 s to 1 h; a longer one is an
-  -- outage, not the pace), times 1.25 for a late upload, kept to 120-900 s (a 30-s logger still fills
-  -- its own minute; no hold reaches past the readers' 15-minute look back).
-  -- Fresh uploads: the readings' device times; with under 5 such gaps, the brand's history samples
-  -- (a plant read only from history); with neither, 360 s (toMinutes' HOLD_S). A row then holds to
-  -- the next one, at most this long, so a real outage gap is not filled.
+  -- its gaps in the 6 h before p_to (gaps of 30 s to 1 h; a longer one is an outage, not the pace),
+  -- times 1.25 for a late one, kept to 120-900 s (a 30-s logger still fills its own minute; no hold
+  -- reaches past the readers' 15-minute look back). 360 s (toMinutes' HOLD_S) with under 5 gaps.
+  -- p_source: 'live', the gaps between fresh uploads (the readings' device times), for rows the
+  -- poller writes; 'history', the gaps between the brand's history samples. A row then holds to the
+  -- next one, at most this long, so a real outage gap is not filled.
   with g as (
-    select 1 as src, x.sn, x.t - lag(x.t) over (partition by x.sn order by x.t) as gap
+    select x.sn, x.t - lag(x.t) over (partition by x.sn order by x.t) as gap
       from (select distinct r.sn, extract(epoch from r.device_time::timestamp)::bigint as t
               from public.readings r
-             where r.plant_id = p_plant and r.ts >= p_to - 21600 and r.ts < p_to
+             where p_source = 'live'
+               and r.plant_id = p_plant and r.ts >= p_to - 21600 and r.ts < p_to
                and r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$') x
     union all
-    select 2, h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts)
+    select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts)
       from public.inverter_history h
-     where h.plant_id = p_plant and h.ts >= p_to - 21600 and h.ts < p_to
+     where p_source = 'history'
+       and h.plant_id = p_plant and h.ts >= p_to - 21600 and h.ts < p_to
   ),
   m as (
-    select g.sn, g.src, count(*) as n, percentile_cont(0.95) within group (order by g.gap) as p95
-      from g where g.gap between 30 and 3600 group by g.sn, g.src
+    select g.sn, least(greatest(round(1.25 * percentile_cont(0.95) within group (order by g.gap)), 120), 900)::integer as hold_s
+      from g where g.gap between 30 and 3600 group by g.sn having count(*) >= 5
   )
-  select s.sn, coalesce((select least(greatest(round(1.25 * m.p95), 120), 900)::integer from m
-                          where m.sn = s.sn and m.n >= 5 order by m.src limit 1), 360)
+  select s.sn, coalesce((select m.hold_s from m where m.sn = s.sn), 360)
     from (select i.sn from plants.inverter_info i where i.plant_id = p_plant union select m.sn from m) s
 $function$;
 
@@ -63,7 +65,7 @@ AS $function$
            extract(epoch from now())::bigint as nw
   ),
   w as (select greatest((select nw from t) - (select t0 from t), 60) as len),
-  hold as materialized (select h.sn, h.hold_s from private.upload_hold((select id from pl), (select nw from t)) h),
+  hold as materialized (select h.sn, h.hold_s from private.upload_hold((select id from pl), (select nw from t), 'live') h),
   days as (
     select g as k, public.day_start_epoch_tz(public.today_tz((select tz from z)) - g, (select tz from z)) as d0
       from generate_series(0, 14) g
@@ -193,7 +195,7 @@ begin
                            order by rd.ts desc limit 1) x
      where i.plant_id = v_plant
   ),
-  hold as materialized (select h.sn, h.hold_s from private.upload_hold(v_plant, v_ts + 1) h),   -- once, not per inverter
+  hold as materialized (select h.sn, h.hold_s from private.upload_hold(v_plant, v_ts + 1, 'live') h),   -- once, not per inverter
   st as (
     select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w, 'voltage', s.volt_v, 'current', s.current_a,
              'today', case when r.is_today and s.ts >= v_glo then s.today_kwh end) order by s.no) as strings
@@ -295,7 +297,7 @@ AS $function$
   ),
   -- how long each inverter's sample holds: the one shared rule (upload_hold)
   -- (materialized: read only when there are samples, and once)
-  hh as materialized (select u.sn, u.hold_s::bigint as hold from private.upload_hold(p_plant, p_to) u),
+  hh as materialized (select u.sn, u.hold_s::bigint as hold from private.upload_hold(p_plant, p_to, 'history') u),
   hist as (
     -- a history sample holds each minute up to the next sample of its inverter, as toMinutes
     -- does (minute m takes the newest sample at or before m*60+59, under the hold older): samples
@@ -422,7 +424,7 @@ begin
        and batt_soc between 1 and 100
        and batt_power_w is not null
   ),
-  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint) u),
+  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint, 'live') u),
   r1 as (
     select sn, ts, batt_soc, batt_power_w, gap,
            count(*) filter (where ch) over (partition by sn order by ts rows unbounded preceding) as k

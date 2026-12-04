@@ -44,7 +44,7 @@ AS $function$
   ),
   -- how long each inverter's sample holds: the one shared rule (upload_hold)
   -- (materialized: read only when there are samples, and once)
-  hh as materialized (select u.sn, u.hold_s::bigint as hold from private.upload_hold(p_plant, p_to) u),
+  hh as materialized (select u.sn, u.hold_s::bigint as hold from private.upload_hold(p_plant, p_to, 'history') u),
   hist as (
     -- a history sample holds each minute up to the next sample of its inverter, as toMinutes
     -- does (minute m takes the newest sample at or before m*60+59, under the hold older): samples

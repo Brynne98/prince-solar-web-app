@@ -48,7 +48,7 @@ begin
        and batt_soc between 1 and 100
        and batt_power_w is not null
   ),
-  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint) u),
+  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint, 'live') u),
   r1 as (
     select sn, ts, batt_soc, batt_power_w, gap,
            count(*) filter (where ch) over (partition by sn order by ts rows unbounded preceding) as k
