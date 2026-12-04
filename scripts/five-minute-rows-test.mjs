@@ -1,24 +1,27 @@
 #!/usr/bin/env node
-// SOLAR-785: a row is not a minute. An inverter that uploads every 5 minutes leaves a strings row
-// every ~5 minutes, and a 5-minute slot of agg_minute can hold fewer than 5 minutes. LOCAL database
-// only, at the newest migration (STATE_DB_URL, local-db.mjs). One made-up plant:
-//   1. the string check's kWh: one string at 1,200 W with a row every 300 s today counts each row
-//      for the time to the next one (at most 360 s), so it reads 1.2 kW x the hours, not a fifth
+// SOLAR-785: a row is not a minute. Loggers upload every 1, 2, 5, 10 minutes or other, and leave a
+// strings row that often; a 5-minute slot of agg_minute can hold fewer than 5 minutes. LOCAL
+// database only, at the newest migration (STATE_DB_URL, local-db.mjs). One made-up plant with four
+// inverters uploading every 1, 2, 5 and 10 minutes (their readings' device times say so):
+//   1. the string check's kWh: each inverter's string at 1,200 W counts each row for the time to the
+//      next one, at most its usual gap x 1.5, so each reads 1.2 kW x the hours
 //   2. the day's flows: a slot with 2 minutes at 1,000 W counts 2 minutes, not 5
 //   3. Equipment's inverter list: the newest reading is a minute with no strings row (a skipped
-//      upload); the strings of the upload 3 minutes before still show
+//      upload); each inverter's strings of its last upload still show
+//   4. a 10-minute logger's strings 8 min old still show; 20 min old (over its usual gap x 1.5) don't
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO, psql } from './local-db.mjs';
 
-const P = 785000001, SN = 'fm785', TZ = 'Africa/Johannesburg';
+const P = 785000001, SN = 'fm785', TZ = 'Africa/Johannesburg', PACES = [1, 2, 5, 10];
+const sn = (c) => `${SN}-${c}`;
 const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.strings where plant_id = ${P}; delete from public.readings where plant_id = ${P};
-    delete from public.agg_minute where plant_id = ${P}; delete from private.inverters where sn = '${SN}';
+    delete from public.agg_minute where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -36,15 +39,20 @@ made.push(...must(sql(`select t || '_d' || to_char(d, 'YYYYMMDD') from (
 const t0 = Number(must(sql(`select public.day_start_epoch_tz(public.today_tz('${TZ}'), '${TZ}')`), 't0'));
 const now = Math.floor(Date.now() / 1000);
 if (now - t0 < 1800) { console.log('skip  under 30 min since local midnight: run again later'); clean(); process.exit(0); }
-const last = t0 + Math.floor((now - t0 - 60) / 300) * 300; // the newest 5-minute row, a minute or more ago
+// each pace's newest row, a minute or more ago
+const last = (c) => t0 + Math.floor((now - t0 - 60) / (c * 60)) * (c * 60);
 const nowMin = now - (now % 60);
+const h0 = t0 - 6 * 3600; // readings from 6 h before midnight, so each pace has its gaps to measure
 must(sql(`
   set session_replication_role = replica; -- made-up plant: past the guard that drops rows of a plant nobody has
-  insert into private.inverters (sn, plant_id) values ('${SN}', ${P});
+  insert into private.inverters (sn, plant_id) select '${SN}-' || c, ${P} from unnest(array[${PACES}]) c;
   insert into public.strings (ts, sn, no, volt_v, current_a, power_w, plant_id)
-  select m, '${SN}', 1, 300, 4, 1200, ${P} from generate_series(${t0}, ${last}, 300) m;
-  -- a reading every minute (carried between uploads), up to this minute
-  insert into public.readings (ts, sn, plant_id, pv_w) select m, '${SN}', ${P}, 1200 from generate_series(${t0}, ${nowMin}, 60) m;
+  select m, '${SN}-' || c, 1, 300, 4, 1200, ${P} from unnest(array[${PACES}]) c, generate_series(${t0}, ${nowMin}, c * 60) m
+   where m <= ${t0} + (${now} - ${t0} - 60) / (c * 60) * (c * 60);
+  -- a reading every minute (carried between uploads), up to this minute; its device time is the last upload's
+  insert into public.readings (ts, sn, plant_id, pv_w, device_time)
+  select m, '${SN}-' || c, ${P}, 1200, to_char(to_timestamp(${h0} + (m - ${h0}) / (c * 60) * (c * 60)) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+    from unnest(array[${PACES}]) c, generate_series(${h0}, ${nowMin}, 60) m;
   -- yesterday 10:00: one slot with 2 minutes, the next with all 5, all solar going to the home
   insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w)
   select ${t0} - 14 * 3600 + m * 60, ${P}, 1000, 1000, 0, 0 from unnest(array[0, 1, 5, 6, 7, 8, 9]) m;`), 'setup');
@@ -53,9 +61,12 @@ must(sql(`
 const sh = body('public/api_string_health.sql').split('$function$')[1].trim().replace(/;$/, '')
   .replace('public.my_plant(p_plant)', `${P}::bigint`).replace('public.plant_tz((select id from pl))', `'${TZ}'::text`);
 if (!sh.includes(`${P}::bigint`) || !sh.includes(`'${TZ}'`)) { console.error('api_string_health changed shape: fix this test'); clean(); process.exit(1); }
-const got = Number(JSON.parse(must(sql(sh), 'string check')).todayKwh);
-const want = 1.2 * (last - t0 + Math.min(now - last, 360)) / 3600;
-check(Math.abs(got - want) <= Math.max(0.02, want * 0.01), `string kWh today ${got.toFixed(2)}, held rows say ${want.toFixed(2)}`);
+const health = JSON.parse(must(sql(sh), 'string check'));
+for (const c of PACES) {
+  const got = Number(health.inverters.find((i) => i.sn === sn(c)).strings[0].todayKwh);
+  const want = 1.2 * (last(c) - t0 + Math.min(now - last(c), 1.5 * c * 60)) / 3600;
+  check(Math.abs(got - want) <= Math.max(0.02, want * 0.01), `every ${c} min: string kWh today ${got.toFixed(2)}, held rows say ${want.toFixed(2)}`);
+}
 
 // 2. the flows of yesterday: 7 minutes at 1 kW = 0.117 kWh solar to home
 const yday = must(sql(`select public.today_tz('${TZ}') - 1`), 'yesterday');
@@ -66,9 +77,22 @@ check(f && Math.abs(f[0] - 7 / 60) < 0.001, `solar to home ${f && f[0].toFixed(3
 const inv = body('public/api_inverters.sql').replace(/CREATE OR REPLACE FUNCTION public\.api_inverters\([^)]*\)/, 'CREATE FUNCTION pg_temp.inv785()')
   .replace('public.my_plant(p_plant)', `${P}::bigint`);
 if (!inv.includes('pg_temp.inv785()') || !inv.includes(`${P}::bigint`)) { console.error('api_inverters changed shape: fix this test'); clean(); process.exit(1); }
-const list = JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'inverter list').split('\n').at(-1));
-const st = list[0] && list[0].pv.strings;
-check(nowMin > last && st && st.length === 1 && st[0].power === 1200, `strings on a minute with no strings row: ${JSON.stringify(st)}`);
+const listed = () => JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'inverter list').split('\n').at(-1));
+for (const i of listed()) {
+  const st = i.pv.strings;
+  check(st.length === 1 && st[0].power === 1200, `${i.sn}: strings shown ${nowMin - Math.max(...PACES.map((c) => i.sn === sn(c) ? last(c) : 0))} s after its last upload`);
+}
+
+// 4. the 10-minute logger's last upload 8 min back: still shown (its hold is 15 min, not 6);
+//    20 min back: not shown, an outage
+const lastAt = (age) => must(sql(`set session_replication_role = replica;
+  delete from public.strings where plant_id = ${P} and sn = '${sn(10)}' and ts >= ${nowMin} - ${age};
+  insert into public.strings (ts, sn, no, volt_v, current_a, power_w, plant_id) values (${nowMin} - ${age}, '${sn(10)}', 1, 300, 4, 1200, ${P});`), 'move');
+lastAt(480);
+check(listed().find((i) => i.sn === sn(10)).pv.strings.length === 1, 'every 10 min, last strings 8 min old: shown');
+lastAt(1200);
+const ten = listed().find((i) => i.sn === sn(10));
+check(ten.pv.strings.length === 0, `every 10 min, last strings over 20 min old: none shown (${JSON.stringify(ten.pv.strings)})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

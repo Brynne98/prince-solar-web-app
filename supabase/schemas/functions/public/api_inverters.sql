@@ -42,11 +42,12 @@ begin
   st as (
     select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w, 'voltage', s.volt_v, 'current', s.current_a,
              'today', case when r.is_today and s.ts >= v_glo then s.today_kwh end) order by s.no) as strings
-      -- the inverter's newest strings at or before its row, at most 360 s older: a 5-minute
-      -- uploader's skipped minutes have a reading but no strings row (SOLAR-785)
+      -- the inverter's newest strings at or before its row, at most its usual upload gap older
+      -- (upload_hold): a slow logger's skipped minutes have a reading but no strings row (SOLAR-785)
       from r cross join lateral (select max(x.ts) as ts from public.strings x
                                   where x.plant_id = v_plant and x.sn = r.sn and x.ts >= v_from and x.ts <= v_ts
-                                    and x.ts <= r.ts and x.ts >= r.ts - 360) l
+                                    and x.ts <= r.ts
+                                    and x.ts >= r.ts - coalesce((select h.hold_s from private.upload_hold(v_plant, v_ts + 1) h where h.sn = r.sn), 360)) l
       join public.strings s on s.plant_id = v_plant and s.sn = r.sn and s.ts = l.ts
      where s.ts >= v_from and s.ts <= v_ts
      group by s.sn

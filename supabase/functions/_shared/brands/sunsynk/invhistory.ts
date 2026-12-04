@@ -287,17 +287,34 @@ export function historyRows(t: Extras, clock: DayClock) {
   return [...byT.values()];
 }
 
-/** Longest the last upload is trusted for: a 5-minute logger plus slack. */
+/** How long a sample holds when its series has under 5 usable gaps to measure: a 5-minute logger plus slack. */
 export const HOLD_S = 360;
+
+/**
+ * How long a series' samples hold (SOLAR-785): loggers upload every 1, 2, 5, 10 minutes or other.
+ * The median of its gaps of 30 s to 1 h, times 1.5 for a late sample; a longer gap is an outage
+ * and stays empty. HOLD_S with under 5 such gaps.
+ */
+export function usualHold(samples: Sample[] | null): number {
+  const gaps: number[] = [];
+  for (let i = 1; i < (samples?.length ?? 0); i++) {
+    const g = samples![i].t - samples![i - 1].t;
+    if (g >= 30 && g <= 3600) gaps.push(g);
+  }
+  if (gaps.length < 5) return HOLD_S;
+  gaps.sort((x, y) => x - y);
+  const h = gaps.length >> 1;
+  return Math.round(1.5 * (gaps.length % 2 ? gaps[h] : (gaps[h - 1] + gaps[h]) / 2));
+}
 
 /**
  * Samples (seconds since the day's start) -> per-minute values, `minutes` of them (1440, or
  * 1380 / 1500 on a day the clocks change). Minute m takes the last sample at or before its end
- * (m*60+59) that is no older than HOLD_S, else null. Minutes before the day's first sample take it
- * when it lands within HOLD_S of the day's start: a 5-minute logger's first upload lands at ~00:04,
+ * (m*60+59) that is no older than the series' usual hold (usualHold), else null. Minutes before the
+ * day's first sample take it when it lands within the hold of the day's start: a 5-minute logger's first upload lands at ~00:04,
  * and the day before's last one is in that day's answer (SOLAR-789).
  */
-export function toMinutes(samples: Sample[] | null, holdS = HOLD_S, minutes = 1440): (number | null)[] {
+export function toMinutes(samples: Sample[] | null, holdS = usualHold(samples), minutes = 1440): (number | null)[] {
   const out: (number | null)[] = new Array(minutes).fill(null);
   if (!samples || !samples.length) return out;
   let j = 0;
@@ -326,10 +343,10 @@ export function plantSpine(days: InverterDay[], clock: DayClock, positiveMeans: 
   // wall-clock sample times -> seconds since the day's start, right across a clock change (SOLAR-686 H20)
   const el = (xs: Sample[] | null) => xs && xs.map((s) => ({ t: clock.at(s.t) - clock.start, v: s.v })).sort((a, b) => a.t - b.t);
   const per = days.map((d) => ({
-    pv: toMinutes(el(d.pv), HOLD_S, minutes), grid: toMinutes(el(d.grid), HOLD_S, minutes),
-    load: toMinutes(el(d.load), HOLD_S, minutes), soc: toMinutes(el(d.soc), HOLD_S, minutes),
+    pv: toMinutes(el(d.pv), undefined, minutes), grid: toMinutes(el(d.grid), undefined, minutes),
+    load: toMinutes(el(d.load), undefined, minutes), soc: toMinutes(el(d.soc), undefined, minutes),
     // + = charging, as stored
-    batt: toMinutes(el(d.batt ?? null), HOLD_S, minutes).map((v) => (v == null ? null : sign * v)),
+    batt: toMinutes(el(d.batt ?? null), undefined, minutes).map((v) => (v == null ? null : sign * v)),
   }));
   const rows = new Map<number, SpineRow>();
   for (let m = 0; m < minutes; m++) {
