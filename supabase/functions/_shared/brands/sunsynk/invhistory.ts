@@ -16,8 +16,9 @@
 //                                        calls, `column` takes one token. A 15-string
 //                                        inverter uploading every ~67 s times out
 //                                        SunSynk's backend here (sticky 504, 2026-09-13).
-//   battery power is NOT in history; it comes from the balance: batt = pv + grid − load
-//   (+ charging), the same identity the poller uses for derived load (0033).
+//   battery power is NOT in the official history. The web host's P-bat (SOLAR-612, id 20) is;
+//   without it the balance stands in: batt = pv + grid − load (+ charging), which counts the
+//   inverter's own losses as charging (SOLAR-787), so those minutes are marked batt_calc.
 //
 // Four calls per inverter per day, six when P-pv is empty (date/edate do not span days).
 //
@@ -114,6 +115,15 @@ function seriesLike(m: SeriesMap, ...needles: string[]): Sample[] | null {
   return null;
 }
 
+/**
+ * A power series out of one endpoint's answer: the P- label first, then the bare names. Never
+ * F-grid / F-load (Hz) or a V- / I- series, whatever SunSynk names the power one (SOLAR-787).
+ */
+export function spineSeries(m: SeriesMap, kind: "grid" | "load"): Sample[] | null {
+  const power = new Map([...m].filter(([label]) => !/^[fvi]-|hz|freq/.test(label)));
+  return seriesLike(power, `p-${kind}`, "pac", kind);
+}
+
 /** PV power = Σ over strings of V×I, aligned on identical sample times. */
 export function pvFromStrings(m: SeriesMap): Sample[] | null {
   const byT = new Map<number, number>();
@@ -140,6 +150,8 @@ export type InverterDay = {
   /** history endpoints that were asked for and did not answer (0044: a backfill day banks only when 0) */
   failed: number;
   pv: Sample[] | null; grid: Sample[] | null; load: Sample[] | null; soc: Sample[] | null;
+  /** SunSynk's own battery power (web host only), in the firmware's sign; null when not given */
+  batt: Sample[] | null;
   /** extra series from the same output/day and grid/day calls; opportunistic, never counted in `failed` */
   acTemp: Sample[] | null; dcTemp: Sample[] | null; vac: Sample[] | null; fac: Sample[] | null; gridFac: Sample[] | null;
   /** raw labels seen per endpoint, for the dry-run report */
@@ -148,10 +160,10 @@ export type InverterDay = {
 
 /**
  * Web-host catalogue ids (`/inverter/params`, devType 2): 16 SOC, 23 P-grid, 24 F-grid,
- * 21 P-load, 518 P-pv, 77 AC TEMP, 67 V-ac-1, 60 F-ac. No DC TEMP: T-inv, t_pv, t_ctrl
+ * 21 P-load, 518 P-pv, 77 AC TEMP, 67 V-ac-1, 60 F-ac, 20 P-bat (sign per firmware). No DC TEMP: T-inv, t_pv, t_ctrl
  * and t_chg all read 0 on 538820 (20 Nov 2026), so DC stays with the official reads.
  */
-export const WEB_DAY_PARAMS = "16,23,24,21,518,77,67,60";
+export const WEB_DAY_PARAMS = "16,23,24,21,518,77,67,60,20";
 export const webDayPath = (sn: string, day: string) =>
   `/inverter/${sn}/day?lan=en&date=${day}&edate=${day}&params=${WEB_DAY_PARAMS}`;
 
@@ -165,7 +177,7 @@ export async function webInverterDay(acc: Account, sn: string, day: string): Pro
   const soc = seriesLike(m, "soc"), grid = seriesLike(m, "p-grid"), load = seriesLike(m, "p-load"), pv = seriesLike(m, "p-pv");
   if (!soc || !grid || !load || !pv) return null;
   return {
-    sn, failed: 0, soc, grid, load, pv,
+    sn, failed: 0, soc, grid, load, pv, batt: seriesLike(m, "p-bat"),
     acTemp: seriesLike(m, "ac temp"), dcTemp: null,
     vac: seriesLike(m, "v-ac-1"), fac: seriesLike(m, "f-ac"), gridFac: seriesLike(m, "f-grid"),
     labels: { web: [...m.keys()] },
@@ -200,17 +212,19 @@ export async function fetchInverterDay(acc: Account, sn: string, day: string, we
     await fetchAll(stringPaths(sn, day));
     pv = pvFromStrings(new Map([...parsed.input_v, ...parsed.input_i]));
   }
-  // A rejection counts only if it cost a series: strings that filled in for a
-  // rejected P-pv are fine; a rejected fallback with no P-pv is not.
-  const failed = ["battery", "grid", "load"].filter((k) => rejected.has(k)).length
-    + (pv == null && (rejected.has("pv") || rejected.has("input_v") || rejected.has("input_i")) ? 1 : 0);
+  // A series that did not come back counts, whether the call failed or answered empty
+  // (SOLAR-787): an empty answer banked as done would leave the day with holes for good.
+  // Strings that filled in for a rejected P-pv are fine. SoC counts only when its call
+  // failed: a plant with no battery has none.
+  const grid = spineSeries(parsed.grid, "grid"), load = spineSeries(parsed.load, "load");
+  const failed = (rejected.has("battery") ? 1 : 0) + [grid, load, pv].filter((x) => !x).length;
   return {
     sn,
     failed,
     soc: seriesLike(parsed.battery, "soc"),
-    grid: seriesLike(parsed.grid, "p-grid", "pac", "grid"),
-    load: seriesLike(parsed.load, "p-load", "pac", "load"),
+    grid, load,
     pv,
+    batt: null,
     ...extrasOf(parsed.pv, parsed.grid),
     labels,
   };
@@ -283,36 +297,64 @@ export function toMinutes(samples: Sample[] | null, holdS = HOLD_S, minutes = 14
   return out;
 }
 
+/** Below this a minute says nothing about which way the battery runs (no deadband on what is stored). */
+const SIGN_W = 200;
+
+/**
+ * +1 when the inverter's P-bat reads charging as positive, -1 when discharging is, null when the
+ * day never shows (P-bat and the inverter's own balance both past SIGN_W in the same minute).
+ * Firmware differs (API.md), so each inverter-day decides by the majority of such minutes.
+ */
+export function battSign(batt: (number | null)[], bal: (number | null)[]): 1 | -1 | null {
+  let same = 0, opposite = 0;
+  for (let m = 0; m < batt.length; m++) {
+    const b = batt[m], x = bal[m];
+    if (b == null || x == null || Math.abs(b) < SIGN_W || Math.abs(x) < SIGN_W) continue;
+    if ((b > 0) === (x > 0)) same++; else opposite++;
+  }
+  return same === opposite ? null : same > opposite ? 1 : -1;
+}
+
 /**
  * The plant spine for a day: per minute, sums across inverters (null when any
  * inverter lacks that series that minute — a partial sum is worse than a hole),
- * SoC averaged over inverters reporting > 0, battery from the balance.
+ * SoC averaged over inverters reporting > 0. Battery: the sum of each inverter's own
+ * P-bat when every inverter has it that minute, else the balance, marked batt_calc.
  * Keyed by epoch ts = dayStart + minute*60.
  */
 export function plantSpine(days: InverterDay[], clock: DayClock): Map<number, SpineRow> {
   const minutes = (clock.end - clock.start) / 60;
   // wall-clock sample times -> seconds since the day's start, right across a clock change (SOLAR-686 H20)
   const el = (xs: Sample[] | null) => xs && xs.map((s) => ({ t: clock.at(s.t) - clock.start, v: s.v })).sort((a, b) => a.t - b.t);
-  const per = days.map((d) => ({
-    pv: toMinutes(el(d.pv), HOLD_S, minutes), grid: toMinutes(el(d.grid), HOLD_S, minutes),
-    load: toMinutes(el(d.load), HOLD_S, minutes), soc: toMinutes(el(d.soc), HOLD_S, minutes),
-  }));
+  const per = days.map((d) => {
+    const p = {
+      pv: toMinutes(el(d.pv), HOLD_S, minutes), grid: toMinutes(el(d.grid), HOLD_S, minutes),
+      load: toMinutes(el(d.load), HOLD_S, minutes), soc: toMinutes(el(d.soc), HOLD_S, minutes),
+      batt: toMinutes(el(d.batt ?? null), HOLD_S, minutes),
+    };
+    const bal = p.pv.map((v, m) => v == null || p.grid[m] == null || p.load[m] == null ? null : v + p.grid[m]! - p.load[m]!);
+    const sign = battSign(p.batt, bal);
+    // + = charging, as stored; an inverter whose sign can't be told has no P-bat that day
+    return { ...p, batt: p.batt.map((v) => (v == null || sign == null ? null : sign * v)) };
+  });
   const rows = new Map<number, SpineRow>();
   for (let m = 0; m < minutes; m++) {
-    const sum = (k: "pv" | "grid" | "load") => {
+    const sum = (k: "pv" | "grid" | "load" | "batt") => {
       let s = 0;
       for (const p of per) { const v = p[k][m]; if (v == null) return null; s += v; }
       return s;
     };
-    const pv = sum("pv"), grid = sum("grid"), load = sum("load");
+    const pv = sum("pv"), grid = sum("grid"), load = sum("load"), batt = sum("batt");
     const socs = per.map((p) => p.soc[m]).filter((v): v is number => v != null && v > 0);
     const soc = socs.length ? socs.reduce((a, b) => a + b, 0) / socs.length : null;
     if (pv == null && grid == null && load == null && soc == null) continue;
+    const bal = pv == null || grid == null || load == null ? null : pv + grid - load;
     rows.set(clock.start + m * 60, {
       pv_w: pv == null ? null : Math.round(pv),
       grid_w: grid == null ? null : Math.round(grid),
       load_w: load == null ? null : Math.round(load),
-      batt_w: pv == null || grid == null || load == null ? null : Math.round(pv + grid - load),
+      batt_w: batt != null ? Math.round(batt) : bal == null ? null : Math.round(bal),
+      batt_calc: batt == null && bal != null,
       soc: soc == null ? null : Math.round(soc),
     });
   }

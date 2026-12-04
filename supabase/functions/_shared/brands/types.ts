@@ -152,6 +152,8 @@ export interface Brand {
 /** One minute of the plant from its inverters' history (all of them summed). */
 export type SpineRow = {
   pv_w: number | null; load_w: number | null; batt_w: number | null; grid_w: number | null; soc: number | null;
+  /** batt_w is worked out from the balance (pv + grid - load), not the brand's own reading (SOLAR-787) */
+  batt_calc: boolean;
 };
 /** How the brand's plant feed scales against our own sums. */
 export type FeedScale = { pv: number; batt: number; grid: number; load: number };

@@ -366,9 +366,10 @@ the same second, so there is no single-call shortcut on this key.
 
 **What this means**
 
-- Battery power history stays derived: `batt = pv + grid − load` from the four
-  history series, or the plant feed's Battery series while the cloud still has it.
-  Nothing in the sweep changes that.
+- Battery power history: the web host's P-bat (id 20, in the same one call) since SOLAR-787,
+  its sign learnt per inverter-day. Without it (official host, days the web host no longer
+  keeps) it stays `batt = pv + grid − load`, which counts inverter losses as charging; those
+  minutes carry `agg_minute.batt_calc = true`.
 - New and free with the four calls we already make: inverter **AC/DC temperature**,
   **AC voltage/current/frequency** (per inverter, minute-ish), and **load kWh
   today/cumulative** at sample resolution. Alert-grade voltage/frequency history

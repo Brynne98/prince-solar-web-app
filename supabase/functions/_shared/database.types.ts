@@ -22,14 +22,14 @@ export type Database = {
                   ]
                 },"agg_minute": {
                   Row: {
-                    "batt_w": number | null,"grid_w": number | null,"load_w": number | null,"plant_id": number,"pv_w": number | null,"soc": number | null,"source": string | null,"ts": number
+                    "batt_calc": boolean | null,"batt_w": number | null,"grid_w": number | null,"load_w": number | null,"plant_id": number,"pv_w": number | null,"soc": number | null,"source": string | null,"ts": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "batt_w"?: number | null,"grid_w"?: number | null,"load_w"?: number | null,"plant_id": number,"pv_w"?: number | null,"soc"?: number | null,"source"?: string | null,"ts": number
+                    "batt_calc"?: boolean | null,"batt_w"?: number | null,"grid_w"?: number | null,"load_w"?: number | null,"plant_id": number,"pv_w"?: number | null,"soc"?: number | null,"source"?: string | null,"ts": number
                   }
                   Update: {
-                    "batt_w"?: number | null,"grid_w"?: number | null,"load_w"?: number | null,"plant_id"?: number,"pv_w"?: number | null,"soc"?: number | null,"source"?: string | null,"ts"?: number
+                    "batt_calc"?: boolean | null,"batt_w"?: number | null,"grid_w"?: number | null,"load_w"?: number | null,"plant_id"?: number,"pv_w"?: number | null,"soc"?: number | null,"source"?: string | null,"ts"?: number
                   }
                   Relationships: [
                     
