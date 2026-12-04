@@ -36,13 +36,13 @@ begin
     left join lateral (
       select min(g.gap)::integer as s
         from (select extract(epoch from (d.dt - lead(d.dt) over (order by d.dt desc))) as gap
-                from (select distinct t.device_time::timestamp as dt
+                from (select distinct private.device_ts(t.device_time) as dt
                         from (select r.device_time
                                 from public.readings r
                                where r.sn = i.sn and r.ts > v_floor
                                order by r.ts desc
                                limit 20) t
-                       where t.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+                       where private.device_ts(t.device_time) is not null
                        order by 1 desc
                        limit 3) d) g
        where g.gap is not null

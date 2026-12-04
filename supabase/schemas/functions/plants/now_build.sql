@@ -66,8 +66,7 @@ begin
                    coalesce(mi.ord, 9999) as ord, max(x.ts) over () as top
               from plants.inverter_info i
               left join lateral (
-                select case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                            then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev,
+                select extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint as dev,
                        case when r.ts > now_s - 900 then r.batt_w end as batt_w, r.ts,
                        r.pv_w, r.load_w, r.grid_w, r.batt_w as bw, r.batt_soc as soc
                   from public.readings r

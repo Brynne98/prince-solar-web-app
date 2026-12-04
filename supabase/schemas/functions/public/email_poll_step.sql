@@ -33,9 +33,9 @@ begin
   with fresh as (
     select x.plant_id, x.sn
       from public.readings x join plants.settings c on c.plant_id = x.plant_id
-     where x.plant_id = any (todo) and x.ts = p_ts and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+     where x.plant_id = any (todo) and x.ts = p_ts and private.device_ts(x.device_time) is not null
      group by x.plant_id, x.sn
-    having max(extract(epoch from (x.device_time::timestamp at time zone plants.tz(c.plant_id)))::bigint) >= p_ts - 600
+    having max(extract(epoch from (private.device_ts(x.device_time) at time zone plants.tz(c.plant_id)))::bigint) >= p_ts - 600
   )
   select x.plant_id, x.sn, x.no, case when x.alive then p_ts end, 0, x.made
     from (select s.plant_id, s.sn, s.no, coalesce(s.volt_v, 0) >= 1.5 as alive,
@@ -146,9 +146,9 @@ begin
   for r in
     with d as (
       select x.plant_id, x.sn,
-             max(extract(epoch from (x.device_time::timestamp at time zone plants.tz(c.plant_id)))::bigint) as dev
+             max(extract(epoch from (private.device_ts(x.device_time) at time zone plants.tz(c.plant_id)))::bigint) as dev
         from public.readings x join plants.settings c on c.plant_id = x.plant_id
-       where x.plant_id = any (todo) and x.ts = p_ts and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+       where x.plant_id = any (todo) and x.ts = p_ts and private.device_ts(x.device_time) is not null
        group by x.plant_id, x.sn
     )
     select d.plant_id, d.sn, d.dev, s.last_dev as prev, s.stale, s.stale_key, s.clear_at
@@ -188,8 +188,7 @@ begin
     )
     select c.plant_id, jsonb_build_object(
              'present', (select g.present from private.grid_minutes(c.plant_id, p_ts, p_ts + 60) g where g.ts = p_ts),
-             'dev', max(case when rd.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                             then extract(epoch from (rd.device_time::timestamp at time zone plants.tz(c.plant_id)))::bigint end),
+             'dev', max(extract(epoch from (private.device_ts(rd.device_time) at time zone plants.tz(c.plant_id)))::bigint),
              -- SOLAR-727: each inverter's newest reading of the last 2 minutes, so one missing from
              -- a part-failed minute does not read as the battery cooling
              'temp', (select max(t.batt_temp_c) from (

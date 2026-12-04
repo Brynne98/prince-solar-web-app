@@ -15,12 +15,11 @@ AS $function$
   -- next one, at most this long, so a real outage gap is not filled.
   with g as (
     select x.sn, x.t - lag(x.t) over (partition by x.sn order by x.t) as gap
-      from (select distinct r.sn, extract(epoch from r.device_time::timestamp)::bigint as t
+      from (select distinct r.sn, extract(epoch from private.device_ts(r.device_time))::bigint as t
               from public.readings r
              where p_source = 'live'
                and r.plant_id = p_plant and r.ts >= p_to - 21600 and r.ts < p_to
-               and r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-               and pg_input_is_valid(r.device_time, 'timestamp')) x   -- '2026-02-30 ...' fits the pattern and would throw
+               and private.device_ts(r.device_time) is not null) x
     union all
     select h.sn, h.ts - lag(h.ts) over (partition by h.sn order by h.ts)
       from public.inverter_history h
