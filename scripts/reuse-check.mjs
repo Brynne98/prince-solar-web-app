@@ -366,6 +366,40 @@ for (const f of fs.readdirSync(PUB).filter(f => f.endsWith('.html')))
   }
 }
 
+// ---- 6. one way to a vendor, one history store (SOLAR-794 D) ----
+// a) Inverter vendors are called from their adapter (_shared/brands/<brand>/) only: code outside it
+//    gets the adapter from brands/index.ts and never names a host an adapter calls. The hosts are
+//    read from the adapters themselves. The fake SunSynk (mock-*) stands in for a host, so it may.
+// b) A reader moved onto the 5-minute blocks (plants.*_5m, SOLAR-790) reads no old history store
+//    again; the blocks replace these (0362). The block builder converts them, so it may.
+{
+  const ROOT = path.join(PUB, '..');
+  const BRANDS = 'supabase/functions/_shared/brands/';
+  const walk = (d) => fs.readdirSync(path.join(ROOT, d), { recursive: true }).map(f => path.join(d, String(f)));
+  const code = [...walk('supabase/functions').filter(f => /\.(ts|mts|mjs)$/.test(f) && !/_test\.ts$/.test(f)),
+    ...walk('supabase/schemas').filter(f => f.endsWith('.sql')),
+    ...fs.readdirSync(PUB).filter(f => /\.(jsx|js|html)$/.test(f)).map(f => `public/${f}`)];
+  const text = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+  const adapter = (f) => f.startsWith(BRANDS) && f !== `${BRANDS}index.ts` && f !== `${BRANDS}types.ts`;
+  const hosts = new Set(code.filter(adapter).flatMap(f => [...text(f).matchAll(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi)].map(m => m[1].toLowerCase())));
+  if (!hosts.size) problems.push(`${BRANDS}: no adapter names a host: this check reads them from there`);
+  for (const f of code) {
+    if (adapter(f) || /\/mock-[\w-]+\.m?[jt]s$/.test(f)) continue;
+    text(f).split('\n').forEach((line, i) => {
+      if (/reuse-check: allow/.test(line)) return;
+      for (const h of hosts) if (new RegExp(`(?<![\\w.-])${h.replace(/\./g, '\\.')}`, 'i').test(line)) problems.push(`${f}:${i + 1} calls ${h} outside its adapter: add the call to ${BRANDS} and reach it through brandOf()`);
+      if (f.startsWith('supabase/functions/') && !f.startsWith(BRANDS) && /["'][^"']*brands\/\w+\/[^"']*["']/.test(line))
+        problems.push(`${f}:${i + 1} imports an adapter's own file: import from brands/index.ts`);
+    });
+  }
+  const { scan } = await import('./owners-check.mjs');
+  const OLD = ['public.agg_minute', 'public.agg_5m', 'public.readings_5m', 'public.inverter_history_5m', 'public.strings_5m', 'public.plant_energy'];
+  for (const [f, { reads }] of scan()) {
+    if (f.endsWith('/plants/blocks_build.sql') || ![...reads].some(t => /^plants\.\w+_5m$/.test(t))) continue;
+    for (const t of OLD) if (reads.has(t)) problems.push(`${f} reads the 5-minute blocks and ${t} too: read the blocks only`);
+  }
+}
+
 if (problems.length) {
   console.log(problems.map(p => 'REUSE ' + p).join('\n'));
   console.log(`\n${problems.length} reuse finding${problems.length === 1 ? '' : 's'}. See COMPONENTS.md.`);

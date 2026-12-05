@@ -60,6 +60,8 @@ export function scan() {
   return out;
 }
 
+// run as a script; reuse-check.mjs imports scan()
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
 const found = scan();
 if (process.argv.includes('--shrink')) {
   for (const [t, o] of Object.entries(own.tables)) {
@@ -89,3 +91,4 @@ if (problems.length) {
   process.exit(1);
 }
 console.log('owners check: clean');
+}

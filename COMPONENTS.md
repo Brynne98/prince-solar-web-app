@@ -6,7 +6,7 @@ If something here is close, use it or give it a prop; don't make a second one.
 `node scripts/reuse-check.mjs` (part of `npm test`) catches the common repeats: native
 `<select>`, date inputs and checkboxes, `title=` tooltips, raw `.skel`, `confirm()` and
 `alert()`, hand-drawn copies of icons, hand-made tooltip rows, meters, sign-in cards,
-timeouts and saved-tab reads, CSS classes nothing uses, a hidden or recoloured focus ring, an icon off the icon line or sizes, a transition or animation not timed with `--dur-*` and `--ease-*`, and a "Click here" email link. A line can opt out with a `reuse-check: allow` comment; give the reason
+timeouts and saved-tab reads, an inverter vendor called outside its adapter (`_shared/brands/<brand>/`), a reader of the 5-minute blocks that still reads the old history tables, CSS classes nothing uses, a hidden or recoloured focus ring, an icon off the icon line or sizes, a transition or animation not timed with `--dur-*` and `--ease-*`, and a "Click here" email link. A line can opt out with a `reuse-check: allow` comment; give the reason
 next to it.
 
 How it is wired: every `public/*.jsx` is an ES module; a file imports what it uses from the
