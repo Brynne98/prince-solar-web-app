@@ -28,7 +28,7 @@ const LINK = `${APP}/#sample-link`;
 
 const base = {
   plant: PLANT, plantId: PLANT_ID, madeKwh: 812.4, homeKwh: 905.2, importKwh: 214.7, exportKwh: null,
-  independencePct: 76, savedRand: 2140,
+  independencePct: 76.4, savedRand: 2140, avgKwh: 26.2,
 };
 
 const mails: Record<string, [from: string, mail: Email]> = {
@@ -38,7 +38,7 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "account-deleted": [FROM_ACCOUNT, accountDeleted("you@example.com")],
   "welcome": [FROM_HELLO, welcome()],
   "history-synced": [FROM_HELLO, historySynced({
-    plant: PLANT, plantId: PLANT_ID, days: 60, from: "19 Aug", to: "17 Oct", madeKwh: 1484, homeKwh: 1702, importKwh: 431, independencePct: 75,
+    plant: PLANT, plantId: PLANT_ID, days: 60, from: "19 Aug", to: "17 Oct", madeKwh: 1484, homeKwh: 1702, importKwh: 431, independencePct: 75, avgKwh: 25.6,
     // A plausible spring: rising with the season, cloudy dips, three days SunSynk lost.
     ...(() => {
       const daily = Array.from({ length: 60 }, (_, i) => [17, 18, 41].includes(i) ? null : Math.round((16 + i * 0.22 + (i % 7 === 3 ? -9 : 0) + (i % 11 === 5 ? -6 : 0) + ((i * 37) % 5)) * 10) / 10);
@@ -97,8 +97,8 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "event-grid-down": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "grid_down", at: "14:32", chargePct: 62 })],
   "event-grid-down-in-gap": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "grid_down", from: "13:53", at: "14:55", chargePct: 95 })],
   "event-grid-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m", chargePct: 41 })],
-  "event-battery-hot": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "batt_hot", at: "13:20", tempC: 47, hotDays: 3 })],
-  "event-battery-hot-first": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "batt_hot", at: "13:20", tempC: 47, hotDays: 1 })],
+  "event-battery-hot": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 3 })],
+  "event-battery-hot-first": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 1 })],
   "event-banks-drift": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "bank_drift", banks: [{ name: "Inverter 2508290475", chargePct: 72 }, { name: "Inverter 2508290476", chargePct: 60 }] })],
   "event-string-dead": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "string_dead", string: "String 3", inverter: "Inverter 2508290476", since: "11:40" })],
   "event-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 2508290475", last: "08:15" }] })],

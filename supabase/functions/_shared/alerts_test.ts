@@ -11,7 +11,7 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   ["grid_down", {"since": 1764000000, "chargePct": 62}, "Grid off", "Battery 62%.", "18:00", ["Prince Home", "Grid off. Battery 62%."]],
   ["grid_down", {"from": 1763995000, "since": 1764000000}, "Grid off", "Went off after 16:36.", "18:00", ["Prince Home", "Grid off. Went off after 16:36."]],
   ["grid_back", {"at": 1764000000, "since": 1763994420}, "Grid back", "Off for 1h 33m.", "18:00", ["Prince Home", "Grid back. Off for 1h 33m."]],
-  ["batt_hot", {"at": 1764000000, "since": 1763999000, "tempC": 46.5}, "Battery hot", "46.5 °C. Notices start above 45 °C.", "18:00", ["Prince Home", "Battery hot. 46.5 °C. Notices start above 45 °C."]],
+  ["batt_hot", {"at": 1764000000, "since": 1763999000, "tempC": 46.5, "limitC": 45}, "Battery hot", "46.5 °C. Notices start above 45 °C.", "18:00", ["Prince Home", "Battery hot. 46.5 °C. Notices start above 45 °C."]],
   ["batt_hot_back", {"at": 1764000000, "since": 1763996400, "tempC": 42}, "Battery cooled", "Down to 42 °C. Hot for 1h.", "18:00", ["Prince Home", "Battery cooled. Down to 42 °C. Hot for 1h."]],
   ["bank_drift", {"banks": [{"name": "Inv A", "chargePct": 70}, {"name": "Inv B", "chargePct": 52}], "since": 1764000000}, "Batteries uneven", "Charged to 70% and 52%, 18 points apart.", "18:00", ["Prince Home", "Batteries uneven. Charged to 70% and 52%, 18 points apart."]],
   ["bank_drift_back", {"at": 1764000000, "banks": [{"name": "Inv A", "chargePct": 61}, {"name": "Inv B", "chargePct": 58}], "since": 1763997000}, "Batteries even", "Charged to 61% and 58%. Uneven for 50 min.", "18:00", ["Prince Home", "Batteries even. Charged to 61% and 58%. Uneven for 50 min."]],
@@ -61,7 +61,7 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
   const cases: [Parameters<typeof alertMail>[0], string, string | null][] = [
     [{ kind: "grid_down", at: "14:32" }, "Grid down at Prince Home", "grid"],
     [{ kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m" }, "Grid back at Prince Home", "grid"],
-    [{ kind: "batt_hot", at: "13:20", tempC: 47 }, "Battery hot at Prince Home", "battery"],
+    [{ kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45 }, "Battery hot at Prince Home", "battery"],
     [{ kind: "bank_drift", banks: [{ name: "A", chargePct: 70 }, { name: "B", chargePct: 50 }] }, "Batteries charging unevenly at Prince Home", "battery"],
     [{ kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: "11:40" }, "Panels stopped producing at Prince Home", "panel"],
     [{ kind: "string_back", string: "String 3", inverter: "Inverter 1", since: "11:40", at: "12:00", lasted: "20 min" }, "Panels producing again at Prince Home", "panel"],

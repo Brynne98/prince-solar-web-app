@@ -70,7 +70,7 @@ Web (`public/*.jsx`):
 | `plan_cancel_done` | Cancel plan booked (`plan`; `first`: a first charge after a free plan never paid, so it ended at once, SOLAR-767) (SOLAR-641) |
 | `login_remove_done` | SunSynk login removed |
 | `plant_settings_save_done` | Plant settings saved (field names only) |
-| `grid_ask_answered_done` | The 7-day "turn Uses the grid back on?" card answered: `on` true or false (SOLAR-705) |
+| `grid_ask_answered_done` | A grid question card answered: `ask` `back` (on 7 days: "turn Uses the grid back on?", SOLAR-705) or `off` (off a day: "switched off or power cut?", SOLAR-796); `on` true = uses the grid (Turn on, Power cut), false = not (×, I switched it off) |
 | `setup_turn_on_done` | Setup card |
 | `pay_wall_shown` | The pay screen shown: no plan, and the free week or the paid time is over (`plants`: plants ticked, `after`: `free_week` or `plan`; SOLAR-552) |
 | `email_unsubscribe_done` | Unsubscribe pressed on `unsubscribe.html` (`kind`: the email choice, `reminders`; SOLAR-552) |

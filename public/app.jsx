@@ -509,7 +509,8 @@ function acctNotices(acct, act) {
 // the Overview's grid wide, so it sits with the cards instead of across the page. tone:
 // bad, warn or info. short: the title on a phone, bodyShort its line, so the button
 // fits. onClose: the ×, kept by the caller.
-function NoticeCard({ tone, title, short, body, bodyShort, button, onClick, onClose }) {
+// button2 / onClick2: a second answer beside the first (GridAskCard's two-way question).
+function NoticeCard({ tone, title, short, body, bodyShort, button, onClick, button2, onClick2, onClose }) {
   const two = (long, brief) => brief ? <><span className="nc-long">{long}</span><span className="nc-short">{brief}</span></> : long;
   return (
     <div className={'notice-card ' + tone + (onClose ? ' closable' : '')} role={tone === 'bad' ? 'alert' : 'status'}>
@@ -517,7 +518,10 @@ function NoticeCard({ tone, title, short, body, bodyShort, button, onClick, onCl
         <b>{two(title, short)}</b>
         {body && <p>{two(body, bodyShort)}</p>}
       </div>
-      <button type="button" className="ghost-btn" onClick={onClick}>{button}</button>
+      {button2
+        ? <div className="nc-acts"><button type="button" className="ghost-btn" onClick={onClick}>{button}</button>
+            <button type="button" className="ghost-btn" onClick={onClick2}>{button2}</button></div>
+        : <button type="button" className="ghost-btn" onClick={onClick}>{button}</button>}
       {onClose && <button type="button" className="notice-x" aria-label="Close" onClick={onClose}><Icon id="close" /></button>}
     </div>
   );
@@ -549,21 +553,32 @@ function BillCards({ notices, tab }) {
   );
 }
 
+// The server's two grid questions (plants.now_build), one card:
 // G3: the grid on for 7 days straight while "Uses the grid" is off: asked once whether to turn
 // it back on. Turn on sets the setting; the × keeps it off and the question does not come back.
+// SOLAR-796: the grid off for a day: asked once an outage whether the owner switched it off (Uses
+// the grid off, off-grid at once) or it is a power cut (it stays Grid off). The × is Power cut.
 function GridAskCard({ snap, plantId, onDone }) {
   const [gone, setGone] = useState(false);
-  if (gone || !snap?.state?.grid?.askBack) return null;
-  const answer = (on) => {
+  const g = snap?.state?.grid;
+  // answered: hidden until the server asks again (a later outage, or 7 days on)
+  useEffect(() => { if (!g?.askBack && !g?.askOff) setGone(false); }, [g?.askBack, g?.askOff]);
+  if (gone || !(g?.askBack || g?.askOff)) return null;
+  const answer = (patch, props) => {
     setGone(true);
-    savePlantConfig(plantId, on ? { has_grid: true } : { grid_ask_at: new Date().toISOString() })
-      .then(() => { window.track('grid_ask_answered_done', { on }); onDone(); })
+    savePlantConfig(plantId, patch)
+      .then(() => { window.track('grid_ask_answered_done', props); onDone(); })
       .catch(() => { setGone(false); toast('Couldn’t save. Try again.', { error: true }); });
   };
+  const later = (props) => answer({ grid_ask_at: new Date().toISOString() }, props);
   return (
     <div className="notice-cards">
-      <NoticeCard tone="info" title="The grid has been on for 7 days" body="Turn Uses the grid back on? Grid emails start again."
-        button="Turn on" onClick={() => answer(true)} onClose={() => answer(false)} />
+      {g.askOff
+        ? <NoticeCard tone="info" title="The grid has been off for a day" body="Did you switch it off, or is it a power cut?"
+            button="I switched it off" onClick={() => answer({ has_grid: false }, { ask: 'off', on: false })}
+            button2="Power cut" onClick2={() => later({ ask: 'off', on: true })} onClose={() => later({ ask: 'off', on: true })} />
+        : <NoticeCard tone="info" title="The grid has been on for 7 days" body="Turn Uses the grid back on? Grid emails start again."
+            button="Turn on" onClick={() => answer({ has_grid: true }, { ask: 'back', on: true })} onClose={() => later({ ask: 'back', on: false })} />}
     </div>
   );
 }
@@ -706,8 +721,8 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err, onReconnect }) {
   // Reconnected, Couldn't refresh and Sign-in stopped come from plantStatus, so fullscreen and the menu say the same
   const { tone, word, waiting } = s;
   const st = snap.state || {};
-  // an outage, not an off-grid plant: the server's kind (G3)
-  const gridOff = st.grid?.kind === 'outage';
+  // an outage, not an off-grid plant: the server's (SOLAR-804)
+  const gridOff = !!st.grid?.gridOff;
   // a refill queued or running (D5); the first 60 days' import says Loading history instead
   const refill = sync == null && !!st.fetching;
   return (
@@ -782,9 +797,6 @@ function firstSteps(me, plantId) {
   return { cfg: c, mine, steps, left: steps.filter(s => !s.done) };
 }
 export { firstSteps };
-// "Uses the grid" as the owner set it, else as the server has it now: off-grid or not (G3)
-const usesGrid = (c) => (c.features_source === 'user' ? c.has_grid !== false : c.gridKind !== 'off_grid');
-export { usesGrid };
 const YES_NO = [{ value: true, label: 'Yes' }, { value: false, label: 'No' }];
 export { YES_NO };
 // prefs merge one key deep, so the whole firstSteps object goes back with this plant's change
@@ -899,7 +911,7 @@ export { rowsFrom };
 function StepForm({ id, cfg, busy, onSave, onSkip }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
-  const [v, setV] = useState(id === 'grid' ? usesGrid(cfg) : saved[id]);
+  const [v, setV] = useState(id === 'grid' ? cfg.usesGrid !== false : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
   const [mode, setMode] = useState(list ? 'rows' : 'total');
   const [rows, setRows] = useState(() => rowsFrom(list, sum?.key));

@@ -20,6 +20,7 @@ import {
   REPLY_TO, report, type Report, type Change, senderFor, sunsynkBack, sunsynkDown, welcome, needAHand, addPlantReminder, feedback, APP,
 } from "../_shared/email.ts";
 import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
+import { energyParts } from "../_shared/figures.ts";
 import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
 export { EMAIL_READY };
 import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
@@ -73,42 +74,37 @@ const socAt = (plant: number, at: number) => rpc<number | null>("soc_at", { p_pl
 // ------------------------------------------------------------------- energy
 
 type DayRow = { period: string; pv_kwh: number | null; load_kwh: number | null; imp_kwh: number | null };
-// the screens' day rows (plants.day_energy, SOLAR-715)
-const dayEnergy = (plant: number, from: string, to: string) =>
-  rpc<DayRow[]>("plant_days", { p_plant: plant, p_from: from, p_to: to });
-const sum = (rows: DayRow[], k: keyof DayRow) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
-// A house always uses something; a day of zeros is SunSynk's filler for a day with no readings.
-const hasData = (r: DayRow) => (Number(r.load_kwh) || 0) > 0 || (Number(r.pv_kwh) || 0) > 0;
+// the screens' day rows with readings, kWh as shown (public.plant_days, SOLAR-715, SOLAR-807);
+// months: a row a month
+const dayEnergy = (plant: number, from: string, to: string, months = false) =>
+  rpc<DayRow[]>("plant_days", { p_plant: plant, p_from: from, p_to: to, p_months: months });
 // A span's made, home, bought, independence and saved: the app's figures and formula, from the
 // database (plants.period_figures, plants.day_ratios; SOLAR-715), as shown (SOLAR-729).
-// saved_rand null with no rate. The best solar and busiest home day: the app's rule (plants.best_day, SOLAR-800).
+// saved_rand null with no rate. Best and busiest day (plants.best_day, the app's rule, SOLAR-800), averages and currency: the server's too (SOLAR-807).
 type Day = { day: string; kwh: number } | null;
 type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independence_pct: number; saved_rand: number | null;
-  best_day: Day; busiest_day: Day };
+  currency: string | null; best_day: Day; busiest_day: Day; day_avg_kwh: number | null; month_avg_kwh: number | null; unit: string };
 const spanFigures = (plant: number, from: string, to: string) =>
   rpc<Span>("period_figures", { p_plant: plant, p_from: from, p_to: to });
-const r1 = (n: number) => Math.round(n * 10) / 10;
 
-/** One value per day from `from` to `to`; null where SunSynk had nothing. */
+/** One value per day (month) from `from` to `to`; null where SunSynk had nothing. */
 function perDay(rows: DayRow[], from: string, to: string, k: keyof DayRow): (number | null)[] {
-  const by = new Map(rows.filter(hasData).map((r) => [r.period, r[k] == null ? null : r1(Number(r[k]))]));
+  const by = new Map(rows.map((r) => [r.period, r[k] as number | null]));
   const out: (number | null)[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) out.push(by.get(d) ?? null);
   return out;
 }
-const named = (d: Day, label: (d: string) => string) => (d ? { label: label(d.day), kwh: r1(d.kwh) } : undefined);
+const named = (d: Day, label: (d: string) => string) => (d ? { label: label(d.day), kwh: d.kwh } : undefined);
 // the bar of the day the email names, in the bars from `from` (-1: none among them)
 const barOf = (d: Day, from: string, n: number) => {
   const i = d ? Math.round((Date.parse(d.day) - Date.parse(from)) / 86400e3) : -1;
   return i >= 0 && i < n ? i : -1;
 };
 
-async function plantCfg(plant: number) {
-  const [{ data: rows }, { data: now }] = await Promise.all([
-    db.rpc("plant_cfg", { p_plant: plant }), db.rpc("plant_now_get", { p_plant: plant })]);
-  const data = (rows as any[] | null)?.[0];
-  // off-grid is the plant's answer (plants.now, SOLAR-705 G3), the one the screens show
-  return { tariff: Number(data?.tariff_import) || 0, hasGrid: (now as any)?.grid?.kind !== "off_grid" };
+// off-grid is the plant's answer (plants.now, SOLAR-705 G3), the one the screens show
+async function hasGrid(plant: number) {
+  const { data: now } = await db.rpc("plant_now_get", { p_plant: plant });
+  return (now as any)?.grid?.kind !== "off_grid";
 }
 
 /** Up to the 60 days SunSynk lets us backfill, ending yesterday, from the first day
@@ -116,21 +112,21 @@ async function plantCfg(plant: number) {
 async function buildHistory(p: Plant): Promise<History | null> {
   const today = local(p.tz).date;
   const to = addDays(today, -1);
-  const rows = (await dayEnergy(p.id, addDays(today, -60), to)).filter(hasData);
+  const rows = await dayEnergy(p.id, addDays(today, -60), to);
   if (!rows.length) return null;
   const from = rows.reduce((d, r) => (r.period < d ? r.period : d), to);
-  const { hasGrid } = await plantCfg(p.id);
+  const grid = await hasGrid(p.id);
   const fig = await spanFigures(p.id, addDays(today, -60), to);
+  const home = fig.home_kwh, imp = fig.import_kwh;
   const short = (d: string) => fmtDay(d, { day: "numeric", month: "short" });
   const bestDay = named(fig.best_day, short);
   if (!bestDay) return null;
-  const home = fig.home_kwh, imp = fig.import_kwh;
   const daily = perDay(rows, from, to, "pv_kwh");
   return {
     plant: p.name, plantId: p.id, days: Math.round((Date.parse(to) - Date.parse(from)) / 86400e3) + 1, from: short(from), to: short(to),
     daily, best: barOf(fig.best_day, from, daily.length), madeKwh: fig.made_kwh, homeKwh: home,
-    independencePct: fig.independence_pct, importKwh: hasGrid ? imp : null,
-    bestDay, highestUse: named(fig.busiest_day, short),
+    independencePct: fig.independence_pct, importKwh: grid ? imp : null,
+    bestDay, highestUse: named(fig.busiest_day, short), avgKwh: fig.day_avg_kwh, unit: fig.unit,
   };
 }
 
@@ -154,24 +150,24 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
     label = String(y - 1); prevLabel = String(y - 2);
   }
   const all = await dayEnergy(p.id, pFrom, to);
-  const cur = all.filter((r) => r.period >= from && hasData(r));
-  const prev = all.filter((r) => r.period <= pTo && hasData(r));
+  const cur = all.filter((r) => r.period >= from);
+  const prev = all.filter((r) => r.period <= pTo);
   if (!cur.length) return null;
-  const { tariff, hasGrid } = await plantCfg(p.id);
+  const grid = await hasGrid(p.id);
   const fig = await spanFigures(p.id, from, to);
   const made = fig.made_kwh, home = fig.home_kwh, imp = fig.import_kwh;
   const dayLabel = (d: string) => fmtDay(d, period === "week" ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short" });
   const days = perDay(cur, from, to, "pv_kwh");
   let daily: Report["daily"];
   if (period === "year") {
-    const months = Array.from({ length: 12 }, (_, i) => cur.filter((r) => Number(r.period.slice(5, 7)) === i + 1));
-    daily = { from: "Jan", to: "Dec", values: months.map((ms) => (ms.length ? r1(sum(ms, "pv_kwh")) : null)), labels: [..."JFMAMJJASOND"] };
+    const months = new Map((await dayEnergy(p.id, from, to, true)).map((r) => [Number(r.period.slice(5, 7)), r.pv_kwh]));
+    daily = { from: "Jan", to: "Dec", values: Array.from({ length: 12 }, (_, i) => months.get(i + 1) ?? null), labels: [..."JFMAMJJASOND"] };
   } else {
     const dates = Array.from({ length: days.length }, (_, i) => addDays(from, i));
     daily = {
       from: dayLabel(from), to: dayLabel(to), values: days,
       labels: period === "week" ? dates.map((d) => fmtDay(d, { weekday: "short" })) : dates.map((_, i) => (i % 7 === 0 ? String(i + 1) : "")),
-      titles: dates.map((d, i) => `${dayLabel(d)}: ${days[i] == null ? "no data" : days[i] + " kWh"}`),
+      titles: dates.map((d, i) => `${dayLabel(d)}: ${days[i] == null ? "no data" : energyParts(days[i]).join(" ")}`),
       // the green bar is the best day the email names (plants.best_day, the app's rule; SOLAR-800)
       best: barOf(fig.best_day, from, days.length),
     };
@@ -185,10 +181,11 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
   return {
     ...(first > from && !prev.length ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }) } : {}),
     plantId: p.id, period, label, prevLabel, plant: p.name,
-    madeKwh: made, homeKwh: home, importKwh: hasGrid ? imp : null, exportKwh: null,
-    independencePct: fig.independence_pct, savedRand: tariff > 0 ? fig.saved_rand : null,
-    change: t ? { made: t.pv, home: t.load, import: t.imp, independence: t.independence, ...(tariff > 0 ? { saved: t.saved } : {}) } : {},
+    madeKwh: made, homeKwh: home, importKwh: grid ? imp : null, exportKwh: null,
+    independencePct: fig.independence_pct, savedRand: fig.saved_rand, currency: fig.currency,
+    change: t ? { made: t.pv, home: t.load, import: t.imp, independence: t.independence, saved: t.saved } : {},
     bestDay: named(fig.best_day, dayLabel), highestUse: named(fig.busiest_day, dayLabel), daily,
+    avgKwh: period === "year" ? fig.month_avg_kwh : fig.day_avg_kwh, unit: fig.unit,
   };
 }
 
@@ -263,7 +260,7 @@ export async function build(r: Row): Promise<Email | null> {
       chargePct: (await socAt(p.id, d.at)) ?? undefined }, d.at);
     case "batt_hot":
       // Counted only when the email goes: a 30-day scan, not one per minute while it stays hot.
-      return ev({ kind: "batt_hot", at: hhmm(d.at, tz), tempC: d.tempC, hotDays: await rpc<number>("email_hot_days", { p_plant: p.id }) }, d.at);
+      return ev({ kind: "batt_hot", at: hhmm(d.at, tz), tempC: d.tempC, limitC: d.limitC, hotDays: await rpc<number>("email_hot_days", { p_plant: p.id }) }, d.at);
     // Kept in the app's bell, no email (SOLAR-415).
     case "batt_hot_back": case "bank_drift_back": return null;
     case "bank_drift": return ev({ kind: "bank_drift", banks: d.banks }, null);
@@ -694,7 +691,7 @@ async function renderAll(plantId: number, today?: string) {
     ["grid-down", { kind: "grid_down", at: hhmm(now - 240, p.tz), chargePct: 62 }],
     ["grid-down-in-gap", { kind: "grid_down", from: hhmm(now - 3720, p.tz), at: hhmm(now - 240, p.tz), chargePct: 62 }],
     ["grid-back", { kind: "grid_back", since: hhmm(now - 5580, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 5580, now), chargePct: 41 }],
-    ["battery-hot", { kind: "batt_hot", at: hhmm(now, p.tz), tempC: 47, hotDays: 3 }],
+    ["battery-hot", { kind: "batt_hot", at: hhmm(now, p.tz), tempC: 47, limitC: 45, hotDays: 3 }],
     ["batteries-uneven", { kind: "bank_drift", banks: [{ name: "Inverter 1", chargePct: 72 }, { name: "Inverter 2", chargePct: 60 }] }],
     ["panels-stopped", { kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 1200, p.tz) }],
     ["panels-back", { kind: "string_back", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 7800, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7800, now) }],

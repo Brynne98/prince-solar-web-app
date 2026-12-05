@@ -26,7 +26,7 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
   :root {
     --bg: #0a0d12;
@@ -76,7 +76,6 @@
     --pv-rgb: 61,220,132; --batt-rgb: 167,139,250; --grid-rgb: 250,204,21; --load-rgb: 248,113,113; --soc-rgb: 34,211,238;
     --ok-rgb: 132,204,22; --warn-rgb: 245,158,11; --bad-rgb: 239,68,68; --accent-rgb: 61,220,132;
     --display: 'Space Grotesk', system-ui, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, monospace;
     /* The only font sizes in the app (SOLAR-344). 2xs is for uppercase labels and chart
        axes only; xs for short meta (dates, labels); sm for sub-lines and hints, 14px on
        phones; md is body text. Every font-size and font shorthand uses one of these. */
@@ -175,7 +174,7 @@
   ::-webkit-scrollbar-thumb:active { background: rgba(var(--ink-rgb),0.34); background-clip: content-box; }
   ::-webkit-scrollbar-corner { background: transparent; }
 
-  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--display); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .dim { color: var(--muted); }
   button { font-family: inherit; cursor: pointer; }
 
@@ -481,6 +480,7 @@
   .nc-short { display: none; }
   @container (max-width: 370px) { .nc-long { display: none; } .nc-short { display: inline; } }
   .notice-card .ghost-btn { align-self: flex-start; color: var(--text); white-space: nowrap; }
+  .nc-acts { display: flex; flex-wrap: wrap; gap: var(--sp-sm); }
   .notice-card.bad .ghost-btn { border-color: rgba(var(--bad-rgb),0.45); }
   .notice-card.warn .ghost-btn { border-color: rgba(var(--warn-rgb),0.45); }
   /* a 44 px tap area round a 16 px icon, pinned to the corner */
@@ -606,12 +606,12 @@
   /* ---------- stat tiles (the 4 the user liked) ---------- */
   .stat-tile { display: flex; flex-direction: column; gap: 0; }
   .stat-label { font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; }
-  .stat-value { font-family: var(--mono); font-weight: 700; margin-top: var(--sp-sm); line-height: 1; display: flex; align-items: baseline; }
+  .stat-value { font-family: var(--display); font-weight: 700; margin-top: var(--sp-sm); line-height: 1; display: flex; align-items: baseline; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .stat-value .num { font-size: var(--fs-4xl); }
   .stat-value .unit { font-size: var(--fs-2xl); margin-left: var(--sp-2xs); opacity: 0.85; }
   .stat-sub { font-size: var(--fs-sm); color: var(--muted); margin-top: var(--sp-md); }
   .stat-sub b { color: var(--text); font-weight: 600; }
-  .batt-eta { display: block; margin-top: var(--sp-sm); font-size: var(--fs-xs); color: var(--soc-text); font-family: var(--mono); letter-spacing: -0.01em; }
+  .batt-eta { display: block; margin-top: var(--sp-sm); font-size: var(--fs-xs); color: var(--soc-text); font-family: var(--display); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .batt-eta b { color: var(--soc-text); font-weight: 700; }
   .batt-eta .bel { display: block; }
   .batt-eta .bel.sub { color: var(--muted); margin-top: 1px; }
@@ -645,7 +645,7 @@
   /* baseline, not flex-end. Aligning the boxes lines up the two fonts' DESCENDER
      space, and the mono face reserves more of it — so its glyphs ride higher and the
      badge reads as sitting low. Baselines are where the glyphs actually rest. */
-  .mini-value { font-size: var(--fs-3xl); font-weight: 600; margin-top: var(--sp-sm); letter-spacing: -0.01em;
+  .mini-value { font-size: var(--fs-3xl); font-weight: 600; margin-top: var(--sp-sm); letter-spacing: -0.02em; font-feature-settings: "tnum";
     display: flex; align-items: baseline; flex-wrap: wrap; row-gap: var(--sp-3xs); }
   /* Baseline alone sits the badge a touch high, box-bottom a touch low. 1px down off
      the baseline is the middle, and it is a nudge rather than a different rule. */
@@ -743,10 +743,10 @@
   .fbox-head { display: flex; align-items: center; gap: var(--sp-sm); }
   .fbox-head svg { flex: none; }
   .fbox-label { font: 500 var(--fs-xs) var(--display); letter-spacing: 0.1em; color: var(--muted); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fbox-val { font: 600 var(--fs-3xl) var(--mono); letter-spacing: -0.01em; line-height: 1; margin-top: var(--sp-md); white-space: nowrap; }
+  .fbox-val { font: 600 var(--fs-3xl) var(--display); line-height: 1; margin-top: var(--sp-md); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .fbox-val .u { font-size: var(--fs-lg); font-weight: 500; margin-left: var(--sp-2xs); opacity: 0.85; }
   .fbox-state { font-size: var(--fs-sm); font-weight: 500; color: var(--muted); margin-top: var(--sp-sm); white-space: nowrap; }
-  .fbox-state b { font: 600 var(--fs-sm) var(--mono); color: var(--text); margin-left: var(--sp-2xs); }
+  .fbox-state b { font: 600 var(--fs-sm) var(--display); color: var(--text); margin-left: var(--sp-2xs); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* the foot sits on the box's bottom edge whatever is above it */
   .fbox-foot { margin-top: auto; padding-top: var(--sp-sm); }
   .fbox-bar { display: flex; gap: var(--sp-3xs); height: 5px; border-radius: var(--r-pill); overflow: hidden; background: rgba(var(--ink-rgb),0.08); }
@@ -755,9 +755,9 @@
   .fbox-split span { display: flex; flex-direction: column; gap: var(--sp-3xs); }
   .fbox-split span:last-child:not(:first-child) { align-items: flex-end; }
   .fbox-split em, .fbox-charge em, .fbox-today span, .fbox-today-h { font: 500 var(--fs-2xs) var(--display); font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
-  .fbox-split b { font: 600 var(--fs-sm) var(--mono); }
+  .fbox-split b { font: 600 var(--fs-sm) var(--display); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .fbox-charge-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-sm); margin-bottom: var(--sp-xs); }
-  .fbox-charge b { font: 700 var(--fs-xl) var(--mono); white-space: nowrap; }
+  .fbox-charge b { font: 700 var(--fs-xl) var(--display); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* mains there or gone: a green dot, or a hollow grey one */
   .fbox-grid { display: flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
   .fbox-grid i { background: var(--ok); }
@@ -766,8 +766,8 @@
   .fbox-grid.off i { background: var(--bad); box-shadow: 0 0 0 3px rgba(var(--bad-rgb),0.16); }
   .fbox-today { display: flex; flex-direction: column; gap: var(--sp-md); }
   .fbox-today > div:not(.fbox-today-h) { display: flex; flex-direction: column; gap: var(--sp-2xs); }
-  .fbox-today b { font: 600 var(--fs-xl) var(--mono); color: var(--text); white-space: nowrap; }
-  .fbox-today b .u { font: 500 var(--fs-2xs) var(--mono); letter-spacing: 0; text-transform: none; color: var(--muted); margin-left: var(--sp-2xs); }
+  .fbox-today b { font: 600 var(--fs-xl) var(--display); color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
+  .fbox-today b .u { font: 500 var(--fs-2xs) var(--display); letter-spacing: 0; text-transform: none; color: var(--muted); margin-left: var(--sp-2xs); }
 
   /* ---------- wide power-flow: two rows of two, the inverter in a lane between ---------- */
   .pflow { display: grid; }
@@ -823,7 +823,7 @@
   .mflow-inv-label { font: 700 var(--fs-xs) var(--display); letter-spacing: 0.14em; color: var(--text); margin-top: var(--sp-sm); }
 
   /* ---------- trend arrows on overview cards ---------- */
-  .trend-badge { font-family: var(--display); font-size: var(--fs-xs); font-weight: 600; margin-left: var(--sp-sm); letter-spacing: 0; white-space: nowrap; }
+  .trend-badge { font-family: var(--display); font-size: var(--fs-xs); font-weight: 600; margin-left: var(--sp-sm); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .trend-badge.good { color: var(--ok); }
   .trend-badge.bad { color: var(--bad); }
   .trend-badge.flat { color: var(--dim); font-weight: 500; }
@@ -857,7 +857,7 @@
   .cal-title { font: 600 var(--fs-md) var(--display); color: var(--text); }
   .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--sp-3xs); }
   .cal-dow { text-align: center; font: 500 var(--fs-2xs) var(--display); letter-spacing: 0.08em; color: var(--dim); padding: var(--sp-2xs) 0 var(--sp-xs); }
-  .cal-day { height: 34px; border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--text); font: 500 var(--fs-sm) var(--mono); cursor: pointer; padding: 0; }
+  .cal-day { height: 34px; border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--text); font: 500 var(--fs-sm) var(--display); cursor: pointer; padding: 0; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .cal-day:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line-2); }
   .cal-day:disabled { color: var(--dim); opacity: 0.35; cursor: default; }
   .cal-day.today { color: var(--accent); }
@@ -874,14 +874,14 @@
   .chart-area { width: 100%; min-width: 0; overflow: hidden; }
   .chart-empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: var(--fs-sm); text-align: center; padding: 0 var(--sp-lg); }
   .chart-svg { display: block; touch-action: pan-y; }
-  .ax { font: 400 var(--fs-xs) var(--mono); fill: var(--muted); }
+  .ax { font: 400 var(--fs-xs) var(--display); fill: var(--muted); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .ax-hi { fill: var(--text); }
   .legend-row { display: flex; align-items: center; gap: var(--sp-sm); flex-wrap: wrap; margin-bottom: var(--sp-xs); }
   .legend-chip { display: inline-flex; align-items: center; gap: var(--sp-sm); background: var(--panel-2); border: 1px solid var(--line);
     border-radius: var(--r-md); padding: var(--sp-xs) var(--sp-md); font-size: var(--fs-sm); color: var(--text); transition: var(--dur-fast) var(--ease-out); }
   .legend-chip.off { color: var(--dim); }
-  .legend-val { margin-left: var(--sp-xs); padding-left: var(--sp-sm); border-left: 1px solid var(--line-2); font-family: var(--mono); font-weight: 600; letter-spacing: -0.01em;
-    display: inline-block; font-variant-numeric: tabular-nums; }
+  .legend-val { margin-left: var(--sp-xs); padding-left: var(--sp-sm); border-left: 1px solid var(--line-2); font-family: var(--display); font-weight: 600;
+    display: inline-block; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .legend-chip.off .legend-val { color: var(--dim); border-color: var(--line); }
   /* Dragging across a chart otherwise text-selects the axis labels and tooltip, so the
      plot fills with blue highlight while you're trying to read a range. Charts are
@@ -894,7 +894,7 @@
 
   .chart-tip { position: absolute; pointer-events: none;
     border-radius: var(--r-md); padding: var(--sp-sm) var(--sp-md); min-width: 168px; white-space: nowrap; z-index: 5; }
-  .tip-time { font: 600 var(--fs-xs) var(--mono); color: var(--text); margin-bottom: var(--sp-sm); }
+  .tip-time { font: 600 var(--fs-xs) var(--display); color: var(--text); margin-bottom: var(--sp-sm); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .tip-row { display: flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-xs); margin: var(--sp-2xs) 0; }
   .tip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .tip-l { color: var(--muted); } .tip-v { margin-left: auto; color: var(--text); }
@@ -927,7 +927,7 @@
   .mini-sub .trend-badge { font-size: inherit; }
   .solar-tab .section-title .info-dot { margin-left: var(--sp-sm); }
   :is(.solar-tab, .eq-tab) .section-right { text-transform: none; letter-spacing: 0; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
-  :is(.solar-tab, .eq-tab) .section-right b { font-family: var(--mono); font-weight: 600; color: var(--text); }
+  :is(.solar-tab, .eq-tab) .section-right b { font-family: var(--display); font-weight: 600; color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .solar-row { display: grid; grid-template-columns: minmax(0, 35fr) minmax(0, 65fr); gap: var(--sp-xl); align-items: stretch; }
   .solar-row > * { min-width: 0; }
   .solar-row > :only-child { grid-column: 1 / -1; }
@@ -946,7 +946,7 @@
   /* a day with nothing to share: the bare ring and the note, so the card is not a blank box (SOLAR-345) */
   .pie-wrap.empty .pie-num { fill: var(--dim); }
   .pie-wrap:is(.empty, .whole) .solar-note { flex: 1 1 160px; margin: 0; }
-  .pie-num { text-anchor: middle; font: 700 var(--fs-2xl) var(--mono); fill: var(--text); }
+  .pie-num { text-anchor: middle; font: 700 var(--fs-2xl) var(--display); fill: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pie-u { font-size: var(--fs-xs); opacity: 0.85; }
   .pie-word { text-anchor: middle; font: 500 var(--fs-2xs) var(--display); letter-spacing: 0.12em; text-transform: uppercase; fill: var(--muted); }
   .wiw-out { margin: var(--sp-lg) 0 0; font-size: var(--fs-md); color: var(--muted); }
@@ -954,7 +954,7 @@
   .pie-figs { flex: 1 1 auto; min-width: 0; display: grid; gap: var(--sp-lg); }
   .pie-figs > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-md); }
   .pie-figs span:not(.u) { font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; }
-  .pie-figs b { font: 700 var(--fs-2xl) var(--mono); line-height: 1; white-space: nowrap; }
+  .pie-figs b { font: 700 var(--fs-2xl) var(--display); line-height: 1; white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pie-figs b .u { font-size: var(--fs-sm); margin-left: var(--sp-2xs); opacity: 0.85; }
   .solar-note { margin: 0 0 var(--sp-sm); font-size: var(--fs-md); color: var(--muted); max-width: 60ch; }
   .solar-note:last-child { margin-bottom: 0; }   /* a note that ends its card adds no space under it (SOLAR-284) */
@@ -1244,7 +1244,7 @@
   .plan-head .plan-name { font-size: var(--fs-xl); }
   /* SOLAR-512: name, then price, as billing pages show the plan; what it gives and its date under them */
   .plan-id { display: flex; flex-direction: column; gap: var(--sp-2xs); min-width: 0; }
-  .plan-price { font: 600 var(--fs-2xl) var(--mono); letter-spacing: -0.01em; color: var(--money); font-variant-numeric: tabular-nums; }
+  .plan-price { font: 600 var(--fs-2xl) var(--display); color: var(--money); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .plan-meta { margin-top: var(--sp-md); font-size: var(--fs-md); color: var(--muted); }
   .plan-meta.plan-when { margin-top: var(--sp-3xs); }
   .plan-offer-ln { color: var(--offer); }
@@ -1320,7 +1320,7 @@
   /* inline confirmation for a destructive row: same inset box, coral edge and tint */
   .confirm-card { margin-top: var(--sp-2xs); border-color: rgba(var(--bad-rgb),0.35); background: rgba(var(--bad-rgb),0.06); }
   .confirm-title { font-size: var(--fs-lg); line-height: 1.4; color: var(--text); }
-  .confirm-title b { font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700; }
+  .confirm-title b { font-family: var(--display); font-weight: 700; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .confirm-text { margin-top: var(--sp-2xs); font-size: var(--fs-md); line-height: 1.5; color: var(--text); }
   /* a question over the page (Dialog, SOLAR-286), centred on every screen (SOLAR-291) */
   .pop-dlg { padding: 0; width: min(420px, calc(100vw - 32px)); border-radius: var(--r-xl); color: var(--text); }
@@ -1772,7 +1772,7 @@
   .pw-plan { display: flex; flex-direction: column; gap: var(--sp-xs); padding: var(--sp-lg); border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--panel-2); }
   .pw-name { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
   .pw-price { font-size: var(--fs-sm); color: var(--dim); }
-  .pw-price b { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: var(--fs-2xl); font-weight: 700; color: var(--text); }
+  .pw-price b { font-family: var(--display); font-size: var(--fs-2xl); font-weight: 700; color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pw-plan button { margin-top: var(--sp-sm); align-self: stretch; }
   /* Plan section in Account (SOLAR-208) */
   .plan-name { font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
@@ -1931,7 +1931,7 @@
   .fs-sum { display: flex; flex-direction: column; gap: var(--sp-md); }
   .fs-in.bad, .fs-in.bad:focus-within { border-color: var(--bad); box-shadow: none; }
   .fs-in:focus-within, .fs-cnt:focus { border-color: var(--focus); }
-  .fs-in input { flex: 1; width: 100%; min-width: 0; background: none; border: none; outline: none; color: var(--text); font-family: var(--mono); font-size: var(--fs-md); font-weight: 400; }
+  .fs-in input { flex: 1; width: 100%; min-width: 0; background: none; border: none; outline: none; color: var(--text); font-family: var(--display); font-size: var(--fs-md); font-weight: 400; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .fs-in input::placeholder { color: var(--dim); }
   /* PickMenu and DayField: a field that opens our own menu or calendar */
   .pick { position: relative; }
@@ -1943,7 +1943,7 @@
   .pick-menu { top: calc(100% + 6px); left: 0; right: 0; max-height: 300px; overflow-y: auto; }
   .pick-menu button { display: grid; grid-template-columns: 18px minmax(0, 1fr); white-space: nowrap; }
   .pick .cal-pop { left: 0; transform: none; }   /* under its field's left edge, at every width */
-  .fs-unit { font-family: var(--mono); font-size: var(--fs-md); color: var(--muted); }
+  .fs-unit { font-family: var(--display); font-size: var(--fs-md); color: var(--muted); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* battery size and panels: Total or By size, the value on the same line */
   .fs-sumhead { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-md); }
   .fs-val { font-size: var(--fs-2xl); font-weight: 700; line-height: 1; color: var(--dim); white-space: nowrap; }
@@ -1956,10 +1956,10 @@
   @keyframes fs-rowin { from { opacity: 0; transform: translateY(-4px); } }
   @media (prefers-reduced-motion: reduce) { .fs-row { animation: none; } }
   .fs-cnt { width: 100%; min-width: 0; height: 41px; border-radius: var(--r-md); background: var(--panel-2); border: 1px solid var(--line-2); color: var(--text);
-    font-family: var(--mono); font-size: var(--fs-md); font-weight: 400; text-align: center; outline: none; }
+    font-family: var(--display); font-size: var(--fs-md); font-weight: 400; text-align: center; outline: none; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* iOS zooms the page into a field whose text is under 16px, so phones get 16px in every box */
   @media (max-width: 599px) { .input, .fs-in input, .fs-cnt { font-size: var(--fs-lg); } }
-  .fs-times { text-align: center; color: var(--dim); font-family: var(--mono); font-size: var(--fs-lg); }
+  .fs-times { text-align: center; color: var(--dim); font-family: var(--display); font-size: var(--fs-lg); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .fs-rm { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: none; border-radius: var(--r-md); background: none; color: var(--dim); cursor: pointer; }
   .fs-rm:hover { color: var(--text); }
   .fs-add { align-self: flex-start; padding: var(--sp-2xs) 0; border: none; background: none; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
@@ -1999,7 +1999,7 @@
   .pay-review-t { margin: 0 0 var(--sp-lg); font-size: var(--fs-lg); font-weight: 600; }
   .pay-review-due { margin: var(--sp-lg) 0 var(--sp-xl); font-size: var(--fs-sm); color: var(--muted); }
   .pay-review-t + .pay-review-due { margin-top: 0; }
-  .pay-review-due b { display: block; margin-top: var(--sp-2xs); font: 600 var(--fs-3xl) var(--mono); letter-spacing: -0.01em; line-height: 1; color: var(--text); }
+  .pay-review-due b { display: block; margin-top: var(--sp-2xs); font: 600 var(--fs-3xl) var(--display); line-height: 1; color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pay-review-box, .remove-plants { padding: var(--sp-md) var(--sp-lg); background: var(--panel); border-radius: var(--r-lg); }
   /* the same box on Billing's cards (SOLAR-369), which are --panel themselves */
   .sset .pay-review-box { margin-top: var(--sp-lg); background: var(--bg); }
@@ -2008,13 +2008,13 @@
   .remove-plant { display: flex; align-items: center; gap: var(--sp-md); padding: var(--sp-xs) 0; font-size: var(--fs-md); }
   .remove-plant .ico { color: var(--muted); }
   .pay-review-ln { display: flex; justify-content: space-between; gap: var(--sp-md); padding: var(--sp-2xs) 0; font-size: var(--fs-md); color: var(--muted); }
-  .pay-review-ln b { font-family: var(--mono); font-weight: 600; color: var(--text); text-align: right; }
+  .pay-review-ln b { font-family: var(--display); font-weight: 600; color: var(--text); text-align: right; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pay-review-ln b.pay-review-card { font-family: var(--display); font-weight: 500; }
   .pay-review-ln b.paid { color: var(--ok); }
   /* the bill under its parts: text-coloured, a little apart (SOLAR-369) */
   .pay-review-acts { display: flex; justify-content: flex-end; gap: var(--sp-sm); padding-top: var(--sp-2xl); }
   /* SOLAR-330: an offer price, the list price struck out before it, its terms below */
-  .pw-was { margin-right: var(--sp-xs); font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: var(--fs-md); font-weight: 600; color: var(--dim); }
+  .pw-was { margin-right: var(--sp-xs); font-family: var(--display); font-size: var(--fs-md); font-weight: 600; color: var(--dim); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* Tap targets (SOLAR-343): on a phone every control is 44px or more to tap. Where the
      drawn size stays small (header buttons, switches, badges, the Today link), an
      invisible pad centred on it makes up the rest. */

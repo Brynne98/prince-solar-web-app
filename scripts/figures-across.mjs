@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 // SOLAR-794 A: one fixture (scripts/sql/figures-across.sql) gives the same figure in the app, the
 // emails, the export and admin. LOCAL database only, at the newest migration (STATE_DB_URL), rolled back.
-// Each figure is printed as each place prints it (figures.ts: the app's energyParts and moneyText,
-// the emails' energyParts and moneyMail, independence to the whole %), read back to a number, and
-// compared: "R12.3k" and "R12,300" are one figure, "R12.3k" and "R12,400" are not.
+// Each figure is printed as each place prints it (figures.ts energyParts, moneyText and pctParts, one
+// set for the app and the emails since SOLAR-794), read back to a number, and compared.
 //   yesterday   the app's today at 23:59:59, the app's day row after midnight, the emails' day and
-//               span of one day, and the export's minutes summed
+//               span of one day; the export's kWh columns added up, to the app's day within their rounding
 //   week, month, year   the app's period after midnight against the emails' span to yesterday
 //   lifetime    the app's after midnight against the inverters' own counters, each where every
 //               inverter has one, else the emails' span from the first day (the emails show no
@@ -28,7 +27,7 @@ import { browser, closeApp, drawTab, loadApp } from './app-modules.mjs';
 // figures.ts as an ES module (this package is CommonJS, so a .ts here would load as one)
 const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'figures-across-')), 'figures.mts');
 fs.copyFileSync(path.join(REPO, 'supabase/functions/_shared/figures.ts'), tmp);
-const { energyParts, moneyMail, moneyText } = await import(pathToFileURL(tmp).href);
+const { energyParts, moneyText, pctParts } = await import(pathToFileURL(tmp).href);
 fs.rmSync(path.dirname(tmp), { recursive: true });
 
 const helpers = fs.readFileSync(path.join(REPO, 'scripts/sql/plant-state-journey-tests.sql'), 'utf8')
@@ -40,16 +39,11 @@ const rows = r.stdout.split('\n').filter((l) => l.includes('\t')).map((l) => { c
 
 // shown text back to a number
 const kwh = (v) => { const [n, u] = energyParts(v); return n === '—' ? null : Number(n.replace(/,/g, '')) * (u === 'MWh' ? 1000 : 1); };
-// money: whole units, or thousands to one decimal with a k; the separators are the locale's (en-ZA
-// prints "R10,6k" until ONE_FORM), so a k amount's last separator is its decimal and the rest group
-const money = (s) => {
-  const m = s.replace(/[^\d.,\u00a0\u202f k-]/g, '').trim();
-  if (!m.endsWith('k')) return Number(m.replace(/[^\d-]/g, ''));
-  const x = m.slice(0, -1).replace(/[\s\u00a0\u202f]/g, '');
-  return Math.round(Number(x.slice(0, -2).replace(/[.,]/g, '') + '.' + x.slice(-1)) * 1000);
-};
-const app = (f) => f && { pv: kwh(f.pv), load: kwh(f.load), imp: kwh(f.imp), saved: f.saved == null ? null : money(moneyText(f.saved)), independence: f.independence == null ? null : Math.round(f.independence) };
-const mail = (e) => e && { pv: kwh(e.made_kwh), load: kwh(e.home_kwh), imp: kwh(e.import_kwh), saved: e.saved_rand == null ? null : money(moneyMail(e.saved_rand)), independence: Math.round(e.independence_pct) };
+// money: "R123.40", "R9,950", "R12.3k" ("," groups, "." is the decimal)
+const money = (s) => { const m = s.replace(/[^\d.k-]/g, ''); return Math.round(Number(m.replace(/k$/, '')) * (m.endsWith('k') ? 1000 : 1) * 100) / 100; };
+const pct = (v) => (v == null ? null : Number(pctParts(v)[0]));
+const app = (f) => f && { pv: kwh(f.pv), load: kwh(f.load), imp: kwh(f.imp), saved: f.saved == null ? null : money(moneyText(f.saved)), independence: pct(f.independence) };
+const mail = (e) => e && { pv: kwh(e.made_kwh), load: kwh(e.home_kwh), imp: kwh(e.import_kwh), saved: e.saved_rand == null ? null : money(moneyText(e.saved_rand)), independence: pct(e.independence_pct) };
 const kwhOnly = (o) => o && { pv: o.pv, load: o.load, imp: o.imp };
 
 let bad = 0, n = 0, big = { kwh: false, money: false };
@@ -68,10 +62,16 @@ function screens(who, ans, rate) {
   for (const [period, label] of Object.entries(TILE)) {
     const f = ans.figures?.[period];
     const cards = Object.fromEntries(drawTab(ui.LiveTab, snap, period).filter((e) => e.type === ui.MiniStat).map(({ props: p }) => [p.label, word(p.value)]));
-    const e = (v) => word(ui.fmtEnergyParts(v ?? null));
-    same(`${who}, ${period} on the screens`, {
-      answer: { pv: e(f?.pv), load: e(f?.load), imp: e(f?.imp), independence: f?.independence == null ? '—' : Math.round(f.independence) + '%', saved: f?.saved == null ? '—' : ui.fmtRandSmart(f.saved) },
+    // Overview's cards share the period's one unit (f.unit, plants.shown_unit); a Solar, Home or Grid
+    // tile stands alone, in its own (SOLAR-794)
+    const e = (v, unit) => word(ui.fmtEnergyParts(v ?? null, unit));
+    const rest = { independence: pctParts(f?.independence).join(''), saved: f?.saved == null ? '—' : ui.fmtMoneySmart(f.saved) };
+    same(`${who}, ${period} on Overview`, {
+      answer: { pv: e(f?.pv, f?.unit), load: e(f?.load, f?.unit), imp: e(f?.imp, f?.unit), ...rest },
       Overview: { pv: cards.Made, load: cards.Home, imp: cards.Imported, independence: cards.Independence, saved: cards.Saved },
+    });
+    same(`${who}, ${period} on Solar, Home, Grid`, {
+      answer: { pv: e(f?.pv), load: e(f?.load), imp: e(f?.imp), ...rest },
       'Solar, Home, Grid': { pv: tiles.pv[label], load: tiles.load[label], imp: tiles.imp[label], independence: cards.Independence, saved: cards.Saved },
     });
   }
@@ -96,9 +96,19 @@ plants.forEach((pl, i) => {
   const row = (mid.figures?.days ?? []).find((d) => d[0] === y);
   const eday = (email.days ?? []).find((d) => d.period === y);
   const sums = { pv: 0, load: 0, imp: 0 };
-  for (const line of csv.split('\n').slice(1).filter((l) => l.startsWith(y))) {
-    const c = line.split(',').map(Number);
-    sums.pv += c[1] / 60000; sums.load += c[2] / 60000; sums.imp += c[3] / 60000;
+  // the file asked for is yesterday alone: every row on that day, 12 cells, the energy ones numbers
+  const [head, ...lines] = csv.replace(/\n$/, '').split('\n');
+  const HEAD = 'Time,Solar (W),Solar (kWh),Home (W),Home (kWh),From grid (W),From grid (kWh),Battery charging (W),Battery charging (kWh),Battery discharging (W),Battery discharging (kWh),Battery (%)';
+  if (head !== HEAD) { bad++; console.error(`DIFFERENT  ${who}: export header ${head}`); }
+  let last = '';   // times strictly rising: one row per block
+  for (const line of lines) {
+    const c = line.split(',');
+    const num = (v) => v === '' || Number.isFinite(Number(v));   // a blank: that part not read in the block
+    if (c.length !== 12 || !c[0].startsWith(y) || !(c[0] > last) || [1, 2, 3, 4, 5, 6].some((k) => c[k] === '') || !c.slice(1).every(num)) {
+      bad++; console.error(`DIFFERENT  ${who}: export row ${line}`); continue;
+    }
+    last = c[0];
+    sums.pv += Number(c[2]); sums.load += Number(c[4]); sums.imp += Number(c[6]);   // the kWh columns, added up as an owner would
   }
   if (late.day !== y) { bad++; console.error(`${who}: the 23:59:59 build is on ${late.day}, not ${y}`); }
   same(`${who}, yesterday`, {
@@ -109,12 +119,20 @@ plants.forEach((pl, i) => {
     'app today at 23:59:59': kwhOnly(app(late.figures?.today)),
     'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
     'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
-    export: { pv: kwh(sums.pv), load: kwh(sums.load), imp: kwh(sums.imp) },
   });
+  // the export's kWh columns add up to the day's figure, within 0.0001 kWh (the rows are steps in a rounded running total) and the 0.005 of the answer's two decimals:
+  // rounded again to the app's tenth, a sum on a .x5 edge can land on either side
+  n++;
+  for (const k of ['pv', 'load', 'imp']) {
+    const want = late.figures?.today?.[k], off = Math.abs(sums[k] - want);
+    if (want == null || !lines.length || !(off <= 0.0051 + 1e-9)) { bad++; console.error(`DIFFERENT  ${who}, yesterday's ${k}: export adds up to ${sums[k].toFixed(3)} kWh in ${lines.length} rows, the app has ${want}`); }
+  }
   for (const k of ['week', 'month', 'year', 'lifetime']) {
     const a = app(mid.figures?.[k]);
     if (k !== 'lifetime') same(`${who}, ${k}`, { 'app after midnight': a, 'emails, to yesterday': mail(email[k]) });
-    if (a?.pv >= 1000) big.kwh = true;
+    if (a?.pv >= 1000 && a.pv < 10000) big.kwh = true;
+    if ([a?.pv, a?.load, a?.imp].some((v) => v >= 10000)) big.mwh = true;
+    if (a?.saved >= 1000 && a.saved < 10000) big.rand = true;
     if (a?.saved >= 10000) big.money = true;
   }
   const rows = mail(email.lifetime), c = email.counters || [];
@@ -129,7 +147,9 @@ plants.forEach((pl, i) => {
 if (!big.counters) { bad++; console.error('no plant with lifetime counters: the fixture lost that case'); }
 if (!big.mixed) { bad++; console.error('no lifetime with one total from the rows beside counters: the fixture lost that case'); }
 // the fixture's own cases, so a change to it can't quietly drop one
-if (!big.kwh) { bad++; console.error('no figure of 1,000 kWh or more: the fixture lost that case'); }
+if (!big.kwh) { bad++; console.error('no figure from 1,000 to 9,999 kWh: the fixture lost that case'); }
+if (!big.mwh) { bad++; console.error('no figure of 10,000 kWh or more: the fixture lost that case'); }
+if (!big.rand) { bad++; console.error('no figure from R1,000 to R9,999: the fixture lost that case'); }
 if (!big.money) { bad++; console.error('no figure of R10,000 or more: the fixture lost that case'); }
 
 // admin shows no figure: none of its functions reads one
