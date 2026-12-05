@@ -827,7 +827,9 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     if (!sel || !hasData || !pts[sel[1]]) return null; // a new day's empty graph has no such range
     const [a, b] = sel;
     // est (cloud-recovered) points count: they're part of history. The chart's −batt is charging
-    const [gen] = rangeKwh(raw, a, b, p => p.pv), [cons] = rangeKwh(raw, a, b, p => p.load);
+    // solar and home net a negative reading off, as the sums before SOLAR-801 did (Sol)
+    const net = (get) => { const [pos, neg] = rangeKwh(raw, a, b, get); return pos - neg; };
+    const gen = net(p => p.pv), cons = net(p => p.load);
     const [gImp, gExp] = rangeKwh(raw, a, b, p => p.grid), [bDis, bChg] = rangeKwh(raw, a, b, p => p.batt);
     const soc0 = pts[a].soc, soc1 = pts[b].soc;
     const dSoc = (soc0 != null && soc1 != null) ? soc1 - soc0 : null;
