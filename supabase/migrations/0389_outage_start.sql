@@ -20,11 +20,11 @@ declare
   -- since: the first Off minute after the last On, at or before p_seen; from: that last On, when it
   -- is over 3 min before since (the minutes between are not known: "went off between"). Null when
   -- no grid minute is known. The last On is looked for from p_after (now_build's last On), else the
-  -- plant's last On before p_seen (plants.now), else a day back; with none there, a day further back
-  -- each time (grid_minutes reads old 5-minute rows a day at a time), until a day with no minute.
+  -- plant's last On before p_seen (plants.now), at most a day back; with none there, a day further
+  -- back each time (grid_minutes reads old 5-minute rows a day at a time), until a day with no minute.
   hint bigint := coalesce(nullif(p_after, 0), (select n.grid_on_at from plants.now n
                                                  where n.plant = p_plant and n.grid_on_at between 1 and p_seen));
-  lo bigint := least(coalesce(hint, p_seen), p_seen - 86400);
+  lo bigint := greatest(coalesce(hint, 0), p_seen - 86400);   -- at most a day a read
   hi bigint := p_seen + 1;
   on_ts bigint; off_ts bigint; k bigint; any_k boolean := false;
 begin
