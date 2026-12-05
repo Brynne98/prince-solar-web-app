@@ -472,13 +472,28 @@ Production runs on the Paystack live key, `PAYSTACK_TEST_USERS` is not set, and 
 webhook URL is set (SOLAR-752, 2 Dec 2026: the key by evidence, the URL seen in the dashboard on 1 Dec).
 Test and live modes keep separate webhook URLs; live's is
 `https://pmakzojwhouamawgszrc.supabase.co/functions/v1/billing/webhook`. Without it refunds and
-disputes never arrive. Left for launch, in this order:
+disputes never arrive. Left for launch, in this order (SOLAR-756), each on Brynne's say-so and read back after:
 
-1. `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, or a tester can link again.
-2. Remove the test accounts, every fake SunSynk login (`name@mock`, SOLAR-270) and its fake plants
-   (an account with a real login or plant stays, and so does every bill and payment):
+1. `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, or a tester can link again. Nothing to paste.
+   Read back: `supabase secrets list` no longer shows either name.
+2. Remove the test accounts (brynneprince98+test and +testN only), their fake SunSynk logins (`name@mock`,
+   SOLAR-270) and fake plants. Real testers (any other address) keep their account, fake logins and
+   plants; a test account with a real login or plant stays; every bill and payment stays:
    `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`.
    That is the dry run: it lists each account. The top of the file says how to run it for real (SOLAR-750).
+   It refuses while a test account's plan runs (+test2's cancelled plan ends 10 Dec 2026).
+3. Sign-in redirect list (Dashboard → Authentication → URL Configuration → Redirect URLs): keep only
+   `https://app.princesolarhub.co.za/**` and `https://admin.princesolarhub.co.za/**`. Take off
+   `http://localhost:3003/**`, `https://app.princesolarhub.com/**` and `https://admin.princesolarhub.com/**`
+   (.com 301s to .co.za since SOLAR-190). Site URL stays `https://app.princesolarhub.co.za`.
+   Read back: `GET /v1/projects/<ref>/config/auth`, field `uri_allow_list`.
+4. Sign-in mail limit (Dashboard → Authentication → Rate Limits → emails sent per hour): 30 an hour for the
+   whole project until launch. Set the number Brynne picks. Mail goes out through Resend's SMTP, so it can't
+   be above what the Resend plan sends. Read back: field `rate_limit_email_sent`.
+5. Settings go with an account (SOLAR-749): first `reports/solar-749-first-run.sql` (read only, the list the first run takes),
+   then `update public.app_config set value = 1 where key = 'LET_GO_ON'`,
+   and in the same release the two privacy.html lines that say a plant's name, settings, location and
+   equipment stay (wording agreed 6 Dec 2026, on SOLAR-749).
 
 Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477). Each function that
 calls SunSynk answers a `name@mock` login itself (`_shared/mock-fetch.mts`, SOLAR-637; the
