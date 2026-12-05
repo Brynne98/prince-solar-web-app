@@ -6,19 +6,21 @@ CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp wit
 AS $function$
 -- SOLAR-715: every energy figure a plant shows, from one place. The finished days come from
 -- plants.now_base (p_base, whose day is the answer's), today from plants.now_build's minute sums
--- (p_today: answer.today; p_raw: its pv, load, imp unrounded, for the trends, as the matching slice is).
+-- (p_today: answer.today; p_raw: its pv, load, imp unrounded, for today's trend, as the matching slice is).
 -- Saved and independence: plants.day_ratios only, from the kWh as shown (SOLAR-729).
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
 --   lifetime.own  the Lifetime tiles' 6 totals: the inverters' own lifetime counters (p_life,
 --           plants.inverter_counters), since each was installed; absent when one has none. The rest
 --           of lifetime (Where it went) stays the day and month rows it can split (SOLAR-789)
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
---   trends  D4: so far this period against the same slice of the one before, up to the same plant
---           minute (p_trends: the ones worked out before, kept between 5-minute ticks). Shown only
---           when the matching day has 90% of its minutes up to now (from its 5th) from every inverter, and the
---           finished days before it have figures; else none. kWh in place of % at 200% or more.
---           A matching day with no rows at all (older than our own rows): the finished days only,
---           both sides, marked 'days' (SOLAR-792).
+--   trends  D4 (p_trends: the ones worked out before, kept between 5-minute ticks). kWh in place of
+--           % at 200% or more.
+--           today: so far today against yesterday up to the same plant minute; shown only when
+--           yesterday has 90% of its minutes up to now (from its 5th) from every inverter; else none.
+--           week, month, year: whole finished days only, both sides (SOLAR-793): this period to
+--           yesterday against the one before to the day before the matching day; shown only when
+--           every one of those days has figures; else none. The period's first day has no finished
+--           day: none, why 'first-day'. The same sums and rule as the emails (public.period_trends).
 declare
   tz text := plants.tz(p_plant);
   now_s bigint := extract(epoch from p_at)::bigint;
@@ -29,7 +31,7 @@ declare
   t jsonb := p_today;
   td double precision[];
   x double precision[];
-  k text; e jsonb; pa date; a_lo bigint; a_cut bigint; w int; ok boolean; empty boolean;
+  k text; e jsonb; pa date; a_lo bigint; a_cut bigint; w int; ok boolean;
   mat record; r record;
   cur double precision[]; prv double precision[];
   trs jsonb := '{}'::jsonb;
@@ -55,35 +57,35 @@ begin
       if e->>'pa' is null then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'no-day')); continue; end if;
       pa := (e->>'pa')::date;
       a_lo := public.day_start_epoch_tz(pa, tz);
-      -- never past the matching day's end (a day 23 h long at a clock change)
+      -- SOLAR-793: week, month, year compare whole finished days only, both sides: this period to
+      -- yesterday (cur) against the one before to the day before the matching day (prev), as
+      -- plants.now_base summed them; today's slice never counts. cut: the last second of the day
+      -- before the matching day, for the card's (?). okc: every one of this period's has figures (a
+      -- base built before 0361 has none and counts as yes). The first day has no finished day yet
+      if k <> 'today' then
+        if date_trunc(k, d)::date = d then
+          trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'first-day'));
+        elsif (e->>'ok')::boolean and coalesce((e->>'okc')::boolean, true) then
+          trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_lo - 1)
+                   || plants.figure_trends(array[(e->'cur'->>0)::float8, (e->'cur'->>1)::float8, (e->'cur'->>2)::float8],
+                                           array[(e->'prev'->>0)::float8, (e->'prev'->>1)::float8, (e->'prev'->>2)::float8], rate));
+        else
+          trs := trs || jsonb_build_object(k, jsonb_build_object('none', true));
+        end if;
+        continue;
+      end if;
+      -- today: so far against yesterday up to the same plant minute, never past yesterday's end (a
+      -- day 23 h long at a clock change)
       a_cut := least(a_lo + (now_s - lo), public.day_start_epoch_tz(pa + 1, tz) - 1);
       w := ((a_cut - a_lo) / 60)::int + 1;
-      -- coverage of the matching day: every known inverter's minutes plus the brand's refilled ones,
-      -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708);
-      -- the finished days before it need figures too
+      -- coverage of yesterday so far: every known inverter's minutes plus the brand's refilled ones,
+      -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708).
+      -- Counted from the day's 5th minute: a 5-minute logger's first upload of a day lands at ~00:04,
+      -- so a day filled from history may start there (SOLAR-789)
       ok := (e->>'ok')::boolean;
-      empty := false;
       if ok then
-        -- counted from the day's 5th minute: a 5-minute logger's first upload of a day lands at ~00:04,
-        -- so a day filled from history may start there (SOLAR-789)
-        select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false), coalesce(sum(c.n), 0) = 0
-          into ok, empty from plants.slice_coverage(p_plant, a_lo, a_cut) c;
-        -- empty means the whole matching day, not only its slice so far (a day whose rows start at noon
-        -- would flip at noon)
-        if empty then
-          select coalesce(sum(c.n), 0) = 0 into empty
-            from plants.slice_coverage(p_plant, a_cut + 1, public.day_start_epoch_tz(pa + 1, tz) - 1) c;
-        end if;
-      end if;
-      -- SOLAR-792: no rows at all on the matching day (older than our own rows, e.g. a year back): the
-      -- finished days only, both sides, this period to yesterday against the one before to the day
-      -- before the matching day; 'days' tells the card's (?). Only with finished days this period, all
-      -- with figures (okc; a base built before 0361 has none and counts as yes); today has none
-      if empty and (e->>'ok')::boolean and coalesce((e->>'okc')::boolean, true) and k <> 'today' and date_trunc(k, d)::date < d then
-        trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_lo - 1, 'days', true)
-                 || plants.figure_trends(array[(e->'cur'->>0)::float8, (e->'cur'->>1)::float8, (e->'cur'->>2)::float8],
-                                         array[(e->'prev'->>0)::float8, (e->'prev'->>1)::float8, (e->'prev'->>2)::float8], rate));
-        continue;
+        select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false)
+          into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
       end if;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);

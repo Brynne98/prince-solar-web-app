@@ -694,7 +694,9 @@ end $$;
 -- kept three ways: every minute row (M), only the five-minute rows (F: agg_minute and readings
 -- both rolled up, as on a plant with no readings that day), and readings from 00:00 UTC with
 -- agg_minute from 06:40 local, five-minute rows before (H: today's production case). The month
--- figure is the same for all three, and not "none".
+-- figure is the same for all three, and not "none". Since SOLAR-793 the month compares whole
+-- finished days only, so the matching day's rows (and how thin they are) change nothing; the
+-- slice sums here still serve today's trend.
 -- ---------------------------------------------------------------------------------------------
 do $$
 declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
@@ -704,8 +706,8 @@ declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text
         utc0 bigint; agg0 bigint;
 begin
   pa := (d - interval '1 month')::date;
-  if extract(day from pa) <> extract(day from d) then
-    perform pg_temp.ok('D4 SOLAR-708 (skipped: no matching day this month)', true);
+  if extract(day from pa) <> extract(day from d) or extract(day from d) = 1 then
+    perform pg_temp.ok('D4 SOLAR-708 (skipped: no matching day this month, or its first day)', true);
     return;
   end if;
   ps := date_trunc('month', pa)::date; cs := date_trunc('month', d)::date;
@@ -769,16 +771,16 @@ begin
     got->(ph::text) = got->(pm::text), got::text);
   perform pg_temp.ok('D4 SOLAR-708 the slice from five-minute rows sums like the minutes',
     abs((select pv from plants.slice_energy(pf, a_lo, a_lo + 43200)) - (select pv from plants.slice_energy(pm, a_lo, a_lo + 43200))) < 0.001);
-  -- under 90% of the slice in five-minute rows: still "none" (the same rule on whatever table)
+  -- under 90% of the matching day in five-minute rows: the month still compares its whole days (SOLAR-793)
   delete from public.readings_5m where plant_id = pf and ts >= a_lo + 21600;
-  perform pg_temp.ok('D4 SOLAR-708 five-minute rows under 90%: No data, as for minutes',
-    ((pg_temp.figs(pf, t)->'trends')->'month'->>'none')::boolean);
+  perform pg_temp.ok('D4 SOLAR-793 a thin matching day: the same whole-days month figure',
+    (pg_temp.figs(pf, t)->'trends')->'month' = got->(pm::text), ((pg_temp.figs(pf, t)->'trends')->'month')::text);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
 -- D4, SOLAR-708: the year trend's matching day a year back has only five-minute rows (minutes keep
--- 31 days; five-minute rows keep for good). The year figure comes from them, and it is the same as
--- with every minute kept.
+-- 31 days; five-minute rows keep for good). The year figure is the same as with every minute kept:
+-- since SOLAR-793 both are whole finished days.
 -- ---------------------------------------------------------------------------------------------
 do $$
 declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
@@ -787,8 +789,8 @@ declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text
         p bigint; ym jsonb; yf jsonb; lt text; u0 bigint;
 begin
   pa := (d - interval '1 year')::date;
-  if extract(day from pa) <> extract(day from d) then
-    perform pg_temp.ok('D4 SOLAR-708 year (skipped: 29 Feb)', true);
+  if extract(day from pa) <> extract(day from d) or (extract(day from d) = 1 and extract(month from d) = 1) then
+    perform pg_temp.ok('D4 SOLAR-708 year (skipped: 29 Feb or 1 Jan)', true);
     return;
   end if;
   ps := date_trunc('year', pa)::date; cs := date_trunc('year', d)::date;
