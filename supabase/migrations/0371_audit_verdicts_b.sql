@@ -9,9 +9,9 @@
 -- public.day_flows / api_day flows: a past day with no row, its flows from plants.day_flows_raw (was
 -- the app's dayFlows, a second copy of the rule).
 -- q_day_agg: the plant's day from day_start_epoch_tz (was +86400), so day_flows never reads the next day's
--- first hour on a 23 h day.
+-- first hour on a 23 h day (a 25 h day keeps its first 24 h).
 -- admin_snapshot_take: sending from plants.now lastTs, not a read of agg_minute per plant.
--- Going back: the functions as 0371 left them; drop the three new ones.
+-- Going back: the functions as 0370 left them; drop the three new ones.
 
 begin;
 set local lock_timeout = '5s';
@@ -780,8 +780,9 @@ AS $function$
   -- row's own top at its start. The day's peaks come from these (api_day, SOLAR-717); the flows
   -- don't ask, and don't pay for them.
   with pz as (select public.plant_tz(p_plant) as tz),
-  -- the plant's day, 23 or 25 h at a clock change (SOLAR-794)
-  b as (select public.day_start_epoch_tz(p_day, (select tz from pz)) as lo, public.day_start_epoch_tz(p_day + 1, (select tz from pz)) as hi),
+  -- the plant's day: 23 h at a clock change; a 25 h day keeps its first 24, the day graph's 288 slots (SOLAR-794)
+  b as (select x.lo, least(public.day_start_epoch_tz(p_day + 1, (select tz from pz)), x.lo + 86400) as hi
+          from (select public.day_start_epoch_tz(p_day, (select tz from pz)) as lo) x),
   m as (
     select (a.ts - b.lo) / 300 as k,
            min(a.ts) as t,
