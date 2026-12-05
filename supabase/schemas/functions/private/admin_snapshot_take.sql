@@ -9,7 +9,7 @@ declare
   -- the table sizes once an hour (SOLAR-794): sizing every partition takes a lock that waits on the
   -- partition drops; the snapshots between carry the last sizes
   sizes jsonb := (select jsonb_build_object('tables', s.data->'tables', 'at', s.data->'tables_at') from private.admin_snapshot s
-                   where (s.data->>'tables_at')::timestamptz > now() - interval '55 minutes' order by s.at desc limit 1);
+                   where (s.data->>'tables_at')::timestamptz > now() - interval '58 minutes'   -- snapshots 5 min apart: hourly order by s.at desc limit 1);
   today timestamptz := (now() at time zone plants.market_tz())::date::timestamp at time zone plants.market_tz();
   d jsonb;
   quiet jsonb;

@@ -33,6 +33,7 @@ begin
     ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
     ('history-totals',       '15 2 * * *',         $c$select history.totals_queue()$c$),
     ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
+    ('grid-off',             '10 4 * * *',         $c$select private.grid_off_update_all()$c$),
     ('history-delete',       '* * * * *',          $c$call private.history_delete_run()$c$),
     ('history-delete-slow',  '7-59/15 * * * *',    $c$call private.history_delete_check()$c$),
     -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
@@ -43,8 +44,6 @@ begin
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),
     -- SOLAR-757: error reports over 364 days
     ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
-    -- config changes after a year, gap marks after 90 days (SOLAR-794)
-    ('retention-trim',       '53 4 * * *',         $c$call private.retention_trim()$c$),
     -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
     ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),
     -- SOLAR-768: names on links never used, 90 days after their end
@@ -59,6 +58,6 @@ begin
   ) t(name, sched, cmd) loop
     perform cron.schedule(j.name, j.sched, j.cmd);   -- by name: an existing job is updated in place
   end loop;
-  -- the names before SOLAR-681 R16: gone, so no job runs twice; grid-off: its table had no reader (SOLAR-794)
-  perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy', 'grid-off');
+  -- the names before SOLAR-681 R16: gone, so no job runs twice
+  perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy');
 end $function$;

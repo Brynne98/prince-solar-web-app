@@ -10,7 +10,8 @@ begin
   if exists (select 1 from public.agg_minute where plant_id = p_plant)
      or exists (select 1 from public.agg_5m where plant_id = p_plant)
      or exists (select 1 from public.plant_energy where plant_id = p_plant)
-     or exists (select 1 from public.inverter_history where plant_id = p_plant) then
+     or exists (select 1 from public.inverter_history where plant_id = p_plant)
+     or exists (select 1 from public.grid_off where plant_id = p_plant) then
     return true;
   end if;
   return plants.has_reading(p_plant);

@@ -18,8 +18,8 @@ create function pg_temp.left_rows(p bigint) returns bigint language sql as $$
        + (select count(*) from public.readings_5m where plant_id = p) + (select count(*) from public.strings_5m where plant_id = p)
        + (select count(*) from public.agg_minute where plant_id = p) + (select count(*) from public.agg_5m where plant_id = p)
        + (select count(*) from public.inverter_history where plant_id = p) + (select count(*) from public.inverter_history_5m where plant_id = p)
-       + (select count(*) from public.plant_energy where plant_id = p)
-       + (select count(*) from private.gaps where plant_id = p)
+       + (select count(*) from public.plant_energy where plant_id = p) + (select count(*) from public.grid_off where plant_id = p)
+       + (select count(*) from private.gaps where plant_id = p) + (select count(*) from private.grid_off_progress where plant_id = p)
 $$;
 -- n minutes of rows for a plant, ending an hour ago (inside today's raw partitions)
 create function pg_temp.fill(p bigint, n int) returns void language plpgsql as $$
@@ -35,7 +35,9 @@ begin
   insert into public.agg_5m (plant_id, ts, n, n_poller) select p, t0 + i * 300, 5, 5 from generate_series(1, n / 5) i;
   insert into public.inverter_history_5m (plant_id, sn, ts, n) select p, 'sn' || p, t0 + i * 300, 5 from generate_series(1, n / 5) i;
   insert into public.plant_energy (plant_id, bucket, period) values (p, 'day', current_date);
+  insert into public.grid_off (plant_id, started_at, last_off_at, minutes_off) values (p, now() - interval '2 hours', now() - interval '1 hour', 60);
   insert into private.gaps (plant_id, from_ts, to_ts) values (p, t0, t0 + 60);
+  insert into private.grid_off_progress (plant_id, through_ts) values (p, t0);
   perform set_config('billing.guarded', 'off', false);
 end $$;
 create function pg_temp.clear() returns void language plpgsql as $$
@@ -43,8 +45,8 @@ declare p bigint; t text;
 begin
   for p in select x from generate_series(990659001, 990659009) x loop
     foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'public.inverter_history', 'public.readings_5m',
-                             'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy',
-                             'private.gaps', 'plants.day_energy'] loop
+                             'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
+                             'private.gaps', 'private.grid_off_progress', 'plants.day_energy'] loop
       execute format('delete from %s where plant_id = $1', t) using p;
     end loop;
   end loop;
@@ -60,7 +62,7 @@ insert into private.history_delete_queue (plant_id) values (990659001);
 call private.history_delete_run(interval '45 seconds', 7);
 select pg_temp.ok('D1 listed plant: every row gone', pg_temp.left_rows(990659001) = 0, pg_temp.left_rows(990659001)::text);
 select pg_temp.ok('D1 ... off the list', not private.history_deleting(990659001));
-select pg_temp.ok('D1 other plant untouched', pg_temp.left_rows(990659002) = 10 + 20 + 10 + 10 + 4 * 2 + 2,   -- plant_energy and gaps (grid_off gone, SOLAR-794)
+select pg_temp.ok('D1 other plant untouched', pg_temp.left_rows(990659002) = 10 + 20 + 10 + 10 + 4 * 2 + 4,
                   pg_temp.left_rows(990659002)::text);
 select pg_temp.ok('D1 one log row, caller worker, counts of what went',
   (select count(*) = 1 and min(caller) = 'worker' and min((counts->>'readings')::int) = 40
@@ -81,6 +83,7 @@ select pg_temp.fill(990659004, 10);
 insert into private.history_delete_queue (plant_id) values (990659004);
 select pg_temp.ok('D3 inverter prune skips it', public.q_prune_inverter_history(990659004, 0) = 0
                   and (select count(*) from public.inverter_history where plant_id = 990659004) = 10);
+select pg_temp.ok('D3 grid-off update skips it', private.grid_off_update(990659004) = 0);
 -- the rollup takes every plant's minutes older than its cutoff: test rows 3 years back, so
 -- nothing a local preview loaded is touched
 select set_config('billing.guarded', 'on', false);
