@@ -27,9 +27,9 @@ let trends: Record<string, unknown> = {
       return answer({ made_kwh: 10 * n, home_kwh: 8 * n, import_kwh: n, independence_pct: 87.5, saved_rand: rate ? 5 : null });
     }
     case "period_trends": {
-      // as the server: none unless every day of both spans has figures (SOLAR-793)
+      // as the server: none unless every day of both spans has readings (SOLAR-793)
       spans.push(`${a.p_prev_from}..${a.p_prev_to}`);
-      const all = (f: string, t: string) => days(f, Math.round((Date.parse(t) - Date.parse(f)) / 86400e3) + 1).every((d) => rows.some((r) => r.period === d));
+      const all = (f: string, t: string) => days(f, Math.round((Date.parse(t) - Date.parse(f)) / 86400e3) + 1).every((d) => rows.some((r) => r.period === d && (r.pv_kwh > 0 || r.load_kwh > 0)));
       return answer(all(a.p_from, a.p_to) && all(a.p_prev_from, a.p_prev_to) ? trends : null);
     }
     case "plant_cfg": return answer([{ tariff_import: rate }]);

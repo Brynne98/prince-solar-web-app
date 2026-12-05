@@ -6,7 +6,7 @@
 //   1. Sat 5 Dec 2026: week, month, year = period_trends on the expected spans, even with big
 //      minute rows on the matching day
 //   2. today: as before, the slice; no rows on yesterday -> none
-//   3. a day without figures, this period or the one before -> none, in the app and the emails
+//   3. a day without figures, or of zeros (SunSynk's filler), -> none, in the app and the emails
 //   4. a period's first day (Monday, the 1st, 1 Jan) -> none, why 'first-day'
 //   5. the month on 31 May compares to 30 Apr; on 29-31 Mar to 28 Feb (29 Feb in a leap year); the
 //      year on 1 Mar after a 29 Feb to 28 Feb the year before
@@ -63,7 +63,15 @@ check(!t.month?.none, `month: the gap is outside its spans -> shown`);
 check(t.year?.none === true, `year: a day this year without figures -> none (${JSON.stringify(t.year)})`);
 check(mail('2026-11-23', '2026-11-29', '2026-11-16', '2026-11-22') === null && mail('2026-11-16', '2026-11-22', '2026-11-09', '2026-11-15') !== null,
   'emails: the week report with the gap has no changes, the week before it has');
-must(sql(`update plants.day_energy set pv = 20 where plant_id = ${Q} and day = '2026-11-24'`), 'gap filled');
+// a day of zeros (SunSynk's filler for a day with no readings) is a gap too, as the emails always had it
+must(sql(`update plants.day_energy set pv = 0, load = 0, imp = 0 where plant_id = ${Q} and day = '2026-11-24'`), 'filler');
+t = trends(day);
+check(t.week?.none === true && mail('2026-11-23', '2026-11-29', '2026-11-16', '2026-11-22') === null,
+  `a day of zeros: no week trend in the app or the emails (${JSON.stringify(t.week)})`);
+// solar 0 but some use: a real day (a dark day still uses power)
+must(sql(`update plants.day_energy set load = 15 where plant_id = ${Q} and day = '2026-11-24'`), 'dark day');
+check(!trends(day).week?.none, 'no solar, some use: counted');
+must(sql(`update plants.day_energy set pv = 20, load = 18, imp = 2 where plant_id = ${Q} and day = '2026-11-24'`), 'gap filled');
 
 // 4. first days: Mon 30 Nov (week), Tue 1 Dec (month), Fri 1 Jan 2027 (year)
 t = trends('2026-11-30');
