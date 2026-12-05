@@ -89,6 +89,8 @@ const rules = [
   // SOLAR-707: readings refresh on one clock and one store; a chart's legend is Legend
   [/addEventListener\(['"](visibilitychange|online)['"]/, 'a refresh of its own on coming back: use pageClock (plant-store.mjs) or useUpdates (app.jsx)'],
   [/className=["']legend-row["']/, 'a hand-made legend row: use Legend (chart.jsx)', 'chart.jsx'],
+  // SOLAR-801: a dragged range's kWh and its card, once for every chart
+  [/className=["']chart-range["']|\/ 1000 \* dt\b/, 'a dragged range worked out by hand: use rangeKwh and RangeTip (chart.jsx)', 'chart.jsx'],
   [/getItem\(['"]synsynk\.tab/, 'reading the saved tab by hand: use savedTab (app.jsx)', 'app.jsx'],
   // SOLAR-641: account, plan, price and history lines come from the text catalog, filled from
   // api_account_state; the old billing reads worked them out on each screen
