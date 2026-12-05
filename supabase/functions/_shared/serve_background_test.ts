@@ -63,3 +63,30 @@ Deno.test({ name: "a cron call is answered within 1 s while its 3 s of work runs
     await server.shutdown();
   }
 } });
+
+Deno.test({ name: "a background run marks its start (function, task, shard) and its end with its status (SOLAR-794)", sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const db = Deno.env.get("SUPABASE_URL") ?? "http://127.0.0.1:9";
+  Deno.env.set("SUPABASE_URL", db);
+  const marks: [string, unknown][] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input instanceof Request ? input.url : input);
+    const m = u.match(/\/rest\/v1\/rpc\/(fn_run_start|fn_run_end)$/);
+    if (u.startsWith(db) && m) {
+      marks.push([m[1], JSON.parse(String(init?.body))]);
+      return new Response(m[1] === "fn_run_start" ? "42" : "null", { status: 200 });
+    }
+    if (u.startsWith(db)) return new Response("null", { status: 200 });
+    return real(input, init);
+  }) as typeof fetch;
+  const server = serve("bg_marks", async () => { await new Promise((r) => setTimeout(r, 300)); return new Response("{}", { status: 207 }); }) as Deno.HttpServer<Deno.NetAddr>;
+  try {
+    const r = await real(`http://127.0.0.1:${server.addr.port}/`, { method: "POST", headers: fromServer, body: '{"task":"queue","shard":3}' });
+    await r.body?.cancel();
+    await new Promise((r) => setTimeout(r, 800));
+    assertEquals(marks, [["fn_run_start", { p_fn: "bg_marks", p_task: "queue", p_shard: 3 }], ["fn_run_end", { p_id: 42, p_status: 207 }]]);
+  } finally {
+    globalThis.fetch = real;
+    await server.shutdown();
+  }
+} });

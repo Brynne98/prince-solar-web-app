@@ -45,6 +45,18 @@ begin
     'midnight', coalesce(mid, '{}'::jsonb) || jsonb_build_object('behind',
                   (select count(*) from plants.now n cross join lateral (select now() at time zone plants.tz(n.plant) as t) l
                     where l.t::time >= time '00:10' and n.answer->>'day' is distinct from l.t::date::text)),
+    -- each background edge run (serve, errors.ts): per function and task, in the last 24 hours, the
+    -- longest finished run, the runs that started while the one before on the same shard was still going,
+    -- and the runs started over 10 minutes ago that never ended (a killed or hung worker)
+    'edge', (select coalesce(jsonb_agg(jsonb_build_object('fn', e.k, 'runs', e.n, 'max_s', e.mx, 'overlaps', e.ov, 'hung', e.hung)
+                                       order by e.k), '[]')
+               from (select r.fn || coalesce(':' || r.task, '') as k, count(*) as n,
+                            round(max(extract(epoch from r.ended_at - r.started_at))::numeric, 1) as mx,
+                            count(*) filter (where r.prev_end > r.started_at) as ov,
+                            count(*) filter (where r.ended_at is null and r.started_at < now() - interval '10 minutes') as hung
+                       from (select f.*, lag(coalesce(f.ended_at, 'infinity')) over (partition by f.fn, f.task, f.shard order by f.started_at) as prev_end
+                               from private.fn_runs f where f.started_at > now() - interval '24 hours') r
+                      group by 1) e),
     'growth', (select jsonb_build_object(
                  'at', a.at, 'db', a.db_bytes, 'tables', a.data->'tables',
                  'day_at', b.at, 'day_db', b.db_bytes, 'day_tables', b.data->'tables',

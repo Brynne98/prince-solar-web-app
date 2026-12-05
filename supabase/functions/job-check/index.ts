@@ -43,6 +43,8 @@ type Sizes = { name: string; bytes: number }[] | null;
 type Costs = {
   calls: { day: string; calls: number; inverters: number };
   jobs: { job: string; schedule: string; runs: number; max_s: number }[] | null;
+  /** background edge runs (0376): per function and task, 24 h */
+  edge?: { fn: string; runs: number; max_s: number | null; overlaps: number; hung: number }[] | null;
   trend_lag_s: number | null;
   midnight: { at?: string; s?: number; behind: number };
   growth: { at: string; db: number; tables: Sizes; day_at: string | null; day_db: number | null; day_tables: Sizes;
@@ -60,7 +62,10 @@ export const TREND_LAG_S = 15 * 60;
 export const MIDNIGHT_RUN_S = 30;
 // a table that grew more than 3 times its usual day, and by more than 50 MB, in the last day
 export const GROWTH_TIMES = 3, GROWTH_MIN_BYTES = 50 * 1024 * 1024;
-const COST_CHECKS = /^(calls-per-inverter|run-time:|trend-lag|midnight-build|table-growth)/;
+const COST_CHECKS = /^(calls-per-inverter|run-time:|edge-run:|trend-lag|midnight-build|table-growth)/;
+// a background run that started while the one before it on the same shard was still going: more than
+// this in a day is a job too slow for its schedule; one is a hiccup
+export const EDGE_OVERLAPS = 2;
 // A check's email goes the next minute: one this late means error-alert or the email service is down.
 export const MAIL_STUCK_MS = 15 * 60_000;
 // more re-calls than this in an hour: the cause of the late starts is back (SOLAR-690)
@@ -228,9 +233,9 @@ export function judge(i: Inputs): Verdict[] {
              detail: { oldest_due: i.mail_due ?? null } });
   // A failing check whose shard, job or item is gone (fewer shards, job unscheduled, refund sent) clears.
   for (const [name, c] of Object.entries(i.checks)) {
-    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !(COST_CHECKS.test(name) && !i.costs) && !(name.startsWith("run-time:") && !i.costs?.jobs) && !out.some((v) => v.name === name)) {
+    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !(COST_CHECKS.test(name) && !i.costs) && !(name.startsWith("run-time:") && !i.costs?.jobs) && !(name.startsWith("edge-run:") && !i.costs?.edge) && !out.some((v) => v.name === name)) {
       const job = name.startsWith("poll:") ? "poll" : name.startsWith("billing:") ? "billing" : name.startsWith("msg:push:") ? "notify-push"
-        : name.startsWith("msg:") ? "notify-email" : name.replace(/^(cron|call|run-time):/, "");
+        : name.startsWith("msg:") ? "notify-email" : name.startsWith("edge-run:") ? name.slice(9).replace(/:.*/, "") : name.replace(/^(cron|call|run-time):/, "");
       out.push({ name, job, failing: false, detail: { gone: true } });
     }
   }
@@ -253,6 +258,11 @@ export function judgeCosts(c: Costs, now: number): Verdict[] {
     const limit = Math.min((due - prev) / 1000, prev2 == null ? Infinity : (prev - prev2) / 1000, LONGEST_RUN_S);
     out.push({ name: `run-time:${j.job}`, job: j.job, failing: j.max_s > limit,
                detail: { longest_s: j.max_s, limit_s: limit, runs: j.runs } });
+  }
+  // a background edge run past its next start, or one that never ended (killed, hung)
+  for (const e of c.edge ?? []) {
+    out.push({ name: `edge-run:${e.fn}`, job: e.fn.replace(/:.*/, ""), failing: e.hung > 0 || e.overlaps > EDGE_OVERLAPS,
+               detail: { runs: e.runs, longest_s: e.max_s, overlaps: e.overlaps, overlaps_allowed: EDGE_OVERLAPS, never_ended: e.hung } });
   }
   // not read (null): the state stays
   out.push({ name: "trend-lag", job: "plant-now", failing: c.trend_lag_s == null ? null : c.trend_lag_s > TREND_LAG_S,

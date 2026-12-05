@@ -567,6 +567,12 @@ export type Database = {
 "error_notes_add":
 { Args: { "p_notes": Json }; Returns: undefined
                            },
+"fn_run_end":
+{ Args: { "p_id": number,"p_status": number }; Returns: undefined
+                           },
+"fn_run_start":
+{ Args: { "p_fn": string,"p_shard": number,"p_task": string }; Returns: number
+                           },
 "gap_record":
 { Args: { "p_from": number,"p_plant": number,"p_to": number }; Returns: undefined
                            },

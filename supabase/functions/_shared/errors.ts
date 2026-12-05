@@ -227,13 +227,20 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
     if (req.headers.get("x-run-background") === "1" && key && req.headers.get("Authorization") === `Bearer ${key}`) {
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       const copy = new Request(req.url, { method: req.method, headers: req.headers, body });
+      // its start and end (SOLAR-794): pg_cron sees the call end in 5 s, not the run (job-check edge-run)
+      const runId = runMark("fn_run_start", { p_fn: fn, ...taskOf(body) });
+      let status = 0;
       const work = run(fn, handler, copy).then((res) => {
+        status = res.status;
         if (res.status >= 400) {
           console.error(`${fn}: answered ${res.status} in the background`);
           noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
         }
       }).catch((e) => console.error(`${fn}: background run threw:`, e instanceof Error ? e.message : e))   // reported in run()
-        .finally(() => flushErrors(fn));
+        .finally(async () => {
+          const id = await runId;
+          await Promise.all([flushErrors(fn), id != null ? runMark("fn_run_end", { p_id: id, p_status: status }) : null]);
+        });
       // on Supabase the runtime keeps the worker for it; under plain Deno (tests) the server keeps running
       (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work);
       return new Response(JSON.stringify({ accepted: true }), { status: 202, headers: { "Content-Type": "application/json" } });
@@ -244,6 +251,27 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
       await flushErrors(fn);
     }
   });
+}
+
+// a background run's task and shard, from its JSON body ({task, shard})
+function taskOf(body: ArrayBuffer | undefined): { p_task: string | null; p_shard: number | null } {
+  try {
+    const b = JSON.parse(new TextDecoder().decode(body ?? new ArrayBuffer(0)) || "{}");
+    return { p_task: typeof b.task === "string" ? b.task : null, p_shard: Number.isInteger(b.shard) ? b.shard : null };
+  } catch { return { p_task: null, p_shard: null }; }
+}
+// a run mark (0376): the run goes on without it when the database doesn't answer within 2 s
+async function runMark(rpcName: string, args: Record<string, unknown>): Promise<number | null> {
+  const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) return null;
+  try {
+    const r = await fetch(`${url}/rest/v1/rpc/${rpcName}`, {
+      method: "POST", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(2000), body: JSON.stringify(args),
+    });
+    const v = r.ok ? await r.json() : (await r.body?.cancel(), null);
+    return typeof v === "number" ? v : null;
+  } catch { return null; }
 }
 
 async function run(fn: string, handler: (req: Request) => Response | Promise<Response>, req: Request): Promise<Response> {
