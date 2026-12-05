@@ -4,7 +4,7 @@
 -- independence come from those (lifetime.counted names the counter totals). The answer drops its
 -- separate today and trends: figures.today and each period's trend replace them. The old
 -- lifetime.own goes.
--- Going back: both functions as 0377 left them.
+-- Going back: both functions as 0377 left them (0378 does not touch them).
 
 begin;
 set local lock_timeout = '5s';
