@@ -82,7 +82,7 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
   // the reader marks nothing: it has its own timing (one server at a time: serve takes the default port)
   const reader = serve("poll", () => new Response("{}")) as Deno.HttpServer<Deno.NetAddr>;
   try {
-    const p = await real(`http://127.0.0.1:${reader.addr.port}/`, { method: "POST", headers: fromServer, body: '{"shard":1}' });
+    const p = await real(`http://127.0.0.1:${reader.addr.port}/`, { method: "POST", headers: { ...fromServer, Connection: "close" }, body: '{"shard":1}' });
     await p.body?.cancel();
     await new Promise((r) => setTimeout(r, 300));
     assertEquals(marks, []);
