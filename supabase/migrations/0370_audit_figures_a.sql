@@ -1,10 +1,11 @@
 -- SOLAR-794 (a): one battery temperature rule and today's trend from the tile's kWh.
--- plants.batt_temp: a reading over -40 C and under 100 C, else none (was -50..120 in the app,
+-- plants.batt_temp: a reading over -40 C and under 100 C, not exactly 0 (a missing field), else none (was -50..120 in the app,
 -- 0..80 in the alert, 45..80 in the hot-days count, -40..100 in the blocks, > -50 in the 5-minute
 -- rows). plants.batt_temp_word: hot over 45 C, cold under 5 C. api_inverters sends the cleaned
 -- temperature and its word, so the app no longer judges it. Both inline (no search_path).
 -- now_build: today's trend reads today's kWh to 0.01, as the tile and its Saved and Independence do
--- (the trend read them unrounded: 1.2496 kWh showed 1.3 on the tile and compared as 1.2).
+-- (the trend read them unrounded: 1.2496 kWh showed 1.3 on the tile and compared as 1.2); now_figures
+-- rounds yesterday's matching slice the same way, so two equal slices compare equal.
 -- Drops public.api_balance: the TODO app's battery-balance call, unused (2 calls since the reset).
 -- Bodies are on top of 0368/0369 (SOLAR-790 holds). Going back: the functions as 0369 left them.
 
@@ -17,8 +18,9 @@ CREATE OR REPLACE FUNCTION plants.batt_temp(p double precision)
  IMMUTABLE
 AS $function$
   -- SOLAR-794: the one rule for a battery temperature worth showing or judging: over -40 C and
-  -- under 100 C, else no reading (a shared pack's slaves read -100). No search_path, so it inlines
-  select case when p > -40 and p < 100 then p end
+  -- under 100 C, else no reading (a shared pack's slaves read -100). Exactly 0 is none: the reader
+  -- stores 0 when the brand leaves temp and bmsTemp out. No search_path, so it inlines
+  select case when p > -40 and p < 100 and p <> 0 then p end
 $function$;
 
 CREATE OR REPLACE FUNCTION plants.batt_temp_word(p double precision)
@@ -1288,6 +1290,132 @@ begin
     'dayRev', left(md5((n.base->'v')::text || coalesce(c.batt_sign_updated_at::text, '')), 8),
     'fetching', fetching, 'gaps', gaps);
   return n;
+end $function$;
+
+CREATE OR REPLACE FUNCTION plants.now_figures(p_plant bigint, p_at timestamp with time zone, p_base jsonb, p_today jsonb, p_trends jsonb, p_raw double precision[], p_life double precision[] DEFAULT NULL::double precision[])
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+-- SOLAR-715: every energy figure a plant shows, from one place. The finished days come from
+-- plants.now_base (p_base, whose day is the answer's), today from plants.now_build's minute sums
+-- (p_today: answer.today; p_raw: its pv, load, imp unrounded, for today's trend, as the matching slice is).
+-- Saved and independence: plants.day_ratios only, from the kWh as shown (SOLAR-729).
+--   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
+--   lifetime.own  the Lifetime tiles' 6 totals: the inverters' own lifetime counters (p_life,
+--           plants.inverter_counters), since each was installed; absent when one has none. The rest
+--           of lifetime (Where it went) stays the day and month rows it can split (SOLAR-789)
+--   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
+--   trends  D4 (p_trends: the ones worked out before, kept between 5-minute ticks). kWh in place of
+--           % at 200% or more.
+--           today: so far today against yesterday up to the same plant minute; shown only when
+--           yesterday has 90% of its minutes up to now (from its 5th) from every inverter; else none.
+--           week, month, year: whole finished days only, both sides (SOLAR-793): this period to
+--           yesterday against the one before to yesterday a week, a month, a year back (to), from
+--           public.period_trends as the emails: shown only when every one of those days has
+--           figures; else none. The period's first day has no finished day: none, why 'first-day'.
+declare
+  tz text := plants.tz(p_plant);
+  now_s bigint := extract(epoch from p_at)::bigint;
+  d date := p_base->>'day';
+  lo bigint := public.day_start_epoch_tz(d, tz);
+  rate double precision := (select c.tariff_import from public.plant_config c where c.plant_id = p_plant);
+  b jsonb := p_base;
+  t jsonb := p_today;
+  td double precision[];
+  x double precision[];
+  k text; e jsonb; pa date; pz date; a_lo bigint; a_cut bigint; w int; ok boolean;
+  mat record; r record;
+  cur double precision[]; prv double precision[];
+  trs jsonb := '{}'::jsonb;
+  out jsonb;
+begin
+  if jsonb_typeof(t) = 'object' then
+    td := array[(t->>'pv')::float8, (t->>'load')::float8, (t->>'imp')::float8, (t->>'exp')::float8,
+                (t->>'chg')::float8, (t->>'dischg')::float8,
+                (t->'flows'->>'pvHome')::float8, (t->'flows'->>'pvBatt')::float8, (t->'flows'->>'pvGrid')::float8,
+                (t->'flows'->>'battHome')::float8, (t->'flows'->>'battGrid')::float8,
+                (t->'flows'->>'gridHome')::float8, (t->'flows'->>'gridBatt')::float8];
+  else
+    t := null;
+  end if;
+
+  -- D4
+  if p_trends is not null then
+    trs := p_trends;
+  else
+    foreach k in array array['today', 'week', 'month', 'year'] loop
+      e := b->'tr'->k;
+      -- SOLAR-793: week, month, year compare whole finished days only, both sides: this period to
+      -- yesterday against the one before to yesterday a week, a month, a year back (pz; on a day the
+      -- month or year before lacks, its last day: on 31 Mar, to 28 or 29 Feb); today's slice never
+      -- counts. public.period_trends, as the emails: none unless every one of those days has
+      -- figures. to: pz, for the card's (?). The first day has no finished day yet
+      if k <> 'today' then
+        pz := (d - 1 - case k when 'week' then interval '7 days' when 'month' then interval '1 month' else interval '1 year' end)::date;
+        if date_trunc(k, d)::date = d then
+          trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'first-day'));
+        else
+          e := public.period_trends(p_plant, date_trunc(k, d)::date, d - 1, date_trunc(k, pz)::date, pz);
+          trs := trs || jsonb_build_object(k, case when e is null then jsonb_build_object('none', true)
+                                                    else jsonb_build_object('to', pz) || e end);
+        end if;
+        continue;
+      end if;
+      pa := (e->>'pa')::date;
+      if pa is null then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
+      a_lo := public.day_start_epoch_tz(pa, tz);
+      -- today: so far against yesterday up to the same plant minute, never past yesterday's end (a
+      -- day 23 h long at a clock change)
+      a_cut := least(a_lo + (now_s - lo), public.day_start_epoch_tz(pa + 1, tz) - 1);
+      w := ((a_cut - a_lo) / 60)::int + 1;
+      -- coverage of yesterday so far: every known inverter's minutes plus the brand's refilled ones,
+      -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708).
+      -- Counted from the day's 5th minute: a 5-minute logger's first upload of a day lands at ~00:04,
+      -- so a day filled from history may start there (SOLAR-789)
+      -- and never an empty slice (in the first minutes the 90% asks for nothing): today against 0 (Sol)
+      select coalesce(bool_and(c.n > 0 and c.n >= 0.9 * greatest(w - 5, 0)), false)
+        into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
+      if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
+      select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
+      cur := array[coalesce(p_raw[1], td[1], 0), coalesce(p_raw[2], td[2], 0), coalesce(p_raw[3], td[3], 0)];
+      -- to 0.01, as today's (now_build) is, so two equal slices compare equal (SOLAR-794)
+      prv := array[round(mat.pv::numeric, 2), round(mat.load::numeric, 2), round(mat.imp::numeric, 2)]::float8[];
+      -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
+      -- so at a clock change it is not the same clock time (SOLAR-713)
+      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate));
+    end loop;
+  end if;
+
+  -- today as now_build has it; each period its finished days plus today. A month with no day rows
+  -- yet (a fresh link) counts the larger of the brand's month row and today (mrow)
+  out := jsonb_build_object('today', t, 'trends', trs, 'since', b->'since');
+  foreach k in array array['week', 'month', 'year', 'lifetime'] loop
+    x := array(select (b->'tot'->k->>(i - 1))::float8
+                      + case when k <> 'week' and i <= 6 and b->'mrow' <> 'null'
+                             then greatest((b->'mrow'->>(i - 1))::float8, coalesce(td[i], 0)) else coalesce(td[i], 0) end
+                 from generate_series(1, 13) i);
+    select * into r from plants.day_ratios(x[2], x[3], rate);
+    out := out || jsonb_build_object(k, jsonb_build_object(
+      'pv', round(x[1]::numeric, 4), 'load', round(x[2]::numeric, 4), 'imp', round(x[3]::numeric, 4),
+      'exp', round(x[4]::numeric, 4), 'chg', round(x[5]::numeric, 4), 'dischg', round(x[6]::numeric, 4),
+      'saved', round(r.saved::numeric, 4), 'independence', round(r.independence::numeric, 4),
+      'flows', jsonb_build_object(
+        'pvHome', round(x[7]::numeric, 4), 'pvBatt', round(x[8]::numeric, 4), 'pvGrid', round(x[9]::numeric, 4),
+        'battHome', round(x[10]::numeric, 4), 'battGrid', round(x[11]::numeric, 4),
+        'gridHome', round(x[12]::numeric, 4), 'gridBatt', round(x[13]::numeric, 4))));
+  end loop;
+  if p_life is not null then
+    out := jsonb_set(out, '{lifetime,own}', jsonb_build_object(
+      'pv', round(p_life[1]::numeric, 4), 'load', round(p_life[2]::numeric, 4), 'imp', round(p_life[3]::numeric, 4),
+      'exp', round(p_life[4]::numeric, 4), 'chg', round(p_life[5]::numeric, 4), 'dischg', round(p_life[6]::numeric, 4)));
+  end if;
+  -- the 30 days' bars: the 29 before and today (0 before its first reading, as Power flow's Today)
+  out := out || jsonb_build_object('days', (b->'days') || jsonb_build_array(
+    jsonb_build_array(d) || coalesce((select jsonb_agg(round(coalesce(td[i], 0)::numeric, 4) order by i) from generate_series(1, 13) i), '[]'::jsonb)
+    || jsonb_build_array((t is not null)::int)));
+  return out;
 end $function$;
 
 revoke all on function plants.batt_temp(double precision) from public, anon, authenticated;

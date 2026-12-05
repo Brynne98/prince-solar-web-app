@@ -520,6 +520,9 @@ export type Database = {
 "chosen_plant_ids":
 { Args: { "p_user": string }; Returns: (number)[]
                            },
+"day_flows":
+{ Args: { "p_day": string,"p_plant": number }; Returns: Json
+                           },
 "day_row":
 { Args: { "p_day": string,"p_plant": number }; Returns: Json
                            },

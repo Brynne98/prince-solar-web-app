@@ -52,7 +52,7 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
   globalThis.sbStub = { auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
     rpc: (fn, p) => new Promise((res) => {
       env.asks.push(fn); (env.calls ||= []).push([fn, p]);
-      const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', points: Array(288).fill({ ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 }) }] : [] }
+      const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array(288).fill({ ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 }) }] : [] }
           : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offMinutes: 25, asOf: t / 1000 } : { buckets: [], offMinutes: 0, asOf: t / 1000 })
           : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };

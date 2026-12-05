@@ -23,4 +23,7 @@ Deno.test("money and changes as the app shows them", () => {
   assertEquals(changeWords({ as: "pct", pct: 0.4 })?.abs, "0.4%");
   assertEquals(changeWords({ as: "pct", pct: 0.03 }), { n: 0.03, abs: "0%", flat: true });
   assertEquals(changeWords({ as: "delta", delta: 300 }, "%", moneyText)?.abs, "R300");
+  // the number is always "en": a currency whose locale skips 4-digit grouping still gets ","
+  assertEquals(moneyText(9950, "MZN").replace(/\s/g, " "), "9,950 MTn");
+  assertEquals(moneyText(3.5, "ZAR", 2), "R3.50");
 });

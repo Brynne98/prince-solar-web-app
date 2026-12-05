@@ -158,6 +158,10 @@ select pg_temp.acct(v), 'home', 'ZAR', i, m, 'active', now() - interval '1 hour'
 set session_replication_role = replica;
 insert into billing.seats (account, plant, chosen_at) values (pg_temp.acct('ben'), plants.plant_for('mock', 'admin712-B'), now() - interval '2 hours');
 insert into public.agg_minute (plant_id, ts, pv_w) values (plants.plant_for('mock', 'admin712-A'), extract(epoch from now())::bigint - 3660, 1);
+-- sending reads the plant's answer (plants.now lastTs, SOLAR-794), as the poll's build leaves it
+insert into plants.now (plant, answer, due_at, built_at)
+values (plants.plant_for('mock', 'admin712-A'), jsonb_build_object('lastTs', extract(epoch from now())::bigint - 3660), now(), now())
+on conflict (plant) do update set answer = excluded.answer;
 insert into plants.brand_calls (day, kind, result, calls, ms_total, ms_max, plants, last_at, brand)
 select (now() at time zone plants.market_tz())::date - d, k, r, n, n * 100, 900, 0, now(), b
   from (values (0, 'a712', 'ok', 7, 'mock'), (1, 'a712', 'ok', 5, 'mock'), (1, 'share:a712', '5xx', 3, 'mock'), (1, 'poll_run', 's9', 99, ''), (8, 'a712', 'ok', 50, 'mock')) v(d, k, r, n, b);
