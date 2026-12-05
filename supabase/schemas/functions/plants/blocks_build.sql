@@ -99,7 +99,7 @@ begin
              least(coalesce(hr.nx, b), coalesce(w.next_ls, b), hr.ts + c.hc, b) as e,
              false as live,
              hr.pv_w as pv, hr.load_w as load, hr.grid_w as grid, hr.batt_w as batt, nullif(hr.soc, 0) as soc,
-             nullif(hr.batt_v, 0) as batt_v, (case when hr.batt_c between -40 and 100 then hr.batt_c end) as batt_c,
+             nullif(hr.batt_v, 0) as batt_v, plants.batt_temp(hr.batt_c) as batt_c,
              hr.grid_v, nullif(hr.grid_fac_hz, 0) as grid_hz,
              hr.vac_v as out_v, nullif(hr.fac_hz, 0) as out_hz,
              -- grid volts when the brand has them, else 40 Hz or more is On; an owner with no grid:

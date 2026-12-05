@@ -2787,7 +2787,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     // The toast names what changed, read before the reload replaces cfg
     const num = (x) => String(+x.toFixed(2));
     const said = [];
-    if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate R' + patch.tariff_import.toFixed(2) + ' a unit');
+    if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate ' + moneySymbol() + patch.tariff_import.toFixed(2) + ' a unit');
     if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
     if (battMoved) said.push(patch.battery_kwh == null ? 'no battery size' : 'battery ' + num(patch.battery_kwh) + ' kWh');

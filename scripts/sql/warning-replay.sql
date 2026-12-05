@@ -26,8 +26,8 @@ with r as (
          case when count(r.grid_volt_v) = 0 then null
               else coalesce(bool_or(r.grid_volt_v > 100) filter (where r.grid_volt_v is not null and r.dev is not distinct from n.dt), false) end as present,
          bool_or(r.grid_volt_v > 100 and least(coalesce(r.grid_volt_l2_v, 999), coalesce(r.grid_volt_l3_v, 999)) < 100) as phase_down,
-         max(r.batt_temp_c) filter (where r.batt_temp_c > -50 and r.batt_temp_c <= 120) as temp_app,
-         round(max(r.batt_temp_c) filter (where r.batt_temp_c > 0 and r.batt_temp_c < 80)) as temp_email,
+         max(plants.batt_temp(r.batt_temp_c)) as temp_app,                  -- one rule since SOLAR-794
+         round(max(plants.batt_temp(r.batt_temp_c))) as temp_email,
          bool_or(r.batt_soc = 0 and r.batt_temp_c = 0) as zero_batt
     from r join newest n using (plant_id, ts)
    group by r.plant_id, r.ts
