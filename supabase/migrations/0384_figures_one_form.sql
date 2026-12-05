@@ -150,6 +150,8 @@ AS $function$
   select jsonb_build_object('made_kwh', plants.shown_kwh(f.pv), 'home_kwh', plants.shown_kwh(f.load),
            'import_kwh', plants.shown_kwh(f.imp), 'independence_pct', coalesce(r.independence, 0), 'saved_rand', r.saved,
            'currency', c.currency,
+           -- the one unit the email's Made, Home and Imported tiles share (plants.shown_unit)
+           'unit', plants.shown_unit(array[f.pv, f.load, f.imp]),
            'best_day', (select b || jsonb_build_object('kwh', plants.shown_kwh((b->>'kwh')::float8))
                           from (select plants.best_day(jsonb_agg(jsonb_build_array(d.day, d.pv))) as b
                                   from plants.days_read(p_plant, p_from, p_to) d) x where b is not null),
