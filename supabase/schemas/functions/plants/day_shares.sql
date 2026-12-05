@@ -7,8 +7,8 @@ AS $function$
 -- SOLAR-800: Where it went on every card, as shown (was the app's dayShares, SOLAR-714). p_flows: the
 -- day's seven flows (pvHome, pvBatt, pvGrid, battHome, battGrid, gridHome, gridBatt; null: none);
 -- p_tot: its totals (pv, load, imp, exp, chg, dischg; a missing or null one: the card's rows' sum).
--- Each flow is rounded once, at the coarsest step any card shows it at (0.1 kWh, or 0.01 MWh from
--- 1,000 kWh, as fmtEnergyParts), so the same flow reads the same on Solar, Home and Grid and
+-- Each flow is rounded once, at the coarsest step any card shows it at (0.1 kWh, 1 kWh from 1,000,
+-- 0.1 MWh from 10,000, as energyParts, SOLAR-794), so the same flow reads the same on Solar, Home and Grid and
 -- the rows as shown add up. A card's rows never pass its total: what rounded up most gives a step
 -- back (the flows in doubles, as the app had them, so a near tie goes the same way). The rest of a
 -- total is a Not measured row. A row that rounds to 0.0 is left out: Battery rows with no battery,
@@ -34,19 +34,20 @@ begin
       f[k] := greatest(0, coalesce((p_flows->>keys[k])::float8, 0));
     end if;
   end loop;
-  -- each total as shown, in tenths: 0.1 kWh, or 0.01 MWh (100 tenths) from 1,000 kWh
+  -- each total as shown, in tenths: 0.1 kWh, whole from 1,000 kWh, 0.1 MWh from 10,000 (SOLAR-794)
   for c in 1 .. 6 loop
     -- a total below 0 is none, as the app had it (its rows' sum; Sol)
     v := (p_tot->>tkey[c])::numeric;
     if v >= 0 then
       tt[c] := round(v * 10);
-      if tt[c] >= 10000 then tt[c] := round(tt[c] / 100.0) * 100; end if;
+      if tt[c] >= 10000 then tt[c] := round(tt[c] / 10.0) * 10; end if;
+      if tt[c] >= 100000 then tt[c] := round(tt[c] / 1000.0) * 1000; end if;
     end if;
   end loop;
   for k in 1 .. 7 loop
     for c in 1 .. 6 loop
       if tt[c] is not null and k = any(ks[c:c][1:3]) then
-        st[k] := greatest(st[k], case when tt[c] >= 10000 then 100 else 1 end);
+        st[k] := greatest(st[k], case when tt[c] >= 100000 then 1000 when tt[c] >= 10000 then 10 else 1 end);
       end if;
     end loop;
     g[k] := round(round((f[k] * 10)::numeric) / st[k]) * st[k];

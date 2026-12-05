@@ -14,7 +14,7 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtPower, shiftDate } from './components.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtKwh, fmtPower, shiftDate } from './components.jsx';
 import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
@@ -32,6 +32,26 @@ export function useChartSize(heights) {
 }
 
 export const HM = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/** kWh over a dragged range, points a to b (SOLAR-801): the watts get(p) gives, times the minutes to
+ *  the next point (5 for the last), split [into, out of] by sign. A point with no value counts nothing. */
+export function rangeKwh(points, a, b, get) {
+  let pos = 0, neg = 0;
+  for (let i = a; i <= b && i < points.length; i++) {
+    const p = points[i], w = p ? get(p) : null;
+    if (w == null) continue;
+    const nx = points[i + 1], kwh = w / 1000 * (nx && nx.t > p.t ? nx.t - p.t : 5) / 60;
+    if (kwh > 0) pos += kwh; else neg -= kwh;
+  }
+  return [pos, neg];
+}
+/** A dragged range's card: "06:00 – 09:30 · 3h 30m", a clear button, its rows (SOLAR-801). */
+export const RangeTip = ({ t0, t1, onClear, children }) => (
+  <div className="chart-range">
+    <div className="cr-head"><span className="tip-time">{HM(t0)} – {HM(t1)} · {fmtDuration(t1 - t0)}</span><button className="cr-x" onClick={onClear} aria-label="Clear">×</button></div>
+    {children}
+  </div>
+);
 
 // "Nice" y-axis scale: zero-anchored, round step sizes (1/2/2.5/5 ×10ⁿ) so the
 // tick labels come out clean and 0 is always a gridline.
@@ -806,30 +826,21 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   function rangeSummary() {
     if (!sel || !hasData || !pts[sel[1]]) return null; // a new day's empty graph has no such range
     const [a, b] = sel;
-    let gen = 0, cons = 0, gImp = 0, gExp = 0, bChg = 0, bDis = 0;
-    for (let i = a; i <= b && i < raw.length; i++) {
-      const p = raw[i]; if (!p || p.pv == null) continue; // est (cloud-recovered) counts — it's part of history
-      const nx = raw[i + 1];
-      const dt = (nx && nx.t > p.t ? nx.t - p.t : 5) / 60; // hours to next sample
-      gen += (p.pv || 0) / 1000 * dt;
-      cons += (p.load || 0) / 1000 * dt;
-      const g = p.grid || 0; if (g > 0) gImp += g / 1000 * dt; else gExp += -g / 1000 * dt;
-      const bt = p.batt || 0; if (bt < 0) bChg += -bt / 1000 * dt; else bDis += bt / 1000 * dt; // chart: −batt = charging
-    }
-    const t0 = pts[a].t, t1 = pts[b].t, mins = t1 - t0;
-    const dur = fmtDuration(mins);
+    // est (cloud-recovered) points count: they're part of history. The chart's −batt is charging
+    // solar and home net a negative reading off, as the sums before SOLAR-801 did (Sol)
+    const net = (get) => { const [pos, neg] = rangeKwh(raw, a, b, get); return pos - neg; };
+    const gen = net(p => p.pv), cons = net(p => p.load);
+    const [gImp, gExp] = rangeKwh(raw, a, b, p => p.grid), [bDis, bChg] = rangeKwh(raw, a, b, p => p.batt);
     const soc0 = pts[a].soc, soc1 = pts[b].soc;
     const dSoc = (soc0 != null && soc1 != null) ? soc1 - soc0 : null;
-    const f = v => v.toFixed(2);
     return (
-      <div className="chart-range">
-        <div className="cr-head"><span className="tip-time">{HM(t0)} – {HM(t1)} · {dur}</span><button className="cr-x" onClick={() => setSel(null)} aria-label="Clear">×</button></div>
-        <TipRow color={C.pv} label="Generated">{f(gen)} kWh</TipRow>
-        <TipRow color={C.load} label="Home">{f(cons)} kWh</TipRow>
-        {hasGrid && <TipRow color={C.grid} label="Grid in / out">{f(gImp)} / {f(gExp)} kWh</TipRow>}
-        {hasBatt && <TipRow color={C.batt} label="Batt chg / dis">{f(bChg)} / {f(bDis)} kWh</TipRow>}
+      <RangeTip t0={pts[a].t} t1={pts[b].t} onClear={() => setSel(null)}>
+        <TipRow color={C.pv} label="Generated">{fmtKwh(gen)}</TipRow>
+        <TipRow color={C.load} label="Home">{fmtKwh(cons)}</TipRow>
+        {hasGrid && <TipRow color={C.grid} label="Grid in / out">{fmtKwh(gImp)} / {fmtKwh(gExp)}</TipRow>}
+        {hasBatt && <TipRow color={C.batt} label="Batt chg / dis">{fmtKwh(bChg)} / {fmtKwh(bDis)}</TipRow>}
         {hasBatt && dSoc != null && <TipRow color={C.soc} label="Charge">{soc0}% → {soc1}% ({dSoc >= 0 ? '+' : ''}{dSoc}%)</TipRow>}
-      </div>
+      </RangeTip>
     );
   }
 

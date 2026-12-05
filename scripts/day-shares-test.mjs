@@ -24,8 +24,8 @@ const eq = (name, got, want) => {
 };
 const rowsOf = (sh, card) => sh[card].filter(d => d[1] >= 0.05).map(d => [d[0], d[1]]);
 const rowOf = (sh, card, name) => (sh[card].find(d => d[0] === name) || [])[1] || 0;
-// a total as shown, in tenths: 0.1 kWh, or 0.01 MWh from 1,000 kWh
-const shownT = (v) => { const t = Math.round(v * 10), s = t >= 10000 ? 100 : 1; return Math.round(t / s) * s; };
+// a total as shown, in tenths, in energyParts' steps (SOLAR-794): 0.1 kWh, whole from 1,000, 0.1 MWh from 10,000
+const shownT = (v) => { let t = Math.round(v * 10); if (t >= 10000) t = Math.round(t / 10) * 10; if (t >= 100000) t = Math.round(t / 1000) * 1000; return t; };
 const t10 = (v) => Math.round(v * 10);
 // every rule at once: rows add up to the total shown, no set of flows above the day's figure,
 // a shared flow the same on every card
