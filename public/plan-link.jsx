@@ -151,6 +151,9 @@ export function PlanLinkGate({ user, fallback, children }) {
       if (!alive) return;
       window.track('plan_link_opened', { status: link.status, plan: link.plan, months: link.months, signed_in: true });
       if (link.mine === 'yours' && link.status === 'used') return toApp();
+      // a payment going through (their own link, its time over, or one they could still use): no card,
+      // the app; the link stays for the next open, once the payment is answered (SOLAR-777, Sol)
+      if (link.mine === 'payment_open') return setView({ at: 'app' });
       const no = link.status !== 'open' ? link.status : link.mine;
       if (link.mine === 'yours' && link.status === 'expired') planLinkTold().catch(() => {});   // said here: not again in the app
       if (no) refuse(no, link); else setView({ at: 'ask', link });

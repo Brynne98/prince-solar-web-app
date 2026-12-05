@@ -488,6 +488,9 @@ begin
   perform pg_temp.as_user(pg_temp.u('lp'));
   r := public.api_plan_link_claim(t, pg_temp.u('lp'));
   perform pg_temp.eq('7f own: a payment going through, theirs', concat_ws(' ', r->>'result', r->>'mine'), 'payment_open true');
+  -- read too: payment_open, not used (the app keeps the link for after the payment; Sol)
+  r := public.api_plan_link(t);
+  perform pg_temp.eq('7f own read: a payment going through', concat_ws(' ', r->>'status', r->>'mine'), 'expired payment_open');
 end $$;
 
 -- 7g. the last reviews
