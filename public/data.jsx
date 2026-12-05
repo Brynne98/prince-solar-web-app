@@ -283,8 +283,8 @@ async function fetchSnapshot() {
     features: {
       // the server's (plants.now hasBattery, SOLAR-794)
       hasBattery: 'hasBattery' in st ? st.hasBattery : cfg.hasBattery ?? null,   // an answer built before 0371: the setting
-      // off-grid is the server's (G3): the owner's setting, or 24 h of no grid
-      hasGrid: !st.grid || st.grid.kind !== 'off_grid',
+      // off-grid is the server's: the owner's answer only, and the grid not on now (SOLAR-796, 804)
+      hasGrid: st.grid?.kind !== 'off_grid',
       decided: cfg.featuresSource != null && cfg.featuresSource !== 'default',
       banks: cfg.batteryBanks || 'per-inverter',
     },

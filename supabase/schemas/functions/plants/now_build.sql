@@ -21,7 +21,8 @@ declare
   st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
-  g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; since bigint;
+  g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; ask_off boolean := false; since bigint;
+  volt double precision;
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
   g_lo bigint; g3_lo bigint; offs bigint[];
@@ -69,13 +70,13 @@ begin
            first_value(case when y.soc > 0 and y.ts = y.top then y.soc end)
              over (order by (y.soc > 0 and y.ts = y.top) desc nulls last, y.ord, y.sn
                    rows between unbounded preceding and unbounded following) as l_first
-      from (select i.sn, x.dev, x.batt_w, x.ts, x.pv_w, x.load_w, x.grid_w, x.bw, x.soc, u.seen, u.k, u.first,
+      from (select i.sn, x.dev, x.batt_w, x.ts, x.pv_w, x.load_w, x.grid_w, x.bw, x.soc, x.gv, u.seen, u.k, u.first,
                    coalesce(mi.ord, 9999) as ord, max(x.ts) over () as top
               from plants.inverter_info i
               left join lateral (
                 select extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint as dev,
                        case when r.ts > now_s - 900 then r.batt_w end as batt_w, r.ts,
-                       r.pv_w, r.load_w, r.grid_w, r.batt_w as bw, r.batt_soc as soc
+                       r.pv_w, r.load_w, r.grid_w, r.batt_w as bw, r.batt_soc as soc, r.grid_volt_v as gv
                   from public.readings r
                  where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
                  order by r.ts desc limit 1) x on true
@@ -109,6 +110,11 @@ begin
     st := case when inv.seen is null or age > greatest(900, rh + 180) or inv.seen - inv.dev > 900 then 'not_reporting'
                when age > rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
+    -- the grid's voltage (SOLAR-804): the first reporting inverter whose newest reading, in the last
+    -- 15 min, has the grid on (public.grid_live); one not reporting may repeat an old upload
+    if volt is null and st <> 'not_reporting' and inv.ts > now_s - 900 and public.grid_live(inv.gv) then
+      volt := round(inv.gv);
+    end if;
     if st = 'on_time' then due := least(due, inv.seen + rh + 1);
     elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180) + 1); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
@@ -185,11 +191,9 @@ begin
   -- G3: every known minute since the last build is counted once: On ends the Off run, Off adds to it
   n.grid_on_at := coalesce(o.grid_on_at,
     (select coalesce(max(g.ts), 0) from private.grid_minutes(p_plant, now_s - 2 * 86400, now_s) g where g.present));
-  -- the first build counts the Off minutes since the last On of the 2 days before, and keeps a plant
-  -- the old detection had as off-grid off-grid, so no plant reads as an outage after the release
+  -- the first build counts the Off minutes since the last On of the 2 days before
   n.grid_off_n := coalesce(o.grid_off_n,
-    greatest(case when c.features_source = 'detected' and c.has_grid = false then 1440 else 0 end,
-             (select count(*) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s - 600) g where not g.present)));
+    (select count(*) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s - 600) g where not g.present));
   n.grid_seen_ts := coalesce(o.grid_seen_ts, now_s - 600);
   n.grid_on_from := o.grid_on_from;
   if m.last_ts is not null then
@@ -210,9 +214,9 @@ begin
     n.grid_on_from := null;
   end if;
   uses := case when c.features_source = 'user' then c.has_grid end;
+  -- off-grid only by the owner's answer (SOLAR-796): a long outage stays an outage
   kind := case when g_now = 'on' then 'grid'
                when uses is false then 'off_grid'
-               when uses is null and n.grid_off_n >= 1440 then 'off_grid'
                when g_now = 'off' then 'outage'
                else 'grid' end;
   -- the outage's start: the first Off minute after the last On (G2). From the read above when it
@@ -230,6 +234,10 @@ begin
   end if;
   ask := uses is false and g_now = 'on' and n.grid_on_from is not null and now_s - n.grid_on_from >= 7 * 86400
          and (c.grid_ask_at is null or c.grid_ask_at < to_timestamp(n.grid_on_from));
+  -- SOLAR-796: off 24 h or more and not answered since the grid was last on: ask whether the owner
+  -- switched it off or it is a power cut (once an outage; a later one asks again)
+  ask_off := kind = 'outage' and n.grid_off_n >= 1440
+             and (c.grid_ask_at is null or c.grid_ask_at < to_timestamp(n.grid_on_at));
 
   -- B1, B2: the live sample's battery (L1), by the brand's sign (+ = charging), no threshold; none
   -- when the sample is over 15 min old
@@ -389,7 +397,11 @@ begin
     -- L1: live watts and charge; nothing read in 2 days keeps the last sample
     'live', coalesce(live, o.answer->'live'),
     'inverters', invs, 'late', n_late, 'notReporting', n_off, 'total', n_inv,
-    'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask),
+    'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask,
+      -- SOLAR-804: the app reads these, not its own rules
+      'askOff', ask_off, 'gridOff', kind = 'outage', 'usesGrid', uses is distinct from false,
+      'volt', case when kind <> 'off_grid' then volt end,
+      'exports', kind <> 'off_grid' and coalesce(c.tariff_export, 0) > 0),
     'battery', batt,
     -- whether the page shows a battery (hb above, SOLAR-794)
     'hasBattery', hb,
