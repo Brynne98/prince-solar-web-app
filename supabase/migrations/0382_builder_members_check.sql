@@ -6,7 +6,9 @@
 -- Now one pass for all plants: minutes counted per plant in one range read, whole past days found
 -- complete remembered in history.minute_days (cleared by a history delete, kept 14 days), and
 -- history.block_gap's search for the plant's first block starts at its first span.
--- Going back: plants.blocks_build, history.check_queue, history.block_gap, private.history_delete_run as
+-- plants.spans_on_readings: the read before comes from the same save when it has one; only each
+-- inverter's first row looks the table up (a bulk insert did two partition-wide lookups a row).
+-- Going back: plants.spans_on_readings, plants.blocks_build, history.check_queue, history.block_gap, private.history_delete_run as
 -- 0380 left them; drop history.minute_days.
 begin;
 set local lock_timeout = '5s';
@@ -169,10 +171,10 @@ begin
       -- under a live hold starts where it ends and goes on after a short one
       from ev join iv on iv.sn = ev.sn and iv.live = coalesce(ev.le > ev.t, false)
                      and iv.s = case when ev.le > ev.t then ev.ls else ev.hs end
-              -- only while the inverter is one of the plant's (SOLAR-812: a stale upload of one back
-              -- after days adds no watts and casts no grid vote)
-              join mem on mem.blk = ev.t - ev.t % 300 and mem.sn = ev.sn
      where ev.t2 is not null and ev.t < iv.e
+       -- only while the inverter is one of the plant's (SOLAR-812: a stale upload of one back after
+       -- days adds no watts and casts no grid vote); a hashed list, as a join made it a nested loop
+       and (ev.sn, ev.t - ev.t % 300) in (select mem.sn, mem.blk from mem)
   ),
   temps as (
     -- the brand's temperatures and output side, as sampled (not held)
@@ -381,7 +383,7 @@ begin
   select count(*) into n from ins;
 
   return n;
-end $function$;
+end $function$;;
 ;
 
 CREATE OR REPLACE FUNCTION history.block_gap(p_plant bigint, p_day date, p_at timestamp with time zone DEFAULT now())
@@ -629,5 +631,44 @@ begin
   perform pg_advisory_unlock(8, 6590);
 end $procedure$;
 ;
+
+CREATE OR REPLACE FUNCTION plants.spans_on_readings()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+-- SOLAR-790: the poll's readings (public.readings, after each insert statement) as evidence of their
+-- inverters (plants.spans_seen), dated as plants.blocks_build dates them: one per upload, so a read
+-- whose upload time repeats the inverter's newest read kept, however old (a logger stuck on one
+-- upload, Neon re-check 9; one back after days with its last upload cached, Sol re-check 10) is no
+-- new evidence; the upload's time when within 30 min before the read or a minute after,
+-- else the read (a wrong clock: re-check 10). Serials in sorted order, so two saves lock their spans
+-- in the same order.
+begin
+  perform plants.spans_seen(x.plant_id, x.sn, min(x.t), max(x.t))
+     from (select n.plant_id, n.sn,
+                  case when d.dev between n.ts - 1800 and n.ts + 60 then d.dev else n.ts end as t
+             from (select r.*, lag(r.ts) over w as prev_ts, lag(r.device_time) over w as prev_dt
+                     from new_rows r
+                    where r.plant_id is not null and coalesce(r.sn, '') <> ''
+                   window w as (partition by r.plant_id, r.sn order by r.ts)) n
+            cross join lateral (select extract(epoch from (private.device_ts(n.device_time) at time zone plants.tz(n.plant_id)))::bigint as dev) d
+            where n.device_time is null
+               or n.device_time is distinct from
+                  -- the read before: in this save, else in the 2 days before (one partition or two),
+                  -- else the newest kept (a bulk load looks up only each inverter's first row)
+                  case when n.prev_ts is not null then n.prev_dt
+                       else coalesce(
+                              (select p.device_time from public.readings p
+                                where p.sn = n.sn and p.plant_id = n.plant_id and p.ts < n.ts and p.ts >= n.ts - 2 * 86400
+                                order by p.ts desc limit 1),
+                              (select p.device_time from public.readings p
+                                where p.sn = n.sn and p.plant_id = n.plant_id and p.ts < n.ts - 2 * 86400
+                                order by p.ts desc limit 1)) end) x
+    group by x.plant_id, x.sn
+    order by x.plant_id, x.sn;
+  return null;
+end $function$;;
 
 commit;

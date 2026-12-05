@@ -147,10 +147,10 @@ begin
       -- under a live hold starts where it ends and goes on after a short one
       from ev join iv on iv.sn = ev.sn and iv.live = coalesce(ev.le > ev.t, false)
                      and iv.s = case when ev.le > ev.t then ev.ls else ev.hs end
-              -- only while the inverter is one of the plant's (SOLAR-812: a stale upload of one back
-              -- after days adds no watts and casts no grid vote)
-              join mem on mem.blk = ev.t - ev.t % 300 and mem.sn = ev.sn
      where ev.t2 is not null and ev.t < iv.e
+       -- only while the inverter is one of the plant's (SOLAR-812: a stale upload of one back after
+       -- days adds no watts and casts no grid vote); a hashed list, as a join made it a nested loop
+       and (ev.sn, ev.t - ev.t % 300) in (select mem.sn, mem.blk from mem)
   ),
   temps as (
     -- the brand's temperatures and output side, as sampled (not held)
