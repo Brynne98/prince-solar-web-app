@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// SOLAR-794 A: one fixture (scripts/sql/figures-across.sql) gives the same figure in the app, the
+// emails, the export and admin. LOCAL database only, at the newest migration (STATE_DB_URL), rolled back.
+// Each figure is printed as each place prints it (figures.ts: the app's energyParts and moneyText,
+// the emails' energyParts and moneyMail, independence to the whole %), read back to a number, and
+// compared: "R12.3k" and "R12,300" are one figure, "R12.3k" and "R12,400" are not.
+//   yesterday   the app's today at 23:59:59, the app's day row after midnight, the emails' day and
+//               span of one day, and the export's minutes summed
+//   week, month, year, lifetime   the app's period after midnight against the emails' span to yesterday
+// --months: also a month the plant has only as the brand's month row, which the emails' span does not
+// count yet (audit item 3): off until SOLAR-790 makes the two one fallback, then on in test:state.
+// Admin shows no energy or money figure today: a function of its that reads one fails here, so it
+// joins the comparison when it does.
+//   STATE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<port>/postgres node scripts/figures-across.mjs
+// Exit 0: every figure the same everywhere. Exit 1: one differs, a case is missing, or the run failed.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { REPO, psql } from './local-db.mjs';
+
+// figures.ts as an ES module (this package is CommonJS, so a .ts here would load as one)
+const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'figures-across-')), 'figures.mts');
+fs.copyFileSync(path.join(REPO, 'supabase/functions/_shared/figures.ts'), tmp);
+const { energyParts, moneyMail, moneyText } = await import(pathToFileURL(tmp).href);
+fs.rmSync(path.dirname(tmp), { recursive: true });
+
+const helpers = fs.readFileSync(path.join(REPO, 'scripts/sql/plant-state-journey-tests.sql'), 'utf8')
+  .split('-- G1: grid now')[0].replace(/^begin;$/m, '');
+const fixture = fs.readFileSync(path.join(REPO, 'scripts/sql/figures-across.sql'), 'utf8');
+const months = process.argv.includes('--months');
+const r = psql(`begin;\n${helpers}\ncreate temp table t_flags as select ${months} as months;\n${fixture}\nrollback;`, ['-At', '-F', '\t']);
+if (r.status !== 0) { console.error(r.stderr.split('\n').filter((l) => /ERROR|CONTEXT|LINE/.test(l)).join('\n') || r.stderr); process.exit(1); }
+const rows = r.stdout.split('\n').filter((l) => l.includes('\t')).map((l) => { const i = l.indexOf('\t'); return [l.slice(0, i), JSON.parse(l.slice(i + 1))]; });
+
+// shown text back to a number
+const kwh = (v) => { const [n, u] = energyParts(v); return n === '—' ? null : Number(n.replace(/,/g, '')) * (u === 'MWh' ? 1000 : 1); };
+// money: whole units, or thousands to one decimal with a k; the separators are the locale's (en-ZA
+// prints "R10,6k" until ONE_FORM), so a k amount's last separator is its decimal and the rest group
+const money = (s) => {
+  const m = s.replace(/[^\d.,\u00a0\u202f k-]/g, '').trim();
+  if (!m.endsWith('k')) return Number(m.replace(/[^\d-]/g, ''));
+  const x = m.slice(0, -1).replace(/[\s\u00a0\u202f]/g, '');
+  return Math.round(Number(x.slice(0, -2).replace(/[.,]/g, '') + '.' + x.slice(-1)) * 1000);
+};
+const app = (f) => f && { pv: kwh(f.pv), load: kwh(f.load), imp: kwh(f.imp), saved: f.saved == null ? null : money(moneyText(f.saved)), independence: f.independence == null ? null : Math.round(f.independence) };
+const mail = (e) => e && { pv: kwh(e.made_kwh), load: kwh(e.home_kwh), imp: kwh(e.import_kwh), saved: e.saved_rand == null ? null : money(moneyMail(e.saved_rand)), independence: Math.round(e.independence_pct) };
+const kwhOnly = (o) => o && { pv: o.pv, load: o.load, imp: o.imp };
+
+let bad = 0, n = 0, big = { kwh: false, money: false };
+const same = (what, places) => {
+  n++;
+  const [first, ...rest] = Object.entries(places);
+  for (const [k, v] of rest) {
+    if (JSON.stringify(v) === JSON.stringify(first[1])) continue;
+    bad++; console.error(`DIFFERENT  ${what}: ${first[0]} ${JSON.stringify(first[1])}, ${k} ${JSON.stringify(v)}`);
+  }
+};
+
+const plants = rows.filter(([l]) => l === 'plant').map(([, j]) => j);
+if (plants.length !== 3) { console.error(`${plants.length} plants, 3 wanted`); process.exit(1); }
+const of = (label, i) => rows.filter(([l]) => l === label)[i]?.[1];
+plants.forEach((pl, i) => {
+  const late = of('late app', i), mid = of('midnight app', i), email = of('midnight email', i), csv = of('midnight export', i);
+  const y = new Date(Date.parse(pl.day + 'T00:00:00Z') - 86_400_000).toISOString().slice(0, 10);
+  const who = `${pl.inverters} inverter${pl.inverters > 1 ? 's' : ''}`;
+  // yesterday: five places
+  const row = (mid.figures?.days ?? []).find((d) => d[0] === y);
+  const eday = (email.days ?? []).find((d) => d.period === y);
+  const sums = { pv: 0, load: 0, imp: 0 };
+  for (const line of csv.split('\n').slice(1).filter((l) => l.startsWith(y))) {
+    const c = line.split(',').map(Number);
+    sums.pv += c[1] / 60000; sums.load += c[2] / 60000; sums.imp += c[3] / 60000;
+  }
+  if (late.day !== y) { bad++; console.error(`${who}: the 23:59:59 build is on ${late.day}, not ${y}`); }
+  same(`${who}, yesterday`, {
+    'app today at 23:59:59': app(late.today),
+    'emails, the day': mail(email.yesterday),
+  });
+  same(`${who}, yesterday's kWh`, {
+    'app today at 23:59:59': kwhOnly(app(late.today)),
+    'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
+    'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
+    export: { pv: kwh(sums.pv), load: kwh(sums.load), imp: kwh(sums.imp) },
+  });
+  for (const k of ['week', 'month', 'year', 'lifetime']) {
+    const a = app(mid.figures?.[k]);
+    same(`${who}, ${k}`, { 'app after midnight': a, 'emails, to yesterday': mail(email[k]) });
+    if (a?.pv >= 1000) big.kwh = true;
+    if (a?.saved >= 10000) big.money = true;
+  }
+});
+// the fixture's own cases, so a change to it can't quietly drop one
+if (!big.kwh) { bad++; console.error('no figure of 1,000 kWh or more: the fixture lost that case'); }
+if (!big.money) { bad++; console.error('no figure of R10,000 or more: the fixture lost that case'); }
+
+// admin shows no figure: none of its functions reads one
+const ADMIN = 'supabase/schemas/functions';
+for (const s of fs.readdirSync(path.join(REPO, ADMIN))) for (const f of fs.readdirSync(path.join(REPO, ADMIN, s)).filter((x) => /^admin_/.test(x))) {
+  const t = fs.readFileSync(path.join(REPO, ADMIN, s, f), 'utf8').replace(/--[^\n]*/g, '');
+  if (/day_energy|period_figures|now_figures|plant_energy|shown_kwh|answer\s*->\s*'(figures|today)'/.test(t)) {
+    bad++; console.error(`${s}/${f} reads a figure: add admin's view of it to scripts/figures-across.mjs`);
+  }
+}
+console.log(`${n} figure groups on 3 plants (1, 2, 3 inverters): ${bad ? bad + ' different' : 'the same in the app, emails and export; admin shows none'}`);
+process.exit(bad ? 1 : 0);
