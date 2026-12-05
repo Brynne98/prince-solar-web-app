@@ -100,11 +100,14 @@ plants.forEach((pl, i) => {
   const [head, ...lines] = csv.replace(/\n$/, '').split('\n');
   const HEAD = 'Time,Solar (W),Solar (kWh),Home (W),Home (kWh),From grid (W),From grid (kWh),Battery charging (W),Battery charging (kWh),Battery discharging (W),Battery discharging (kWh),Battery (%)';
   if (head !== HEAD) { bad++; console.error(`DIFFERENT  ${who}: export header ${head}`); }
+  let last = '';   // times strictly rising: one row per block
   for (const line of lines) {
     const c = line.split(',');
-    if (c.length !== 12 || !c[0].startsWith(y) || [1, 2, 3, 4, 5, 6].some((k) => c[k] === '' || !Number.isFinite(Number(c[k])))) {
+    const num = (v) => v === '' || Number.isFinite(Number(v));   // a blank: that part not read in the block
+    if (c.length !== 12 || !c[0].startsWith(y) || !(c[0] > last) || [1, 2, 3, 4, 5, 6].some((k) => c[k] === '') || !c.slice(1).every(num)) {
       bad++; console.error(`DIFFERENT  ${who}: export row ${line}`); continue;
     }
+    last = c[0];
     sums.pv += Number(c[2]); sums.load += Number(c[4]); sums.imp += Number(c[6]);   // the kWh columns, added up as an owner would
   }
   if (late.day !== y) { bad++; console.error(`${who}: the 23:59:59 build is on ${late.day}, not ${y}`); }

@@ -29,7 +29,8 @@ begin
   -- plant's grid from plants.plant_5m), so the kWh columns add up to the app's figures. Watts: the
   -- block's average while read (each inverter over the seconds it covered, the inverters added).
   with r as (
-    select b.ts, b.sn, b.covered_s, b.pv_wh, b.load_wh, b.chg_wh, b.dis_wh
+    select b.ts, b.sn, b.covered_s, b.pv_wh::numeric as pv_wh, b.load_wh::numeric as load_wh,
+           b.chg_wh::numeric as chg_wh, b.dis_wh::numeric as dis_wh
       from plants.block_rows(pid, lo, hi) b where b.covered_s > 0
   ),
   i as (
@@ -41,7 +42,7 @@ begin
      group by r.ts
   ),
   g as (
-    select g.ts, g.bought_wh as grid, g.bought_wh * 3600.0 / g.covered_s as grid_w
+    select g.ts, g.bought_wh::numeric as grid, g.bought_wh::numeric * 3600 / g.covered_s as grid_w
       from plants.plant_5m g where g.plant_id = pid and g.ts >= lo and g.ts < hi and g.covered_s > 0
   ),
   j as (
@@ -52,9 +53,9 @@ begin
   -- each row's kWh is the step in the running total, rounded: any run of rows adds up to its own
   -- total within 0.0001 kWh, however long (rounding each row alone drifts over a year)
   c as (
-    select j.*, round((sum(coalesce(j.pv, 0)) over w)::numeric / 1000, 4) as c_pv, round((sum(coalesce(j.home, 0)) over w)::numeric / 1000, 4) as c_home,
-           round((sum(coalesce(j.grid, 0)) over w)::numeric / 1000, 4) as c_grid, round((sum(coalesce(j.chg, 0)) over w)::numeric / 1000, 4) as c_chg,
-           round((sum(coalesce(j.dis, 0)) over w)::numeric / 1000, 4) as c_dis
+    select j.*, round(sum(coalesce(j.pv, 0)) over w / 1000, 4) as c_pv, round(sum(coalesce(j.home, 0)) over w / 1000, 4) as c_home,
+           round(sum(coalesce(j.grid, 0)) over w / 1000, 4) as c_grid, round(sum(coalesce(j.chg, 0)) over w / 1000, 4) as c_chg,
+           round(sum(coalesce(j.dis, 0)) over w / 1000, 4) as c_dis
       from j window w as (order by j.ts)
   ),
   x as (
