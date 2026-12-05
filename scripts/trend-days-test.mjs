@@ -8,7 +8,8 @@
 //   2. today: as before, the slice; no rows on yesterday -> none
 //   3. a day without figures, this period or the one before -> none, in the app and the emails
 //   4. a period's first day (Monday, the 1st, 1 Jan) -> none, why 'first-day'
-//   5. the month on 31 May compares to 30 Apr; on 31 Mar there was no 30 Feb -> none, why 'no-day'
+//   5. the month on 31 May compares to 30 Apr; on 29-31 Mar to 28 Feb (29 Feb in a leap year); the
+//      year on 1 Mar after a 29 Feb to 28 Feb the year before
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -80,8 +81,22 @@ check(t.month?.to === '2026-04-30' && JSON.stringify((({ to, ...x }) => x)(t.mon
 const old = j(`select plants.now_figures(${Q}, ('2026-05-31 12:00'::timestamp at time zone '${TZ}'),
   plants.now_base(${Q}, '2026-05-31') || '{"tr": {"today": {"pa": "2026-05-30"}, "month": {"pa": null}}}'::jsonb, null, null, null)->'trends'->'month'`, 'old base');
 check(JSON.stringify(old) === JSON.stringify(t.month), `31 May, a base from before 0364: the same month (${JSON.stringify(old).slice(0, 50)})`);
-t = trends('2026-03-31');
-check(t.month?.none === true && t.month?.why === 'no-day' && !t.year?.none, `31 Mar: month no-day, year shown (${JSON.stringify(t.month)})`);
+// a day the month or year before lacks: its last day, as the emails' spans
+const same = (k, day, to, [a, z, pa, pz]) => {
+  const x = trends(day)[k] || {};
+  check(x.to === to && JSON.stringify((({ to: _, ...y }) => y)(x)) === JSON.stringify(mail(a, z, pa, pz)),
+    `${day}: ${k} to ${to}, app = emails (${JSON.stringify(x).slice(0, 50)})`);
+};
+for (const day of ['2026-03-29', '2026-03-30', '2026-03-31'])
+  same('month', day, '2026-02-28', ['2026-03-01', String(must(sql(`select '${day}'::date - 1`), 'y')), '2026-02-01', '2026-02-28']);
+// a leap year: rows to 31 Mar 2028
+must(sql(`set session_replication_role = replica;
+  insert into plants.day_energy (plant_id, day, pv, load, imp, exp, chg, dischg, pv_home, pv_batt, pv_grid, batt_home, batt_grid, grid_home, grid_batt, measured, final, has_batt, has_grid)
+  select ${Q}, d, 20 + (d - '2025-01-01'::date) % 7, 18, 2, 0, 5, 5, 10, 5, 0, 5, 0, 2, 0, true, true, true, true
+    from (select g::date as d from generate_series('2026-12-05'::date, '2028-03-31'::date, '1 day') g) x;`), 'rows to 2028');
+same('month', '2028-03-31', '2028-02-29', ['2028-03-01', '2028-03-30', '2028-02-01', '2028-02-29']);
+same('month', '2028-03-30', '2028-02-29', ['2028-03-01', '2028-03-29', '2028-02-01', '2028-02-29']);
+same('year', '2028-03-01', '2027-02-28', ['2028-01-01', '2028-02-29', '2027-01-01', '2027-02-28']);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

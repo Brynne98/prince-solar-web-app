@@ -54,17 +54,14 @@ begin
     foreach k in array array['today', 'week', 'month', 'year'] loop
       e := b->'tr'->k;
       -- SOLAR-793: week, month, year compare whole finished days only, both sides: this period to
-      -- yesterday against the one before to yesterday a week, a month, a year back (pz); today's
-      -- slice never counts. public.period_trends, as the emails: none unless every one of those
-      -- days has figures. to: pz, for the card's (?). The first day has no finished day yet; no such
-      -- day before (on 31 Mar, no 30 Feb): 'why' tells the card's (?) (SOLAR-713)
+      -- yesterday against the one before to yesterday a week, a month, a year back (pz; on a day the
+      -- month or year before lacks, its last day: on 31 Mar, to 28 or 29 Feb); today's slice never
+      -- counts. public.period_trends, as the emails: none unless every one of those days has
+      -- figures. to: pz, for the card's (?). The first day has no finished day yet
       if k <> 'today' then
-        pz := case k when 'week' then d - 8 when 'month' then (d - 1 - interval '1 month')::date else (d - 1 - interval '1 year')::date end;
-        if k <> 'week' and extract(day from pz) <> extract(day from d - 1) then pz := null; end if;
+        pz := (d - 1 - case k when 'week' then interval '7 days' when 'month' then interval '1 month' else interval '1 year' end)::date;
         if date_trunc(k, d)::date = d then
           trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'first-day'));
-        elsif pz is null then
-          trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'no-day'));
         else
           e := public.period_trends(p_plant, date_trunc(k, d)::date, d - 1, date_trunc(k, pz)::date, pz);
           trs := trs || jsonb_build_object(k, case when e is null then jsonb_build_object('none', true)

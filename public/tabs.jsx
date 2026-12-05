@@ -345,7 +345,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // the (?)'s second line (SOLAR-713): when the trend compares with and the figure then, both
   // the server's (trends are worked out every 5 minutes, the figures every minute), or why
   // there is no trend
-  const when = trendWhen(period, tr, plantDayNow(tz), tz);
+  const when = trendWhen(period, tr, tz);
   const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : when + ': ' + fmt(t.prev);
   const kwh = (v) => fmtEnergyParts(v).join(' ');
   // Lifetime here splits the days it has rows for, not the inverters' own totals: from when (SOLAR-789)
@@ -428,19 +428,11 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
 const NO_TREND = { none: true };
 // What an Overview trend's (?) says (SOLAR-713): "Yesterday up to 21:23", from where the server's
 // matching slice ends (tr.cut, epoch s); "Last week up to Mon", whole days to tr.to (SOLAR-793); or,
-// with nothing to compare, why. tr: the period's trends; day: the plant's YYYY-MM-DD; tz: its zone.
-// A month (a year) back is the same day of the month as yesterday; the server sends why 'no-day'
-// where there was none (on 31 Mar, no 30 Feb).
-function trendWhen(period, tr, day, tz) {
+// with nothing to compare, why. tr: the period's trends; tz: the plant's zone. A month (a year)
+// back is yesterday's day of the month, or that month's last day (on 31 Mar, 28 Feb; SOLAR-793).
+function trendWhen(period, tr, tz) {
   const word = { today: 'yesterday', week: 'last week', month: 'last month', year: 'last year' }[period];
   if (!word || !tr) return null;
-  if (tr.none && tr.why === 'no-day') {
-    // week, month, year compare to yesterday (SOLAR-793): on 31 Mar there was no 30 Feb
-    const [y, m, d] = shiftDate(day, -1).split('-').map(Number);
-    const back = period === 'year' ? [y - 1, m] : m === 1 ? [y - 1, 12] : [y, m - 1];
-    const mon = dayText(back[0] + '-' + String(back[1]).padStart(2, '0') + '-01', { month: 'short' });
-    return 'No trend: there was no ' + d + ' ' + mon + (period === 'year' ? ' last year.' : '.');
-  }
   // SOLAR-793: a period's first day has no whole day to compare yet
   if (tr.none && tr.why === 'first-day') return 'No whole day this ' + period + ' yet. Trend shows from tomorrow.';
   if (tr.none) return period === 'today' ? 'No trend: yesterday has too few readings to compare.'
