@@ -223,6 +223,8 @@ begin
   inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
   perform billing.begin_attempt(inv, 'card_page');
   perform pg_temp.eq('5 a payment in flight', pg_temp.claim('j', t), 'payment_open');
+  perform pg_temp.as_user(pg_temp.u('j'));
+  perform pg_temp.eq('5 a payment in flight: not their own link (SOLAR-777)', public.api_plan_link_claim(t, pg_temp.u('j'))->>'mine', 'false');
   -- more plants chosen than the plan has
   acc := pg_temp.acct(pg_temp.u('k'));
   perform pg_temp.linkup(pg_temp.u('k'), 'pl-k@mail.test', '{991000011,991000012,991000013}');
@@ -471,6 +473,21 @@ begin
   perform pg_temp.as_user(null);
   perform pg_temp.eq('7f paid: read signed out', public.api_plan_link(t)->>'status', 'used');
   perform pg_temp.eq('7f paid: claimed by someone else', pg_temp.claim('lh', t), 'used');
+end $$;
+
+-- SOLAR-777: their own link, its time over, a payment going through: payment_open, marked as theirs
+do $$
+declare t text; acc uuid; inv uuid; r jsonb;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['lp']) n;
+  acc := pg_temp.acct(pg_temp.u('lp')); t := pg_temp.make();
+  perform pg_temp.eq('7f own: claimed', pg_temp.claim('lp', t), 'claimed');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  perform pg_temp.as_user(pg_temp.u('lp'));
+  r := public.api_plan_link_claim(t, pg_temp.u('lp'));
+  perform pg_temp.eq('7f own: a payment going through, theirs', concat_ws(' ', r->>'result', r->>'mine'), 'payment_open true');
 end $$;
 
 -- 7g. the last reviews

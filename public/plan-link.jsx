@@ -121,6 +121,9 @@ export function PlanLinkGate({ user, fallback, children }) {
     else if (r.result !== 'yours') window.track('plan_link_refused_done', { result: r.result });
     if (r.result === 'claimed' && r.started) return setView({ at: 'started', r });
     if (r.result === 'claimed' || r.result === 'yours') return toApp();
+    // their own link, its time over, a payment going through: nothing to say, the payment decides
+    // (SOLAR-777). Kept, so the next open asks again once it is done
+    if (r.result === 'payment_open' && r.mine) return setView({ at: 'app' });
     refuse(r.result, r);
   };
   const claim = async (how) => {
