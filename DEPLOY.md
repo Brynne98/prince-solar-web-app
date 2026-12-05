@@ -494,6 +494,22 @@ disputes never arrive. Left for launch, in this order (SOLAR-756), each on Brynn
    then `update public.app_config set value = 1 where key = 'LET_GO_ON'`,
    and in the same release the two privacy.html lines that say a plant's name, settings, location and
    equipment stay (wording agreed 6 Dec 2026, on SOLAR-749).
+6. Sign-in mail back to Infobip (SOLAR-658; Resend until launch, Brynne 24 Nov). Account ib58083, admin@ (Theron Chrome).
+   Brynne makes and pastes the keys himself; nothing is pasted in chat:
+   1. [B] Infobip → Developer tools → API keys: a new key, scope `email:message:send` only. Paste it in Supabase
+      Dashboard → Authentication → Emails → SMTP Settings → Password. Same screen: host `smtp-api.infobip.com`,
+      port `587`, username `App`, sender `noreply@princesolarhub.co.za`, name `Prince Solar Hub`. Save.
+      Read back (a dashboard save has written back a stale host before): `GET /v1/projects/<ref>/config/auth`,
+      `smtp_host` is `smtp-api.infobip.com`, `smtp_port` 587, `smtp_user` `App`.
+   2. [B] A second key, scope email logs read only. `supabase secrets set INFOBIP_API_KEY=<it>` in his own terminal.
+      Then `supabase secrets set INFOBIP_BASE_URL=https://<account>.api.infobip.com` (the base URL on Infobip's
+      home page; not a secret). job-check reads both on its next start: no redeploy (the check is in v0.78 already).
+   3. A reset to +test: arrives from noreply@princesolarhub.co.za, links rewritten through `tracking.ib58083`, DKIM
+      `ib-smtp1`, SPF and DMARC pass.
+   4. One sign-up to an address that bounces: within the hour job-check fails `signin-email` and admin@ gets one mail.
+   5. privacy.html, "Who receives your data": Infobip delivers sign-up, password reset and password changed mail;
+      Resend the rest. Same release as the switch; wording through control first.
+   Back to Resend if Infobip fails: the SMTP settings of SOLAR-657 (`smtp.resend.com`, 465, user `resend`).
 
 Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477). Each function that
 calls SunSynk answers a `name@mock` login itself (`_shared/mock-fetch.mts`, SOLAR-637; the
