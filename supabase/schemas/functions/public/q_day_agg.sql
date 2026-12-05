@@ -9,8 +9,9 @@ AS $function$
   -- row's own top at its start. The day's peaks come from these (api_day, SOLAR-717); the flows
   -- don't ask, and don't pay for them.
   with pz as (select public.plant_tz(p_plant) as tz),
-  -- the plant's day, 23 or 25 h at a clock change (SOLAR-794)
-  b as (select public.day_start_epoch_tz(p_day, (select tz from pz)) as lo, public.day_start_epoch_tz(p_day + 1, (select tz from pz)) as hi),
+  -- the plant's day: 23 h at a clock change; a 25 h day keeps its first 24, the day graph's 288 slots (SOLAR-794)
+  b as (select x.lo, least(public.day_start_epoch_tz(p_day + 1, (select tz from pz)), x.lo + 86400) as hi
+          from (select public.day_start_epoch_tz(p_day, (select tz from pz)) as lo) x),
   m as (
     select (a.ts - b.lo) / 300 as k,
            min(a.ts) as t,
