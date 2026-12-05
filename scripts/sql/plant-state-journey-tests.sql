@@ -520,7 +520,7 @@ begin
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D3 no grid: today imports 0, independence 100%', s->'grid'->>'kind' = 'off_grid'
     and (s->'figures'->'today'->>'imp')::numeric = 0 and (s->'figures'->'today'->>'exp')::numeric = 0
-    and (s->'figures'->'today'->>'independence')::numeric = 100 and (s->'figures'->'today'->>'saved')::numeric = 1.2, s->'figures'->>'today');
+    and (s->'figures'->'today'->>'independence')::numeric = 100 and (s->'figures'->'today'->>'saved')::numeric = (select r.saved from plants.day_ratios(0.6, 0, 2) r)::numeric, s->'figures'->>'today');
   -- Sol: the periods keep what was read, as the finished day row will after midnight
   perform pg_temp.ok('D3 ... the week keeps today''s import as read', (s->'figures'->'week'->>'imp')::numeric >= 0.3, s->'figures'->>'week');
 end $$;

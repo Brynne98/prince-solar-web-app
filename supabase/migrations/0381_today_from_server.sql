@@ -4,7 +4,7 @@
 -- no grid (its independence 100%; the periods keep what was read); figures.turn is what today reads
 -- from the plant's midnight until the new day's answer (that 0 while the newest reading is under
 -- 15 min old then, or none). plants.now_figures adds a waiting today to no period and gives it
--- no trend. Going back: both functions as 0381 left them.
+-- no trend. Going back: both functions as 0380 left them.
 
 begin;
 set local lock_timeout = '5s';
