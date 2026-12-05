@@ -34,7 +34,8 @@ begin
         if not exists (select 1 from plants.now n where n.plant = p_plant
                         and (n.answer->'grid'->>'kind' = 'off_grid' or n.answer->'grid'->>'uses' = 'false')) then
           k := 'grid_down:' || p_plant || ':' || s.grid_run_start;
-          off := private.grid_off_start(p_plant, s.grid_run_start);                    -- 0164
+          off := coalesce(private.outage_start(p_plant, s.grid_run_start),          -- SOLAR-816
+                        jsonb_build_object('since', s.grid_run_start));
           perform private.email_enqueue_plant(p_plant, 'grid_down', k, off || jsonb_build_object(   -- 0164
             'chargePct', (select round(a.soc)::int from public.agg_minute a
                            where a.plant_id = p_plant and a.ts between p_ts - 600 and p_ts and a.soc is not null

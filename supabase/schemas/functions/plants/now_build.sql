@@ -25,7 +25,7 @@ declare
   volt double precision;
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
-  g_lo bigint; g3_lo bigint; offs bigint[];
+  g_lo bigint; g3_lo bigint;
   t record; ic record; today jsonb; wait jsonb; hb boolean; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
@@ -177,14 +177,13 @@ begin
                 count(*) filter (where not g.present) as off_all
            from g where g.ts >= g3_lo)
   select g1.ts as g1_ts, g1.present as g1_on, g1.until as g1_until, g3.on_ts, g3.last_ts, g3.off_all,
-         (select count(*) from g where g.ts > g3.on_ts and not g.present) as off_after,
-         array(select g.ts from g where not g.present order by g.ts) as offs
+         (select count(*) from g where g.ts > g3.on_ts and not g.present) as off_after
     into m
     from g3 left join lateral (
       -- G1: the newest minute of the one grid rule whose evidence still holds (grid_minutes' until)
       select g.ts, g.present, g.until from g where g.ts >= now_s - 1200 and g.until >= now_s
        order by g.ts desc limit 1) g1 on true;
-  g_ts := m.g1_ts; g_on := m.g1_on; offs := m.offs;
+  g_ts := m.g1_ts; g_on := m.g1_on;
   g_now := case when g_ts is null then 'unknown' when g_on then 'on' else 'off' end;
   if g_ts is not null then due := least(due, m.g1_until + 1); end if;
 
@@ -219,17 +218,15 @@ begin
                when uses is false then 'off_grid'
                when g_now = 'off' then 'outage'
                else 'grid' end;
-  -- the outage's start: the first Off minute after the last On (G2). From the read above when it
-  -- reaches back to the last On; else the last build's, the last On unchanged, until the plant's
-  -- 5-minute slot, which reads back (a late brand-history minute can move the start); else read back.
+  -- the outage's start: private.outage_start, the one start the alert, the email and the bell use
+  -- (SOLAR-816). The last build's, the last On unchanged, until the plant's 5-minute slot, which
+  -- reads again (a late brand-history minute can move the start).
   if kind = 'outage' then
-    if n.grid_on_at + 1 >= g_lo then
-      since := (select min(x) from unnest(offs) x where x > n.grid_on_at);
-    elsif not p_full and extract(epoch from o.built_at) >= slot and o.grid_on_at = n.grid_on_at
-          and o.answer->'grid'->>'since' is not null then
+    if not p_full and extract(epoch from o.built_at) >= slot and o.grid_on_at = n.grid_on_at
+       and o.answer->'grid'->>'since' is not null then
       since := (o.answer->'grid'->>'since')::bigint;
     else
-      since := (select min(g.ts) from private.grid_minutes(p_plant, n.grid_on_at + 1, now_s + 60) g where not g.present);
+      since := (private.outage_start(p_plant, now_s, n.grid_on_at)->>'since')::bigint;
     end if;
   end if;
   ask := uses is false and g_now = 'on' and n.grid_on_from is not null and now_s - n.grid_on_from >= 7 * 86400
