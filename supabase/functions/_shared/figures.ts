@@ -28,21 +28,30 @@ const moneyFmts: Record<string, Intl.NumberFormat | null> = {};
 const MONEY_BIG = 10000;
 
 /** Money as every screen and email shows it (SOLAR-794): whole units, "R9,950"; from 10,000 in
- *  thousands, "R12.3k". No space after a leading symbol. "—" for none. */
-export function moneyText(v: number | null | undefined, cur?: string | null): string {
-  cur ||= HOME_CURRENCY;
+ *  thousands, "R12.3k". dp: a rate's decimals instead ("R3.50"). The number is always "en" ("," and
+ *  "."); the currency's locale gives only its symbol and where it goes. No space after a leading
+ *  symbol. "—" for none. */
+export function moneyText(v: number | null | undefined, cur?: string | null, dp?: number): string {
   if (v == null || Number.isNaN(v)) return "—";
-  const big = Math.abs(v) >= MONEY_BIG, dp = big ? 1 : 0, n = big ? v / 1000 : v, key = cur + ":" + dp;
+  cur ||= HOME_CURRENCY;
+  const big = dp == null && Math.abs(v) >= MONEY_BIG, d = dp ?? (big ? 1 : 0), n = big ? v / 1000 : v, key = cur + ":" + d;
+  const num = Math.abs(n).toLocaleString("en", { minimumFractionDigits: d, maximumFractionDigits: d }) + (big ? "k" : "");
   if (!(key in moneyFmts)) {
     try {
-      moneyFmts[key] = new Intl.NumberFormat(CURRENCY_LOCALE[cur] || "en", { style: "currency", currency: cur, minimumFractionDigits: dp, maximumFractionDigits: dp });
+      moneyFmts[key] = new Intl.NumberFormat(CURRENCY_LOCALE[cur] || "en", { style: "currency", currency: cur, minimumFractionDigits: d, maximumFractionDigits: d });
     } catch { moneyFmts[key] = null; }
   }
   const f = moneyFmts[key];
-  if (!f) return cur + " " + n.toLocaleString("en", { minimumFractionDigits: dp, maximumFractionDigits: dp }) + (big ? "k" : "");
+  if (!f) return (n < 0 ? "-" : "") + cur + " " + num;
   const parts = f.formatToParts(n);
+  let put = false;
   return parts.filter((p, i) => !(p.type === "literal" && /^\s+$/.test(p.value) && i > 0 && parts[i - 1].type === "currency"))
-    .map((p) => p.type === "group" ? "," : p.type === "decimal" ? "." : p.type === "fraction" && big ? p.value + "k" : p.value).join("");
+    .map((p) => {
+      if (!["integer", "group", "decimal", "fraction"].includes(p.type)) return p.value;
+      if (put) return "";
+      put = true;
+      return num;
+    }).join("");
 }
 
 /** The currency's symbol alone, for labels like "R/kWh". */
