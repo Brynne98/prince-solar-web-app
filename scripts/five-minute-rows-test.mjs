@@ -69,6 +69,9 @@ must(sql(`set session_replication_role = replica;
   update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3600;
   update public.readings set device_time = '0000-00-00 00:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3540;
   update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(2)}' and ts = ${nowMin};
+  -- the planner's row counts for the day's ~6,000 rows just bulk-inserted: on a fresh database (CI)
+  -- they say "empty" until autovacuum runs, and the build below took 7-20 min on that plan, not 1 s
+  analyze public.readings, public.strings;
   -- the holds as the hourly job stores them (SOLAR-790)
   select private.holds_refresh(${P});
   -- the blocks, as each saved reading builds them (SOLAR-790: the string check reads them)

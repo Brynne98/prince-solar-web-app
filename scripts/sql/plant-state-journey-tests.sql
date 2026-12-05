@@ -176,6 +176,8 @@ begin
   perform pg_temp.rd(p, 'K1', t + 60, t + 55, 230);
   s := pg_temp.st(p, t + 60);
   perform pg_temp.ok('G3 grid on anyway: the screens read Grid on', s->'grid'->>'kind' = 'grid' and s->'grid'->>'now' = 'on', s->>'grid');
+  perform pg_temp.ok('SOLAR-804 the grid''s voltage from the server, over 100 V', (s->'grid'->>'volt')::numeric = 230, s->>'grid');
+  perform pg_temp.ok('SOLAR-804 grid on with Uses the grid off: usesGrid is the setting', not (s->'grid'->>'usesGrid')::boolean, s->>'grid');
   perform pg_temp.rd(p, 'K1', t + 120, t + 115, 0);
   s := pg_temp.st(p, t + 120);
   perform pg_temp.ok('G3 gone again: back to off-grid at once', s->'grid'->>'kind' = 'off_grid', s->>'grid');
@@ -184,26 +186,54 @@ begin
   update plants.now set grid_off_n = 5000 where plant = p;
   s := pg_temp.st(p, t + 120);
   perform pg_temp.ok('G3 the owner''s setting wins over the 24 h guess', s->'grid'->>'kind' = 'outage', s->>'grid');
+  perform pg_temp.ok('SOLAR-804 an outage: gridOff, usesGrid, no voltage', (s->'grid'->>'gridOff')::boolean and (s->'grid'->>'usesGrid')::boolean
+    and s->'grid'->'volt' = 'null', s->>'grid');
 end $$;
 do $$
 declare p bigint := pg_temp.plant('990705005'); t bigint := pg_temp.noon(); s jsonb; i int;
 begin
-  -- not answered: off-grid only after 24 h of known-Off minutes (gaps do not count)
+  -- SOLAR-796: never off-grid by itself; after 24 h of known-Off minutes (gaps do not count) the
+  -- owner is asked once an outage: switched off (off-grid at once) or a power cut (stays an outage)
   perform pg_temp.inv(p, 'N1');
   perform pg_temp.rd(p, 'N1', t, t - 5, 0);
   s := pg_temp.st(p, t);
   update plants.now set grid_off_n = 1438 where plant = p;
   perform pg_temp.rd(p, 'N1', t + 60, t + 55, 0);
   s := pg_temp.st(p, t + 60);
-  perform pg_temp.ok('G3 under 24 h of real Off minutes: still an outage', s->'grid'->>'kind' = 'outage', s->>'grid');
+  perform pg_temp.ok('G3 under 24 h of real Off minutes: an outage, not asked', s->'grid'->>'kind' = 'outage'
+    and not (s->'grid'->>'askOff')::boolean, s->>'grid');
   s := pg_temp.st(p, t + 60);
   perform pg_temp.ok('G3 a minute counts once, however often it is built', (select grid_off_n from plants.now where plant = p) = 1439);
   perform pg_temp.rd(p, 'N1', t + 120, t + 115, 0);
   s := pg_temp.st(p, t + 120);
-  perform pg_temp.ok('G3 24 h of real Off minutes: off-grid', s->'grid'->>'kind' = 'off_grid', s->>'grid');
+  perform pg_temp.ok('SOLAR-796 24 h of real Off minutes: still an outage, asked', s->'grid'->>'kind' = 'outage'
+    and (s->'grid'->>'askOff')::boolean and (s->'grid'->>'gridOff')::boolean, s->>'grid');
+  -- a feed-in rate (its trigger builds at the real clock, so after the minutes counted above)
+  update public.plant_config set tariff_export = 1 where plant_id = p;
+  update plants.now set grid_off_n = 2 * 1440 where plant = p;
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('SOLAR-796 2 days off, no answer: still an outage', s->'grid'->>'kind' = 'outage'
+    and (s->'grid'->>'exports')::boolean, s->>'grid');
+  -- Power cut (or the x): not asked again this outage
+  update public.plant_config set grid_ask_at = pg_temp.at(t + 120) where plant_id = p;
+  s := pg_temp.st(p, t + 120);
+  perform pg_temp.ok('SOLAR-796 Power cut: an outage, not asked again', s->'grid'->>'kind' = 'outage'
+    and not (s->'grid'->>'askOff')::boolean, s->>'grid');
   perform pg_temp.rd(p, 'N1', t + 180, t + 175, 230);
   s := pg_temp.st(p, t + 180);
-  perform pg_temp.ok('G3 back on the first minute G1 says On', s->'grid'->>'kind' = 'grid', s->>'grid');
+  perform pg_temp.ok('G3 back on the first minute G1 says On', s->'grid'->>'kind' = 'grid' and not (s->'grid'->>'askOff')::boolean, s->>'grid');
+  -- a new outage of 24 h asks again
+  perform pg_temp.rd(p, 'N1', t + 240, t + 235, 0);
+  s := pg_temp.st(p, t + 240);
+  update plants.now set grid_off_n = 1440 where plant = p;
+  s := pg_temp.st(p, t + 240);
+  perform pg_temp.ok('SOLAR-796 a new outage of 24 h: asked again', (s->'grid'->>'askOff')::boolean, s->>'grid');
+  -- I switched it off: off-grid at once, no question, no export, no voltage
+  update public.plant_config set has_grid = false, features_source = 'user' where plant_id = p;
+  s := pg_temp.st(p, t + 240);
+  perform pg_temp.ok('SOLAR-796 I switched it off: off-grid at once', s->'grid'->>'kind' = 'off_grid'
+    and not (s->'grid'->>'askOff')::boolean and not (s->'grid'->>'gridOff')::boolean and not (s->'grid'->>'usesGrid')::boolean
+    and not (s->'grid'->>'exports')::boolean, s->>'grid');
 end $$;
 do $$
 declare p bigint := pg_temp.plant('990705006'); t bigint := pg_temp.noon(); s jsonb;
