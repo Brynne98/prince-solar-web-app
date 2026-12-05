@@ -45,7 +45,8 @@ begin
         end if;
       elsif s.grid_off_key is not null then
         perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || s.grid_since,
-          jsonb_build_object('since', s.grid_since, 'at', s.grid_run_start), s.grid_off_key);
+          jsonb_build_object('since', coalesce((private.outage_start(p_plant, s.grid_since)->>'since')::bigint, s.grid_since),  -- SOLAR-816
+                             'at', s.grid_run_start), s.grid_off_key);
         s.grid_off_key := null;
       end if;
       s.grid_on := s.grid_run_on; s.grid_since := s.grid_run_start;

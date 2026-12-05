@@ -5,7 +5,8 @@
 // reading every minute, 2 days ago:
 //   1. On to 10:00, Off from 10:01: since 10:01, no from, from all three
 //   2. On to 10:00, no reading 10:01-10:10, Off from 10:11: since 10:11, from 10:00 (over 3 min)
-//   3. as 1, then Off readings land late for 09:57-10:00: the start moves to 09:57, everywhere
+//   3. as 1, then Off readings land late for 09:57-10:00: the start moves to 09:57, everywhere, also
+//      read from Live's saved last On (10:00, now Off); and no Off minute after the one seen is taken
 //   4. no grid minute known: outage_start null; the bell keeps the notice as it was
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
@@ -59,6 +60,13 @@ must(sql(`set session_replication_role = replica;
   update public.readings set grid_volt_v = 0 where plant_id = ${P + 3} and ts between ${T0 - 180} and ${T0};`), 'late Off');
 const r3 = three(P + 3);
 check(same(r3, T0 - 180, undefined), `3. Off minutes landed late for 09:57-10:00: since 09:57 everywhere (${show(r3)})`);
+
+// Live's saved last On (10:00) is now an Off minute: read from it, no On is found, read back again
+const fromOn = must(sql(`select private.outage_start(${P + 3}, ${SEEN}, ${T0})->>'since'`), 'from saved On');
+check(Number(fromOn) === T0 - 180, `3b. from Live's saved last On (10:00, now Off): since 09:57 (${fromOn})`);
+// nothing after p_seen: seen at 10:00:30, the first Off minute 10:01 is later
+const early = must(sql(`select private.outage_start(${P + 1}, ${T0 + 30})->>'since'`), 'seen early');
+check(Number(early) === T0 + 30, `3c. seen at 10:00:30: no Off minute after it is taken (${early})`);
 
 const r4 = three(P + 4);
 const kept = JSON.stringify(r4.bell) === JSON.stringify({ since: SEEN });
