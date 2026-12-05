@@ -9,7 +9,7 @@ begin
   if current_setting('request.method', true) in ('GET', 'HEAD') then raise exception 'post only' using errcode = 'PT405'; end if;
   l := billing.plan_link_find(p_token);
   if l.id is null then return jsonb_build_object('status', 'unknown'); end if;
-  st := billing.plan_link_status(l);
+  st := billing.plan_link_shown(l);
   if auth.uid() is not null then acc := billing.account_of(auth.uid(), false); end if;
   -- theirs, its time over and a payment not answered yet: nothing said (plan_link_over)
   if st = 'expired' and l.claimed_by = acc and billing.try_open(acc) then st := 'used'; end if;

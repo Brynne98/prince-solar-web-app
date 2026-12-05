@@ -463,6 +463,14 @@ begin
   perform billing.apply_payment(x.reference, jsonb_build_object('status', 'success', 'reference', x.reference, 'currency', x.currency, 'amount', x.amount_minor))
     from billing.payment_attempts x where x.invoice = inv;
   perform pg_temp.eq('7f paid: spent at once', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'cancelled paid');
+  -- SOLAR-777: opened again, it was used, not cancelled: its owner goes on to the app, anyone else is
+  -- told it was used; admin still reads cancelled, paid
+  perform pg_temp.as_user(pg_temp.u('lg'));
+  perform pg_temp.eq('7f paid: read by its owner', concat_ws(' ', public.api_plan_link(t)->>'status', public.api_plan_link(t)->>'mine'), 'used yours');
+  perform pg_temp.eq('7f paid: claimed again by its owner', pg_temp.claim('lg', t), 'yours');
+  perform pg_temp.as_user(null);
+  perform pg_temp.eq('7f paid: read signed out', public.api_plan_link(t)->>'status', 'used');
+  perform pg_temp.eq('7f paid: claimed by someone else', pg_temp.claim('lh', t), 'used');
 end $$;
 
 -- 7g. the last reviews

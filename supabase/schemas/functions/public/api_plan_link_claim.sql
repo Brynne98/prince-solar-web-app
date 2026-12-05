@@ -22,7 +22,7 @@ begin
   if l.id is null then
     insert into private.plan_link_misses (user_id) values (uid);
     r := 'unknown';
-  elsif l.cancelled_at is not null then r := 'cancelled';
+  elsif billing.plan_link_shown(l) = 'cancelled' then r := 'cancelled';
   elsif billing.plan_link_status(l) = 'expired' and l.claimed_by = acc and billing.try_open(acc) then r := 'payment_open';
   elsif billing.plan_link_status(l) = 'expired' then r := 'expired';    -- it may have waited for another claim
   elsif l.claimed_by = acc then r := 'yours';
