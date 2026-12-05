@@ -48,10 +48,10 @@ begin
     elsif st.state = 'past_due' then
       perform billing.payment_reminder_put(a.id, st, p_at);                                    -- 0276
     elsif st.state = 'active' and st.sub is null then
-      -- the free plan's last 14 and last 2 days, unless a plan is booked after it. One given with less
-      -- left than that gets only what still fits.
-      free := billing.free_until(a.id, p_at);
-      if free is not null and (billing.booked_sub(a.id, p_at)).id is null then
+      -- the free plan's last 14 and last 2 days, unless a plan is booked after it (billing.free_ends,
+      -- SOLAR-794). One given with less left than that gets only what still fits.
+      free := (billing.free_ends(a.id, p_at, st)).until;
+      if free is not null then
         foreach d in array array[14, 2] loop
           if p_at >= free - make_interval(days => d) and p_at < free - make_interval(days => d) + interval '2 days'
              and (select min(g.starts_at) from billing.grants g where g.account = a.id and g.ends_at = free) <= free - make_interval(days => d) then

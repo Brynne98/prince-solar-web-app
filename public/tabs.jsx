@@ -2946,10 +2946,8 @@ function DownloadSection({ plants, plantId, ready }) {
       a.download = `prince-solar-${from}-to-${to}.csv`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      // agg_minute holds the last 31 days; older days come from agg_5m.
-      const minuteFrom = shiftDate(today, -30);
-      const resolution = from >= minuteFrom ? 'minute' : to < minuteFrom ? '5min' : 'mixed';
-      window.track('data_download_done', { days: days(from, to) + 1, resolution });
+      // no resolution: which rows are minutes is the server's, not a guess from the dates (SOLAR-794)
+      window.track('data_download_done', { days: days(from, to) + 1 });
     } catch (ex) {
       toast('Couldn’t download. Try again.', { error: true });
     } finally {

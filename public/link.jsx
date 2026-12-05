@@ -703,8 +703,8 @@ export { pickNext };
 // After a payment: a place open and a plant not read yet.
 const pickWaiting = (a) => !!a && a.may_choose && a.open > 0 && a.plants.some(p => !p.chosen);
 export { pickWaiting };
-// Places not yet taken: the free week's, else the plan's.
-const placesFree = (a) => a.state === 'none' || a.state === 'trialing' ? Math.max(a.trial_places - a.chosen, 0) : a.open;
+// Places not yet taken: the free week's, else the plan's; the server's (screen_state free_places, SOLAR-794).
+const placesFree = (a) => a.free_places ?? 0;
 export { placesFree };
 // A plant not read now that can be turned on: not one still being deleted, nor in the free
 // week one that had its free week elsewhere.

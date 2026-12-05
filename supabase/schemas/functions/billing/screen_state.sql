@@ -93,14 +93,16 @@ begin
     'may_cancel_unpaid', first and not billing.try_open(p_account),
     -- the plan never paid (booked, or that one): what a cancel names
     'unpaid_plan', coalesce((billing.booked_sub(p_account, p_at)).id, case when first then sub.id end),
-    -- the free plan's last 14 and last 2 days, with no plan booked after it
-    'free_ends_soon', case when s->'booked' <> 'null' then null when free - p_at <= interval '2 days' then 2
-                           when free - p_at <= interval '14 days' then 14 end,
+    -- the free plan's last 14 and last 2 days, with no plan booked after it (billing.free_ends, SOLAR-794)
+    'free_ends_soon', (billing.free_ends(p_account, p_at)).days,
     -- a cancelled paid plan with a free one that goes on past it: until when (null inside: no end)
     'free_after', case when cancel_end > sub.period_end then
                     jsonb_build_object('until', case when cancel_end <> 'infinity' then cancel_end end) end,
     'retention_days', m.retention_days,
     'trial_places', m.trial_places,
+    -- SOLAR-794: places not yet taken: the free week's (before it and in it), else the plan's (was the app's)
+    'free_places', case when s->>'state' in ('none', 'trialing') then greatest(m.trial_places - (s->>'chosen')::int, 0)
+                        else (s->>'open')::int end,
     -- the free week's last two days; a booked cancel's last three
     'trial_ends_soon', s->>'state' = 'trialing' and (s->>'trial_ends_at')::timestamptz - p_at <= interval '2 days',
     'cancel_soon', (s->>'cancel_at')::timestamptz - p_at <= interval '3 days',

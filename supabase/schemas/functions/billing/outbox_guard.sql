@@ -90,8 +90,8 @@ begin
     when 'trial_ended' then
       if st.state <> 'ended' or exists (select 1 from billing.subscriptions x where x.account = o.account) then return 'paid'; end if;
     when 'free_ends_soon' then
-      if st.state <> 'active' or st.sub is not null or (billing.booked_sub(o.account, p_at)).id is not null
-         or extract(epoch from billing.free_until(o.account, p_at))::bigint::text is distinct from o.ref then return 'not ending then'; end if;
+      -- the screen's and the sweep's rule (billing.free_ends, SOLAR-794)
+      if extract(epoch from (billing.free_ends(o.account, p_at, st)).until)::bigint::text is distinct from o.ref then return 'not ending then'; end if;
     when 'free_ended' then
       if st.state <> 'ended' or extract(epoch from st.access_ended_at)::bigint::text is distinct from o.ref then return 'running again'; end if;
     when 'history_delete_soon' then

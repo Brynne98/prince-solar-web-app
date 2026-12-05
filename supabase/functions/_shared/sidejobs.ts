@@ -6,7 +6,7 @@
 import { noteError } from "./errors.ts";
 import { db, rpc } from "./db.ts";
 import { type Account, brandOf, faultOf, saveAllCalls } from "./brands/index.ts";
-import { liveInverters, shareAccount, shareSync, syncPlants } from "./plants.ts";
+import { liveInverters, livePlants, shareAccount, shareSync, syncPlants } from "./plants.ts";
 import { accountFailed } from "./poller.ts";
 import { isListMinute, isPlantsMinute } from "../poll/minutes.mts";
 
@@ -27,10 +27,13 @@ export async function runSync(ts: number) {
     const logins = ((await rpc<any[]>("sync_logins", {})) ?? []).map((r): Account => ({
       id: r.id, user_id: r.user_id, username: r.username, brand: r.brand, access_token: r.access_token, access_expires_at: r.access_expires_at,
     }));
+    // the plants that are read: one the brand leaves off the login-wide list gets its own list asked,
+    // as the reader does (SOLAR-778's fallback; SOLAR-794)
+    const live = logins.some((acc) => isListMinute(acc.id, ts)) ? await livePlants() : new Set<number>();
     await pool(IN_FLIGHT, logins, async (acc: Account) => {
       try {
         if (isListMinute(acc.id, ts)) {
-          const invs = (await liveInverters(acc)).filter((i) => i.plantId != null);
+          const invs = (await liveInverters(acc, live)).filter((i) => i.plantId != null);
           if (invs.length) await rpc("inverters_seed", { p_rows: invs.map((i) => ({ sn: i.sn, plant_id: i.plantId, account_id: acc.id })) });
           out.lists++;
         }

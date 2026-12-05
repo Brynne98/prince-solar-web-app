@@ -22,10 +22,10 @@ begin
    where exists (select 1 from public.agg_minute a
                   where a.plant_id = v_plant
                     and a.ts >= public.day_start_epoch_tz(v_today - g.i, v_tz)
-                    and a.ts <  public.day_start_epoch_tz(v_today - g.i, v_tz) + 86400)
+                    and a.ts <  public.day_start_epoch_tz(v_today - g.i + 1, v_tz))
       or exists (select 1 from public.agg_5m f
                   where f.plant_id = v_plant
                     and f.ts >= public.day_start_epoch_tz(v_today - g.i, v_tz)
-                    and f.ts <  public.day_start_epoch_tz(v_today - g.i, v_tz) + 86400);
+                    and f.ts <  public.day_start_epoch_tz(v_today - g.i + 1, v_tz));
   return jsonb_build_object('days', v_days);
 end $function$;

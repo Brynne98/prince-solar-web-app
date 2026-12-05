@@ -529,9 +529,6 @@ export type Database = {
 "day_rows_ready":
 { Args: { "p_day": string,"p_plant": number }; Returns: boolean
                            },
-"day_start_epoch":
-{ Args: { "d": string }; Returns: number
-                           },
 "day_start_epoch_tz":
 { Args: { "d": string,"tz": string }; Returns: number
                            },

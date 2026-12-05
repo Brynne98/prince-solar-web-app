@@ -9,7 +9,8 @@ AS $function$
   -- row's own top at its start. The day's peaks come from these (api_day, SOLAR-717); the flows
   -- don't ask, and don't pay for them.
   with pz as (select public.plant_tz(p_plant) as tz),
-  b as (select public.day_start_epoch_tz(p_day, (select tz from pz)) as lo),
+  -- the plant's day, 23 or 25 h at a clock change (SOLAR-794)
+  b as (select public.day_start_epoch_tz(p_day, (select tz from pz)) as lo, public.day_start_epoch_tz(p_day + 1, (select tz from pz)) as hi),
   m as (
     select (a.ts - b.lo) / 300 as k,
            min(a.ts) as t,
@@ -28,7 +29,7 @@ AS $function$
            (array_agg(a.ts order by a.grid_w desc nulls last, a.ts) filter (where p_peaks))[1] as grid_max_ts
       from public.agg_minute a, b
      where a.plant_id = p_plant
-       and a.ts >= b.lo and a.ts < b.lo + 86400
+       and a.ts >= b.lo and a.ts < b.hi
        and (p_source is null or a.source = p_source)
      group by (a.ts - b.lo) / 300
   ),
@@ -41,7 +42,7 @@ AS $function$
            case when p_peaks then f.grid_w_max end, f.ts
       from public.agg_5m f, b
      where f.plant_id = p_plant
-       and f.ts >= b.lo and f.ts < b.lo + 86400
+       and f.ts >= b.lo and f.ts < b.hi
        and p_source is null          -- a 5-minute row mixes sources; every caller passes null
        and not exists (select 1 from m where m.k = (f.ts - b.lo) / 300)
   )

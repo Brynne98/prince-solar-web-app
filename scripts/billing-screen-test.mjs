@@ -18,8 +18,9 @@ const prices = [
   { plan: 'family', name: 'Family', places: 5, interval: 'month', amount_minor: 9900, currency: 'ZAR' },
   { plan: 'family', name: 'Family', places: 5, interval: 'year', amount_minor: 99000, currency: 'ZAR' },
 ];
+// free_places: the server's (screen_state, SOLAR-794); a plan's open places unless a case says
 const acct = (o = {}) => ({ state: 'active', plan: 'home', interval: 'month', places: 2, open: 1, may_choose: true, prices,
-  logins: [{ id: 'L1', username: 'me@example.com' }], plants: [], ...o });
+  logins: [{ id: 'L1', username: 'me@example.com' }], plants: [], ...o, free_places: o.free_places ?? o.open ?? 1 });
 const ids = (groups) => groups.flatMap(g => g.plants.map(p => p.plant_id));
 
 const cases = [];
@@ -62,13 +63,13 @@ test('plan: more new plants than open places: the pick, nothing on yet (SOLAR-78
   eq(ctx.linkPick(a, [2, 3]), { on: [], pick: [2, 3] });
 });
 test('free week: fits the free places, a used plant stays off and is not counted (SOLAR-781)', () => {
-  const a = acct({ state: 'none', places: 0, open: 0, trial_places: 5, chosen: 0,
+  const a = acct({ state: 'none', places: 0, open: 0, trial_places: 5, chosen: 0, free_places: 5,
     plants: [plant(2), plant(3, { trial_used_elsewhere: true })] });
   eq(ctx.linkPick(a, [2, 3]), { on: [2], pick: [] });
-  const t = acct({ state: 'trialing', places: 0, open: 0, trial_places: 2, chosen: 1,
+  const t = acct({ state: 'trialing', places: 0, open: 0, trial_places: 2, chosen: 1, free_places: 1,
     plants: [plant(1, { chosen: true }), plant(2), plant(3)] });
   eq(ctx.linkPick(t, [2, 3]), { on: [], pick: [2, 3] });
-  const u = acct({ state: 'trialing', places: 0, open: 0, trial_places: 2, chosen: 1,
+  const u = acct({ state: 'trialing', places: 0, open: 0, trial_places: 2, chosen: 1, free_places: 1,
     plants: [plant(1, { chosen: true }), plant(4, { trial_used_elsewhere: true }), plant(2), plant(3)] });
   eq(ctx.linkPick(u, [4, 2, 3]), { on: [], pick: [2, 3] }); // the used plant is not ticked first
 });
@@ -89,9 +90,9 @@ test('Choose plants shows only when a choice exists (SOLAR-781, SOLAR-700 #13)',
   eq(ctx.mayPick(acct({ places: 0, chosen: 0, open: 0, plants: [plant(1)] })), false);
   eq(ctx.mayPick(acct({ plants: [] })), false);
   eq(ctx.mayPick(acct({ places: 1, chosen: 0, open: 1, plants: [plant(1, { deleting: true })] })), false);
-  eq(ctx.mayPick(acct({ state: 'trialing', trial_places: 5, chosen: 0, plants: [plant(1, { trial_used_elsewhere: true })] })), false);
+  eq(ctx.mayPick(acct({ state: 'trialing', trial_places: 5, chosen: 0, free_places: 5, plants: [plant(1, { trial_used_elsewhere: true })] })), false);
   eq(ctx.mayPick(acct({ may_choose: false, plants: [plant(1, { chosen: true })] })), false);
-  eq(ctx.placesFree(acct({ state: 'trialing', trial_places: 5, chosen: 2, open: 0 })), 3);
+  eq(ctx.placesFree(acct({ state: 'trialing', trial_places: 5, chosen: 2, open: 0, free_places: 3 })), 3); // the server's count
   // the locked-plants screen: only turning one on counts; a kept seat with no place free hides it
   eq(ctx.mayPick(acct({ places: 1, chosen: 1, open: 0, plants: [plant(1, { chosen: true }), plant(2)] }), true), false);
   eq(ctx.mayPick(acct({ places: 2, chosen: 1, open: 1, plants: [plant(1, { chosen: true }), plant(2)] }), true), true);
