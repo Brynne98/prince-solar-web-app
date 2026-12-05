@@ -22,7 +22,8 @@ const cleanup = (code = '') => {
   return { ok: r.status === 0, text: r.stderr, left: r.stdout.trim(), code: (r.stderr.match(/Code: ([0-9a-f]{12})/) ?? [])[1] };
 };
 
-// 1 is a test account with a real login (stays); 2, 3, 6, 7 are test accounts (go); 4 and 5 are real; 8 is an admin (stays)
+// 1 is a test account with a real login (stays); 2, 3, 7 are test accounts (go); 4 and 5 are real; 6 is a real tester with only
+// a test login and its own test plant (stays whole); 8 is an admin (stays)
 const U = (n) => `00000750-0000-4000-8000-00000000000${n}`;
 const REAL = ['d0adadfe-0000-4000-8000-000000000750', 'ac230374-0000-4000-8000-000000000750', '8b2d208c-0000-4000-8000-000000000750'];
 const USERS = `array['${[1, 2, 3, 4, 5, 6, 7, 8].map(U).join("','")}']::uuid[]`;
@@ -79,7 +80,7 @@ const realRows = () => q(`select string_agg(x, e'\n' order by x) from (
   union all select 'invoices ' || count(*) || md5(string_agg((to_jsonb(p) - 'account' - 'subscription')::text, '|' order by p.id)) from billing.invoices p
   union all select 'subscriptions ' || count(*) || md5(string_agg(p::text, '|' order by p.id)) from billing.subscriptions p where p.account in ${IDS.account('real')}
   union all select 'cards ' || count(*) || md5(string_agg((to_jsonb(p) - 'account')::text, '|' order by p.id)) from billing.payment_methods p
-  union all select 'users ' || count(*) || md5(string_agg(u::text, '|' order by u.id)) from auth.users u where u.id not in ('${U(2)}', '${U(3)}', '${U(6)}', '${U(7)}')
+  union all select 'users ' || count(*) || md5(string_agg(u::text, '|' order by u.id)) from auth.users u where u.id not in ('${U(2)}', '${U(3)}', '${U(7)}')
   union all select 'secrets ' || count(*) || md5(string_agg(v::text, '|' order by v.id)) from vault.secrets v
     where v.id not in (select refresh_secret_id from plants.logins where brand = 'mock' and refresh_secret_id is not null)) y`);
 const all = () => q(`select string_agg(x, e'\n' order by x) from (${[...new Set(COLS.map(([t]) => t))]
@@ -87,7 +88,7 @@ const all = () => q(`select string_agg(x, e'\n' order by x) from (${[...new Set(
 const testLeft = () => q(`select string_agg(x, ' ' order by x) from (
   ${COLS.filter(([t, , k]) => k === 'plant' && !['billing.plant_facts', 'billing.seats', 'private.history_delete_log', 'plants.now'].includes(t))
     .map(([t, c]) => `select '${t}' as x from ${t} r where r.${c} in ${IDS.plant('mock')}`).join('\n union ')}
-  union select 'login' from plants.logins where brand = 'mock'
+  union select 'login' from plants.logins where brand = 'mock' and username <> 'flat@mock'
   union select 'secret' from vault.secrets where name like 'brand_refresh_%' and id not in (select refresh_secret_id from plants.logins where refresh_secret_id is not null)
   union select 'open choice' from billing.seats s where s.closed_at is null and s.plant in ${IDS.plant('mock')}) y`);
 
@@ -103,9 +104,9 @@ function seed() {
   clean();
   q(`begin;
     insert into auth.users (id, email, email_confirmed_at) values
-      ('${U(1)}', 't750-listed@x.test', now()), ('${U(2)}', 'brynneprince98+test7@gmail.com', now()), ('${U(3)}', 'brynneprince98+test@gmail.com', now()),
+      ('${U(1)}', 'brynneprince98+test6@gmail.com', now()), ('${U(2)}', 'brynneprince98+test7@gmail.com', now()), ('${U(3)}', 'brynneprince98+test@gmail.com', now()),
       ('${U(4)}', 't750-real-paying@x.test', now()), ('${U(5)}', 't750-real-week@x.test', now()),
-      ('${U(6)}', 't750-onlymock@x.test', now()), ('${U(7)}', 'brynneprince98+test8@gmail.com', now()), ('${U(8)}', 'brynneprince98+test9@gmail.com', now());
+      ('${U(6)}', 't750-real-tester@x.test', now()), ('${U(7)}', 'brynneprince98+test8@gmail.com', now()), ('${U(8)}', 'brynneprince98+test9@gmail.com', now());
     insert into private.admins (user_id) values ('${U(8)}');
     insert into private.test_users (user_id) values ('${U(1)}');
     -- the real plants, with the protected ids (a migration made those rows: the id guard is off here)
@@ -121,7 +122,7 @@ function seed() {
     select plants.link_login(billing.account_of('${U(1)}'), 'mock', 'export@mock', '[{"vendor_id":"t750-mock-1","name":"Fake 1"},{"vendor_id":"t750-mock-2","name":"Fake 2"}]');
     select plants.link_login(billing.account_of('${U(2)}'), 'mock', 'Solo@MOCK', '[{"vendor_id":"t750-mock-2","name":"Fake 2"}]');
     select plants.link_login(billing.account_of('${U(3)}'), 'mock', 'farm@mock', '[{"vendor_id":"t750-mock-3","name":"Fake 3"},{"vendor_id":"t750-mock-4","name":"Fake 4"}]');
-    select plants.link_login(billing.account_of('${U(6)}'), 'mock', 'flat@mock', '[{"vendor_id":"t750-mock-3","name":"Fake 3"}]');
+    select plants.link_login(billing.account_of('${U(6)}'), 'mock', 'flat@mock', '[{"vendor_id":"t750-real-mock-5","name":"Tester 5"}]');
     insert into plants.logins (id, account, user_id, brand, username) values
       ('${REAL[1]}', billing.account_of('${U(4)}'), '${U(4)}', 'sunsynk', 'real3@x.test'),
       ('00000750-0000-4000-8000-0000000000aa', billing.account_of('${U(1)}'), '${U(1)}', 'sunsynk', 'tester-real@x.test');
@@ -167,10 +168,6 @@ refuses('a test login that lists a protected plant', `insert into plants.login_p
 for (const l of REAL) refuses(`protected login ${l.slice(0, 8)} with a test username`,
   `update plants.logins set username = 'x@mock' where id = '${l}'`, new RegExp(`login ${l} is protected`));
 refuses('protected login of brand mock', `update plants.logins set brand = 'mock' where id = '${REAL[0]}'`, /is protected/);
-refuses('a test login on an owner\'s account', `insert into plants.logins (account, user_id, brand, username) values (billing.account_of('${U(5)}'), '${U(5)}', 'mock', 'x@mock')`, /not on a test account/);
-refuses('Brynne\'s own address with only a test login', `update auth.users set email = 'Brynne.Prince98@gmail.com' where id = '${U(6)}'`, /not on a test account/);
-refuses('the company\'s address with only a test login', `update auth.users set email = 'admin@theronprince.co.za' where id = '${U(6)}'`, /not on a test account/);
-refuses('an admin with only a test login', `insert into private.admins (user_id) values ('${U(6)}')`, /not on a test account/);
 refuses('a tester who also signs in with Brynne\'s address', `insert into auth.identities (provider_id, user_id, identity_data, provider) values ('t750', '${U(2)}', '{"email":"brynneprince98@gmail.com"}', 'google')`, /not on a test account/);
 refuses('money taken on the live key', `update billing.invoices set paid_at = '2026-11-10 08:00+02' where account = billing.account_of('${U(3)}')`, /money taken on the live key/);
 refuses('a card page since the live key with no final answer', `update billing.payment_attempts set status = 'pending', created_at = now() - interval '2 days', settled_at = null
@@ -201,7 +198,10 @@ for (const [label, setup, n, why] of [
   ['a claim in its log', `select billing.log_event(billing.account_of('${U(7)}'), now(), 'owner', 'claim_plant', null, '{"plant": 990750003}')`, 7, /real plant/],
   ['a bill that names a real plant', `insert into billing.invoices (account, kind, plan, amount_minor, currency, created_at, status, plants) values (billing.account_of('${U(7)}'), 'purchase', 'home', 9900, 'ZAR', now(), 'void', '{990750003}')`, 7, /real plant/],
   ['a disabled real login', `insert into plants.logins (account, user_id, brand, username, status) values (billing.account_of('${U(7)}'), '${U(7)}', 'sunsynk', 'off@x.test', 'disabled')`, 7, /real login/],
-  ['only a private.test_users row', `update auth.users set email = 't750-plain@x.test' where id = '${U(7)}'; insert into private.test_users (user_id) values ('${U(7)}')`, 7, /only in private.test_users/],
+  ['only a private.test_users row', `update auth.users set email = 't750-plain@x.test' where id = '${U(7)}'; insert into private.test_users (user_id) values ('${U(7)}')`, 7, /real tester/],
+  ['Brynne\'s own address with only a test login', `update auth.users set email = 'Brynne.Prince98@gmail.com' where id = '${U(6)}'`, 6, /own address/],
+  ['the company\'s address with only a test login', `update auth.users set email = 'admin@theronprince.co.za' where id = '${U(6)}'`, 6, /own address/],
+  ['an admin with only a test login', `insert into private.admins (user_id) values ('${U(6)}')`, 6, /an admin/],
   ['a private.test_users row beside a real login', `insert into private.test_users (user_id) values ('${U(5)}')`, 5, /real login/],
 ]) {
   seed(); q(setup);
@@ -210,23 +210,45 @@ for (const [label, setup, n, why] of [
   check(/DRY RUN/.test(r.text) && k.split('\n').some((l) => l.includes(U(n)) && why.test(l)) && !r.text.slice(0, r.text.indexOf('Kept accounts:')).includes(U(n)), `kept: ${label}`, r.text.slice(0, 300));
 }
 
+// ---- real testers (SOLAR-750, 6 Dec 2026): a person's test logins and plants are left whole; a test login may share one
+{
+  seed();
+  q(`insert into plants.logins (account, user_id, brand, username) values (billing.account_of('${U(5)}'), '${U(5)}', 'mock', 'x@mock')`);
+  const r = cleanup();
+  check(/DRY RUN/.test(r.text) && /3 test accounts, 3 test logins, 4 test plants/.test(r.text), 'a test login on an owner\'s account: left, the run goes on', r.text.slice(0, 300));
+  seed();
+  q(`insert into plants.login_plants (login, plant, plant_name) select l.id, p.id, 'Tester 5' from plants.logins l, plants.plants p where l.username = 'farm@mock' and p.vendor_id = 't750-real-mock-5'`);
+  const t5 = q(`select id from plants.plants where vendor_id = 't750-real-mock-5'`);
+  const s = cleanup();
+  const plants = (s.text.match(/Plants: \{([^}]*)\}/) ?? [])[1] ?? '';
+  check(/DRY RUN/.test(s.text) && !plants.split(',').includes(t5) && /3 test logins, 4 test plants/.test(s.text), 'a test login that lists a real tester\'s plant: the login goes, the plant stays', s.text.slice(0, 300));
+  seed();
+  q(`update billing.invoices set paid_at = '2026-11-10 08:00+02' where account = billing.account_of('${U(3)}')`);
+  const acct = q(`select billing.account_of('${U(3)}')`);
+  const marked = SCRIPT.replace(/^(  test_card constant uuid\[\] := ')\{[^}]*\}/m, `$1{${acct}}`);
+  check(marked !== SCRIPT, 'the test_card line is in the script');
+  const tc = run(marked);
+  check(tc.status !== 0 && /DRY RUN/.test(tc.stderr) && !/money taken/.test(tc.stderr), 'an account in test_card: its live-key payment does not refuse', tc.stderr.slice(0, 300));
+}
+
 // ---- the run
 seed();
 const real0 = realRows();
 const all0 = all();
 const dry = cleanup();
 check(!dry.ok && /DRY RUN, nothing changed/.test(dry.text) && !!dry.code, 'the default is a dry run, which ends in an error and a code', dry.text.slice(0, 400));
-check(/4 test accounts, 4 test logins, 4 test plants/.test(dry.text), 'the dry run lists 4 accounts, 4 logins and 4 plants', dry.text.slice(0, 200));
+check(/3 test accounts, 3 test logins, 4 test plants/.test(dry.text), 'the dry run lists 3 accounts, 3 logins and 4 plants', dry.text.slice(0, 200));
 const part = (t) => { const a = t.indexOf('Accounts:\n'), k = t.indexOf('Kept accounts:\n'), e = t.indexOf('Logins: {'); return [t.slice(a, k), t.slice(k, e)]; };
 const [goes, stays] = part(dry.text);
-check([2, 3, 6, 7].every((n) => goes.includes(U(n))) && [1, 4, 5, 8].every((n) => !goes.includes(U(n))), '... names the accounts that go, and no other', goes);
-check(stays.includes(U(1)) && /has a real login/.test(stays) && stays.includes(U(8)) && /an admin/.test(stays) && !stays.includes(U(4)) && !stays.includes(U(5)), '... and the ones it keeps, with why', stays);
-check(/b\*\*\*t7@gmail\.com/.test(goes) && !/brynneprince98|onlymock@/.test(dry.text), '... with masked addresses', goes);
+check([2, 3, 7].every((n) => goes.includes(U(n))) && [1, 4, 5, 6, 8].every((n) => !goes.includes(U(n))), '... names the accounts that go, and no other', goes);
+check(stays.includes(U(1)) && /has a real login/.test(stays) && stays.includes(U(8)) && /an admin/.test(stays) && stays.split('\n').some((l) => l.includes(U(6)) && /real tester/.test(l))
+  && !stays.includes(U(4)) && !stays.includes(U(5)), '... and the ones it keeps, with why', stays);
+check(/b\*\*\*t7@gmail\.com/.test(goes) && !/brynneprince98|real-tester@/.test(dry.text), '... with masked addresses', goes);
 check(all() === all0, 'the dry run changed nothing');
 const wrong = cleanup('0123456789ab');
 check(!wrong.ok && /REFUSED/.test(wrong.text) && all() === all0, 'a code from another list is refused, nothing changed');
 const done = cleanup(dry.code);
-check(done.ok && /DONE: 4 test accounts, 4 test logins, 4 test plants/.test(done.text), 'the real run finishes', done.text.slice(0, 400));
+check(done.ok && /DONE: 3 test accounts, 3 test logins, 4 test plants/.test(done.text), 'the real run finishes', done.text.slice(0, 400));
 check(done.left === '0|0|4|0', 'it reports 0 logins, 0 listed, 4 waiting, 0 settings', done.left);
 q('call private.history_delete_run()');
 const left = testLeft();
@@ -236,10 +258,12 @@ check(real1 === real0, 'every real, protected and paying row is the same, counts
   real1.split('\n').filter((l) => !real0.includes(l)).join('; '));
 check(q(`select count(*) from plants.logins where username = 'tester-real@x.test' and refresh_secret_id in (select id from vault.secrets)`) === '1'
   && q(`select count(*) from public.readings where plant_id = 990750003`) === '20', 'a test account\'s real login, its token and its real plant\'s readings stay');
-check(q(`select string_agg(right(id::text, 1), '' order by id) from auth.users where id = any (${USERS})`) === '1458'
-  && q(`select count(*) from billing.accounts where user_id = any (${USERS})`) === '4', 'the four test accounts are gone; the other four stay');
+check(q(`select count(*) from plants.logins where username = 'flat@mock' and refresh_secret_id in (select id from vault.secrets)`) === '1'
+  && q(`select count(*) from public.readings r join plants.plants p on p.id = r.plant_id where p.vendor_id = 't750-real-mock-5'`) === '20', 'the real tester\'s test login, its token and its plant\'s readings stay');
+check(q(`select string_agg(right(id::text, 1), '' order by id) from auth.users where id = any (${USERS})`) === '14568'
+  && q(`select count(*) from billing.accounts where user_id = any (${USERS})`) === '5', 'the three test accounts are gone; the other five stay');
 check(q(`select count(*) from billing.invoices i join billing.payment_attempts pa on pa.invoice = i.id where i.account is null and pa.reference like 't750-%'`) === '1', 'the deleted account\'s bill and payment stay, with no account');
-check(q(`select count(*) from public.email_queue where kind = 'account_deleted' and key like '%00000750-%'`) === '4', 'the app\'s account-deleted email is queued for the four');
+check(q(`select count(*) from public.email_queue where kind = 'account_deleted' and key like '%00000750-%'`) === '3', 'the app\'s account-deleted email is queued for the three');
 
 const all2 = all();
 const again = cleanup();
@@ -266,7 +290,7 @@ if (letGo !== '') {
   check(/Nothing to do/.test(cleanup().text), 'switch on: a run after does nothing');
 }
 
-// ---- a link under way when the clean-up starts: it waits for the link, then refuses (the plant is on a new login)
+// ---- a link under way when the clean-up starts: it waits for the link, then keeps the plant (a real tester's login lists it now)
 seed();
 const before = all();
 const linking = spawn(PSQL, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', ...DB_ARGS], { env: ENV });
@@ -278,7 +302,7 @@ linking.stdin.end(`begin; select id from plants.plants where vendor_id = 't750-m
 await new Promise((ok) => setTimeout(ok, 700));
 const raced = cleanup();
 await linked;
-check(!raced.ok && /REFUSED/.test(raced.text) && /a login is new|not on a test account/.test(raced.text), 'a link under way: the clean-up waits for it, then refuses', raced.text.slice(0, 300));
+check(!raced.ok && /DRY RUN/.test(raced.text) && /3 test plants/.test(raced.text), 'a link under way by a real tester: the clean-up waits for it, then keeps that plant', raced.text.slice(0, 300));
 check(before !== all() && q(`select count(*) from private.history_delete_queue q where q.plant_id in ${IDS.plant('mock')}`) === '0', '... no reading is listed for delete');
 
 // ---- a test login made on a test account while the clean-up waits for that account: it was never locked, so it refuses

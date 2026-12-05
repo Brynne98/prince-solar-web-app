@@ -2,15 +2,15 @@
 --
 -- Test logins: brand mock, username ending @mock. Test plants: brand mock (since 0283 they have our own
 -- ids, no longer 900000000 to 900999999).
--- Test accounts, by either rule:
---   email      the confirmed email is brynneprince98+test or +testN at gmail.com. The secrets TESTER_USERS
---              and TESTER_EMAIL_PATTERN can't be read from SQL: this is the pattern DEPLOY.md gives, and
---              TESTER_USERS is the +test account (scripts/set-test-users.sh), which it covers.
---   only @mock every login the account has is a test login, and it has at least one.
--- An account of either rule stays, and the report says why, when it: is an admin or Brynne's or the
--- company's own address (as its email or a sign-in); has a login that is not a test login; or has, or
--- ever had, a real plant (list, claim, choice, free week, its settings). Only its test logins go then,
--- and only when it is of the email rule or in private.test_users. private.test_users alone picks no account.
+-- Test accounts: the confirmed email is brynneprince98+test or +testN at gmail.com. The secrets TESTER_USERS
+-- and TESTER_EMAIL_PATTERN can't be read from SQL: this is the pattern DEPLOY.md gives, and TESTER_USERS is
+-- the +test account (scripts/set-test-users.sh), which it covers.
+-- Real testers (SOLAR-750, 6 Dec 2026): any other address is a person, also one with only test logins or in
+-- private.test_users. Their accounts, their test logins and the test plants those logins list (or once
+-- listed) are left whole, and the report lists them as kept.
+-- A test account stays, and the report says why, when it: is an admin or Brynne's or the company's own
+-- address (as its email or a sign-in); has a login that is not a test login; or has, or ever had, a real
+-- plant (list, claim, choice, free week, its settings). Only its test logins go then.
 -- Goes, each by the app's own function: the logins with their plant lists, events, vault tokens and
 -- unsent emails, and the choices on those plants (api_link_remove); the plants' readings
 -- (billing.purge_now lists the plant, private.history_delete_run deletes in the background); the
@@ -20,10 +20,11 @@
 -- Stays: each plant's id row (SOLAR-749), and private.test_users.
 --
 -- Refuses as a whole, and says why, when a pick or its effect touches plants 538820 or 495944 or logins
--- d0adadfe, ac230374, 8b2d208c; when a test login is on any other account, or lists a real plant;
+-- d0adadfe, ac230374, 8b2d208c; when a test account's test login can't go, or lists a real plant;
 -- when anything else still reaches a test plant; when a picked account has a payment under way, money
 -- owed, an open dispute, a plan running (also one cancelled that has days left), or money taken or a payment with no final answer since
--- 10 Nov 2026, the day the live key went in (SOLAR-208): nothing else tells live payments from test ones.
+-- 10 Nov 2026, the day the live key went in (SOLAR-208): nothing else tells live payments from test ones. The
+-- accounts in test_card paid with Paystack's test card (Brynne, 6 Dec 2026), so that last rule skips them.
 --
 -- One statement, so all or nothing. The DRY RUN is the default: it does the whole job, then ends with
 -- the error "DRY RUN, nothing changed", which undoes it and shows the report: every account it would
@@ -39,6 +40,9 @@ declare
   keep_plants constant bigint[] := '{538820,495944}';
   keep_logins constant text := '^(d0adadfe|ac230374|8b2d208c)';
   live_since constant timestamptz := '2026-11-10 00:00 Africa/Johannesburg';
+  -- +test, +test2, +test4, +test5: their payments since live_since were test-card payments
+  test_card constant uuid[] := '{6f6f1014-9ade-4bd2-bb3d-dc2e2914a3c4,683c7607-50d5-4168-82ef-3dc9bca6e482,ebd1036b-c456-47d0-8b7d-8088755928eb,5683b938-9a3c-4ecf-a6eb-0cc4a8721c81}';
+  test_address constant text := '^brynneprince98\+test[0-9]*@gmail\.com$';
   -- every row of the kept plants and logins, and their owners, that must be the same after as before. Not here: what the
   -- reader itself writes each minute (readings, a login's tokens and times, a plant's version).
   kept_sql constant text := $q$
@@ -65,6 +69,8 @@ declare
   locked uuid[];                -- the logins locked
   users uuid[];                 -- the accounts that go
   real_logins uuid[];
+  tester_logins uuid[];         -- a real tester's test logins: left whole
+  tester_plants bigint[];       -- the test plants those list or once listed: left whole
   other_users uuid[];
   gone_list text;
   kept_list text;
@@ -79,6 +85,7 @@ declare
   who_sql constant text := $q$
     with c as (
       select u.id, u.email, u.created_at,
+             coalesce(u.email ~* '^brynneprince98\+test[0-9]*@gmail\.com$', false) as test_address,
              u.email_confirmed_at is not null and coalesce(u.email ~* '^brynneprince98\+test[0-9]*@gmail\.com$', false) as by_email,
              exists (select 1 from plants.logins l where l.user_id = u.id)
                and not exists (select 1 from plants.logins l where l.user_id = u.id
@@ -112,12 +119,12 @@ declare
                   or exists (select 1 from billing.accounts a join billing.account_events x on x.account = a.id
                               cross join lateral jsonb_path_query(jsonb_build_array(x.before, x.after), 'strict $.**') v
                               join plants.plants p on p.id::text = v #>> '{}' where a.user_id = c.id and p.brand <> 'mock') then 'has or had a real plant'
-                when not (c.by_email or c.only_mock) then 'only in private.test_users'
+                when not c.test_address then 'not a test address: a real tester'
            end as stays
       from c where c.by_email or c.only_mock or c.listed $q$;
   -- a plant with anything left to take
   todo_sql constant text := $q$
-    select array(select p.id from plants.plants p where p.brand = 'mock'
+    select array(select p.id from plants.plants p where p.brand = 'mock' and not (p.id = any ($1))
         and (not exists (select 1 from billing.plant_facts f where f.plant = p.id and f.history_purged_at is not null)
              or exists (select 1 from public.plant_config x where x.plant_id = p.id)
              or exists (select 1 from public.config_changes x where x.plant_id = p.id)
@@ -134,12 +141,12 @@ begin
 
   -- locked before anything is read, in the app's order (logins, accounts, plants, each by id): a link,
   -- a claim or a choice under way ends first, and a new one waits until this is over
-  locked := array(select l.id from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock' order by l.id);
+  locked := array(select l.id from plants.logins l where (l.brand = 'mock' or lower(l.username) like '%@mock') and exists (select 1 from auth.users u where u.id = l.user_id and u.email ~* test_address) order by l.id);
   for r in select x.id from unnest(locked) x(id) order by x.id loop
     perform pg_advisory_xact_lock(1, hashtext(r.id::text));
   end loop;
   accounts := array(select a.id from billing.accounts a
-                     where a.id in (select l.account from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock')
+                     where a.id in (select l.account from plants.logins l where (l.brand = 'mock' or lower(l.username) like '%@mock') and exists (select 1 from auth.users u where u.id = l.user_id and u.email ~* test_address))
                         or a.id in (select s.account from billing.seats s join plants.plants p on p.id = s.plant where p.brand = 'mock' and s.closed_at is null)
                         or a.user_id in (select w.id from pg_temp.cleanup_who w where w.stays is null)
                      order by a.id);
@@ -153,8 +160,11 @@ begin
   execute 'create temp table cleanup_who on commit drop as ' || who_sql;
   users := array(select w.id from pg_temp.cleanup_who w where w.stays is null order by w.id);
 
-  logins := array(select l.id from plants.logins l where l.brand = 'mock' or lower(l.username) like '%@mock' order by l.id);
-  execute todo_sql into plant_ids;
+  logins := array(select l.id from plants.logins l where (l.brand = 'mock' or lower(l.username) like '%@mock') and exists (select 1 from auth.users u where u.id = l.user_id and u.email ~* test_address) order by l.id);
+  tester_logins := array(select l.id from plants.logins l where (l.brand = 'mock' or lower(l.username) like '%@mock') and not (l.id = any (logins)) order by l.id);
+  tester_plants := array(select distinct lp.plant from plants.login_plants lp join plants.plants p on p.id = lp.plant
+                          where p.brand = 'mock' and lp.login = any (tester_logins) order by 1);
+  execute todo_sql into plant_ids using tester_plants;
   if cardinality(logins) = 0 and cardinality(plant_ids) = 0 and cardinality(users) = 0 then
     raise notice 'Nothing to do: no test login, no test account, and no test plant with anything left.';
     return;
@@ -162,7 +172,7 @@ begin
 
   -- what the pick may not hold
   bad := (select string_agg(x.why, '; ' order by x.why) from (
-    select 'login ' || l.id || ' is protected' as why from plants.logins l where l.id = any (logins) and l.id::text ~ keep_logins
+    select 'login ' || l.id || ' is protected' as why from plants.logins l where l.id = any (logins || tester_logins) and l.id::text ~ keep_logins
     union all select 'plant ' || p.id || ' is protected' from plants.plants p where p.brand = 'mock' and p.id = any (keep_plants)
     union all select 'login ' || lp.login || ' lists protected plant ' || lp.plant from plants.login_plants lp
       where lp.login = any (logins) and lp.plant = any (keep_plants)
@@ -182,11 +192,11 @@ begin
     union all select 'login ' || lp.login || ' lists a real plant, ' || lp.plant from plants.login_plants lp join plants.plants p on p.id = lp.plant
       where lp.login = any (logins) and p.brand <> 'mock'
     union all select 'test plant ' || lp.plant || ' is on another login, ' || lp.login from plants.login_plants lp join plants.plants p on p.id = lp.plant
-      where p.brand = 'mock' and not (lp.login = any (logins))
+      where p.brand = 'mock' and not (p.id = any (tester_plants)) and not (lp.login = any (logins))
     union all select 'login ' || i.account_id || ' is on an inverter of plant ' || coalesce(i.plant_id::text, '?') from private.inverters i
       where i.account_id = any (logins) and i.plant_id not in (select p.id from plants.plants p where p.brand = 'mock')
     union all select 'a login is new: do it again' where exists (select 1 from plants.logins l where l.id = any (logins) and not (l.account = any (accounts) and l.id = any (locked)))
-    union all select 'test plant ' || c.plant || ' is claimed' from plants.claims c join plants.plants p on p.id = c.plant where p.brand = 'mock'
+    union all select 'test plant ' || c.plant || ' is claimed' from plants.claims c join plants.plants p on p.id = c.plant where p.brand = 'mock' and not (p.id = any (tester_plants))
     ) x);
   if bad is not null then raise exception 'REFUSED, nothing changed: %', bad; end if;
 
@@ -200,11 +210,11 @@ begin
       case when exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = r.id and pa.dispute_open)
            then 'account ' || r.id || ': a dispute is open' end,
       case when (billing.account_status(r.id, now())).state in ('active', 'past_due') then 'account ' || r.id || ': a paid plan is running' end,
-      case when exists (select 1 from billing.invoices i where i.account = r.id and i.amount_minor > 0 and i.paid_at >= live_since)
+      case when not (r.id = any (test_card)) and (exists (select 1 from billing.invoices i where i.account = r.id and i.amount_minor > 0 and i.paid_at >= live_since)
              or exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
                          where i.account = r.id and pa.status not in ('failed', 'void') and coalesce(pa.settled_at, pa.created_at) >= live_since)
              or exists (select 1 from billing.old_references o where o.account = r.id and o.status <> 'failed' and o.settled_at >= live_since)
-             or exists (select 1 from billing.refunds f where f.account = r.id and f.created_at >= live_since)
+             or exists (select 1 from billing.refunds f where f.account = r.id and f.created_at >= live_since))
            then 'account ' || r.id || ': money taken on the live key, or a payment since then with no final answer' end);
     bad := nullif(bad, '');
   end loop;
@@ -229,7 +239,8 @@ begin
   perform set_config('request.jwt.claims', '', true);
   -- the plants: readings to the background delete, then the settings
   bad := (select string_agg('test plant ' || s.plant || ' is still chosen by account ' || s.account, '; ')
-            from billing.seats s join plants.plants p on p.id = s.plant where p.brand = 'mock' and s.closed_at is null);
+            from billing.seats s join plants.plants p on p.id = s.plant where p.brand = 'mock' and s.closed_at is null
+             and not (p.id = any (tester_plants)));
   if bad is not null then raise exception 'REFUSED, nothing changed: %', bad; end if;
   for r in select x.id from unnest(plant_ids) x(id) order by x.id loop
     perform billing.purge_now(r.id, clock_timestamp());
@@ -256,15 +267,20 @@ begin
     raise exception 'REFUSED, nothing changed: a row of a protected plant or login changed (% before, % after). It can be the owner''s own change at that moment: do it again.', kept_before, kept_after;
   end if;
 
-  n_listed := (select count(*) from private.history_delete_queue q join plants.plants p on p.id = q.plant_id where p.brand = 'mock');
-  n_settings := (select count(*) from public.plant_config x join plants.plants p on p.id = x.plant_id where p.brand = 'mock');
-  report := format(e'%s test accounts, %s test logins, %s test plants (%s waiting for the readings delete, %s with settings kept until LET_GO_ON is 1).\nAccounts:\n  %s\nKept accounts:\n  %s\nLogins: %s.\nPlants: %s.\n',
-                   cardinality(users), cardinality(logins), cardinality(plant_ids), n_listed, n_settings, gone_list, kept_list, logins, plant_ids);
+  n_listed := (select count(*) from private.history_delete_queue q join plants.plants p on p.id = q.plant_id where p.brand = 'mock' and not (p.id = any (tester_plants)));
+  n_settings := (select count(*) from public.plant_config x join plants.plants p on p.id = x.plant_id where p.brand = 'mock' and not (p.id = any (tester_plants)));
+  report := format(e'%s test accounts, %s test logins, %s test plants (%s waiting for the readings delete, %s with settings kept until LET_GO_ON is 1).\nAccounts:\n  %s\nKept accounts:\n  %s\nLogins: %s.\nPlants: %s.\nKept, real testers: test logins %s, test plants %s.\n',
+                   cardinality(users), cardinality(logins), cardinality(plant_ids), n_listed, n_settings, gone_list, kept_list, logins, plant_ids, tester_logins, tester_plants);
   if confirm = '' then raise exception 'DRY RUN, nothing changed. It would take: % Code: %', report, code; end if;
   raise notice 'DONE: %', report;
 end $cleanup$;
--- what is left: 0 logins, and no plant to take, when the run above was for real
-select (select count(*) from plants.logins where brand = 'mock') as test_logins,
-       (select count(*) from plants.login_plants lp join plants.plants p on p.id = lp.plant where p.brand = 'mock') as listed_test_plants,
-       (select count(*) from private.history_delete_queue q join plants.plants p on p.id = q.plant_id where p.brand = 'mock') as readings_waiting,
-       (select count(*) from public.plant_config c join plants.plants p on p.id = c.plant_id where p.brand = 'mock') as settings_left;
+-- what is left: 0 logins, and no plant to take, when the run above was for real. A real tester's test logins and
+-- the test plants they list are not counted: they stay.
+with tester as (select l.id from plants.logins l where (l.brand = 'mock' or lower(l.username) like '%@mock')
+                  and not exists (select 1 from auth.users u where u.id = l.user_id and u.email ~* '^brynneprince98\+test[0-9]*@gmail\.com$')),
+     test_plant as (select p.id from plants.plants p where p.brand = 'mock'
+                     and not exists (select 1 from plants.login_plants lp where lp.plant = p.id and lp.login in (select id from tester)))
+select (select count(*) from plants.logins where brand = 'mock' and id not in (select id from tester)) as test_logins,
+       (select count(*) from plants.login_plants lp where lp.plant in (select id from test_plant)) as listed_test_plants,
+       (select count(*) from private.history_delete_queue q where q.plant_id in (select id from test_plant)) as readings_waiting,
+       (select count(*) from public.plant_config c where c.plant_id in (select id from test_plant)) as settings_left;
