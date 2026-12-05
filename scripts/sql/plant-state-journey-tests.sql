@@ -1020,6 +1020,8 @@ begin
   insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
   select p, 'UA', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(lo + 10 * 3600, lo + 10 * 3600 + 600, 60) m;
   perform plants.blocks_build(p, lo + 10 * 3600, lo + 10 * 3600 + 601);
+  perform pg_temp.ok('SOLAR-812 an inverter outside the plant''s gets no block with time covered',
+    not exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.sn = 'UB' and k.covered_s > 0));
   perform pg_temp.ok('SOLAR-790 an inverter outside the plant''s adds nothing to its grid: 50 Wh bought',
     (select g.covered_s = 300 and abs(g.bought_wh - 50) < 0.01 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600),
     (select row_to_json(g)::text from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600));

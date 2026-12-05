@@ -266,7 +266,7 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   const t = Math.floor(Date.now() / 60000) * 60 - 120;
   made.push(...must(sql(`select t || '_d' || to_char(d, 'YYYYMMDD') from (select (now() at time zone 'UTC')::date + g as d from generate_series(-1, 1) g) x,
     unnest(array['strings', 'readings']) t where private.ensure_day_partition(t, d)`), 'today tables').split('\n').filter(Boolean));
-  const r = must(sql(`begin; set local session_replication_role = replica;
+  const r = must(sql(`begin; set local billing.guarded = 'on';
     select public.poll_commit(gen_random_uuid(), ${t}, '[{"ts":${t},"sn":"b790s","plant_id":${P + 11},"pv_w":1200,"device_time":"x","carried":false}]'::jsonb, '[]', '[]', '[]', '[]', null, null) is not null;
     select count(*) || ' ' || max(covered_s) from plants.inverter_5m where plant_id = ${P + 11};
     rollback;`), 'poll_commit');
@@ -456,7 +456,7 @@ if (must(sql(`select prosrc ~ 'pg_input_is_valid|device_ts' from pg_proc where p
 // 29. a read now whose upload is 25 minutes old (allowed up to 30): its block is built
 {
   const t = Math.floor(Date.now() / 60000) * 60 - 60, up = t - 1500;
-  const r = must(sql(`begin; set local session_replication_role = replica;
+  const r = must(sql(`begin; set local billing.guarded = 'on';
     select public.poll_commit(gen_random_uuid(), ${t}, '[{"ts":${t},"sn":"b790s29","plant_id":${P + 28},"pv_w":1200,"device_time":"${dt(up)}","carried":false}]'::jsonb, '[]', '[]', '[]', '[]', null, null) is not null;
     select coalesce(max(covered_s), 0) from plants.inverter_5m where plant_id = ${P + 28} and ts = ${up - (up % 300)};
     rollback;`), 'poll_commit');
@@ -471,7 +471,7 @@ if (must(sql(`select prosrc ~ 'pg_input_is_valid|device_ts' from pg_proc where p
   a.send(`begin; select 1 from plants.inverter_5m where plant_id = ${P + 29} and ts = ${blk} for update; select 'locked=1'; select pg_sleep(6); rollback;`);
   await said(a, 'locked');
   const t0 = Date.now();
-  const r = sql(`begin; set local session_replication_role = replica;
+  const r = sql(`begin; set local billing.guarded = 'on';
     select public.poll_commit(gen_random_uuid(), ${t}, '[{"ts":${t},"sn":"b790s30","plant_id":${P + 29},"pv_w":1200,"device_time":"${dt(t)}","carried":false}]'::jsonb, '[]', '[]', '[]', '[]', null, null) is not null;
     select count(*) from public.readings where plant_id = ${P + 29} and ts = ${t};
     rollback;`);
@@ -622,7 +622,7 @@ const dayCheck = (plant) => {
   a.send(`begin; select pg_advisory_xact_lock(hashtext('plants.blocks'), hashtext('${A}')); select 'locked=1'; select pg_sleep(6); rollback;`);
   await said(a, 'locked');
   const t0 = Date.now();
-  const r = sql(`begin; set local session_replication_role = replica;
+  const r = sql(`begin; set local billing.guarded = 'on';
     select public.poll_commit(gen_random_uuid(), ${t}, '[{"ts":${t},"sn":"b790s43a","plant_id":${A},"pv_w":1200,"device_time":"${dt(t)}","carried":false},{"ts":${t},"sn":"b790s43b","plant_id":${B},"pv_w":1200,"device_time":"${dt(t)}","carried":false}]'::jsonb, '[]', '[]', '[]', '[]', null, null) is not null;
     select (select count(*) from plants.inverter_5m where plant_id = ${A} and ts = ${blk}) || ' ' || (select count(*) from plants.inverter_5m where plant_id = ${B} and ts = ${blk});
     rollback;`);

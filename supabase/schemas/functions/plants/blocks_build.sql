@@ -114,8 +114,9 @@ begin
      where x.e > x.s
   ),
   iv as (select * from live union all select * from hist),
-  -- the plant's inverters: the known ones, and one whose upload, read late, has a sample here
-  invx as (select sn from inv union select sn from live where e > a),
+  -- the plant's inverters (their spans: an upload read late is dated into its span by
+  -- plants.spans_on_readings); one outside them builds nothing (SOLAR-812)
+  invx as (select sn from inv),
   n_inv as (select mem.blk, count(*) as cnt from mem group by mem.blk),
   bp as (
     -- every moment something changes: a reading starts or stops, a block starts
@@ -146,6 +147,9 @@ begin
       -- under a live hold starts where it ends and goes on after a short one
       from ev join iv on iv.sn = ev.sn and iv.live = coalesce(ev.le > ev.t, false)
                      and iv.s = case when ev.le > ev.t then ev.ls else ev.hs end
+              -- only while the inverter is one of the plant's (SOLAR-812: a stale upload of one back
+              -- after days adds no watts and casts no grid vote)
+              join mem on mem.blk = ev.t - ev.t % 300 and mem.sn = ev.sn
      where ev.t2 is not null and ev.t < iv.e
   ),
   temps as (

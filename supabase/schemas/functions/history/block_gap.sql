@@ -11,7 +11,10 @@ AS $function$
   -- Only inverters with a block within 2 days either side of the day: a replaced one is no hole; one
   -- back the morning after a dead day is.
   with b as (select greatest(public.day_start_epoch_tz(p_day, plants.tz(p_plant)),
-                             least(coalesce((select min(k.ts) from plants.inverter_5m k where k.plant_id = p_plant and k.sn <> '' and k.covered_s > 0), 9e18::bigint),
+                             -- from the plant's first span (plants.inverter_spans): the search skips the summed
+                             -- history before it, which took ~250 ms a call and timed the check out (SOLAR-813)
+                             least(coalesce((select min(k.ts) from plants.inverter_5m k where k.plant_id = p_plant and k.sn <> '' and k.covered_s > 0
+                                               and k.ts >= coalesce((select min(s.from_ts) from plants.inverter_spans s where s.plant_id = p_plant), 0)), 9e18::bigint),
                                    -- a day step's samples with no blocks yet (its rebuild failed) are judged too
                                    coalesce((select min(h.ts) from public.inverter_history h
                                               where h.plant_id = p_plant and h.pv_w is not null
