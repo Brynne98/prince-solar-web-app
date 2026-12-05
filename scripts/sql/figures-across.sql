@@ -3,8 +3,8 @@
 -- one transaction it rolls back, and compares the lines it prints (label TAB json).
 -- Plants of 1, 2 and 3 inverters, at R3.20/kWh. D is today at the plant (or a day or two back, below). Minutes on D-4, D-2 and
 -- D-1, none on D-3 (a part month); the brand's day rows for D-70 to D-11 (25 kWh solar, 60 kWh home,
--- 5 kWh bought a day: over 1,000 kWh and R10,000 together). With --months (t_flags), also the brand's
--- month rows two and three months back with no day rows under them (audit item 3, SOLAR-790). Each day: 1,000 W of solar for 261 minutes from 08:00 (4.35 kWh, a rounding
+-- 5 kWh bought a day: over 1,000 kWh and R10,000 together). Also the brand's month rows two and
+-- three months back with no day rows under them (audit item 3, SOLAR-790). Each day: 1,000 W of solar for 261 minutes from 08:00 (4.35 kWh, a rounding
 -- tie), 500 W home all day; on D-1 the grid goes off at 23:50 (a late outage) and the battery
 -- carries the home to midnight. Built at 23:59:59 on D-1 and again at 00:00:30 on D (midnight).
 -- The 2-inverter plant's readings carry the inverters' own lifetime counters, all but import
@@ -79,10 +79,8 @@ begin
     set local session_replication_role = origin;
     perform pg_temp.brand_days(p, d - 70, d - 11);
     perform pg_temp.days(p);
-    if (select months from t_flags) then
-      perform pg_temp.month_row(p, (date_trunc('month', d) - interval '2 months')::date, 5000 + k);
-      perform pg_temp.month_row(p, (date_trunc('month', d) - interval '3 months')::date, 4321.05 + k);
-    end if;
+    perform pg_temp.month_row(p, (date_trunc('month', d) - interval '2 months')::date, 5000 + k);
+    perform pg_temp.month_row(p, (date_trunc('month', d) - interval '3 months')::date, 4321.05 + k);
     foreach x in array array[d - 4, d - 2, d - 1] loop
       perform pg_temp.minutes(p, k, x, x = d - 1);
     end loop;

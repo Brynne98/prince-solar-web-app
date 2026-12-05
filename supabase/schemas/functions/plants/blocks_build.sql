@@ -33,11 +33,9 @@ begin
   b := least((p_to + maxcap) - (p_to + maxcap) % 300 + 300, extract(epoch from clock_timestamp())::bigint);
   keep := extract(epoch from clock_timestamp())::bigint - 7 * 86400;
 
-  with inv as (
-    select i.sn from private.inverters i where i.plant_id = p_plant
-    union select r.sn from public.readings r where r.plant_id = p_plant and r.ts >= a - maxcap and r.ts < b
-    union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
-  ),
+  -- the plant's inverters per block (the one rule)
+  with mem as materialized (select x.blk, x.sn from plants.block_inverters(p_plant, a, b) x),
+  inv as (select distinct mem.sn from mem),
   -- the strings' inverters too, for their hold (not counted as the plant's inverters)
   -- and an upload read late (after b) for a sample before it
   cap_sn as (select sn from inv union select st.sn from public.strings st where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + maxcap
@@ -118,7 +116,7 @@ begin
   iv as (select * from live union all select * from hist),
   -- the plant's inverters: the known ones, and one whose upload, read late, has a sample here
   invx as (select sn from inv union select sn from live where e > a),
-  n_inv as (select count(*) as cnt from invx),
+  n_inv as (select mem.blk, count(*) as cnt from mem group by mem.blk),
   bp as (
     -- every moment something changes: a reading starts or stops, a block starts
     select distinct t from (
@@ -238,15 +236,39 @@ begin
        and not exists (select 1 from temps tp where tp.sn = o.sn and tp.blk = o.ts)
   ),
   m as (
-    -- the plant at each moment: every inverter known, or the moment does not count. The grid vote is
-    -- the newest evidence's: an inverter whose reading started over a minute before another's
-    -- newest does not vote
-    select p.t, min(p.dur) as dur, sum(p.grid) as grid, sum(p.pv) as pv, sum(p.load) as load,
-           count(p.pv) = (select cnt from n_inv) as pv_in, count(p.load) = (select cnt from n_inv) as load_in,
-           count(p.grid) = (select cnt from n_inv) as all_in,
+    -- the plant at each moment: every one of its inverters then (mem) known, or the moment does not
+    -- count; its sums are of those inverters only (one outside them, a stale upload, adds nothing:
+    -- Neon re-check 10). The grid vote is the newest evidence's: an inverter whose reading started
+    -- over a minute before another's newest does not vote
+    select p.t, min(p.dur) as dur, sum(p.grid) filter (where p.member) as grid, sum(p.pv) filter (where p.member) as pv,
+           sum(p.load) filter (where p.member) as load,
+           -- (a moment with none of the plant's inverters is not complete)
+           coalesce(count(p.pv) filter (where p.member) = max(c.cnt), false) as pv_in,
+           coalesce(count(p.load) filter (where p.member) = max(c.cnt), false) as load_in,
+           coalesce(count(p.grid) filter (where p.member) = max(c.cnt), false) as all_in,
            bool_or(p.present) filter (where p.present is not null and p.s >= p.newest - 60) as present
-      from (select q.*, max(q.s) filter (where q.present is not null) over (partition by q.t) as newest from piece q) p
+      from (select q.*, max(q.s) filter (where q.present is not null) over (partition by q.t) as newest,
+                   mb.sn is not null as member
+              from piece q left join mem mb on mb.blk = q.t - q.t % 300 and mb.sn = q.sn) p
+      left join n_inv c on c.blk = p.t - p.t % 300
      group by p.t
+  ),
+  -- a block of history stored summed (sn = '': converted, or the plant feed's minutes) gives way to
+  -- the inverters' own once every inverter covers as much of it, and the plant's grid is known as
+  -- long as its grid (SOLAR-790); until then it stands for the plant's 5 minutes (plants.block_rows), its grid too (held)
+  bdel as (
+    delete from plants.inverter_5m o
+     where o.plant_id = p_plant and o.sn = '' and o.ts >= a and o.ts < b
+       and (select count(*) from k join mem on mem.blk = k.blk and mem.sn = k.sn where k.blk = o.ts and k.covered_s >= o.covered_s)
+           >= greatest((select c.cnt from n_inv c where c.blk = o.ts), 1)
+       -- the grid as long as the summed block's own (its row in plants.plant_5m; none, an off-grid plant: 0)
+       and coalesce((select sum(m.dur) filter (where m.all_in) from m where m.t - m.t % 300 = o.ts), 0)
+           >= coalesce((select g.covered_s from plants.plant_5m g where g.plant_id = p_plant and g.ts = o.ts), 0)
+    returning o.ts
+  ),
+  held as (
+    select o.ts from plants.inverter_5m o where o.plant_id = p_plant and o.sn = '' and o.ts >= a and o.ts < b
+    except select ts from bdel
   ),
   pins as (
   insert into plants.plant_5m as o (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, off_from, off_to,
@@ -265,6 +287,7 @@ begin
          max(m.load) filter (where m.load_in), ((array_agg(m.t order by m.load desc, m.t) filter (where m.load_in))[1] - (m.t - m.t % 300))::smallint,
          max(m.grid) filter (where m.all_in), ((array_agg(m.t order by m.grid desc, m.t) filter (where m.all_in))[1] - (m.t - m.t % 300))::smallint
     from m
+   where (m.t - m.t % 300) not in (select ts from held)
    group by m.t - m.t % 300
    order by 2
   on conflict (plant_id, ts) do update set
@@ -274,12 +297,14 @@ begin
     grid_max_w = excluded.grid_max_w, grid_max_s = excluded.grid_max_s
    where o.ts >= keep or excluded.covered_s > o.covered_s
       or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s)
+      -- the grid of a summed block that gave way here: the inverters' now
+      or o.ts in (select ts from bdel)
   returning 1
   ),
   pdel as (
     delete from plants.plant_5m o
      where o.plant_id = p_plant and o.ts >= a and o.ts < b and o.ts >= keep
-       and o.ts not in (select distinct m.t - m.t % 300 from m)
+       and o.ts not in (select distinct m.t - m.t % 300 from m) and o.ts not in (select ts from held)
   ),
   xs0 as (
     -- strings: one sample per upload, its read's (or, with no read that minute, its own time)

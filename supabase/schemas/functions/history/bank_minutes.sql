@@ -11,9 +11,14 @@ begin
   perform set_config('billing.guarded', 'on', true);
   n := public.q_insert_recovered(pl, p_rows, p_source);
   perform set_config('billing.guarded', 'off', true);
-  -- a build holds the plant's lock for well under a second; the 5 s only spares a slow one a refill's retry
+  -- a build holds the plant's locks for well under a second; the 5 s only spares a slow one a refill's retry
+  if n > 0 then perform set_config('lock_timeout', '5s', true); end if;
+  -- the plant feed's minutes are plant sums: their blocks, where no inverter's own covers them (SOLAR-790)
+  if n > 0 and p_source = 'plantfeed' then
+    perform plants.minute_blocks(pl, (select min((r->>'ts')::bigint) from jsonb_array_elements(p_rows) r),
+                                     (select max((r->>'ts')::bigint) from jsonb_array_elements(p_rows) r) + 1);
+  end if;
   if n > 0 then
-    perform set_config('lock_timeout', '5s', true);
     perform plants.now_banked(pl, p_rows, p_at);
   end if;
   return n;

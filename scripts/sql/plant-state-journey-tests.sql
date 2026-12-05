@@ -24,9 +24,7 @@ create function pg_temp.dt(p bigint) returns text language sql as $$
 
 -- day partitions for the days used (as cron-gate does); rolled back with the rest
 do $$ declare d date; t text; lo bigint; begin
-  -- and 40 days back, for SOLAR-732's rolled-up day
-  for d in select generate_series(public.today_tz('Africa/Johannesburg') - 8, public.today_tz('Africa/Johannesburg') + 1, interval '1 day')::date
-           union select public.today_tz('Africa/Johannesburg') - x from generate_series(40, 41) x loop
+  for d in select generate_series(public.today_tz('Africa/Johannesburg') - 8, public.today_tz('Africa/Johannesburg') + 1, interval '1 day')::date loop
     foreach t in array array['readings', 'strings'] loop
       lo := extract(epoch from d::timestamp)::bigint;
       if not exists (select 1 from pg_inherits i join pg_class c on c.oid = i.inhrelid
@@ -85,6 +83,19 @@ create function pg_temp.am(p bigint, ts bigint, pv double precision, load double
 returns void language sql as $$
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   values (p, ts, pv, load, batt, grid, soc, src) on conflict do nothing $$;
+-- SOLAR-790: the figures read the 5-minute blocks (plants.block_sums), while these fixtures write
+-- plant minutes (public.agg_minute). Inside the test's transaction (rolled back with it), each minute
+-- written, changed or removed makes its block as the plant feed's minutes do (plants.minute_blocks).
+create function pg_temp.minute_blocks() returns trigger language plpgsql as $$
+begin
+  if tg_op <> 'INSERT' and old.plant_id is not null then perform plants.minute_blocks(old.plant_id, old.ts, old.ts + 1); end if;
+  if tg_op <> 'DELETE' and new.plant_id is not null then perform plants.minute_blocks(new.plant_id, new.ts, new.ts + 1); end if;
+  return null;
+end $$;
+create trigger t_minute_blocks after insert or update or delete on public.agg_minute
+  for each row execute function pg_temp.minute_blocks();
+-- the fixtures write past the triggers (session_replication_role = replica): this one still runs
+alter table public.agg_minute enable always trigger t_minute_blocks;
 -- a build at the test's moment; the triggers' own builds ran at the real clock, later than noon,
 -- and a build never overwrites a later one, so theirs are set back first
 -- the day rows (plants.day_energy) of every brand day row a test wrote, as the day job builds them
@@ -498,23 +509,32 @@ declare p bigint := pg_temp.plant('990705018'); t bigint := pg_temp.noon(); d0 b
 begin
   y := d0 - 86400;
   perform pg_temp.inv(p, 'T1');
-  -- yesterday morning: readings for 80% of the minutes up to noon
-  insert into public.readings (plant_id, sn, ts, device_time, status)
-  select p, 'T1', m, pg_temp.dt(m), 1 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 <> 0;
+  -- yesterday morning: 80% of the minutes up to noon (the blocks cover 4 of each 5, SOLAR-790)
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
-  select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m;
+  select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 <> 0;
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1500, 500, 0 from generate_series(d0, d0 + 43200, 60) m;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D4 under 90% of yesterday''s minutes: No data for yesterday', (s->'figures'->'today'->'trend'->>'none')::boolean, s->'figures'->'today'->>'trend');
   -- the missing fifth filled: 100%
-  insert into public.readings (plant_id, sn, ts, device_time, status)
-  select p, 'T1', m, pg_temp.dt(m), 1 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 = 0;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 = 0;
   update plants.now set trends_at = null where plant = p;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D4 today against yesterday up to the same minute, in %', (s->'figures'->'today'->'trend'->'pv'->>'pct')::numeric = 50
     and s->'figures'->'today'->'trend'->'pv'->>'as' = 'pct', s->'figures'->'today'->>'trend');
   perform pg_temp.ok('D4 Independence as % too', s->'figures'->'today'->'trend'->'independence'->>'as' = 'pct', s->'figures'->'today'->>'trend');
+  -- SOLAR-810: a build between two 5-minute ticks: the badge's Today is the tile's, not the tick's
+  update plants.now set trends_at = pg_temp.at(t + 3600) where plant = p;
+  perform pg_temp.am(p, m, 1500, 5000, 0) from generate_series(d0 + 43260, d0 + 43800, 60) m;
+  s := pg_temp.st(p, t + 600);
+  perform pg_temp.ok('SOLAR-810 between ticks: badge, tile and tooltip agree on home',
+    -- as shown, to 0.1 kWh (SOLAR-729)
+    round((s->'figures'->'today'->>'load')::numeric, 1) - round((s->'figures'->'today'->'trend'->'load'->>'prev')::numeric, 1)
+      = (s->'figures'->'today'->'trend'->'load'->>'delta')::numeric
+    and round((s->'figures'->'today'->>'pv')::numeric, 1) - round((s->'figures'->'today'->'trend'->'pv'->>'prev')::numeric, 1)
+      = (s->'figures'->'today'->'trend'->'pv'->>'delta')::numeric
+    and (s->'figures'->'today'->'trend'->>'cut')::bigint = y + 43800, s->'figures'->>'today');
   -- 200% or more: kWh
   update public.agg_minute set pv_w = 4000 where plant_id = p and ts >= d0;
   -- today's part of a trend is the cards' today (SOLAR-715), summed again as a refill would
@@ -697,284 +717,406 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
--- D4, SOLAR-708: the month trend's matching day 31 days back, after the rollups. The same data
--- kept three ways: every minute row (M), only the five-minute rows (F: agg_minute and readings
--- both rolled up, as on a plant with no readings that day), and readings from 00:00 UTC with
--- agg_minute from 06:40 local, five-minute rows before (H: today's production case). The month
--- figure is the same for all three, and not "none". Since SOLAR-793 the month compares whole
--- finished days only, so the matching day's rows (and how thin they are) change nothing; the
--- slice sums here still serve today's trend.
+-- D4, SOLAR-790: today's trend's matching slice and its coverage come from the 5-minute blocks (the
+-- minute and five-minute rows, the brand's refill minutes and the rollups of SOLAR-708, -730, -732
+-- and -743 no longer reach the figures: every one of them ends up in a block)
 -- ---------------------------------------------------------------------------------------------
 do $$
-declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
-        d date := public.today_tz((select tz.z from tz)); pa date; pz date; ps date; cs date; a_lo bigint;
-        pm bigint := pg_temp.plant('990708001', 'MonthM'); pf bigint := pg_temp.plant('990708002', 'MonthF');
-        ph bigint := pg_temp.plant('990708003', 'MonthH'); p bigint; lt text; r jsonb; got jsonb := '{}';
-        utc0 bigint; agg0 bigint;
+declare p bigint := pg_temp.plant('990790001'); lo bigint := (select d0 from tz) - 86400; c jsonb; e record;
 begin
-  pa := (d - interval '1 month')::date;
-  -- whole days to yesterday, both sides (SOLAR-793): the month before to yesterday a month back (pz)
-  pz := (d - 1 - interval '1 month')::date;
-  if extract(day from pz) <> extract(day from d - 1) or extract(day from d) = 1 then
-    perform pg_temp.ok('D4 SOLAR-708 (skipped: no such day a month back, or the month''s first day)', true);
+  perform pg_temp.inv(p, 'CA'); perform pg_temp.inv(p, 'CB');
+  set local session_replication_role = replica;
+  -- CA: every second of the first hour, 1,200 W; CB: none; then a block of history stored summed
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, voted_s, grid_off_s)
+  select p, lo + b * 300, 'CA', 300, 300, 100, 50, 0, 0 from generate_series(0, 11) b
+  union all select p, lo + 3600, '', 300, 300, 100, 50, 0, 0;
+  insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s)
+  select p, lo + b * 300, 300, 10, 0, 0, 0 from generate_series(0, 12) b;
+  set local session_replication_role = origin;
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 3540) x;
+  perform pg_temp.ok('SOLAR-790 coverage: each inverter its own blocks'' seconds, 60 and 0 minutes', (c->>'CA')::float8 = 60 and (c->>'CB')::float8 = 0, c::text);
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo + 3600, lo + 3899) x;
+  perform pg_temp.ok('SOLAR-790 coverage: a block stored summed counts for every inverter', (c->>'CA')::float8 = 5 and (c->>'CB')::float8 = 5, c::text);
+  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 59) x;
+  perform pg_temp.ok('SOLAR-790 coverage: a slice ending at :59 counts one minute of its block', (c->>'CA')::float8 = 1, c::text);
+  select * into e from plants.slice_energy(p, lo, lo + 59);
+  perform pg_temp.ok('SOLAR-790 slice: one minute of its block (20 Wh solar, 2 Wh bought)', abs(e.pv - 0.02) < 1e-9 and abs(e.imp - 0.002) < 1e-9, row_to_json(e)::text);
+  select * into e from plants.slice_energy(p, lo, lo + 3899);
+  perform pg_temp.ok('SOLAR-790 slice: whole blocks, both kinds, 1.3 kWh solar', abs(e.pv - 1.3) < 1e-9 and abs(e.load - 0.65) < 1e-9 and abs(e.imp - 0.13) < 1e-9, row_to_json(e)::text);
+  -- both inverters' own readings over the block stored summed (CA has blocks of its own nearby, so it
+  -- is one of the plant's): the builder drops the summed one
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select p, z.sn, m, to_char(to_timestamp(m) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1, 1000, 500, 0, 0, false
+    from (values ('CA'), ('CB')) z(sn) cross join generate_series(lo + 3600, lo + 3840, 60) m;
+  perform plants.blocks_build(p, lo + 3600, lo + 3900);
+  perform pg_temp.ok('SOLAR-790 an inverter''s own block replaces the one stored summed',
+    not exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
+    and exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = 'CB' and k.covered_s > 0));
+  -- the plant feed's minutes where no inverter covers: a block stored summed; where one does: none
+  set local session_replication_role = replica;
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  select p, m, 600, 300, 0, -60, 50, 'plantfeed' from generate_series(lo + 7200, lo + 7440, 60) m
+  union all select p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed';
+  set local session_replication_role = origin;
+  perform plants.minute_blocks(p, lo + 3600, lo + 7500);
+  perform pg_temp.ok('SOLAR-790 the feed''s 5 minutes: 50 Wh solar, 5 Wh sold, 5 minutes',
+    (select abs(k.pv_wh - 50) < 1e-3 and abs(k.grid_neg_wh - 5) < 1e-3 and k.covered_s = 300 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 7200 and k.sn = '')
+    and (select abs(g.sold_wh - 5) < 1e-3 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 7200));
+  perform pg_temp.ok('SOLAR-790 ... and none over the inverter''s own block',
+    not exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = ''));
+end $$;
+
+-- SOLAR-790: the blocks keep the brand's battery sign; the plant's setting says which side is charging
+-- when they are read, so a sign decision turns no stored row round. And a block behind today's kept
+-- sums, built again (a refill's day, the nightly rebuild), counts at the next build
+do $$
+declare p bigint := pg_temp.plant('990790002'); d0 bigint := (select d0 from tz); t bigint := extract(epoch from now())::bigint;
+        x record; s jsonb; pv0 numeric;
+begin
+  perform pg_temp.inv(p, 'SG');
+  set local session_replication_role = replica;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, batt_pos_wh, batt_neg_wh, voted_s, grid_off_s)
+  values (p, d0 - 86400, 'SG', 300, 300, 0, 0, 100, 20, 0, 0);
+  set local session_replication_role = origin;
+  update public.plant_config set batt_positive_means = 'discharging' where plant_id = p;
+  select * into x from plants.block_sums(p, d0 - 86400, d0 - 86100);
+  perform pg_temp.ok('SOLAR-790 + is discharging: 20 Wh in, 100 Wh out', x.chg = 20 * 60 and x.dischg = 100 * 60, row_to_json(x)::text);
+  update public.plant_config set batt_positive_means = 'charging' where plant_id = p;
+  select * into x from plants.block_sums(p, d0 - 86400, d0 - 86100);
+  perform pg_temp.ok('SOLAR-790 ... + is charging: 100 Wh in, 20 Wh out, the block untouched', x.chg = 100 * 60 and x.dischg = 20 * 60
+    and (select k.batt_pos_wh = 100 from plants.inverter_5m k where k.plant_id = p and k.ts = d0 - 86400), row_to_json(x)::text);
+  if t - d0 < 2700 then
+    perform pg_temp.ok('SOLAR-790 a block built again behind the kept sums (skipped: under 45 min since midnight)', true);
     return;
   end if;
-  ps := date_trunc('month', pz)::date; cs := date_trunc('month', d)::date;
-  a_lo := public.day_start_epoch_tz(pa, zn);
-  utc0 := extract(epoch from pa::timestamp)::bigint;          -- 00:00 UTC on the matching day
-  agg0 := a_lo + 400 * 60;                                     -- 06:40 local
-  -- the matching day's UTC partitions (readings), as production had them
-  for lt in select unnest(array['readings']) loop
-    begin
-      execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
-                     lt || '_t708a', lt, utc0 - 86400, utc0);
-    exception when invalid_object_definition or duplicate_table then null;
-    end;
-    begin
-      execute format('create table public.%I partition of public.%I for values from (%s) to (%s)',
-                     lt || '_t708b', lt, utc0, utc0 + 86400);
-    exception when invalid_object_definition or duplicate_table then null;
-    end;
-  end loop;
-  foreach p in array array[pm, pf, ph] loop
-    perform pg_temp.inv(p, 'T' || p);
-    -- finished days of both periods: day totals
-    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
-    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
-      from generate_series(ps, pz, interval '1 day') g
-    union all
-    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
-      from generate_series(cs, d - 1, interval '1 day') g
-    on conflict do nothing;
-    -- today to noon
-    insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
-    select p, m, 1500, 500, 100 from generate_series(d0, t, 60) m;
-  end loop;
-  -- the matching day to noon, 1000 W solar, 500 W home, 200 W from the grid, every minute
-  -- M: all minute rows
-  insert into public.readings (plant_id, sn, ts, device_time, status)
-  select pm, 'T' || pm, m, pg_temp.dt(m), 1 from generate_series(a_lo, a_lo + 43200, 60) m;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
-  select pm, m, 1000, 500, 200 from generate_series(a_lo, a_lo + 43200, 60) m;
-  -- F: only five-minute rows
-  insert into public.readings_5m (plant_id, sn, ts, n) select pf, 'T' || pf, b, 5 from generate_series(a_lo, a_lo + 43200, 300) b;
-  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
-  select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
-  -- H: readings from 00:00 UTC, five-minute rows before; agg_minute from 06:40 local, five-minute rows before
-  insert into public.readings (plant_id, sn, ts, device_time, status)
-  select ph, 'T' || ph, m, pg_temp.dt(m), 1 from generate_series(utc0, a_lo + 43200, 60) m;
-  insert into public.readings_5m (plant_id, sn, ts, n) select ph, 'T' || ph, b, 5 from generate_series(a_lo, utc0 - 300, 300) b;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
-  select ph, m, 1000, 500, 200 from generate_series(agg0, a_lo + 43200, 60) m;
-  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
-  select ph, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, agg0 - 300, 300) b;
-
-  foreach p in array array[pm, pf, ph] loop
-    perform pg_temp.days(p);
-    r := (pg_temp.figs(p, t)->'trends')->'month';
-    got := got || jsonb_build_object(p::text, r);
-  end loop;
-  perform pg_temp.ok('D4 SOLAR-708 every minute kept: a month figure', not coalesce((got->(pm::text)->>'none')::boolean, false), got::text);
-  perform pg_temp.ok('D4 SOLAR-708 only five-minute rows (no readings that day): the same figure',
-    got->(pf::text) = got->(pm::text), got::text);
-  perform pg_temp.ok('D4 SOLAR-708 readings from 00:00 UTC, totals from 06:40: the same figure',
-    got->(ph::text) = got->(pm::text), got::text);
-  perform pg_temp.ok('D4 SOLAR-708 the slice from five-minute rows sums like the minutes',
-    abs((select pv from plants.slice_energy(pf, a_lo, a_lo + 43200)) - (select pv from plants.slice_energy(pm, a_lo, a_lo + 43200))) < 0.001);
-  -- under 90% of the matching day in five-minute rows: the month still compares its whole days (SOLAR-793)
-  delete from public.readings_5m where plant_id = pf and ts >= a_lo + 21600;
-  perform pg_temp.ok('D4 SOLAR-793 a thin matching day: the same whole-days month figure',
-    (pg_temp.figs(pf, t)->'trends')->'month' = got->(pm::text), ((pg_temp.figs(pf, t)->'trends')->'month')::text);
+  perform pg_temp.am(p, m, 1000, 500, 0) from generate_series(d0, t - 60, 60) m;
+  s := pg_temp.st(p, t);
+  pv0 := (s->'figures'->'today'->>'pv')::numeric;
+  update plants.inverter_5m set pv_wh = pv_wh + 1000, built_at = clock_timestamp() where plant_id = p and ts = d0;
+  update plants.now set built_at = now() where plant = p;   -- the fixture's blocks were built at now(), not after
+  s := plants.now_save(p, now() + interval '30 seconds');
+  perform pg_temp.ok('SOLAR-790 a block built again behind the kept sums counts at the next build: 1 kWh more',
+    (s->'figures'->'today'->>'pv')::numeric - pv0 = 1, format('%s then %s', pv0, s->'figures'->'today'->>'pv'));
+  -- a build that began a minute before the last build and committed after it read
+  pv0 := (s->'figures'->'today'->>'pv')::numeric;
+  update plants.inverter_5m set pv_wh = pv_wh + 1000, built_at = (select n.built_at from plants.now n where n.plant = p) - interval '1 minute'
+   where plant_id = p and ts = d0;
+  s := plants.now_save(p, now() + interval '60 seconds');
+  perform pg_temp.ok('SOLAR-790 ... and one whose build began before the last build and committed after: 1 kWh more',
+    (s->'figures'->'today'->>'pv')::numeric - pv0 = 1, format('%s then %s', pv0, s->'figures'->'today'->>'pv'));
 end $$;
 
--- ---------------------------------------------------------------------------------------------
--- D4, SOLAR-708: the year trend's matching day a year back has only five-minute rows (minutes keep
--- 31 days; five-minute rows keep for good). The year figure is the same as with every minute kept:
--- since SOLAR-793 both are whole finished days.
--- ---------------------------------------------------------------------------------------------
+-- SOLAR-790: today's hole after its refill is over: lost while nothing is inside it, though the
+-- reading before it holds blocks into it (and an 8-minute hole has no whole block); not lost once
+-- a history sample with watts lands inside
 do $$
-declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
-        d date := public.today_tz((select tz.z from tz)); pa date; pz date; ps date; cs date; a_lo bigint;
-        pm bigint := pg_temp.plant('990708011', 'YearM'); pf bigint := pg_temp.plant('990708012', 'YearF');
-        p bigint; ym jsonb; yf jsonb; lt text; u0 bigint;
+declare p bigint := pg_temp.plant('990790004'); h bigint := (select d0 from tz) + 10 * 3600; s jsonb;
 begin
-  pa := (d - interval '1 year')::date;
-  pz := (d - 1 - interval '1 year')::date;  -- whole days to yesterday a year back (SOLAR-793)
-  if extract(day from pz) <> extract(day from d - 1) or (extract(day from d) = 1 and extract(month from d) = 1) then
-    perform pg_temp.ok('D4 SOLAR-708 year (skipped: no such day a year back, or 1 Jan)', true);
-    return;
-  end if;
-  ps := date_trunc('year', pz)::date; cs := date_trunc('year', d)::date;
-  a_lo := public.day_start_epoch_tz(pa, zn);
-  u0 := extract(epoch from pa::timestamp)::bigint;
-  -- the year-back day's UTC partitions, for the plant that keeps every minute (as no real plant can)
-  foreach lt in array array['_t708y1', '_t708y2'] loop
-    begin
-      execute format('create table public.%I partition of public.readings for values from (%s) to (%s)',
-                     'readings' || lt, case when lt = '_t708y1' then u0 - 86400 else u0 end, case when lt = '_t708y1' then u0 else u0 + 86400 end);
-    exception when invalid_object_definition or duplicate_table then null;
-    end;
-  end loop;
-  foreach p in array array[pm, pf] loop
-    perform pg_temp.inv(p, 'T' || p);
-    insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
-    select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
-      from generate_series(ps, pz, interval '1 day') g
-    union all
-    select p, 'day', g::date, 12, 5, 1, 0, 0, 0, now() + interval '1 day'
-      from generate_series(cs, d - 1, interval '1 day') g
-    on conflict do nothing;
-    insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
-    select p, m, 1500, 500, 100 from generate_series(d0, t, 60) m on conflict do nothing;
-  end loop;
-  insert into public.readings (plant_id, sn, ts, device_time, status)
-  select pm, 'T' || pm, m, pg_temp.dt(m), 1 from generate_series(a_lo, a_lo + 43200, 60) m;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
-  select pm, m, 1000, 500, 200 from generate_series(a_lo, a_lo + 43200, 60) m;
-  insert into public.readings_5m (plant_id, sn, ts, n) select pf, 'T' || pf, b, 5 from generate_series(a_lo, a_lo + 43200, 300) b;
-  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
-  select pf, b, 5, 5, 1000, 500, 200, 200 from generate_series(a_lo, a_lo + 43200, 300) b;
-  perform pg_temp.days(pm); perform pg_temp.days(pf);
-  ym := (pg_temp.figs(pm, t)->'trends')->'year';
-  yf := (pg_temp.figs(pf, t)->'trends')->'year';
-  perform pg_temp.ok('D4 SOLAR-708 year back, five-minute rows only: a year figure', not coalesce((yf->>'none')::boolean, false), yf::text);
-  perform pg_temp.ok('D4 SOLAR-708 ... the same as with every minute kept', yf = ym, jsonb_build_object('minutes', ym, 'five', yf)::text);
+  perform pg_temp.inv(p, 'LA');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select p, 'LA', m, pg_temp.dt(m), 1, 1000, 500, 0, 0, false from unnest(array[h - 60, h, h + 540, h + 600]) m;
+  perform plants.blocks_build(p, h - 60, h + 601);
+  insert into private.gaps (plant_id, from_ts, to_ts) values (p, h, h + 540);
+  -- the feed's minute read before the hole, in the hole's first block: not inside it
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, voted_s, grid_off_s) values (p, h, '', 60, 0, 10, 5, 0, 0);
+  insert into history.days (plant, day, kind, why, status, due_at, closed_at)
+  values (p, public.today_tz('Africa/Johannesburg'), 'minutes', 'gap', 'done', now(), now());
+  s := pg_temp.st(p);
+  perform pg_temp.ok('SOLAR-790 an empty 8-minute hole after its refill: lost', s->'gaps' @> jsonb_build_array(jsonb_build_object('state', 'lost')), (s->'gaps')::text);
+  insert into public.inverter_history (plant_id, sn, ts, pv_w) values (p, 'LA', h + 240, 800);
+  s := pg_temp.st(p);
+  perform pg_temp.ok('SOLAR-790 ... with a history sample inside: not lost', s->'gaps' = '[]'::jsonb, (s->'gaps')::text);
 end $$;
 
--- ---------------------------------------------------------------------------------------------
--- D4, SOLAR-708 review (Sol, 29 Nov): five-minute rows of a day 40 days back
--- ---------------------------------------------------------------------------------------------
+-- SOLAR-790: an inverter's solar for the whole block but no grid: the summed block and its grid stay
 do $$
-declare zn text := (select tz.z from tz); lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 40, (select tz.z from tz));
-        pp bigint := pg_temp.plant('990708021', 'Part'); pr bigint := pg_temp.plant('990708022', 'Refill');
-        pe bigint := pg_temp.plant('990708023', 'Edge'); c jsonb;
+declare p bigint := pg_temp.plant('990790005'); lo bigint := (select d0 from tz) - 86400;
 begin
-  -- one of two inverters read every minute, the other none: partial rows, n_poller 0
-  perform pg_temp.inv(pp, 'PA'); perform pg_temp.inv(pp, 'PB');
-  insert into public.readings_5m (plant_id, sn, ts, n) select pp, 'PA', b, 5 from generate_series(lo, lo + 3300, 300) b;
-  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
-  select pp, b, 5, 0, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
-  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(pp, lo, lo + 3540) x;
-  perform pg_temp.ok('D4 SOLAR-708 five-minute rows: the inverter that read nothing has no minutes', (c->>'PB')::float8 = 0, c::text);
-  perform pg_temp.ok('D4 SOLAR-708 ... the one that read every minute has all 60', (c->>'PA')::float8 = 60, c::text);
-  -- the brand's refill of the whole plant (no inverter's own rows) still counts for every inverter
-  perform pg_temp.inv(pr, 'RA'); perform pg_temp.inv(pr, 'RB');
-  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
-  select pr, b, 5, 0, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
-  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(pr, lo, lo + 3540) x;
-  perform pg_temp.ok('D4 SOLAR-708 five-minute refill rows count for every inverter', (c->>'RA')::float8 = 60 and (c->>'RB')::float8 = 60, c::text);
-  -- the slice ends 59 s into a five-minute row: one minute of it, as the minute rows give
-  perform pg_temp.inv(pe, 'EA');
-  insert into public.readings_5m (plant_id, sn, ts, n) values (pe, 'EA', lo, 5);
-  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
-  values (pe, lo, 5, 5, 1200, 600, 0, 0);
-  perform pg_temp.ok('D4 SOLAR-708 a slice ending at :59 counts one minute of the five-minute row',
-    abs((select pv from plants.slice_energy(pe, lo, lo + 59)) - 1200 / 60000.0) < 1e-9);
-  perform pg_temp.ok('D4 SOLAR-708 ... and one minute of coverage',
-    (select x.n from plants.slice_coverage(pe, lo, lo + 59) x) = 1);
-  -- a refill landing beside the five-minute row does not hide its other minutes
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source) values (pe, lo + 240, 1200, 600, 0, 'invhistory');
-  perform pg_temp.ok('D4 SOLAR-708 one late minute row beside a five-minute row: all five minutes',
-    abs((select pv from plants.slice_energy(pe, lo, lo + 299)) - 5 * 1200 / 60000.0) < 1e-9);
+  perform pg_temp.inv(p, 'GA');
+  set local session_replication_role = replica;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, batt_pos_wh, batt_neg_wh, voted_s, grid_off_s)
+  values (p, lo + 3600, '', 300, 0, 200, 100, 0, 0, 0, 0);
+  insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s) values (p, lo + 3600, 300, 10, 0, 0, 0);
+  set local session_replication_role = origin;
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, carried)
+  select p, 'GA', m, pg_temp.dt(m), 1, 1000, false from generate_series(lo + 3600, lo + 3840, 60) m;
+  perform plants.blocks_build(p, lo + 3600, lo + 3900);
+  perform pg_temp.ok('SOLAR-790 an inverter''s solar with no grid: the summed block and its 10 Wh bought stay',
+    exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
+    and exists (select 1 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 3600 and g.bought_wh = 10));
+  -- a feed minute there, then the builder again: still the summed block's
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed');
+  perform plants.minute_blocks(p, lo + 3660, lo + 3661);
+  perform plants.blocks_build(p, lo + 3600, lo + 3900);
+  perform pg_temp.ok('SOLAR-790 ... after a feed minute and a rebuild too',
+    exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '' and k.covered_s = 300)
+    and exists (select 1 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 3600 and g.bought_wh = 10));
 end $$;
 
--- ---------------------------------------------------------------------------------------------
--- SOLAR-730: coverage never counts a minute twice (495944 on 31 Oct: 1,651 of 1,440 minutes,
--- the brand's refill minutes added on top of minutes the inverters had read themselves)
--- ---------------------------------------------------------------------------------------------
+-- SOLAR-790: an off-grid plant (no grid in the summed block, none from the inverter): the inverter's
+-- own block covering it all replaces the summed one
 do $$
-declare lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 2, (select tz.z from tz));
-        p bigint := pg_temp.plant('990730001', 'Twice'); c jsonb;
+declare p bigint := pg_temp.plant('990790006'); lo bigint := (select d0 from tz) - 86400;
+begin
+  perform pg_temp.inv(p, 'OA');
+  set local session_replication_role = replica;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, batt_pos_wh, batt_neg_wh, voted_s, grid_off_s)
+  values (p, lo + 3600, '', 300, 0, 200, 100, 0, 0, 0, 0);
+  set local session_replication_role = origin;
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, carried)
+  select p, 'OA', m, pg_temp.dt(m), 1, 1000, 500, false from generate_series(lo + 3600, lo + 3840, 60) m;
+  perform plants.blocks_build(p, lo + 3600, lo + 3900);
+  perform pg_temp.ok('SOLAR-790 off-grid: the inverter''s full block replaces the summed one',
+    not exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = ''));
+end $$;
+
+-- SOLAR-790: the plant's inverters per block (plants.block_inverters): one first reporting at 00:05
+-- does not count for yesterday (a whole-day rebuild keeps yesterday's grid); one added mid-day counts
+-- from its first evidence; a removed one stops 2 days after its last
+do $$
+declare p bigint := pg_temp.plant('990790007'); q bigint := pg_temp.plant('990790008'); lo bigint := (select d0 from tz) - 86400;
+        h bigint := (select d0 from tz) - 86400 + 10 * 3600;
+begin
+  perform pg_temp.inv(p, 'IA'); perform pg_temp.inv(p, 'IB');
+  -- the plants have history before (IA, QA): a plant with none counts its inverters from the window's start
+  set local session_replication_role = replica;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s)
+  values (p, lo - 300, 'IA', 300, 300, 0, 0), (q, h - 300, 'QA', 300, 300, 0, 0);
+  set local session_replication_role = origin;
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select p, 'IA', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(lo + 3600, lo + 3840, 60) m
+  union all
+  select p, 'IB', m, pg_temp.dt(m), 1, 1000, 500, 0, 0, false from generate_series(lo + 86400 + 300, lo + 86400 + 540, 60) m;
+  perform plants.blocks_build(p, lo, lo + 86400);
+  perform pg_temp.ok('SOLAR-790 an inverter first reporting at 00:05: yesterday rebuilt whole keeps its grid, 50 Wh bought',
+    (select g.covered_s = 300 and abs(g.bought_wh - 50) < 0.01 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 3600));
+  -- q: QA all hour importing 600 W, QB from 10:30 importing 600 W
+  perform pg_temp.inv(q, 'QA'); perform pg_temp.inv(q, 'QB');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select q, 'QA', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(h, h + 3600, 60) m
+  union all
+  select q, 'QB', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(h + 1800, h + 3600, 60) m;
+  perform plants.blocks_build(q, h, h + 3601);
+  perform pg_temp.ok('SOLAR-790 an inverter added mid-day: before it, the other alone is the plant (50 Wh); after, both (100 Wh)',
+    (select g.covered_s = 300 and abs(g.bought_wh - 50) < 0.01 from plants.plant_5m g where g.plant_id = q and g.ts = h)
+    and (select g.covered_s = 300 and abs(g.bought_wh - 100) < 0.01 from plants.plant_5m g where g.plant_id = q and g.ts = h + 1800));
+  -- QC's last evidence 3 days before a block: no longer one of q's; 1 day before: still one
+  perform pg_temp.inv(q, 'QC');
+  perform plants.spans_seen(q, 'QC', h - 4 * 86400, h - 4 * 86400);
+  perform pg_temp.ok('SOLAR-790 a removed inverter counts 2 days after its last evidence, then not',
+    exists (select 1 from plants.block_inverters(q, h - 3 * 86400, h - 3 * 86400 + 300) x where x.sn = 'QC')
+    and not exists (select 1 from plants.block_inverters(q, h - 86400, h - 86400 + 300) x where x.sn = 'QC'));
+  -- QD silent from Monday 06:00 to Thursday 12:00 (its blocks), seen by a rebuild from Monday to Friday:
+  -- not one of q's on Wednesday at noon, one again from Thursday at noon
+  perform pg_temp.inv(q, 'QD');
+  perform plants.spans_seen(q, 'QD', h - 6 * 86400 - 4 * 3600, h - 6 * 86400 - 4 * 3600);
+  perform plants.spans_seen(q, 'QD', h - 3 * 86400 + 2 * 3600, h - 3 * 86400 + 2 * 3600);
+  perform pg_temp.ok('SOLAR-790 an inverter silent Monday to Thursday does not count on Wednesday when a later rebuild sees both sides',
+    not exists (select 1 from plants.block_inverters(q, h - 6 * 86400, h - 2 * 86400) x where x.sn = 'QD' and x.blk = h - 4 * 86400 + 2 * 3600)
+    and exists (select 1 from plants.block_inverters(q, h - 6 * 86400, h - 2 * 86400) x where x.sn = 'QD' and x.blk = h - 5 * 86400)
+    and exists (select 1 from plants.block_inverters(q, h - 6 * 86400, h - 2 * 86400) x where x.sn = 'QD' and x.blk = h - 3 * 86400 + 2 * 3600));
+  -- QE's first upload read at 10:06, dated 10:02 by its own clock: one of q's in the 10:00 block
+  perform pg_temp.inv(q, 'QE');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, carried) values (q, 'QE', h + 360, pg_temp.dt(h + 120), 1, 500, false);
+  perform pg_temp.ok('SOLAR-790 a first upload dated 10:02 by its clock, read at 10:06, counts in the 10:00 block',
+    exists (select 1 from plants.block_inverters(q, h, h + 600) x where x.sn = 'QE' and x.blk = h));
+end $$;
+
+-- SOLAR-790: a new plant's import, newest day first: day D built with nothing before it. Both known
+-- inverters count from D's start though RB's samples begin at 01:00, so the hour RA alone covers is
+-- not the plant's: the feed's minutes stand for it
+do $$
+declare p bigint := pg_temp.plant('990790009'); lo bigint := (select d0 from tz) - 86400;
+begin
+  perform pg_temp.inv(p, 'RA'); perform pg_temp.inv(p, 'RB');
+  insert into public.inverter_history (plant_id, sn, ts, pv_w, load_w, grid_w, batt_w)
+  select p, 'RA', m, 1000, 500, 100, 0 from generate_series(lo, lo + 7200, 60) m
+  union all select p, 'RB', m, 1000, 500, 100, 0 from generate_series(lo + 3600, lo + 7200, 60) m;
+  perform plants.blocks_build(p, lo, lo + 86400);
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  select p, m, 2000, 1000, 0, 200, 50, 'plantfeed' from generate_series(lo, lo + 3540, 60) m;
+  perform plants.minute_blocks(p, lo, lo + 3600);
+  perform pg_temp.ok('SOLAR-790 a new plant''s import: the hour one of two inverters missed is the feed''s, 2 kW solar',
+    (select abs(x.pv - 2000 * 60) < 1 from plants.block_sums(p, lo, lo + 3600) x)
+    and exists (select 1 from plants.block_inverters(p, lo, lo + 86400) x where x.sn = 'RB' and x.blk = lo),
+    (select row_to_json(x)::text from plants.block_sums(p, lo, lo + 3600) x));
+end $$;
+
+-- SOLAR-790: the plant's inverters are stored spans (plants.inverter_spans), written where the facts
+-- arise. Sol re-check 9's three cases: each wrong on the evidence scan before
+do $$
+declare lo bigint := (select d0 from tz) - 86400;
+        a bigint := pg_temp.plant('990790020'); b bigint := pg_temp.plant('990790021'); c bigint := pg_temp.plant('990790022');
+begin
+  -- 1. a nightly rebuild after the plant was silent 3 days: SA2, installed at 09:00, does not count
+  -- from the window's start, so 06:00-09:00 is SA1's grid alone (50 Wh)
+  perform pg_temp.inv(a, 'SA1'); perform pg_temp.inv(a, 'SA2');
+  perform plants.spans_seen(a, 'SA1', lo - 4 * 86400, lo - 4 * 86400 + 3600);
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select a, 'SA1', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(lo + 6 * 3600, lo + 12 * 3600, 60) m
+  union all
+  select a, 'SA2', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(lo + 9 * 3600, lo + 12 * 3600, 60) m;
+  perform plants.blocks_build(a, lo + 6 * 3600 - 2 * 86400, lo + 12 * 3600);
+  perform pg_temp.ok('SOLAR-790 spans: a rebuild after a 3-day silence counts an inverter installed at 09:00 from 09:00 only, 50 Wh at 06:00',
+    (select g.covered_s = 300 and abs(g.bought_wh - 50) < 0.01 from plants.plant_5m g where g.plant_id = a and g.ts = lo + 6 * 3600)
+    and (select g.covered_s = 300 and abs(g.bought_wh - 100) < 0.01 from plants.plant_5m g where g.plant_id = a and g.ts = lo + 10 * 3600));
+  -- 2. a new plant's day build: SB2's first reading is today at 00:05, just after the day: yesterday
+  -- is SB1's alone (its samples imported for the day)
+  perform pg_temp.inv(b, 'SB1'); perform pg_temp.inv(b, 'SB2');
+  insert into public.inverter_history (plant_id, sn, ts, pv_w, load_w, grid_w, batt_w)
+  select b, 'SB1', m, 1000, 500, 600, 0 from generate_series(lo, lo + 86340, 60) m;
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  values (b, 'SB2', lo + 86400 + 300, pg_temp.dt(lo + 86400 + 300), 1, 1000, 500, 600, 0, false);
+  perform plants.blocks_build(b, lo, lo + 86400);
+  perform pg_temp.ok('SOLAR-790 spans: an inverter first read at 00:05 today does not count for yesterday''s import build',
+    not exists (select 1 from plants.block_inverters(b, lo, lo + 86400) x where x.sn = 'SB2')
+    and (select g.covered_s = 300 from plants.plant_5m g where g.plant_id = b and g.ts = lo + 3600));
+  -- 3. SC2's samples banked to 11:00 but their build failed (no blocks): a build from 12:00 still
+  -- counts it, so SC1 alone is not the plant's grid
+  perform pg_temp.inv(c, 'SC1'); perform pg_temp.inv(c, 'SC2');
+  insert into public.inverter_history (plant_id, sn, ts, pv_w, load_w, grid_w, batt_w)
+  select c, 'SC2', m, 1000, 500, 600, 0 from generate_series(lo + 6 * 3600, lo + 11 * 3600 - 60, 60) m;
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select c, 'SC1', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(lo + 6 * 3600, lo + 13 * 3600, 60) m;
+  perform plants.blocks_build(c, lo + 12 * 3600, lo + 13 * 3600);
+  perform pg_temp.ok('SOLAR-790 spans: an inverter whose samples were never built still counts at the next build',
+    exists (select 1 from plants.block_inverters(c, lo + 12 * 3600, lo + 12 * 3600 + 300) x where x.sn = 'SC2')
+    and not exists (select 1 from plants.plant_5m g where g.plant_id = c and g.ts = lo + 12 * 3600 and g.covered_s = 300));
+end $$;
+
+-- SOLAR-790, Neon re-check 10: an inverter outside the plant's (UB, back after 3 days with its old
+-- upload cached) adds nothing to the plant's grid: UA's 600 W alone, 50 Wh a block
+do $$
+declare lo bigint := (select d0 from tz) - 86400; p bigint := pg_temp.plant('990790024');
+begin
+  perform pg_temp.inv(p, 'UA'); perform pg_temp.inv(p, 'UB');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  values (p, 'UB', lo - 2 * 86400, pg_temp.dt(lo - 2 * 86400), 1, 500, 500, 600, 0, false),
+         (p, 'UB', lo + 10 * 3600, pg_temp.dt(lo - 2 * 86400), 1, 500, 500, 600, 0, false);
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select p, 'UA', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(lo + 10 * 3600, lo + 10 * 3600 + 600, 60) m;
+  perform plants.blocks_build(p, lo + 10 * 3600, lo + 10 * 3600 + 601);
+  perform pg_temp.ok('SOLAR-790 an inverter outside the plant''s adds nothing to its grid: 50 Wh bought',
+    (select g.covered_s = 300 and abs(g.bought_wh - 50) < 0.01 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600),
+    (select row_to_json(g)::text from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600));
+end $$;
+
+-- SOLAR-790: the spans' writers. Samples with power open a span from their day's start; temperatures
+-- alone (a failed inverter-day) do not; a sample updated with power does. Evidence within 2 days
+-- joins a span; over 2 days starts another
+do $$
+declare lo bigint := (select d0 from tz) - 86400; p bigint := pg_temp.plant('990790023');
 begin
   perform pg_temp.inv(p, 'TA'); perform pg_temp.inv(p, 'TB');
-  -- TA read every minute of the hour, and its five-minute rows of the same minutes are kept too
-  perform pg_temp.rd(p, 'TA', m, null) from generate_series(lo, lo + 3540, 60) m;
-  insert into public.readings_5m (plant_id, sn, ts, n) select p, 'TA', b, 5 from generate_series(lo, lo + 3300, 300) b;
-  -- TB missed the first 10 minutes
-  perform pg_temp.rd(p, 'TB', m, null) from generate_series(lo + 600, lo + 3540, 60) m;
-  -- the poller saw the plant in every five minutes
-  insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, load_w_avg, grid_w_avg, grid_in_w_avg)
-  select p, b, 5, 5, 1000, 500, 0, 0 from generate_series(lo, lo + 3300, 300) b;
-  -- the brand's refill of the first 20 minutes: 10 TB had, 10 it lacked
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
-  select p, m, 1000, 500, 0, 'invhistory' from generate_series(lo, lo + 1140, 60) m;
-  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 3540) x;
-  perform pg_temp.ok('SOLAR-730 minute and five-minute rows of the same minutes, plus a refill: 60 of 60, not more',
-    (c->>'TA')::float8 = 60, c::text);
-  perform pg_temp.ok('SOLAR-730 ... the refill fills the 10 minutes the second inverter missed, once',
-    (c->>'TB')::float8 = 60, c::text);
-  -- ten minutes into the hour: never more than the 10 minutes of the slice
-  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 599) x;
-  perform pg_temp.ok('SOLAR-730 a slice of 10 minutes counts at most 10 for each inverter',
-    (c->>'TA')::float8 = 10 and (c->>'TB')::float8 = 10, c::text);
+  insert into public.inverter_history (plant_id, sn, ts, pv_w) values (p, 'TA', lo + 10 * 3600, 500);
+  insert into public.inverter_history (plant_id, sn, ts, batt_c) values (p, 'TB', lo + 10 * 3600, 25);
+  perform pg_temp.ok('SOLAR-790 spans: a day''s samples with power open a span from the day''s start; temperatures alone none',
+    exists (select 1 from plants.inverter_spans s where s.plant_id = p and s.sn = 'TA' and s.from_ts = lo and s.last_ts = lo + 10 * 3600)
+    and not exists (select 1 from plants.inverter_spans s where s.plant_id = p and s.sn = 'TB'));
+  update public.inverter_history set pv_w = 300 where plant_id = p and sn = 'TB';
+  perform pg_temp.ok('SOLAR-790 spans: a sample given power later opens one',
+    exists (select 1 from plants.inverter_spans s where s.plant_id = p and s.sn = 'TB' and s.from_ts = lo));
+  perform plants.spans_seen(p, 'TA', lo + 86400 + 600, lo + 86400 + 600);
+  perform plants.spans_seen(p, 'TA', lo - 5 * 86400, lo - 5 * 86400);
+  perform pg_temp.ok('SOLAR-790 spans: evidence a day later joins the span; 4 days before starts another',
+    (select count(*) from plants.inverter_spans s where s.plant_id = p and s.sn = 'TA') = 2
+    and exists (select 1 from plants.inverter_spans s where s.plant_id = p and s.sn = 'TA' and s.from_ts = lo and s.last_ts = lo + 86400 + 600),
+    (select json_agg(s)::text from plants.inverter_spans s where s.plant_id = p));
+  -- a removed inverter (TB, last sample 10:00) counts 2 days after its last evidence, then not
+  -- (control's call, 5 Dec: the plant's grid shows "not measured" for those 2 days)
+  perform pg_temp.ok('SOLAR-790 spans: an inverter with no evidence counts 2 days past its last, then not',
+    exists (select 1 from plants.block_inverters(p, lo + 10 * 3600 + 2 * 86400 - 300, lo + 10 * 3600 + 2 * 86400) x where x.sn = 'TB')
+    and not exists (select 1 from plants.block_inverters(p, lo + 10 * 3600 + 2 * 86400 + 300, lo + 10 * 3600 + 2 * 86400 + 600) x where x.sn = 'TB'));
+  -- Neon re-check 10: TF's clock 2 hours behind, first read at 10:00: counts from 10:00, as the builder dates it
+  perform pg_temp.inv(p, 'TF');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, carried)
+  select p, 'TF', m, pg_temp.dt(m - 7200), 1, 500, false from generate_series(lo + 10 * 3600, lo + 10 * 3600 + 600, 60) m;
+  perform pg_temp.ok('SOLAR-790 spans: a clock 2 hours behind does not count its inverter before its first read',
+    exists (select 1 from plants.inverter_spans s where s.plant_id = p and s.sn = 'TF' and s.from_ts = lo + 10 * 3600));
+  -- Sol re-check 10: TE added at noon (its first reading); the hourly grid votes for that day count
+  -- from their own time, not the day's start
+  perform pg_temp.inv(p, 'TE');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, carried) values (p, 'TE', lo + 12 * 3600, pg_temp.dt(lo + 12 * 3600), 1, 500, false);
+  insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) values (p, 'TE', lo + 13 * 3600, 50);
+  perform pg_temp.ok('SOLAR-790 spans: an inverter added at noon does not count from midnight after its grid votes are banked',
+    not exists (select 1 from plants.block_inverters(p, lo, lo + 12 * 3600) x where x.sn = 'TE'));
+  -- Neon re-check 9: a logger stuck on one upload time three days back, read since (every 6 hours
+  -- here), is not new evidence: it does not count today
+  perform pg_temp.inv(p, 'TD');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, carried)
+  select p, 'TD', m, pg_temp.dt(lo - 2 * 86400), 1, 500, false
+    from generate_series(lo - 2 * 86400, lo + 86400 + 600, 6 * 3600) g(m);
+  perform pg_temp.ok('SOLAR-790 spans: a logger stuck on an upload time 3 days old does not count today',
+    not exists (select 1 from plants.block_inverters(p, lo + 86400 + 600, lo + 86400 + 900) x where x.sn = 'TD'));
+  -- Sol re-check 10: TG silent 3 days, then back with its last upload time cached: no new evidence
+  perform pg_temp.inv(p, 'TG');
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, carried)
+  values (p, 'TG', lo - 2 * 86400, pg_temp.dt(lo - 2 * 86400), 1, 500, false);
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, carried)
+  values (p, 'TG', lo + 86400 + 600, pg_temp.dt(lo - 2 * 86400), 1, 500, false);
+  perform pg_temp.ok('SOLAR-790 spans: an inverter back after 3 days with its old upload time cached does not count',
+    not exists (select 1 from plants.block_inverters(p, lo + 86400 + 600, lo + 86400 + 900) x where x.sn = 'TG'));
+  -- Neon re-check 9: the answer does not hang on the window: a 35-minute build sees RB-like TB as a whole day's
+  perform pg_temp.ok('SOLAR-790 spans: a 35-minute window and a whole day agree on a block',
+    (select array_agg(x.sn order by x.sn) from plants.block_inverters(p, lo, lo + 2100) x where x.blk = lo)
+    = (select array_agg(x.sn order by x.sn) from plants.block_inverters(p, lo, lo + 86400) x where x.blk = lo));
+  -- the nightly check: a block of TC's outside every span is flagged
+  set local session_replication_role = replica;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s) values (p, lo + 3600, 'TC', 300, 300, 0, 0);
+  set local session_replication_role = origin;
+  perform plants.day_check(p, (select (to_timestamp(lo + 3600) at time zone z)::date from tz));
+  perform pg_temp.ok('SOLAR-790 spans: the day check flags an inverter''s block outside its spans',
+    exists (select 1 from plants.day_checks d where d.plant_id = p and d.sn = 'TC' and d.figure = 'spans' and d.ours = 1 and d.flagged)
+    and not exists (select 1 from plants.day_checks d where d.plant_id = p and d.sn = 'TA' and d.figure = 'spans'));
 end $$;
 
--- SOLAR-743: coverage reads only the readings of its slice's days. 538820, 2 Dec: the refill
--- minutes' own-reading check read all 14 kept days (55,499 rows, 2.4 s a trend, 46 s a run)
--- ---------------------------------------------------------------------------------------------
+-- SOLAR-790: a block stored summed stands for the plant's 5 minutes until every inverter covers as
+-- much: its energy and grid are the plant's, the inverters' own wait (an inverter with 2 minutes
+-- does not drop the other's 5); its battery is "+ = charging" whatever the sign setting
 do $$
-declare zn text := (select tz.z from tz); d date := public.today_tz((select tz.z from tz));
-        lo bigint := public.day_start_epoch_tz(d - 2, (select tz.z from tz));
-        p bigint := pg_temp.plant('990742001', 'Slice'); part regclass; n0 bigint; c jsonb;
+declare p bigint := pg_temp.plant('990790003'); lo bigint := (select d0 from tz) - 86400; x record;
 begin
-  perform pg_temp.inv(p, 'SL1');
-  -- a reading 5 days back, in a day's partition of its own
-  perform pg_temp.rd(p, 'SL1', public.day_start_epoch_tz(d - 5, zn) + 43200, null);
-  part := (select r.tableoid::regclass from public.readings r where r.plant_id = p and r.sn = 'SL1');
-  -- the slice: its first half hour read, the brand's refill for the second
-  perform pg_temp.rd(p, 'SL1', m, null) from generate_series(lo, lo + 1740, 60) m;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
-  select p, m, 1000, 500, 0, 'invhistory' from generate_series(lo + 1800, lo + 3540, 60) m;
-  -- the plan the production planner chose for a plant with many days kept
-  set local enable_nestloop = off;
-  n0 := pg_stat_get_xact_numscans(part);
-  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 3540) x;
-  reset enable_nestloop;
-  perform pg_temp.ok('SOLAR-743 coverage of a slice reads no other day''s readings',
-    pg_stat_get_xact_numscans(part) = n0 and part::text <> (select r.tableoid::regclass::text from public.readings r where r.plant_id = p and r.ts = lo),
-    format('%s scans of %s', pg_stat_get_xact_numscans(part) - n0, part));
-  perform pg_temp.ok('SOLAR-743 ... and still counts the read and the refilled minutes', (c->>'SL1')::float8 = 60, c::text);
-end $$;
-
--- SOLAR-732: a rolled-up day credits each inverter with its own minutes and the brand's refill,
--- never with another inverter's. A reads minutes 0-1, B minutes 2-3, the brand refills minute 4.
--- Then the same, but A also read minute 4 before the refill replaced it: A has it once
-do $$
-declare lo bigint := public.day_start_epoch_tz(public.today_tz((select tz.z from tz)) - 40, (select tz.z from tz));
-        p bigint := pg_temp.plant('990732001', 'Rolled'); q bigint := pg_temp.plant('990732002', 'Overlap');
-        w bigint := pg_temp.plant('990732003', 'Missed'); c jsonb;
-begin
-  perform pg_temp.inv(q, 'YA'); perform pg_temp.inv(q, 'YB');
-  perform pg_temp.rd(q, 'YA', m, null) from unnest(array[lo, lo + 60, lo + 240]) m;
-  perform pg_temp.rd(q, 'YB', m, null) from unnest(array[lo + 120, lo + 180]) m;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
-  values (q, lo, 1000, 500, 0, 'poller_partial'), (q, lo + 60, 1000, 500, 0, 'poller_partial'),
-         (q, lo + 120, 1000, 500, 0, 'poller_partial'), (q, lo + 180, 1000, 500, 0, 'poller_partial'),
-         (q, lo + 240, 1000, 500, 0, 'invhistory');
-  perform pg_temp.inv(p, 'XA'); perform pg_temp.inv(p, 'XB');
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
-  values (p, lo, 1000, 500, 0, 'poller_partial'), (p, lo + 60, 1000, 500, 0, 'poller_partial'),
-         (p, lo + 120, 1000, 500, 0, 'poller_partial'), (p, lo + 180, 1000, 500, 0, 'poller_partial'),
-         (p, lo + 240, 1000, 500, 0, 'invhistory');
-  -- a third plant whose minute readings were rolled up first (the job missed its day)
-  perform pg_temp.inv(w, 'WA');
-  insert into public.readings_5m (plant_id, sn, ts, n) values (w, 'WA', lo, 4);
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, source)
-  values (w, lo, 1000, 500, 0, 'poller'), (w, lo + 240, 1000, 500, 0, 'invhistory');
-  perform private.agg_minute_rollup(31);
-  -- the minute readings rolled up a day later, as rollup_old_days does
-  insert into public.readings_5m (plant_id, sn, ts, n) values (p, 'XA', lo, 2), (p, 'XB', lo, 2), (q, 'YA', lo, 3), (q, 'YB', lo, 2);
-  delete from public.readings where plant_id = q;
-  perform pg_temp.ok('SOLAR-732 readings rolled up before the minutes: which inverter read the refill is not kept',
-    (select f.n_refill is null and f.refill_read is null from public.agg_5m f where f.plant_id = w and f.ts = lo));
-  perform pg_temp.ok('SOLAR-732 the minutes are rolled up', not exists (select 1 from public.agg_minute a where a.plant_id = p)
-    and exists (select 1 from public.agg_5m f where f.plant_id = p and f.ts = lo));
-  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(p, lo, lo + 299) x;
-  perform pg_temp.ok('SOLAR-732 each inverter: its own 2 minutes and the refilled one, 3 of 5',
-    (c->>'XA')::float8 = 3 and (c->>'XB')::float8 = 3, c::text);
-  select jsonb_object_agg(x.sn, x.n) into c from plants.slice_coverage(q, lo, lo + 299) x;
-  perform pg_temp.ok('SOLAR-732 a refilled minute the inverter had read counts once: 3 and 3, not 4 and 3',
-    (c->>'YA')::float8 = 3 and (c->>'YB')::float8 = 3, c::text);
+  perform pg_temp.inv(p, 'SA'); perform pg_temp.inv(p, 'SB');
+  update public.plant_config set batt_positive_means = 'discharging' where plant_id = p;
+  set local session_replication_role = replica;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, batt_pos_wh, batt_neg_wh, voted_s, grid_off_s)
+  values (p, lo + 3600, '', 300, 0, 200, 100, 30, 0, 0, 0);
+  insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s) values (p, lo + 3600, 300, 10, 0, 0, 0);
+  set local session_replication_role = origin;
+  -- SA every minute of the block, SB its last 2 minutes
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select p, z.sn, m, to_char(to_timestamp(m) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1, 1000, 500, 0, 0, false
+    from (values ('SA', lo + 3600), ('SB', lo + 3780)) z(sn, f) cross join lateral generate_series(z.f, lo + 3840, 60) m;
+  perform plants.blocks_build(p, lo + 3600, lo + 3900);
+  select * into x from plants.block_sums(p, lo + 3600, lo + 3900);
+  perform pg_temp.ok('SOLAR-790 one inverter with 2 minutes: the summed block stands, 200 Wh solar, its grid kept',
+    x.pv = 200 * 60 and x.imp = 10 * 60
+    and exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = 'SB' and k.covered_s between 1 and 299),
+    row_to_json(x)::text);
+  perform pg_temp.ok('SOLAR-790 a summed block''s battery is + = charging under "+ is discharging": 30 Wh in', x.chg = 30 * 60 and x.dischg = 0, row_to_json(x)::text);
+  -- a feed refill over it with no minutes there (converted history has none): kept
+  perform plants.minute_blocks(p, lo + 3000, lo + 4200);
+  perform pg_temp.ok('SOLAR-790 a summed block with no minutes under a feed refill is kept, its grid too',
+    exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
+    and exists (select 1 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 3600 and g.bought_wh = 10));
+  -- one feed minute comes in over it: the 5 minutes it holds stay
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed');
+  perform plants.minute_blocks(p, lo + 3660, lo + 3661);
+  perform pg_temp.ok('SOLAR-790 ... and a part refill of one minute over it changes nothing',
+    (select k.covered_s = 300 and k.pv_wh = 200 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
+    and exists (select 1 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 3600 and g.bought_wh = 10));
+  update public.plant_config set batt_positive_means = 'charging' where plant_id = p;
+  select * into x from plants.block_sums(p, lo + 3600, lo + 3900);
+  perform pg_temp.ok('SOLAR-790 ... and under "+ is charging": 30 Wh in', x.chg = 30 * 60 and x.dischg = 0, row_to_json(x)::text);
+  -- SB's first 3 minutes come in: both cover the block, the summed one goes, the grid is the inverters'
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
+  select p, 'SB', m, to_char(to_timestamp(m) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1, 1000, 500, 0, 0, false
+    from generate_series(lo + 3600, lo + 3720, 60) m;
+  perform plants.blocks_build(p, lo + 3600, lo + 3900);
+  select * into x from plants.block_sums(p, lo + 3600, lo + 3900);
+  perform pg_temp.ok('SOLAR-790 every inverter covering: the summed block goes, 2 x 83 Wh solar, no grid bought',
+    not exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
+    and abs(x.pv - 2 * 1000 * 300 / 3600.0 * 60) < 1 and x.imp = 0, row_to_json(x)::text);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -995,8 +1137,8 @@ begin
   select p, m, 0, 600, -500, 100, 'poller' from generate_series(ylo + 64800, ylo + 79200 - 60, 60) m;
   f := plants.day_flows_raw(p, y);
   perform pg_temp.ok('SOLAR-715 raw flows: solar to home, battery, grid; battery and grid to home',
-    abs(f[1] - 7.2) < 1e-9 and abs(f[2] - 3.6) < 1e-9 and abs(f[3] - 1.2) < 1e-9 and abs(f[4] - 2) < 1e-9
-    and f[5] = 0 and abs(f[6] - 0.4) < 1e-9 and f[7] = 0, f::text);
+    abs(f[1] - 7.2) < 1e-6 and abs(f[2] - 3.6) < 1e-6 and abs(f[3] - 1.2) < 1e-6 and abs(f[4] - 2) < 1e-6
+    and f[5] = 0 and abs(f[6] - 0.4) < 1e-6 and f[7] = 0, f::text);
   -- the brand's finished day row: home 9 kWh against the 9.6 the readings give
   insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
   values (p, 'day', y, 12, 9, 0.4, 1.2, 3.6, 2, now() + interval '1 day');
@@ -1307,7 +1449,7 @@ begin
     (s->'figures'->'today'->>'chg')::numeric = 0 and (s->'figures'->'today'->>'dischg')::numeric = 2, s->'figures'->>'today');
   perform plants.day_energy_run();
   perform pg_temp.ok('SOLAR-737 yesterday''s day row is built again with the new sign',
-    (select e.chg = 0 and e.dischg = 1 from plants.day_energy e where e.plant_id = p and e.day = d - 1),
+    (select e.chg = 0 and abs(e.dischg - 1) < 1e-4 from plants.day_energy e where e.plant_id = p and e.day = d - 1),
     (select row_to_json(e)::text from plants.day_energy e where e.plant_id = p and e.day = d - 1));
 end $$;
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// SOLAR-739: the string check reads its 15 days from an index, not from the table. LOCAL database
+// SOLAR-739: the string check reads its 15 days from an index, not from the table; since SOLAR-790
+// from the 5-minute blocks. LOCAL database
 // only, at the newest migration (STATE_DB_URL, local-db.mjs). Ten made-up plants, two strings
 // each, 16 days of minutes written in minute order, as the poller writes them:
 //   1. every strings partition, and one made by private.ensure_day_partition now, has the covering
 //      index and vacuums early (a vacuumed page is what lets the index answer alone)
-//   2. with the days vacuumed, the function's own statement (the plant and the day bounds
-//      hidden from the planner, as inside the function) opens hardly a table row, reads at most
-//      a third of the pages it read on the old index
+//   2. the function's own statement reads the 15 days from the blocks by their key, and of the
+//      minutes opens only the day tables from the plant's midnight
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +20,9 @@ const made = [];
 // its rows, and the day tables it made
 const clean = () => {
   const r = sql(`delete from public.strings where plant_id between ${P0} and ${P0 + 9};
+    delete from plants.inverter_5m where plant_id between ${P0} and ${P0 + 9};
+    delete from plants.string_5m where plant_id between ${P0} and ${P0 + 9};
+    delete from plants.plant_5m where plant_id between ${P0} and ${P0 + 9};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -49,29 +52,27 @@ const bad = must(sql(`select coalesce(string_agg(c.relname, ', '), '') from pg_i
          or not coalesce(c.reloptions @> array['autovacuum_vacuum_scale_factor=0.02', 'autovacuum_vacuum_insert_scale_factor=0.02', 'autovacuum_vacuum_insert_threshold=200'], false))`), 'partition check');
 check(bad === '', `every strings partition, a new one too, has the covering index and vacuums early${bad ? `: not ${bad}` : ''}`);
 
-// 2. the statement itself
+// 2. the statement itself (the plant and the day bounds hidden from the planner, as inside the
+//    function): the 15 days come from the blocks by their key; of the minutes only today's day table is opened
 const def = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/public/api_string_health.sql'), 'utf8').split('$function$')[1].trim().replace(/;$/, '');
 const body = def.replace('public.my_plant(p_plant)', `${P}::bigint`).replace('public.plant_tz((select id from pl))', `'Africa/Johannesburg'::text`);
 if (!body.includes(`${P}::bigint`) || !body.includes(`'Africa/Johannesburg'`)) { console.error('the function changed shape: fix this test'); clean(); process.exit(1); }
-const read = (pre = '') => {
-  const out = must(sql(`begin; ${pre} explain (analyze, buffers, format json) ${body}; rollback;`), 'explain');
-  const root = JSON.parse(out.slice(out.indexOf('[')))[0].Plan;
-  let heap = 0;
-  (function walk(n) {
-    const on = n['Relation Name'];
-    if (on && /^strings_/.test(on) && n['Actual Loops'] > 0)
-      heap += n['Node Type'] === 'Index Only Scan' ? n['Heap Fetches'] : n['Actual Rows'] * n['Actual Loops'];
-    (n.Plans || []).forEach(walk);
-  })(root);
-  return { heap, pages: root['Shared Hit Blocks'] + root['Shared Read Blocks'] };
-};
-const now = read();
-const old = read(`do $$ declare r record; begin
-  for r in select indexrelid::regclass as i from pg_index where indrelid = 'public.strings'::regclass and pg_get_indexdef(indexrelid) like '%${COVER}' loop execute 'drop index ' || r.i; end loop; end $$;
-  create index on public.strings (plant_id, ts desc);`);
-console.log(`      pages: ${now.pages} now, ${old.pages} on the old index; table rows opened: ${now.heap} now, ${old.heap} then`);
-check(now.heap * 100 <= old.heap, 'at most 1 in 100 of the table rows is opened (a page another transaction holds is not yet vacuumed)');
-check(now.pages * 3 <= old.pages, 'at most a third of the old pages');
+must(sql(`select plants.blocks_build(${P}, (extract(epoch from now())::bigint / 86400 - ${DAYS}) * 86400, extract(epoch from now())::bigint)`), 'blocks');
+must(sql('analyze plants.string_5m'), 'analyze');
+// a few test rows are cheaper to scan whole: what is shown is that the key serves the read
+const out = must(sql(`set enable_seqscan = off; explain (analyze, format json) ${body}`), 'explain');
+// the day table holding the plant's midnight (a UTC day table; midnight in Johannesburg is 22:00 UTC the day before)
+const today = must(sql(`select 'strings_d' || to_char(to_timestamp(public.day_start_epoch_tz(public.today_tz('Africa/Johannesburg'), 'Africa/Johannesburg')) at time zone 'UTC', 'YYYYMMDD')`), 'today');
+const opened = new Set(), blockScans = [];
+(function walk(n) {
+  const on = n['Relation Name'];
+  if (on && /^strings_/.test(on) && n['Actual Loops'] > 0) opened.add(on);
+  if (on === 'string_5m') blockScans.push(n['Node Type']);
+  (n.Plans || []).forEach(walk);
+})(JSON.parse(out.slice(out.indexOf('[')))[0].Plan);
+const older = [...opened].filter((k) => k < today);
+check(older.length === 0, `no day table of the minutes before the plant's midnight is opened${older.length ? `: ${older.join(', ')}` : ''}`);
+check(blockScans.length > 0 && blockScans.every((t) => /Index|Bitmap/.test(t)), `the blocks can be read by their key (${blockScans.join(', ')})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

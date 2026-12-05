@@ -92,9 +92,13 @@ begin
     insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w, soc, source)
     values (t0 + 3600 + i * 60, p, 3000, 2000, -1400, 400, 40 + (i * 0.33), 'poller');
   end loop;
-  -- the same hour yesterday, as a finished day: the app's day row and the mail's span (SOLAR-715)
-  insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w, soc, source)
-  select ts - 86400, plant_id, pv_w, load_w, batt_w, grid_w, soc, source from public.agg_minute where plant_id = p and ts >= t0;
+  -- the same hour yesterday, as a finished day: the app's day row and the mail's span (SOLAR-715),
+  -- read by one inverter and built into blocks as a save builds them (SOLAR-790); a zero read ends the hour
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, batt_soc, carried)
+  select p, 'R23', ts - 86400, to_char(to_timestamp(ts - 86400) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1,
+         pv_w, load_w, grid_w, batt_w, soc, false from public.agg_minute where plant_id = p and ts >= t0
+  union all select p, 'R23', t0 - 86400 + 7200, to_char(to_timestamp(t0 - 86400 + 7200) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1, 0, 0, 0, 0, 59, false;
+  perform plants.blocks_build(p, t0 - 86400, t0 - 86400 + 7260);
   insert into plants.day_energy select r.* from plants.day_figures(p, d - 1) r;
   select to_jsonb(e) into app from plants.day_energy e where e.plant_id = p and e.day = d - 1;
   mail := public.period_figures(p, d - 1, d - 1);

@@ -16,7 +16,8 @@ AS $function$
 --           the day and month rows; saved and independence from those (SOLAR-795). counted: the
 --           totals from the counters. Its flows stay the rows they split (SOLAR-789)
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
---   trends  D4 (p_trends: the ones worked out before, kept between 5-minute ticks). kWh in place of
+--   trends  D4 (p_trends: week, month and year worked out before, kept between 5-minute ticks;
+--           today's at every build, SOLAR-810). kWh in place of
 --           % at 200% or more.
 --           today: so far today against yesterday up to the same plant minute; shown only when
 --           yesterday has 90% of its minutes up to now (from its 5th) from every inverter; else none.
@@ -50,11 +51,10 @@ begin
     t := null;
   end if;
 
-  -- D4
-  if p_trends is not null then
-    trs := p_trends;
-  else
-    foreach k in array array['today', 'week', 'month', 'year'] loop
+  -- D4: week, month and year are kept between 5-minute ticks (p_trends); today's is worked out at
+  -- every build, from the today it is given, so the badge compares the figure the tile shows (SOLAR-810)
+  trs := coalesce(p_trends - 'today', '{}'::jsonb);
+  foreach k in array case when p_trends is not null then array['today'] else array['today', 'week', 'month', 'year'] end loop
       e := b->'tr'->k;
       -- SOLAR-793: week, month, year compare whole finished days only, both sides: this period to
       -- yesterday against the one before to yesterday a week, a month, a year back (pz; on a day the
@@ -94,12 +94,12 @@ begin
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
       trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate));
-    end loop;
-  end if;
+  end loop;
 
   -- today as now_build has it; each period its finished days plus today. A month with no day rows
   -- yet (a fresh link) counts the larger of the brand's month row and today (mrow)
-  -- trends: kept by now_build between 5-minute ticks (its p_trends); the answer carries each in its period
+  -- trends: week, month and year kept by now_build between 5-minute ticks (its p_trends), today's
+  -- fresh; the answer carries each in its period
   out := jsonb_build_object('today', case when t is not null then t || jsonb_build_object('trend', trs->'today') end,
                             'trends', trs, 'since', b->'since');
   foreach k in array array['week', 'month', 'year', 'lifetime'] loop

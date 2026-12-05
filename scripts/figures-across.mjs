@@ -12,8 +12,8 @@
 //               lifetime; SOLAR-795)
 //   screens     both answers drawn on Overview, Solar, Home and Grid, every period: each screen
 //               shows the answer's figure, so a screen reading any other source fails (SOLAR-795)
-// --months: also a month the plant has only as the brand's month row, which the emails' span does not
-// count yet (audit item 3): off until SOLAR-790 makes the two one fallback, then on in test:state.
+// It includes a month the plant has only as the brand's month row (audit item 3, SOLAR-790): one rule
+// for it, in plants.period_figures, for the app and the emails.
 // Admin shows no energy or money figure today: a function of its that reads one fails here, so it
 // joins the comparison when it does.
 //   STATE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<port>/postgres node scripts/figures-across.mjs
@@ -34,8 +34,7 @@ fs.rmSync(path.dirname(tmp), { recursive: true });
 const helpers = fs.readFileSync(path.join(REPO, 'scripts/sql/plant-state-journey-tests.sql'), 'utf8')
   .split('-- G1: grid now')[0].replace(/^begin;$/m, '');
 const fixture = fs.readFileSync(path.join(REPO, 'scripts/sql/figures-across.sql'), 'utf8');
-const months = process.argv.includes('--months');
-const r = psql(`begin;\n${helpers}\ncreate temp table t_flags as select ${months} as months;\n${fixture}\nrollback;`, ['-At', '-F', '\t']);
+const r = psql(`begin;\n${helpers}\n${fixture}\nrollback;`, ['-At', '-F', '\t']);
 if (r.status !== 0) { console.error(r.stderr.split('\n').filter((l) => /ERROR|CONTEXT|LINE/.test(l)).join('\n') || r.stderr); process.exit(1); }
 const rows = r.stdout.split('\n').filter((l) => l.includes('\t')).map((l) => { const i = l.indexOf('\t'); return [l.slice(0, i), JSON.parse(l.slice(i + 1))]; });
 

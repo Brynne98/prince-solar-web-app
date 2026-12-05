@@ -25,6 +25,9 @@ const clean = () => {
     delete from public.plant_config where plant_id between ${P0} and ${P0 + 12};
     delete from public.plant_energy where plant_id between ${P0} and ${P0 + 12};
     delete from history.month_fetches where plant_id between ${P0} and ${P0 + 12};
+    delete from plants.inverter_5m where plant_id between ${P0} and ${P0 + 12};
+    delete from plants.string_5m where plant_id between ${P0} and ${P0 + 12};
+    delete from plants.plant_5m where plant_id between ${P0} and ${P0 + 12};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -88,7 +91,9 @@ must(sql(`
   insert into public.strings (ts, sn, no, volt_v, current_a, power_w, today_kwh, plant_id)
   select t, 'once', 1, 300, 4, 1200, 0, ${S1} from generate_series(${t0}, ${t1}, 300) t;
   insert into public.strings (ts, sn, no, volt_v, current_a, power_w, today_kwh, plant_id)
-  select t, 'again', 1, 300, 4, 1200, 0, ${S2} from generate_series(${t0}, ${t1}, 60) t;`), 'strings setup');
+  select t, 'again', 1, 300, 4, 1200, 0, ${S2} from generate_series(${t0}, ${t1}, 60) t;
+  -- the blocks, as each saved reading builds them (the string check reads them, SOLAR-790)
+  select plants.blocks_build(${S1}, ${t0}, ${now}), plants.blocks_build(${S2}, ${t0}, ${now});`), 'strings setup');
 const def = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/public/api_string_health.sql'), 'utf8').split('$function$')[1].trim().replace(/;$/, '');
 const kwh = (p) => {
   const body = def.replace('public.my_plant(p_plant)', `${p}::bigint`).replace('public.plant_tz((select id from pl))', `'${tz}'::text`);

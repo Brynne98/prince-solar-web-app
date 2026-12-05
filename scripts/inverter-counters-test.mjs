@@ -17,7 +17,7 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.agg_minute where plant_id = ${P2}; delete from private.inverters where plant_id in (${P}, ${P2}); delete from public.plant_config where plant_id in (${P}, ${P2});
+    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.agg_minute where plant_id = ${P2}; delete from plants.inverter_5m where plant_id in (${P}, ${P2}); delete from plants.plant_5m where plant_id in (${P}, ${P2}); delete from private.inverters where plant_id in (${P}, ${P2}); delete from public.plant_config where plant_id in (${P}, ${P2});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -76,6 +76,7 @@ const aLo = Number(must(sql(`select public.day_start_epoch_tz('${pa}'::date, '${
 must(sql(`set session_replication_role = replica;
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w, source)
   select ${P2}, ${aLo} + m * 60, 0, 400, 0, -400, 'invhistory' from generate_series(4, 30) m;
+  select plants.minute_blocks(${P2}, ${aLo}, ${aLo} + 1860);
   delete from private.inverters where plant_id = ${P2} and sn = 'b789';`), 'yesterday rows');
 const trBase = `jsonb_build_object('day', (to_timestamp(${at}) at time zone '${tz}')::date, 'tot', '{}'::jsonb, 'days', '[]'::jsonb,
   'tr', jsonb_build_object('today', jsonb_build_object('pa', '${pa}', 'ok', true, 'cur', jsonb_build_array(0, 0, 0), 'prev', jsonb_build_array(0, 0, 0))))`;

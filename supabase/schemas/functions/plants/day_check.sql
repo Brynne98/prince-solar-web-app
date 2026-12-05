@@ -139,7 +139,12 @@ begin
               from b left join bd using (sn)) x
   ),
   p as (
-    select case when bool_and(pw.same) then sum(k.covered_s) / (max(pw.hi) - max(pw.lo))::real else 0 end as covered, sum(k.bought_wh) / 1000 as bought, sum(k.sold_wh) / 1000 as sold
+    -- a day with a block stored summed: its grid is the brand's plant sum, not the inverters', and
+    -- the counters span it too: the plant's figures are not judged (SOLAR-790)
+    select case when bool_and(pw.same) and not exists (select 1 from plants.inverter_5m s where s.plant_id = p_plant and s.sn = ''
+                                                          and s.ts > max(pw.lo) and s.ts <= max(pw.hi))
+                then sum(k.covered_s) / (max(pw.hi) - max(pw.lo))::real else 0 end as covered,
+           sum(k.bought_wh) / 1000 as bought, sum(k.sold_wh) / 1000 as sold
       from pw join plants.plant_5m k on k.plant_id = p_plant and k.ts > pw.lo and k.ts <= pw.hi
   ),
   pl as (
@@ -173,6 +178,16 @@ begin
           union all
           -- the balance's 5% is of everything that came in by the counters
           select pl.*, (select sum(pv) + sum(batt_out) + coalesce(sum(gin), 0) * scale from t) from pl) x;
+  -- the spans against the evidence (SOLAR-790): an inverter's blocks with time covered outside
+  -- every span of its own mean a writer missed it (plants.block_inverters would leave it out)
+  insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, days, flagged)
+  select p_plant, p_day, k.sn, 'spans', count(*), 0, null, 1, true
+    from plants.inverter_5m k
+   where k.plant_id = p_plant and k.sn <> '' and k.covered_s > 0 and k.ts >= d0 and k.ts < d1
+     and not exists (select 1 from plants.inverter_spans s
+                      where s.plant_id = p_plant and s.sn = k.sn and s.from_ts <= k.ts
+                        and k.ts <= s.last_ts + 2 * 86400)
+   group by k.sn;
   select count(*) into n from plants.day_checks where plant_id = p_plant and day = p_day and flagged;
   -- the admin alarm follows the newest day checked; a plant that never failed gets no row
   if not exists (select 1 from plants.day_checks where plant_id = p_plant and day > p_day)

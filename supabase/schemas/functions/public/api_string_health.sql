@@ -11,35 +11,26 @@ AS $function$
            extract(epoch from now())::bigint as nw
   ),
   w as (select greatest((select nw from t) - (select t0 from t), 60) as len),
-  hold as materialized (select h.sn, h.hold_s from private.hold_s((select id from pl), (select nw from t), 'live') h),
   days as (
     select g as k, public.day_start_epoch_tz(public.today_tz((select tz from z)) - g, (select tz from z)) as d0
       from generate_series(0, 14) g
   ),
   used as (
-    select st.sn, st.no
-      from public.strings st
-     where st.plant_id = (select id from pl)
-       and st.ts >= (select d0 from days where k = 14)
-       and st.power_w >= 50
-     group by st.sn, st.no
+    select b.sn, b.no
+      from plants.string_5m b
+     where b.plant_id = (select id from pl)
+       and b.ts >= (select d0 from days where k = 14)
+       and b.max_w >= 50
+     group by b.sn, b.no
   ),
   s as (
-    select d.k, x.sn, x.no, x.kwh
+    -- each day's kWh to the same time of day as now, from the 5-minute blocks (SOLAR-790): a past
+    -- day's block that time falls in counts for its part up to it, as today's open block does
+    select d.k, b.sn, b.no, sum(b.wh * case when d.k = 0 then 1.0 else least(1.0, (d.d0 + (select len from w) - b.ts) / 300.0) end) / 1000.0 as kwh
       from days d
-      cross join lateral (
-        -- a row holds until the next one, at most its inverter's usual upload gap (upload_hold):
-        -- a logger uploading every 5 or 10 minutes leaves a row that often, so a row is not a minute (SOLAR-785)
-        select y.sn, y.no, sum(greatest(y.power_w, 0) * y.held) / 3600000.0 as kwh
-          from (select st.sn, st.no, st.power_w,
-                       least(coalesce(lead(st.ts) over (partition by st.sn, st.no order by st.ts), d.d0 + (select len from w)) - st.ts,
-                             coalesce((select h.hold_s from hold h where h.sn = st.sn), 360)) as held
-                  from public.strings st
-                 where st.plant_id = (select id from pl)
-                   and st.ts >= d.d0 and st.ts < d.d0 + (select len from w)) y
-         group by y.sn, y.no
-      ) x
-      join used u on u.sn = x.sn and u.no = x.no
+      join plants.string_5m b on b.plant_id = (select id from pl) and b.ts >= d.d0 and b.ts < d.d0 + (select len from w)
+      join used u on u.sn = b.sn and u.no = b.no
+     group by d.k, b.sn, b.no
   ),
   tot as (
     select k, sn, kwh,

@@ -6,9 +6,9 @@ CREATE OR REPLACE FUNCTION plants.now_base(p_plant bigint, p_day date)
 AS $function$
 -- SOLAR-715: what a plant's figures need from the days before p_day, worked out once a day and
 -- again when its rows change (v: plants.base_version). plants.now_figures adds today.
---   tot   week, month, year, lifetime: the 6 totals and 7 flows of the finished days. Each month
---         before this one counts its day rows when every day has figures, else the brand's month
---         row when there is one, else the day rows it has. This month counts its day rows.
+--   tot   week, month, year, lifetime: the 6 totals and 7 flows of the finished days, a month at a
+--         time through plants.period_figures (a whole month with a day missing counts the brand's
+--         month row when there is one). This month counts its day rows.
 --   mrow  this month's brand row when no day of this month before today has figures (a fresh
 --         link): the month then shows the larger of it and today, as before
 --   tr    today's trend's matching day (pa): yesterday. Week, month and year need nothing from here
@@ -33,14 +33,9 @@ begin
             union select date_trunc('month', e.day)::date from plants.day_energy e where e.plant_id = p_plant and e.day < m0
             union select pe.period from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'month' and pe.period < m0 and pe.pv_kwh is not null) m),
   rows as materialized (
-    select s.a, s.wk, case when pe.period is not null and f.n < s.z - s.a
-                           then array[pe.pv_kwh, coalesce(pe.load_kwh, 0), coalesce(pe.imp_kwh, 0), coalesce(pe.exp_kwh, 0),
-                                      coalesce(pe.chg_kwh, 0), coalesce(pe.dischg_kwh, 0), 0, 0, 0, 0, 0, 0, 0]
-                           else array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f end as x
+    select s.a, s.wk, array[f.pv, f.load, f.imp, f.exp, f.chg, f.dischg] || f.f as x
       from spans s
-      cross join lateral plants.period_figures(p_plant, s.a, s.z - 1) f
-      left join public.plant_energy pe on pe.plant_id = p_plant and pe.bucket = 'month' and pe.period = s.a and pe.pv_kwh is not null
-                                      and not s.wk and s.a < m0)
+      cross join lateral plants.period_figures(p_plant, s.a, s.z - 1) f)
   select (select jsonb_object_agg(q.k, q.s) from (
             select p.k, (select jsonb_agg(u.v order by u.i) from (
                      select i, sum(r.x[i]) as v from rows r, generate_series(1, 13) i where r.wk = (p.k = 'week') and r.a >= p.a group by i) u) as s

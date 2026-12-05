@@ -16,18 +16,18 @@ begin
   -- that commits while they are read leaves a stamp that differs, and the day is built again (SOLAR-737)
   r.sign_at := (select pc.batt_sign_updated_at from public.plant_config pc where pc.plant_id = p_plant);
   r.src_refill := (select max(x.closed_at) from history.days x where x.plant = p_plant and x.day = p_day and x.kind = 'minutes' and x.status <> 'queued');
-  -- the brand's finished day row (synced after the day ended); else, within the fortnight before
-  -- today, the minute rows' totals; else none
+  -- the brand's finished day row (synced after the day ended); else the day's 5-minute blocks
+  -- (SOLAR-790: kept for good, so no longer only within the fortnight)
   select * into b from public.plant_energy pe where pe.plant_id = p_plant and pe.bucket = 'day' and pe.period = p_day and pe.pv_kwh is not null;
   r.src_synced := b.synced_at;
   r.final := plants.day_final(b.synced_at, to_timestamp(public.day_start_epoch_tz(p_day + 1, tz)));
   if r.final then
     r.pv := b.pv_kwh; r.load := b.load_kwh; r.imp := b.imp_kwh; r.exp := b.exp_kwh; r.chg := b.chg_kwh; r.dischg := b.dischg_kwh;
-  elsif p_day >= (now() at time zone tz)::date - 14 then
+  else
     select s.pv::numeric / 60000.0, s.load::numeric / 60000.0, s.imp::numeric / 60000.0,
            s.exp::numeric / 60000.0, s.chg::numeric / 60000.0, s.dischg::numeric / 60000.0
       into r.pv, r.load, r.imp, r.exp, r.chg, r.dischg
-      from plants.minute_sums(p_plant, public.day_start_epoch_tz(p_day, tz), public.day_start_epoch_tz(p_day + 1, tz)) s;
+      from plants.block_sums(p_plant, public.day_start_epoch_tz(p_day, tz), public.day_start_epoch_tz(p_day + 1, tz)) s;
   end if;
   select * into h from plants.day_has(p_plant);
   r.has_batt := h.batt; r.has_grid := h.grid;

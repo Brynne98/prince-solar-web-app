@@ -64,7 +64,7 @@ const clean = () => {
     delete from public.readings where plant_id in (${ids}); delete from public.strings where plant_id in (${ids});
     delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
     delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
-    delete from plants.day_checks where plant_id in (${ids}); delete from plants.inverter_holds where plant_id in (${ids});
+    delete from plants.day_checks where plant_id in (${ids}); delete from plants.inverter_holds where plant_id in (${ids}); delete from plants.inverter_spans where plant_id in (${ids});
     delete from private.job_checks where name in (${PLANTS.map((p) => `'reading:${p}'`).join(',')});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -86,7 +86,9 @@ const rd = (plant, sn, ts, f = {}) => {
 const putReadings = (rows) => rows.length && must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, load_w, grid_w, batt_power_w, batt_w, batt_soc, grid_volt_v, grid_volt_l2_v, grid_volt_l3_v, device_time, carried) values ${rows.join(',')}`), 'readings');
 // the holds as the hourly job (private.holds_refresh) would have stored them by the end of what is built
 const holds = (plant, to) => `select private.holds_refresh(${plant}, least((${to} + 1800) - (${to} + 1800) % 300 + 300, extract(epoch from now())::bigint));`;
-const build = (plant, from, to) => must(sql(`${holds(plant, to)} select plants.blocks_build(${plant}, ${from}, ${to})`), 'build').split('\n').at(-1);
+// the fixtures go in with the triggers off: the plant's inverter spans as the triggers would have written them (SOLAR-790)
+const spans = (plant) => `select count(plants.spans_seen(e.plant_id, e.sn, e.from_ts, e.last_ts)) from (select * from plants.spans_evidence(${plant}) order by sn, from_ts) e;`;
+const build = (plant, from, to) => must(sql(`${holds(plant, to)} ${spans(plant)} select plants.blocks_build(${plant}, ${from}, ${to})`), 'build').split('\n').at(-1);
 const blocks = (plant, sn) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.inverter_5m b where plant_id = ${plant} and sn = '${sn}'`), 'blocks'));
 const pblocks = (plant) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.plant_5m b where plant_id = ${plant}`), 'plant blocks'));
 const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
@@ -391,7 +393,7 @@ if (must(sql(`select prosrc ~ 'pg_input_is_valid|device_ts' from pg_proc where p
   console.log('skip  23. upload_hold does not check its upload times yet');
 } else {
   putReadings([rd(P + 22, 'b790d2', H, { pv_w: 600, device_time: '0000-00-00 00:00:00' }), rd(P + 22, 'b790d2', H + 60, { pv_w: 600 })]);
-  const r = sql(`${holds(P + 22, H + 61)} select plants.blocks_build(${P + 22}, ${H}, ${H + 61})`);
+  const r = sql(`${holds(P + 22, H + 61)} ${spans(P + 22)} select plants.blocks_build(${P + 22}, ${H}, ${H + 61})`);
   check(r.status === 0 && blocks(P + 22, 'b790d2').length > 0, '23. an upload time that is no date: built, read by its read time', r.stderr);
 }
 
@@ -423,7 +425,7 @@ if (must(sql(`select prosrc ~ 'pg_input_is_valid|device_ts' from pg_proc where p
   putReadings([...Array.from({ length: 50 }, (_, i) => rd(P + 25, 'b790s26', H - (50 - i) * 300, { pv_w: 0 })),
     ...Array.from({ length: 13 }, (_, i) => rd(P + 25, 'b790s26', H + i * 300, { pv_w: 1200 }))]);
   must(sql(`insert into plants.inverter_holds (plant_id, sn, live_s, history_s, live_n) values (${P + 25}, 'b790s26', 120, 360, 900)`), 'stored hold');
-  must(sql(`select plants.blocks_build(${P + 25}, ${H}, ${H + 3601})`), 'build');
+  must(sql(`${spans(P + 25)} select plants.blocks_build(${P + 25}, ${H}, ${H + 3601})`), 'build');
   const b = blocks(P + 25, 'b790s26').filter((x) => x.ts >= H && x.ts < H + 3600);
   check(sum(b, 'covered_s') === 3600 && near(sum(b, 'pv_wh'), 1200, 1),
     '26. a past hour of 5-minute uploads: the hold as of then (whole hour), not today\'s 120 s', [sum(b, 'covered_s'), sum(b, 'pv_wh')]);
@@ -640,14 +642,15 @@ const dayCheck = (plant) => {
   check(!/:bought=/.test(got) && /b790s44x:load=/.test(got), '44. different boundary blocks: the plant\'s grid not judged, each inverter still is', got);
 }
 
-// 45. A reads 230 V each minute 10:00-10:10; B (not listed) read once at 09:20, and has a string row at 10:01
+// 45. A reads 230 V each minute 10:00-10:10; B last read 2 days and an hour before (removed: it counts 2 days
+// past its last reading, SOLAR-790), and has a string row at 10:01
 {
-  putReadings([...Array.from({ length: 11 }, (_, i) => rd(P + 45, 'b790s45a', H + i * 60, { grid_w: 100, grid_volt_v: 230 })),
-    rd(P + 45, 'b790s45b', H - 2400, { grid_w: 100 })]);
+  putReadings(Array.from({ length: 11 }, (_, i) => rd(P + 45, 'b790s45a', H + i * 60, { grid_w: 100, grid_volt_v: 230 })));
+  must(sql(`select plants.spans_seen(${P + 45}, 'b790s45b', ${H - 2 * 86400 - 3600}, ${H - 2 * 86400 - 3600})`), 'old span');
   must(sql(`set session_replication_role = replica; insert into public.strings (ts, sn, no, plant_id, volt_v, current_a, power_w) values (${H + 60}, 'b790s45b', 1, ${P + 45}, 300, 1, 300)`), 'string');
   build(P + 45, H, H + 601);
   const p = pblocks(P + 45).find((x) => x.ts === H) || {};
-  check(p.covered_s === 300, '45. an inverter held out before the window does not stop the plant counting', p.covered_s);
+  check(p.covered_s === 300, '45. an inverter removed over 2 days before does not stop the plant counting', p.covered_s);
 }
 
 clean();

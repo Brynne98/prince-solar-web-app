@@ -327,6 +327,7 @@
    "part": "history",
    "writers": [
     "supabase/schemas/functions/plants/blocks_build.sql",
+    "supabase/schemas/functions/plants/minute_blocks.sql",
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
@@ -335,6 +336,14 @@
    "writers": [
     "supabase/schemas/functions/private/history_delete_run.sql",
     "supabase/schemas/functions/private/holds_refresh.sql"
+   ]
+  },
+  "plants.inverter_spans": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/plants/spans_listed.sql",
+    "supabase/schemas/functions/plants/spans_seen.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
   "plants.login_events": {
@@ -383,6 +392,7 @@
    "part": "history",
    "writers": [
     "supabase/schemas/functions/plants/blocks_build.sql",
+    "supabase/schemas/functions/plants/minute_blocks.sql",
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },

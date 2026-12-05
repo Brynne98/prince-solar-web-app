@@ -42,7 +42,14 @@ begin
   sgn := extract(epoch from c.batt_sign_updated_at)::text;
   n.plant := p_plant;
   n.built_at := p_at;
-  select max(a.ts) into last_ts from public.agg_minute a where a.plant_id = p_plant;
+  -- the newest saved minute (SOLAR-790: the readings; the minute rows go): in the last 2 days, from
+  -- the (plant_id, ts) index's top (between and the order by on purpose, as plants.has_reading);
+  -- none there: the last answer's, else the newest block's (readings are kept ~8 days, blocks for good)
+  select r.ts into last_ts from public.readings r
+   where r.plant_id between p_plant and p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
+   order by r.plant_id, r.ts desc limit 1;
+  last_ts := coalesce(last_ts, case when (o.answer->>'lastTs')::bigint <= now_s then (o.answer->>'lastTs')::bigint end,
+                      (select max(k.ts) from plants.inverter_5m k where k.plant_id = p_plant and k.ts <= now_s and k.covered_s > 0));
 
   -- R1: each known inverter by its own uploads: when we first saw each new device time. One
   -- with no row in 2 days is a ghost (replaced, removed) and not listed (SOLAR-555).
@@ -249,20 +256,28 @@ begin
     if to_empty is not null or to_full is not null then due := least(due, fresh + 181); end if;
   end if;
 
-  -- D1, D2, D3: today from the minute data, from minute 1; none before the day's first reading
-  -- The sums up to 10 min ago are kept (n.sums) and grow by the minutes since; the last 10 min are
-  -- summed each time, as a minute can still change there. What sums the whole day again: a new day
-  -- (or the same one in another time zone), another battery sign decision, or minutes that changed behind them (p_full: plants.now_banked,
-  -- a refill's end).
+  -- D1, D2, D3: today from the 5-minute blocks (SOLAR-790), from the day's first; none before it.
+  -- The sums of the blocks that start over 35 min ago are kept (n.sums) and grow by the blocks since;
+  -- the newer ones are summed each time: the open block is the builder's, to the latest reading, and
+  -- an upload can date its reading up to 30 min back (plants.blocks_build), changing the ones before. What sums the whole day again: a new day (or the
+  -- same one in another time zone), another battery sign decision, or blocks that changed behind
+  -- them (built again since the last build; p_full: plants.now_banked, a refill's end).
   newday := o.answer->>'day' is distinct from d::text or (o.answer->>'dayStart')::bigint is distinct from lo;
-  cut := greatest(lo, (now_s / 60) * 60 - 600);
-  again := p_full or newday or o.sums->>'sign' is distinct from sgn or coalesce((o.sums->>'upto')::bigint > cut, true);
+  cut := greatest(lo, (now_s / 300) * 300 - 2100);
+  again := p_full or newday or o.sums->>'sign' is distinct from sgn or coalesce((o.sums->>'upto')::bigint > cut, true)
+           -- a block behind the kept sums built again since the last build (a refill's day, the nightly
+           -- rebuild, a late upload): whatever rebuilt it (SOLAR-790). A block's time is its build's
+           -- start, and a build may commit after this one read: 2 minutes back covers a build (each
+           -- commits within the minute), and stays under the 5 minutes between the poll's last build
+           -- of a block (30 min back) and its kept sum (35 min back)
+           or exists (select 1 from plants.inverter_5m k where k.plant_id = p_plant and k.ts >= lo
+                         and k.ts < (o.sums->>'upto')::bigint and k.built_at > o.built_at - interval '2 minutes');
   kept := case when not again then o.sums end;
   select to_jsonb(s) || jsonb_build_object('day', d, 'upto', cut, 'sign', sgn) into n.sums
-    from plants.minute_sums(p_plant, coalesce((kept->>'upto')::bigint, lo), cut, kept) s;
+    from plants.block_sums(p_plant, coalesce((kept->>'upto')::bigint, lo), cut, kept) s;
   select s.k, coalesce(s.pv, 0) / 60000 as pv, coalesce(s.load, 0) / 60000 as load, coalesce(s.imp, 0) / 60000 as imp,
          coalesce(s.exp, 0) / 60000 as exp, coalesce(s.chg, 0) / 60000 as chg, coalesce(s.dischg, 0) / 60000 as dischg
-    into t from plants.minute_sums(p_plant, cut, nxt, n.sums) s;
+    into t from plants.block_sums(p_plant, cut, nxt, n.sums) s;
   -- SOLAR-789: battery in and out today are the inverters' own day counters, summed per inverter as
   -- the finished days are; the minutes' plant sum nets two inverters charging and discharging at once
   select * into ic from plants.inverter_counters(p_plant, lo);
@@ -270,7 +285,7 @@ begin
   -- D4: every 5 min, and at once on a new day, whoever builds it, so no minute shows today's figures
   -- with yesterday's trends; a reader's save leaves the 5-minute ones to the job (p_trends)
   tick := newday or o.trends_at is null or (p_trends and extract(epoch from o.trends_at) < slot);
-  -- SOLAR-715: today's flows from the day's 5-minute readings, with the trends and whenever the sums
+  -- SOLAR-715: today's flows from the day's 5-minute blocks, with the trends and whenever the sums
   -- are made again, brought down to today's totals at each build as a past day's are (day_split)
   n.flows := case when again or tick then jsonb_build_object('f', coalesce(plants.day_flows_raw(p_plant, d), '{}')) else o.flows end;
   if t.k > 0 then
@@ -313,12 +328,22 @@ begin
                             order by g.from_ts), '[]'::jsonb)
     into gaps
     from private.gaps g
+    cross join lateral (select g.from_ts - g.from_ts % 60 + 60 as h_lo, g.to_ts - g.to_ts % 60 as h_hi) w
     cross join lateral (
       -- lost: the day's refill is over and the hole is still empty, so the brand had nothing for it
       select case when exists (select 1 from history.days x where x.plant = p_plant and x.day = d and x.kind = 'minutes' and x.status = 'queued') then 'fetching'
                   when exists (select 1 from history.days x where x.plant = p_plant and x.day = d and x.kind = 'minutes' and x.why = 'gap'
                                   and x.status in ('done', 'given_up'))
-                   and not exists (select 1 from public.agg_minute a where a.plant_id = p_plant and a.ts > g.from_ts and a.ts < g.to_ts)
+                   -- nothing inside the hole: no reading, no history sample, no summed block with more
+                   -- seconds than its time outside the hole (an inverter block's would count the reading
+                   -- before the hole held into it)
+                   and not exists (select 1 from public.readings r where r.plant_id = p_plant and r.ts > g.from_ts and r.ts < g.to_ts)
+                   and not exists (select 1 from public.inverter_history h where h.plant_id = p_plant and h.ts > g.from_ts and h.ts < g.to_ts
+                                      and (h.pv_w is not null or h.load_w is not null or h.grid_w is not null or h.batt_w is not null))
+                   -- (the hole's minutes: after the one read before it, up to the one read after it)
+                   and not exists (select 1 from plants.inverter_5m k where k.plant_id = p_plant and k.sn = ''
+                                      and k.ts > w.h_lo - 300 and k.ts < w.h_hi
+                                      and k.covered_s > 300 - greatest(0, least(k.ts + 300, w.h_hi) - greatest(k.ts, w.h_lo)))
                   then 'lost' end as state) s
    where g.plant_id = p_plant and g.to_ts > lo and g.from_ts < nxt and s.state is not null;
   if fetching then due := least(due, now_s + 60); end if;

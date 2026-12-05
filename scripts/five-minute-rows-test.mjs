@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // SOLAR-785: a row is not a minute. Loggers upload every 1, 2, 5, 10 minutes or other, and leave a
-// strings row that often; a 5-minute slot of agg_minute can hold fewer than 5 minutes. LOCAL
+// strings row that often; a 5-minute block can cover fewer than 5 minutes. LOCAL
 // database only, at the newest migration (STATE_DB_URL, local-db.mjs). One made-up plant with four
 // inverters uploading every 1, 2, 5 and 10 minutes (their readings' device times say so):
-//   1. the string check's kWh: each inverter's string at 1,200 W counts each row for the time to the
-//      next one, at most its hold (95th-percentile gap x 1.25, 120-900 s), so each reads 1.2 kW x the hours
-//   2. the day's flows: a slot with 2 minutes at 1,000 W counts 2 minutes, not 5
+//   1. the string check's kWh (from the blocks): each inverter's string at 1,200 W counts each row for
+//      the time to the next one, at most its hold (95th-percentile gap x 1.25, 120-900 s), so each reads 1.2 kW x the hours
+//   2. the day's flows: a block covering 2 minutes at 1,000 W counts 2 minutes, not 5 (SOLAR-790: from the blocks)
 //   3. Equipment's inverter list: the newest reading is a minute with no strings row (a skipped
 //      upload); each inverter's strings of its last upload still show
 //   4. a 10-minute logger's strings 8 min old still show; 20 min old (over its hold) don't
@@ -24,6 +24,8 @@ const clean = () => {
     delete from public.strings where plant_id = ${P}; delete from public.readings where plant_id = ${P};
     delete from public.agg_minute where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
     delete from plants.inverter_holds where plant_id = ${P};
+    delete from plants.inverter_5m where plant_id = ${P}; delete from plants.string_5m where plant_id = ${P};
+    delete from plants.plant_5m where plant_id = ${P};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -55,9 +57,12 @@ must(sql(`
   insert into public.readings (ts, sn, plant_id, pv_w, device_time)
   select m, '${SN}-' || c, ${P}, 1200, to_char(to_timestamp(${h0} + (m - ${h0}) / (c * 60) * (c * 60)) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
     from unnest(array[${PACES}]) c, generate_series(${h0}, ${nowMin}, 60) m;
-  -- yesterday 10:00: one slot with 2 minutes, the next with all 5, all solar going to the home
-  insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w)
-  select ${t0} - 14 * 3600 + m * 60, ${P}, 1000, 1000, 0, 0 from unnest(array[0, 1, 5, 6, 7, 8, 9]) m;`), 'setup');
+  -- yesterday 10:00: a block covering 2 minutes, the next all 5, 1,000 W, all solar going to the home
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh, batt_pos_wh, batt_neg_wh, voted_s, grid_off_s)
+  values (${P}, ${t0} - 14 * 3600, '${SN}-1', 120, 120, 1000 * 2 / 60.0, 1000 * 2 / 60.0, 0, 0, 0, 0, 0, 0),
+         (${P}, ${t0} - 14 * 3600 + 300, '${SN}-1', 300, 300, 1000 * 5 / 60.0, 1000 * 5 / 60.0, 0, 0, 0, 0, 0, 0);
+  insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s)
+  values (${P}, ${t0} - 14 * 3600, 120, 0, 0, 0, 0), (${P}, ${t0} - 14 * 3600 + 300, 300, 0, 0, 0, 0);`), 'setup');
 
 // two older readings with an impossible upload time (they fit the pattern): skipped, nothing throws
 must(sql(`set session_replication_role = replica;
@@ -65,7 +70,9 @@ must(sql(`set session_replication_role = replica;
   update public.readings set device_time = '0000-00-00 00:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3540;
   update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(2)}' and ts = ${nowMin};
   -- the holds as the hourly job stores them (SOLAR-790)
-  select private.holds_refresh(${P});`), 'bad times');
+  select private.holds_refresh(${P});
+  -- the blocks, as each saved reading builds them (SOLAR-790: the string check reads them)
+  select plants.blocks_build(${P}, ${t0} - 1800, ${now});`), 'bad times');
 check(must(sql(`select coalesce(private.device_ts('2026-02-30 10:00:00')::text, 'null') || ' ' || coalesce(private.device_ts('0000-00-00 00:00:00')::text, 'null') || ' ' || private.device_ts('2026-12-05 01:02:03')`), 'device_ts')
   === 'null null 2026-12-05 01:02:03', 'device_ts: impossible times are null, a real one reads');
 

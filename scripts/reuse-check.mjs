@@ -398,7 +398,12 @@ for (const f of fs.readdirSync(PUB).filter(f => f.endsWith('.html')))
   const { scan } = await import('./owners-check.mjs');
   const OLD = ['public.agg_minute', 'public.agg_5m', 'public.readings_5m', 'public.inverter_history_5m', 'public.strings_5m', 'public.plant_energy'];
   for (const [f, { reads }] of scan()) {
-    if (f.endsWith('/plants/blocks_build.sql') || ![...reads].some(t => /^plants\.\w+_5m$/.test(t))) continue;
+    const allowed = [
+      '/plants/blocks_build.sql',   // the builder: makes the blocks from the raw readings
+      '/plants/minute_blocks.sql',  // the builder for the plant feed's minutes: must read them raw
+      '/plants/past_days.sql',      // a cross-check against the brand's day rows: its second source is the point
+    ];  // any other reader of the blocks and plant_energy (or an old table) fails
+    if (allowed.some(a => f.endsWith(a)) || ![...reads].some(t => /^plants\.\w+_5m$/.test(t))) continue;
     for (const t of OLD) if (reads.has(t)) problems.push(`${f} reads the 5-minute blocks and ${t} too: read the blocks only`);
   }
 }
