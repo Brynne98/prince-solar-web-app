@@ -503,7 +503,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
             {isTemp && hasV && (
               <defs>
                 {/* red above the server's hot limits (api_inverter_history hot, SOLAR-794) */}
-                {shown.flatMap((inv, k) => /** @type {[string, number][]} */ ([['ac', inv.hot.ac], ['dc', inv.hot.dc]]).map(([kind, lim]) => (
+                {shown.flatMap((inv, k) => /** @type {[string, number][]} */ (inv.hot ? [['ac', inv.hot.ac], ['dc', inv.hot.dc]] : []).map(([kind, lim]) => (
                   <linearGradient key={kind + k} id={gradId + kind + k} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={y(lim)} y2={y(lim - 20)}>
                     <stop offset="0" style={{ stopColor: 'var(--bad)' }} />
                     <stop offset="0.5" style={{ stopColor: HEAT_WARM }} />
@@ -530,8 +530,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
               const c = color(k);
               return isTemp ? (
                 <g key={inv.sn}>
-                  {!inv.dcFlat && <path d={line(inv.points, 'dc', y)} fill="none" stroke={`url(#${gradId}dc${k})`} strokeWidth="1" strokeOpacity="0.8" strokeDasharray="3 3" />}
-                  <path d={line(inv.points, 'ac', y)} fill="none" stroke={`url(#${gradId}ac${k})`} strokeWidth="1.4" strokeLinejoin="round" />
+                  {!inv.dcFlat && <path d={line(inv.points, 'dc', y)} fill="none" stroke={`url(#${gradId}dc${k}) ${color(k)}`} strokeWidth="1" strokeOpacity="0.8" strokeDasharray="3 3" />}
+                  <path d={line(inv.points, 'ac', y)} fill="none" stroke={`url(#${gradId}ac${k}) ${color(k)}`} strokeWidth="1.4" strokeLinejoin="round" />
                 </g>
               ) : (
                 <g key={inv.sn}>
