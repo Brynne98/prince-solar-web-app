@@ -53,8 +53,8 @@ const badge = (t) => (!t || t.none ? 'none' : ['pv', 'load', 'imp'].map((k) => {
   return k + ':' + x.as + (Math.abs(v) < 0.05 && x.as === 'pct' ? '0' : Math.abs(v) < (x.as === 'delta' ? 10 : 1) ? (Math.sign(v) * Math.abs(v)).toFixed(1) : Math.round(v));
 }).join(' '));
 
-const plants = q(`select n.plant, n.answer->>'tz' as tz, n.answer->>'day' as today, n.answer->'today' as td,
-                         n.answer->'figures' as fig, n.answer->'trends' as trends, extract(epoch from n.trends_at)::bigint as tat,
+const plants = q(`select n.plant, n.answer->>'tz' as tz, n.answer->>'day' as today, n.answer->'figures'->'today' as td,
+                         n.answer->'figures' as fig, n.trends, extract(epoch from n.trends_at)::bigint as tat,
                          c.tariff_import as rate
                     from plants.now n left join public.plant_config c on c.plant_id = n.plant
                    order by 1`);

@@ -495,4 +495,8 @@ begin
 end $function$;
 ;
 
+-- every plant's answer built again at the job's next run, in the new shape: a quiet, paused or refused
+-- plant otherwise keeps the old one until its own next build, up to a day away
+update plants.now set due_at = least(due_at, now());
+
 commit;
