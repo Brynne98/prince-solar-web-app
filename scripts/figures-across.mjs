@@ -4,7 +4,7 @@
 // Each figure is printed as each place prints it (figures.ts energyParts, moneyText and pctParts, one
 // set for the app and the emails since SOLAR-794), read back to a number, and compared.
 //   yesterday   the app's today at 23:59:59, the app's day row after midnight, the emails' day and
-//               span of one day, and the export's minutes summed
+//               span of one day; the export's kWh columns added up, to the app's day within their rounding
 //   week, month, year   the app's period after midnight against the emails' span to yesterday
 //   lifetime    the app's after midnight against the inverters' own counters, each where every
 //               inverter has one, else the emails' span from the first day (the emails show no
@@ -96,9 +96,19 @@ plants.forEach((pl, i) => {
   const row = (mid.figures?.days ?? []).find((d) => d[0] === y);
   const eday = (email.days ?? []).find((d) => d.period === y);
   const sums = { pv: 0, load: 0, imp: 0 };
-  for (const line of csv.split('\n').slice(1).filter((l) => l.startsWith(y))) {
-    const c = line.split(',').map(Number);
-    sums.pv += c[1] / 60000; sums.load += c[2] / 60000; sums.imp += c[3] / 60000;
+  // the file asked for is yesterday alone: every row on that day, 12 cells, the energy ones numbers
+  const [head, ...lines] = csv.replace(/\n$/, '').split('\n');
+  const HEAD = 'Time,Solar (W),Solar (kWh),Home (W),Home (kWh),From grid (W),From grid (kWh),Battery charging (W),Battery charging (kWh),Battery discharging (W),Battery discharging (kWh),Battery (%)';
+  if (head !== HEAD) { bad++; console.error(`DIFFERENT  ${who}: export header ${head}`); }
+  let last = '';   // times strictly rising: one row per block
+  for (const line of lines) {
+    const c = line.split(',');
+    const num = (v) => v === '' || Number.isFinite(Number(v));   // a blank: that part not read in the block
+    if (c.length !== 12 || !c[0].startsWith(y) || !(c[0] > last) || [1, 2, 3, 4, 5, 6].some((k) => c[k] === '') || !c.slice(1).every(num)) {
+      bad++; console.error(`DIFFERENT  ${who}: export row ${line}`); continue;
+    }
+    last = c[0];
+    sums.pv += Number(c[2]); sums.load += Number(c[4]); sums.imp += Number(c[6]);   // the kWh columns, added up as an owner would
   }
   if (late.day !== y) { bad++; console.error(`${who}: the 23:59:59 build is on ${late.day}, not ${y}`); }
   same(`${who}, yesterday`, {
@@ -109,8 +119,14 @@ plants.forEach((pl, i) => {
     'app today at 23:59:59': kwhOnly(app(late.figures?.today)),
     'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
     'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
-    export: { pv: kwh(sums.pv), load: kwh(sums.load), imp: kwh(sums.imp) },
   });
+  // the export's kWh columns add up to the day's figure, within 0.0001 kWh (the rows are steps in a rounded running total) and the 0.005 of the answer's two decimals:
+  // rounded again to the app's tenth, a sum on a .x5 edge can land on either side
+  n++;
+  for (const k of ['pv', 'load', 'imp']) {
+    const want = late.figures?.today?.[k], off = Math.abs(sums[k] - want);
+    if (want == null || !lines.length || !(off <= 0.0051 + 1e-9)) { bad++; console.error(`DIFFERENT  ${who}, yesterday's ${k}: export adds up to ${sums[k].toFixed(3)} kWh in ${lines.length} rows, the app has ${want}`); }
+  }
   for (const k of ['week', 'month', 'year', 'lifetime']) {
     const a = app(mid.figures?.[k]);
     if (k !== 'lifetime') same(`${who}, ${k}`, { 'app after midnight': a, 'emails, to yesterday': mail(email[k]) });

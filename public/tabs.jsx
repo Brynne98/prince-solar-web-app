@@ -535,7 +535,7 @@ const WIW_INFO = {
   // the inverters' own use is the gap to the Home, Solar and battery figures (SOLAR-675)
   solar: 'Solar goes to the house first, then the battery, then the grid. The inverters use some energy themselves, so this can differ from Home and the battery figures.',
   home: 'The house uses solar first, then the battery, then the grid. The inverters use some energy themselves, so this can differ from Solar and the battery figures.',
-  grid: 'Imported power goes to the house first, then the battery. Power sent out came from solar first, then the battery. Worked out from readings every 5 minutes, so it can come in a little under Today.',
+  grid: 'Imported power goes to the house first, then the battery. Power sent out came from solar first, then the battery. Worked out from the readings, so it can come in a little under Today.',
 };
 // Where a day's energy went or came from (SOLAR-332): a hollow pie of its parts
 // ([name, kWh, colour]) with their sum in the middle, and each part's kWh beside it.
@@ -2855,7 +2855,7 @@ function DownloadSection({ plants, plantId, ready }) {
   );
   const yearTo = shiftDate(from, 365);
   return (
-    <SettingsSection id="download" title="Your data" note="A CSV file. Every minute for the last 31 days, every 5 minutes before that.">
+    <SettingsSection id="download" title="Your data" note="A CSV file of your plant's readings.">
       <div className="dl-row">
         {plants.length > 1 && (
           <div className="dl-field dl-plant">
