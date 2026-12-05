@@ -7,7 +7,7 @@ import React from 'react';
 import { plantNow } from './data.jsx';
 import { plantDateStr, plantTime } from './plant-day.mjs';
 import { minutesText } from '../supabase/functions/_shared/text.ts';
-import { energyParts } from '../supabase/functions/_shared/figures.ts';
+import { energyParts, moneyText, moneySymbol as figMoneySymbol } from '../supabase/functions/_shared/figures.ts';
 const COLORS = {
   pv: 'var(--pv)', // solar green
   batt: 'var(--batt)', // battery purple
@@ -69,49 +69,12 @@ const plantLabel = (p) => p.name || p.plant_name || 'Plant ' + (p.id ?? p.plant_
 const fmtEnergyParts = (k) => energyParts(k);
 const fmtKwh = (k) => (k == null || isNaN(k) ? '—' : energyParts(k).join(' '));
 const fmtEnergySmart = fmtKwh;
-// Money in the plant's currency. Intl handles symbol, placement and decimals for
-// any ISO code, so a UK plant shows £ and an Irish one € with nothing else changing.
-const _moneyFmt = {};
-// The currency's home locale, so R / £ / € / A$ render as their owners expect rather
-// than as "ZAR 12" in a browser set to another language.
-const CURRENCY_LOCALE = { ZAR: 'en-ZA', GBP: 'en-GB', EUR: 'en-IE', AUD: 'en-AU', NZD: 'en-NZ', USD: 'en-US', KES: 'en-KE', NGN: 'en-NG', ZMW: 'en-ZM', BWP: 'en-BW', NAD: 'en-NA', MZN: 'pt-MZ', INR: 'en-IN', PKR: 'en-PK', BRL: 'pt-BR' };
-function moneyFormatter(dp) {
-  const cur = plantNow.currency || 'ZAR';
-  const key = cur + ':' + dp;
-  if (!_moneyFmt[key]) {
-    try {
-      _moneyFmt[key] = new Intl.NumberFormat(CURRENCY_LOCALE[cur] || navigator.language || 'en', { style: 'currency', currency: cur, minimumFractionDigits: dp, maximumFractionDigits: dp });
-    } catch (e) {
-      _moneyFmt[key] = { format: (v) => cur + '\u2009' + v.toFixed(dp) };
-    }
-  }
-  return _moneyFmt[key];
-}
-// No space after a leading symbol: "R57", not the "R 57" en-ZA (and pt-BR) prints. Only the
-// space straight after the symbol goes; thousands spaces and a symbol written after the
-// amount ("12 MTn") are left alone.
-function moneyText(dp, v) {
-  const f = moneyFormatter(dp);
-  if (!f.formatToParts) return f.format(v);
-  const parts = f.formatToParts(v);
-  return parts.filter((p, i) => !(p.type === 'literal' && /^\s+$/.test(p.value) && i > 0 && parts[i - 1].type === 'currency')).map(p => p.value).join('');
-}
-function fmtMoney(v, dp = 2) {
-  if (v == null || isNaN(v)) return '—';
-  return moneyText(dp, v);
-}
-// compact: switches to k above 10,000
-function fmtMoneySmart(v) {
-  if (v == null || isNaN(v)) return '—';
-  if (Math.abs(v) >= 10000) return moneyText(1, v / 1000) + 'k';
-  return fmtMoney(v, 0);
-}
+// Money in the plant's currency, as every screen and email shows it (figures.ts moneyText, SOLAR-794):
+// "R9,950", from 10,000 "R12.3k"
+const fmtMoneySmart = (v) => moneyText(v, plantNow.currency);
 // the symbol alone, for labels like "R/kWh"
-function moneySymbol() {
-  try { return moneyFormatter(0).formatToParts(0).find(p => p.type === 'currency')?.value || plantNow.currency; }
-  catch (e) { return plantNow.currency || ''; }
-}
-const fmtRand = fmtMoney, fmtRandSmart = fmtMoneySmart;
+const moneySymbol = () => figMoneySymbol(plantNow.currency);
+const fmtRandSmart = fmtMoneySmart;
 // A clock time at the plant shown (SOLAR-445), not on the viewer's device.
 function fmtTime(d, tz = plantNow.tz) {
   return fmtPlantTime(d, tz);
@@ -307,4 +270,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtRand, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoney, fmtMoneySmart, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };

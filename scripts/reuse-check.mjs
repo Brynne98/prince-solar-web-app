@@ -93,6 +93,8 @@ const rules = [
   // SOLAR-641: account, plan, price and history lines come from the text catalog, filled from
   // api_account_state; the old billing reads worked them out on each screen
   [/['"]api_(billing_\w+|plant_picks?|link_status)['"]/, 'an old billing read: use useAccount and AccountText (link.jsx, _shared/text.ts)'],
+  // SOLAR-794: money and a change's words have one formatter for the app and the emails
+  [/style:\s*['"]currency['"]|\.toFixed\(1\)\s*:\s*String\(Math\.round/, 'money or a change worded by hand: use fmtMoneySmart, fmtKwh or TrendBadge (figures.ts moneyText, changeWords)'],
   [/\bPLAN_NAME\b|toLocaleString\(['"]en-US['"]\)/, 'a plan name or a price made on screen: use AccountText (_shared/text.ts), filled from api_account_state'],
 ];
 const icons = [...read('app.jsx').matchAll(/^\s+\w+: '(<path d="[^"]+"\/>)/gm)].map(m => m[1].match(/d="([^"]+)"/)[1]);
@@ -152,6 +154,10 @@ for (const f of jsx) {
 
 // Emails can't read CSS variables, so email.ts keeps its own copy: it must match :root.
 const mail = fs.readFileSync(path.join(PUB, '..', 'supabase', 'functions', '_shared', 'email.ts'), 'utf8');
+// SOLAR-794: the emails' money and change words are figures.ts's, the app's
+mail.split('\n').forEach((line, i) => {
+  if (/"R" \+|style: "currency"|\.toFixed\(1\) : String\(Math\.round/.test(line)) problems.push(`email.ts:${i + 1} money or a change worded by hand: use moneyText or changeWords (figures.ts)`);
+});
 for (const [k, v] of [['pv', 'solar'], ['load', 'home'], ['grid', 'grid'], ['soc', 'cyan'], ['batt', 'batt'], ['ok', 'ok'], ['warn', 'warn'], ['bad', 'bad'], ['accent', 'ACCENT']]) {
   const app = css.match(new RegExp('--' + k + ':\\s*(#[0-9a-f]{6})', 'i'))?.[1];
   const em = mail.match(new RegExp('\\b' + v + '(?::| =)\\s*"(#[0-9a-f]{6})"', 'i'))?.[1];

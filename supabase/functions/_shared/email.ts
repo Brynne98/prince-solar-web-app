@@ -49,7 +49,7 @@ const HELP = `Need help? Email <a href="mailto:hello@princesolarhub.co.za">hello
 
 export type Email = { subject: string; html: string; text: string };
 import { type AlertMail, alertMail, type LoginEvent, type Mail as TextMail, pageNames, type PlantEvent } from "./text.ts";
-import { energyParts } from "./figures.ts";
+import { type Change, changeWords, energyParts, moneyText } from "./figures.ts";
 
 // Same roles as the app's :root (public/index.html, SOLAR-346). The five power colours
 // mean only solar, home, grid, charge and battery; status words take ok, warn or bad;
@@ -531,27 +531,22 @@ export type Report = {
 
 // kWh as the screens show it (SOLAR-715)
 const kwh = (n: number): [string, string] => energyParts(n);
-/** A change as the server sends it (plants.figure_trends): % (Independence: its whole-% change),
- *  or the kWh (money) change at 200% or more or from nothing; from the figures as shown, but
- *  Saved's % from the shown kWh, before its rand are rounded (SOLAR-754). */
-export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number; kwh?: number };
+export type { Change };
 // Colour a change by whether it's good for the owner, not by up or down: less grid
 // bought and less home use are good. Only a dead-flat change stays grey.
 // None when the two figures read the same (Independence 100% both weeks). Worded as the app's
 // badge (TrendBadge): a decimal under 1%, the kWh (money) change at 200% or more (SOLAR-615, SOLAR-729).
+// The words are figures.ts changeWords, the app's badge's (SOLAR-794).
 const trend = (t: Change | null | undefined, prev: string, better: "up" | "down", money?: (v: number) => string): { delta?: Delta } => {
-  const n = t?.as === "delta" ? t.delta : t?.pct;
+  const w = changeWords(t, "%", money);
   // Saved's % is its kWh's, so the same rand both sides may carry one, as Home's line does (SOLAR-754);
   // an amount of R0 has no line
-  if (t == null || n == null || !isFinite(n) || (n === 0 && (t.as === "delta" || (t.kwh ?? t.delta ?? 0) === 0))) return {};
-  const m = Math.abs(n);
-  if (t.as === "pct" && m < 0.05) return { delta: { n, prev } };
-  const abs = t.as === "delta"
-    ? (money ? money(m) : (m < 10 ? m.toFixed(1) : String(Math.round(m))) + " kWh")
-    : (m < 1 ? m.toFixed(1) : String(Math.round(m))) + "%";
-  return { delta: { n, prev, tone: (n > 0) === (better === "up") ? "good" : "bad", abs } };
+  if (!t || !w || (w.n === 0 && (t.as === "delta" || (t.kwh ?? t.delta ?? 0) === 0))) return {};
+  if (w.flat) return { delta: { n: w.n, prev } };
+  return { delta: { n: w.n, prev, tone: (w.n > 0) === (better === "up") ? "good" : "bad", abs: w.abs } };
 };
-const rand = (n: number) => "R" + Math.round(n).toLocaleString("en-US");
+// money as the app shows it (figures.ts moneyText, SOLAR-794)
+const rand = (n: number) => moneyText(n);
 const EVERY: Record<Period, string> = { week: "Weekly", month: "Monthly", year: "Yearly" };
 
 export function report(r: Report): Email {

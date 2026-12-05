@@ -8,9 +8,10 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
+import { changeWords } from '../supabase/functions/_shared/figures.ts';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -447,22 +448,15 @@ function trendWhen(period, tr, tz) {
 // t: the server's trend (D4): { as: 'pct' | 'delta', pct, delta, prev }. No hover: what it compares
 // with is said once, in the card's (?) (SOLAR-713).
 function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
-  if (!t || t.none) return null;
-  const v = t.as === 'delta' ? t.delta : t.pct;
-  if (v == null) return null;
-  const mag = Math.abs(v);
-  // the server compares the figures as shown, so the same figure both sides is 0 (SOLAR-729), but
-  // Saved's %: that is the shown kWh's, so the same rand both sides may carry one (SOLAR-754)
-  if (t.as === 'pct' && mag < 0.05) return <span className="trend-badge flat">0{unit}</span>; // dead flat: neutral, no arrow
-  const up = v >= 0;
+  // the words are the emails' too (figures.ts changeWords, SOLAR-794). The server compares the figures
+  // as shown, so the same figure both sides is 0 (SOLAR-729), but Saved's %: that is the shown kWh's,
+  // so the same rand both sides may carry one (SOLAR-754). Flat (dead flat, or R0 both times): no arrow
+  const w = changeWords(t, unit, deltaFmt);
+  if (!w) return null;
+  if (w.flat) return <span className="trend-badge flat">{w.abs}</span>;
+  const up = w.n >= 0;
   const good = invert ? !up : up;
-  // 200% or more (or from nothing): the server sends the kWh (or money) change instead
-  const label = t.as === 'delta'
-    ? (deltaFmt ? deltaFmt(mag) : (mag < 10 ? mag.toFixed(1) : String(Math.round(mag))) + ' kWh')
-    : (mag < 1 ? mag.toFixed(1) : String(Math.round(mag))) + unit; // decimal under 1% so a tiny change isn't shown as "0%"
-  // over 200% but the same rand both times (R 0 and R 0): "R 0", no arrow
-  if (mag === 0) return <span className="trend-badge flat">{label}</span>;
-  return <span className={'trend-badge ' + (good ? 'good' : 'bad')}>{up ? '▲' : '▼'} {label}</span>;
+  return <span className={'trend-badge ' + (good ? 'good' : 'bad')}>{up ? '▲' : '▼'} {w.abs}</span>;
 }
 // value: text, or [number, unit] (fmtEnergyParts) for the number, then a smaller unit, so the figure reads first
 const unitSplit = (v) => (Array.isArray(v) && v[1] ? <>{v[0]}<span className={'mv-unit' + (v[1] === '%' ? ' pct' : '')}>{v[1]}</span></> : Array.isArray(v) ? v[0] : v);

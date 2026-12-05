@@ -10,9 +10,6 @@
  "public/chart.jsx": {
   "sunsynk": 3
  },
- "public/components.jsx": {
-  "ZAR": 3
- },
  "public/config.js": {
   "sunsynk": 2
  },
@@ -47,6 +44,9 @@
  "supabase/functions/_shared/errors.ts": {
   "paystack": 1,
   "resend": 2
+ },
+ "supabase/functions/_shared/figures.ts": {
+  "ZAR": 2
  },
  "supabase/functions/_shared/gate.ts": {
   "paystack": 2

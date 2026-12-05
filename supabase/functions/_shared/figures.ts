@@ -12,3 +12,58 @@ export function energyParts(k: number | null | undefined): [string, string] {
   if (Math.abs(k) >= 1000) return [(r(k / 10) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "MWh"];
   return [k.toLocaleString("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }), "kWh"];
 }
+
+/** A change as the server sends it (plants.figure_trends): % (Independence: its whole-% change),
+ *  or the kWh (money) change at 200% or more or from nothing; from the figures as shown, but
+ *  Saved's % from the shown kWh, before its rand are rounded (SOLAR-754). */
+export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number; kwh?: number; none?: boolean };
+
+// The currency's home locale, for its symbol and where it goes (R12, 12 MTn). The separators are
+// always "," and "." (SOLAR-794): en-ZA prints "R 12,3" in some browsers and "R 9,950" in others.
+const CURRENCY_LOCALE: Record<string, string> = { ZAR: "en-ZA", GBP: "en-GB", EUR: "en-IE", AUD: "en-AU", NZD: "en-NZ", USD: "en-US", KES: "en-KE", NGN: "en-NG", ZMW: "en-ZM", BWP: "en-BW", NAD: "en-NA", MZN: "pt-MZ", INR: "en-IN", PKR: "en-PK", BRL: "pt-BR" };
+// a plant with no currency set: the home market's
+const HOME_CURRENCY = "ZAR";
+const moneyFmts: Record<string, Intl.NumberFormat | null> = {};
+// From this amount money shows in thousands to one decimal, "R12.3k" (plants.shown_money rounds to R100 there)
+const MONEY_BIG = 10000;
+
+/** Money as every screen and email shows it (SOLAR-794): whole units, "R9,950"; from 10,000 in
+ *  thousands, "R12.3k". No space after a leading symbol. "—" for none. */
+export function moneyText(v: number | null | undefined, cur?: string | null): string {
+  cur ||= HOME_CURRENCY;
+  if (v == null || Number.isNaN(v)) return "—";
+  const big = Math.abs(v) >= MONEY_BIG, dp = big ? 1 : 0, n = big ? v / 1000 : v, key = cur + ":" + dp;
+  if (!(key in moneyFmts)) {
+    try {
+      moneyFmts[key] = new Intl.NumberFormat(CURRENCY_LOCALE[cur] || "en", { style: "currency", currency: cur, minimumFractionDigits: dp, maximumFractionDigits: dp });
+    } catch { moneyFmts[key] = null; }
+  }
+  const f = moneyFmts[key];
+  if (!f) return cur + " " + n.toLocaleString("en", { minimumFractionDigits: dp, maximumFractionDigits: dp }) + (big ? "k" : "");
+  const parts = f.formatToParts(n);
+  return parts.filter((p, i) => !(p.type === "literal" && /^\s+$/.test(p.value) && i > 0 && parts[i - 1].type === "currency"))
+    .map((p) => p.type === "group" ? "," : p.type === "decimal" ? "." : p.type === "fraction" && big ? p.value + "k" : p.value).join("");
+}
+
+/** The currency's symbol alone, for labels like "R/kWh". */
+export function moneySymbol(cur?: string | null): string {
+  cur ||= HOME_CURRENCY;
+  try { return new Intl.NumberFormat(CURRENCY_LOCALE[cur] || "en", { style: "currency", currency: cur }).formatToParts(0).find((p) => p.type === "currency")?.value || cur; }
+  catch { return cur; }
+}
+
+/** A change's words, as the app's badge and the emails print them (SOLAR-794): the % (a decimal under
+ *  1%, so a tiny change isn't "0%"), or the kWh (money) change the server sends at 200% or more, as
+ *  every other kWh figure (MWh from 1,000). null: none. flat: reads 0, no arrow and no colour. */
+export function changeWords(t: Change | null | undefined, unit = "%", money?: (v: number) => string): { n: number; abs: string; flat: boolean } | null {
+  if (!t || t.none) return null;
+  const n = t.as === "delta" ? t.delta : t.pct;
+  if (n == null || !Number.isFinite(n)) return null;
+  const m = Math.abs(n);
+  if (t.as === "pct" && m < 0.05) return { n, abs: "0" + unit, flat: true };
+  const e = energyParts(m);
+  const abs = t.as === "delta"
+    ? (money ? money(m) : e[1] === "MWh" ? e.join(" ") : (m < 10 ? m.toFixed(1) : String(Math.round(m))) + " kWh")
+    : (m < 1 ? m.toFixed(1) : String(Math.round(m))) + unit;
+  return { n, abs, flat: m === 0 };
+}
