@@ -6,7 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { psql } from './local-db.mjs';
 
-const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sql/history-check-timing.sql');
-const r = psql(fs.readFileSync(file, 'utf8'));
-process.stdout.write(r.stderr.split('\n').filter((l) => /check_queue|FAIL|ERROR/.test(l)).join('\n') + '\n');
-process.exit(r.status === 0 ? 0 : 1);
+// SOLAR-813 (2): and runs cut by their budget keep their progress (sql/history-check-prodlike.sql, 47 plants).
+let failed = false;
+for (const f of ['sql/history-check-timing.sql', 'sql/history-check-prodlike.sql']) {
+  const r = psql(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), f), 'utf8'));
+  process.stdout.write(r.stderr.split('\n').filter((l) => /check_queue|FAIL|ERROR/.test(l)).join('\n') + '\n');
+  if (r.status !== 0) failed = true;
+}
+process.exit(failed ? 1 : 0);

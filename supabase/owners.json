@@ -211,6 +211,7 @@
   "history.minute_days": {
    "part": "history",
    "writers": [
+    "supabase/schemas/functions/history/build_day.sql",
     "supabase/schemas/functions/history/check_queue.sql",
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
