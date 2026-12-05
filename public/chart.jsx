@@ -14,7 +14,7 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtPower, shiftDate } from './components.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtKwh, fmtPower, shiftDate } from './components.jsx';
 import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
@@ -820,14 +820,15 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     const dur = fmtDuration(mins);
     const soc0 = pts[a].soc, soc1 = pts[b].soc;
     const dSoc = (soc0 != null && soc1 != null) ? soc1 - soc0 : null;
-    const f = v => v.toFixed(2);
+    // kWh as every figure shows it (fmtKwh, SOLAR-794)
+    const k = (v) => fmtKwh(v);
     return (
       <div className="chart-range">
         <div className="cr-head"><span className="tip-time">{HM(t0)} – {HM(t1)} · {dur}</span><button className="cr-x" onClick={() => setSel(null)} aria-label="Clear">×</button></div>
-        <TipRow color={C.pv} label="Generated">{f(gen)} kWh</TipRow>
-        <TipRow color={C.load} label="Home">{f(cons)} kWh</TipRow>
-        {hasGrid && <TipRow color={C.grid} label="Grid in / out">{f(gImp)} / {f(gExp)} kWh</TipRow>}
-        {hasBatt && <TipRow color={C.batt} label="Batt chg / dis">{f(bChg)} / {f(bDis)} kWh</TipRow>}
+        <TipRow color={C.pv} label="Generated">{k(gen)}</TipRow>
+        <TipRow color={C.load} label="Home">{k(cons)}</TipRow>
+        {hasGrid && <TipRow color={C.grid} label="Grid in / out">{k(gImp)} / {k(gExp)}</TipRow>}
+        {hasBatt && <TipRow color={C.batt} label="Batt chg / dis">{k(bChg)} / {k(bDis)}</TipRow>}
         {hasBatt && dSoc != null && <TipRow color={C.soc} label="Charge">{soc0}% → {soc1}% ({dSoc >= 0 ? '+' : ''}{dSoc}%)</TipRow>}
       </div>
     );

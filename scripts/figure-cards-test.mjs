@@ -6,7 +6,7 @@
 import { browser, drawTab, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayTurned, withInverters, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab } = await loadApp();
+const { dayTurned, withInverters, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -16,7 +16,7 @@ const eq = (name, got, want) => {
 
 // kWh as shown: the screens' text is figures.ts energyParts, the emails' too (its own Deno test)
 for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0.1', 'kWh']], [123.45, ['123.5', 'kWh']],
-                         [999.94, ['999.9', 'kWh']], [999.96, ['1.00', 'MWh']], [4970.4, ['4.97', 'MWh']], [null, ['—', '']]]) {
+                         [999.94, ['999.9', 'kWh']], [999.96, ['1,000', 'kWh']], [4970.4, ['4,970', 'kWh']], [12345.6, ['12.3', 'MWh']], [null, ['—', '']]]) {
   eq('kWh text ' + v, fmtEnergyParts(v), want);
 }
 // SOLAR-753: today reads 0 while a sending plant waits for its new day's first reading (no badge,
@@ -41,17 +41,18 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     state: { status: o.status || 'live', day: o.day || '2026-12-03', nextMidnight: (o.mid ?? MID + 86400000) / 1000, total: 1, notReporting: 0,
       grid: { now: 'on', kind: 'grid' }, battery: {}, inverters: {},
       figures: { today: o.today ? (o.today.waiting ? o.today : { ...o.today, trend: tr }) : null, turn: o.turn ?? null, since: '2026-09-01', days: [],
-        ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, { ...day, pv: 101.7, load: 52.5, imp: 8.6, trend: k === 'lifetime' ? null : tr, ...(k === 'lifetime' && { counted: [] }) }])) } } });
+        ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, { ...day, pv: 101.7, load: 52.5, imp: 8.6, saved: o.rate === 0 ? null : day.saved, trend: k === 'lifetime' ? null : tr, ...(k === 'lifetime' && { counted: [] }) }])) } } });
   // what the server sends while a sending plant has no reading today (plants.now_build)
   const wait = (rate = 3) => ({ pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: rate ? 0 : null, independence: null, flows: null, trend: null, waiting: true });
   // the moment the plant's day turns, before the new answer: today is the server's figures.turn, sent
   // only while the plant sends
   const turned = (o = {}) => dayTurned(snapOf({ today: day, day: '2026-12-02', mid: MID, turn: ['offline', 'paused'].includes(o.status) || o.cut ? null : wait(o.rate), ...o }));
-  const zero = { Made: '0.0kWh', Home: '0.0kWh', Independence: '—', Imported: '0.0kWh', Saved: fmtRandSmart(0) };
+  const zero = { Made: '0.0kWh', Home: '0.0kWh', Independence: '—', Imported: '0.0kWh', Saved: fmtMoneySmart(0) };
   const dash = { Made: '—', Home: '—', Independence: '—', Imported: '—', Saved: '—' };
   eq('midnight passed, the answer still yesterday\'s: 0 at once, no badge', cards(turned()), zero);
   eq('... the week keeps last night\'s', cards(turned(), 'week').Made, '101.7kWh');
   eq('... Delayed too', cards(turned({ status: 'delayed' })), zero);
+  // no rate: the server sends no Saved (plants.day_ratios), so it stays a dash (SOLAR-807)
   eq('... no rate: Saved stays a dash', cards(turned({ rate: 0 })).Saved, '—');
   for (const [w, o] of [['a quiet plant', { status: 'offline' }], ['a paused plant', { status: 'paused' }], ['a refused login', { cut: true }]]) {
     eq(w + ': dashes, not 0', cards(turned(o)), dash);
@@ -93,7 +94,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   }
   // no grid: today's import is 0 and its independence the server's (SOLAR-799)
   const off = snapOf({ grid: false, today: { ...day, imp: 0, independence: 100 } });
-  eq('Grid off: independence the server\'s', tiles(GridTab, off).INDEPENDENCE, '100%');
+  eq('Grid off: independence the server\'s', tiles(GridTab, off).INDEPENDENCE, '100.0%');
   eq('... no Imported card', 'Imported' in cards(off), false);
   // the new day's answer, no reading in it yet: the server's 0, and no badge on it
   eq('the new answer without a reading: 0, no badge', cards(snapOf({ today: wait() })), zero);
@@ -124,19 +125,27 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     delete globalThis.reactStub;
     eq('a range held over midnight', err, null);
   }
+  // SOLAR-794: a period's energy cards share the server's one unit (fig.unit, plants.shown_unit)
+  {
+    const s = snapOf({ today: day });
+    Object.assign(s.state.figures.year, { pv: 9585, load: 10700, imp: 812.4, unit: 'MWh' });
+    eq('Year: one unit across the cards', [cards(s, 'year').Made, cards(s, 'year').Home, cards(s, 'year').Imported], ['9.6MWh badge', '10.7MWh badge', '0.8MWh badge']);
+    s.state.figures.year.unit = 'kWh'; s.state.figures.year.load = 9000;
+    eq('... kWh when none is in MWh', cards(s, 'year').Made, '9,585kWh badge');
+  }
   eq('LIFETIME keeps its since line', draw(SolarTab, turned()).find(e => e.props.label === 'LIFETIME').props.sub, 'since Sep 2026');
   // SOLAR-789, SOLAR-795: with the inverters' own counters every Lifetime figure is them, with no since
   // line and their own (?), on Solar, Home, Grid and Overview alike
   {
     const own = (() => { const x = turned(); Object.assign(x.state.figures.lifetime, { pv: 27867, load: 41401.9, imp: 16647.6, exp: 99.7, chg: 22547.4, dischg: 22125.7,
       counted: ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'] }); return x; })();
-    for (const [T, name, want] of [[SolarTab, 'Solar', '27.87MWh'], [HomeTab, 'Home', '41.40MWh'], [GridTab, 'Grid', '16.65MWh']]) {
+    for (const [T, name, want] of [[SolarTab, 'Solar', '27.9MWh'], [HomeTab, 'Home', '41.4MWh'], [GridTab, 'Grid', '16.6MWh']]) {
       const t = draw(T, own).find(e => e.props.label === 'LIFETIME').props;
       eq(name + ': LIFETIME from the counters, no since line, its own (?)', [t.value + t.unit, typeof t.sub === 'string' ? t.sub.trim() : t.sub, t.info],
         [want, '', 'Each inverter’s own total since it was installed.']);
     }
     const made = draw(LiveTab, own, 'lifetime').find(e => e.type === MiniStat && e.props.label === 'Made').props;
-    eq('Overview, Lifetime: the counters and their (?)', [text(made.value), made.trendNote], ['27.87MWh', 'Each inverter’s own total since it was installed.']);
+    eq('Overview, Lifetime: the counters and their (?)', [text(made.value), made.trendNote], ['27.9MWh', 'Each inverter’s own total since it was installed.']);
     const rows = draw(LiveTab, turned(), 'lifetime').find(e => e.type === MiniStat && e.props.label === 'Made').props;
     eq('Overview, Lifetime without counters: the day rows, and from when', [text(rows.value), rows.trendNote], ['101.7kWh', 'History here starts Sep 2026.']);
   }
