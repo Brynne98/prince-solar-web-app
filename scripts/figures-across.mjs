@@ -96,10 +96,16 @@ plants.forEach((pl, i) => {
   const row = (mid.figures?.days ?? []).find((d) => d[0] === y);
   const eday = (email.days ?? []).find((d) => d.period === y);
   const sums = { pv: 0, load: 0, imp: 0 };
-  const lines = csv.split('\n').slice(1).filter((l) => l.startsWith(y));
+  // the file asked for is yesterday alone: every row on that day, 12 cells, the energy ones numbers
+  const [head, ...lines] = csv.replace(/\n$/, '').split('\n');
+  const HEAD = 'Time,Solar (W),Solar (kWh),Home (W),Home (kWh),From grid (W),From grid (kWh),Battery charging (W),Battery charging (kWh),Battery discharging (W),Battery discharging (kWh),Battery (%)';
+  if (head !== HEAD) { bad++; console.error(`DIFFERENT  ${who}: export header ${head}`); }
   for (const line of lines) {
-    const c = line.split(',').map(Number);
-    sums.pv += c[2]; sums.load += c[4]; sums.imp += c[6];   // the kWh columns, added up as an owner would
+    const c = line.split(',');
+    if (c.length !== 12 || !c[0].startsWith(y) || [1, 2, 3, 4, 5, 6].some((k) => c[k] === '' || !Number.isFinite(Number(c[k])))) {
+      bad++; console.error(`DIFFERENT  ${who}: export row ${line}`); continue;
+    }
+    sums.pv += Number(c[2]); sums.load += Number(c[4]); sums.imp += Number(c[6]);   // the kWh columns, added up as an owner would
   }
   if (late.day !== y) { bad++; console.error(`${who}: the 23:59:59 build is on ${late.day}, not ${y}`); }
   same(`${who}, yesterday`, {
@@ -111,12 +117,12 @@ plants.forEach((pl, i) => {
     'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
     'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
   });
-  // the export's kWh columns add up to the day's figure, within their own rounding (a tenth of a Wh a row):
+  // the export's kWh columns add up to the day's figure, within 0.0001 kWh (the rows are steps in a rounded running total) and the 0.005 of the answer's two decimals:
   // rounded again to the app's tenth, a sum on a .x5 edge can land on either side
   n++;
   for (const k of ['pv', 'load', 'imp']) {
     const want = late.figures?.today?.[k], off = Math.abs(sums[k] - want);
-    if (want == null || !lines.length || off > lines.length * 0.00005 + 1e-9) { bad++; console.error(`DIFFERENT  ${who}, yesterday's ${k}: export adds up to ${sums[k].toFixed(3)} kWh in ${lines.length} rows, the app has ${want}`); }
+    if (want == null || !lines.length || !(off <= 0.0051 + 1e-9)) { bad++; console.error(`DIFFERENT  ${who}, yesterday's ${k}: export adds up to ${sums[k].toFixed(3)} kWh in ${lines.length} rows, the app has ${want}`); }
   }
   for (const k of ['week', 'month', 'year', 'lifetime']) {
     const a = app(mid.figures?.[k]);

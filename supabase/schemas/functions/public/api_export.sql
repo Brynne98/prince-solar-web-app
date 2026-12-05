@@ -44,19 +44,33 @@ begin
     select g.ts, g.bought_wh as grid, g.bought_wh * 3600.0 / g.covered_s as grid_w
       from plants.plant_5m g where g.plant_id = pid and g.ts >= lo and g.ts < hi and g.covered_s > 0
   ),
-  x as (
+  j as (
     select coalesce(i.ts, g.ts) as ts, i.pv, i.home, g.grid, i.chg, i.dis,
            i.pv_w, i.home_w, g.grid_w, i.chg_w, i.dis_w, i.soc
       from i full join g on g.ts = i.ts
+  ),
+  -- each row's kWh is the step in the running total, rounded: any run of rows adds up to its own
+  -- total within 0.0001 kWh, however long (rounding each row alone drifts over a year)
+  c as (
+    select j.*, round((sum(coalesce(j.pv, 0)) over w)::numeric / 1000, 4) as c_pv, round((sum(coalesce(j.home, 0)) over w)::numeric / 1000, 4) as c_home,
+           round((sum(coalesce(j.grid, 0)) over w)::numeric / 1000, 4) as c_grid, round((sum(coalesce(j.chg, 0)) over w)::numeric / 1000, 4) as c_chg,
+           round((sum(coalesce(j.dis, 0)) over w)::numeric / 1000, 4) as c_dis
+      from j window w as (order by j.ts)
+  ),
+  x as (
+    select c.*, c.c_pv - coalesce(lag(c.c_pv) over w, 0) as k_pv, c.c_home - coalesce(lag(c.c_home) over w, 0) as k_home,
+           c.c_grid - coalesce(lag(c.c_grid) over w, 0) as k_grid, c.c_chg - coalesce(lag(c.c_chg) over w, 0) as k_chg,
+           c.c_dis - coalesce(lag(c.c_dis) over w, 0) as k_dis
+      from c window w as (order by c.ts)
   )
   select string_agg(
            -- not concat_ws: it drops a null and shifts the columns left
            to_char(public.local_ts_tz(x.ts, tz), 'YYYY-MM-DD HH24:MI')
-             || ',' || coalesce(round(x.pv_w::numeric)::text, '')   || ',' || coalesce(round(x.pv::numeric / 1000, 4)::text, '')
-             || ',' || coalesce(round(x.home_w::numeric)::text, '') || ',' || coalesce(round(x.home::numeric / 1000, 4)::text, '')
-             || ',' || coalesce(round(x.grid_w::numeric)::text, '') || ',' || coalesce(round(x.grid::numeric / 1000, 4)::text, '')
-             || ',' || coalesce(round(x.chg_w::numeric)::text, '')  || ',' || coalesce(round(x.chg::numeric / 1000, 4)::text, '')
-             || ',' || coalesce(round(x.dis_w::numeric)::text, '')  || ',' || coalesce(round(x.dis::numeric / 1000, 4)::text, '')
+             || ',' || coalesce(round(x.pv_w::numeric)::text, '')   || ',' || case when x.pv is not null then x.k_pv::text else '' end
+             || ',' || coalesce(round(x.home_w::numeric)::text, '') || ',' || case when x.home is not null then x.k_home::text else '' end
+             || ',' || coalesce(round(x.grid_w::numeric)::text, '') || ',' || case when x.grid is not null then x.k_grid::text else '' end
+             || ',' || coalesce(round(x.chg_w::numeric)::text, '')  || ',' || case when x.chg is not null then x.k_chg::text else '' end
+             || ',' || coalesce(round(x.dis_w::numeric)::text, '')  || ',' || case when x.dis is not null then x.k_dis::text else '' end
              || ',' || coalesce(round(x.soc::numeric)::text, ''),
            e'\n' order by x.ts)
     into body
