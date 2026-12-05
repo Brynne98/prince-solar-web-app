@@ -62,10 +62,16 @@ function screens(who, ans, rate) {
   for (const [period, label] of Object.entries(TILE)) {
     const f = ans.figures?.[period];
     const cards = Object.fromEntries(drawTab(ui.LiveTab, snap, period).filter((e) => e.type === ui.MiniStat).map(({ props: p }) => [p.label, word(p.value)]));
-    const e = (v) => word(ui.fmtEnergyParts(v ?? null));
-    same(`${who}, ${period} on the screens`, {
-      answer: { pv: e(f?.pv), load: e(f?.load), imp: e(f?.imp), independence: pctParts(f?.independence).join(''), saved: f?.saved == null ? '—' : ui.fmtMoneySmart(f.saved) },
+    // Overview's cards share the period's one unit (f.unit, plants.shown_unit); a Solar, Home or Grid
+    // tile stands alone, in its own (SOLAR-794)
+    const e = (v, unit) => word(ui.fmtEnergyParts(v ?? null, unit));
+    const rest = { independence: pctParts(f?.independence).join(''), saved: f?.saved == null ? '—' : ui.fmtMoneySmart(f.saved) };
+    same(`${who}, ${period} on Overview`, {
+      answer: { pv: e(f?.pv, f?.unit), load: e(f?.load, f?.unit), imp: e(f?.imp, f?.unit), ...rest },
       Overview: { pv: cards.Made, load: cards.Home, imp: cards.Imported, independence: cards.Independence, saved: cards.Saved },
+    });
+    same(`${who}, ${period} on Solar, Home, Grid`, {
+      answer: { pv: e(f?.pv), load: e(f?.load), imp: e(f?.imp), ...rest },
       'Solar, Home, Grid': { pv: tiles.pv[label], load: tiles.load[label], imp: tiles.imp[label], independence: cards.Independence, saved: cards.Saved },
     });
   }
