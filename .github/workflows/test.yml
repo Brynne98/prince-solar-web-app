@@ -51,6 +51,7 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 3.3.0
+      - run: npm ci   # figures-across draws the screens with the app's own code (vite)
       - name: Fresh local database from every migration
         run: supabase start -x studio,imgproxy,vector,logflare,supavisor,storage-api,realtime,postgres-meta,edge-runtime
       - name: SQL state tests
