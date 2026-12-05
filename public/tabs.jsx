@@ -2862,7 +2862,7 @@ function DownloadSection({ plants, plantId, ready }) {
   );
   const yearTo = shiftDate(from, 365);
   return (
-    <SettingsSection id="download" title="Your data" note="A CSV file. Every minute for the last 31 days, every 5 minutes before that.">
+    <SettingsSection id="download" title="Your data" note="A CSV file of your plant's readings.">
       <div className="dl-row">
         {plants.length > 1 && (
           <div className="dl-field dl-plant">
