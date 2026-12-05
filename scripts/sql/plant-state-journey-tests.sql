@@ -476,6 +476,9 @@ begin
   -- yesterday's last minutes only
   perform pg_temp.rd(p, 'D1', d0 - 60, d0 - 65);
   perform pg_temp.am(p, d0 - 60, 0, 600, 600);
+  -- SOLAR-799: 30 s before midnight, read a minute ago: the 0 the app shows from midnight comes with it
+  s := pg_temp.st(p, d0 - 30);
+  perform pg_temp.ok('D2 before midnight, the turn''s 0 is sent', s->'figures'->'turn'->>'waiting' = 'true' and (s->'figures'->'turn'->>'pv')::numeric = 0, s->'figures'->>'turn');
   s := pg_temp.st(p, d0 + 5);
   perform pg_temp.ok('D1 the plant''s own day', s->>'day' = public.today_tz('Africa/Johannesburg')::text, s->>'day');
   perform pg_temp.ok('D1 the next midnight is sent', (s->>'nextMidnight')::bigint = d0 + 86400, s->>'nextMidnight');
@@ -483,7 +486,7 @@ begin
   perform pg_temp.ok('D2 at midnight a sending plant''s today is 0, waiting, not yesterday''s',
     s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "independence": null, "flows": null, "trend": null, "waiting": true}'::jsonb,
     s->'figures'->>'today');
-  perform pg_temp.ok('D2 ... and the same 0 for the app''s turn at midnight', s->'figures'->'turn' = s->'figures'->'today', s->'figures'->>'turn');
+  perform pg_temp.ok('D2 ... no turn while the next midnight is a day away', s->'figures'->'turn' = 'null', s->'figures'->>'turn');
   perform pg_temp.ok('D2 ... today''s 30-day bar 0, not measured', (s->'figures'->'days'->-1->>1)::numeric = 0
     and (s->'figures'->'days'->-1->>14)::int = 0, s->'figures'->'days'->>-1);
   s := pg_temp.st(p, d0 + 1200);
@@ -518,7 +521,8 @@ begin
   perform pg_temp.ok('D3 no grid: today imports 0, independence 100%', s->'grid'->>'kind' = 'off_grid'
     and (s->'figures'->'today'->>'imp')::numeric = 0 and (s->'figures'->'today'->>'exp')::numeric = 0
     and (s->'figures'->'today'->>'independence')::numeric = 100 and (s->'figures'->'today'->>'saved')::numeric = 1.2, s->'figures'->>'today');
-  perform pg_temp.ok('D3 ... today''s 30-day bar the same', (s->'figures'->'days'->-1->>3)::numeric = 0, s->'figures'->'days'->>-1);
+  -- Sol: the periods keep what was read, as the finished day row will after midnight
+  perform pg_temp.ok('D3 ... the week keeps today''s import as read', (s->'figures'->'week'->>'imp')::numeric >= 0.3, s->'figures'->>'week');
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

@@ -288,8 +288,6 @@ begin
   -- SOLAR-715: today's flows from the day's 5-minute blocks, with the trends and whenever the sums
   -- are made again, brought down to today's totals at each build as a past day's are (day_split)
   n.flows := case when again or tick then jsonb_build_object('f', coalesce(plants.day_flows_raw(p_plant, d), '{}')) else o.flows end;
-  -- D3: a plant with no grid imports and exports nothing today (SOLAR-799, was the app's)
-  if t.k > 0 and kind = 'off_grid' then t.imp := 0; t.exp := 0; end if;
   if t.k > 0 then
     fl := plants.day_split(array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x),
                            array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
@@ -311,8 +309,9 @@ begin
   end if;
   -- SOLAR-753: a sending plant's today before its first reading reads 0 (R0; Saved none with no
   -- rate), waiting: true, no reading behind it (SOLAR-799, was the app's). Sent as today then, and as
-  -- figures.turn, what the app shows from the plant's midnight until the new day's answer. The build
-  -- that turns the plant offline sends neither: a dash.
+  -- figures.turn, what the app shows from the plant's midnight until the new day's answer, while the
+  -- newest reading is still under 15 min old at that midnight. The build that turns the plant offline
+  -- sends neither: a dash.
   if status in ('live', 'delayed') and reason is distinct from 'login_refused' then
     select * into m from plants.day_ratios(0, 0, c.tariff_import);
     wait := jsonb_build_object('pv', 0, 'load', 0, 'imp', 0, 'exp', 0, 'chg', null, 'dischg', null,
@@ -330,6 +329,13 @@ begin
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
                             case when t.k > 0 then array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2)]::float8[] end, ic.life);
   n.trends := fig->'trends';
+  -- D3: a plant with no grid shows nothing imported or exported today, its independence and saved
+  -- from that (SOLAR-799, was the app's); the periods keep what was read, as the finished day will
+  if kind = 'off_grid' and t.k > 0 then
+    select * into m from plants.day_ratios(round(t.load::numeric, 2)::float8, 0, c.tariff_import);
+    fig := jsonb_set(fig, '{today}', fig->'today' || jsonb_build_object('imp', 0, 'exp', 0,
+      'saved', round(m.saved::numeric, 2), 'independence', round(m.independence::numeric, 1)));
+  end if;
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot
   due := least(due, case when tick or extract(epoch from n.trends_at) >= slot then slot + 300 else now_s end);
@@ -378,7 +384,7 @@ begin
                        when last_ts is null then null
                        else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end,
     -- every period's figures and trends in one set, read by every screen (SOLAR-795)
-    'figures', (fig - 'trends') || jsonb_build_object('turn', wait),
+    'figures', (fig - 'trends') || jsonb_build_object('turn', case when last_ts > nxt - 900 then wait end),
     -- the past days' stamp: it changes when a day row is built again (a refill, a rebuild) or the
     -- battery's sign is turned on the stored minutes, so a day graph kept in the browser is asked
     -- for again (SOLAR-717)
