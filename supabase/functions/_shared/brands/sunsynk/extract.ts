@@ -74,12 +74,18 @@ export const realtimePaths = (sn: string) => ({
   output: `/inverter/${sn}/realtime/output`,
 });
 
+/**
+ * The brand's battery watts (sign per firmware) as stored, + = charging, by the plant's one stored
+ * sign (plant_config.batt_positive_means; the fleet default when none). Live and history both call it.
+ */
+export const battStored = (raw: number, positiveMeans?: string | null): number =>
+  (positiveMeans ?? DEFAULT_BATT_POSITIVE_MEANS) === "charging" ? raw : -raw;
+
 /** Pull the typed per-inverter fields out of one inverter's 5 raw realtime payloads. */
 export function extractReading(inv: InverterInfo, raw: RawBundle, opts: ExtractOpts = {}): Record<string, unknown> {
   const g = raw.grid, b = raw.battery, p = raw.input, l = raw.load, o = raw.output;
   const battPowerRaw = num(pick(b, "power")); // signed per firmware
-  const positiveMeans = opts.battPositiveMeans ?? DEFAULT_BATT_POSITIVE_MEANS;
-  const battSigned = positiveMeans === "charging" ? battPowerRaw : -battPowerRaw;
+  const battSigned = battStored(battPowerRaw, opts.battPositiveMeans);
   const outVip0 = (o && Array.isArray(o.vip) && o.vip[0]) || {};
   // Grid voltage lives in the same per-phase shape as the output side. It is the only
   // field that separates "mains failed" from "mains fine, we just aren't drawing" —
@@ -105,10 +111,10 @@ export function extractReading(inv: InverterInfo, raw: RawBundle, opts: ExtractO
     batt_voltage_v: num(pick(b, "voltage", "bmsVolt")),
     batt_current_a: num(pick(b, "current", "bmsCurrent")),
     batt_temp_c: num(pick(b, "temp", "bmsTemp")), // raw, incl. junk like -100 (filter on read)
-    batt_chg_today_kwh: num(pick(b, "etodayChg")),
-    batt_dischg_today_kwh: num(pick(b, "etodayDischg")),
-    batt_chg_total_kwh: num(pick(b, "etotalChg")),
-    batt_dischg_total_kwh: num(pick(b, "etotalDischg")),
+    batt_chg_today_kwh: numOrNull(pick(b, "etodayChg")),
+    batt_dischg_today_kwh: numOrNull(pick(b, "etodayDischg")),
+    batt_chg_total_kwh: numOrNull(pick(b, "etotalChg")),
+    batt_dischg_total_kwh: numOrNull(pick(b, "etotalDischg")), // absent counters stay unknown, not 0 kWh
     grid_w: powerField(g, "pac"), // + import / - export
     grid_import_today_kwh: num(pick(g, "etodayFrom")),
     grid_export_today_kwh: num(pick(g, "etodayTo")),

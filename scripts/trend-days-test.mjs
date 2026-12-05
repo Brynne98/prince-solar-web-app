@@ -18,7 +18,7 @@ const sql = (q) => psql(q, ['-At']);
 const clean = () => {
   const r = sql(`set session_replication_role = replica; delete from public.agg_minute where plant_id = ${Q};
     delete from plants.day_energy where plant_id = ${Q}; delete from public.plant_config where plant_id = ${Q};
-    delete from plants.plants where id = ${Q};`);
+    delete from plants.plants where id = ${Q}; delete from private.inverters where plant_id = ${Q};`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
 const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
@@ -97,6 +97,15 @@ must(sql(`set session_replication_role = replica;
 same('month', '2028-03-31', '2028-02-29', ['2028-03-01', '2028-03-30', '2028-02-01', '2028-02-29']);
 same('month', '2028-03-30', '2028-02-29', ['2028-03-01', '2028-03-29', '2028-02-01', '2028-02-29']);
 same('year', '2028-03-01', '2027-02-28', ['2028-01-01', '2028-02-29', '2027-01-01', '2027-02-28']);
+
+// 6. today at 00:03: yesterday has rows only from 18:00, so its slice so far is empty -> none, not a
+//    comparison against 0 (Sol, follow-up review)
+must(sql(`set session_replication_role = replica;
+  insert into private.inverters (sn, plant_id) values ('t793s', ${Q});
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w, source)
+  select ${Q}, public.day_start_epoch_tz('2026-12-04', '${TZ}') + 18 * 3600 + m * 60, 0, 900, 900, 0, 'invhistory' from generate_series(0, 59) m;`), 'evening rows');
+const t6 = j(`select plants.now_figures(${Q}, ('2026-12-05 00:03'::timestamp at time zone '${TZ}'), plants.now_base(${Q}, '2026-12-05'), '{"pv": 0.1, "load": 0.1, "imp": 0.1}'::jsonb, null, null)->'trends'->'today'`, 'today 00:03');
+check(t6?.none === true, `today at 00:03, yesterday's slice empty -> none (${JSON.stringify(t6)})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

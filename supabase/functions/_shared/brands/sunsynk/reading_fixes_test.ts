@@ -28,3 +28,16 @@ Deno.test("SOLAR-788 a minute whose battery, grid or load call failed holds old 
   // a carried row is the last upload, on purpose (no new upload yet)
   assertEquals(heldPower(fetched([], [], true)), false);
 });
+
+Deno.test("Sol follow-up: a battery answer without its day counters keeps them unknown, not 0 kWh", async () => {
+  const { extractReading } = await import("./extract.ts");
+  const r = extractReading({ sn: "A" } as any, { battery: { power: 500, soc: 50, voltage: 52 }, grid: null, input: null, load: null, output: null } as any, {});
+  assertEquals([r.batt_chg_today_kwh, r.batt_dischg_today_kwh, r.batt_chg_total_kwh, r.batt_dischg_total_kwh], [null, null, null, null]);
+  const r2 = extractReading({ sn: "A" } as any, { battery: { power: 500, etodayChg: "12.3", etodayDischg: 0 }, grid: null, input: null, load: null, output: null } as any, {});
+  assertEquals([r2.batt_chg_today_kwh, r2.batt_dischg_today_kwh], [12.3, 0]);
+});
+
+Deno.test("Sol follow-up: one battery sign rule for live and history", async () => {
+  const { battStored } = await import("./extract.ts");
+  assertEquals([battStored(1800, "charging"), battStored(1800, "discharging"), battStored(-1800, null)], [1800, -1800, 1800]);
+});
