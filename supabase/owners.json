@@ -316,6 +316,13 @@
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
+  "plants.inverter_holds": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/private/history_delete_run.sql",
+    "supabase/schemas/functions/private/holds_refresh.sql"
+   ]
+  },
   "plants.login_events": {
    "part": "plants",
    "writers": [

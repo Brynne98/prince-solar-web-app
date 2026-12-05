@@ -23,6 +23,7 @@ const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.strings where plant_id = ${P}; delete from public.readings where plant_id = ${P};
     delete from public.agg_minute where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
+    delete from plants.inverter_holds where plant_id = ${P};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -62,7 +63,9 @@ must(sql(`
 must(sql(`set session_replication_role = replica;
   update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3600;
   update public.readings set device_time = '0000-00-00 00:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3540;
-  update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(2)}' and ts = ${nowMin};`), 'bad times');
+  update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(2)}' and ts = ${nowMin};
+  -- the holds as the hourly job stores them (SOLAR-790)
+  select private.holds_refresh(${P});`), 'bad times');
 check(must(sql(`select coalesce(private.device_ts('2026-02-30 10:00:00')::text, 'null') || ' ' || coalesce(private.device_ts('0000-00-00 00:00:00')::text, 'null') || ' ' || private.device_ts('2026-12-05 01:02:03')`), 'device_ts')
   === 'null null 2026-12-05 01:02:03', 'device_ts: impossible times are null, a real one reads');
 

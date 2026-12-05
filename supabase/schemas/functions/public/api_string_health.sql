@@ -11,7 +11,7 @@ AS $function$
            extract(epoch from now())::bigint as nw
   ),
   w as (select greatest((select nw from t) - (select t0 from t), 60) as len),
-  hold as materialized (select h.sn, h.hold_s from private.upload_hold((select id from pl), (select nw from t), 'live') h),
+  hold as materialized (select h.sn, h.hold_s from private.hold_s((select id from pl), (select nw from t), 'live') h),
   days as (
     select g as k, public.day_start_epoch_tz(public.today_tz((select tz from z)) - g, (select tz from z)) as d0
       from generate_series(0, 14) g

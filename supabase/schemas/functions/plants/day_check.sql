@@ -15,7 +15,7 @@ AS $function$
 -- the blocks cover at least 95% are judged (a hole is the history refill's job, and a plant's link
 -- day starts mid-day); the rest are kept, unflagged, with what they cover. Fake plants (brand mock)
 -- are not checked: their counters never move. A logger that uploads about every 5 minutes (its
--- usual gap, private.upload_hold, 300 s or more) has its battery judged over the 7 days to p_day:
+-- usual gap, private.hold_s, 300 s or more) has its battery judged over the 7 days to p_day:
 -- one reading per 5 minutes stands for 5 minutes while battery power swings each minute, so a day
 -- runs up to ~6% either side of the counter while a week sums within ~2%. Returns the figures flagged. The plant's admin alarm ('reading:<plant>') follows its newest checked day.
 declare
@@ -29,7 +29,7 @@ declare
 begin
   if (select i.brand from plants.plant_info i where i.id = p_plant) = 'mock' then return 0; end if;
   delete from plants.day_checks where plant_id = p_plant and day = p_day;
-  with slow as (select u.sn from private.upload_hold(p_plant, d1) u where u.hold_s >= 300),
+  with slow as (select u.sn from private.hold_s(p_plant, d1, 'live') u where u.hold_s >= 300),
   b as (
     select sn, sum(covered_s) / (d1 - d0)::real as covered,
            sum(pv_wh) / 1000 as pv, sum(load_wh) / 1000 as load,
@@ -116,7 +116,8 @@ begin
   )
   insert into plants.day_checks (plant_id, day, sn, figure, ours, theirs, covered, days, flagged)
   select p_plant, p_day, x.sn, x.figure, round(x.ours::numeric, 2), round(x.theirs::numeric, 2), round(x.covered::numeric, 3), x.days,
-         x.covered >= 0.95 and abs(x.ours - x.theirs) > greatest(0.05 * case when x.figure = 'balance' then x.base else abs(x.theirs) end, 0.3)
+         -- a figure ours cannot measure (no battery watts) is kept, never flagged
+         coalesce(x.covered >= 0.95 and abs(x.ours - x.theirs) > greatest(0.05 * case when x.figure = 'balance' then x.base else abs(x.theirs) end, 0.3), false)
     from (select inv.*, null::double precision as base from inv
           union all
           -- the balance's 5% is of everything that came in by the counters

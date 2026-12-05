@@ -1,12 +1,12 @@
 -- SOLAR-794 (a): one battery temperature rule and today's trend from the tile's kWh.
--- plants.batt_temp: 0 C or below and 80 C or above are no reading (was -50..120 in the app,
+-- plants.batt_temp: a reading over -40 C and under 100 C, else none (was -50..120 in the app,
 -- 0..80 in the alert, 45..80 in the hot-days count, -40..100 in the blocks, > -50 in the 5-minute
 -- rows). plants.batt_temp_word: hot over 45 C, cold under 5 C. api_inverters sends the cleaned
--- temperature and its word, so the app no longer judges it.
+-- temperature and its word, so the app no longer judges it. Both inline (no search_path).
 -- now_build: today's trend reads today's kWh to 0.01, as the tile and its Saved and Independence do
 -- (the trend read them unrounded: 1.2496 kWh showed 1.3 on the tile and compared as 1.2).
 -- Drops public.api_balance: the TODO app's battery-balance call, unused (2 calls since the reset).
--- Going back: the functions in their earlier migrations (now_build 0366, others as last changed).
+-- Bodies are on top of 0368/0369 (SOLAR-790 holds). Going back: the functions as 0369 left them.
 
 begin;
 set local lock_timeout = '5s';
@@ -15,20 +15,19 @@ CREATE OR REPLACE FUNCTION plants.batt_temp(p double precision)
  RETURNS double precision
  LANGUAGE sql
  IMMUTABLE
- SET search_path TO ''
 AS $function$
-  -- SOLAR-794: the one rule for a battery temperature worth showing or judging. 0 C or below is a
-  -- missing sensor (a shared pack's slaves read -100, some firmware 0); 80 C or above is no reading
-  select case when p > 0 and p < 80 then p end
+  -- SOLAR-794: the one rule for a battery temperature worth showing or judging: over -40 C and
+  -- under 100 C, else no reading (a shared pack's slaves read -100). No search_path, so it inlines
+  select case when p > -40 and p < 100 then p end
 $function$;
 
 CREATE OR REPLACE FUNCTION plants.batt_temp_word(p double precision)
  RETURNS text
  LANGUAGE sql
  IMMUTABLE
- SET search_path TO ''
 AS $function$
-  -- SOLAR-794: hot over 45 C, cold under 5 C, else null; the app, the alert and the hot-days count
+  -- SOLAR-794: hot over 45 C, cold under 5 C, else null; the app, the alert and the hot-days count.
+  -- No search_path, so it inlines
   select case when plants.batt_temp(p) > 45 then 'hot' when plants.batt_temp(p) < 5 then 'cold' end
 $function$;
 
@@ -73,7 +72,9 @@ begin
                            order by rd.ts desc limit 1) x
      where i.plant_id = v_plant
   ),
-  hold as materialized (select h.sn, h.hold_s from private.upload_hold(v_plant, v_ts + 1, 'live') h),   -- once, not per inverter
+  -- the hold as stored (the pace it last had), even when the newest reading is old: a page view never
+  -- works it out (SOLAR-790)
+  hold as materialized (select h.sn, h.hold_s from private.hold_s(v_plant, extract(epoch from now())::bigint, 'live') h),   -- once, not per inverter
   st as (
     select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w, 'voltage', s.volt_v, 'current', s.current_a,
              'today', case when r.is_today and s.ts >= v_glo then s.today_kwh end) order by s.no) as strings
@@ -504,9 +505,11 @@ CREATE OR REPLACE FUNCTION plants.blocks_build(p_plant bigint, p_from bigint, p_
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
+ SET lock_timeout TO '2s'
 AS $function$
 -- SOLAR-790: every 5-minute block a reading in [p_from, p_to) touches, recomputed from the raw
--- readings. Returns the inverter blocks written.
+-- readings. Returns the inverter blocks written. A block row held by another build fails it in 2 s
+-- (a lock error the caller catches; a statement cancel would take the poll's minute with it).
 declare
   maxcap constant int := 1800;              -- the longest any reading may be held
   nw bigint := extract(epoch from now())::bigint;
@@ -533,10 +536,10 @@ begin
   n_inv as (select count(*) as cnt from inv),
   cap as (
     -- a reading holds to the next one, at most its inverter's usual upload gap (SOLAR-785, one rule
-    -- for live readings and history samples)
+    -- for live readings and history samples, as of the window's end: private.hold_s)
     select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hold_s, 360), maxcap) as hc
-      from cap_sn i left join private.upload_hold(p_plant, b, 'live') u on u.sn = i.sn
-      left join private.upload_hold(p_plant, b, 'history') h on h.sn = i.sn
+      from cap_sn i left join private.hold_s(p_plant, b, 'live') u on u.sn = i.sn
+      left join private.hold_s(p_plant, b, 'history') h on h.sn = i.sn
   ),
   lrun as (
     -- each read, with its upload's time (device time, in the plant's zone) and its run: rows in a
@@ -546,8 +549,7 @@ begin
       from (select r.*,
                    case when r.device_time is null or r.device_time is distinct from lag(r.device_time) over (partition by r.sn order by r.ts)
                         then 1 else 0 end as chg,
-                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$' and pg_input_is_valid(r.device_time, 'timestamp')
-                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev
+                   extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint as dev
               from public.readings r
              -- reads up to two minutes past b still date samples before it
              where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b + 120) z
@@ -599,7 +601,7 @@ begin
              least(coalesce(hr.nx, b), coalesce(w.next_ls, b), hr.ts + c.hc, b) as e,
              false as live,
              hr.pv_w as pv, hr.load_w as load, hr.grid_w as grid, hr.batt_w as batt, nullif(hr.soc, 0) as soc,
-             nullif(hr.batt_v, 0) as batt_v, (case when hr.batt_c between -40 and 100 then hr.batt_c end) as batt_c,
+             nullif(hr.batt_v, 0) as batt_v, plants.batt_temp(hr.batt_c) as batt_c,
              hr.grid_v, nullif(hr.grid_fac_hz, 0) as grid_hz,
              hr.vac_v as out_v, nullif(hr.fac_hz, 0) as out_hz,
              -- grid volts when the brand has them, else 40 Hz or more is On; an owner with no grid:
@@ -961,7 +963,7 @@ declare
   inv record;
   invs jsonb := '{}'::jsonb;
   n_inv int := 0; n_late int := 0; n_off int := 0;
-  st text; rh int; age bigint;
+  st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
   g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; since bigint;
@@ -1020,7 +1022,7 @@ begin
                 select max(q.f) as seen, min(q.f) as first, count(*) as k
                   from (select min(r.ts) as f from public.readings r
                          where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 1800 and r.ts <= now_s
-                           and r.device_time is not null
+                           and private.device_ts(r.device_time) is not null   -- an impossible time is no upload
                          group by r.device_time) q) u
              where i.plant_id = p_plant and x.ts is not null) y
      order by y.sn
@@ -1031,17 +1033,22 @@ begin
         'battSign', sign(inv.l_braw),
         'soc', round(case when c.battery_banks = 'shared' then inv.l_first else inv.l_avg end));
     end if;
-    -- the learned rhythm: about 60 s for a master, 300 s for a slave; 300 until learned
-    rh := case when inv.k >= 2 then least(600, greatest(60, ((inv.seen - inv.first) / (inv.k - 1))::int)) else 300 end;
+    -- the inverter's hold (the one rule, as stored: private.hold_s) and the poll's minute: an upload
+    -- seen longer ago than that is late; past 15 minutes, or 3 minutes more than that if its hold is
+    -- longer (a slow logger is late before it is offline), not reporting
+    if holds is null then
+      holds := coalesce((select jsonb_object_agg(h.sn, h.hold_s) from private.hold_s(p_plant, now_s, 'live') h), '{}');
+    end if;
+    rh := coalesce((holds->>inv.sn)::int, 360) + 60;
     -- one device time across the whole half hour: that upload is older than the window
     if inv.k = 1 and inv.first <= now_s - 1740 then inv.seen := null; end if;
     age := now_s - inv.seen;
     -- an upload already over 15 min old by its own clock when first seen is old news (R1)
-    st := case when inv.seen is null or age > 900 or inv.seen - inv.dev > 900 then 'not_reporting'
-               when age > 2 * rh then 'late' else 'on_time' end;
+    st := case when inv.seen is null or age > greatest(900, rh + 180) or inv.seen - inv.dev > 900 then 'not_reporting'
+               when age > rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
-    if st = 'on_time' then due := least(due, inv.seen + 2 * rh + 1);
-    elsif st = 'late' then due := least(due, inv.seen + 901); end if;
+    if st = 'on_time' then due := least(due, inv.seen + rh + 1);
+    elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180) + 1); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
       -- B1 per inverter: the brand's sign, no threshold; none without a reading in 15 min
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
@@ -1101,17 +1108,17 @@ begin
   g3 as (select max(g.ts) filter (where g.present) as on_ts, max(g.ts) as last_ts,
                 count(*) filter (where not g.present) as off_all
            from g where g.ts >= g3_lo)
-  select g1.ts as g1_ts, g1.present as g1_on, g1.at as g1_at, g3.on_ts, g3.last_ts, g3.off_all,
+  select g1.ts as g1_ts, g1.present as g1_on, g1.until as g1_until, g3.on_ts, g3.last_ts, g3.off_all,
          (select count(*) from g where g.ts > g3.on_ts and not g.present) as off_after,
          array(select g.ts from g where not g.present order by g.ts) as offs
     into m
     from g3 left join lateral (
-      -- G1: the newest minute of the one grid rule whose evidence is under 10 min old
-      select g.ts, g.present, g.at from g where g.ts >= now_s - 1200 and g.at >= now_s - 600
+      -- G1: the newest minute of the one grid rule whose evidence still holds (grid_minutes' until)
+      select g.ts, g.present, g.until from g where g.ts >= now_s - 1200 and g.until >= now_s
        order by g.ts desc limit 1) g1 on true;
   g_ts := m.g1_ts; g_on := m.g1_on; offs := m.offs;
   g_now := case when g_ts is null then 'unknown' when g_on then 'on' else 'off' end;
-  if g_ts is not null then due := least(due, m.g1_at + 601); end if;
+  if g_ts is not null then due := least(due, m.g1_until + 1); end if;
 
   -- G3: every known minute since the last build is counted once: On ends the Off run, Off adds to it
   n.grid_on_at := coalesce(o.grid_on_at,

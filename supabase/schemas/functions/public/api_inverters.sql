@@ -39,7 +39,9 @@ begin
                            order by rd.ts desc limit 1) x
      where i.plant_id = v_plant
   ),
-  hold as materialized (select h.sn, h.hold_s from private.upload_hold(v_plant, v_ts + 1, 'live') h),   -- once, not per inverter
+  -- the hold as stored (the pace it last had), even when the newest reading is old: a page view never
+  -- works it out (SOLAR-790)
+  hold as materialized (select h.sn, h.hold_s from private.hold_s(v_plant, extract(epoch from now())::bigint, 'live') h),   -- once, not per inverter
   st as (
     select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w, 'voltage', s.volt_v, 'current', s.current_a,
              'today', case when r.is_today and s.ts >= v_glo then s.today_kwh end) order by s.no) as strings

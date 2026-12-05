@@ -3,9 +3,11 @@ CREATE OR REPLACE FUNCTION plants.blocks_build(p_plant bigint, p_from bigint, p_
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
+ SET lock_timeout TO '2s'
 AS $function$
 -- SOLAR-790: every 5-minute block a reading in [p_from, p_to) touches, recomputed from the raw
--- readings. Returns the inverter blocks written.
+-- readings. Returns the inverter blocks written. A block row held by another build fails it in 2 s
+-- (a lock error the caller catches; a statement cancel would take the poll's minute with it).
 declare
   maxcap constant int := 1800;              -- the longest any reading may be held
   nw bigint := extract(epoch from now())::bigint;
@@ -32,10 +34,10 @@ begin
   n_inv as (select count(*) as cnt from inv),
   cap as (
     -- a reading holds to the next one, at most its inverter's usual upload gap (SOLAR-785, one rule
-    -- for live readings and history samples)
+    -- for live readings and history samples, as of the window's end: private.hold_s)
     select i.sn, least(coalesce(u.hold_s, 360), maxcap) as lc, least(coalesce(h.hold_s, 360), maxcap) as hc
-      from cap_sn i left join private.upload_hold(p_plant, b, 'live') u on u.sn = i.sn
-      left join private.upload_hold(p_plant, b, 'history') h on h.sn = i.sn
+      from cap_sn i left join private.hold_s(p_plant, b, 'live') u on u.sn = i.sn
+      left join private.hold_s(p_plant, b, 'history') h on h.sn = i.sn
   ),
   lrun as (
     -- each read, with its upload's time (device time, in the plant's zone) and its run: rows in a
@@ -45,8 +47,7 @@ begin
       from (select r.*,
                    case when r.device_time is null or r.device_time is distinct from lag(r.device_time) over (partition by r.sn order by r.ts)
                         then 1 else 0 end as chg,
-                   case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$' and pg_input_is_valid(r.device_time, 'timestamp')
-                        then extract(epoch from (r.device_time::timestamp at time zone tz))::bigint end as dev
+                   extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint as dev
               from public.readings r
              -- reads up to two minutes past b still date samples before it
              where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b + 120) z
@@ -98,7 +99,7 @@ begin
              least(coalesce(hr.nx, b), coalesce(w.next_ls, b), hr.ts + c.hc, b) as e,
              false as live,
              hr.pv_w as pv, hr.load_w as load, hr.grid_w as grid, hr.batt_w as batt, nullif(hr.soc, 0) as soc,
-             nullif(hr.batt_v, 0) as batt_v, (case when hr.batt_c between -40 and 100 then hr.batt_c end) as batt_c,
+             nullif(hr.batt_v, 0) as batt_v, plants.batt_temp(hr.batt_c) as batt_c,
              hr.grid_v, nullif(hr.grid_fac_hz, 0) as grid_hz,
              hr.vac_v as out_v, nullif(hr.fac_hz, 0) as out_hz,
              -- grid volts when the brand has them, else 40 Hz or more is On; an owner with no grid:

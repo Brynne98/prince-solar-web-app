@@ -34,8 +34,9 @@ begin
   -- By time, not by row: a 5-minute uploader has a real row every ~5 min, so the row 30 back
   -- was ~150 min back and never voted (SOLAR-786). The earlier row: the newest 28-35 min back;
   -- the power's sign must not change from that row on (k counts each inverter's sign changes),
-  -- and the span needs 3 real rows with no gap over the inverter's hold (upload_hold; loggers
-  -- upload every 1, 2, 5, 10 minutes or other), so samples with an unseen stretch between them
+  -- and the span needs 3 real rows with no gap over the inverter's hold after that row (hold_s;
+  -- loggers upload every 1, 2, 5, 10 minutes or other; g counts each inverter's gaps over its hold,
+  -- so a gap before the earlier row doesn't count), so samples with an unseen stretch between them
   -- don't vote.
   with r0 as (
     select sn, ts, batt_soc, batt_power_w,
@@ -48,19 +49,20 @@ begin
        and batt_soc between 1 and 100
        and batt_power_w is not null
   ),
-  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint, 'live') u),
+  pace as (select u.sn, u.hold_s as hold from private.hold_s(p_plant, extract(epoch from now())::bigint, 'live') u),
   r1 as (
-    select sn, ts, batt_soc, batt_power_w, gap,
-           count(*) filter (where ch) over (partition by sn order by ts rows unbounded preceding) as k
-      from r0
+    select r0.sn, r0.ts, r0.batt_soc, r0.batt_power_w,
+           count(*) filter (where r0.ch) over (partition by r0.sn order by r0.ts rows unbounded preceding) as k,
+           count(*) filter (where r0.gap > coalesce(p.hold, 360)) over (partition by r0.sn order by r0.ts rows unbounded preceding) as g
+      from r0 left join pace p on p.sn = r0.sn
   ),
   r as (
-    select sn, ts, batt_soc, batt_power_w, k,
+    select sn, ts, batt_soc, batt_power_w, k, g,
            last_value(batt_soc) over b as soc0,
            last_value(ts)       over b as ts0,
            last_value(k)        over b as k0,
-           count(*)             over w as n_span,
-           max(gap)             over w as max_gap
+           last_value(g)        over b as g0,
+           count(*)             over w as n_span
       from r1
     window b as (partition by sn order by ts range between 2100 preceding and 1700 preceding),
            w as (partition by sn order by ts range between 2100 preceding and current row)
@@ -72,8 +74,7 @@ begin
                 when batt_power_w < 0 and batt_soc > soc0 then 'discharging' end as vote
       from r
      where ts0 is not null and ts - ts0 between 1700 and 2100
-       and abs(batt_power_w) >= 200 and k = k0 and n_span >= 3
-       and max_gap <= coalesce((select p.hold from pace p where p.sn = r.sn), 360)
+       and abs(batt_power_w) >= 200 and k = k0 and n_span >= 3 and g = g0
        and abs(batt_soc - soc0) >= 1
   )
   select count(*) filter (where vote = 'charging'), count(*) filter (where vote = 'discharging')
