@@ -6,7 +6,7 @@
 -- change). q_day_agg had the same fix in 0371.
 -- Drops public.day_start_epoch (Johannesburg only) and billing.copy_funds_period (old billing
 -- copy): nothing calls them.
--- Going back: the functions as 0372 left them; the two dropped ones from 0283 / 0240.
+-- Going back: the functions as 0371 left them; the two dropped ones from 0283 / 0240.
 
 begin;
 set local lock_timeout = '5s';
