@@ -113,7 +113,7 @@ type Part =
 // abs: the change in the tile's own unit ("3.8 kWh"), shown instead of the percent when it
 // is 200% or more, a jump off a small base (the app's rule, TrendBadge; SOLAR-615).
 type Delta = { n: number; prev: string; tone?: "good" | "bad"; abs?: string };
-type Bars = { values: (number | null)[]; from: string; to: string; labels?: string[]; titles?: string[] };
+type Bars = { values: (number | null)[]; from: string; to: string; labels?: string[]; titles?: string[]; best?: number };
 
 type Body = { title: string; sub?: string; parts: Part[]; footer: string[] };
 function drawBars(b: Bars): string {
@@ -124,7 +124,10 @@ function drawBars(b: Bars): string {
   const H = 72;
   const v = b.values;
   const max = Math.max(1, ...v.map((n) => n ?? 0));
-  const best = v.indexOf(Math.max(...v.map((n) => n ?? -1)));
+  // best: the bar of the day the email names as its best (SOLAR-800); a year's 12 months, the biggest.
+  // None when that bar has no figure (Neon)
+  const pick = b.best ?? v.indexOf(Math.max(...v.map((n) => n ?? -1)));
+  const best = pick >= 0 && pick < v.length && v[pick] != null ? pick : -1;
   const w = (100 / v.length).toFixed(3);
   const pad = v.length > 12 ? 1 : 3;
   const td = (inner: string, i: number, style = "") =>
@@ -465,6 +468,7 @@ export type History = {
   from: string; // "19 Aug"
   to: string; // "17 Oct"
   daily: (number | null)[]; // solar kWh per day, oldest first; null = SunSynk had nothing
+  best?: number; // bestDay's bar in daily (-1: none), SOLAR-800
   madeKwh: number;
   homeKwh: number;
   independencePct: number;
@@ -490,7 +494,7 @@ export const historySynced = (h: History) => {
       { chart: { title: "Solar each day", side: (() => {
           const known = h.daily.filter((d): d is number => d != null);
           return `Average ${kwh(known.reduce((x, y) => x + y, 0) / Math.max(1, known.length)).join(" ")} a day`;
-        })(), bars: { values: h.daily, from: h.from, to: h.to },
+        })(), bars: { values: h.daily, from: h.from, to: h.to, best: h.best },
         facts: [{ label: "Best day", value: kwh(h.bestDay.kwh)[0], unit: kwh(h.bestDay.kwh)[1], tone: "solar", sub: h.bestDay.label },
           ...(h.highestUse ? [{ label: "Busiest day", value: kwh(h.highestUse.kwh)[0], unit: kwh(h.highestUse.kwh)[1], tone: "home" as Tone, sub: h.highestUse.label }] : [])] } },
       { button: openPage("live", h.plantId) },

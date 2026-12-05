@@ -294,8 +294,7 @@ async function fetchSnapshot() {
 // ---- /api/day -> one day's graph (SOLAR-717) --------------------------------
 // The reply's arrays hold one value a 5 minutes from 00:00: null where nothing was read (the
 // chart breaks its line there; a 0 would be a lie). est: the slots only SunSynk's cloud filled
-// (drawn dotted). approx: no readings that day. peak: the day's top minute per series. figures:
-// a past day's row (totals, flows, measured); null today.
+// (drawn dotted). approx: no readings that day. peak: the day's top minute per series.
 function mapDay(api) {
   const est = new Set(api.est || []);
   const at = (k, i) => (api[k] ? api[k][i] ?? null : null);
@@ -304,9 +303,8 @@ function mapDay(api) {
     points: (api.pv || []).map((pv, i) => ({ t: i * 5, pv, load: at('load', i), batt: at('batt', i), grid: at('grid', i), soc: at('soc', i), est: est.has(i) })),
     approx: !!api.approx,
     peak: api.peak || null,
-    figures: api.figures || null,
-    // a past day with no row: its flows from its readings (SOLAR-794)
-    flows: api.flows || null,
+    // a past day's Where it went as every card shows it (public.where_it_went, SOLAR-800); null today
+    split: api.split || null,
   };
 }
 // The one loader for a day. Today (no date) is the store's, asked afresh every time. A past day

@@ -500,6 +500,10 @@ begin
   perform pg_temp.ok('D3 imported from the minute data', (s->'figures'->'today'->>'imp')::numeric = 1, s->'figures'->>'today');
   perform pg_temp.ok('D3 saved = (home - imported) x rate, no export income', (s->'figures'->'today'->>'saved')::numeric = 4, s->'figures'->>'today');
   perform pg_temp.ok('D3 independence = 1 - imported / home, a whole %', (s->'figures'->'today'->>'independence')::numeric = 67, s->'figures'->>'today');
+  -- SOLAR-800: today's Where it went and the 30 days' best days come with the answer
+  perform pg_temp.ok('D3 today''s Where it went, totals as the tiles', (s->'figures'->'today'->'split'->'total'->>'solar')::numeric = 6
+    and (s->'figures'->'today'->'split'->'total'->>'home')::numeric = 3 and (s->'figures'->'today'->'split'->'total'->>'grid')::numeric = 1, s->'figures'->'today'->>'split');
+  perform pg_temp.ok('D3 today the best solar day of the 30 once it passes them', s->'figures'->'best'->>'pv' = s->>'day', s->'figures'->>'best');
 end $$;
 do $$
 declare p bigint := pg_temp.plant('990705017'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; i int;
@@ -1329,8 +1333,9 @@ begin
   f := public.api_day(d - 35, p);
   reset role;
   perform set_config('request.jwt.claims', '', true);
-  perform pg_temp.ok('SOLAR-715 a past day''s reply carries its day row', (f->'figures'->>'pv')::numeric = 10
-    and (f->'figures'->'flows'->>'pvHome')::numeric = 6, f->>'figures');
+  -- SOLAR-800: as Where it went shows it, from that row
+  perform pg_temp.ok('SOLAR-715 a past day''s reply carries its day row', (f->'split'->'total'->>'solar')::numeric = 10
+    and f->'split'->'solar'->0 = '["Home", 6]'::jsonb, f->>'split');
   perform pg_temp.ok('SOLAR-715 a report waits for yesterday''s row with its last uploads',
     not public.day_rows_ready(q, d - 1) or not exists (select 1 from public.agg_minute a where a.plant_id = q and a.ts >= d0 - 86400 and a.ts < d0));
   perform pg_temp.ok('SOLAR-715 a finished day row is ready', public.day_rows_ready(p, d - 2));

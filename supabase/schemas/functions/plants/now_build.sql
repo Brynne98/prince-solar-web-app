@@ -25,7 +25,7 @@ declare
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
   g_lo bigint; g3_lo bigint; offs bigint[];
-  t record; ic record; today jsonb; wait jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
+  t record; ic record; today jsonb; wait jsonb; hb boolean; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
   fetching boolean; gaps jsonb;
@@ -336,6 +336,16 @@ begin
     fig := jsonb_set(fig, '{today}', fig->'today' || jsonb_build_object('imp', 0, 'exp', 0,
       'saved', round(m.saved::numeric, 2), 'independence', round(m.independence::numeric, 1)));
   end if;
+  -- SOLAR-794: whether the page shows a battery (was the app's): the owner's or detection's
+  -- setting; not decided, once a charge reads (a home with none read as a dead battery at 0 W,
+  -- SOLAR-348); null before any saved minute (the box stays, SOLAR-623)
+  hb := case when c.has_battery is not null then c.has_battery
+             when last_ts is null then null
+             else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end;
+  -- SOLAR-800: today's Where it went as every card shows it, from today as shown (plants.day_shares)
+  if jsonb_typeof(fig->'today'->'flows') = 'object' then
+    fig := jsonb_set(fig, '{today,split}', plants.day_shares(fig->'today'->'flows', fig->'today', coalesce(hb, true), coalesce(kind, '') <> 'off_grid'));
+  end if;
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot
   due := least(due, case when tick or extract(epoch from n.trends_at) >= slot then slot + 300 else now_s end);
@@ -377,18 +387,17 @@ begin
     'inverters', invs, 'late', n_late, 'notReporting', n_off, 'total', n_inv,
     'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask),
     'battery', batt,
-    -- SOLAR-794: whether the page shows a battery (was the app's): the owner's or detection's
-    -- setting; not decided, once a charge reads (a home with none read as a dead battery at 0 W,
-    -- SOLAR-348); null before any saved minute (the box stays, SOLAR-623)
-    'hasBattery', case when c.has_battery is not null then c.has_battery
-                       when last_ts is null then null
-                       else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end,
+    -- whether the page shows a battery (hb above, SOLAR-794)
+    'hasBattery', hb,
     -- every period's figures and trends in one set, read by every screen (SOLAR-795)
     'figures', (fig - 'trends') || jsonb_build_object('turn', case when last_ts > nxt - 900 then wait end),
     -- the past days' stamp: it changes when a day row is built again (a refill, a rebuild) or the
     -- battery's sign is turned on the stored minutes, so a day graph kept in the browser is asked
     -- for again (SOLAR-717)
-    'dayRev', left(md5((n.base->'v')::text || coalesce(c.batt_sign_updated_at::text, '')), 8),
+    -- (SOLAR-800: and when the page's battery or grid turns on or off, as a past day's Where it went
+    -- shows their rows by them)
+    'dayRev', left(md5((n.base->'v')::text || coalesce(c.batt_sign_updated_at::text, '')
+                       || coalesce(hb, true)::text || (coalesce(kind, '') = 'off_grid')::text), 8),
     'fetching', fetching, 'gaps', gaps);
   return n;
 end $function$;

@@ -17,6 +17,7 @@ AS $function$
 --           the day and month rows; saved and independence from those (SOLAR-795). counted: the
 --           totals from the counters. Its flows stay the rows they split (SOLAR-789)
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
+--   best    their best solar day and busiest home and import days (plants.best_day, SOLAR-800)
 --   trends  D4 (p_trends: week, month and year worked out before, kept between 5-minute ticks;
 --           today's at every build, SOLAR-810). kWh in place of
 --           % at 200% or more.
@@ -130,5 +131,12 @@ begin
   out := out || jsonb_build_object('days', (b->'days') || jsonb_build_array(
     jsonb_build_array(d) || coalesce((select jsonb_agg(round(coalesce(td[i], 0)::numeric, 4) order by i) from generate_series(1, 13) i), '[]'::jsonb)
     || jsonb_build_array((td is not null)::int)));
+  -- SOLAR-800: the 30 days' best solar day and busiest home and import days (plants.best_day, the
+  -- emails' rule): { pv, load, imp } dates, from the days with readings, as the emails (solar or home
+  -- above 0), today among them once it has one
+  out := out || jsonb_build_object('best', (select jsonb_object_agg(k.k, plants.best_day(
+           (select jsonb_agg(jsonb_build_array(dy->0, dy->k.i)) from jsonb_array_elements(out->'days') dy
+             where ((dy->>1)::float8 > 0 or (dy->>2)::float8 > 0) and (dy->>0 <> d::text or td is not null)))->'day')
+           from (values ('pv', 1), ('load', 2), ('imp', 3)) k(k, i)));
   return out;
 end $function$;

@@ -833,6 +833,9 @@ export type Database = {
 "today_tz":
 { Args: { "tz": string }; Returns: string
                            },
+"where_it_went":
+{ Args: { "p_day": string,"p_plant": number }; Returns: Json
+                           },
 "winback_return":
 { Args: { "p_reference": string }; Returns: {
               "at": string,"days": number,"email_id": number,"user_id": string

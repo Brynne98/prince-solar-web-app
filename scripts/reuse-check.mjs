@@ -103,6 +103,9 @@ const rules = [
   // no-grid 0 or 100%, or live bar made in the app
   [/\b(withLiveToday|todayZeroUntil)\b|hasGrid\s*\?\s*fig\b|!hasGrid\s*\?\s*0\b|selfSuff\s*=\s*100\b|\bwaiting:\s*true\b/,
     'a Today figure made in the app: the server sends it (plants.now_build, SOLAR-799)'],
+  // SOLAR-800: Where it went and the best day are the server's (plants.day_shares, plants.best_day)
+  [/\b(dayShares|dayTotals|bestDay|shownFlows|dayRow)\b/,
+    'Where it went or a best day worked out in the app: use split and figures.best (plants.day_shares, plants.best_day, SOLAR-800)'],
 ];
 const icons = [...read('app.jsx').matchAll(/^\s+\w+: '(<path d="[^"]+"\/>)/gm)].map(m => m[1].match(/d="([^"]+)"/)[1]);
 for (const f of jsx) {
