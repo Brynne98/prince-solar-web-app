@@ -240,22 +240,19 @@ function fitScale(lo, hi, unit) {
 //   kind="output" as "ac" but the inverter's own frequency, for an off-grid plant
 // A tab with a day picker of its own (Grid) passes it as `dayPick`; the chart then follows
 // that day and draws no date arrows of its own, only its lag and outage notes.
-// An inverter is hot above these (°C, the limits pvbiz alerts on). The Temperature chart
-// draws a line red above its limit; Equipment's Inverters card and problem cards use them too.
-export const EQ_HOT_AC = 60, EQ_HOT_DC = 75;
 // One grey per inverter: a reading that is no power series takes grey, never a sixth hue (SOLAR-392).
 const INV_COLORS = ['var(--text)', 'var(--muted)', 'rgba(var(--ink-rgb),0.42)', 'rgba(var(--ink-rgb),0.78)', 'rgba(var(--ink-rgb),0.3)', 'rgba(var(--ink-rgb),0.66)']; // greys, on Equipment only
 // A temperature line shades with heat (SOLAR-396): its inverter's grey until 20 °C under the
 // hot limit, this warm orange halfway, the warning red at the limit and above.
 export const HEAT_WARM = '#f0884a'; // temperature only; reuse-check: allow
 // Output off (an off-grid plant's inverter output): runs of 5-minute buckets, [first, last],
-// where any inverter's output read 0 Hz, or its terminal 0 V. The grid's own runs are the
-// server's minutes (gridOffRuns, SOLAR-705 G2).
-export function outageRuns(invs, fKey, lastIdx) {
+// where any inverter's output was off, the server's word (outOff: 0 Hz or its terminal under 50 V,
+// SOLAR-794). The grid's own runs are the server's minutes (gridOffRuns, SOLAR-705 G2).
+export function outageRuns(invs, lastIdx) {
   const runs = [];
   let run = null;
   for (let i = 0; i <= lastIdx; i++) {
-    const out = invs.some(inv => { const p = inv.points && inv.points[i]; return p && ((p[fKey[0]] != null && p[fKey[0]] < 10) || (p.vmin != null && p.vmin < 50)); });
+    const out = invs.some(inv => inv.points && inv.points[i] && inv.points[i].outOff);
     if (out) { if (!run) { run = [i, i]; runs.push(run); } else run[1] = i; } else run = null;
   }
   return runs;
@@ -420,7 +417,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
     });
     return segs.map(sg => 'M' + sg.map(q => q[0].toFixed(1) + ' ' + q[2].toFixed(1)).join(' L') + ' L' + [...sg].reverse().map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' L') + ' Z').join(' ');
   };
-  const outages = isTemp ? [] : kind === 'ac' ? gridOffRuns(gridDay && gridDay.buckets) : outageRuns(shown, fKey, lastIdx);
+  const outages = isTemp ? [] : kind === 'ac' ? gridOffRuns(gridDay && gridDay.buckets) : outageRuns(shown, lastIdx);
   const outageMin = kind === 'ac' ? gridOffMinutes(gridDay) || 0 : outageMinutes(outages);
   const offWord = kind === 'output' ? 'Output' : 'Grid';
 
@@ -505,7 +502,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
             onTouchMove={e => e.touches[0] && setHover(idxFromPointer(e.touches[0].clientX, e.currentTarget, m, innerW, lastIdx))}>
             {isTemp && hasV && (
               <defs>
-                {shown.flatMap((inv, k) => /** @type {[string, number][]} */ ([['ac', EQ_HOT_AC], ['dc', EQ_HOT_DC]]).map(([kind, lim]) => (
+                {/* red above the server's hot limits (api_inverter_history hot, SOLAR-794) */}
+                {shown.flatMap((inv, k) => /** @type {[string, number][]} */ ([['ac', inv.hot.ac], ['dc', inv.hot.dc]]).map(([kind, lim]) => (
                   <linearGradient key={kind + k} id={gradId + kind + k} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={y(lim)} y2={y(lim - 20)}>
                     <stop offset="0" style={{ stopColor: 'var(--bad)' }} />
                     <stop offset="0.5" style={{ stopColor: HEAT_WARM }} />

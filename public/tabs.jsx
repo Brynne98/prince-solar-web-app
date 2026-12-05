@@ -7,7 +7,7 @@
 import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
@@ -524,8 +524,9 @@ function useFigDays(snap) {
 // 30 days' row for it while that loads; today's is the 30 days' last row (SOLAR-715)
 const dayRow = (day, daily, date) => (day && day.figures && day.date === date ? day.figures : null)
   || (daily || []).find(r => r.date === date) || null;
-// A day's flows: the server's, else (no day row: before the plant's history) worked out from its 5-minute points
-const shownFlows = (day, daily, date, points) => (dayRow(day, daily, date) || {}).flows || dayFlows(points);
+// A day's flows: its day row's, else (no day row: before the plant's history) the server's from its
+// readings (api_day flows, SOLAR-794)
+const shownFlows = (day, daily, date) => (dayRow(day, daily, date) || {}).flows || (day && day.date === date ? day.flows : null) || null;
 
 // "since 25 May 2026" from the first month with solar (the server's, YYYY-MM-DD). The day
 // comes from the earliest daily row when it sits in that month.
@@ -546,34 +547,6 @@ const lifetimeLines = (snap, earliest, key) => figs(snap)?.lifetime?.own?.[key] 
   ? [null, false, 'Each inverter’s own total since it was installed.']
   : [lifetimeSince(figs(snap)?.since, earliest), false, lifetimeInfo(figs(snap)?.since)];
 
-// The day's flows from its 5-minute points, worked out once so Solar, Home and Grid show the
-// same number for the same flow (SOLAR-332; each card used to scale its own estimate to its
-// own counter, so solar to the house read 11.4 kWh on Solar and 14.5 on Home). Solar serves
-// the house first, then the battery, then the grid; the house takes solar, then the battery,
-// then the grid. Day series: battery + = discharging, grid + = imported. Each flow is capped
-// by what was measured, so the parts come in under the counters by the inverter's losses.
-function dayFlows(points) {
-  const f = { pvHome: 0, pvBatt: 0, pvGrid: 0, battHome: 0, battGrid: 0, gridHome: 0, gridBatt: 0 };
-  const kwh = 5 / 60 / 1000;
-  points.forEach(p => {
-    if (p.load == null) return;
-    const pv = Math.max(0, p.pv || 0), load = Math.max(0, p.load);
-    const chg = p.batt != null && p.batt < 0 ? -p.batt : 0, dis = p.batt != null && p.batt > 0 ? p.batt : 0;
-    const imp = p.grid != null && p.grid > 0 ? p.grid : 0, exp = p.grid != null && p.grid < 0 ? -p.grid : 0;
-    const pvHome = Math.min(pv, load);
-    const pvBatt = Math.min(pv - pvHome, chg);
-    const battHome = Math.min(load - pvHome, dis);
-    const gridHome = Math.min(load - pvHome - battHome, imp);
-    f.pvHome += pvHome * kwh; f.pvBatt += pvBatt * kwh;
-    const pvGrid = Math.min(pv - pvHome - pvBatt, exp);
-    f.pvGrid += pvGrid * kwh;
-    f.battHome += battHome * kwh; f.gridHome += gridHome * kwh;
-    f.battGrid += Math.min(dis - battHome, exp - pvGrid) * kwh;
-    f.gridBatt += Math.max(0, Math.min(imp - gridHome, chg - pvBatt)) * kwh;
-  });
-  // unrounded: dayShares rounds each flow once (SOLAR-714)
-  return f;
-}
 const WIW_INFO = {
   // the inverters' own use is the gap to the Home, Solar and battery figures (SOLAR-675)
   solar: 'Solar goes to the house first, then the battery, then the grid. The inverters use some energy themselves, so this can differ from Home and the battery figures.',
@@ -643,58 +616,35 @@ const totalTile = (accent) => (label, v, sub, none, info) => {
 // Each string's share of the solar is steady day to day, so a string well below its usual
 // share by this time of day, on a day with real sun, is worth naming. Volts, amps and the old
 // "check" badge (which lit on empty inputs floating near 1.5 V) are gone.
-const PANELS_MIN_KWH = 2;      // below this today, nothing is judged yet
-const PANELS_MIN_DAYS = 7;     // days of history before shares mean anything
-const PANELS_LOW = 2 / 3;      // today's share under two thirds of usual is "less than usual"
+// Which strings fall short, and the check's stage, are the server's (api_string_health, SOLAR-794).
 
 export function invName(inv) {
   return inv.alias && inv.alias !== inv.sn ? inv.alias : 'Inverter ' + inv.sn;
 }
 
 // The verdict from api_string_health plus the snapshot: which state, the alerts, and per
-// inverter what its line says. Pure, so every state can be checked without a screen.
+// inverter what its line says. The server judges the strings and the check's stage (SOLAR-794);
+// this adds what only now knows: an inverter not reporting, and night. Pure, so every state can be
+// checked without a screen.
 export function panelsVerdict(h, snap, now) {
   const tz = (snap.config || {}).timezone;
   const hour = plantHour(tz, new Date(now));
   const night = (hour >= 18 || hour < 6) && !(snap.aggregate.pvNow > 20);
   const bySn = Object.fromEntries((h.inverters || []).map(i => [i.sn, i]));
-  const used = (h.inverters || []).reduce((n, i) => n + i.strings.length, 0);
   // a silent inverter: not reporting, the server's word (SOLAR-705 R1)
   const silent = snap.inverters.filter(inv => inv.status === 'offline');
   const alerts = [];
-  let compared = 0, skipped = 0;
   const broken = {};
-  if (used > 1 && h.historyDays >= PANELS_MIN_DAYS && h.todayKwh >= PANELS_MIN_KWH) {
-    (h.inverters || []).forEach(hi => {
-      const multi = hi.strings.length >= 2;
-      // A full battery turns the panels down, so "less than usual" means nothing that day;
-      // "made nothing" still does (healthy strings made 4.6 kWh or more on full days).
-      const full = !multi && hi.battFull;
-      if (full) skipped++;
-      hi.strings.forEach(st => {
-        const usual = multi ? st.usualInvShare : st.usualPlantShare;
-        const today = multi ? st.todayInvShare : st.todayPlantShare;
-        if (usual == null || usual < 0.02) return;
-        if (!full) compared++;
-        const inv = snap.inverters.find(x => x.sn === hi.sn) || { sn: hi.sn };
-        if (st.todayKwh < 0.05) {
-          alerts.push({ kind: 'nothing', inv, no: st.no, usual, multi });
-          broken[hi.sn] = (broken[hi.sn] || 0) + 1;
-        } else if (!full && today != null && today / usual < PANELS_LOW) {
-          alerts.push({ kind: 'low', inv, no: st.no, usual, today, multi });
-        }
-      });
-    });
-  }
-  let state;
-  if (used === 0) state = 'none';
-  else if (silent.length) state = 'silent';
-  else if (used === 1) state = 'single';
-  else if (h.historyDays < PANELS_MIN_DAYS) state = 'learning';
-  else if (h.todayKwh < PANELS_MIN_KWH) state = night ? 'dull' : 'early';
-  else if (alerts.length) state = 'alert';
-  else if (!compared && skipped) state = 'unchecked';
-  else state = night ? 'resting' : 'normal';
+  (h.inverters || []).forEach(hi => hi.strings.forEach(st => {
+    if (!st.alert) return;
+    const multi = hi.strings.length >= 2;
+    const inv = snap.inverters.find(x => x.sn === hi.sn) || { sn: hi.sn };
+    alerts.push({ kind: st.alert, inv, no: st.no, multi, usual: multi ? st.usualInvShare : st.usualPlantShare, today: multi ? st.todayInvShare : st.todayPlantShare });
+    if (st.alert === 'nothing') broken[hi.sn] = (broken[hi.sn] || 0) + 1;
+  }));
+  const c = h.check;
+  const state = c === 'none' ? 'none' : silent.length ? 'silent' : c === 'dim' ? (night ? 'dull' : 'early')
+    : c === 'ok' ? (night ? 'resting' : 'normal') : c;
   const lines = snap.inverters.filter(inv => bySn[inv.sn]).map(inv => {
     const n = bySn[inv.sn].strings.length;
     const quiet = silent.includes(inv);
@@ -1160,7 +1110,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   // the Today tile always shows today's peak, whichever day the chart is on, so the tiles
   // keep their height and a scroll to the chart lands where it aimed
   const todayPeak = peakOf(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
-  const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flows = React.useMemo(() => shownFlows(day, daily, view.date), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   // A destination is shown only once it holds something: a 0.0 kWh column would be a
   // zero-width segment under a full-width label, and "the battery got none of it" is said
   // better by its absence than by a zero.
@@ -1258,7 +1208,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const peak = peakOf(day);
 
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
-  const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flows = React.useMemo(() => shownFlows(day, daily, view.date), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: hasGrid });
   const shownTotal = shares.total.home;
   const srcs = shares.home.filter(d => d[1] >= 0.05);
@@ -1395,7 +1345,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const chartFaded = chart && chart.date !== pick.date;
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
   const daily = useFigDays(snap);
-  const flows = React.useMemo(() => shownFlows(day, daily, view.date, points), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flows = React.useMemo(() => shownFlows(day, daily, view.date), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: true });
   const shownTotal = shares.total.grid;
   const dests = shares.grid.filter(d => d[1] >= 0.05);
@@ -1531,17 +1481,10 @@ function InvertersSkeleton() {
 // solar as it may be shown. Pure, so every state can be checked without a screen.
 // An inverter's last temperature today, from SunSynk's day history (SOLAR-393): no live
 // reading reaches our key, and recover fetches the history every six hours, so each comes
-// with its time. A DC sensor that never moves is absent (the parents' read 25 °C flat).
+// with its time. The server's (api_inverter_history temp, SOLAR-794): a DC sensor that never moves
+// is absent, and hot is the reading over its limit, else null.
 function invTemps(rows) {
-  const out = {};
-  (rows || []).forEach(r => {
-    const pts = r.points || [];
-    for (let i = pts.length - 1; i >= 0; i--) {
-      const p = pts[i];
-      if (p && p.ac != null) { out[r.sn] = { ac: p.ac, dc: r.dcFlat ? null : p.dc, at: i * 5 }; break; }
-    }
-  });
-  return out;
+  return Object.fromEntries((rows || []).filter(r => r.temp).map(r => [r.sn, r.temp]));
 }
 
 // A login's state in Settings (R4): the plant reason it stands for, worded as the plant's header
@@ -1610,8 +1553,7 @@ export function equipmentState(snap, health, now, invT = {}) {
   invs.forEach(inv => {
     const t = invT[inv.sn];
     if (!t) return;
-    const hot = t.ac > EQ_HOT_AC ? t.ac : t.dc != null && t.dc > EQ_HOT_DC ? t.dc : null;
-    if (hot != null) issues.push({ title: invName(inv) + ' is hot, ' + Math.round(hot) + ' °C', since: 'At ' + HM(t.at),
+    if (t.hot != null) issues.push({ title: invName(inv) + ' is hot, ' + Math.round(t.hot) + ' °C', since: 'At ' + HM(t.at),
       todo: 'Make sure air can move around it and it is out of direct sun.' });
   });
   if (badSensor) issues.push({ title: 'A battery temperature sensor isn’t reading', todo: 'Mention it at the battery’s next service.' });
@@ -1711,7 +1653,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
     : ['warn', live + ' of ' + n + ' reporting'];
   const temps = Object.values(st.invT);
   const warm = temps.length ? temps.reduce((x, y) => (y.ac > x.ac ? y : x)) : null;
-  const hot = temps.some(t => t.ac > EQ_HOT_AC || (t.dc != null && t.dc > EQ_HOT_DC));
+  const hot = temps.some(t => t.hot != null);
   // the house's use, as Live and Home show it; output_w also counts what goes to the grid (SOLAR-675)
   const out = st.invs.filter(i => !st.quiet.includes(i)).reduce((s, i) => s + (i.load || 0), 0);
   // no temperature yet today (it comes every six hours): the power to the house is the figure, not a dash (SOLAR-407)
@@ -1740,7 +1682,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
       <EqTile label={n === 1 ? 'Inverter' : 'Inverters'} state={hot && !st.allQuiet ? ['warn', 'Running hot'] : invState}
         value={warm ? Math.round(warm.ac) : outParts ? outParts[0] : '—'} unit={warm ? ' °C' : outParts ? outParts[1] : null} stale={st.allQuiet}
         sub={outParts ? 'to the house now' : [warm && (n > 1 ? 'warmest at ' : 'at ') + HM(warm.at), !st.allQuiet && !st.ps.none && fmtPower(out) + ' to the house'].filter(Boolean).join(' · ')}
-        spark={heatVals.some(v => v[1] != null) && <EqSpark vals={heatVals} lo={30} hi={70} heat={EQ_HOT_AC} />} />
+        spark={heatVals.some(v => v[1] != null) && <EqSpark vals={heatVals} lo={30} hi={70} heat={rows[0]?.hot?.ac} />} />
       {st.hasGrid && <EqTile label="Grid" state={gridState} value={volt ? Math.round(volt) : '—'} unit={volt ? ' V' : null} color={CC.grid} stale={st.allQuiet || !volt}
         sub={gb.length ? (offMin ? 'Off ' + fmtDuration(offMin) + ' today' : 'No outage today') : null}
         spark={vVals.some(v => v[1] != null) && <EqSpark vals={vVals} lo={215} hi={255} stroke={CC.grid} outages={outages} />} />}
@@ -1825,10 +1767,10 @@ function EqPanelsCard({ st, snap, health, now }) {
     const usual = compared && share != null ? share * (multi ? h.strings.reduce((n, s) => n + (s.todayKwh || 0), 0) : health.todayKwh) : null;
     return { v: fmtKwh(kwh), cls: 'bad', sub: alert.kind === 'nothing' ? 'Made nothing today' : usual != null ? 'Usually ' + fmtKwh(usual) + ' by now' : 'Less than usual' };
   };
-  const toGo = PANELS_MIN_DAYS - ((health && health.historyDays) || 0);
+  const toGo = ((health && health.minDays) || 0) - ((health && health.historyDays) || 0);
   const note = v && {
     learning: 'String checks start in ' + toGo + (toGo === 1 ? ' day.' : ' days.'),
-    early: 'Strings are checked once the panels have made ' + PANELS_MIN_KWH + ' kWh today.',
+    early: 'Strings are checked once the panels have made ' + (health && health.minKwh) + ' kWh today.',
     dull: 'Not enough sun today to check the strings.',
     unchecked: 'Battery full, panels turned down. Strings not checked today.',
   }[v.state];
@@ -1915,8 +1857,7 @@ function EqInvertersCard({ st, now }) {
     ['Temperature', invs.map(inv => {
       const t = st.invT[inv.sn];
       if (!t) return { v: '—' };
-      const hot = t.ac > EQ_HOT_AC || (t.dc != null && t.dc > EQ_HOT_DC);
-      return { v: Math.round(t.ac) + ' °C', cls: hot ? 'bad' : undefined,
+      return { v: Math.round(t.ac) + ' °C', cls: t.hot != null ? 'bad' : undefined,
         sub: (t.dc != null ? 'DC side ' + Math.round(t.dc) + ' °C, ' : '') + 'at ' + HM(t.at) };
     })],
     ['Home use today', invs.map(inv => ({ v: down(inv) && st.pvParts[0] === '—' ? '—' : fmtKwh(inv.loadToday) }))],

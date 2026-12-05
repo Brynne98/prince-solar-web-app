@@ -329,6 +329,12 @@ begin
     'inverters', invs, 'late', n_late, 'notReporting', n_off, 'total', n_inv,
     'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask),
     'battery', batt,
+    -- SOLAR-794: whether the page shows a battery (was the app's): the owner's or detection's
+    -- setting; not decided, once a charge reads (a home with none read as a dead battery at 0 W,
+    -- SOLAR-348); null before any reading (the box stays, SOLAR-623)
+    'hasBattery', case when c.has_battery is not null then c.has_battery
+                       when coalesce(live, o.answer->'live') is null then null
+                       else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end,
     'today', today,
     'trends', n.trends,
     'figures', fig - 'trends',

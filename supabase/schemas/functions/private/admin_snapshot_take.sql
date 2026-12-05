@@ -14,11 +14,12 @@ declare
   hour bigint := extract(epoch from now() - interval '60 minutes')::bigint;
 begin
   if not private.jobs_on() then return; end if;   -- a restored copy changes nothing (0339)
-  -- none for 60 minutes is not sending (as email_sweep, SOLAR-772)
+  -- none for 60 minutes is not sending (as email_sweep, SOLAR-772); the newest reading as the plant's
+  -- answer has it (plants.now lastTs, SOLAR-794), not a read of the minutes per plant
   with live as (
     select * from private.admin_live_plants()
   ), last as (
-    select l.*, (select a.ts from public.agg_minute a where a.plant_id = l.plant order by a.ts desc limit 1) as ts from live l
+    select l.*, (select (n.answer->>'lastTs')::bigint from plants.now n where n.plant = l.plant) as ts from live l
   ), old as (
     -- one chosen in the last hour is still being set up
     select * from last where ts <= hour or (ts is null and chosen_at <= now() - interval '60 minutes')

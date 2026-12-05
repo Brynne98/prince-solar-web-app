@@ -279,11 +279,9 @@ async function fetchSnapshot() {
     // Fresh-link sync (0048): pending flags, bookmarks, days of the last 60 with a chart.
     sync: api.sync || null,
     // What this plant has. null (not decided yet) shows everything; false hides it.
-    // A battery not decided yet shows only once a charge reads, as detection counts one
-    // (0088): a home with none read as a dead battery at 0 W (SOLAR-348).
     features: {
-      // no reading yet: not known, so the battery box stays (SOLAR-623)
-      hasBattery: cfg.hasBattery === true || (cfg.hasBattery == null && (!api.lastTs ? null : agg.battSoc > 0)),
+      // the server's (plants.now hasBattery, SOLAR-794)
+      hasBattery: st.hasBattery ?? null,
       // off-grid is the server's (G3): the owner's setting, or 24 h of no grid
       hasGrid: !st.grid || st.grid.kind !== 'off_grid',
       decided: cfg.featuresSource != null && cfg.featuresSource !== 'default',
@@ -306,6 +304,8 @@ function mapDay(api) {
     approx: !!api.approx,
     peak: api.peak || null,
     figures: api.figures || null,
+    // a past day with no row: its flows from its readings (SOLAR-794)
+    flows: api.flows || null,
   };
 }
 // The one loader for a day. Today (no date) is the store's, asked afresh every time. A past day

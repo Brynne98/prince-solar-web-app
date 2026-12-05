@@ -29,6 +29,7 @@ function stateOf(api) {
       batt: i.battery.signedPower == null ? 'unknown' : i.battery.signedPower > 0 ? 'charging' : i.battery.signedPower < 0 ? 'discharging' : 'idle' }])),
     grid: { now: gp === true ? 'on' : gp === false ? 'off' : 'unknown', kind: (api.config || {}).hasGrid === false ? 'off_grid' : gp === false ? 'outage' : 'grid' },
     battery: { dir: t.batteryDirection || 'unknown', toEmpty: null, toFull: null },
+    hasBattery: (api.config || {}).hasBattery ?? null,
     today: { pv: t.todayPv, load: null, imp: t.todayGridImport, exp: t.todayGridExport },
   };
 }
@@ -158,35 +159,31 @@ test('empty battery answer on a plant with one battery inverter shows no charge,
 });
 
 // ---- Panels -----------------------------------------------------------------------------
-const health = (todayKwh2, edit = () => {}) => {
-  const h = { todayKwh: 14.37, historyDays: 14, inverters: [
-    { sn: 'M1', strings: [{ no: 2, todayKwh: todayKwh2, todayInvShare: 1, usualInvShare: 1, todayPlantShare: todayKwh2 / 14.37, usualPlantShare: 0.5254 }], battFull: false },
-    { sn: 'S1', strings: [{ no: 2, todayKwh: 6.54, todayInvShare: 1, usualInvShare: 1, todayPlantShare: 0.4554, usualPlantShare: 0.4746 }], battFull: false }] };
-  edit(h);
-  return h;
-};
-test('panels: 3 days of history is still learning, no alert', async () => {
+// The judging is the server's (plants.string_check, scripts/string-check-test.mjs, SOLAR-794): the
+// page adds an inverter not reporting and night, and lists the strings the server flagged.
+const health = (check, alert2 = null) => ({ todayKwh: 14.37, historyDays: 14, minDays: 7, minKwh: 2, check, inverters: [
+  { sn: 'M1', strings: [{ no: 2, todayKwh: 7.83, todayInvShare: 1, usualInvShare: 1, todayPlantShare: 0.5449, usualPlantShare: 0.5254, alert: alert2 }], battFull: false },
+  { sn: 'S1', strings: [{ no: 2, todayKwh: 6.54, todayInvShare: 1, usualInvShare: 1, todayPlantShare: 0.4554, usualPlantShare: 0.4746, alert: null }], battFull: false }] });
+test('panels: the server still learning shows learning', async () => {
   const s = await snap('overview-two-shared-grid');
-  eq(ctx.panelsVerdict(health(7.83, h => { h.historyDays = 3; }), s, at(s)).state, 'learning');
+  eq(ctx.panelsVerdict(health('learning'), s, at(s)).state, 'learning');
 });
-test('panels: normal day, no alert', async () => {
+test('panels: the server ok in the day shows normal', async () => {
   const s = await snap('overview-two-shared-grid');
-  eq(ctx.panelsVerdict(health(7.83), s, at(s)).state, 'normal');
+  eq(ctx.panelsVerdict(health('ok'), s, at(s)).state, 'normal');
 });
-test('panels: a string that made nothing while its sibling made 6.5 kWh alerts', async () => {
+test('panels: a string the server says made nothing alerts and counts as not working', async () => {
   const s = await snap('overview-two-shared-grid');
-  const v = ctx.panelsVerdict(health(0.01), s, at(s));
-  eq([v.state, v.alerts.map(x => x.kind)], ['alert', ['nothing']]);
+  const v = ctx.panelsVerdict(health('alert', 'nothing'), s, at(s));
+  eq([v.state, v.alerts.map(x => x.kind), v.lines.find(l => l.sn === 'M1').sub], ['alert', ['nothing'], '0 of 1 strings working']);
 });
-test('panels: that dead string still alerts on a day the battery was full', async () => {
-  const s = await snap('overview-two-shared-grid');
-  const v = ctx.panelsVerdict(health(0.01, h => h.inverters.forEach(i => { i.battFull = true; })), s, at(s));
-  eq([v.state, v.alerts.map(x => x.kind)], ['alert', ['nothing']]);
+test('panels: an inverter not reporting outranks the server check', async () => {
+  const s = await snap('overview-two-shared-grid', (a, i, st) => quiet(st, 'S1'));
+  eq(ctx.panelsVerdict(health('alert', 'low'), s, at(s)).state, 'silent');
 });
-test('panels: on a full-battery day a string at a third of usual is not called low', async () => {
+test('panels: unchecked as the server says', async () => {
   const s = await snap('overview-two-shared-grid');
-  const v = ctx.panelsVerdict(health(2.5, h => h.inverters.forEach(i => { i.battFull = true; })), s, at(s));
-  eq([v.state, v.alerts], ['unchecked', []]);
+  eq(ctx.panelsVerdict(health('unchecked'), s, at(s)).state, 'unchecked');
 });
 
 let fail = 0, gaps = 0;

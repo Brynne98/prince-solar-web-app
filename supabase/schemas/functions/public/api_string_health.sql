@@ -89,7 +89,8 @@ AS $function$
       left join usual us on us.sn = u.sn and us.no = u.no
      group by u.sn
   )
-  select jsonb_build_object(
+  -- the check itself: plants.string_check (SOLAR-794)
+  select plants.string_check(jsonb_build_object(
     'historyDays', (select n from hist),
     'todayKwh', round(coalesce((select max(plant_kwh) from shares where k = 0), 0)::numeric, 2),
     'inverters', coalesce((select jsonb_agg(jsonb_build_object(
@@ -97,5 +98,5 @@ AS $function$
         'battFull', coalesce(b.full, false),
         'lastTs', l.ts,
         'strings', i.strings) order by i.sn)
-      from inv i left join batt b on b.sn = i.sn left join last l on l.sn = i.sn), '[]'::jsonb))
+      from inv i left join batt b on b.sn = i.sn left join last l on l.sn = i.sn), '[]'::jsonb)))
 $function$;

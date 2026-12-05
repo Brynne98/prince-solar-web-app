@@ -9,6 +9,7 @@ AS $function$
   -- top minute, the earliest of equals. One array per series, one value a slot from 00:00 (null:
   -- nothing read); today's end at its newest slot. batt: + the house is using it. est: the slots
   -- only the brand's cloud filled. figures: a past day's row (public.day_row); none for today.
+  -- flows: a past day with no row, its flows from its readings (public.day_flows, SOLAR-794).
   with pl as (select public.my_plant(p_plant) as id),
   pz as (select public.plant_tz((select id from pl)) as tz),
   d as (select coalesce(p_date, public.today_tz((select tz from pz))) as day),
@@ -27,8 +28,11 @@ AS $function$
     union all
     select 'grid', (select jsonb_build_array(round(grid_max), grid_max_ts) from a where grid_max is not null order by grid_max desc, grid_max_ts limit 1)
   )
-  select jsonb_build_object('date', (select day from d)::text,
-           'figures', public.day_row((select id from pl), (select day from d)))
+  , fr as materialized (select public.day_row((select id from pl), (select day from d)) as f)
+  select jsonb_build_object('date', (select day from d)::text, 'figures', (select f from fr))
+         || case when (select f from fr) is null and (select c from n) > 0
+                 then jsonb_strip_nulls(jsonb_build_object('flows', public.day_flows((select id from pl), (select day from d))))
+                 else '{}' end
          || case when (select c from n) = 0 then jsonb_build_object('approx', true)
             else jsonb_build_object(
               'peak', (select coalesce(jsonb_object_agg(pk.key, jsonb_build_object('w', pk.v -> 0,

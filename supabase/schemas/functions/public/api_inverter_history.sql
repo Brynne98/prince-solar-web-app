@@ -7,11 +7,13 @@ AS $function$
   with pl as (select public.my_plant(p_plant) as id),
   pz as (select public.plant_tz((select id from pl)) as tz),
   d as (select coalesce(p_date, public.today_tz((select tz from pz))) as day),
-  lo as (select public.day_start_epoch_tz((select day from d), (select tz from pz)) as t0),
+  -- the plant's day, 23 or 25 h long at a clock change (SOLAR-794)
+  lo as (select public.day_start_epoch_tz((select day from d), (select tz from pz)) as t0,
+                public.day_start_epoch_tz((select day from d) + 1, (select tz from pz)) as t1),
   raw as (
     select t.sn, ((t.ts - (select t0 from lo)) / 300)::int as bkt, t.ts, t.ac_c, t.dc_c, t.vac_v, t.fac_hz, t.grid_fac_hz
       from public.inverter_history t, lo
-     where t.plant_id = (select id from pl) and t.ts >= lo.t0 and t.ts < lo.t0 + 86400
+     where t.plant_id = (select id from pl) and t.ts >= lo.t0 and t.ts < lo.t1
   ),
   fromraw as (
     select sn, bkt, count(*)::int as n, count(dc_c)::int as dcn,
@@ -29,23 +31,38 @@ AS $function$
            f.ac_max, f.dc_max, f.dc_min, f.vac_min, f.vac_max, f.vac_last,
            f.fac_min, f.fac_max, f.gfac_min, f.gfac_max
       from public.inverter_history_5m f, lo
-     where f.plant_id = (select id from pl) and f.ts >= lo.t0 and f.ts < lo.t0 + 86400
+     where f.plant_id = (select id from pl) and f.ts >= lo.t0 and f.ts < lo.t1
        and not exists (select 1 from fromraw r
                         where r.sn = f.sn and r.bkt = ((f.ts - lo.t0) / 300)::int)
   ),
   sns as (
-    select r.sn, coalesce(nullif(m.alias, ''), r.sn) as alias
+    select r.sn, coalesce(nullif(m.alias, ''), r.sn) as alias,
+           -- a DC sensor that never moves is absent (the parents' read 25 C flat)
+           (select sum(x.dcn) > 1 and min(x.dcmin) = max(x.dc) from b x where x.sn = r.sn) as dc_flat
       from (select distinct sn from b) r left join plants.meta_info m on m.sn = r.sn
+  ),
+  hot as (select plants.inv_hot() as h),
+  -- each inverter's last temperature of the day, and whether it is hot (SOLAR-794: was the app's)
+  nowt as (
+    select distinct on (x.sn) x.sn, x.bkt, x.ac, case when not coalesce(s.dc_flat, false) then x.dc end as dc
+      from b x join sns s on s.sn = x.sn where x.ac is not null order by x.sn, x.bkt desc
   )
   select jsonb_build_object(
     'date', (select day from d)::text,
     'inverters', coalesce((select jsonb_agg(jsonb_build_object(
         'sn', s.sn, 'alias', s.alias,
-        'dcFlat', (select sum(x.dcn) > 1 and min(x.dcmin) = max(x.dc) from b x where x.sn = s.sn),
+        'dcFlat', s.dc_flat,
         'last', (select public._hm(max(bkt)) from b x where x.sn = s.sn),
+        -- hot: the limits; temp.hot: the reading over its limit (AC first), else null
+        'hot', (select h from hot),
+        'temp', (select jsonb_build_object('ac', n.ac, 'dc', n.dc, 'at', n.bkt * 5,
+                          'hot', case when n.ac > (h.h->>'ac')::float8 then n.ac when n.dc > (h.h->>'dc')::float8 then n.dc end)
+                   from nowt n, hot h where n.sn = s.sn),
+        -- the inverter's output off (an off-grid plant's): 0 Hz or its terminal under 50 V in the bucket
         'points', (select jsonb_agg(jsonb_build_object('time', public._hm(g.i),
                      'ac', x.ac, 'dc', x.dc, 'vmin', x.vmin, 'vmax', x.vmax, 'v', x.v,
-                     'fmin', x.fmin, 'fmax', x.fmax, 'gmin', x.gmin, 'gmax', x.gmax) order by g.i)
-                     from generate_series(0, 287) g(i) left join b x on x.sn = s.sn and x.bkt = g.i)
+                     'fmin', x.fmin, 'fmax', x.fmax, 'gmin', x.gmin, 'gmax', x.gmax,
+                     'outOff', x.fmin < 10 or x.vmin < 50) order by g.i)
+                     from generate_series(0, ((select (t1 - t0) / 300 from lo) - 1)::int) g(i) left join b x on x.sn = s.sn and x.bkt = g.i)
       ) order by s.alias) from sns s), '[]'::jsonb))
 $function$;
