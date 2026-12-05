@@ -24,10 +24,12 @@ const su = await fetch(`${API}/auth/v1/signup`, { method: 'POST', headers: { api
   body: JSON.stringify({ email, password: 'stagingpass123' }) }).then((r) => r.json());
 check(!!su.access_token, 'sign up');
 
-// link a fake plant
+// link a fake plant no later step uses (SOLAR-784): this account never chooses it, so the delete job
+// (billing-delete, every 5 minutes) queues its history; a plant the seed links next (solo@mock's is
+// nobatt@mock's) would then be refused while the queue holds it
 const link = await fetch(`${API}/functions/v1/link`, { method: 'POST',
   headers: { apikey: ANON, Authorization: `Bearer ${su.access_token}`, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ username: 'solo@mock', password: 'anything1' }) });
+  body: JSON.stringify({ username: 'home@mock', password: 'anything1' }) });
 check(link.ok, `link a fake plant (${link.status})`);
 const plants = sql(`select count(*) from plants.user_plants pu join auth.users u on u.id = pu.user_id where u.email = '${email}'`);
 check(Number(plants) > 0, `the plant is on the account (${plants})`);
