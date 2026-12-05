@@ -338,7 +338,7 @@ begin
     -- setting; not decided, once a charge reads (a home with none read as a dead battery at 0 W,
     -- SOLAR-348); null before any reading (the box stays, SOLAR-623)
     'hasBattery', case when c.has_battery is not null then c.has_battery
-                       when coalesce(live, o.answer->'live') is null then null
+                       when coalesce(live, o.answer->'live')->>'ts' is null then null   -- a stored 'null' too
                        else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end,
     'today', today,
     'trends', n.trends,
