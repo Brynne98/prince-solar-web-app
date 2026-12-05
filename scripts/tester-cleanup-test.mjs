@@ -222,6 +222,15 @@ for (const [label, setup, n, why] of [
   const s = cleanup();
   const plants = (s.text.match(/Plants: \{([^}]*)\}/) ?? [])[1] ?? '';
   check(/DRY RUN/.test(s.text) && !plants.split(',').includes(t5) && /3 test logins, 4 test plants/.test(s.text), 'a test login that lists a real tester\'s plant: the login goes, the plant stays', s.text.slice(0, 300));
+  const tester = () => q(`select md5(string_agg(x, '|' order by x)) from (
+      select l::text x from plants.logins l where l.username = 'flat@mock'
+      union all select lp::text from plants.login_plants lp join plants.logins l on l.id = lp.login where l.username = 'flat@mock'
+      union all select s::text from billing.seats s where s.account = billing.account_of('${U(6)}')
+      union all select a::text from billing.accounts a where a.user_id = '${U(6)}'
+      union all select u.id || u.email from auth.users u where u.id = '${U(6)}') y`);
+  const t0 = tester();
+  const sr = cleanup(s.code);
+  check(sr.ok && tester() === t0 && q(`select count(*) from plants.plants where id = ${t5}`) === '1', '... for real: the tester\'s account, login, list and choices are the same, the plant row stays', sr.text.slice(0, 300));
   seed();
   q(`update billing.invoices set paid_at = '2026-11-10 08:00+02' where account = billing.account_of('${U(3)}')`);
   const acct = q(`select billing.account_of('${U(3)}')`);
@@ -229,6 +238,9 @@ for (const [label, setup, n, why] of [
   check(marked !== SCRIPT, 'the test_card line is in the script');
   const tc = run(marked);
   check(tc.status !== 0 && /DRY RUN/.test(tc.stderr) && !/money taken/.test(tc.stderr), 'an account in test_card: its live-key payment does not refuse', tc.stderr.slice(0, 300));
+  q(`update billing.invoices set paid_at = greatest(now(), '2026-12-06 00:00+02') where account = billing.account_of('${U(3)}')`);
+  const tc2 = run(marked);
+  check(tc2.status !== 0 && /money taken on the live key/.test(tc2.stderr), '... a payment after test_card_until still refuses', tc2.stderr.slice(0, 300));
 }
 
 // ---- the run

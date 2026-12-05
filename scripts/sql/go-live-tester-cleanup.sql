@@ -6,8 +6,10 @@
 -- and TESTER_EMAIL_PATTERN can't be read from SQL: this is the pattern DEPLOY.md gives, and TESTER_USERS is
 -- the +test account (scripts/set-test-users.sh), which it covers.
 -- Real testers (SOLAR-750, 6 Dec 2026): any other address is a person, also one with only test logins or in
--- private.test_users. Their accounts, their test logins and the test plants those logins list (or once
--- listed) are left whole, and the report lists them as kept.
+-- private.test_users. Their accounts and test logins are left whole, and the report lists them as kept. A test
+-- plant one of their logins lists (or once listed) is not purged. When a test login that goes lists it too, the
+-- app's own rules apply to it, as when a co-owner leaves: a choice nobody else holds lets its readings go, and
+-- links to the deleted login or account on its inverter, free week or settings are cleared.
 -- A test account stays, and the report says why, when it: is an admin or Brynne's or the company's own
 -- address (as its email or a sign-in); has a login that is not a test login; or has, or ever had, a real
 -- plant (list, claim, choice, free week, its settings). Only its test logins go then.
@@ -40,8 +42,10 @@ declare
   keep_plants constant bigint[] := '{538820,495944}';
   keep_logins constant text := '^(d0adadfe|ac230374|8b2d208c)';
   live_since constant timestamptz := '2026-11-10 00:00 Africa/Johannesburg';
-  -- +test, +test2, +test4, +test5: their payments since live_since were test-card payments
+  -- +test, +test2, +test4, +test5: their payments from live_since to test_card_until were test-card payments; a later one still refuses
   test_card constant uuid[] := '{6f6f1014-9ade-4bd2-bb3d-dc2e2914a3c4,683c7607-50d5-4168-82ef-3dc9bca6e482,ebd1036b-c456-47d0-8b7d-8088755928eb,5683b938-9a3c-4ecf-a6eb-0cc4a8721c81}';
+  test_card_until constant timestamptz := '2026-12-06 00:00 Africa/Johannesburg';
+  since timestamptz;
   test_address constant text := '^brynneprince98\+test[0-9]*@gmail\.com$';
   -- every row of the kept plants and logins, and their owners, that must be the same after as before. Not here: what the
   -- reader itself writes each minute (readings, a login's tokens and times, a plant's version).
@@ -154,7 +158,8 @@ begin
   perform billing.lock_plants(array(select p.id from plants.plants p where p.brand = 'mock'));
 
   -- no account is made for one of these users, and no email changes, until this is over
-  perform 1 from auth.users u where u.id in (select w.id from pg_temp.cleanup_who w where w.stays is null) order by u.id for update;
+  perform 1 from auth.users u where u.id in (select w.id from pg_temp.cleanup_who w where w.stays is null)
+     or u.id in (select l.user_id from plants.logins l where l.id = any (locked)) order by u.id for update;
   create temp table cleanup_locked on commit drop as select w.id from pg_temp.cleanup_who w where w.stays is null;
   drop table pg_temp.cleanup_who;
   execute 'create temp table cleanup_who on commit drop as ' || who_sql;
@@ -165,7 +170,8 @@ begin
   tester_plants := array(select distinct lp.plant from plants.login_plants lp join plants.plants p on p.id = lp.plant
                           where p.brand = 'mock' and lp.login = any (tester_logins) order by 1);
   execute todo_sql into plant_ids using tester_plants;
-  if cardinality(logins) = 0 and cardinality(plant_ids) = 0 and cardinality(users) = 0 then
+  if cardinality(logins) = 0 and cardinality(plant_ids) = 0 and cardinality(users) = 0
+     and not exists (select 1 from plants.logins l where l.id = any (tester_logins) and l.id::text ~ keep_logins) then
     raise notice 'Nothing to do: no test login, no test account, and no test plant with anything left.';
     return;
   end if;
@@ -203,6 +209,7 @@ begin
   -- what each account's money says
   for r in select a.id from billing.accounts a where a.id = any (accounts)
              and (a.user_id = any (users) or a.id in (select l.account from plants.logins l where l.id = any (logins))) order by a.id loop
+    since := case when r.id = any (test_card) then test_card_until else live_since end;
     bad := concat_ws('; ', bad,
       case when billing.charge_open(r.id, now()) then 'account ' || r.id || ': a payment is under way' end,
       case when exists (select 1 from billing.invoices i where i.account = r.id and i.kind = 'owed' and i.status = 'open')
@@ -210,11 +217,11 @@ begin
       case when exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = r.id and pa.dispute_open)
            then 'account ' || r.id || ': a dispute is open' end,
       case when (billing.account_status(r.id, now())).state in ('active', 'past_due') then 'account ' || r.id || ': a paid plan is running' end,
-      case when not (r.id = any (test_card)) and (exists (select 1 from billing.invoices i where i.account = r.id and i.amount_minor > 0 and i.paid_at >= live_since)
+      case when (exists (select 1 from billing.invoices i where i.account = r.id and i.amount_minor > 0 and i.paid_at >= since)
              or exists (select 1 from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice
-                         where i.account = r.id and pa.status not in ('failed', 'void') and coalesce(pa.settled_at, pa.created_at) >= live_since)
-             or exists (select 1 from billing.old_references o where o.account = r.id and o.status <> 'failed' and o.settled_at >= live_since)
-             or exists (select 1 from billing.refunds f where f.account = r.id and f.created_at >= live_since))
+                         where i.account = r.id and pa.status not in ('failed', 'void') and coalesce(pa.settled_at, pa.created_at) >= since)
+             or exists (select 1 from billing.old_references o where o.account = r.id and o.status <> 'failed' and o.settled_at >= since)
+             or exists (select 1 from billing.refunds f where f.account = r.id and f.created_at >= since))
            then 'account ' || r.id || ': money taken on the live key, or a payment since then with no final answer' end);
     bad := nullif(bad, '');
   end loop;
