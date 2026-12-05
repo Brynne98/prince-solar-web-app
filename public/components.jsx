@@ -36,6 +36,9 @@ function fmtPower(w) {
 // Grid watts never carry a sign (SOLAR-791): the word says which way, + bought, − sent out.
 // Any non-zero watts count; zero has no word.
 const gridWord = (w) => w > 0 ? 'Importing' : w < 0 ? 'Exporting' : null;
+// The battery's state in one set of words, the power flow's and Equipment's (SOLAR-803): the
+// server's direction (agg.battState), no reading Not known.
+const battWord = (state) => ({ charging: 'Charging', discharging: 'Powering the house', idle: 'Resting' })[state] || 'Not known';
 const fmtGridPowerParts = (w) => fmtPowerParts(w == null ? w : Math.abs(w));
 const fmtGridPower = (w) => [gridWord(w), fmtPower(w == null ? w : Math.abs(w))].filter(Boolean).join(' ');
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
@@ -269,4 +272,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, battWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };

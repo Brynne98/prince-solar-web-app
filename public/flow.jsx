@@ -10,7 +10,7 @@
 // width: upright is stacked, sideways is wide (SOLAR-550).
 import React from 'react';
 import { useChartSize } from './chart.jsx';
-import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts, gridWord } from './components.jsx';
+import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts, gridWord, battWord } from './components.jsx';
 export function useFlowMobile(wall) {
   const q = wall ? '(orientation:portrait)' : '(max-width:900px)';
   const [mobile, setMobile] = React.useState(
@@ -66,7 +66,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
     if (battInfo) return onBattInfo ? { k: '', v: battInfo, on: onBattInfo } : { k: battInfo, v: '' };
     // under 200 W there is no time (the server's, B2), but the power is still moving (SOLAR-44).
     // The direction is the server's, by the brand's sign with no threshold; no reading: Not known (B1)
-    return { k: { charging: 'Charging slowly', discharging: 'Discharging', idle: 'Resting' }[agg.battState] || 'Not known', v: '' };
+    return { k: battWord(agg.battState), v: '' };
   })();
   const battState = battRow.on
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
