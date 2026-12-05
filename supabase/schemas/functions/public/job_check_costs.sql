@@ -38,7 +38,8 @@ begin
                 -- an inverter read that day has a block in it: found at its first block, not counted over all
                 coalesce(nullif((select count(*) from plants.inverter_info v join plants.plant_info p on p.id = v.plant_id
                   where p.brand <> 'mock'
-                    and exists (select 1 from plants.inverter_5m i where i.plant_id = v.plant_id and i.sn = v.sn and i.ts >= lo and i.ts < hi)), 0),
+                    and exists (select 1 from plants.inverter_5m i where i.plant_id = v.plant_id and i.sn = v.sn and i.ts >= lo and i.ts < hi
+                                and i.live_s > 0)), 0),
                   (select count(*) from plants.inverter_info v join plants.plant_info p on p.id = v.plant_id
                     where p.brand <> 'mock' and exists (select 1 from plants.now n where n.plant = v.plant_id))))
                 from plants.calls_on(y) c),
