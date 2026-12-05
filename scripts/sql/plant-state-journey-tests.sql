@@ -700,17 +700,19 @@ end $$;
 -- ---------------------------------------------------------------------------------------------
 do $$
 declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
-        d date := public.today_tz((select tz.z from tz)); pa date; ps date; cs date; a_lo bigint;
+        d date := public.today_tz((select tz.z from tz)); pa date; pz date; ps date; cs date; a_lo bigint;
         pm bigint := pg_temp.plant('990708001', 'MonthM'); pf bigint := pg_temp.plant('990708002', 'MonthF');
         ph bigint := pg_temp.plant('990708003', 'MonthH'); p bigint; lt text; r jsonb; got jsonb := '{}';
         utc0 bigint; agg0 bigint;
 begin
   pa := (d - interval '1 month')::date;
-  if extract(day from pa) <> extract(day from d) or extract(day from d) = 1 then
-    perform pg_temp.ok('D4 SOLAR-708 (skipped: no matching day this month, or its first day)', true);
+  -- whole days to yesterday, both sides (SOLAR-793): the month before to yesterday a month back (pz)
+  pz := (d - 1 - interval '1 month')::date;
+  if extract(day from pz) <> extract(day from d - 1) or extract(day from d) = 1 then
+    perform pg_temp.ok('D4 SOLAR-708 (skipped: no such day a month back, or the month''s first day)', true);
     return;
   end if;
-  ps := date_trunc('month', pa)::date; cs := date_trunc('month', d)::date;
+  ps := date_trunc('month', pz)::date; cs := date_trunc('month', d)::date;
   a_lo := public.day_start_epoch_tz(pa, zn);
   utc0 := extract(epoch from pa::timestamp)::bigint;          -- 00:00 UTC on the matching day
   agg0 := a_lo + 400 * 60;                                     -- 06:40 local
@@ -732,10 +734,11 @@ begin
     -- finished days of both periods: day totals
     insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
     select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
-      from generate_series(ps, pa - 1, interval '1 day') g
+      from generate_series(ps, pz, interval '1 day') g
     union all
     select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
-      from generate_series(cs, d - 1, interval '1 day') g;
+      from generate_series(cs, d - 1, interval '1 day') g
+    on conflict do nothing;
     -- today to noon
     insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
     select p, m, 1500, 500, 100 from generate_series(d0, t, 60) m;
@@ -784,16 +787,17 @@ end $$;
 -- ---------------------------------------------------------------------------------------------
 do $$
 declare t bigint := pg_temp.noon(); d0 bigint := (select tz.d0 from tz); zn text := (select tz.z from tz);
-        d date := public.today_tz((select tz.z from tz)); pa date; ps date; cs date; a_lo bigint;
+        d date := public.today_tz((select tz.z from tz)); pa date; pz date; ps date; cs date; a_lo bigint;
         pm bigint := pg_temp.plant('990708011', 'YearM'); pf bigint := pg_temp.plant('990708012', 'YearF');
         p bigint; ym jsonb; yf jsonb; lt text; u0 bigint;
 begin
   pa := (d - interval '1 year')::date;
-  if extract(day from pa) <> extract(day from d) or (extract(day from d) = 1 and extract(month from d) = 1) then
-    perform pg_temp.ok('D4 SOLAR-708 year (skipped: 29 Feb or 1 Jan)', true);
+  pz := (d - 1 - interval '1 year')::date;  -- whole days to yesterday a year back (SOLAR-793)
+  if extract(day from pz) <> extract(day from d - 1) or (extract(day from d) = 1 and extract(month from d) = 1) then
+    perform pg_temp.ok('D4 SOLAR-708 year (skipped: no such day a year back, or 1 Jan)', true);
     return;
   end if;
-  ps := date_trunc('year', pa)::date; cs := date_trunc('year', d)::date;
+  ps := date_trunc('year', pz)::date; cs := date_trunc('year', d)::date;
   a_lo := public.day_start_epoch_tz(pa, zn);
   u0 := extract(epoch from pa::timestamp)::bigint;
   -- the year-back day's UTC partitions, for the plant that keeps every minute (as no real plant can)
@@ -808,7 +812,7 @@ begin
     perform pg_temp.inv(p, 'T' || p);
     insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
     select p, 'day', g::date, 10, 5, 1, 0, 0, 0, now() + interval '1 day'
-      from generate_series(ps, pa - 1, interval '1 day') g
+      from generate_series(ps, pz, interval '1 day') g
     union all
     select p, 'day', g::date, 12, 5, 1, 0, 0, 0, now() + interval '1 day'
       from generate_series(cs, d - 1, interval '1 day') g

@@ -7,10 +7,11 @@
 -- One rule for the app and the emails: public.period_trends gives none unless every day of both
 -- spans has figures (the app's rule; the emails used 90% of the period before), and
 -- plants.now_figures calls it for week, month and year.
---   plants.now_base: tr keeps today's matching day (pa) and, for week, month, year, the period
---   before's last day (pz): yesterday a week, a month, a year back (on 31 May, 30 Apr; on 31 Mar
---   there was no 30 Feb: none, why 'no-day'). Its sums went to period_trends.
---   plants.now_figures: week, month, year send that day as 'to' for the card's (?), not a second.
+--   plants.now_base: tr keeps only today's matching day (pa); the period sums went to period_trends.
+--   plants.now_figures: week, month, year end the period before on yesterday a week, a month, a
+--   year back (on 31 May, 30 Apr; on 31 Mar there was no 30 Feb: none, why 'no-day'), worked out
+--   from the day, so a base built before this needs no rebuild; they send it as 'to' for the
+--   card's (?), not a second.
 -- Read time only; no stored row changes. Going back: now_base and now_figures in 0361,
 -- period_trends in 0310.
 
@@ -44,9 +45,8 @@ AS $function$
 --         row when there is one, else the day rows it has. This month counts its day rows.
 --   mrow  this month's brand row when no day of this month before today has figures (a fresh
 --         link): the month then shows the larger of it and today, as before
---   tr    today: the matching day (pa), yesterday. week, month, year: the period before's last day
---         (pz), yesterday a week, a month, a year back; null where there is no such day (on 31 Mar,
---         no 30 Feb; on 1 Mar after a 29 Feb, none a year back). plants.now_figures compares from them (SOLAR-793)
+--   tr    today's trend's matching day (pa): yesterday. Week, month and year need nothing from here
+--         (plants.now_figures, public.period_trends; SOLAR-793)
 --   days  the 29 days before p_day: date, 6 totals, 7 flows, measured
 declare
   d date := p_day;
@@ -83,11 +83,8 @@ begin
                (select min(e.day) from plants.day_energy e where e.plant_id = p_plant and e.day >= m0 and e.day < d and e.pv > 0))
     into tot, since;
 
-  -- D4's matching day (today) and each period before's last day, from yesterday (no such day: none)
-  select jsonb_object_agg(x.k, case when x.k = 'today' then jsonb_build_object('pa', x.back)
-           else jsonb_build_object('pz', case when x.k = 'week' or extract(day from x.back) = extract(day from d - 1) then x.back end) end)
-    into tr
-    from (values ('today', d - 1), ('week', d - 8), ('month', (d - 1 - interval '1 month')::date), ('year', (d - 1 - interval '1 year')::date)) x(k, back);
+  -- D4: today's matching day
+  tr := jsonb_build_object('today', jsonb_build_object('pa', d - 1));
 
   return jsonb_build_object('day', d, 'v', plants.base_version(p_plant), 'since', since, 'mrow', to_jsonb(mrow),
     'tot', tot,
@@ -161,10 +158,10 @@ begin
       -- yesterday against the one before to yesterday a week, a month, a year back (pz); today's
       -- slice never counts. public.period_trends, as the emails: none unless every one of those
       -- days has figures. to: pz, for the card's (?). The first day has no finished day yet; no such
-      -- day before (on 31 Mar, no 30 Feb): 'why' tells the card's (?) (SOLAR-713). A base built
-      -- before 0364 has the matching day (pa) in place of pz
+      -- day before (on 31 Mar, no 30 Feb): 'why' tells the card's (?) (SOLAR-713)
       if k <> 'today' then
-        pz := coalesce((e->>'pz')::date, (e->>'pa')::date - 1);
+        pz := case k when 'week' then d - 8 when 'month' then (d - 1 - interval '1 month')::date else (d - 1 - interval '1 year')::date end;
+        if k <> 'week' and extract(day from pz) <> extract(day from d - 1) then pz := null; end if;
         if date_trunc(k, d)::date = d then
           trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'first-day'));
         elsif pz is null then
@@ -177,6 +174,7 @@ begin
         continue;
       end if;
       pa := (e->>'pa')::date;
+      if pa is null then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       a_lo := public.day_start_epoch_tz(pa, tz);
       -- today: so far against yesterday up to the same plant minute, never past yesterday's end (a
       -- day 23 h long at a clock change)

@@ -57,10 +57,10 @@ begin
       -- yesterday against the one before to yesterday a week, a month, a year back (pz); today's
       -- slice never counts. public.period_trends, as the emails: none unless every one of those
       -- days has figures. to: pz, for the card's (?). The first day has no finished day yet; no such
-      -- day before (on 31 Mar, no 30 Feb): 'why' tells the card's (?) (SOLAR-713). A base built
-      -- before 0364 has the matching day (pa) in place of pz
+      -- day before (on 31 Mar, no 30 Feb): 'why' tells the card's (?) (SOLAR-713)
       if k <> 'today' then
-        pz := coalesce((e->>'pz')::date, (e->>'pa')::date - 1);
+        pz := case k when 'week' then d - 8 when 'month' then (d - 1 - interval '1 month')::date else (d - 1 - interval '1 year')::date end;
+        if k <> 'week' and extract(day from pz) <> extract(day from d - 1) then pz := null; end if;
         if date_trunc(k, d)::date = d then
           trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'first-day'));
         elsif pz is null then
@@ -73,6 +73,7 @@ begin
         continue;
       end if;
       pa := (e->>'pa')::date;
+      if pa is null then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       a_lo := public.day_start_epoch_tz(pa, tz);
       -- today: so far against yesterday up to the same plant minute, never past yesterday's end (a
       -- day 23 h long at a clock change)

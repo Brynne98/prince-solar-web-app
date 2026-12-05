@@ -11,9 +11,8 @@ AS $function$
 --         row when there is one, else the day rows it has. This month counts its day rows.
 --   mrow  this month's brand row when no day of this month before today has figures (a fresh
 --         link): the month then shows the larger of it and today, as before
---   tr    today: the matching day (pa), yesterday. week, month, year: the period before's last day
---         (pz), yesterday a week, a month, a year back; null where there is no such day (on 31 Mar,
---         no 30 Feb; on 1 Mar after a 29 Feb, none a year back). plants.now_figures compares from them (SOLAR-793)
+--   tr    today's trend's matching day (pa): yesterday. Week, month and year need nothing from here
+--         (plants.now_figures, public.period_trends; SOLAR-793)
 --   days  the 29 days before p_day: date, 6 totals, 7 flows, measured
 declare
   d date := p_day;
@@ -50,11 +49,8 @@ begin
                (select min(e.day) from plants.day_energy e where e.plant_id = p_plant and e.day >= m0 and e.day < d and e.pv > 0))
     into tot, since;
 
-  -- D4's matching day (today) and each period before's last day, from yesterday (no such day: none)
-  select jsonb_object_agg(x.k, case when x.k = 'today' then jsonb_build_object('pa', x.back)
-           else jsonb_build_object('pz', case when x.k = 'week' or extract(day from x.back) = extract(day from d - 1) then x.back end) end)
-    into tr
-    from (values ('today', d - 1), ('week', d - 8), ('month', (d - 1 - interval '1 month')::date), ('year', (d - 1 - interval '1 year')::date)) x(k, back);
+  -- D4: today's matching day
+  tr := jsonb_build_object('today', jsonb_build_object('pa', d - 1));
 
   return jsonb_build_object('day', d, 'v', plants.base_version(p_plant), 'since', since, 'mrow', to_jsonb(mrow),
     'tot', tot,

@@ -51,10 +51,6 @@ for (const [k, [a, z, pa, pz]] of Object.entries(spans)) {
   check(m && JSON.stringify(app) === JSON.stringify(m) && to === pz,
     `${k}: whole days ${a}..${z} vs ${pa}..${pz}, app = emails ${JSON.stringify(m).slice(0, 70)}`);
 }
-// a base built before 0364 (the matching day, pa, no pz) until its next build: the same week
-const old = j(`select plants.now_figures(${Q}, ('${day} 12:00'::timestamp at time zone '${TZ}'),
-  plants.now_base(${Q}, '${day}') || jsonb_build_object('tr', jsonb_build_object('week', jsonb_build_object('pa', '2026-11-28', 'ok', true))), null, null, null)->'trends'->'week'`, 'old base');
-check(JSON.stringify(old) === JSON.stringify(t.week), `a base from before 0364: the same week (${JSON.stringify(old).slice(0, 60)})`);
 // 2. today: the slice; yesterday has no minute rows
 check(t.today?.none === true, `today: no rows yesterday -> none (${JSON.stringify(t.today)})`);
 
@@ -80,6 +76,10 @@ check(t.year?.none === true && t.year?.why === 'first-day' && t.month?.why === '
 t = trends('2026-05-31');
 check(t.month?.to === '2026-04-30' && JSON.stringify((({ to, ...x }) => x)(t.month)) === JSON.stringify(mail('2026-05-01', '2026-05-30', '2026-04-01', '2026-04-30')),
   `31 May: month to 30 Apr, app = emails (${JSON.stringify(t.month).slice(0, 60)})`);
+// a base built before 0364 (31 May: no 31 Apr, so no matching day) gives the same month until its next build
+const old = j(`select plants.now_figures(${Q}, ('2026-05-31 12:00'::timestamp at time zone '${TZ}'),
+  plants.now_base(${Q}, '2026-05-31') || '{"tr": {"today": {"pa": "2026-05-30"}, "month": {"pa": null}}}'::jsonb, null, null, null)->'trends'->'month'`, 'old base');
+check(JSON.stringify(old) === JSON.stringify(t.month), `31 May, a base from before 0364: the same month (${JSON.stringify(old).slice(0, 50)})`);
 t = trends('2026-03-31');
 check(t.month?.none === true && t.month?.why === 'no-day' && !t.year?.none, `31 Mar: month no-day, year shown (${JSON.stringify(t.month)})`);
 
