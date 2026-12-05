@@ -43,7 +43,7 @@ type Sizes = { name: string; bytes: number }[] | null;
 type Costs = {
   calls: { day: string; calls: number; inverters: number };
   jobs: { job: string; schedule: string; runs: number; max_s: number }[] | null;
-  /** background edge runs (0376): per function and task, 24 h */
+  /** background edge runs (0377): per function and task, 24 h */
   edge?: { fn: string; runs: number; max_s: number | null; overlaps: number; hung: number }[] | null;
   trend_lag_s: number | null;
   midnight: { at?: string; s?: number; behind: number };

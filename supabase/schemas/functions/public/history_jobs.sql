@@ -15,8 +15,14 @@ begin
     when 'minutes'   then to_jsonb(history.bank_minutes((p_args->>'id')::bigint, (p_args->>'claim')::uuid, p_args->'rows', p_args->>'source'))
     when 'extras'    then to_jsonb(history.bank_extras(p_args->>'step', (p_args->>'id')::bigint, (p_args->>'claim')::uuid,
                                                        p_args->>'sn', p_args->'rows'))
-    when 'totals'    then to_jsonb(history.bank_totals((p_args->>'id')::bigint, (p_args->>'claim')::uuid, p_args->'rows'))
-    when 'has_extras' then to_jsonb(history.has_extras((p_args->>'plant')::bigint, (p_args->>'day')::date))
+    when 'totals'    then to_jsonb(history.bank_totals((p_args->>'id')::bigint, (p_args->>'claim')::uuid, p_args->'rows', coalesce(p_args->'months', '{}')))
+    -- SOLAR-790: a day step's blocks, built from what it banked; each inverter's history hold as of
+    -- the day's end (the one rule, private.hold_s)
+    when 'blocks'    then to_jsonb(history.build_day((p_args->>'id')::bigint, (p_args->>'claim')::uuid))
+    when 'holds'     then coalesce((select jsonb_object_agg(h.sn, h.hold_s)
+                                      from private.hold_s((p_args->>'plant')::bigint,
+                                                          public.day_start_epoch_tz((p_args->>'day')::date + 1, plants.tz((p_args->>'plant')::bigint)),
+                                                          'history') h), '{}')
     when 'check'     then history.check_queue()
     when 'day_months' then history.day_months((p_args->>'plant')::bigint)
     when 'totals_now' then to_jsonb(history.totals_now((p_args->>'plant')::bigint))

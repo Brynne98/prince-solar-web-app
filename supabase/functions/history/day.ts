@@ -1,11 +1,13 @@
-// A day step (SOLAR-686 H1, H11, H12): the minutes of a past day, or its extras (temperatures,
-// volts, Hz). Moved from recover (recoverDay, fetchTempDay), unchanged in what it banks:
-//   minutes: per-inverter history first (summed across the plant), then, for a day the plant feed
-//            still holds, the feed for what is left, calibrated against that day's own reader
-//            rows (thin days borrow today's scale). A complete row is never overwritten; the
-//            last 10 minutes are the reader's (history.missing).
-//   extras:  both endpoints per inverter; what answered is banked before a failed endpoint fails
-//            the day; a day that lost only the grid endpoint retries that one alone.
+// A day step (SOLAR-686 H1, H11, H12; SOLAR-790): a past day of each inverter, one web call per
+// inverter (official calls as the fallback):
+//   * each inverter's samples (power in the brand's own sign, SOC, temperatures, volts, Hz, relay,
+//     import/export) banked in inverter_history, then the plant-day's 5-minute blocks rebuilt from
+//     them (history.build_day, plants.blocks_build);
+//   * the summed minutes for agg_minute (until the readers move to the blocks): per-inverter
+//     history first, then, for a day the plant feed still holds, the feed for what is left,
+//     calibrated against that day's own reader rows (thin days borrow today's scale). A complete
+//     row is never overwritten; the last 10 minutes are the reader's (history.missing).
+// It runs when the day has a hole in its minutes or its blocks, or lacks its temperatures.
 import { db, rpc } from "../_shared/db.ts";
 import { brandOf, type FeedScale, type SpineRow } from "../_shared/brands/index.ts";
 import { dayClock, localDate } from "../_shared/localtime.ts";
@@ -27,67 +29,101 @@ async function plantSign(plant: number): Promise<string | null> {
 /** A spine row is usable only when every series the chart needs is present. */
 const complete = (r: SpineRow | undefined): r is SpineRow => !!r && r.pv_w != null && r.grid_w != null && r.load_w != null;
 
-/** Today's feed scale for a plant, for days with too little of our own data to calibrate against. */
+/**
+ * Today's feed scale for a plant, for days with too little of our own data to calibrate against.
+ * Cached only when worked out from today's feed. Null when it cannot be: today still thin (under 6
+ * rows, just after midnight), a failed call or sign-in, an empty feed. No feed minutes are banked
+ * unscaled; the step fails and is tried again (the 6-hourly check queues the day again later).
+ */
 const scaleCache = new Map<number, FeedScale>();
-async function currentFeedScale(s: Step): Promise<FeedScale> {
+async function currentFeedScale(s: Step): Promise<FeedScale | null> {
   const hit = scaleCache.get(s.plant);
   if (hit) return hit;
-  let scale: FeedScale = { pv: 1, batt: 1, grid: 1, load: 1 };
   try {
     const today = localDate(s.timezone);
     const agg = await rpc("q_day_agg", { p_plant: s.plant, p_day: today, p_source: null });
-    if ((agg?.length ?? 0) > 5) {
-      const feed = await H(s).plantDay(s.login, s.vendor_plant_id, today);
-      if (feed) scale = H(s).feedScale(feed, H(s).bucketsOf(agg));
-    }
-  } catch { /* keep the default */ }
-  scaleCache.set(s.plant, scale);
-  return scale;
+    if ((agg?.length ?? 0) <= 5) return null;
+    const feed = await H(s).plantDay(s.login, s.vendor_plant_id, today);
+    if (!feed) return null;
+    const scale = H(s).feedScale(feed, H(s).bucketsOf(agg));
+    scaleCache.set(s.plant, scale);
+    return scale;
+  } catch (e) {
+    // a 429 is the login's: the step ends throttled
+    if (/rate-limited/.test(String(e instanceof Error ? e.message : e))) throw e;
+    noteError("feed_scale_failed", e, { plant: s.plant, hourly: true });
+    return null;
+  }
 }
 
 async function missingMinutes(s: Step): Promise<number[]> {
   return ((await jobs<number[]>("missing", { id: s.id })) ?? []).map(Number);
 }
 
+/**
+ * Each fetched inverter's whole samples into inverter_history, then the plant-day's blocks rebuilt
+ * from them (SOLAR-790). "refused" when the claim was lost or the plant is not read now.
+ */
+async function bankSamples(s: Step & { refused?: boolean }, fetched: { sn: string; d: any }[], clock: ReturnType<typeof dayClock>) {
+  for (const { sn, d } of fetched) {
+    // an inverter-day with a series missing (an official call failed) banks its temperatures and
+    // output volts only: its power would make the blocks count the day covered (and it would not be
+    // fetched again), and a grid vote alone would cut the holds of power samples already stored
+    const rows = H(s).historyRows((d.failed ?? 0) > 0
+      ? { ...d, pv: null, load: null, grid: null, batt: null, soc: null, gridFac: null, gridV: null } : d, clock);
+    if (rows.length) await write(s, "extras", { sn, rows });
+    if (s.refused) return "refused";
+  }
+  // rebuilt even when nothing new came: samples banked by an earlier try whose rebuild failed are built
+  await write(s, "blocks", {});
+  return s.refused ? "refused" : "ok";
+}
+
 export async function runMinutes(s: Step & { refused?: boolean }): Promise<Result> {
   const sns = await plantSns(s.plant);
   if (!sns.length) return { result: "wait", note: "no inverter serials stored yet; the first poll stores them" };
+  // every queued day is fetched: the queue already found it short (history.check_queue, gap_queue,
+  // an import), and what an earlier try banked (temperatures, the feed's minutes) can make it look
+  // whole here
   let gaps = await missingMinutes(s);
-  if (!gaps.length) return { result: "ok", note: "no gaps", banked: 0 };
   const wanted = gaps.length;
   const clock = dayClock(s.timezone, s.day!);
 
   // 1. per-inverter history, one inverter at a time (4 calls in flight, not 4 x inverters)
   let banked = 0, failed = 0;
   let days: any[] = [];
+  const fetched: { sn: string; d: any }[] = [];
   try {
     for (const sn of sns) {
       const d = await H(s).inverterDay(s.login, sn, s.day!, true);
       days.push(d);
+      fetched.push({ sn, d });
       failed += d.failed ?? 0;
     }
   } catch (e) {
-    // a 429 is the login's: the step ends throttled and the login backs off (H7, H9)
+    // a 429 is the login's: the step ends throttled and the login backs off (H7, H9). Nothing is
+    // banked: a throttled step spends no try, and what a part of it banked could make the day look
+    // whole to the next one
     if (/rate-limited/.test(String(e instanceof Error ? e.message : e))) throw e;
     failed++;
     noteError("invhistory_failed", e, { plant: s.plant, hourly: true });
-    if (!s.feed) return { result: "failed", note: `history: ${e instanceof Error ? e.message : e}` };
     // some inverters only: their sum is not the plant's, so no spine; the feed fills the day
     days = [];
   }
+  // each inverter's own samples stand on their own (the blocks are per inverter): banked whatever
+  // the others did. A write that fails (a lock held over 1 s, H21) fails the step, so it is tried again
+  if (await bankSamples(s, fetched, clock) === "refused") return { result: "refused" };
   // a day where an endpoint failed banks no minutes from history: a partial sum (no SoC, half the
   // inverters) would stand for good. Past the days the feed keeps it is tried again whole (as the
   // old walk did); a recent day goes to the feed and is tried again for what that leaves.
   if (!s.feed && failed > 0) return { result: "failed", note: `${failed} history endpoint(s) did not answer` };
   if (failed > 0) days = [];
-  // a write that fails (a lock held over 1 s, H21) fails the step, so it is tried again; it does
-  // not fall through to the plant feed's coarser rows
-  for (const [k, d] of days.entries()) {
-    const rows = H(s).historyRows(d, clock);
-    if (rows.length) await write(s, "extras", { sn: sns[k], rows });
-    if (s.refused) return { result: "refused" };
-  }
-  const spine = H(s).plantSpine(days, clock, days.length ? await plantSign(s.plant) : null);
+  // a recent day whose history failed still takes the feed's minutes below, but ends failed: the feed
+  // fills neither inverter_history nor the blocks, so the day is tried again (3 tries, H7)
+  const unbanked = `${failed} history endpoint(s) did not answer; blocks not built`;
+  if (!gaps.length) return failed > 0 ? { result: "failed", note: unbanked, banked } : { result: "ok", banked };
+  const holds = days.length ? await jobs<Record<string, number>>("holds", { plant: s.plant, day: s.day }) : {};
+  const spine = H(s).plantSpine(days, clock, days.length ? await plantSign(s.plant) : null, sns.map((sn) => holds?.[sn]));
   const spineRows = gaps.map((ts) => ({ ts, row: spine.get(ts) }))
     .filter((x): x is { ts: number; row: SpineRow } => complete(x.row))
     .map(({ ts, row }) => ({ ts, ...row }));
@@ -100,6 +136,7 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
   // every endpoint answered and none had minutes (before the plant ran, a dead logger): nothing
   // to try again
   const historyFailed = failed > 0;
+  if (historyFailed && !gaps.length) return { result: "failed", note: unbanked, banked };
   if (!gaps.length || (!historyFailed && !spine.size && !s.feed)) return { result: "ok", banked, note: spine.size ? undefined : "no history for this day" };
   // past the days the feed keeps: a day whose history did not answer is retried (SOLAR-525)
   if (!s.feed) return historyFailed ? { result: "failed", note: `${failed} history endpoint(s) did not answer`, banked } : { result: "ok", banked };
@@ -109,6 +146,7 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
   if (!feed) return historyFailed ? { result: "failed", note: "cloud no longer has this day", banked } : { result: "ok", banked };
   const pollerAgg = await rpc("q_day_agg", { p_plant: s.plant, p_day: s.day, p_source: "poller" });
   const scale = (pollerAgg?.length ?? 0) >= 36 ? H(s).feedScale(feed, H(s).bucketsOf(pollerAgg)) : await currentFeedScale(s);
+  if (!scale) return { result: "failed", note: "today's feed could not be read to scale this day's", banked };
   const rows: Record<string, number | null>[] = [];
   for (const ts of gaps) {
     // the feed's buckets are wall-clock five minutes (H20)
@@ -128,31 +166,9 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
   if (rows.length) banked += await write(s, "minutes", { rows, source: "plantfeed" });
   if (s.refused) return { result: "refused" };
   const left = wanted - banked;
-  return historyFailed && left > 0
-    ? { result: "failed", note: `${left} of ${wanted} minutes unfilled; history did not answer`, banked }
+  return historyFailed
+    ? { result: "failed", note: left > 0 ? `${left} of ${wanted} minutes unfilled; history did not answer` : unbanked, banked }
     : { result: "ok", banked };
-}
-
-export async function runExtras(s: Step & { refused?: boolean }): Promise<Result> {
-  const sns = await plantSns(s.plant);
-  if (!sns.length) return { result: "wait", note: "no inverter serials stored yet; the first poll stores them" };
-  // a day that holds its temperatures already (an import after a switch back): nothing to fetch;
-  // a retry always fetches, since a partial write can look whole
-  if (!s.grid_only && !s.tries && await jobs<boolean>("has_extras", { plant: s.plant, day: s.day })) return { result: "ok", note: "held already", banked: 0 };
-  const clock = dayClock(s.timezone, s.day!);
-  let banked = 0;
-  const failed: string[] = [];
-  for (const sn of sns) {
-    const x = await H(s).inverterExtras(s.login, sn, s.day!, s.grid_only);
-    const rows = H(s).historyRows(x, clock);
-    if (rows.length) banked += await write(s, "extras", { sn, rows });
-    if (s.refused) return { result: "refused" };
-    for (const f of x.failed ?? []) failed.push(`${sn} ${f}`);
-  }
-  if (!failed.length) return { result: "ok", banked };
-  // only the grid endpoint failed: the next try asks that one alone (H12)
-  const gridOnly = failed.every((f) => /grid/i.test(f));
-  return { result: "failed", note: `${gridOnly ? "grid only: " : ""}${failed.join("; ")}`, banked };
 }
 
 /** ?dry=1: a whole day's spine against that day's reader rows, writing nothing (H22). */

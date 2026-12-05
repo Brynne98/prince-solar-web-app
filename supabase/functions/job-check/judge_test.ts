@@ -186,7 +186,7 @@ Deno.test("costs: what is not read or not yet kept keeps its state; a windowed s
   eq(pick(w, "run-time:billing-run")?.failing, true, "window first fire");
 });
 
-Deno.test("edge runs (0376): more than EDGE_HUNG unended runs or EDGE_OVERLAPS overlaps fails; not read keeps the state", () => {
+Deno.test("edge runs (0377): more than EDGE_HUNG unended runs or EDGE_OVERLAPS overlaps fails; not read keeps the state", () => {
   const e = (o: Record<string, unknown>) => ({ fn: "plant-jobs:sync", runs: 1440, max_s: 3.2, overlaps: 0, hung: 0, ...o });
   const at = (x: unknown) => pick(judge({ ...base, costs: costs({ edge: [x] }) } as any), "edge-run:plant-jobs:sync");
   eq(at(e({}))?.failing, false, "healthy");

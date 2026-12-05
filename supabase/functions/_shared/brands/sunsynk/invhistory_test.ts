@@ -89,30 +89,36 @@ Deno.test("SOLAR-789 a history day has no hole before its first sample at ~00:04
   assertEquals(toMinutes([{ t: 36000, v: 5 }]).slice(594, 601), [null, null, null, null, null, null, 5]);
 });
 
-Deno.test("SOLAR-785 samples every 1, 2, 5, 10 minutes hold to the next, at most their 95th-percentile gap x 1.25 (120-900 s); an hour gap stays empty", async () => {
-  const { toMinutes, usualHold } = await import("./invhistory.ts");
+Deno.test("SOLAR-785/790 samples every 1, 2, 5, 10 minutes hold to the next, at most the stored hold; an hour gap stays empty", async () => {
+  const { toMinutes, HOLD_S } = await import("./invhistory.ts");
   for (const c of [1, 2, 5, 10]) {
     const samples = [];
     for (let t = 30; t < 86400; t += c * 60) if (t < 43200 || t >= 46800) samples.push({ t, v: 1000 });
-    assertEquals(usualHold(samples), Math.min(900, Math.max(120, Math.round(1.25 * c * 60))), `hold at every ${c} min`);
-    const m = toMinutes(samples);
+    // the hold the database stores for such a logger (private.upload_hold: p95 x 1.25, 120-900 s)
+    const hold = Math.min(900, Math.max(120, Math.round(1.25 * c * 60)));
+    const m = toMinutes(samples, hold);
     // every minute before noon is held; past noon only the hold's reach
     assertEquals(m.slice(0, 720).every((v) => v === 1000), true, `morning at every ${c} min`);
     const after = m.slice(720, 780).filter((v) => v !== null).length;
     const last = samples.filter((s) => s.t < 43200).at(-1)!.t;
-    assertEquals(after, Math.max(0, Math.ceil((last + Math.min(900, Math.max(120, Math.round(1.25 * c * 60))) - 59 - 43200) / 60)), `noon gap at every ${c} min`);
+    assertEquals(after, Math.max(0, Math.ceil((last + hold - 59 - 43200) / 60)), `noon gap at every ${c} min`);
     assertEquals(m.slice(781, 1440).every((v) => v === 1000), true, `afternoon at every ${c} min`);
   }
-  // under 50 gaps to measure: toMinutes' 360 s
-  assertEquals(usualHold(Array.from({ length: 40 }, (_, i) => ({ t: i * 600, v: 1 }))), 360);
-  // a jittery 1-minute logger (one gap in ten is 6 minutes, as on 1000000000047): held 7.5 minutes, not 2
-  const jitter = [];
-  for (let t = 0, i = 0; t < 86400; t += i++ % 10 === 9 ? 360 : 60) jitter.push({ t, v: 1 });
-  assertEquals(usualHold(jitter), 450);
-  // a logger switching between ~62 s and ~124 s uploads (495944): every 2-minute gap held whole
-  const alt = [];
-  for (let t = 0, i = 0; t < 86400; t += i++ % 2 ? 124 : 62) alt.push({ t, v: 1 });
-  assertEquals(usualHold(alt), 155);
+  // no hold stored: 360 s
+  assertEquals(toMinutes([{ t: 0, v: 1 }]).filter((v) => v !== null).length, Math.ceil((HOLD_S - 59) / 60));
+});
+
+Deno.test("SOLAR-790 the spine holds each inverter by its own stored hold", () => {
+  // A uploads at 10:00 only; held 600 s it fills 10 minutes, held 360 s six
+  const a = day({ sn: "A", pv: [{ t: 36000, v: 500 }], load: [{ t: 36000, v: 500 }], grid: [{ t: 36000, v: 0 }] });
+  assertEquals(plantSpine([a], clock, "discharging", [600]).size, 10);
+  assertEquals(plantSpine([a], clock, "discharging").size, 6);
+});
+
+Deno.test("SOLAR-790 the power series are banked as SunSynk sends them, beside the temperatures", () => {
+  const rows = historyRows({ ...day({ pv: [{ t: 60, v: 1200 }], grid: [{ t: 60, v: -300 }], batt: [{ t: 60, v: -900 }], soc: [{ t: 60, v: 55 }] }),
+    acTemp: [{ t: 60, v: 40 }] }, clock);
+  assertEquals(rows, [{ ts: clock.at(60), ac: 40, pv: 1200, grid: -300, batt: -900, soc: 55 }]);
 });
 
 Deno.test("SOLAR-787 no inverter day (history failed): no spine, not a day of 0 W", () => {

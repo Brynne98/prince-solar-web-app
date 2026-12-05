@@ -24,6 +24,7 @@ const clean = () => {
     delete from private.inverters where plant_id between ${P0} and ${P0 + 12};
     delete from public.plant_config where plant_id between ${P0} and ${P0 + 12};
     delete from public.plant_energy where plant_id between ${P0} and ${P0 + 12};
+    delete from history.month_fetches where plant_id between ${P0} and ${P0 + 12};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -105,8 +106,12 @@ must(sql(`set session_replication_role = replica;
     (${D}, 'day', '2021-07-03', 10, now() - interval '2 days'),
     (${D}, 'day', date_trunc('month', now())::date, 20, now() - interval '10 minutes');`), 'energy rows');
 const dm = JSON.parse(must(sql(`select history.day_months(${D})`), 'day_months'));
-check(dm.first === '2021-07-01' && dm.have.includes('2021-07-01') && dm.fresh === true,
-  `day_months: first month with solar ${dm.first}, months with day rows ${JSON.stringify(dm.have)}, recent fetched within the hour ${dm.fresh}`);
+check(dm.first === '2021-07-01' && !dm.have.includes('2021-07-01') && dm.fresh === true,
+  `day_months: first month with solar ${dm.first}, a month with 1 day of 31 not held ${JSON.stringify(dm.have)}, recent fetched within the hour ${dm.fresh}`);
+must(sql(`set session_replication_role = replica;
+  insert into history.month_fetches (plant_id, month, days, tries) values (${D}, '2021-07-01', 1, 3);`), 'month fetches');
+const dm3 = JSON.parse(must(sql(`select history.day_months(${D})`), 'day_months'));
+check(dm3.have.includes('2021-07-01'), `day_months: the same month after 3 fetches is held ${JSON.stringify(dm3.have)}`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

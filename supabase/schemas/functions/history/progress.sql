@@ -15,7 +15,8 @@ AS $function$
                     then floor(100.0 * coalesce(sum(q.total - q.todo), 0) / greatest(coalesce(sum(q.total), 0), 1))::int end,
     'floor', (select i.floor_day from i),
     'minutesTo', (select q.top from q where q.kind = 'minutes'),
-    'extrasTo', (select q.top from q where q.kind = 'extras'),
+    -- the day step brings a day's temperatures with its minutes (SOLAR-790)
+    'extrasTo', (select q.top from q where q.kind = 'minutes'),
     'days', case when exists (select 1 from i) then
               (select count(*) from s, generate_series(0, history.days_back() - 1) g(n)
                 where exists (select 1 from public.agg_minute a

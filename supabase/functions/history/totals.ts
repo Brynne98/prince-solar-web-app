@@ -4,7 +4,8 @@
 // plant's Sunday, a mail that needs them): every year back to commissioning, the last 6 months of
 // days, and the days of every older month back to the plant's first that has none yet, newest
 // first, FULL_CALLS calls a step; what is left waits 5 minutes for the next step, which skips the
-// years and the recent months it finds fetched within the hour (history.day_months).
+// years and the recent months it finds fetched within the hour (history.day_months). A finished
+// month counts as held once every day has a row, or after 3 fetches (history.month_held).
 //   * monthly rows for every year with data (Lifetime / Monthly / Year)
 //   * daily rows back to the first month (Week, Month, Year and Daily trends, the Overview arrows)
 import { db } from "../_shared/db.ts";
@@ -22,18 +23,20 @@ type YM = { y: number; m: number };
 const ymKey = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
 /**
  * The months a full step asks for day rows: the recent DAILY_MONTHS (after a step that did them,
- * `cont`, only those still without a day row), then older months back to `first` that hold no day row, newest first, `budget` calls in
- * all. `more`: older months left for the next step. "YYYY-MM" each.
+ * `cont`, only those with no day row at all: `rows`), then older months back to `first` whose days
+ * are not held (`have`, history.month_held), newest first, `budget` calls in all. `more`: older
+ * months left for the next step; `recent`: how many of `months` are recent. "YYYY-MM" each.
  */
-export function planMonths(now: YM, first: string | null, have: string[], budget: number, cont: boolean) {
+export function planMonths(now: YM, first: string | null, have: string[], budget: number, cont: boolean, rows: string[] = have) {
   const floor = first ? first.slice(0, 7) : null;
   const held = new Set(have.map((d) => d.slice(0, 7)));
+  const any = new Set(rows.map((d) => d.slice(0, 7)));
   const back = (k: number) => { const a = now.y * 12 + (now.m - 1) - k; return ymKey(Math.floor(a / 12), (a % 12) + 1); };
   const recent: string[] = [], older: string[] = [];
-  for (let k = 0; k < DAILY_MONTHS && (!floor || back(k) >= floor); k++) if (!cont || !held.has(back(k))) recent.push(back(k));
+  for (let k = 0; k < DAILY_MONTHS && (!floor || back(k) >= floor); k++) if (!cont || !any.has(back(k))) recent.push(back(k));
   if (floor) for (let k = DAILY_MONTHS; back(k) >= floor; k++) if (!held.has(back(k))) older.push(back(k));
   const take = older.slice(0, Math.max(0, budget - recent.length));
-  return { months: [...recent, ...take], more: older.length > take.length };
+  return { months: [...recent, ...take], more: older.length > take.length, recent: recent.length };
 }
 
 /** The grid multiplier from q_grid_feed_scale. A failed lookup gives 1 and the error, so the
@@ -67,15 +70,20 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   const now = localParts(s.timezone);
   const syncedAt = new Date().toISOString();
   const rows: any[] = [];
+  // each month whose days were asked, with the days that came back (history.month_held)
+  const months: Record<string, number> = {};
+  let answered = 0;   // calls the brand answered this step
   const dayRows = async (yr: number, mo: number) => {
     const got = (await h.monthRows(s.login, s.vendor_plant_id, yr, mo, gridMul)).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.time)));
     for (const r of got) {
       rows.push({ plant_id: s.plant, bucket: "day", period: r.time, pv_kwh: r.pv, load_kwh: r.load, imp_kwh: r.imp,
         exp_kwh: r.exp, chg_kwh: r.chg, dischg_kwh: r.dischg, synced_at: syncedAt });
     }
+    answered++;
+    if (s.full) months[ymKey(yr, mo)] = got.length;
     return got.length;
   };
-  const at = s.full ? await jobs<{ first: string | null; have: string[]; fresh: boolean }>("day_months", { plant: s.plant }) : null;
+  const at = s.full ? await jobs<{ first: string | null; have: string[]; rows: string[]; fresh: boolean }>("day_months", { plant: s.plant }) : null;
   const cont = !!at?.fresh;
   let calls = 0, first: string | null = null;
 
@@ -93,7 +101,7 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
     const lastYear = s.full ? now.y - MAX_YEARS_BACK : now.m === 1 ? now.y - 1 : now.y;
     for (let yr = now.y; yr >= lastYear; yr--) {
       calls++;
-      const got = (await h.yearRows(s.login, s.vendor_plant_id, yr, gridMul))
+      const got = (await h.yearRows(s.login, s.vendor_plant_id, yr, gridMul).then((x) => { answered++; return x; }))
         .filter((r) => (r.pv ?? 0) > 0 || (r.load ?? 0) > 0 || (r.imp ?? 0) > 0 || (r.exp ?? 0) > 0);
       if (!got.length) { if (foundAny) break; continue; }
       foundAny = true;
@@ -110,15 +118,34 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   // the days of each month back to the first (SOLAR-787 release): newest first, within the step's calls
   let more = false, olderAsked = 0, olderGot = 0;
   if (s.full) {
-    const plan = planMonths(now, first ?? at?.first ?? null, at?.have ?? [], Math.max(DAILY_MONTHS, FULL_CALLS - calls), cont);
+    // the earliest first month known: a brand year past the walk's reach still counts
+    const firstAll = [first, at?.first].filter((x): x is string => !!x).sort()[0] ?? null;
+    // a continuation keeps one call for the probe below
+    const plan = planMonths(now, firstAll, at?.have ?? [], Math.max(DAILY_MONTHS, FULL_CALLS - calls - (cont ? 1 : 0)), cont, at?.rows ?? at?.have ?? []);
     more = plan.more;
+    // a month the brand keeps refusing while it answers others counts as a fetch that got nothing, so
+    // it is held after 3 and the older months still come (history.month_held). A refusal before any
+    // answer this step (a continuation starts with months) is checked with one call for this year:
+    // refused too (the brand down, a broken login) and the step fails with no try spent, before
+    // the other months are asked. A 429 always ends the step.
+    const refused: { ym: string; e: unknown }[] = [];
+    const rateLimited = (e: unknown) => /rate-limited/.test(String(e instanceof Error ? e.message : e));
     for (const [i, ym] of plan.months.entries()) {
-      const n = await dayRows(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)));
-      if (i >= (cont ? 0 : Math.min(DAILY_MONTHS, plan.months.length))) { olderAsked++; olderGot += n; }
+      const n = await dayRows(Number(ym.slice(0, 4)), Number(ym.slice(5, 7))).catch(async (e) => {
+        if (rateLimited(e)) throw e;
+        if (answered === 0) await h.yearRows(s.login, s.vendor_plant_id, now.y, gridMul).then(() => { answered++; }, () => { throw e; });
+        refused.push({ ym, e });
+        return 0;
+      });
+      if (i >= plan.recent) { olderAsked++; olderGot += n; }
+    }
+    for (const { ym, e } of refused) {
+      noteError("totals_month_failed", e, { plant: s.plant, hourly: true });
+      months[ym] = 0;
     }
   }
   // written only while the plant is read and the claim holds (H8)
-  const banked = rows.length ? await write(s, "totals", { rows }) : 0;
+  const banked = rows.length || Object.keys(months).length ? await write(s, "totals", { rows, months }) : 0;
   if (s.refused) return { result: "refused" };
   return goOn(more, olderAsked, olderGot) ? { result: "wait", note: "more months of day rows to fetch", banked } : { result: "ok", banked };
 }

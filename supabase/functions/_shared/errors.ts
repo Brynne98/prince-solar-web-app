@@ -16,7 +16,7 @@ const POSTHOG_URL = Deno.env.get("POSTHOG_URL")
   ?? (Deno.env.get("POSTHOG_SEND") === "1" ? "https://eu.i.posthog.com/i/v0/e/" : null);
 // The release on every error and event: the web app version these functions were last
 // deployed with. npm test fails when it is not public/config.js's APP_VERSION.
-export const APP_VERSION = "v0.78.19";
+export const APP_VERSION = "v0.78.21";
 
 const scrub = (s: string) => s.replace(/[^\s"'<>@]+@[^\s"'<>@]+\.[a-z]{2,}/gi, "[email]");
 
@@ -265,7 +265,7 @@ function taskOf(body: ArrayBuffer | undefined): { p_task: string | null; p_shard
     return { p_task: typeof b.task === "string" ? b.task : null, p_shard: Number.isInteger(b.shard) ? b.shard : null };
   } catch { return { p_task: null, p_shard: null }; }
 }
-// a run mark (0376), true when the database took it; the run goes on without it after 2 s
+// a run mark (0377), true when the database took it; the run goes on without it after 2 s
 async function runMark(rpcName: string, args: Record<string, unknown>): Promise<boolean> {
   const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) return false;

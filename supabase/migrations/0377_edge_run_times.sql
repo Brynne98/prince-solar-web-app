@@ -9,7 +9,6 @@
 --                          and its inverters read: only those with a live block that day (live_s > 0),
 --                          so a history backfill's blocks don't spread the day's calls thinner
 -- job-check judges them (judgeCosts edge-run:<fn>).
--- Migration number is a placeholder until control gives the pair.
 -- Going back: job_check_costs as 0375 left it; drop the two functions and the table.
 
 begin;

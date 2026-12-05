@@ -4,10 +4,25 @@ CREATE OR REPLACE FUNCTION history.totals_queue(p_at timestamp with time zone DE
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  with ins as (
-    insert into history.totals as t (plant, full_sweep, due_at)
-    select r.plant, extract(dow from p_at at time zone plants.tz(r.plant)) = 0, p_at
+  -- run hourly; each plant once per local day, at the first run after 00:10 there (by date, not by
+  -- hour: a day with a clock change or a missed run still gets its fetch)
+  with due as (
+    select r.plant, (p_at at time zone plants.tz(r.plant))::date as day
       from (select distinct plant from billing.reading_routes(p_at)) r
+     where (p_at at time zone plants.tz(r.plant))::time >= time '00:10'
+  ),
+  mark as (
+    insert into history.totals_days as d (plant_id, day)
+    select plant, day from due
+    on conflict (plant_id) do update set day = excluded.day where d.day < excluded.day
+    returning d.plant_id as plant
+  ),
+  ins as (
+    insert into history.totals as t (plant, full_sweep, due_at)
+    -- this year and the last 2 months; in full while a finished month lacks its day rows
+    -- (SOLAR-790: finished months are not fetched again, so no weekly sweep)
+    select m.plant, history.months_missing(m.plant, p_at), p_at
+      from mark m
     on conflict (plant) do update set full_sweep = t.full_sweep or excluded.full_sweep, due_at = least(t.due_at, excluded.due_at)
     returning 1)
   select count(*)::integer from ins

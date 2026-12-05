@@ -38,7 +38,7 @@ export async function jobs<T = any>(cmd: string, args: Record<string, unknown> =
 export const isRefused = (e: unknown) => /is not read now/.test(String(e instanceof Error ? e.message : e));
 
 /** The step's claim on the write (H6); a refused write marks the step so it stops. */
-export async function write(s: Step & { refused?: boolean }, cmd: "minutes" | "extras" | "totals", args: Record<string, unknown>) {
+export async function write(s: Step & { refused?: boolean }, cmd: "minutes" | "extras" | "blocks" | "totals", args: Record<string, unknown>) {
   try {
     return Number(await jobs(cmd, { step: s.step, id: s.id, claim: s.claim, ...args }) ?? 0);
   } catch (e) {

@@ -22,7 +22,7 @@ Deno.test("a following step (recent months just fetched): older months only", ()
 
 Deno.test("nothing older than the first month; no first month known: the recent months only", () => {
   assertEquals(planMonths(now, "2026-10-01", [], 16, false).months, ["2026-12", "2026-11", "2026-10"]);
-  assertEquals(planMonths(now, null, [], 16, false), { months: ["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07"], more: false });
+  assertEquals(planMonths(now, null, [], 16, false), { months: ["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07"], more: false, recent: 6 });
 });
 
 Deno.test("a following step still asks a recent month that holds no day row", () => {
@@ -35,4 +35,12 @@ Deno.test("Sol follow-up: a step whose budget went to the years and recent month
   assertEquals(goOn(true, 5, 120), true, "older months came back: next step");
   assertEquals(goOn(true, 5, 0), false, "older months all empty: stop");
   assertEquals(goOn(false, 0, 0), false, "nothing left");
+});
+
+Deno.test("Neon review: a following step skips recent months with any day row (the open month too) and counts only older months as older", () => {
+  const rows = ["2026-12-01", "2026-11-01", "2026-10-01", "2026-09-01", "2026-08-01", "2026-07-01", "2026-05-01"];
+  const p = planMonths(now, "2026-01-01", ["2026-11-01", "2026-10-01"], 16, true, rows);
+  assertEquals(p.months, ["2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"]);
+  assertEquals(p.recent, 0);
+  assertEquals(planMonths(now, "2026-10-01", [], 16, false).recent, 3);
 });

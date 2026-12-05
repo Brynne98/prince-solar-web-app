@@ -202,6 +202,9 @@ export async function fetchInverterDay(acc: Account, sn: string, day: string, we
   const fetchAll = async (paths: Record<string, string>) => {
     const keys = Object.keys(paths);
     const settled = await Promise.allSettled(keys.map((k) => apiGet(paths[k], acc)));
+    // a 429 is the login's, as on the web host: the step ends throttled before anything is banked
+    const limited = settled.find((r) => r.status === "rejected" && /rate-limited/.test(String(r.reason instanceof Error ? r.reason.message : r.reason)));
+    if (limited) throw (limited as PromiseRejectedResult).reason;
     keys.forEach((k, i) => {
       const r = settled[i];
       if (r.status === "rejected") rejected.add(k);
@@ -271,8 +274,15 @@ export async function fetchInverterExtras(acc: Account, sn: string, day: string,
   return { ...extrasOf(gridOnly ? undefined : val(out, "output"), val(grid, "grid")), failed };
 }
 
-/** {ts, ac, dc, vac, fac, gfac, bt, bv, gv, relay, imp, exp} rows for q_insert_inverter_history, at the device's own sample times. */
-export function historyRows(t: Extras, clock: DayClock) {
+/** The power series of an inverter day, in the brand's own sign (SOLAR-790: the blocks are built from them). */
+export type Power = { pv?: Sample[] | null; load?: Sample[] | null; grid?: Sample[] | null; batt?: Sample[] | null; soc?: Sample[] | null };
+
+/**
+ * {ts, ac, dc, vac, fac, gfac, bt, bv, gv, relay, imp, exp, pv, load, grid, batt, soc} rows for
+ * q_insert_inverter_history, at the device's own sample times. Power as SunSynk sends it: no sign
+ * turned, no scale (the readers of the blocks do that).
+ */
+export function historyRows(t: Extras & Power, clock: DayClock) {
   const byT = new Map<number, Record<string, number>>();
   const put = (xs: Sample[] | null, k: string) => {
     for (const s of xs ?? []) {
@@ -284,40 +294,21 @@ export function historyRows(t: Extras, clock: DayClock) {
   put(t.acTemp, "ac"); put(t.dcTemp, "dc"); put(t.vac, "vac"); put(t.fac, "fac"); put(t.gridFac, "gfac");
   put(t.battT ?? null, "bt"); put(t.battV ?? null, "bv"); put(t.gridV ?? null, "gv"); put(t.relay ?? null, "relay");
   put(t.impKwh ?? null, "imp"); put(t.expKwh ?? null, "exp");
+  put(t.pv ?? null, "pv"); put(t.load ?? null, "load"); put(t.grid ?? null, "grid"); put(t.batt ?? null, "batt"); put(t.soc ?? null, "soc");
   return [...byT.values()];
 }
 
-/** How long a sample holds until its series has 50 usable gaps to measure: a 5-minute logger plus slack. */
+/** How long a sample holds when the database has no hold stored for its inverter (private.hold_s's 360 s). */
 export const HOLD_S = 360;
-
-/**
- * How long a series' samples hold (SOLAR-785), the same rule as private.upload_hold in the database:
- * loggers upload every 1, 2, 5, 10 minutes or other, and some jitter. The 95th percentile of its
- * gaps of 30 s to 1 h (a longer one is an outage and stays empty), times 1.25, kept to 120-900 s.
- * HOLD_S until 50 such gaps are seen.
- */
-export function usualHold(samples: Sample[] | null): number {
-  const gaps: number[] = [];
-  for (let i = 1; i < (samples?.length ?? 0); i++) {
-    const g = samples![i].t - samples![i - 1].t;
-    if (g >= 30 && g <= 3600) gaps.push(g);
-  }
-  if (gaps.length < 50) return HOLD_S;
-  gaps.sort((x, y) => x - y);
-  // percentile_cont(0.95): linear between the two nearest ranks, as Postgres does
-  const r = 0.95 * (gaps.length - 1), lo = Math.floor(r);
-  const p95 = gaps[lo] + (gaps[Math.min(lo + 1, gaps.length - 1)] - gaps[lo]) * (r - lo);
-  return Math.min(900, Math.max(120, Math.round(1.25 * p95)));
-}
 
 /**
  * Samples (seconds since the day's start) -> per-minute values, `minutes` of them (1440, or
  * 1380 / 1500 on a day the clocks change). Minute m takes the last sample at or before its end
- * (m*60+59) that is no older than the series' usual hold (usualHold), else null. Minutes before the
+ * (m*60+59) that is no older than the inverter's hold (private.hold_s, as stored), else null. Minutes before the
  * day's first sample take it when it lands within the hold of the day's start: a 5-minute logger's first upload lands at ~00:04,
  * and the day before's last one is in that day's answer (SOLAR-789).
  */
-export function toMinutes(samples: Sample[] | null, holdS = usualHold(samples), minutes = 1440): (number | null)[] {
+export function toMinutes(samples: Sample[] | null, holdS = HOLD_S, minutes = 1440): (number | null)[] {
   const out: (number | null)[] = new Array(minutes).fill(null);
   if (!samples || !samples.length) return out;
   let j = 0;
@@ -336,20 +327,24 @@ export function toMinutes(samples: Sample[] | null, holdS = usualHold(samples), 
  * SoC averaged over inverters reporting > 0. Battery: the sum of each inverter's own
  * P-bat when every inverter has it that minute, turned to + charging by the plant's stored
  * sign (`positiveMeans`, as the poller's extractReading does), else the balance, marked batt_calc.
- * Keyed by epoch ts = dayStart + minute*60.
+ * Keyed by epoch ts = dayStart + minute*60. `holds`: each day's inverter hold, in the same order (the
+ * database's stored one, history.holds); HOLD_S where missing.
  */
-export function plantSpine(days: InverterDay[], clock: DayClock, positiveMeans: string | null = null): Map<number, SpineRow> {
+export function plantSpine(days: InverterDay[], clock: DayClock, positiveMeans: string | null = null, holds: (number | undefined)[] = []): Map<number, SpineRow> {
   // no inverter's day (history failed): no spine; an empty sum would read as 0 W all day
   if (!days.length) return new Map();
   const minutes = (clock.end - clock.start) / 60;
   // wall-clock sample times -> seconds since the day's start, right across a clock change (SOLAR-686 H20)
   const el = (xs: Sample[] | null) => xs && xs.map((s) => ({ t: clock.at(s.t) - clock.start, v: s.v })).sort((a, b) => a.t - b.t);
-  const per = days.map((d) => ({
-    pv: toMinutes(el(d.pv), undefined, minutes), grid: toMinutes(el(d.grid), undefined, minutes),
-    load: toMinutes(el(d.load), undefined, minutes), soc: toMinutes(el(d.soc), undefined, minutes),
-    // + = charging, as stored
-    batt: toMinutes(el(d.batt ?? null), undefined, minutes).map((v) => (v == null ? null : battStored(v, positiveMeans))),
-  }));
+  const per = days.map((d, i) => {
+    const h = holds[i] ?? HOLD_S;
+    return {
+      pv: toMinutes(el(d.pv), h, minutes), grid: toMinutes(el(d.grid), h, minutes),
+      load: toMinutes(el(d.load), h, minutes), soc: toMinutes(el(d.soc), h, minutes),
+      // + = charging, as stored
+      batt: toMinutes(el(d.batt ?? null), h, minutes).map((v) => (v == null ? null : battStored(v, positiveMeans))),
+    };
+  });
   const rows = new Map<number, SpineRow>();
   for (let m = 0; m < minutes; m++) {
     const sum = (k: "pv" | "grid" | "load" | "batt") => {

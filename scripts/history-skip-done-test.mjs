@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SOLAR-780: history.start leaves out days already fetched in full. LOCAL database only, at the
 // newest migration (STATE_DB_URL, local-db.mjs). One plant read through one login:
-//   1. no day done: the import asks for every day (60 days x 2 kinds)
+//   1. no day done: the import asks for every day (60 days; one day step brings minutes and temperatures, SOLAR-790)
 //   2. every day done: no import at all
 //   3. half done: only the other half is asked for
 //   4. done before the plant's history was deleted: every day again
@@ -56,21 +56,21 @@ let failed = 0;
 const check = (ok, what, got) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}${ok ? '' : ` (got ${JSON.stringify(got)})`}`); if (!ok) failed++; };
 
 let r = run('');
-check(r.imp !== 'none' && r.queued === 120, '1. no day done: every day asked for', r);
+check(r.imp !== 'none' && r.queued === 60, '1. no day done: every day asked for', r);
 r = run(done('true'));
 check(r.imp === 'none' && r.queued === 0, '2. every day done: no import', r);
 check(r.totals === 1, '7. nothing left: the kWh totals sweep is still queued', r);
 r = run(done('g % 2 = 0'));
-check(r.imp !== 'none' && r.queued === 60, '3. half done: the other half only', r);
+check(r.imp !== 'none' && r.queued === 30, '3. half done: the other half only', r);
 r = run(done('true', "now() - interval '1 hour'") + `
   insert into private.history_delete_log (at, xid, plant_id, caller, wait_ms, raw_ms, rest_ms, counts)
   values (now() - interval '1 minute', pg_current_xact_id(), (select id from p), 'test', 0, 0, 0, '{}');`);
-check(r.imp !== 'none' && r.queued === 120, '4. done before the history was deleted: every day again', r);
+check(r.imp !== 'none' && r.queued === 60, '4. done before the history was deleted: every day again', r);
 r = run(done('true', 'now()', true));
-check(r.imp !== 'none' && r.queued === 120, '5. done grid only: every day again', r);
+check(r.imp !== 'none' && r.queued === 60, '5. done grid only: every day again', r);
 r = run(done('true', 'now()', false, 'null'));
-check(r.imp !== 'none' && r.queued === 120, '6. done by a gap or check row: every day again', r);
+check(r.imp !== 'none' && r.queued === 60, '6. done by a gap or check row: every day again', r);
 r = run(done('true', 'now()', false, '(select id from old)', false));
-check(r.imp !== 'none' && r.queued === 120, '8. done but no reading that day: every day again', r);
+check(r.imp !== 'none' && r.queued === 60, '8. done but no reading that day: every day again', r);
 
 process.exit(failed ? 1 : 0);
