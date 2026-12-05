@@ -104,7 +104,7 @@ export function extractReading(inv: InverterInfo, raw: RawBundle, opts: ExtractO
     device_time: (p && Array.isArray(p.pvIV) && p.pvIV[0] && p.pvIV[0].time) || null,
     pv_w: powerField(p, "pac", "solarPower"),
     pv_today_kwh: num(pick(p, "etoday")),
-    pv_total_kwh: num(pick(p, "etotal")),
+    pv_total_kwh: numOrNull(pick(p, "etotal")), // lifetime counters: absent stays unknown, not 0 kWh (SOLAR-797)
     batt_power_w: battPowerRaw,
     batt_w: battSigned,
     batt_soc: num(pick(b, "soc", "bmsSoc")),
@@ -118,8 +118,8 @@ export function extractReading(inv: InverterInfo, raw: RawBundle, opts: ExtractO
     grid_w: powerField(g, "pac"), // + import / - export
     grid_import_today_kwh: num(pick(g, "etodayFrom")),
     grid_export_today_kwh: num(pick(g, "etodayTo")),
-    grid_import_total_kwh: num(pick(g, "etotalFrom")),
-    grid_export_total_kwh: num(pick(g, "etotalTo")),
+    grid_import_total_kwh: numOrNull(pick(g, "etotalFrom")),
+    grid_export_total_kwh: numOrNull(pick(g, "etotalTo")),
     grid_freq_hz: num(pick(g, "fac", "freq")),
     grid_pf: num(pick(g, "pf")),
     // nullable on purpose: absent field must not read as 0 V / grid down
@@ -131,7 +131,7 @@ export function extractReading(inv: InverterInfo, raw: RawBundle, opts: ExtractO
     })(),
     load_w: powerField(l, "pac", "totalPower"), // power only — 'totalUsed' is a kWh counter
     load_today_kwh: num(pick(l, "dailyUsed")),
-    load_total_kwh: num(pick(l, "totalUsed")),
+    load_total_kwh: numOrNull(pick(l, "totalUsed")),
     load_freq_hz: num(pick(l, "loadFac", "fac")),
     output_w: powerField(o, "pac"),
     output_volt_v: num(pick(outVip0, "volt", "voltage")),
