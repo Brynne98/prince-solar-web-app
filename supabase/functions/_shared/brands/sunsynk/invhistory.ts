@@ -29,7 +29,7 @@
 // series falls back to the four official calls above.
 import { type DayClock, SECOND_PASS } from "../../localtime.ts";
 import { type Account, apiGet, webGet } from "./api.ts";
-import { DEFAULT_BATT_POSITIVE_MEANS, num } from "./extract.ts";
+import { battStored, num } from "./extract.ts";
 
 /** A sample at `t` seconds after local midnight. */
 export type Sample = { t: number; v: number };
@@ -339,7 +339,6 @@ export function toMinutes(samples: Sample[] | null, holdS = usualHold(samples), 
  * Keyed by epoch ts = dayStart + minute*60.
  */
 export function plantSpine(days: InverterDay[], clock: DayClock, positiveMeans: string | null = null): Map<number, SpineRow> {
-  const sign = (positiveMeans ?? DEFAULT_BATT_POSITIVE_MEANS) === "charging" ? 1 : -1;
   // no inverter's day (history failed): no spine; an empty sum would read as 0 W all day
   if (!days.length) return new Map();
   const minutes = (clock.end - clock.start) / 60;
@@ -349,7 +348,7 @@ export function plantSpine(days: InverterDay[], clock: DayClock, positiveMeans: 
     pv: toMinutes(el(d.pv), undefined, minutes), grid: toMinutes(el(d.grid), undefined, minutes),
     load: toMinutes(el(d.load), undefined, minutes), soc: toMinutes(el(d.soc), undefined, minutes),
     // + = charging, as stored
-    batt: toMinutes(el(d.batt ?? null), undefined, minutes).map((v) => (v == null ? null : sign * v)),
+    batt: toMinutes(el(d.batt ?? null), undefined, minutes).map((v) => (v == null ? null : battStored(v, positiveMeans))),
   }));
   const rows = new Map<number, SpineRow>();
   for (let m = 0; m < minutes; m++) {

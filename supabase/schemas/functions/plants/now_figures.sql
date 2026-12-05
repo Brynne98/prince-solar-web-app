@@ -80,7 +80,8 @@ begin
       -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708).
       -- Counted from the day's 5th minute: a 5-minute logger's first upload of a day lands at ~00:04,
       -- so a day filled from history may start there (SOLAR-789)
-      select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false)
+      -- and never an empty slice (in the first minutes the 90% asks for nothing): today against 0 (Sol)
+      select coalesce(bool_and(c.n > 0 and c.n >= 0.9 * greatest(w - 5, 0)), false)
         into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
