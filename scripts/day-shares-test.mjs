@@ -59,6 +59,8 @@ const named = [
   ['2,010 kWh', [{ pvHome: 1005, pvBatt: 1005 }, { pv: 2010 }]],
   // Sol: a near tie goes as the app's doubles had it (0.06 * 10 and 0.36 * 10 both off by 1e-16)
   ['a near tie', [{ pvHome: 0.06, pvBatt: 0.36 }, { pv: 0.42 }]],
+  // Sol: a negative counter is no total, as the app had it: the measured flow stays
+  ['a negative total', [{ pvHome: 2 }, { pv: 2, load: -0.1 }]],
 ];
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -89,6 +91,7 @@ eq('no readings: all Not measured', rowsOf(by['no readings'], 'solar'), [['Not m
 eq('... with a bigger load', rowsOf(by['no readings, bigger load'], 'solar'), [['Not measured', 3]]);
 eq('... and for Sent out', rowsOf(by['no readings, sent out'], 'out'), [['Not measured', 3]]);
 eq('2,010 kWh as two rows, no Not measured', rowsOf(by['2,010 kWh'], 'solar').map(r => r[0]), ['Home', 'Battery']);
+eq('a negative total keeps the measured flow', rowsOf(by['a negative total'], 'home'), [['Solar', 2]]);
 eq('a near tie: Home 0.1, Battery 0.3, as the app had it', rowsOf(by['a near tie'], 'solar'), [['Home', 0.1], ['Battery', 0.3]]);
 
 console.log(`${all.length} Where it went cases, ${failed} failed`);

@@ -36,10 +36,10 @@ begin
   end loop;
   -- each total as shown, in tenths: 0.1 kWh, or 0.01 MWh (100 tenths) from 1,000 kWh
   for c in 1 .. 6 loop
-    -- a kWh below 0 reads 0 on every card (SOLAR-714)
+    -- a total below 0 is none, as the app had it (its rows' sum; Sol)
     v := (p_tot->>tkey[c])::numeric;
-    if v is not null then
-      tt[c] := round(greatest(v, 0) * 10);
+    if v >= 0 then
+      tt[c] := round(v * 10);
       if tt[c] >= 10000 then tt[c] := round(tt[c] / 100.0) * 100; end if;
     end if;
   end loop;

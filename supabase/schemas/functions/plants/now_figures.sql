@@ -133,10 +133,11 @@ begin
     || jsonb_build_array((td is not null)::int)));
   -- SOLAR-800: the 30 days' best solar day and busiest home and import days (plants.best_day, the
   -- emails' rule): { pv, load, imp } dates, from the days with readings, as the emails (solar or home
-  -- above 0), today among them once it has one
+  -- above 0; for imports, a day that imported too), today among them once it has one
   out := out || jsonb_build_object('best', (select jsonb_object_agg(k.k, plants.best_day(
            (select jsonb_agg(jsonb_build_array(dy->0, dy->k.i)) from jsonb_array_elements(out->'days') dy
-             where ((dy->>1)::float8 > 0 or (dy->>2)::float8 > 0) and (dy->>0 <> d::text or td is not null)))->'day')
+             where ((dy->>1)::float8 > 0 or (dy->>2)::float8 > 0 or (k.k = 'imp' and (dy->>3)::float8 > 0))
+               and (dy->>0 <> d::text or td is not null)))->'day')
            from (values ('pv', 1), ('load', 2), ('imp', 3)) k(k, i)));
   return out;
 end $function$;

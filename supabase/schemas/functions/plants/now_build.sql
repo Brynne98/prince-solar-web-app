@@ -344,7 +344,11 @@ begin
              else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end;
   -- SOLAR-800: today's Where it went as every card shows it, from today as shown (plants.day_shares)
   if jsonb_typeof(fig->'today'->'flows') = 'object' then
-    fig := jsonb_set(fig, '{today,split}', plants.day_shares(fig->'today'->'flows', fig->'today', coalesce(hb, true), coalesce(kind, '') <> 'off_grid'));
+    -- today's totals as the cards show them: a kWh below 0 reads 0 (SOLAR-714)
+    fig := jsonb_set(fig, '{today,split}', plants.day_shares(fig->'today'->'flows',
+      (select jsonb_object_agg(x.key, case when jsonb_typeof(x.value) = 'number' then to_jsonb(greatest(x.value::text::numeric, 0)) else x.value end)
+         from jsonb_each((fig->'today') - 'flows'::text - 'trend'::text) x),
+      coalesce(hb, true), coalesce(kind, '') <> 'off_grid'));
   end if;
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot

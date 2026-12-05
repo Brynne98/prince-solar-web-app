@@ -48,10 +48,10 @@ begin
   end loop;
   -- each total as shown, in tenths: 0.1 kWh, or 0.01 MWh (100 tenths) from 1,000 kWh
   for c in 1 .. 6 loop
-    -- a kWh below 0 reads 0 on every card (SOLAR-714)
+    -- a total below 0 is none, as the app had it (its rows' sum; Sol)
     v := (p_tot->>tkey[c])::numeric;
-    if v is not null then
-      tt[c] := round(greatest(v, 0) * 10);
+    if v >= 0 then
+      tt[c] := round(v * 10);
       if tt[c] >= 10000 then tt[c] := round(tt[c] / 100.0) * 100; end if;
     end if;
   end loop;
@@ -115,8 +115,8 @@ AS $function$
   -- today among them) and the emails (public.period_figures): the most kWh to 0.0001 (as the day rows
   -- are sent), the earlier day on a tie, so today counts only once it has passed every finished day.
   -- p_days: [[date, kWh], ...], the days with readings only; a day with no kWh (null) is left out.
-  -- { day, kwh }; null with none.
-  select jsonb_build_object('day', e->>0, 'kwh', (e->>1)::float8)
+  -- { day, kwh: to 0.0001, as ranked }; null with none.
+  select jsonb_build_object('day', e->>0, 'kwh', round((e->>1)::numeric, 4)::float8)
     from jsonb_array_elements(coalesce(p_days, '[]'::jsonb)) e
    where jsonb_typeof(e->1) = 'number'
    order by round((e->>1)::numeric, 4) desc, e->>0
@@ -281,10 +281,11 @@ begin
     || jsonb_build_array((td is not null)::int)));
   -- SOLAR-800: the 30 days' best solar day and busiest home and import days (plants.best_day, the
   -- emails' rule): { pv, load, imp } dates, from the days with readings, as the emails (solar or home
-  -- above 0), today among them once it has one
+  -- above 0; for imports, a day that imported too), today among them once it has one
   out := out || jsonb_build_object('best', (select jsonb_object_agg(k.k, plants.best_day(
            (select jsonb_agg(jsonb_build_array(dy->0, dy->k.i)) from jsonb_array_elements(out->'days') dy
-             where ((dy->>1)::float8 > 0 or (dy->>2)::float8 > 0) and (dy->>0 <> d::text or td is not null)))->'day')
+             where ((dy->>1)::float8 > 0 or (dy->>2)::float8 > 0 or (k.k = 'imp' and (dy->>3)::float8 > 0))
+               and (dy->>0 <> d::text or td is not null)))->'day')
            from (values ('pv', 1), ('load', 2), ('imp', 3)) k(k, i)));
   return out;
 end $function$;
@@ -637,7 +638,11 @@ begin
              else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end;
   -- SOLAR-800: today's Where it went as every card shows it, from today as shown (plants.day_shares)
   if jsonb_typeof(fig->'today'->'flows') = 'object' then
-    fig := jsonb_set(fig, '{today,split}', plants.day_shares(fig->'today'->'flows', fig->'today', coalesce(hb, true), coalesce(kind, '') <> 'off_grid'));
+    -- today's totals as the cards show them: a kWh below 0 reads 0 (SOLAR-714)
+    fig := jsonb_set(fig, '{today,split}', plants.day_shares(fig->'today'->'flows',
+      (select jsonb_object_agg(x.key, case when jsonb_typeof(x.value) = 'number' then to_jsonb(greatest(x.value::text::numeric, 0)) else x.value end)
+         from jsonb_each((fig->'today') - 'flows'::text - 'trend'::text) x),
+      coalesce(hb, true), coalesce(kind, '') <> 'off_grid'));
   end if;
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot

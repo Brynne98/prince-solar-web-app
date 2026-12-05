@@ -8,8 +8,8 @@ AS $function$
   -- today among them) and the emails (public.period_figures): the most kWh to 0.0001 (as the day rows
   -- are sent), the earlier day on a tie, so today counts only once it has passed every finished day.
   -- p_days: [[date, kWh], ...], the days with readings only; a day with no kWh (null) is left out.
-  -- { day, kwh }; null with none.
-  select jsonb_build_object('day', e->>0, 'kwh', (e->>1)::float8)
+  -- { day, kwh: to 0.0001, as ranked }; null with none.
+  select jsonb_build_object('day', e->>0, 'kwh', round((e->>1)::numeric, 4)::float8)
     from jsonb_array_elements(coalesce(p_days, '[]'::jsonb)) e
    where jsonb_typeof(e->1) = 'number'
    order by round((e->>1)::numeric, 4) desc, e->>0
