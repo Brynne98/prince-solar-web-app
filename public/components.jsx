@@ -66,14 +66,13 @@ const fmtDuration = (mins) => minutesText(mins);
 const plantLabel = (p) => p.name || p.plant_name || 'Plant ' + (p.id ?? p.plant_id);
 // kWh as every screen and email shows it, from one function (figures.ts energyParts, SOLAR-715):
 // text, or [number, unit] for big stat tiles
-const fmtEnergyParts = (k) => energyParts(k);
+const fmtEnergyParts = (k, unit) => energyParts(k, unit); // unit: the server's shared one (plants.shown_unit)
 const fmtKwh = (k) => (k == null || isNaN(k) ? '—' : energyParts(k).join(' '));
 const fmtEnergySmart = fmtKwh;
-// Money in the plant's currency (figures.ts moneyText, SOLAR-794): whole, from 10,000 "R12.3k"
+// Money in the plant's currency (figures.ts moneyText, SOLAR-794): "R123.40", "R9,950", "R12.3k"
 const fmtMoneySmart = (v) => moneyText(v, plantNow.currency);
 // the symbol alone, for labels like "R/kWh"
 const moneySymbol = () => figMoneySymbol(plantNow.currency);
-const fmtRandSmart = fmtMoneySmart;
 // A clock time at the plant shown (SOLAR-445), not on the viewer's device.
 function fmtTime(d, tz = plantNow.tz) {
   return fmtPlantTime(d, tz);
@@ -269,4 +268,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };

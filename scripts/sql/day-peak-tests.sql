@@ -42,7 +42,9 @@ begin
   insert into t values ('a slot is its minutes'' average', (r -> 'pv' -> 106)::text || ' ' || (r -> 'pv' -> 168)::text, '9000 3116');
   insert into t values ('a 5-minute row where the minutes are gone', (r -> 'grid' -> 36)::text || ' ' || (r -> 'load' -> 36)::text, '2000 800');
   insert into t values ('the poller''s slots are not the cloud''s', (r -> 'est')::text, '[]');
-  insert into t values ('no figures without a day row', (r -> 'figures')::text, 'null');
+  -- SOLAR-800: a past day's Where it went (split) comes from its day row, else its 5-minute blocks; this
+  -- fixture writes neither
+  insert into t values ('no day row and no blocks: no Where it went', (r -> 'split')::text, 'null');
 
   -- day 2, past the minute retention: 5-minute rows only; the top max wins, not the top average
   insert into public.agg_5m (plant_id, ts, n, n_poller, pv_w_avg, pv_w_max, load_w_avg, load_w_max, grid_w_avg, grid_w_max) values
@@ -57,7 +59,8 @@ begin
 
   -- a day with nothing: no peak, no slots
   r := public.api_day('2026-01-12', p);
-  insert into t values ('empty day', (r - 'figures')::text, '{"date": "2026-01-12", "approx": true}');
+  insert into t values ('empty day', (r - 'split')::text, '{"date": "2026-01-12", "approx": true}');
+  insert into t values ('empty day: no Where it went', (r -> 'split')::text, 'null');
 end $$;
 select step, got, want, case when got is not distinct from want then 'ok' else 'WRONG' end as result from t;
 do $$ begin

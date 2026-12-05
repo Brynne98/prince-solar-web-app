@@ -24,6 +24,8 @@ begin
     'saved', case when p_rate > 0 then plants.now_change(sc, sp)
         || jsonb_build_object('delta', round((rc.saved - rp.saved)::numeric, 2), 'prev', round(rp.saved::numeric, 2),
                               'kwh', round((sc - sp)::numeric, 1)) end,
+    -- Independence: the change of the one-decimal % shown, printed to one decimal (dp; SOLAR-794)
     'independence', case when rc.independence is not null and rp.independence is not null
-                         then jsonb_build_object('as', 'pct', 'pct', rc.independence - rp.independence, 'prev', rp.independence) end);
+                         then jsonb_build_object('as', 'pct', 'pct', round((rc.independence - rp.independence)::numeric, 1), 'dp', 1,
+                                                 'prev', rp.independence) end);
 end $function$;

@@ -10,6 +10,7 @@ AS $function$
 -- Saved and independence: plants.day_ratios only, from the kWh as shown (SOLAR-729).
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence,
 --           trend (D4 below; null when none was worked out). The one set every screen reads (SOLAR-795).
+--           unit: kWh or MWh, the one unit the period's energy cards share (plants.shown_unit).
 --           today is null before the day's first reading; while the plant sends, 0 with waiting: true
 --           (plants.now_build, SOLAR-799).
 --   lifetime  each of the 6 totals is the inverters' own lifetime counter (p_life,
@@ -17,6 +18,7 @@ AS $function$
 --           the day and month rows; saved and independence from those (SOLAR-795). counted: the
 --           totals from the counters. Its flows stay the rows they split (SOLAR-789)
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
+--   best    their best solar day and busiest home and import days (plants.best_day, SOLAR-800)
 --   trends  D4 (p_trends: week, month and year worked out before, kept between 5-minute ticks;
 --           today's at every build, SOLAR-810). kWh in place of
 --           % at 200% or more.
@@ -102,7 +104,9 @@ begin
   -- yet (a fresh link) counts the larger of the brand's month row and today (mrow)
   -- trends: week, month and year kept by now_build between 5-minute ticks (its p_trends), today's
   -- fresh; the answer carries each in its period
-  out := jsonb_build_object('today', case when t is not null then t || jsonb_build_object('trend', case when td is not null then trs->'today' end) end,
+  -- unit: the one unit the period's energy cards share (plants.shown_unit)
+  out := jsonb_build_object('today', case when t is not null then t || jsonb_build_object('trend', case when td is not null then trs->'today' end,
+           'unit', plants.shown_unit(array[(t->>'pv')::float8, (t->>'load')::float8, (t->>'imp')::float8, (t->>'exp')::float8])) end,
                             'trends', trs, 'since', b->'since');
   foreach k in array array['week', 'month', 'year', 'lifetime'] loop
     x := array(select (b->'tot'->k->>(i - 1))::float8
@@ -117,6 +121,7 @@ begin
       'pv', round(x[1]::numeric, 4), 'load', round(x[2]::numeric, 4), 'imp', round(x[3]::numeric, 4),
       'exp', round(x[4]::numeric, 4), 'chg', round(x[5]::numeric, 4), 'dischg', round(x[6]::numeric, 4),
       'saved', round(r.saved::numeric, 4), 'independence', round(r.independence::numeric, 4),
+      'unit', plants.shown_unit(x[1:4]),
       'flows', jsonb_build_object(
         'pvHome', round(x[7]::numeric, 4), 'pvBatt', round(x[8]::numeric, 4), 'pvGrid', round(x[9]::numeric, 4),
         'battHome', round(x[10]::numeric, 4), 'battGrid', round(x[11]::numeric, 4),
@@ -130,5 +135,13 @@ begin
   out := out || jsonb_build_object('days', (b->'days') || jsonb_build_array(
     jsonb_build_array(d) || coalesce((select jsonb_agg(round(coalesce(td[i], 0)::numeric, 4) order by i) from generate_series(1, 13) i), '[]'::jsonb)
     || jsonb_build_array((td is not null)::int)));
+  -- SOLAR-800: the 30 days' best solar day and busiest home and import days (plants.best_day, the
+  -- emails' rule): { pv, load, imp } dates, from the days with readings, as the emails (solar or home
+  -- above 0; for imports, a day that imported too), today among them once it has one
+  out := out || jsonb_build_object('best', (select jsonb_object_agg(k.k, plants.best_day(
+           (select jsonb_agg(jsonb_build_array(dy->0, dy->k.i)) from jsonb_array_elements(out->'days') dy
+             where ((dy->>1)::float8 > 0 or (dy->>2)::float8 > 0 or (k.k = 'imp' and (dy->>3)::float8 > 0))
+               and (dy->>0 <> d::text or td is not null)))->'day')
+           from (values ('pv', 1), ('load', 2), ('imp', 3)) k(k, i)));
   return out;
 end $function$;

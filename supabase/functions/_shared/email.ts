@@ -49,7 +49,7 @@ const HELP = `Need help? Email <a href="mailto:hello@princesolarhub.co.za">hello
 
 export type Email = { subject: string; html: string; text: string };
 import { type AlertMail, alertMail, type LoginEvent, type Mail as TextMail, pageNames, type PlantEvent } from "./text.ts";
-import { type Change, changeWords, energyParts, moneyMail } from "./figures.ts";
+import { type Change, changeWords, energyParts, moneyText, pctParts } from "./figures.ts";
 
 // Same roles as the app's :root (public/index.html, SOLAR-346). The five power colours
 // mean only solar, home, grid, charge and battery; status words take ok, warn or bad;
@@ -71,7 +71,8 @@ const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const SANS = "'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-const MONO = "'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace";
+// figures: the app's face, tabular and a little tighter (SOLAR-794); goes last in a font: shorthand
+const FIG = `${SANS};letter-spacing:-.02em;font-variant-numeric:tabular-nums`;
 
 // .chg: a report card's change line wraps to two lines between 341 and 420 px; every card
 // keeps two there, so a row stays even (SOLAR-452)
@@ -113,7 +114,7 @@ type Part =
 // abs: the change in the tile's own unit ("3.8 kWh"), shown instead of the percent when it
 // is 200% or more, a jump off a small base (the app's rule, TrendBadge; SOLAR-615).
 type Delta = { n: number; prev: string; tone?: "good" | "bad"; abs?: string };
-type Bars = { values: (number | null)[]; from: string; to: string; labels?: string[]; titles?: string[] };
+type Bars = { values: (number | null)[]; from: string; to: string; labels?: string[]; titles?: string[]; best?: number };
 
 type Body = { title: string; sub?: string; parts: Part[]; footer: string[] };
 function drawBars(b: Bars): string {
@@ -124,7 +125,10 @@ function drawBars(b: Bars): string {
   const H = 72;
   const v = b.values;
   const max = Math.max(1, ...v.map((n) => n ?? 0));
-  const best = v.indexOf(Math.max(...v.map((n) => n ?? -1)));
+  // best: the bar of the day the email names as its best (SOLAR-800); a year's 12 months, the biggest.
+  // None when that bar has no figure (Neon)
+  const pick = b.best ?? v.indexOf(Math.max(...v.map((n) => n ?? -1)));
+  const best = pick >= 0 && pick < v.length && v[pick] != null ? pick : -1;
   const w = (100 / v.length).toFixed(3);
   const pad = v.length > 12 ? 1 : 3;
   const td = (inner: string, i: number, style = "") =>
@@ -147,11 +151,11 @@ function drawBars(b: Bars): string {
   // equal cells comes first; otherwise the spanning label cell squeezes its bars.
   const sizer = `<tr>${v.map(() => `<td width="${w}%" style="padding:0;height:0;line-height:0;font-size:0"></td>`).join("")}</tr>`;
   const tag = best < 0 ? "" : `<tr>${v.slice(0, a0).map((_, i) => empty(i)).join("")}` +
-    `<td colspan="${a1 - a0 + 1}" style="padding:0 ${pad}px 5px;vertical-align:bottom;height:11px"><div style="font:700 11px/1 ${MONO};color:#3ddc84;text-align:${align};white-space:nowrap">${kwh(v[best]!).join(" ")}</div></td>` +
+    `<td colspan="${a1 - a0 + 1}" style="padding:0 ${pad}px 5px;vertical-align:bottom;height:11px"><div style="font:700 11px/1 ${FIG};color:#3ddc84;text-align:${align};white-space:nowrap">${kwh(v[best]!).join(" ")}</div></td>` +
     `${v.slice(a1 + 1).map((_, i) => empty(a1 + 1 + i)).join("")}</tr>`;
   const bars = `<tr>${v.map((n, i) => td(bar(n, i), i, `vertical-align:bottom;height:${H}px`)).join("")}</tr>`;
   const under = b.labels
-    ? `<tr>${b.labels.map((t, i) => td(`<div style="font:${i === best ? 700 : 400} 11px/1 ${MONO};color:${i === best ? "#e7ecf2" : "#7f8da0"};text-align:center;white-space:nowrap">${esc(t)}</div>`, i, "padding-top:7px")).join("")}</tr>`
+    ? `<tr>${b.labels.map((t, i) => td(`<div style="font:${i === best ? 700 : 400} 11px/1 ${FIG};color:${i === best ? "#e7ecf2" : "#7f8da0"};text-align:center;white-space:nowrap">${esc(t)}</div>`, i, "padding-top:7px")).join("")}</tr>`
     : "";
   const ends = b.labels ? "" :
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 6px"><tr><td style="font:400 12px/1 ${SANS};color:#7f8da0">${esc(b.from)}</td><td align="right" style="font:400 12px/1 ${SANS};color:#7f8da0">${esc(b.to)}</td></tr></table>`;
@@ -176,10 +180,10 @@ function html(subject: string, b: Body): string {
       const { hero, rows: r = [], checks = [], steps = [] } = x.box;
       const big = hero ? `<tr><td colspan="2" style="padding:0 0 ${r.length ? 12 : 0}px">` +
         `<div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(hero.label)}</div>` +
-        `<div class="${hero.tone ?? "t"}" style="margin-top:8px;font:700 40px/1 ${MONO};font-variant-numeric:tabular-nums;color:${hero.tone ? C[hero.tone] : "#e7ecf2"}">${esc(hero.value)}</div>` +
+        `<div class="${hero.tone ?? "t"}" style="margin-top:8px;font:700 40px/1 ${FIG};color:${hero.tone ? C[hero.tone] : "#e7ecf2"}">${esc(hero.value)}</div>` +
         (hero.sub ? `<div class="d" style="margin-top:6px;font:400 13px/1.4 ${SANS};color:#7f8da0">${esc(hero.sub)}</div>` : "") + `</td></tr>` : "";
       const lines = r.map(([l, v]) => `<tr><td class="m" style="padding:6px 12px 6px 0;font:400 14px/1.3 ${SANS};color:#9aa5b3;vertical-align:top;white-space:nowrap">${esc(l)}</td>` +
-        `<td class="t" align="right" style="padding:6px 0;font:700 14px/1.3 ${MONO};font-variant-numeric:tabular-nums;color:#e7ecf2;vertical-align:top">${v}</td></tr>`).join("");
+        `<td class="t" align="right" style="padding:6px 0;font:700 14px/1.3 ${FIG};color:#e7ecf2;vertical-align:top">${v}</td></tr>`).join("");
       const tick = (c: Check) => c.n
         ? `<div style="width:22px;height:22px;border-radius:50%;background:#1f3a2b;color:#3ddc84;font:700 12px/22px ${SANS};text-align:center">${c.n}</div>`
         : c.done
@@ -211,7 +215,7 @@ function html(subject: string, b: Body): string {
       const fact = (f: (typeof c.facts)[number], i: number) =>
         `<td width="50%" style="padding:14px ${i % 2 ? 0 : 12}px 0 0;vertical-align:top">` +
         `<div style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(f.label)}</div>` +
-        `<div style="margin-top:8px;font:700 16px/1.2 ${MONO};font-variant-numeric:tabular-nums;color:${f.tone ? C[f.tone] : "#e7ecf2"}">${f.value}${f.unit ? `<span style="font-size:12px;opacity:.85"> ${esc(f.unit)}</span>` : ""}</div>` +
+        `<div style="margin-top:8px;font:700 16px/1.2 ${FIG};color:${f.tone ? C[f.tone] : "#e7ecf2"}">${f.value}${f.unit ? `<span style="font-size:12px;opacity:.85"> ${esc(f.unit)}</span>` : ""}</div>` +
         (f.sub ? `<div style="margin-top:4px;font:400 12px/1.3 ${SANS};color:#7f8da0">${esc(f.sub)}</div>` : "") + `</td>`;
       const rowsOf2: string[] = [];
       for (let i = 0; i < c.facts.length; i += 2)
@@ -222,7 +226,7 @@ function html(subject: string, b: Body): string {
     if ("facts" in x)
       return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px">${x.facts.map((f) =>
         `<tr><td style="padding:6px 0;font:400 14px/1.3 ${SANS};color:#9aa5b3">${esc(f.label)}</td>` +
-        `<td align="right" style="padding:6px 0;font:700 14px/1.3 ${MONO};font-variant-numeric:tabular-nums;color:#e7ecf2">${f.value}</td></tr>`).join("")}</table>`;
+        `<td align="right" style="padding:6px 0;font:700 14px/1.3 ${FIG};color:#e7ecf2">${f.value}</td></tr>`).join("")}</table>`;
     if ("button" in x)
       return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 12px"><tr><td style="border-radius:8px;background:${ACCENT}"><a href="${x.button.href}" style="display:inline-block;padding:13px 24px;font:600 15px/1 ${SANS};color:#0a0d12;text-decoration:none;border-radius:8px">${esc(x.button.label)}</a></td></tr></table>`;
     // When one card has a change line, every card keeps its space, so a card with nothing
@@ -231,7 +235,7 @@ function html(subject: string, b: Body): string {
     const chg = x.stats.some((s) => s.delta || s.sub);
     const cells = x.stats.map((s) => `<td class="tile" width="50%" style="padding:16px;background:#141a22;border-radius:8px;vertical-align:top">
 <div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(s.label)}</div>
-<div class="${s.tone ?? "t"}" style="margin-top:8px;font:700 24px/1.1 ${MONO};font-variant-numeric:tabular-nums;color:${s.tone ? C[s.tone] : "#e7ecf2"}">${esc(s.value)}${s.unit ? `<span style="font-size:14px;opacity:.85"> ${esc(s.unit)}</span>` : ""}</div>
+<div class="${s.tone ?? "t"}" style="margin-top:8px;font:700 24px/1.1 ${FIG};color:${s.tone ? C[s.tone] : "#e7ecf2"}">${esc(s.value)}${s.unit ? `<span style="font-size:14px;opacity:.85"> ${esc(s.unit)}</span>` : ""}</div>
 ${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};color:#7f8da0">${s.delta ? deltaHtml(s.delta) : s.sub ? esc(s.sub) : "&nbsp;"}</div>` : ""}</td>`);
     // Every card takes half the width, a lone one included. Below 340 px (the smallest
     // phones) every card goes full width.
@@ -246,7 +250,7 @@ ${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};colo
   const tail = !last ? 0 : "button" in last ? 20 : "stats" in last ? 12 : "small" in last ? 8 : "box" in last ? 20 : 16;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>${esc(subject)}</title>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>${STYLE}.pad{--pb-m:${Math.max(0, 20 - tail)}px}</style></head>
 <body style="margin:0;padding:0">
 <!-- The dark fills the whole mail window, with the lighter card in the middle (SOLAR-287). -->
@@ -465,16 +469,19 @@ export type History = {
   from: string; // "19 Aug"
   to: string; // "17 Oct"
   daily: (number | null)[]; // solar kWh per day, oldest first; null = SunSynk had nothing
+  best?: number; // bestDay's bar in daily (-1: none), SOLAR-800
   madeKwh: number;
   homeKwh: number;
   independencePct: number;
   importKwh: number | null; // null: no grid
   bestDay: { label: string; kwh: number };
   highestUse?: { label: string; kwh: number }; // the day the home used the most ("Busiest day")
+  avgKwh: number | null; // solar a day, the server's (public.period_figures, SOLAR-807)
+  unit?: string; // the one unit Made, Home and Imported share (public.period_figures, plants.shown_unit)
 };
 
 export const historySynced = (h: History) => {
-  const [mv, mu] = kwh(h.madeKwh);
+  const [mv, mu] = kwh(h.madeKwh, h.unit);
   const days = h.days === 1 ? "day" : `${h.days} days`;
   return make(`Your last ${days} at ${h.plant} are in`, {
     title: `Your last ${days} at ${h.plant} are in`,
@@ -482,15 +489,12 @@ export const historySynced = (h: History) => {
     parts: [
       { stats: [
         { label: "Made", value: mv, unit: mu, tone: "solar" },
-        { label: "Home", value: kwh(h.homeKwh)[0], unit: kwh(h.homeKwh)[1], tone: "home" },
-        ...(h.importKwh != null ? [{ label: "Imported", value: kwh(h.importKwh)[0], unit: kwh(h.importKwh)[1], tone: "grid" as Tone }] : []),
-        { label: "Independence", value: `${Math.round(h.independencePct)}%`, tone: "cyan" },
+        { label: "Home", value: kwh(h.homeKwh, h.unit)[0], unit: kwh(h.homeKwh, h.unit)[1], tone: "home" },
+        ...(h.importKwh != null ? [{ label: "Imported", value: kwh(h.importKwh, h.unit)[0], unit: kwh(h.importKwh, h.unit)[1], tone: "grid" as Tone }] : []),
+        { label: "Independence", value: pctParts(h.independencePct).join(""), tone: "cyan" },
       ] },
       // The same chart panel as the reports, with the first and last date under it.
-      { chart: { title: "Solar each day", side: (() => {
-          const known = h.daily.filter((d): d is number => d != null);
-          return `Average ${kwh(known.reduce((x, y) => x + y, 0) / Math.max(1, known.length)).join(" ")} a day`;
-        })(), bars: { values: h.daily, from: h.from, to: h.to },
+      { chart: { title: "Solar each day", side: `Average ${kwh(h.avgKwh).join(" ")} a day`, bars: { values: h.daily, from: h.from, to: h.to, best: h.best },
         facts: [{ label: "Best day", value: kwh(h.bestDay.kwh)[0], unit: kwh(h.bestDay.kwh)[1], tone: "solar", sub: h.bestDay.label },
           ...(h.highestUse ? [{ label: "Busiest day", value: kwh(h.highestUse.kwh)[0], unit: kwh(h.highestUse.kwh)[1], tone: "home" as Tone, sub: h.highestUse.label }] : [])] } },
       { button: openPage("live", h.plantId) },
@@ -521,16 +525,19 @@ export type Report = {
   exportKwh: number | null; // null: the plant doesn't export, so the tile is left out
   independencePct: number;
   savedRand: number | null; // null: no tariff set
+  currency?: string | null; // the plant's; none: the home market's
   // each change vs prevLabel, the app's (public.period_trends, SOLAR-729); none unless every day of both has readings (a day of zeros is none)
   change: { made?: Change | null; home?: Change | null; import?: Change | null; independence?: Change | null; saved?: Change | null };
   bestDay?: { label: string; kwh: number };
   highestUse?: { label: string; kwh: number }; // the day the home used the most ("Busiest day")
   daily?: Bars; // solar kWh per day (per month for a year)
+  avgKwh?: number | null; // solar a day (a month for a year), the server's (public.period_figures, SOLAR-807)
+  unit?: string; // the one unit Made, Home and Imported share (public.period_figures, plants.shown_unit)
   partialFrom?: string; // first day counted, when after the period starts: "20 Oct" (SOLAR-273)
 };
 
 // kWh as the screens show it (SOLAR-715)
-const kwh = (n: number): [string, string] => energyParts(n);
+const kwh = (n: number | null | undefined, unit?: string | null): [string, string] => energyParts(n, unit);
 export type { Change };
 // Colour a change by whether it's good for the owner, not by up or down: less grid
 // bought and less home use are good. Only a dead-flat change stays grey.
@@ -545,19 +552,17 @@ const trend = (t: Change | null | undefined, prev: string, better: "up" | "down"
   if (w.flat) return { delta: { n: w.n, prev } };
   return { delta: { n: w.n, prev, tone: (w.n > 0) === (better === "up") ? "good" : "bad", abs: w.abs } };
 };
-// money in an email (figures.ts moneyMail, SOLAR-794)
-const rand = (n: number) => moneyMail(n);
 const EVERY: Record<Period, string> = { week: "Weekly", month: "Monthly", year: "Yearly" };
 
 export function report(r: Report): Email {
-  const [mv, mu] = kwh(r.madeKwh);
+  const [mv, mu] = kwh(r.madeKwh, r.unit);
   const stats: Extract<Part, { stats: unknown }>["stats"] = [
     { label: "Made", value: mv, unit: mu, tone: "solar", ...trend(r.change.made, r.prevLabel, "up") },
-    { label: "Home", value: kwh(r.homeKwh)[0], unit: kwh(r.homeKwh)[1], tone: "home", ...trend(r.change.home, r.prevLabel, "down") },
-    ...(r.importKwh != null ? [{ label: "Imported", value: kwh(r.importKwh)[0], unit: kwh(r.importKwh)[1], tone: "grid" as Tone, ...trend(r.change.import, r.prevLabel, "down") }] : []),
-    ...(r.exportKwh != null ? [{ label: "Exported", value: kwh(r.exportKwh)[0], unit: kwh(r.exportKwh)[1], tone: "grid" as Tone }] : []),
-    { label: "Independence", value: `${Math.round(r.independencePct)}%`, tone: "cyan", ...trend(r.change.independence, r.prevLabel, "up") },
-    ...(r.savedRand != null ? [{ label: "Est. saved", value: rand(r.savedRand), ...trend(r.change.saved, r.prevLabel, "up", rand) }] : []),
+    { label: "Home", value: kwh(r.homeKwh, r.unit)[0], unit: kwh(r.homeKwh, r.unit)[1], tone: "home", ...trend(r.change.home, r.prevLabel, "down") },
+    ...(r.importKwh != null ? [{ label: "Imported", value: kwh(r.importKwh, r.unit)[0], unit: kwh(r.importKwh, r.unit)[1], tone: "grid" as Tone, ...trend(r.change.import, r.prevLabel, "down") }] : []),
+    ...(r.exportKwh != null ? [{ label: "Exported", value: kwh(r.exportKwh, r.unit)[0], unit: kwh(r.exportKwh, r.unit)[1], tone: "grid" as Tone }] : []),
+    { label: "Independence", value: pctParts(r.independencePct).join(""), tone: "cyan", ...trend(r.change.independence, r.prevLabel, "up") },
+    ...(r.savedRand != null ? [{ label: "Est. saved", value: moneyText(r.savedRand, r.currency), ...trend(r.change.saved, r.prevLabel, "up", (v) => moneyText(v, r.currency)) }] : []),
   ];
   const parts: Part[] = [];
   if (r.partialFrom) parts.push({ note: `From ${r.partialFrom}, when your history starts.` });
@@ -566,9 +571,7 @@ export function report(r: Report): Email {
   if (r.bestDay) facts.push({ label: "Best day", value: kwh(r.bestDay.kwh)[0], unit: kwh(r.bestDay.kwh)[1], tone: "solar", sub: r.bestDay.label });
   if (r.highestUse) facts.push({ label: "Busiest day", value: kwh(r.highestUse.kwh)[0], unit: kwh(r.highestUse.kwh)[1], tone: "home", sub: r.highestUse.label });
   if (r.daily) {
-    const known = r.daily.values.filter((v): v is number => v != null);
-    const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0;
-    parts.push({ chart: { title: r.period === "year" ? "Solar each month" : "Solar each day", side: `Average ${kwh(avg).join(" ")} a ${r.period === "year" ? "month" : "day"}`, bars: r.daily, facts } });
+    parts.push({ chart: { title: r.period === "year" ? "Solar each month" : "Solar each day", side: `Average ${kwh(r.avgKwh ?? 0).join(" ")} a ${r.period === "year" ? "month" : "day"}`, bars: r.daily, facts } });
   } else if (facts.length) parts.push({ facts: facts.map((f) => ({ label: f.label, value: `${f.sub ? esc(f.sub) + " · " : ""}${f.value}${f.unit ? " " + f.unit : ""}` })) });
   parts.push({ button: openPage("live", r.plantId) });
   return make(`${EVERY[r.period]} solar report for ${r.plant}: ${r.label}`, {

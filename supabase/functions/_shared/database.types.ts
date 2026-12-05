@@ -706,7 +706,7 @@ export type Database = {
 { Args: { "p_rows": Json }; Returns: undefined
                            },
 "plant_days":
-{ Args: { "p_from": string,"p_plant": number,"p_to": string }; Returns: {
+{ Args: { "p_from": string,"p_months"?: boolean,"p_plant": number,"p_to": string }; Returns: {
               "imp_kwh": number,"load_kwh": number,"period": string,"pv_kwh": number
             }[]
                            },
@@ -832,6 +832,9 @@ export type Database = {
                            },
 "today_tz":
 { Args: { "tz": string }; Returns: string
+                           },
+"where_it_went":
+{ Args: { "p_day": string,"p_plant": number }; Returns: Json
                            },
 "winback_return":
 { Args: { "p_reference": string }; Returns: {

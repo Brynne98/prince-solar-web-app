@@ -45,8 +45,9 @@ Formatting and dates (also `components.jsx`). The plant's today is `plantToday()
 |---|---|
 | `fmtPower`, `fmtPowerParts` | W/kW text, or `[number, unit]`. |
 | `fmtGridPower`, `fmtGridPowerParts`, `gridWord` | Grid watts with no sign (SOLAR-791): `Importing`/`Exporting` by the sign, none at zero; `fmtGridPower` puts the word first (tooltips). |
-| `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`; one function with the emails: `energyParts` in `supabase/functions/_shared/figures.ts`. The server rounds the same way (`plants.shown_kwh`) before it works out saved, independence and trends. |
-| `fmtMoneySmart`, `moneySymbol` | Money in the plant's currency, from 10,000 "R12.3k"; one file with the emails' `moneyMail`: `moneyText` in `figures.ts` (one form for both waits on `ONE_FORM`). A trend's words (`TrendBadge`, the emails' trend line): `changeWords` there (SOLAR-794). |
+| `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`: "123.4 kWh", from 1,000 "9,950 kWh", from 10,000 "12.3 MWh"; one function with the emails: `energyParts` in `supabase/functions/_shared/figures.ts`. The server rounds the same way (`plants.shown_kwh`) before it works out saved, independence and trends. |
+| `fmtMoneySmart`, `moneySymbol` | Money in the plant's currency: "R123.40", from 1,000 "R9,950", from 10,000 "R12.3k"; one function with the emails: `moneyText` in `figures.ts`; the server rounds the same way (`plants.shown_money`). A trend's words (`TrendBadge`, the emails' trend line): `changeWords` there (SOLAR-794). |
+| `pctParts` (`figures.ts`) | Independence as shown, one decimal, `["70.4", "%"]`; the app and the emails (SOLAR-794). |
 | `fmtTime`, `fmtPlantTime`, `plantHour` | Times, in the plant's time zone where it matters. |
 | `fmtDuration(mins)` | "2h 5m", "12 min". |
 | `plantDateStr(tz, d)` (`plant-day.mjs`) | `d` as `YYYY-MM-DD` at the plant (`tz`, e.g. `plantNow.tz`); local time when `tz` is unknown. Today is `plantToday()`, not this. |
