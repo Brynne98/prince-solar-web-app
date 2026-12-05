@@ -484,7 +484,7 @@ begin
   perform pg_temp.ok('D1 the next midnight is sent', (s->>'nextMidnight')::bigint = d0 + 86400, s->>'nextMidnight');
   -- SOLAR-753, SOLAR-799: a sending plant with no reading yet today reads 0, from the server
   perform pg_temp.ok('D2 at midnight a sending plant''s today is 0, waiting, not yesterday''s',
-    s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "independence": null, "flows": null, "trend": null, "waiting": true}'::jsonb,
+    s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "independence": null, "flows": null, "trend": null, "waiting": true, "unit": "kWh"}'::jsonb,
     s->'figures'->>'today');
   perform pg_temp.ok('D2 ... no turn while the next midnight is a day away', s->'figures'->'turn' = 'null', s->'figures'->>'turn');
   perform pg_temp.ok('D2 ... today''s 30-day bar 0, not measured', (s->'figures'->'days'->-1->>1)::numeric = 0
