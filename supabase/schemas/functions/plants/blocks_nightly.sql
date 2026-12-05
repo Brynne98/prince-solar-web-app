@@ -19,11 +19,16 @@ begin
     begin
       -- up to an hour ago: the poll is building the newest blocks
       perform plants.blocks_build(pl, t1 - 2 * 86400, t1 - 3600);
-      -- yesterday, finished, judged against the inverters' own counters
-      perform plants.day_check(pl, (now() at time zone plants.tz(pl))::date - 1);
     exception when others then
       -- one plant's failure does not stop the rest
       raise warning 'blocks_nightly % failed: %', pl, sqlerrm;
+    end;
+    begin
+      -- yesterday, finished, judged against the inverters' own counters; a check that fails keeps
+      -- the rebuild
+      perform plants.day_check(pl, (now() at time zone plants.tz(pl))::date - 1);
+    exception when others then
+      raise warning 'day_check % failed: %', pl, sqlerrm;
     end;
     commit;
   end loop;

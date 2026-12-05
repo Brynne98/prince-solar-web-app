@@ -29,14 +29,20 @@
 //  23. an upload time that is no date (0000-00-00) does not stop the build
 //  24. a held read (the last balanced watts) and then a settled read of the same upload: the settled one counts
 //  25. a counter that went back (a reset) is not judged
+//  26. a past window is built with the hold as of then, not today's stored one (a logger that sped up)
+//  27. a new 10-minute logger (2 gaps seen, under 50): held 750 s, not 360 (upload_hold)
+//  28. the day check with no battery watts but battery counters: kept unflagged, no error
+//  29. poll_commit: an upload 25 min late (by its device time) lands in its own block
+//  30. poll_commit while another build holds the block: the minute is kept, the build gives up in 2 s
+//  31. a learned hold is kept through a silence (a refresh with under 2 gaps says nothing new)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
-import { psql } from './local-db.mjs';
+import { psql, session, said } from './local-db.mjs';
 
 const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 25 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 31 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -44,7 +50,7 @@ const clean = () => {
     delete from public.readings where plant_id in (${ids}); delete from public.strings where plant_id in (${ids});
     delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
     delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
-    delete from plants.day_checks where plant_id in (${ids});
+    delete from plants.day_checks where plant_id in (${ids}); delete from plants.inverter_holds where plant_id in (${ids});
     delete from private.job_checks where name in (${PLANTS.map((p) => `'reading:${p}'`).join(',')});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -64,7 +70,9 @@ const rd = (plant, sn, ts, f = {}) => {
   return `(${ts}, '${sn}', ${plant}, ${q(v.pv_w)}, ${q(v.load_w)}, ${q(v.grid_w)}, ${q(v.batt_power_w)}, ${q(v.batt_w)}, ${q(v.batt_soc)}, ${q(v.grid_volt_v)}, ${q(v.grid_volt_l2_v)}, ${q(v.grid_volt_l3_v)}, ${q(v.device_time)}, ${v.carried})`;
 };
 const putReadings = (rows) => rows.length && must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, load_w, grid_w, batt_power_w, batt_w, batt_soc, grid_volt_v, grid_volt_l2_v, grid_volt_l3_v, device_time, carried) values ${rows.join(',')}`), 'readings');
-const build = (plant, from, to) => must(sql(`select plants.blocks_build(${plant}, ${from}, ${to})`), 'build');
+// the holds as the hourly job (private.holds_refresh) would have stored them by the end of what is built
+const holds = (plant, to) => `select private.holds_refresh(${plant}, least((${to} + 1800) - (${to} + 1800) % 300 + 300, extract(epoch from now())::bigint));`;
+const build = (plant, from, to) => must(sql(`${holds(plant, to)} select plants.blocks_build(${plant}, ${from}, ${to})`), 'build').split('\n').at(-1);
 const blocks = (plant, sn) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.inverter_5m b where plant_id = ${plant} and sn = '${sn}'`), 'blocks'));
 const pblocks = (plant) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.plant_5m b where plant_id = ${plant}`), 'plant blocks'));
 const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
@@ -361,12 +369,12 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   check(sum(b, 'covered_s') === 360, '22. a dead logger\'s repeats count its hold only', sum(b, 'covered_s'));
 }
 
-// 23. a read whose upload time is no date (waits on private.upload_hold doing the same check)
+// 23. a read whose upload time is no date (private.device_ts, in upload_hold and the build)
 if (must(sql(`select prosrc ~ 'pg_input_is_valid|device_ts' from pg_proc where proname = 'upload_hold'`), 'upload_hold') !== 't') {
   console.log('skip  23. upload_hold does not check its upload times yet');
 } else {
   putReadings([rd(P + 22, 'b790d2', H, { pv_w: 600, device_time: '0000-00-00 00:00:00' }), rd(P + 22, 'b790d2', H + 60, { pv_w: 600 })]);
-  const r = sql(`select plants.blocks_build(${P + 22}, ${H}, ${H + 61})`);
+  const r = sql(`${holds(P + 22, H + 61)} select plants.blocks_build(${P + 22}, ${H}, ${H + 61})`);
   check(r.status === 0 && blocks(P + 22, 'b790d2').length > 0, '23. an upload time that is no date: built, read by its read time', r.stderr);
 }
 
@@ -390,6 +398,78 @@ if (must(sql(`select prosrc ~ 'pg_input_is_valid|device_ts' from pg_proc where p
   must(sql(`select plants.day_check(${P + 24}, '2026-11-20')`), 'check');
   const n = must(sql(`select count(*) from plants.day_checks where plant_id = ${P + 24} and figure = 'pv'`), 'rows');
   check(n === '0', '25. a counter reset: no solar figure judged', n);
+}
+
+
+// 26. 5-minute uploads on the past day, with the 50 before them; today's stored hold says 120 s
+{
+  putReadings([...Array.from({ length: 50 }, (_, i) => rd(P + 25, 'b790s26', H - (50 - i) * 300, { pv_w: 0 })),
+    ...Array.from({ length: 13 }, (_, i) => rd(P + 25, 'b790s26', H + i * 300, { pv_w: 1200 }))]);
+  must(sql(`insert into plants.inverter_holds (plant_id, sn, live_s, history_s, live_n) values (${P + 25}, 'b790s26', 120, 360, 900)`), 'stored hold');
+  must(sql(`select plants.blocks_build(${P + 25}, ${H}, ${H + 3601})`), 'build');
+  const b = blocks(P + 25, 'b790s26').filter((x) => x.ts >= H && x.ts < H + 3600);
+  check(sum(b, 'covered_s') === 3600 && near(sum(b, 'pv_wh'), 1200, 1),
+    '26. a past hour of 5-minute uploads: the hold as of then (whole hour), not today\'s 120 s', [sum(b, 'covered_s'), sum(b, 'pv_wh')]);
+}
+
+// 27. three uploads 10 minutes apart: 2 gaps, held 1.25 x 600 = 750 s
+{
+  putReadings([0, 600, 1200].map((d) => rd(P + 26, 'b790s27', H + d, { pv_w: 1200 })));
+  const h = must(sql(`select hold_s || ' ' || gaps from private.upload_hold(${P + 26}, ${H + 1201}, 'live') where sn = 'b790s27'`), 'hold');
+  check(h === '750 2', '27. a new 10-minute logger: held 750 s on its 2 gaps, not 360', h);
+}
+
+
+// 28. solar all day with counters, battery counters rising but no battery watts
+{
+  const d0 = T0 - 7200, rows = [];
+  for (let t = d0 - 600; t <= d0 + 86400; t += 60) {
+    const kwh = Math.max(0, t - d0) / 3600;
+    rows.push(`(${t}, 'b790s28', ${P + 27}, 1000, ${100 + kwh}, ${10 + kwh / 2}, ${20 + kwh / 2}, 't${t}', false)`);
+  }
+  must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, pv_total_kwh, batt_chg_total_kwh, batt_dischg_total_kwh, device_time, carried) values ${rows.join(',')}`), 'readings');
+  build(P + 27, d0 - 600, d0 + 86401);
+  const r = sql(`select plants.day_check(${P + 27}, '2026-11-20')`);
+  const got = must(sql(`select string_agg(figure || '=' || coalesce(ours::text, '-') || '/' || flagged, ' ' order by figure) from plants.day_checks where plant_id = ${P + 27}`), 'checks');
+  check(r.status === 0 && /batt_in=-\/false/.test(got) && /pv=24\/false/.test(got), '28. no battery watts: the check runs, battery kept unflagged', [r.stderr.trim(), got]);
+}
+
+// 29. a read now whose upload is 25 minutes old (allowed up to 30): its block is built
+{
+  const t = Math.floor(Date.now() / 60000) * 60 - 60, up = t - 1500;
+  const r = must(sql(`begin; set local session_replication_role = replica;
+    select public.poll_commit(gen_random_uuid(), ${t}, '[{"ts":${t},"sn":"b790s29","plant_id":${P + 28},"pv_w":1200,"device_time":"${dt(up)}","carried":false}]'::jsonb, '[]', '[]', '[]', '[]', null, null) is not null;
+    select coalesce(max(covered_s), 0) from plants.inverter_5m where plant_id = ${P + 28} and ts = ${up - (up % 300)};
+    rollback;`), 'poll_commit');
+  check(Number(r.split('\n').at(-1)) > 0, '29. an upload 25 min late lands in its own block', r);
+}
+
+// 30. another build holds the block row: poll_commit keeps its minute, the build waits 2 s at most
+{
+  const t = Math.floor(Date.now() / 60000) * 60 - 60, blk = t - (t % 300);
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s) values (${P + 29}, ${blk}, 'b790s30', 1, 0)`), 'block');
+  const a = session();
+  a.send(`begin; select 1 from plants.inverter_5m where plant_id = ${P + 29} and ts = ${blk} for update; select 'locked=1'; select pg_sleep(6); rollback;`);
+  await said(a, 'locked');
+  const t0 = Date.now();
+  const r = sql(`begin; set local session_replication_role = replica;
+    select public.poll_commit(gen_random_uuid(), ${t}, '[{"ts":${t},"sn":"b790s30","plant_id":${P + 29},"pv_w":1200,"device_time":"${dt(t)}","carried":false}]'::jsonb, '[]', '[]', '[]', '[]', null, null) is not null;
+    select count(*) from public.readings where plant_id = ${P + 29} and ts = ${t};
+    rollback;`);
+  const ms = Date.now() - t0;
+  a.end(''); await a.stop();
+  check(r.status === 0 && r.stdout.trim().split('\n').at(-1) === '1' && ms < 5000, `30. a held block: the minute is kept, back in ${ms} ms`, [r.status, r.stderr.trim().split('\n')[0]]);
+}
+
+
+// 31. a 10-minute logger learned at 750 s, silent for the last day: a refresh keeps 750
+{
+  must(sql(`insert into private.inverters (sn, plant_id) values ('b790s31', ${P + 30}) on conflict do nothing;
+    insert into plants.inverter_holds (plant_id, sn, live_s, history_s, live_n, at) values (${P + 30}, 'b790s31', 750, 375, 140, now() - interval '25 hours');
+    select private.holds_refresh(${P + 30});`), 'refresh');
+  const h = must(sql(`select live_s || ' ' || history_s || ' ' || live_n from plants.inverter_holds where plant_id = ${P + 30} and sn = 'b790s31'`), 'hold');
+  must(sql(`set session_replication_role = replica; delete from private.inverters where sn = 'b790s31'`), 'tidy');
+  check(h === '750 375 140', '31. silent a day: the learned hold is kept', h);
 }
 
 clean();

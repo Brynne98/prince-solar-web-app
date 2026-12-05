@@ -18,7 +18,7 @@ declare
   inv record;
   invs jsonb := '{}'::jsonb;
   n_inv int := 0; n_late int := 0; n_off int := 0;
-  st text; rh int; age bigint;
+  st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
   g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; since bigint;
@@ -77,7 +77,7 @@ begin
                 select max(q.f) as seen, min(q.f) as first, count(*) as k
                   from (select min(r.ts) as f from public.readings r
                          where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 1800 and r.ts <= now_s
-                           and r.device_time is not null
+                           and private.device_ts(r.device_time) is not null   -- an impossible time is no upload
                          group by r.device_time) q) u
              where i.plant_id = p_plant and x.ts is not null) y
      order by y.sn
@@ -88,17 +88,22 @@ begin
         'battSign', sign(inv.l_braw),
         'soc', round(case when c.battery_banks = 'shared' then inv.l_first else inv.l_avg end));
     end if;
-    -- the learned rhythm: about 60 s for a master, 300 s for a slave; 300 until learned
-    rh := case when inv.k >= 2 then least(600, greatest(60, ((inv.seen - inv.first) / (inv.k - 1))::int)) else 300 end;
+    -- the inverter's hold (the one rule, as stored: private.hold_s) and the poll's minute: an upload
+    -- seen longer ago than that is late; past 15 minutes, or 3 minutes more than that if its hold is
+    -- longer (a slow logger is late before it is offline), not reporting
+    if holds is null then
+      holds := coalesce((select jsonb_object_agg(h.sn, h.hold_s) from private.hold_s(p_plant, now_s, 'live') h), '{}');
+    end if;
+    rh := coalesce((holds->>inv.sn)::int, 360) + 60;
     -- one device time across the whole half hour: that upload is older than the window
     if inv.k = 1 and inv.first <= now_s - 1740 then inv.seen := null; end if;
     age := now_s - inv.seen;
     -- an upload already over 15 min old by its own clock when first seen is old news (R1)
-    st := case when inv.seen is null or age > 900 or inv.seen - inv.dev > 900 then 'not_reporting'
-               when age > 2 * rh then 'late' else 'on_time' end;
+    st := case when inv.seen is null or age > greatest(900, rh + 180) or inv.seen - inv.dev > 900 then 'not_reporting'
+               when age > rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
-    if st = 'on_time' then due := least(due, inv.seen + 2 * rh + 1);
-    elsif st = 'late' then due := least(due, inv.seen + 901); end if;
+    if st = 'on_time' then due := least(due, inv.seen + rh + 1);
+    elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180) + 1); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
       -- B1 per inverter: the brand's sign, no threshold; none without a reading in 15 min
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
@@ -158,17 +163,17 @@ begin
   g3 as (select max(g.ts) filter (where g.present) as on_ts, max(g.ts) as last_ts,
                 count(*) filter (where not g.present) as off_all
            from g where g.ts >= g3_lo)
-  select g1.ts as g1_ts, g1.present as g1_on, g1.at as g1_at, g3.on_ts, g3.last_ts, g3.off_all,
+  select g1.ts as g1_ts, g1.present as g1_on, g1.until as g1_until, g3.on_ts, g3.last_ts, g3.off_all,
          (select count(*) from g where g.ts > g3.on_ts and not g.present) as off_after,
          array(select g.ts from g where not g.present order by g.ts) as offs
     into m
     from g3 left join lateral (
-      -- G1: the newest minute of the one grid rule whose evidence is under 10 min old
-      select g.ts, g.present, g.at from g where g.ts >= now_s - 1200 and g.at >= now_s - 600
+      -- G1: the newest minute of the one grid rule whose evidence still holds (grid_minutes' until)
+      select g.ts, g.present, g.until from g where g.ts >= now_s - 1200 and g.until >= now_s
        order by g.ts desc limit 1) g1 on true;
   g_ts := m.g1_ts; g_on := m.g1_on; offs := m.offs;
   g_now := case when g_ts is null then 'unknown' when g_on then 'on' else 'off' end;
-  if g_ts is not null then due := least(due, m.g1_at + 601); end if;
+  if g_ts is not null then due := least(due, m.g1_until + 1); end if;
 
   -- G3: every known minute since the last build is counted once: On ends the Off run, Off adds to it
   n.grid_on_at := coalesce(o.grid_on_at,
