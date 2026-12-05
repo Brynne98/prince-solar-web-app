@@ -104,11 +104,11 @@ begin
           update history.imports set started_at = coalesce(started_at, p_at), next_at = coalesce(next_at, p_at), lane = ln
            where id = r.import and status = 'open';
         end if;
-        update history.days d set claim = cl, claimed_until = p_at + interval '90 seconds', lane = ln, calls = c, shard = p_shard,
+        update history.days d set claim = cl, claimed_until = p_at + interval '90 seconds', lane = ln, calls = c, shard = p_shard, taken_at = p_at,
                                   version = (select x.version from _ht_route x where x.plant = d.plant)
          where d.id = r.id and d.status = 'queued' and (d.claimed_until is null or d.claimed_until <= p_at);
       else
-        update history.totals t set claim = cl, claimed_until = p_at + interval '90 seconds', lane = ln, calls = c, shard = p_shard,
+        update history.totals t set claim = cl, claimed_until = p_at + interval '90 seconds', lane = ln, calls = c, shard = p_shard, taken_at = p_at,
                                     version = (select x.version from _ht_route x where x.plant = t.plant)
          where t.plant = r.id and (t.claimed_until is null or t.claimed_until <= p_at);
       end if;

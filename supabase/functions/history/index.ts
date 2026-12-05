@@ -17,7 +17,7 @@ import { brandOf, saveAllCalls } from "../_shared/brands/index.ts";
 import { plantsToPoll } from "../_shared/plants.ts";
 import { noteError, reportError, serve } from "../_shared/errors.ts";
 import { rpc } from "../_shared/db.ts";
-import { dryRun, runExtras, runMinutes } from "./day.ts";
+import { dryRun, runMinutes } from "./day.ts";
 import { runTotals } from "./totals.ts";
 import { runTemps } from "./temps.ts";
 import { isRefused, jobs, type Result, type Step } from "./step.ts";
@@ -52,7 +52,8 @@ export async function runStep(s: Step & { refused?: boolean }): Promise<Result> 
   }, RENEW_MS);
   let r: Result;
   try {
-    r = s.kind === "minutes" ? await runMinutes(s) : s.kind === "extras" ? await runExtras(s) : await runTotals(s);
+    // a temperatures ("extras") step queued before SOLAR-790 is a day step now
+    r = s.kind === "totals" ? await runTotals(s) : await runMinutes(s);
   } catch (e) {
     if (isRefused(e)) r = { result: "refused" };
     else {

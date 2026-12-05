@@ -38,7 +38,7 @@ begin
     -- none then and send it later). Nothing left to fetch: no import, so no "Loading history".
     gone := (select max(l.at) from private.history_delete_log l where l.plant_id = p_plant);
     want := array(select (top - g)::text || ':' || x.k
-                    from generate_series(0, n - 1) g cross join (values ('minutes'), ('extras')) x(k)
+                    from generate_series(0, n - 1) g cross join (values ('minutes')) x(k)
                    where not exists (select 1 from history.days d
                                       where d.plant = p_plant and d.day = top - g and d.kind = x.k
                                         and d.status = 'done' and not d.grid_only and d.import is not null

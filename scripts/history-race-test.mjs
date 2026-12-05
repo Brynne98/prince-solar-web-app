@@ -95,7 +95,9 @@ for (let i = 0; i < 50; i++) {
   must(sql(`begin; update history.imports set status = 'stopped' where plant = ${P} and status = 'open';
     update history.days set status = 'dropped', closed_at = now() where plant = ${P} and status = 'queued';
     delete from history.totals where plant = ${P};
-    select history.start(${P}, '${a}', 'switch'); delete from history.totals where plant = ${P}; commit;`), 'restart');
+    select history.start(${P}, '${a}', 'switch'); delete from history.totals where plant = ${P};
+    -- step_done gets no calls here, so nothing is handed back: 50 reservations (SOLAR-790 (d)) would fill the minute's cap
+    delete from history.calls where minute = date_trunc('minute', now()); commit;`), 'restart');
   const s3 = JSON.parse(must(sql(`select history.take(0, 1)::text`), 'take')).find((x) => x.plant === P);
   if (!s3) { bad3 = 'no step'; break; }
   const [d, l] = await Promise.all([

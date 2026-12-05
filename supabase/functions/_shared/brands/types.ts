@@ -169,11 +169,12 @@ export interface BrandHistory {
   inverterDay(acc: Account, sn: string, day: string, web?: boolean): Promise<any>;
   /** one inverter's day of temperatures, volts and Hz */
   inverterExtras(acc: Account, sn: string, day: string, gridOnly?: boolean): Promise<any>;
-  /** inverter_history rows from either day shape, at the local day's clock (SOLAR-686 H20) */
+  /** inverter_history rows from either day shape, at the local day's clock (SOLAR-686 H20); power in the brand's own sign */
   historyRows(day: any, clock: DayClock): Record<string, unknown>[];
   /** the plant's minute spine from its inverters' days: 1380, 1440 or 1500 minutes */
-  /** positiveMeans: the plant's stored battery sign (plant_config.batt_positive_means), for a brand battery series */
-  plantSpine(days: any[], clock: DayClock, positiveMeans?: string | null): Map<number, SpineRow>;
+  /** positiveMeans: the plant's stored battery sign (plant_config.batt_positive_means), for a brand battery series;
+   *  holds: each day's inverter hold in seconds, in the same order (the database's stored one) */
+  plantSpine(days: any[], clock: DayClock, positiveMeans?: string | null, holds?: (number | undefined)[]): Map<number, SpineRow>;
   /** the plant's own day feed (5-minute buckets), null when the brand has none */
   plantDay(acc: Account, id: VendorPlantId, day: string): Promise<any | null>;
   /** scale of the plant feed against our own buckets */

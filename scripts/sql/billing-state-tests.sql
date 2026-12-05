@@ -2540,7 +2540,7 @@ begin
   perform pg_temp.choose(d, pg_temp.pids('{990030408}'), pg_temp.t(7.4));
   perform pg_temp.eq('R4 older fetches dropped out of the count', (pg_temp.fetch_row(d, pg_temp.pid(990030408))).fetch_no::text, '4');
   perform pg_temp.eq('R4 so it is 20 minutes again', (pg_temp.fetch_row(d, pg_temp.pid(990030408))).target_s::text, '1200');
-  -- the 1200 s import starts at once and spreads over its rows (60 days of minutes and of extras);
+  -- the 1200 s import starts at once and spreads over its rows (60 days, one day step each: SOLAR-790);
   -- its kWh totals are a step of their own on the same login, left out here
   delete from history.totals where plant = pg_temp.pid(990030408);
   w := pg_temp.take(pg_temp.t(7.4));
@@ -2552,13 +2552,13 @@ begin
   perform pg_temp.eq('R4 newest day first, minutes first', (select x->>'day' || ' ' || (x->>'kind') from jsonb_array_elements(w) x
     where (x->>'plant')::bigint = pg_temp.pid(990030408)), f.day_next || ' minutes');
   s := pg_temp.done(f, 'ok', pg_temp.t(7.4) + interval '5 seconds');
-  -- 120 rows on 119 gaps: 1200 s / 119 after the start (phase 3 fix 17)
-  perform pg_temp.eqt('R4 the next row waits a 119th of the target', (pg_temp.fetch_row(d, pg_temp.pid(990030408))).next_at::text,
-    pg_temp.t(7.4) + make_interval(secs => 1200.0 / 119));
+  -- 60 rows on 59 gaps: 1200 s / 59 after the start (phase 3 fix 17)
+  perform pg_temp.eqt('R4 the next row waits a 59th of the target', (pg_temp.fetch_row(d, pg_temp.pid(990030408))).next_at::text,
+    pg_temp.t(7.4) + make_interval(secs => 1200.0 / 59));
   -- slowed: nothing for it until then, and the claim is let go
   w := pg_temp.take(pg_temp.t(7.4) + interval '6 seconds');
   perform pg_temp.ok('R4 a slowed import: nothing handed out before its time', not pg_temp.handed(w, pg_temp.pid(990030408)));
-  w := pg_temp.take(pg_temp.t(7.4) + interval '11 seconds');
+  w := pg_temp.take(pg_temp.t(7.4) + interval '21 seconds');
   perform pg_temp.ok('R4 ... and its next row when due', pg_temp.handed(w, pg_temp.pid(990030408)));
   -- the earliest finish: the last row starts no earlier than the target after the start
   f := pg_temp.fetch_row(d, pg_temp.pid(990030408));
@@ -4555,9 +4555,9 @@ begin
   perform pg_temp.eq('H3 two accounts, one plant: one import', n::text, '1');
   i := (select id from history.imports where plant = p and status = 'open');
   perform pg_temp.eq('H3 ... both accounts on it', (select count(*)::text from history.import_accounts where import = i and left_at is null), '2');
-  -- H1, H5: 60 days of minutes and of extras, newest first; HISTORY_DAYS is the setting
-  perform pg_temp.eq('H5 60 days of each kind', (select string_agg(kind || ' ' || c, ', ' order by kind) from
-    (select kind, count(*) c from history.days where import = i group by kind) x), 'extras 60, minutes 60');
+  -- H1, H5: 60 days, newest first, one day step each (temperatures come with it, SOLAR-790); HISTORY_DAYS is the setting
+  perform pg_temp.eq('H5 60 days, one day step each', (select string_agg(kind || ' ' || c, ', ' order by kind) from
+    (select kind, count(*) c from history.days where import = i group by kind) x), 'minutes 60');
   perform pg_temp.eq('H5 newest day is yesterday, in the plant''s zone',
     (select max(day)::text from history.days where import = i), ((pg_temp.t(50) at time zone plants.tz(p))::date - 1)::text);
   -- H1: a gap on a day the import holds joins nothing new: one open row per plant, day and kind
@@ -4596,13 +4596,7 @@ begin
   s := pg_temp.done(f, 'wait', pg_temp.t(50.04));
   perform pg_temp.eq('H7 wait: no try spent, 5 minutes', (select tries || ' ' || (due_at = pg_temp.t(50.04) + interval '5 minutes')
     from history.days where id = f.step), '0 true');
-  -- H12: an extras day that lost only the grid endpoint asks that one alone next time
   update history.days set due_at = pg_temp.t(50.05), claim = null, claimed_until = null where import = i and status = 'queued';
-  update history.days x set status = 'done', closed_at = pg_temp.t(50.05) where import = i and status = 'queued' and kind = 'minutes';
-  w := history.take(0, 1, pg_temp.t(50.05));
-  f := pg_temp.fetch_row(b, p);
-  perform history.step_done('day', f.step, f.claim, 'failed', 'grid only: SN1 grid/day 504', pg_temp.t(50.05));
-  perform pg_temp.ok('H12 grid endpoint alone next time', (select grid_only and kind = 'extras' from history.days where id = f.step));
   -- H9: the reader's 429 on a login: no import step for 2 minutes
   update history.days set due_at = pg_temp.t(50.06) where import = i and status = 'queued';
   update plants.logins set throttled_at = pg_temp.t(50.06) - interval '1 minute' where id = lb;
@@ -4674,7 +4668,7 @@ begin
   -- H8: the week ends unpaid: the seat stays, the import waits with its days
   perform history.tidy(pg_temp.t(70));
   perform pg_temp.ok('H8 a trial over: the import waits, days kept', (select status = 'open' from history.imports where id = i)
-    and (select count(*) from history.days where import = i and status = 'queued') = 120);
+    and (select count(*) from history.days where import = i and status = 'queued') = 60);
   perform pg_temp.ok('H8 ... nothing handed out while it is not read', not pg_temp.handed(history.take(0, 1, pg_temp.t(70)), p));
   perform pg_temp.pay(a, 'home', 'month', pg_temp.t(70.1));
   -- H6: an expired claim ends nothing
@@ -4710,13 +4704,14 @@ begin
   perform pg_temp.ok('H9 a group''s share of the cap: 8 calls over 4 groups is 2', ceil(8::numeric / 4) = 2
     and (select count(*) from jsonb_array_elements(history.take(0, 4, pg_temp.t(71)))) <= 1);
   update public.app_config set value = 600 where key = 'HISTORY_CALLS_PER_MINUTE';
-  -- H12: a day with AC temperatures only (the web host's) still fetches its extras
+  -- H12: a day with AC temperatures (the web host's, which has no DC TEMP) holds its temperatures (SOLAR-790)
   insert into private.inverters (sn, plant_id, account_id) values ('SNX', p, l) on conflict do nothing;
   perform set_config('billing.guarded', 'on', true);
   insert into public.inverter_history (plant_id, sn, ts, ac_c)
   select p, 'SNX', public.day_start_epoch_tz(d - 5, plants.tz(p)) + g * 300, 40 from generate_series(0, 287) g;
   perform set_config('billing.guarded', 'off', true);
-  perform pg_temp.ok('H12 AC only: extras still fetched', not history.has_extras(p, d - 5));
+  perform pg_temp.ok('H12 AC only for most of the day: held', history.has_extras(p, d - 5));
+  perform pg_temp.ok('H12 a day with no temperatures: not held', not history.has_extras(p, d - 6));
   update public.inverter_history set dc_c = 30 where plant_id = p and sn = 'SNX';
   perform pg_temp.ok('H12 AC and DC for most of the day: held', history.has_extras(p, d - 5));
 exception when others then perform pg_temp.ok('review fixes run', false, sqlerrm);

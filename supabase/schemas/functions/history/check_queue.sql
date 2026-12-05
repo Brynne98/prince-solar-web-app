@@ -7,7 +7,7 @@ AS $function$
 declare
   p bigint; tz text; today date; fl bigint; d date; lo bigint; hi bigint; have bigint;
   now_ts bigint := extract(epoch from p_at)::bigint;
-  queued int := 0; extras int := 0; given_up int;
+  queued int := 0; given_up int;
 begin
   update history.days x set status = 'given_up', note = 'left the 14-day window', closed_at = p_at,
                             claim = null, claimed_until = null
@@ -26,18 +26,20 @@ begin
       continue when hi <= lo;
       select count(*) into have from public.agg_minute a
        where a.plant_id = p and a.ts >= lo and a.ts < hi and a.source <> 'poller_partial' and a.ts % 60 = 0;
-      if have < (hi - lo) / 60 then
+      -- a hole in the minutes or in the blocks (SOLAR-790): the day step fills both
+      if have < (hi - lo) / 60 or history.block_gap(p, d, p_at) then
         insert into history.days (plant, day, kind, why, due_at) values (p, d, 'minutes', 'check', p_at)
         on conflict (plant, day, kind) where status = 'queued' do nothing;
         queued := queued + 1;
       end if;
     end loop;
+    -- yesterday's temperatures: the same day step brings them (one call per inverter, SOLAR-790)
     if not history.has_extras(p, today - 1) then
-      insert into history.days (plant, day, kind, why, due_at) values (p, today - 1, 'extras', 'check', p_at)
+      insert into history.days (plant, day, kind, why, due_at) values (p, today - 1, 'minutes', 'check', p_at)
       on conflict (plant, day, kind) where status = 'queued' do nothing;
-      extras := extras + 1;
+      queued := queued + 1;
     end if;
   end loop;
   perform history.clean(p_at);
-  return jsonb_build_object('minute_days', queued, 'extras_days', extras, 'given_up', given_up);
+  return jsonb_build_object('minute_days', queued, 'given_up', given_up);
 end $function$;

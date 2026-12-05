@@ -29,6 +29,9 @@ AS $function$
       from public.inverter_history h
      where p_source = 'history'
        and h.plant_id = p_plant and h.ts >= p_to - 86400 and h.ts < p_to
+       -- the samples the blocks hold (plants.blocks_build hr): a temperature-only row is not a sample
+       and (h.pv_w is not null or h.load_w is not null or h.grid_w is not null or h.batt_w is not null
+            or h.grid_v is not null or h.grid_fac_hz is not null)
   ),
   m as (
     select g.sn, least(greatest(round(1.25 * percentile_cont(0.95) within group (order by g.gap)), 120), 900)::integer as hold_s,

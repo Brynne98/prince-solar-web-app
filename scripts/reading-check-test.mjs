@@ -39,6 +39,8 @@ must(sql(`
    order by m, k;`), 'setup');
 const kids = must(sql("select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'public.readings'::regclass order by 1"), 'kids').split('\n');
 for (const k of kids) must(sql(`vacuum public.${k}`), `vacuum ${k}`);
+// the tables has_history looks in first: rows earlier tests rolled back leave dead entries there too
+for (const t of ['agg_minute', 'agg_5m', 'plant_energy', 'inverter_history', 'grid_off']) must(sql(`vacuum analyze public.${t}`), `vacuum ${t}`);
 must(sql(`delete from public.readings where plant_id = ${P} and sn = 'rc3' and ts % 600 = 0; analyze public.readings;`), 'dead rows');
 
 // one call, its pages with every statement in it, and the readings rows it opened
