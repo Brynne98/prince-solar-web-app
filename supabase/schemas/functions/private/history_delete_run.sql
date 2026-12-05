@@ -87,7 +87,8 @@ begin
     -- sources before what is made from them
     foreach t in array array['public.agg_minute', 'public.inverter_history', 'public.readings_5m', 'public.strings_5m',
                              'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
-                             'private.gaps', 'private.grid_off_progress', 'plants.day_energy'] loop
+                             'private.gaps', 'private.grid_off_progress', 'plants.day_energy', 'plants.inverter_5m',
+                             'plants.string_5m', 'plants.plant_5m', 'plants.day_checks'] loop
       k := split_part(t, '.', 2);
       loop
         exit plants when clock_timestamp() - started > p_cap;

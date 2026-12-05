@@ -1,0 +1,393 @@
+#!/usr/bin/env node
+// SOLAR-790: plants.blocks_build, the one 5-minute block builder. LOCAL database only, at the newest
+// migration (STATE_DB_URL, local-db.mjs). Made-up plants on a past day (2026-11-20 UTC), readings
+// written straight into public.readings / public.inverter_history / public.strings, then built:
+//   1. a reading holds to the next one: uploads every 1, 2 and 5 min at 1,200 W read 100 Wh a block
+//   2. a 10-minute uploader holds 360 s until 5 of its gaps are seen, then its gap x 1.5
+//   3. jitter (50-70 s gaps) sums to the watts times the seconds
+//   4. a reading split at a block edge and at midnight
+//   5. carried rows (same upload time) stop counting at the cap after the last fresh upload
+//   6. history under a live reading is not used, and takes over where it stops; live and history overlap built twice: same blocks
+//   7. a rebuild with the raw readings gone never cuts a block down
+//   8. three inverters, one importing, one exporting: each keeps its own in and out; the plant buys
+//      the net; one inverter missing a moment: the plant does not count that moment
+//   9. grid off: a dated 0 V is Off for the seconds it holds; one inverter On is On for the plant
+//  10. strings every 5 minutes: 100 Wh a block at 1,200 W
+//  11. the battery's own sign is kept: +500 W is batt_pos, -500 W batt_neg
+//  12. three-phase: L1 kept in history (the other legs are shown live only)
+//  13. poll_commit builds the blocks of the readings it saves
+//  14. the day check: blocks that match the inverter's counters pass (no alarm row); a counter twice
+//      the blocks fails the plant's admin alarm, with the figure named
+//  15. a dead logger's repeats past the cap do not stop history taking over
+//  16. temperature-only history rows cover nothing; a block with no power reading has no kWh
+//  17. no block covers time not yet come
+//  18. within the raw readings' days a rebuild is the truth, even with fewer seconds
+//  19. the plant's grid vote is the newest evidence's: an older On does not outvote a newer Off
+//  20. strings: repeats past the cap stop counting; the counter held over midnight is not today's
+//  21. a 5-minute logger's battery is judged over 7 days: a day 6% over its counter, the week even, passes
+//  22. a logger dead for an hour, its last upload repeated each minute: counts its hold, no more
+//  23. an upload time that is no date (0000-00-00) does not stop the build
+//  24. a held read (the last balanced watts) and then a settled read of the same upload: the settled one counts
+//  25. a counter that went back (a reset) is not judged
+// The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
+import { psql } from './local-db.mjs';
+
+const P = 790000001, DAY = '2026-11-20';
+const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
+const sql = (q) => psql(q, ['-At']);
+const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
+const PLANTS = Array.from({ length: 25 }, (_, i) => P + i);
+const made = [];
+const clean = () => {
+  const ids = PLANTS.join(',');
+  const r = sql(`set session_replication_role = replica;
+    delete from public.readings where plant_id in (${ids}); delete from public.strings where plant_id in (${ids});
+    delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
+    delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
+    delete from plants.day_checks where plant_id in (${ids});
+    delete from private.job_checks where name in (${PLANTS.map((p) => `'reading:${p}'`).join(',')});
+    ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
+  if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
+};
+const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
+let failed = 0;
+const check = (ok, what, got) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}${ok ? '' : `  (got ${JSON.stringify(got)})`}`); if (!ok) failed++; };
+const near = (a, b, tol = 0.5) => a != null && Math.abs(a - b) <= tol;
+
+// an upload time as SunSynk sends it: the plant's local time (Johannesburg, UTC+2)
+const dt = (ts) => new Date((ts + 7200) * 1000).toISOString().slice(0, 19).replace('T', ' ');
+// one live reading row: ts, sn, plant, fields
+const rd = (plant, sn, ts, f = {}) => {
+  const v = { pv_w: null, load_w: null, grid_w: null, batt_power_w: null, batt_w: null, batt_soc: null, grid_volt_v: null,
+    grid_volt_l2_v: null, grid_volt_l3_v: null, device_time: dt(ts), carried: false, ...f };
+  const q = (x) => (x == null ? 'null' : typeof x === 'string' ? `'${x}'` : x);
+  return `(${ts}, '${sn}', ${plant}, ${q(v.pv_w)}, ${q(v.load_w)}, ${q(v.grid_w)}, ${q(v.batt_power_w)}, ${q(v.batt_w)}, ${q(v.batt_soc)}, ${q(v.grid_volt_v)}, ${q(v.grid_volt_l2_v)}, ${q(v.grid_volt_l3_v)}, ${q(v.device_time)}, ${v.carried})`;
+};
+const putReadings = (rows) => rows.length && must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, load_w, grid_w, batt_power_w, batt_w, batt_soc, grid_volt_v, grid_volt_l2_v, grid_volt_l3_v, device_time, carried) values ${rows.join(',')}`), 'readings');
+const build = (plant, from, to) => must(sql(`select plants.blocks_build(${plant}, ${from}, ${to})`), 'build');
+const blocks = (plant, sn) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.inverter_5m b where plant_id = ${plant} and sn = '${sn}'`), 'blocks'));
+const pblocks = (plant) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.plant_5m b where plant_id = ${plant}`), 'plant blocks'));
+const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
+
+clean();
+made.push(...must(sql(`select t || '_d' || to_char(d, 'YYYYMMDD') from (select '${DAY}'::date + g as d from generate_series(-1, 1) g) x,
+  unnest(array['strings', 'readings']) t where private.ensure_day_partition(t, d)`), 'day tables').split('\n').filter(Boolean));
+
+const H = T0 + 10 * 3600; // 10:00 UTC, a whole hour from here
+// 1. every 1, 2 and 5 minutes, 1,200 W for an hour (and one reading at the hour's end to close it)
+for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
+  const rows = [];
+  for (let t = H; t <= H + 3600; t += gap) rows.push(rd(P, SNS[i], t, { pv_w: 1200 }));
+  putReadings(rows);
+}
+build(P, H, H + 3601);
+for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
+  const b = blocks(P, SNS[i]).filter((x) => x.ts >= H && x.ts < H + 3600);
+  check(b.length === 12 && b.every((x) => near(x.pv_wh, 100) && x.covered_s === 300),
+    `1. a reading every ${gap / 60} min at 1,200 W: 12 blocks of 100 Wh`, b.map((x) => [x.pv_wh, x.covered_s]));
+}
+
+// 2. every 10 minutes: 360 s of each 600 s with under 5 gaps seen; with 6, the whole hour
+{
+  const rows = [];
+  for (let t = H; t <= H + 3600; t += 600) rows.push(rd(P + 1, SNS[3], t, { pv_w: 1200, device_time: `x${t}` }));
+  putReadings(rows);
+  build(P + 1, H, H + 3601);
+  let b = blocks(P + 1, SNS[3]).filter((x) => x.ts >= H && x.ts < H + 3600);
+  check(near(sum(b, 'covered_s'), 6 * 360, 1) && near(sum(b, 'pv_wh'), 6 * 120, 1),
+    '2. a 10-minute uploader, gap not known: 360 s of each 600 s', [sum(b, 'covered_s'), sum(b, 'pv_wh')]);
+  must(sql(`set session_replication_role = replica; delete from public.readings where plant_id = ${P + 1}`), 'clear');
+  putReadings(rows.map((r, i) => rd(P + 1, SNS[3], H + i * 600, { pv_w: 1200 })));
+  build(P + 1, H, H + 3601);
+  b = blocks(P + 1, SNS[3]).filter((x) => x.ts >= H && x.ts < H + 3600);
+  check(sum(b, 'covered_s') === 3600 && near(sum(b, 'pv_wh'), 1200, 1),
+    '2. its gap known (6 uploads 10 min apart): the whole hour, 1.2 kWh', [sum(b, 'covered_s'), sum(b, 'pv_wh')]);
+}
+
+// 3. jitter: gaps of 50-70 s
+{
+  const rows = []; let t = H, wsec = 0; let k = 0;
+  while (t < H + 3600) { const g = 50 + ((k * 37) % 21); rows.push(rd(P + 2, SNS[4], t, { pv_w: 1000 + k })); wsec += (1000 + k) * Math.min(g, H + 3600 - t); t += g; k++; }
+  rows.push(rd(P + 2, SNS[4], H + 3600, { pv_w: 0 }));
+  putReadings(rows);
+  build(P + 2, H, H + 3601);
+  const b = blocks(P + 2, SNS[4]).filter((x) => x.ts >= H && x.ts < H + 3600);
+  check(sum(b, 'covered_s') === 3600 && near(sum(b, 'pv_wh'), wsec / 3600, 0.5), '3. jitter: watts times seconds', [sum(b, 'covered_s'), sum(b, 'pv_wh'), wsec / 3600]);
+}
+
+// 4. a block edge and midnight
+{
+  const e = H + 240; // 10:04, holds 120 s into 10:05
+  putReadings([rd(P + 3, SNS[5], e, { pv_w: 600 }), rd(P + 3, SNS[5], e + 120, { pv_w: 0 })]);
+  const m = T0 + 86400 - 120; // 23:58, holds into 00:00-00:02 of the next day
+  putReadings([rd(P + 3, SNS[5], m, { load_w: 600 }), rd(P + 3, SNS[5], m + 240, { load_w: 0 })]);
+  build(P + 3, e, e + 121); build(P + 3, m, m + 241);
+  const b = blocks(P + 3, SNS[5]);
+  const at = (ts) => b.find((x) => x.ts === ts) || {};
+  check(near(at(H).pv_wh, 10) && near(at(H + 300).pv_wh, 10), '4. split at a block edge: 60 s each side', [at(H).pv_wh, at(H + 300).pv_wh]);
+  check(near(at(T0 + 86400 - 300).load_wh, 20) && near(at(T0 + 86400).load_wh, 20), '4. split at midnight: 120 s each side', [at(T0 + 86400 - 300).load_wh, at(T0 + 86400).load_wh]);
+}
+
+// 5. carried rows: a fresh upload at 10:00, then the same upload repeated each minute for 10 min
+{
+  const rows = [rd(P + 4, SNS[6], H, { pv_w: 1200, device_time: dt(H) })];
+  for (let i = 1; i <= 10; i++) rows.push(rd(P + 4, SNS[6], H + i * 60, { pv_w: 1200, device_time: dt(H), carried: true }));
+  rows.push(rd(P + 4, SNS[6], H + 660, { pv_w: 1200, device_time: dt(H + 660) }));
+  putReadings(rows);
+  build(P + 4, H, H + 661);
+  const b = blocks(P + 4, SNS[6]).filter((x) => x.ts < H + 600);
+  check(sum(b, 'covered_s') === 360, '5. repeats of one upload count to 360 s after it, no further', sum(b, 'covered_s'));
+}
+
+// 6. live and history overlap, built twice
+{
+  const live = [], hist = [];
+  for (let t = H; t <= H + 1800; t += 60) live.push(rd(P + 5, SNS[7], t, { pv_w: 1000 }));
+  putReadings(live);
+  for (let t = H + 30; t <= H + 3600; t += 300) hist.push(`(${P + 5}, '${SNS[7]}', ${t}, 500)`);
+  must(sql(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, pv_w) values ${hist.join(',')}`), 'history');
+  build(P + 5, H, H + 3601);
+  const once = blocks(P + 5, SNS[7]);
+  build(P + 5, H, H + 3601); build(P + 5, H + 600, H + 700);
+  const twice = blocks(P + 5, SNS[7]);
+  const firstHalf = once.filter((x) => x.ts >= H && x.ts < H + 1800);
+  check(near(sum(firstHalf, 'pv_wh'), 500, 1) && firstHalf.every((x) => x.live_s === 300), '6. history under live readings not used', sum(firstHalf, 'pv_wh'));
+  const all = once.filter((x) => x.ts >= H && x.ts < H + 3600);
+  const late = once.filter((x) => x.ts >= H + 2400 && x.ts < H + 3600);
+  check(all.every((x) => x.covered_s === 300) && late.every((x) => x.live_s === 0 && near(x.pv_wh, 500 * 300 / 3600, 0.5)),
+    '6. history takes over where the live readings stop', all.map((x) => [x.pv_wh, x.covered_s]));
+  const strip = (xs) => JSON.stringify(xs.map(({ built_at, ...x }) => x));
+  check(strip(once) === strip(twice), '6. built twice: the same blocks');
+}
+
+// 7. a rebuild with the raw readings gone never cuts a block down
+{
+  const before = blocks(P, SNS[0]).filter((x) => x.ts >= H && x.ts < H + 3600);
+  must(sql(`delete from public.readings where plant_id = ${P} and sn = '${SNS[0]}' and ts > ${H + 600}`), 'drop raw');
+  build(P, H, H + 3601);
+  const after = blocks(P, SNS[0]).filter((x) => x.ts >= H && x.ts < H + 3600);
+  check(JSON.stringify(before.map((x) => [x.ts, x.pv_wh, x.covered_s])) === JSON.stringify(after.map((x) => [x.ts, x.pv_wh, x.covered_s])),
+    '7. raw readings gone: blocks stay as they were');
+}
+
+// 8. three inverters: A imports 1,000 W, B exports 400 W, C 0 W; C misses 10:20-10:30
+{
+  const rows = [];
+  for (let t = H; t <= H + 3600; t += 60) {
+    rows.push(rd(P + 6, 'b790k', t, { grid_w: 1000 }), rd(P + 6, 'b790l', t, { grid_w: -400 }));
+    if (t < H + 1200 || t >= H + 1800) rows.push(rd(P + 6, 'b790m', t, { grid_w: 0 }));
+  }
+  putReadings(rows);
+  build(P + 6, H, H + 3601);
+  const a = blocks(P + 6, 'b790k').filter((x) => x.ts >= H && x.ts < H + 3600);
+  const bb = blocks(P + 6, 'b790l').filter((x) => x.ts >= H && x.ts < H + 3600);
+  check(near(sum(a, 'grid_pos_wh'), 1000, 1) && sum(a, 'grid_neg_wh') === 0 && near(sum(bb, 'grid_neg_wh'), 400, 1),
+    '8. each inverter keeps its own in and out', [sum(a, 'grid_pos_wh'), sum(bb, 'grid_neg_wh')]);
+  const p = pblocks(P + 6).filter((x) => x.ts >= H && x.ts < H + 3600);
+  // C uploads every minute, so its 10:19 reading holds 120 s (its usual gap x 1.25, at least 120 s), to 10:21
+  check(near(sum(p, 'bought_wh'), 600 * (3600 - 540) / 3600, 1) && sum(p, 'sold_wh') === 0 && sum(p, 'covered_s') === 3060,
+    '8. the plant buys the net; a moment one inverter is unknown does not count', [sum(p, 'bought_wh'), sum(p, 'sold_wh'), sum(p, 'covered_s')]);
+  check(p.every((x) => x.covered_s === 0 || (x.grid_max_w === 600 && x.grid_max_s === 0)), '8. the plant\'s grid peak is the net at one moment, not each inverter\'s',
+    p.map((x) => [x.grid_max_w, x.grid_max_s]));
+}
+
+// 9. grid off: A 0 V (dated) 10:10-10:20, B 230 V throughout vs B 0 V too
+{
+  const rows = [];
+  for (let t = H; t <= H + 1800; t += 60) {
+    const off = t >= H + 600 && t < H + 1200;
+    rows.push(rd(P + 7, 'b790n', t, { grid_volt_v: off ? 0 : 230 }));
+    rows.push(rd(P + 8, 'b790o', t, { grid_volt_v: off ? 0 : 230 }), rd(P + 8, 'b790p', t, { grid_volt_v: 230 }));
+  }
+  putReadings(rows);
+  build(P + 7, H, H + 1801); build(P + 8, H, H + 1801);
+  const b = blocks(P + 7, 'b790n');
+  const p7 = pblocks(P + 7), p8 = pblocks(P + 8);
+  // outage start and end are seconds into their blocks
+  const offs = b.filter((x) => x.off_from != null);
+  check(sum(b, 'grid_off_s') === 600 && offs[0].ts + offs[0].off_from === H + 600
+    && offs.at(-1).ts + offs.at(-1).off_to === H + 1200, '9. Off for the 600 s a dated 0 V holds, with start and end', sum(b, 'grid_off_s'));
+  check(sum(p7, 'grid_off_s') === 600 && sum(p8, 'grid_off_s') === 0, '9. plant Off only when no inverter is On', [sum(p7, 'grid_off_s'), sum(p8, 'grid_off_s')]);
+}
+
+// 10. strings every 5 minutes at 1,200 W
+{
+  const rows = [];
+  for (let t = H; t <= H + 3600; t += 300) rows.push(`(${t}, 'b790q', 1, ${P + 9}, 300, 4, 1200, null)`);
+  must(sql(`set session_replication_role = replica; insert into public.strings (ts, sn, no, plant_id, volt_v, current_a, power_w, today_kwh) values ${rows.join(',')}`), 'strings');
+  build(P + 9, H, H + 3601);
+  const s = JSON.parse(must(sql(`select json_agg(s order by ts) from plants.string_5m s where plant_id = ${P + 9} and ts >= ${H} and ts < ${H + 3600}`), 'strings'));
+  check(s.length === 12 && s.every((x) => near(x.wh, 100) && x.covered_s === 300), '10. a string row every 5 minutes: 100 Wh a block', s.map((x) => x.wh));
+}
+
+// 11. battery: the brand's sign kept; 12. three-phase legs
+{
+  const rows = [];
+  for (let t = H; t <= H + 600; t += 60) rows.push(rd(P + 10, 'b790r', t, { batt_power_w: t < H + 300 ? 500 : -500, batt_w: t < H + 300 ? -500 : 500,
+    grid_volt_v: 231, grid_volt_l2_v: 228 + (t % 7), grid_volt_l3_v: 240 }));
+  putReadings(rows);
+  build(P + 10, H, H + 601);
+  const b = blocks(P + 10, 'b790r');
+  const at = (ts) => b.find((x) => x.ts === ts) || {};
+  check(near(at(H).batt_pos_wh, 500 * 300 / 3600) && at(H).batt_neg_wh === 0 && near(at(H + 300).batt_neg_wh, 500 * 300 / 3600),
+    '11. battery kept in the brand\'s sign', [at(H).batt_pos_wh, at(H + 300).batt_neg_wh]);
+  // only L1 is kept in history (the grid screen's line); the legs are shown live
+  check(at(H).grid_v_avg === 231 && !('grid_v2_min' in at(H)), '12. three-phase: L1 kept, the other legs not stored', at(H));
+}
+
+// 13. poll_commit builds the blocks of what it saves (rolled back: the day's tables stay as they were)
+{
+  const t = Math.floor(Date.now() / 60000) * 60 - 120;
+  made.push(...must(sql(`select t || '_d' || to_char(d, 'YYYYMMDD') from (select (now() at time zone 'UTC')::date + g as d from generate_series(-1, 1) g) x,
+    unnest(array['strings', 'readings']) t where private.ensure_day_partition(t, d)`), 'today tables').split('\n').filter(Boolean));
+  const r = must(sql(`begin; set local session_replication_role = replica;
+    select public.poll_commit(gen_random_uuid(), ${t}, '[{"ts":${t},"sn":"b790s","plant_id":${P + 11},"pv_w":1200,"device_time":"x","carried":false}]'::jsonb, '[]', '[]', '[]', '[]', null, null) is not null;
+    select count(*) || ' ' || max(covered_s) from plants.inverter_5m where plant_id = ${P + 11};
+    rollback;`), 'poll_commit');
+  const [n, cov] = r.split('\n').at(-1).split(' ').map(Number);
+  check(n >= 1 && cov > 0, '13. poll_commit builds the blocks of what it saved', r);
+}
+
+// 14. the day check, on 2026-11-20 local (Johannesburg, UTC+2): 1,000 W of solar all day, counters
+// rising 1 kWh an hour; the second plant's counter rises twice that
+{
+  const d0 = T0 - 7200, rows = { [P + 12]: [], [P + 13]: [] };
+  for (let t = d0 - 600; t <= d0 + 86400; t += 60) for (const [pl, k] of [[P + 12, 1], [P + 13, 2]]) {
+    const kwh = Math.max(0, t - d0) / 3600 * k;
+    rows[pl].push(`(${t}, 'b790${pl === P + 12 ? 't' : 'u'}', ${pl}, 1000, ${100 + kwh}, ${kwh}, 't${t}', false)`);
+  }
+  for (const pl of [P + 12, P + 13]) {
+    must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, pv_total_kwh, pv_today_kwh, device_time, carried) values ${rows[pl].join(',')}`), 'readings');
+    build(pl, d0 - 600, d0 + 86401);
+    must(sql(`select plants.day_check(${pl}, '2026-11-20')`), 'check');
+  }
+  const got = (pl) => must(sql(`select string_agg(figure || '=' || ours || '/' || theirs || '/' || flagged, ' ') from plants.day_checks where plant_id = ${pl}`), 'checks');
+  const alarm = (pl) => must(sql(`select failing || ' ' || coalesce(detail->>'b790u pv', '') from private.job_checks where name = 'reading:${pl}'`), 'alarm');
+  check(/pv=24\/23\.9\d\/false/.test(got(P + 12)) && alarm(P + 12) === '', '14. blocks that match the counters pass, and get no alarm row', [got(P + 12), alarm(P + 12)]);
+  check(/pv=24\/47\.9\d\/true/.test(got(P + 13)) && /^true 24 vs 47\.9\d$/.test(alarm(P + 13)), '14. a counter twice the blocks fails the alarm, figure named', [got(P + 13), alarm(P + 13)]);
+}
+
+// 15. a fresh upload at 10:00, its repeats to 10:15, history samples at 10:05 and 10:10
+{
+  const rows = [rd(P + 14, 'b790v', H, { pv_w: 1000, device_time: dt(H) })];
+  for (let i = 1; i <= 15; i++) rows.push(rd(P + 14, 'b790v', H + i * 60, { pv_w: 1000, device_time: dt(H), carried: true }));
+  putReadings(rows);
+  must(sql(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, pv_w) values (${P + 14}, 'b790v', ${H + 300}, 1000), (${P + 14}, 'b790v', ${H + 600}, 1000)`), 'history');
+  build(P + 14, H, H + 961);
+  const b = blocks(P + 14, 'b790v').filter((x) => x.ts >= H && x.ts < H + 900);
+  check(sum(b, 'covered_s') === 900, '15. past a dead logger\'s cap, history takes over', b.map((x) => x.covered_s));
+}
+
+// 16. temperature-only history rows at 11:00 and 11:05
+{
+  must(sql(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c) values (${P + 15}, 'b790w', ${H + 3600}, 40), (${P + 15}, 'b790w', ${H + 3900}, 42)`), 'history');
+  build(P + 15, H + 3600, H + 3901);
+  const b = blocks(P + 15, 'b790w');
+  check(b.length >= 1 && b.every((x) => x.covered_s === 0 && x.pv_wh === null) && b[0].ac_c_max === 40,
+    '16. temperature-only rows: no time covered, no kWh, temperature kept', b.map((x) => [x.covered_s, x.pv_wh, x.ac_c_max]));
+}
+
+// 17-18. the last hours (inside the raw readings' days)
+{
+  const now = Math.floor(Date.now() / 1000), t = now - (now % 300) - 7200;
+  const rows = [];
+  for (let x = t; x <= now - 60; x += 60) rows.push(rd(P + 16, 'b790x', x, { pv_w: 600 }));
+  putReadings(rows);
+  build(P + 16, t, now);
+  const b = blocks(P + 16, 'b790x'), after = Math.ceil(Date.now() / 1000);
+  check(b.length > 0 && b.every((x) => x.ts + x.covered_s <= after), '17. no block covers time not yet come', b.slice(-2).map((x) => [x.ts, x.covered_s, now]));
+  must(sql(`set session_replication_role = replica; delete from public.readings where plant_id = ${P + 16} and ts > ${t} and ts < ${t + 600}`), 'thin');
+  build(P + 16, t, t + 601);
+  const c = blocks(P + 16, 'b790x').find((x) => x.ts === t);
+  // a 1-minute uploader holds 120 s: the readings left in the first block are its first minute's
+  check(c && c.covered_s === 120, '18. raw readings kept: a rebuild with fewer readings stands', c);
+}
+
+// 19. two inverters: A's reading at 10:02 says On (230 V), B's newer reading at 10:04 says Off (dated 0 V)
+{
+  putReadings([rd(P + 17, 'b790y', H + 120, { grid_volt_v: 230 }), rd(P + 17, 'b790z', H + 240, { grid_volt_v: 0 }),
+    rd(P + 17, 'b790y', H + 300, { grid_volt_v: 230 }), rd(P + 17, 'b790z', H + 300, { grid_volt_v: 230 })]);
+  build(P + 17, H, H + 301);
+  const p = pblocks(P + 17).find((x) => x.ts === H) || {};
+  check(p.grid_off_s === 60, '19. a newer Off is not outvoted by an older On', p);
+}
+
+// 20. strings: an upload at 10:00 repeated each minute to 10:15; a row at 23:59 with yesterday's counter
+{
+  const rows = [], rr = [rd(P + 18, 'b790q2', H, { device_time: dt(H) })];
+  rows.push(`(${H}, 'b790q2', 1, ${P + 18}, 300, 4, 1200, 5)`);
+  for (let i = 1; i <= 15; i++) { rows.push(`(${H + i * 60}, 'b790q2', 1, ${P + 18}, 300, 4, 1200, 5)`); rr.push(rd(P + 18, 'b790q2', H + i * 60, { device_time: dt(H), carried: true })); }
+  const m = T0 + 86400 - 60;
+  rows.push(`(${m}, 'b790q2', 1, ${P + 18}, 300, 4, 1200, 9.5)`);
+  rr.push(rd(P + 18, 'b790q2', m, {}));
+  putReadings(rr);
+  must(sql(`set session_replication_role = replica; insert into public.strings (ts, sn, no, plant_id, volt_v, current_a, power_w, today_kwh) values ${rows.join(',')}`), 'strings');
+  build(P + 18, H, H + 961); build(P + 18, m, m + 1);
+  const st = JSON.parse(must(sql(`select json_agg(s order by ts) from plants.string_5m s where plant_id = ${P + 18}`), 'strings'));
+  const day = st.filter((x) => x.ts < H + 900), mid = st.find((x) => x.ts === T0 + 86400);
+  check(sum(day, 'covered_s') === 360, '20. string repeats past the cap stop counting', day.map((x) => x.covered_s));
+  check(mid && mid.covered_s === 300 && mid.today_kwh === null, '20. a counter held over midnight is not today\'s', mid);
+}
+
+// 21. 600 W out of the battery every 5 minutes for 8 days to 2026-11-20 (local); the discharge counter
+// rises 1.06x on the 20th and 0.99x on the other days, so the day is 6% off and the week even
+{
+  made.push(...must(sql(`select t || '_d' || to_char(d, 'YYYYMMDD') from (select '${DAY}'::date - g as d from generate_series(2, 8) g) x,
+    unnest(array['strings', 'readings']) t where private.ensure_day_partition(t, d)`), 'week tables').split('\n').filter(Boolean));
+  const d1 = T0 + 86400 - 7200, start = d1 - 8 * 86400;
+  must(sql(`set session_replication_role = replica;
+    insert into public.readings (ts, sn, plant_id, batt_power_w, batt_dischg_total_kwh, device_time, carried)
+    select t, 'b790w7', ${P + 20}, 600,
+           sum(case when t > ${d1 - 86400} then 0.05 * 1.06 else 0.05 * 0.99 end) over (order by t),
+           to_char(to_timestamp(t) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'), false
+      from generate_series(${start}, ${d1}, 300) t`), 'week');
+  build(P + 20, start, d1 + 1);
+  must(sql(`select plants.day_check(${P + 20}, '2026-11-20')`), 'check');
+  const row = must(sql(`select days || ' ' || flagged || ' ' || ours || ' ' || theirs from plants.day_checks where plant_id = ${P + 20} and figure = 'batt_out'`), 'row');
+  check(/^7 false /.test(row), '21. a 5-minute logger\'s battery: judged over 7 days, passes', row);
+}
+
+// 22. upload at 10:00, then the same upload read each minute to 11:00
+{
+  const rows = [];
+  for (let i = 0; i <= 60; i++) rows.push(rd(P + 21, 'b790d1', H + i * 60, { pv_w: 3000, device_time: dt(H) }));
+  putReadings(rows);
+  build(P + 21, H, H + 3601);
+  const b = blocks(P + 21, 'b790d1');
+  check(sum(b, 'covered_s') === 360, '22. a dead logger\'s repeats count its hold only', sum(b, 'covered_s'));
+}
+
+// 23. a read whose upload time is no date (waits on private.upload_hold doing the same check)
+if (must(sql(`select prosrc ~ 'pg_input_is_valid' from pg_proc where proname = 'upload_hold'`), 'upload_hold') !== 't') {
+  console.log('skip  23. upload_hold does not check its upload times yet');
+} else {
+  putReadings([rd(P + 22, 'b790d2', H, { pv_w: 600, device_time: '0000-00-00 00:00:00' }), rd(P + 22, 'b790d2', H + 60, { pv_w: 600 })]);
+  const r = sql(`select plants.blocks_build(${P + 22}, ${H}, ${H + 61})`);
+  check(r.status === 0 && blocks(P + 22, 'b790d2').length > 0, '23. an upload time that is no date: built, read by its read time', r.stderr);
+}
+
+// 24. one upload read twice: first held (the last balanced 100 W), then settled (900 W)
+{
+  must(sql(`set session_replication_role = replica;
+    insert into public.readings (ts, sn, plant_id, pv_w, device_time, carried, held) values
+      (${H}, 'b790d3', ${P + 23}, 100, '${dt(H)}', false, 1), (${H + 60}, 'b790d3', ${P + 23}, 900, '${dt(H)}', false, null),
+      (${H + 120}, 'b790d3', ${P + 23}, 0, '${dt(H + 120)}', false, null)`), 'held');
+  build(P + 23, H, H + 121);
+  const b = blocks(P + 23, 'b790d3').find((x) => x.ts === H) || {};
+  check(near(b.pv_wh, 900 * 120 / 3600), '24. the settled read of an upload counts, not the held one', b.pv_wh);
+}
+
+// 25. the solar counter goes back over midnight (a reset): not judged
+{
+  const d0 = T0 - 7200, rows = [];
+  for (let t = d0 - 1800; t <= d0 + 86400; t += 60) rows.push(`(${t}, 'b790d4', ${P + 24}, 1000, ${t < d0 ? 5000 : (t - d0) / 3600}, '${dt(t)}', false)`);
+  must(sql(`set session_replication_role = replica; insert into public.readings (ts, sn, plant_id, pv_w, pv_total_kwh, device_time, carried) values ${rows.join(',')}`), 'reset');
+  build(P + 24, d0 - 1800, d0 + 86401);
+  must(sql(`select plants.day_check(${P + 24}, '2026-11-20')`), 'check');
+  const n = must(sql(`select count(*) from plants.day_checks where plant_id = ${P + 24} and figure = 'pv'`), 'rows');
+  check(n === '0', '25. a counter reset: no solar figure judged', n);
+}
+
+clean();
+console.log(failed ? `${failed} failed` : 'all held');
+process.exit(failed ? 1 : 0);
