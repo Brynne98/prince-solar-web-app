@@ -317,8 +317,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // remembered for the skeleton, which draws before the plant's settings arrive
   React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 || rateExp > 0 ? '1' : '0'); } catch (e) {} }, [rate, rateExp]);
   // stored import even when the grid is off now: a period still holds the times it was on (SOLAR-418);
-  // today on a plant with no grid reads 0 (D3)
-  const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = period === 'today' && !hasGrid ? 0 : fig?.imp ?? null, pExp = hasGrid ? fig?.exp ?? null : 0;
+  // today on a plant with no grid reads 0 (D3, the server's: plants.now_build, SOLAR-799)
+  const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = fig?.imp ?? null, pExp = fig?.exp ?? null;
   // Independence = 1 - imported / home, 0 to 100%, once home is above 0; Saved = (home -
   // imported) x rate, no export income (D3). Both the server's (SOLAR-715).
   const pSuff = fig?.independence != null ? Math.round(fig.independence) : null;
@@ -938,14 +938,6 @@ function dayProblem(view, day, points, silent) {
   return null;
 }
 
-// A tab's bars, with today's taking the live total its TODAY tile shows: the bars load once
-// a visit, the tile every minute, so today's bar would otherwise freeze where it opened.
-function withLiveToday(daily, today, field, live) {
-  // no live figure yet reads 0, as Power flow's Today does; rows that end yesterday (loaded
-  // before the plant's midnight) get a Today bar, the oldest day making room (SOLAR-714)
-  const rows = (daily || []).filter(r => r.date).map(r => (r.date === today ? { ...r, [field]: live ?? 0 } : r));
-  return !daily || rows.some(r => r.date === today) ? rows : [...rows.slice(1), { date: today, [field]: live ?? 0 }];
-}
 // Where it went on every card, from one set of flows (SOLAR-714). Each flow (solar to the
 // home, battery to the grid, ...) is worked out and rounded once, so the same flow reads the
 // same on Solar, Home and Grid: solar to the home read 20.3 on Solar and 20.1 on Home. A card's
@@ -1117,7 +1109,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   // sum out in a sentence. Rejected here on 2026-09-19 after trying it three ways.
 
   // ---- last 30 days ----
-  const bars = withLiveToday(daily, plantToday, 'pv', tot.today);
+  const bars = daily || []; // today's bar is the server's, sent with today's figures (SOLAR-799)
   const best = bestDay(bars, 'pv', plantToday);
   const openDay = (d) => { pick.setDate(d); scrollToDay('solar-day'); };
 
@@ -1205,7 +1197,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const splitTotal = srcs.reduce((t, d) => t + d[1], 0);
 
   // ---- last 30 days ----
-  const bars = withLiveToday(daily, plantToday, 'load', tot.today);
+  const bars = daily || []; // today's bar is the server's, sent with today's figures (SOLAR-799)
   const most = bestDay(bars, 'load', plantToday);
   const openDay = (d) => { pick.setDate(d); scrollToDay('home-day'); };
 
@@ -1254,14 +1246,15 @@ function HomeTab({ snap, today, refreshKey }) {
 // Equipment (SOLAR-71).
 
 function GridTab(props) {
-  const used = periodFigs(props.snap).today?.load ?? null;
+  const today = periodFigs(props.snap).today, used = today?.load ?? null;
   if ((props.snap.features || {}).hasGrid === false) {
-    const selfSuff = 100;
+    // today's independence: the server's (100% with no grid, plants.now_build, SOLAR-799)
+    const selfSuff = today?.independence != null ? Math.round(today.independence) : null;
     return (
       <div className="stack">
         <div className="trio">
           <StatTile label="GRID" value="Off" unit="" accent={CC.grid} sub="Not connected" />
-          <StatTile label="INDEPENDENCE" value={selfSuff} unit="%" accent={CC.soc} sub={NBSP} />
+          <StatTile label="INDEPENDENCE" value={selfSuff ?? '—'} unit={selfSuff != null ? '%' : ''} accent={CC.soc} sub={NBSP} />
           <StatTile label="USED TODAY" value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
         </div>
         <Card>
@@ -1348,7 +1341,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const battOut = outOf('Battery'), otherOut = outOf(NOT_MEASURED);
 
   // ---- last 30 days ----
-  const bars = withLiveToday(daily, plantToday, 'imp', tot.today);
+  const bars = daily || []; // today's bar is the server's, sent with today's figures (SOLAR-799)
   const most = bestDay(bars, 'imp', plantToday);
   const openDay = (d) => { pick.setDate(d); scrollToDay('grid-day'); };
 
@@ -3390,4 +3383,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
+export { DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, trendWhen, TrendBadge };

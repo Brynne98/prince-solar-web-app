@@ -199,10 +199,6 @@ await test('Where it went: no unlabelled kWh, one clamp, one rounding, nothing g
   const mwh = (v) => Number(ctx.fmtEnergyParts(v)[0]);
   const sh = valid({ pvHome: 1005, pvBatt: 1005 }, { pv: 2010 });
   eq(Math.round(rowsOf(sh, 'solar').reduce((t, [, v]) => t + mwh(v), 0) * 100), Math.round(mwh(2010) * 100));
-  // no live figure today: the bar reads 0, as Power flow does; rows that end yesterday get one
-  eq(ctx.withLiveToday([{ date: '2026-12-01', pv: 5 }, { date: '2026-11-30', pv: 4 }], '2026-12-01', 'pv', null).map(r => r.pv), [0, 4]);
-  eq(ctx.withLiveToday([{ date: '2026-11-29', pv: 3 }, { date: '2026-11-30', pv: 4 }], '2026-12-01', 'pv', null).map(r => [r.date, r.pv]),
-    [['2026-11-30', 4], ['2026-12-01', 0]]);
 });
 
 // SOLAR-734: a page reloaded for a release can get the old config.js from a cache; the code

@@ -10,7 +10,8 @@ AS $function$
 -- Saved and independence: plants.day_ratios only, from the kWh as shown (SOLAR-729).
 --   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence,
 --           trend (D4 below; null when none was worked out). The one set every screen reads (SOLAR-795).
---           today is null before the day's first reading.
+--           today is null before the day's first reading; while the plant sends, 0 with waiting: true
+--           (plants.now_build, SOLAR-799).
 --   lifetime  each of the 6 totals is the inverters' own lifetime counter (p_life,
 --           plants.inverter_counters, since each was installed) where every inverter has one, else
 --           the day and month rows; saved and independence from those (SOLAR-795). counted: the
@@ -41,13 +42,14 @@ declare
   trs jsonb := '{}'::jsonb;
   out jsonb;
 begin
-  if jsonb_typeof(t) = 'object' then
+  -- a waiting today (plants.now_build, SOLAR-799) has no reading: it adds nothing and has no trend
+  if jsonb_typeof(t) = 'object' and (t->>'waiting') is null then
     td := array[(t->>'pv')::float8, (t->>'load')::float8, (t->>'imp')::float8, (t->>'exp')::float8,
                 (t->>'chg')::float8, (t->>'dischg')::float8,
                 (t->'flows'->>'pvHome')::float8, (t->'flows'->>'pvBatt')::float8, (t->'flows'->>'pvGrid')::float8,
                 (t->'flows'->>'battHome')::float8, (t->'flows'->>'battGrid')::float8,
                 (t->'flows'->>'gridHome')::float8, (t->'flows'->>'gridBatt')::float8];
-  else
+  elsif jsonb_typeof(t) <> 'object' then
     t := null;
   end if;
 
@@ -100,7 +102,7 @@ begin
   -- yet (a fresh link) counts the larger of the brand's month row and today (mrow)
   -- trends: week, month and year kept by now_build between 5-minute ticks (its p_trends), today's
   -- fresh; the answer carries each in its period
-  out := jsonb_build_object('today', case when t is not null then t || jsonb_build_object('trend', trs->'today') end,
+  out := jsonb_build_object('today', case when t is not null then t || jsonb_build_object('trend', case when td is not null then trs->'today' end) end,
                             'trends', trs, 'since', b->'since');
   foreach k in array array['week', 'month', 'year', 'lifetime'] loop
     x := array(select (b->'tot'->k->>(i - 1))::float8
@@ -123,9 +125,10 @@ begin
   end loop;
   out := jsonb_set(out, '{lifetime,counted}', coalesce((select jsonb_agg(f.k order by f.i)
     from unnest(array['pv', 'load', 'imp', 'exp', 'chg', 'dischg']) with ordinality f(k, i) where p_life[f.i] is not null), '[]'::jsonb));
-  -- the 30 days' bars: the 29 before and today (0 before its first reading, as Power flow's Today)
+  -- the 30 days' bars: the 29 before and today (0 before its first reading, as Power flow's Today);
+  -- the app draws them as sent (SOLAR-799)
   out := out || jsonb_build_object('days', (b->'days') || jsonb_build_array(
     jsonb_build_array(d) || coalesce((select jsonb_agg(round(coalesce(td[i], 0)::numeric, 4) order by i) from generate_series(1, 13) i), '[]'::jsonb)
-    || jsonb_build_array((t is not null)::int)));
+    || jsonb_build_array((td is not null)::int)));
   return out;
 end $function$;

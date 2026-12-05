@@ -479,7 +479,15 @@ begin
   s := pg_temp.st(p, d0 + 5);
   perform pg_temp.ok('D1 the plant''s own day', s->>'day' = public.today_tz('Africa/Johannesburg')::text, s->>'day');
   perform pg_temp.ok('D1 the next midnight is sent', (s->>'nextMidnight')::bigint = d0 + 86400, s->>'nextMidnight');
-  perform pg_temp.ok('D2 at midnight today''s figures are a dash, not yesterday''s', s->'figures'->'today' = 'null', s->'figures'->>'today');
+  -- SOLAR-753, SOLAR-799: a sending plant with no reading yet today reads 0, from the server
+  perform pg_temp.ok('D2 at midnight a sending plant''s today is 0, waiting, not yesterday''s',
+    s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "independence": null, "flows": null, "trend": null, "waiting": true}'::jsonb,
+    s->'figures'->>'today');
+  perform pg_temp.ok('D2 ... and the same 0 for the app''s turn at midnight', s->'figures'->'turn' = s->'figures'->'today', s->'figures'->>'turn');
+  perform pg_temp.ok('D2 ... today''s 30-day bar 0, not measured', (s->'figures'->'days'->-1->>1)::numeric = 0
+    and (s->'figures'->'days'->-1->>14)::int = 0, s->'figures'->'days'->>-1);
+  s := pg_temp.st(p, d0 + 1200);
+  perform pg_temp.ok('D2 a plant quiet for over 15 min: a dash, and no 0 at the turn', s->'figures'->'today' = 'null' and s->'figures'->'turn' = 'null', s->>'figures');
   perform pg_temp.ok('D2 the answer is due again at the next midnight at the latest', (select due_at from plants.now where plant = p) <= pg_temp.at(d0 + 86400));
   -- from minute 1, the minute data: 60 minutes of 6 kW made, 3 kW home, 1 kW bought
   for i in 0 .. 59 loop perform pg_temp.am(p, d0 + 6 * 3600 + i * 60, 6000, 3000, 1000); end loop;
@@ -499,6 +507,18 @@ begin
   for i in 1 .. 60 loop perform pg_temp.am(p, t - 60 * i, 0, 600, 900); end loop;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D3 independence kept between 0 and 100%', (s->'figures'->'today'->>'independence')::numeric = 0, s->'figures'->>'today');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705799'); t bigint := pg_temp.noon(); s jsonb; i int;
+begin
+  -- SOLAR-799: a plant with no grid imports and exports nothing today, so its independence is 100% (D3)
+  update public.plant_config set has_grid = false, features_source = 'user', tariff_import = 2 where plant_id = p;
+  for i in 1 .. 60 loop perform pg_temp.am(p, t - 60 * i, 600, 600, 300); end loop;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('D3 no grid: today imports 0, independence 100%', s->'grid'->>'kind' = 'off_grid'
+    and (s->'figures'->'today'->>'imp')::numeric = 0 and (s->'figures'->'today'->>'exp')::numeric = 0
+    and (s->'figures'->'today'->>'independence')::numeric = 100 and (s->'figures'->'today'->>'saved')::numeric = 1.2, s->'figures'->>'today');
+  perform pg_temp.ok('D3 ... today''s 30-day bar the same', (s->'figures'->'days'->-1->>3)::numeric = 0, s->'figures'->'days'->>-1);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------

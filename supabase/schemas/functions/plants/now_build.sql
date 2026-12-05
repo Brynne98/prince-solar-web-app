@@ -25,7 +25,7 @@ declare
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
   g_lo bigint; g3_lo bigint; offs bigint[];
-  t record; ic record; today jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
+  t record; ic record; today jsonb; wait jsonb; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
   fetching boolean; gaps jsonb;
@@ -288,6 +288,8 @@ begin
   -- SOLAR-715: today's flows from the day's 5-minute blocks, with the trends and whenever the sums
   -- are made again, brought down to today's totals at each build as a past day's are (day_split)
   n.flows := case when again or tick then jsonb_build_object('f', coalesce(plants.day_flows_raw(p_plant, d), '{}')) else o.flows end;
+  -- D3: a plant with no grid imports and exports nothing today (SOLAR-799, was the app's)
+  if t.k > 0 and kind = 'off_grid' then t.imp := 0; t.exp := 0; end if;
   if t.k > 0 then
     fl := plants.day_split(array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x),
                            array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
@@ -307,6 +309,16 @@ begin
         'battHome', round(fl[4]::numeric, 4), 'battGrid', round(fl[5]::numeric, 4),
         'gridHome', round(fl[6]::numeric, 4), 'gridBatt', round(fl[7]::numeric, 4)));
   end if;
+  -- SOLAR-753: a sending plant's today before its first reading reads 0 (R0; Saved none with no
+  -- rate), waiting: true, no reading behind it (SOLAR-799, was the app's). Sent as today then, and as
+  -- figures.turn, what the app shows from the plant's midnight until the new day's answer. The build
+  -- that turns the plant offline sends neither: a dash.
+  if status in ('live', 'delayed') and reason is distinct from 'login_refused' then
+    select * into m from plants.day_ratios(0, 0, c.tariff_import);
+    wait := jsonb_build_object('pv', 0, 'load', 0, 'imp', 0, 'exp', 0, 'chg', null, 'dischg', null,
+      'saved', m.saved, 'independence', null, 'flows', null, 'trend', null, 'waiting', true);
+  end if;
+  today := coalesce(today, wait);
 
   -- SOLAR-715: every figure from one place (plants.now_figures). The finished days' part (n.base)
   -- is worked out once a day, in the build that turns the day, and again when its rows change
@@ -366,7 +378,7 @@ begin
                        when last_ts is null then null
                        else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end,
     -- every period's figures and trends in one set, read by every screen (SOLAR-795)
-    'figures', fig - 'trends',
+    'figures', (fig - 'trends') || jsonb_build_object('turn', wait),
     -- the past days' stamp: it changes when a day row is built again (a refill, a rebuild) or the
     -- battery's sign is turned on the stored minutes, so a day graph kept in the browser is asked
     -- for again (SOLAR-717)

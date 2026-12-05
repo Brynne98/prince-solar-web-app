@@ -11,7 +11,7 @@ import { plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
-import { browser, createPlantStore, pageClock, todayBehind, watchRelease } from './plant-store.mjs';
+import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
 
 export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" /></svg>;
@@ -1431,31 +1431,14 @@ function Setup({ links, acct }) {
 }
 
 // The snapshot as it reads the moment the plant's day turns, before the new day's first answer
-// (D2): no figures for today and no trends.
+// (D2): today as the server said it reads then (figures.turn: 0 while the plant sends, SOLAR-753,
+// SOLAR-799; else none) and no trends.
 export function dayTurned(s) {
   const f = s.state.figures; // reuse-check: allow (clears today and the trends at the turn)
-  const figures = f && { ...f, today: null, ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, f[k] && { ...f[k], trend: null }])) };
+  const figures = f && { ...f, today: f.turn || null, ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, f[k] && { ...f[k], trend: null }])) };
   return { ...s, state: { ...s.state, day: shiftDate(s.state.day, 1), figures } };
 }
 
-// Until when today reads 0 on the cards (epoch ms; 0: it doesn't): the plant is sending and its day
-// has no reading yet (SOLAR-753). While the answer is still yesterday's (its nextMidnight is
-// past), at most 2 minutes: a server that hasn't answered by then is no real 0.
-export function todayZeroUntil(s) {
-  const st = s.state || {};
-  if (!todayBehind(st) || !s.lastReading || s.loginCut || s.fetchFailed) return 0;
-  const fresh = s.lastReading.getTime() + READ_FRESH_MS, mid = (st.nextMidnight || 0) * 1000;
-  return mid && serverClock.now() >= mid ? Math.min(fresh, mid + 120000) : fresh;
-}
-// draws again at that moment, so today's 0 turns to a dash whether or not an answer comes
-export function useRedrawAt(at) {
-  const [, redraw] = useState(0);
-  useEffect(() => {
-    if (!at) return undefined;
-    const t = setTimeout(() => redraw(n => n + 1), Math.max(0, at - serverClock.now()) + 50);
-    return () => clearTimeout(t);
-  }, [at]);
-}
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
 const store = createPlantStore({
@@ -1541,10 +1524,8 @@ function App({ links }) {
   const snap = React.useMemo(() => {
     if (!rawSnap) return rawSnap;
     const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap) : rawSnap;
-    const out = loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
-    return { ...out, todayZeroUntil: todayZeroUntil(out) };
+    return loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
   }, [rawSnap, loginCut, err, turned]);
-  useRedrawAt(snap?.todayZeroUntil || 0);
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).

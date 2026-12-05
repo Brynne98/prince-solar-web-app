@@ -99,6 +99,10 @@ const rules = [
   // SOLAR-795: today to lifetime, with their trends, are one set from the server, read in one place
   [/\.(figures|trends)\b|\bstate\??\.today\b|\b(a|agg|aggregate)\.(pv|load|gridFrom|gridTo|saved|independence|battChg|battDischg)Today\b/,
     'a period figure or trend read on its own: use periodFigs (data.jsx)', 'data.jsx'],
+  // SOLAR-799: Today's figures and its 30-day bar are the server's (plants.now_build): no waiting 0,
+  // no-grid 0 or 100%, or live bar made in the app
+  [/\b(withLiveToday|todayZeroUntil)\b|hasGrid\s*\?\s*fig\b|!hasGrid\s*\?\s*0\b|selfSuff\s*=\s*100\b|\bwaiting:\s*true\b/,
+    'a Today figure made in the app: the server sends it (plants.now_build, SOLAR-799)'],
 ];
 const icons = [...read('app.jsx').matchAll(/^\s+\w+: '(<path d="[^"]+"\/>)/gm)].map(m => m[1].match(/d="([^"]+)"/)[1]);
 for (const f of jsx) {

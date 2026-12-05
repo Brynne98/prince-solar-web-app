@@ -39,11 +39,13 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
   const overview = () => {
     const built = t < at + buildLag ? at - MIN : t, newDay = built >= at;
     const read = t >= at + firstRead ? Math.floor(t / MIN) * MIN : Math.min(at - MIN, Math.floor(t / MIN) * MIN);
-    const today = newDay ? (read >= at ? { pv: 0, load: 0.1, imp: 0, exp: 0, chg: 0, dischg: 0, saved: 0, independence: 100 } : null) : { pv: 30, load: 15, imp: 1, exp: 0, chg: 2, dischg: 2, saved: 9, independence: 90 };
+    // a sending plant's today before its first reading, and what it reads from midnight: the server's 0 (SOLAR-799)
+    const wait = { pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: 0, independence: null, flows: null, trend: null, waiting: true };
+    const today = newDay ? (read >= at ? { pv: 0, load: 0.1, imp: 0, exp: 0, chg: 0, dischg: 0, saved: 0, independence: 100 } : wait) : { pv: 30, load: 15, imp: 1, exp: 0, chg: 2, dischg: 2, saved: 9, independence: 90 };
     return { generatedAt: new RealDate(t).toISOString(), lastTs: read / 1000, plant: { id: 900001, name: 'Test' }, config: { currency: 'ZAR', timezone: tz }, sync: null,
       state: { at: built / 1000, day: newDay ? after : before, dayStart: (newDay ? at : at - DAY) / 1000, nextMidnight: (newDay ? at + DAY : at) / 1000, tz, status: 'live', total: 1, notReporting: 0,
         live: {}, grid: { now: 'on', kind: 'grid' }, gaps: newDay ? [] : [{ from: (at - 4 * 3600000) / 1000, to: (at - 3 * 3600000) / 1000, state: 'lost' }],
-        figures: { days: [], today }, lastTs: read / 1000 } };
+        figures: { days: [], today, turn: wait }, lastTs: read / 1000 } };
   };
   const series = () => {
     const day = ymd(t), k = day === before ? 288 : t >= at + firstRead ? Math.floor((t - at) / (5 * MIN)) + 2 : 0;
@@ -68,7 +70,7 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
   env.shown = () => {
     const s = store.get(), day = app.plantToday ? app.plantToday() : app.plantNow.day, today = app.dayFor(s.today, day);
     const snap = s.snap && (s.turned && s.snap.state.nextMidnight === s.turned ? app.dayTurned(s.snap) : s.snap);
-    const pv = !snap ? null : app.periodFigs({ ...snap, todayZeroUntil: app.todayZeroUntil(snap) }).today?.pv ?? null;
+    const pv = !snap ? null : app.periodFigs(snap).today?.pv ?? null;
     return { day, pv, graph: !s.snap ? 'page skeleton' : !today ? 'skeleton' : app.realPoints(today) > 1 ? 'line' : 'empty' };
   };
   store.subscribe(() => { if (t >= at) env.graphs.add(env.shown().graph); });
