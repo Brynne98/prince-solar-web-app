@@ -263,7 +263,7 @@ export async function build(r: Row): Promise<Email | null> {
       chargePct: (await socAt(p.id, d.at)) ?? undefined }, d.at);
     case "batt_hot":
       // Counted only when the email goes: a 30-day scan, not one per minute while it stays hot.
-      return ev({ kind: "batt_hot", at: hhmm(d.at, tz), tempC: d.tempC, hotDays: await rpc<number>("email_hot_days", { p_plant: p.id }) }, d.at);
+      return ev({ kind: "batt_hot", at: hhmm(d.at, tz), tempC: d.tempC, limitC: d.limitC, hotDays: await rpc<number>("email_hot_days", { p_plant: p.id }) }, d.at);
     // Kept in the app's bell, no email (SOLAR-415).
     case "batt_hot_back": case "bank_drift_back": return null;
     case "bank_drift": return ev({ kind: "bank_drift", banks: d.banks }, null);
@@ -694,7 +694,7 @@ async function renderAll(plantId: number, today?: string) {
     ["grid-down", { kind: "grid_down", at: hhmm(now - 240, p.tz), chargePct: 62 }],
     ["grid-down-in-gap", { kind: "grid_down", from: hhmm(now - 3720, p.tz), at: hhmm(now - 240, p.tz), chargePct: 62 }],
     ["grid-back", { kind: "grid_back", since: hhmm(now - 5580, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 5580, now), chargePct: 41 }],
-    ["battery-hot", { kind: "batt_hot", at: hhmm(now, p.tz), tempC: 47, hotDays: 3 }],
+    ["battery-hot", { kind: "batt_hot", at: hhmm(now, p.tz), tempC: 47, limitC: 45, hotDays: 3 }],
     ["batteries-uneven", { kind: "bank_drift", banks: [{ name: "Inverter 1", chargePct: 72 }, { name: "Inverter 2", chargePct: 60 }] }],
     ["panels-stopped", { kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 1200, p.tz) }],
     ["panels-back", { kind: "string_back", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 7800, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7800, now) }],

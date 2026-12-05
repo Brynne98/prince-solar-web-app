@@ -921,7 +921,8 @@ export function alertLine(r: AlertRow): AlertLine | null {
         : d.chargePct == null ? null : `Battery ${jtext(d.chargePct)}%.`;
       break;
     case "grid_back": title = "Grid back"; body = cat("Off for ", took, "."); break;
-    case "batt_hot": title = "Battery hot"; body = cat(jtext(d.tempC), " °C. Notices start above 45 °C."); break;
+    // limitC: the server's hot limit, in the alert (plants.batt_hot_c, SOLAR-808)
+    case "batt_hot": title = "Battery hot"; body = cat(jtext(d.tempC), " °C. Notices start above ", jtext(d.limitC), " °C."); break;
     case "batt_hot_back": title = "Battery cooled"; body = cat("Down to ", jtext(d.tempC), " °C. Hot for ", took, "."); break;
     case "bank_drift":
       title = "Batteries uneven";
@@ -975,7 +976,7 @@ export function alertPush(kind: string, t: AlertLine, plantName: string | null, 
 // ("Tue 21 Oct") when the email reaches the owner on a later day.
 //  grid_down     from: set when the grid went off inside a gap in readings and the refill can't
 //                say when (SOLAR-416): it went off between from and at
-//  batt_hot      hotDays: days over 45 C in the last 30, today included, counted at send time
+//  batt_hot      limitC: the hot limit (plants.batt_hot_c); hotDays: days over it in the last 30, today included, counted at send time
 //  bank_drift    name: the inverter's name in SunSynk
 //  logger_stale  inverters: every inverter with its last reading time, or null while it
 //                still sends, so the owner sees which one stopped (SOLAR-415)
@@ -983,7 +984,7 @@ export function alertPush(kind: string, t: AlertLine, plantName: string | null, 
 export type PlantEvent =
   | { kind: "grid_down"; at: string; from?: string; chargePct?: number }
   | { kind: "grid_back"; since: string; at: string; lasted?: string; chargePct?: number }
-  | { kind: "batt_hot"; at: string; tempC: number; hotDays?: number }
+  | { kind: "batt_hot"; at: string; tempC: number; limitC: number; hotDays?: number }
   | { kind: "bank_drift"; banks: { name: string; chargePct: number }[] }
   | { kind: "string_dead"; string: string; inverter: string; since: string }
   | { kind: "string_back"; string: string; inverter: string; since: string; at: string; lasted: string }
@@ -1047,7 +1048,7 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
     case "batt_hot":
       return alert(`Battery hot at ${plant}`, "inverters", "battery", [{ box: {
         hero: { label: "Battery", value: `${e.tempC}°C`, tone: "bad", sub: `at ${e.at} ${on}` },
-        rows: (e.hotDays ?? 1) > 1 ? [["Over 45°C", `${e.hotDays} of the last 30 days`]] : [] } }]);
+        rows: (e.hotDays ?? 1) > 1 ? [[`Over ${e.limitC}°C`, `${e.hotDays} of the last 30 days`]] : [] } }]);
     case "bank_drift": {
       const pcts = e.banks.map((b) => b.chargePct);
       return alert(`Batteries charging unevenly at ${plant}`, "inverters", "battery", [{ box: {

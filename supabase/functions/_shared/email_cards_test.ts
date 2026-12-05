@@ -16,7 +16,7 @@ const cases: [name: string, html: string, wantStack: boolean, cards: number][] =
   ["banks, serial names", bank(["Inverter 2508290475", "Inverter 2512082438"]).html, false, 0],
   ["banks, three short", bank(["Garage", "Kitchen", "Roof"]).html, false, 0],
   ["string dead, long label", plantEvent("Home", 538820, { kind: "string_dead", string: "String 3", inverter: "Inverter 2512082438", since: "11:40" }).html, false, 0],
-  ["battery hot", plantEvent("Home", 538820, { kind: "batt_hot", at: "13:20", tempC: 47 }).html, false, 0],
+  ["battery hot", plantEvent("Home", 538820, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45 }).html, false, 0],
   ["SunSynk down", sunsynkDown("Home", 538820, "09:10").html, false, 0],
   ["report, never stacks", report({ period: "week", label: "6 – 12 Oct 2026", prevLabel: "last week", plant: "Home", plantId: 538820, madeKwh: 191, homeKwh: 209, importKwh: 47, exportKwh: null, independencePct: 77, savedRand: 495, change: { made: { as: "pct", pct: 4 } } }).html, false, 5],
 ];
