@@ -80,16 +80,24 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
     return real(input, init);
   }) as typeof fetch;
   const server = serve("bg_marks", async () => { await new Promise((r) => setTimeout(r, 300)); return new Response("{}", { status: 207 }); }) as Deno.HttpServer<Deno.NetAddr>;
+  const reader = serve("poll", () => new Response("{}")) as Deno.HttpServer<Deno.NetAddr>;
   try {
+    // the reader marks nothing: it has its own timing
+    const p = await real(`http://127.0.0.1:${reader.addr.port}/`, { method: "POST", headers: fromServer, body: '{"shard":1}' });
+    await p.body?.cancel();
+    await new Promise((r) => setTimeout(r, 300));
+    assertEquals(marks, []);
     const r = await real(`http://127.0.0.1:${server.addr.port}/`, { method: "POST", headers: fromServer, body: '{"task":"queue","shard":3}' });
     await r.body?.cancel();
     await new Promise((r) => setTimeout(r, 800));
-    // the end's first try answered 503: tried once more, with the id the start carried
-    const id = (marks[0][1] as { p_id: string }).p_id;
-    assertEquals(marks, [["fn_run_start", { p_id: id, p_fn: "bg_marks", p_task: "queue", p_shard: 3 }],
-                         ["fn_run_end", { p_id: id, p_status: 207 }], ["fn_run_end!", null], ["fn_run_end", { p_id: id, p_status: 207 }]]);
+    // the end carries the whole run; its first try answered 503, so it was tried once more
+    const start = marks[0][1] as Record<string, unknown>;
+    assertEquals(Object.keys(start).sort(), ["p_fn", "p_id", "p_shard", "p_started", "p_task"]);
+    assertEquals([start.p_fn, start.p_task, start.p_shard], ["bg_marks", "queue", 3]);
+    assertEquals(marks.slice(1), [["fn_run_end", { ...start, p_status: 207 }], ["fn_run_end!", null], ["fn_run_end", { ...start, p_status: 207 }]]);
   } finally {
     globalThis.fetch = real;
     await server.shutdown();
+    await reader.shutdown();
   }
 } });

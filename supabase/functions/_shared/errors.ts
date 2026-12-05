@@ -227,10 +227,12 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
     if (req.headers.get("x-run-background") === "1" && key && req.headers.get("Authorization") === `Bearer ${key}`) {
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       const copy = new Request(req.url, { method: req.method, headers: req.headers, body });
-      // its start and end (SOLAR-794): pg_cron sees the call end in 5 s, not the run (job-check edge-run)
-      // the run's id is made here, so its end is marked even when the start's answer was lost
-      const runId = crypto.randomUUID();
-      const started = runMark("fn_run_start", { p_id: runId, p_fn: fn, ...taskOf(body) });
+      // its start and end (SOLAR-794): pg_cron sees the call end in 5 s, not the run (job-check edge-run).
+      // Not the reader's: poll has its own timing (poll_run_arrived/started, reader-watch, poll:s<n>), and a
+      // write beside its arrival would only slow it. The id is made here and the end carries the start
+      // too, so the two marks may land in either order and a lost start loses nothing.
+      const mark = fn === "poll" ? null : { p_id: crypto.randomUUID(), p_fn: fn, ...taskOf(body), p_started: new Date().toISOString() };
+      if (mark) runMark("fn_run_start", mark);
       let status = 0;
       const work = run(fn, handler, copy).then((res) => {
         status = res.status;
@@ -240,10 +242,9 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
         }
       }).catch((e) => console.error(`${fn}: background run threw:`, e instanceof Error ? e.message : e))   // reported in run()
         .finally(async () => {
-          // after the start (a short run's end must not land first); tried twice: a lost end reads as hung
-          await started;
-          const end = { p_id: runId, p_status: status };
-          await Promise.all([flushErrors(fn), runMark("fn_run_end", end).then((ok) => ok || runMark("fn_run_end", end))]);
+          // tried twice: a lost end reads as hung
+          const end = mark && { ...mark, p_status: status };
+          await Promise.all([flushErrors(fn), end && runMark("fn_run_end", end).then((ok) => ok || runMark("fn_run_end", end))]);
         });
       // on Supabase the runtime keeps the worker for it; under plain Deno (tests) the server keeps running
       (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work);
@@ -257,13 +258,11 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
   });
 }
 
-// a background run's task and shard, from its JSON body ({task, shard}). A reader group called again
-// (recall) and a first poll after a link (account) are runs of their own kind, not the schedule's
+// a background run's task and shard, from its JSON body ({task, shard})
 function taskOf(body: ArrayBuffer | undefined): { p_task: string | null; p_shard: number | null } {
   try {
     const b = JSON.parse(new TextDecoder().decode(body ?? new ArrayBuffer(0)) || "{}");
-    const task = typeof b.task === "string" ? b.task : b.recall != null ? "recall" : b.account != null ? "kick" : null;
-    return { p_task: task, p_shard: Number.isInteger(b.shard) ? b.shard : null };
+    return { p_task: typeof b.task === "string" ? b.task : null, p_shard: Number.isInteger(b.shard) ? b.shard : null };
   } catch { return { p_task: null, p_shard: null }; }
 }
 // a run mark (0376), true when the database took it; the run goes on without it after 2 s

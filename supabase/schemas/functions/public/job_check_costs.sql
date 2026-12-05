@@ -55,9 +55,9 @@ begin
                                        order by e.k), '[]')
                from (select r.fn || coalesce(':' || r.task, '') as k, count(*) as n,
                             round(max(extract(epoch from r.ended_at - r.started_at))::numeric, 1) as mx,
-                            -- the first polls after links run side by side on purpose
-                            count(*) filter (where r.prev_end > r.started_at and r.task is distinct from 'kick') as ov,
-                            count(*) filter (where r.ended_at is null and r.started_at < now() - interval '10 minutes') as hung
+                            count(*) filter (where r.prev_end > r.started_at) as ov,
+                            -- by the minute they started in: a deploy cuts every run of one minute at once
+                            count(distinct date_trunc('minute', r.started_at)) filter (where r.ended_at is null and r.started_at < now() - interval '10 minutes') as hung
                        from (select f.fn, f.task, f.started_at, f.ended_at,
                                     lag(coalesce(f.ended_at, 'infinity')) over (partition by f.fn, f.task, f.shard order by f.started_at, f.id) as prev_end
                                from private.fn_runs f where f.started_at > now() - interval '24 hours') r

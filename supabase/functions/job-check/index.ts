@@ -63,9 +63,9 @@ export const MIDNIGHT_RUN_S = 30;
 // a table that grew more than 3 times its usual day, and by more than 50 MB, in the last day
 export const GROWTH_TIMES = 3, GROWTH_MIN_BYTES = 50 * 1024 * 1024;
 const COST_CHECKS = /^(calls-per-inverter|run-time:|edge-run:|trend-lag|midnight-build|table-growth)/;
-// a background run that started while the one before it on the same shard was still going, or one that
-// never marked its end (a deploy or the platform cut it, or the mark was lost): more than this in a day
-// is a job too slow for its schedule or one that hangs; one or two are hiccups
+// a background run that started while the one before it on the same shard was still going, or minutes
+// whose runs never marked their end (a deploy cuts one minute's runs at once, a mark can be lost): more
+// than this in a day is a job too slow for its schedule or one that hangs; one or two are hiccups
 export const EDGE_OVERLAPS = 2, EDGE_HUNG = 2;
 // A check's email goes the next minute: one this late means error-alert or the email service is down.
 export const MAIL_STUCK_MS = 15 * 60_000;

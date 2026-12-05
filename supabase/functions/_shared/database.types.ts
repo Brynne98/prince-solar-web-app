@@ -568,10 +568,10 @@ export type Database = {
 { Args: { "p_notes": Json }; Returns: undefined
                            },
 "fn_run_end":
-{ Args: { "p_id": string,"p_status": number }; Returns: undefined
+{ Args: { "p_fn": string,"p_id": string,"p_shard": number,"p_started": string,"p_status": number,"p_task": string }; Returns: undefined
                            },
 "fn_run_start":
-{ Args: { "p_fn": string,"p_id": string,"p_shard": number,"p_task": string }; Returns: undefined
+{ Args: { "p_fn": string,"p_id": string,"p_shard": number,"p_started": string,"p_task": string }; Returns: undefined
                            },
 "gap_record":
 { Args: { "p_from": number,"p_plant": number,"p_to": number }; Returns: undefined

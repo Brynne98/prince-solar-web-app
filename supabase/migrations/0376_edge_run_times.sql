@@ -1,8 +1,8 @@
 -- SOLAR-794 C follow-up: the run time of background edge runs. pg_cron sees a job that calls an edge
 -- function end within 5 s (call_fn), while the function works on in the background; one that overlaps
 -- its next run, or never ends, was invisible.
---   private.fn_runs        one row per background run (serve, _shared/errors.ts): its id (made by the
---                          run), function, task, shard, start and end. Kept 2 days (trimmed by
+--   private.fn_runs        one row per background run (serve, _shared/errors.ts; not poll, which has its
+--                          own timing): its id (made by the run), function, task, shard, start and end. Kept 2 days (trimmed by
 --                          job_check_costs every 5 minutes, off the runs' own path).
 --   public.fn_run_start / fn_run_end   the run's marks, service_role only
 --   public.job_check_costs 'edge': per function and task, longest run, overlaps and hung runs (24 h)
@@ -29,23 +29,27 @@ create index if not exists fn_runs_key on private.fn_runs (fn, task, shard, star
 alter table private.fn_runs enable row level security;
 revoke all on private.fn_runs from public, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.fn_run_start(p_id uuid, p_fn text, p_task text, p_shard integer)
+CREATE OR REPLACE FUNCTION public.fn_run_start(p_id uuid, p_fn text, p_task text, p_shard integer, p_started timestamp with time zone)
  RETURNS void
  LANGUAGE sql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  insert into private.fn_runs (id, fn, task, shard) values (p_id, left(p_fn, 60), left(p_task, 60), p_shard)
+  -- after its end (the marks race): the row is whole already
+  insert into private.fn_runs (id, fn, task, shard, started_at) values (p_id, left(p_fn, 60), left(p_task, 60), p_shard, p_started)
   on conflict (id) do nothing
 $function$;
 
-CREATE OR REPLACE FUNCTION public.fn_run_end(p_id uuid, p_status integer)
+CREATE OR REPLACE FUNCTION public.fn_run_end(p_id uuid, p_fn text, p_task text, p_shard integer, p_started timestamp with time zone, p_status integer)
  RETURNS void
  LANGUAGE sql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  update private.fn_runs set ended_at = now(), status = p_status where id = p_id and ended_at is null
+  -- the whole run, whether its start landed or not
+  insert into private.fn_runs as r (id, fn, task, shard, started_at, ended_at, status)
+  values (p_id, left(p_fn, 60), left(p_task, 60), p_shard, p_started, now(), p_status)
+  on conflict (id) do update set ended_at = now(), status = excluded.status where r.ended_at is null
 $function$;
 
 CREATE OR REPLACE FUNCTION public.job_check_costs()
@@ -105,9 +109,9 @@ begin
                                        order by e.k), '[]')
                from (select r.fn || coalesce(':' || r.task, '') as k, count(*) as n,
                             round(max(extract(epoch from r.ended_at - r.started_at))::numeric, 1) as mx,
-                            -- the first polls after links run side by side on purpose
-                            count(*) filter (where r.prev_end > r.started_at and r.task is distinct from 'kick') as ov,
-                            count(*) filter (where r.ended_at is null and r.started_at < now() - interval '10 minutes') as hung
+                            count(*) filter (where r.prev_end > r.started_at) as ov,
+                            -- by the minute they started in: a deploy cuts every run of one minute at once
+                            count(distinct date_trunc('minute', r.started_at)) filter (where r.ended_at is null and r.started_at < now() - interval '10 minutes') as hung
                        from (select f.fn, f.task, f.started_at, f.ended_at,
                                     lag(coalesce(f.ended_at, 'infinity')) over (partition by f.fn, f.task, f.shard order by f.started_at, f.id) as prev_end
                                from private.fn_runs f where f.started_at > now() - interval '24 hours') r
@@ -124,9 +128,9 @@ begin
 end $function$;
 
 
-revoke all on function public.fn_run_start(uuid, text, text, integer) from public, anon, authenticated;
-grant execute on function public.fn_run_start(uuid, text, text, integer) to service_role;
-revoke all on function public.fn_run_end(uuid, integer) from public, anon, authenticated;
-grant execute on function public.fn_run_end(uuid, integer) to service_role;
+revoke all on function public.fn_run_start(uuid, text, text, integer, timestamptz) from public, anon, authenticated;
+grant execute on function public.fn_run_start(uuid, text, text, integer, timestamptz) to service_role;
+revoke all on function public.fn_run_end(uuid, text, text, integer, timestamptz, integer) from public, anon, authenticated;
+grant execute on function public.fn_run_end(uuid, text, text, integer, timestamptz, integer) to service_role;
 
 commit;
