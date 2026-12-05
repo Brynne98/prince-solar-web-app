@@ -4,16 +4,18 @@ CREATE OR REPLACE FUNCTION plants.blocks_build(p_plant bigint, p_from bigint, p_
  SECURITY DEFINER
  SET search_path TO ''
  SET lock_timeout TO '2s'
+ SET plan_cache_mode TO 'force_custom_plan'
 AS $function$
 -- SOLAR-790: every 5-minute block a reading in [p_from, p_to) touches, recomputed from the raw
 -- readings. Returns the inverter blocks written. A block row held by another build fails it in 2 s
 -- (a lock error the caller catches; a statement cancel would take the poll's minute with it).
+-- Planned on each call: a cached generic plan misjudges the window and ran a 2-day rebuild 3x slower.
 declare
   maxcap constant int := 1800;              -- the longest any reading may be held
   nw bigint := extract(epoch from now())::bigint;
   a bigint := p_from - p_from % 300;
   -- holds reach forward; time not yet come is not known
-  b bigint := least((p_to + maxcap) - (p_to + maxcap) % 300 + 300, extract(epoch from now())::bigint);
+  b bigint := least((p_to + maxcap) - (p_to + maxcap) % 300 + 300, extract(epoch from clock_timestamp())::bigint);
   -- raw readings are complete from here on (kept ~8 days): a rebuild there is the truth; before it a
   -- rebuild may only add
   keep bigint := extract(epoch from now())::bigint - 7 * 86400;
@@ -23,6 +25,13 @@ declare
   n int;
 begin
   if p_from is null or p_to is null or p_to <= p_from or b <= a then return 0; end if;
+  -- one build of a plant at a time: a build reading before another's commit would write (or drop)
+  -- blocks from the older readings
+  perform pg_advisory_xact_lock(hashtext('plants.blocks'), hashtext(p_plant::text));
+  -- the clock as of the lock: a transaction that waited for another's build must not cut its blocks
+  -- at its own older start
+  b := least((p_to + maxcap) - (p_to + maxcap) % 300 + 300, extract(epoch from clock_timestamp())::bigint);
+  keep := extract(epoch from clock_timestamp())::bigint - 7 * 86400;
 
   with inv as (
     select i.sn from private.inverters i where i.plant_id = p_plant
@@ -30,8 +39,9 @@ begin
     union select h.sn from public.inverter_history h where h.plant_id = p_plant and h.ts >= a - maxcap and h.ts < b
   ),
   -- the strings' inverters too, for their hold (not counted as the plant's inverters)
-  cap_sn as (select sn from inv union select st.sn from public.strings st where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + 120),
-  n_inv as (select count(*) as cnt from inv),
+  -- and an upload read late (after b) for a sample before it
+  cap_sn as (select sn from inv union select st.sn from public.strings st where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + maxcap
+             union select r.sn from public.readings r where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b + maxcap),
   cap as (
     -- a reading holds to the next one, at most its inverter's usual upload gap (SOLAR-785, one rule
     -- for live readings and history samples, as of the window's end: private.hold_s)
@@ -49,8 +59,8 @@ begin
                         then 1 else 0 end as chg,
                    extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint as dev
               from public.readings r
-             -- reads up to two minutes past b still date samples before it
-             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b + 120) z
+             -- reads up to half an hour past b still date samples before it (an upload read late)
+             where r.plant_id = p_plant and r.ts >= a - 2 * maxcap and r.ts < b + maxcap) z
   ),
   lr as (
     -- one sample per upload: a settled read before a held one (a held read repeats the last
@@ -60,6 +70,11 @@ begin
            case when y.dev between y.t0 - 1800 and y.t0 + 60 then y.dev else y.t0 end as s
       from (select lrun.*, min(lrun.ts) over (partition by lrun.sn, lrun.run) as t0 from lrun) y
      order by y.sn, y.run, (y.held is not null), y.ts
+  ),
+  lr1 as (
+    -- one sample per moment: two uploads dated the same second keep one, a settled read before a
+    -- held one, then the later read, so each sample has one next one
+    select distinct on (lr.sn, lr.s) lr.* from lr order by lr.sn, lr.s, (lr.held is not null), lr.ts desc
   ),
   live as (
     select x.* from (
@@ -72,7 +87,7 @@ begin
              -- L1 over 100 V is On; a dated 0 V or a low voltage is Off; an undated 0 V does not vote
              case when lr.grid_volt_v is not null and (lr.grid_volt_v <> 0 or lr.device_time is not null)
                   then public.grid_live(lr.grid_volt_v) end as present
-        from lr join cap c on c.sn = lr.sn) x
+        from lr1 lr join cap c on c.sn = lr.sn) x
      where x.e > x.s
   ),
   hr as (
@@ -83,20 +98,11 @@ begin
        and (h.pv_w is not null or h.load_w is not null or h.grid_w is not null or h.batt_w is not null
             or h.grid_v is not null or h.grid_fac_hz is not null)
   ),
-  hw as (
-    -- per history sample: the end of the live hold it falls in, and the next live reading after it
-    select u.sn, u.t, max(u.e) filter (where u.k = 0) over (partition by u.sn order by u.t, u.k rows unbounded preceding) as last_le,
-           min(u.t) filter (where u.k = 0) over (partition by u.sn order by u.t desc, u.k desc
-                                                 rows between unbounded preceding and 1 preceding) as next_ls,
-           u.k
-      from (select l.sn, l.s as t, l.e, 0 as k from live l union all select hr.sn, hr.ts, null, 1 from hr) u
-  ),
   hist as (
-    -- a history sample under a live reading's hold starts where that hold ends, and stops at the
-    -- next live reading: the live reading is the better one
+    -- a history sample holds to the next one, at most its hold (a live reading holding the same moment
+    -- is the better one: piece)
     select x.* from (
-      select hr.sn, greatest(hr.ts, coalesce(w.last_le, hr.ts)) as s,
-             least(coalesce(hr.nx, b), coalesce(w.next_ls, b), hr.ts + c.hc, b) as e,
+      select hr.sn, hr.ts as s, least(coalesce(hr.nx, b), hr.ts + c.hc, b) as e,
              false as live,
              hr.pv_w as pv, hr.load_w as load, hr.grid_w as grid, hr.batt_w as batt, nullif(hr.soc, 0) as soc,
              nullif(hr.batt_v, 0) as batt_v, plants.batt_temp(hr.batt_c) as batt_c,
@@ -106,11 +112,13 @@ begin
              -- the frequency is the inverter's own
              case when nogrid then null when hr.grid_v is not null then public.grid_live(hr.grid_v)
                   when hr.grid_fac_hz is not null then hr.grid_fac_hz >= 40 end as present
-        from hr join hw w on w.sn = hr.sn and w.t = hr.ts and w.k = 1
-        join cap c on c.sn = hr.sn) x
+        from hr join cap c on c.sn = hr.sn) x
      where x.e > x.s
   ),
   iv as (select * from live union all select * from hist),
+  -- the plant's inverters: the known ones, and one whose upload, read late, has a sample here
+  invx as (select sn from inv union select sn from live where e > a),
+  n_inv as (select count(*) as cnt from invx),
   bp as (
     -- every moment something changes: a reading starts or stops, a block starts
     select distinct t from (
@@ -121,17 +129,25 @@ begin
   ),
   seg as (select t, lead(t) over (order by t) as t2 from bp),
   ev as (
-    -- per inverter, the newest reading started at or before each moment
-    select z.sn, z.t, z.t2, max(z.s) over (partition by z.sn order by z.t, z.k rows unbounded preceding) as s
-      from (select i.sn, sg.t, sg.t2, null::bigint as s, 1 as k from inv i cross join seg sg where sg.t2 is not null
+    -- per inverter at each moment: the newest live reading started (with its end: live holds don't
+    -- overlap, so the newest ends last) and the newest history sample started
+    select z.sn, z.t, z.t2,
+           max(z.s) filter (where z.live) over w as ls, max(z.e) filter (where z.live) over w as le,
+           max(z.s) filter (where not z.live) over w as hs
+      from (select i.sn, sg.t, sg.t2, null::bigint as s, null::bigint as e, null::boolean as live, 1 as k
+              from invx i cross join seg sg where sg.t2 is not null
             union all
-            select iv.sn, iv.s, null, iv.s, 0 from iv) z
+            select iv.sn, iv.s, null, iv.s, iv.e, iv.live, 0 from iv) z
+    window w as (partition by z.sn order by z.t, z.k rows unbounded preceding)
   ),
   piece as materialized (
     select ev.sn, ev.t, (ev.t2 - ev.t)::int as dur, iv.s, iv.live, iv.pv, iv.load, iv.grid, iv.batt, iv.soc,
            iv.batt_v, iv.batt_c, iv.grid_v, iv.grid_hz, iv.out_v, iv.out_hz, iv.present,
            (iv.pv is not null or iv.load is not null or iv.grid is not null or iv.batt is not null) as powered
-      from ev join iv on iv.sn = ev.sn and iv.s = ev.s
+      -- the live reading while its hold lasts, else the history sample while its hold lasts: history
+      -- under a live hold starts where it ends and goes on after a short one
+      from ev join iv on iv.sn = ev.sn and iv.live = coalesce(ev.le > ev.t, false)
+                     and iv.s = case when ev.le > ev.t then ev.ls else ev.hs end
      where ev.t2 is not null and ev.t < iv.e
   ),
   temps as (
@@ -214,6 +230,13 @@ begin
         or (excluded.covered_s = o.covered_s and excluded.live_s >= o.live_s)
     returning 1
   ),
+  -- inside the raw readings' days a block the rebuild left empty goes (rows apart from the upserts')
+  idel as (
+    delete from plants.inverter_5m o
+     where o.plant_id = p_plant and o.ts >= a and o.ts < b and o.ts >= keep and o.sn <> ''
+       and not exists (select 1 from k where k.sn = o.sn and k.blk = o.ts)
+       and not exists (select 1 from temps tp where tp.sn = o.sn and tp.blk = o.ts)
+  ),
   m as (
     -- the plant at each moment: every inverter known, or the moment does not count. The grid vote is
     -- the newest evidence's: an inverter whose reading started over a minute before another's
@@ -253,40 +276,56 @@ begin
       or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s)
   returning 1
   ),
+  pdel as (
+    delete from plants.plant_5m o
+     where o.plant_id = p_plant and o.ts >= a and o.ts < b and o.ts >= keep
+       and o.ts not in (select distinct m.t - m.t % 300 from m)
+  ),
   xs0 as (
     -- strings: one sample per upload, its read's (or, with no read that minute, its own time)
-    select distinct on (st.sn, st.no, coalesce(l.run, -st.ts)) st.sn, st.no, coalesce(l.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh
+    select distinct on (st.sn, st.no, coalesce(l.run, -st.ts)) st.sn, st.no, coalesce(l.s, st.ts) as ts, st.power_w, st.volt_v, st.today_kwh,
+           (l.held is null) as settled, st.ts as rts
       from public.strings st
       left join (select lrun.sn, lrun.ts, lrun.run, lrun.held, lr.s from lrun join lr on lr.sn = lrun.sn and lr.run = lrun.run) l
         on l.sn = st.sn and l.ts = st.ts
-     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + 120
+     where st.plant_id = p_plant and st.ts >= a - 2 * maxcap and st.ts < b + maxcap
      order by st.sn, st.no, coalesce(l.run, -st.ts), (l.held is not null), st.ts
   ),
   xs as (
-    -- each upload holds to the next of its string, at most its inverter's usual upload gap
-    select xs0.*, least(coalesce(lead(xs0.ts) over (partition by xs0.sn, xs0.no order by xs0.ts), b), xs0.ts + c.lc, b) as e
+    -- each upload holds to the next of its string, at most its inverter's usual upload gap; two dated
+    -- the same second: the settled, then the later read holds (the other holds nothing)
+    select xs0.*, least(coalesce(lead(xs0.ts) over (partition by xs0.sn, xs0.no order by xs0.ts, xs0.settled, xs0.rts), b), xs0.ts + c.lc, b) as e
       from xs0 join cap c on c.sn = xs0.sn
+  ),
+  sg as (
+    select g.blk, x.sn, x.no,
+           sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk))::smallint as covered_s,
+           (sum(greatest(x.power_w, 0) * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk))) filter (where x.power_w is not null) / 3600)::real as wh,
+           max(x.power_w)::real as max_w, ((array_agg(greatest(x.ts, g.blk) order by x.power_w desc nulls last, x.ts))[1] - g.blk)::smallint as max_s,
+           (sum(x.volt_v * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk)))
+              / nullif(sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk)) filter (where x.volt_v is not null), 0))::real as volt_avg,
+           -- the block's own counter: one held over from before midnight is yesterday's
+           (array_agg(x.today_kwh order by x.ts desc) filter (where x.ts >= g.blk and x.today_kwh is not null))[1]::real as today_kwh
+      from xs x
+      cross join lateral generate_series(greatest(x.ts, a) - greatest(x.ts, a) % 300, x.e - 1, 300) g(blk)
+     where x.e > x.ts and x.e > a
+     group by g.blk, x.sn, x.no
   ),
   sins as (
   insert into plants.string_5m as o (plant_id, ts, sn, no, covered_s, wh, max_w, max_s, volt_avg, today_kwh)
-  select p_plant, g.blk, x.sn, x.no,
-         sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk))::smallint,
-         (sum(greatest(x.power_w, 0) * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk))) filter (where x.power_w is not null) / 3600)::real,
-         max(x.power_w)::real, ((array_agg(greatest(x.ts, g.blk) order by x.power_w desc nulls last, x.ts))[1] - g.blk)::smallint,
-         (sum(x.volt_v * (least(x.e, g.blk + 300) - greatest(x.ts, g.blk)))
-            / nullif(sum(least(x.e, g.blk + 300) - greatest(x.ts, g.blk)) filter (where x.volt_v is not null), 0))::real,
-         -- the block's own counter: one held over from before midnight is yesterday's
-         (array_agg(x.today_kwh order by x.ts desc) filter (where x.ts >= g.blk and x.today_kwh is not null))[1]::real
-    from xs x
-    cross join lateral generate_series(greatest(x.ts, a) - greatest(x.ts, a) % 300, x.e - 1, 300) g(blk)
-   where x.e > x.ts and x.e > a
-   group by g.blk, x.sn, x.no
+  select p_plant, sg.blk, sg.sn, sg.no, sg.covered_s, sg.wh, sg.max_w, sg.max_s, sg.volt_avg, sg.today_kwh
+    from sg
    order by 2, 3, 4
   on conflict (plant_id, ts, sn, no) do update set
     covered_s = excluded.covered_s, wh = excluded.wh, max_w = excluded.max_w, max_s = excluded.max_s,
     volt_avg = excluded.volt_avg, today_kwh = coalesce(excluded.today_kwh, o.today_kwh)
    where o.ts >= keep or excluded.covered_s >= o.covered_s
   returning 1
+  ),
+  sdel as (
+    delete from plants.string_5m o
+     where o.plant_id = p_plant and o.ts >= a and o.ts < b and o.ts >= keep and o.sn <> ''
+       and not exists (select 1 from sg where sg.sn = o.sn and sg.no = o.no and sg.blk = o.ts)
   )
   select count(*) into n from ins;
 

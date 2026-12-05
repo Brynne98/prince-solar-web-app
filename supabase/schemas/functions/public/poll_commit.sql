@@ -104,16 +104,22 @@ begin
   exception when others then
     raise warning 'holds_refresh failed: %', sqlerrm;
   end;
-  begin
-    perform plants.blocks_build(x.plant_id, x.lo, x.hi)
-       -- from 30 min back: an upload is timed by its device time up to 30 min before the read
-       -- (blocks_build), so a late one lands in a block that far back
-       from (select r.plant_id, min(r.ts - 1800) as lo,
-                    max(r.ts) + 1 as hi
-               from _rd r group by r.plant_id order by r.plant_id) x;
-  exception when others then
-    raise warning 'blocks_build failed: %', sqlerrm;
-  end;
+  -- each plant's blocks on their own. A plant another build holds is skipped, not waited for (the
+  -- next minute's save builds from 30 min back), so the save never runs out of time on it
+  for a in select r.plant_id, min(r.ts - 1800) as lo, max(r.ts) + 1 as hi
+             -- from 30 min back: an upload is timed by its device time up to 30 min before the read
+             -- (blocks_build), so a late one lands in a block that far back
+             from _rd r group by r.plant_id order by r.plant_id loop
+    if not pg_try_advisory_xact_lock(hashtext('plants.blocks'), hashtext(a.plant_id::text)) then
+      raise warning 'blocks_build % skipped: another build holds it', a.plant_id;
+      continue;
+    end if;
+    begin
+      perform plants.blocks_build(a.plant_id, a.lo, a.hi);
+    exception when others then
+      raise warning 'blocks_build % failed: %', a.plant_id, sqlerrm;
+    end;
+  end loop;
 
   return jsonb_build_object(
     'readings', n_readings,

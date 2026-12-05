@@ -10,9 +10,11 @@ AS $function$
 -- grid bought and sold against the import and export counters times the grid scale, and the balance
 -- (solar + bought + battery out less home + sold + battery in: the losses, ours against the
 -- counters', 5% of what came in). A figure is flagged when it is off
--- by over 5% and over 0.3 kWh (a small figure's percent says nothing). Grid per inverter is not
+-- by over 5% and over 0.3 kWh (a small figure's percent says nothing). Counters are read at each
+-- inverter's last block with counters in the half hour before each midnight, and the blocks summed
+-- are the ones after the first of those, to the second and with it. Grid per inverter is not
 -- judged: an inverter's grid watts are its own current, its counter the plant's meter. Only days
--- the blocks cover at least 95% are judged (a hole is the history refill's job, and a plant's link
+-- each figure's blocks cover at least 95% (the balance: its least covered part) are judged (a hole is the history refill's job, and a plant's link
 -- day starts mid-day); the rest are kept, unflagged, with what they cover. Fake plants (brand mock)
 -- are not checked: their counters never move. A logger that uploads about every 5 minutes (its
 -- usual gap, private.hold_s, 300 s or more) has its battery judged over the 7 days to p_day:
@@ -30,33 +32,61 @@ begin
   if (select i.brand from plants.plant_info i where i.id = p_plant) = 'mock' then return 0; end if;
   delete from plants.day_checks where plant_id = p_plant and day = p_day;
   with slow as (select u.sn from private.hold_s(p_plant, d1, 'live') u where u.hold_s >= 300),
-  b as (
-    select sn, sum(covered_s) / (d1 - d0)::real as covered,
-           sum(pv_wh) / 1000 as pv, sum(load_wh) / 1000 as load,
-           sum(case when pos_out then batt_neg_wh else batt_pos_wh end) / 1000 as batt_in,
-           sum(case when pos_out then batt_pos_wh else batt_neg_wh end) / 1000 as batt_out,
-           sum(grid_pos_wh) / 1000 as gin, sum(grid_neg_wh) / 1000 as gout
-      from plants.inverter_5m where plant_id = p_plant and ts >= d0 and ts < d1 and sn <> '' group by sn
-  ),
-  -- each counter's last value in the half hour before each midnight (a counter read long before
-  -- midnight would leave energy out)
-  c as (
-    select k.sn,
-           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.pv_total is not null))[1] as pv1,
-           (array_agg(k.pv_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.pv_total is not null))[1] as pv0,
-           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.load_total is not null))[1] as ld1,
-           (array_agg(k.load_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.load_total is not null))[1] as ld0,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_chg_total is not null))[1] as ch1,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.batt_chg_total is not null))[1] as ch0,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_dis_total is not null))[1] as ds1,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.batt_dis_total is not null))[1] as ds0,
-           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.grid_in_total is not null))[1] as gi1,
-           (array_agg(k.grid_in_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.grid_in_total is not null))[1] as gi0,
-           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.grid_out_total is not null))[1] as go1,
-           (array_agg(k.grid_out_total order by k.ts desc) filter (where k.ts >= d0 - 1800 and k.ts < d0 and k.grid_out_total is not null))[1] as go0
+  -- each inverter's boundary blocks: the last with counters in the half hour before each midnight
+  -- (a counter read long before midnight would leave energy out). Its counters are those of its last
+  -- live read, so the blocks after one boundary, to the other's and with it, are what they count
+  bk as (
+    select k.sn, k.ts, case when k.ts < d7 then 7 when k.ts < d0 then 0 else 1 end as side,
+           k.pv_total, k.load_total, k.batt_chg_total, k.batt_dis_total, k.grid_in_total, k.grid_out_total
       from plants.inverter_5m k
-     where k.plant_id = p_plant and (k.ts >= d0 - 1800 and k.ts < d0 or k.ts >= d1 - 1800 and k.ts < d1) and k.sn <> ''
-     group by k.sn
+     where k.plant_id = p_plant and k.sn <> ''
+       and (k.ts >= d7 - 1800 and k.ts < d7 or k.ts >= d0 - 1800 and k.ts < d0 or k.ts >= d1 - 1800 and k.ts < d1)
+       and coalesce(k.pv_total, k.load_total, k.batt_chg_total, k.batt_dis_total, k.grid_in_total, k.grid_out_total) is not null
+  ),
+  -- a boundary block has every counter the inverter reads in that half hour
+  bd as (
+    select bk.sn,
+           max(bk.ts) filter (where bk.side = 7 and ok) as t7,
+           max(bk.ts) filter (where bk.side = 0 and ok) as t0,
+           max(bk.ts) filter (where bk.side = 1 and ok) as t1
+      from bk
+      join (select sn, side, bool_or(pv_total is not null) as h1, bool_or(load_total is not null) as h2,
+                   bool_or(batt_chg_total is not null) as h3, bool_or(batt_dis_total is not null) as h4,
+                   bool_or(grid_in_total is not null) as h5, bool_or(grid_out_total is not null) as h6
+              from bk group by sn, side) h using (sn, side)
+     cross join lateral (select (bk.pv_total is not null or not h.h1) and (bk.load_total is not null or not h.h2)
+                                and (bk.batt_chg_total is not null or not h.h3) and (bk.batt_dis_total is not null or not h.h4)
+                                and (bk.grid_in_total is not null or not h.h5) and (bk.grid_out_total is not null or not h.h6) as ok) o
+     group by bk.sn
+  ),
+  -- what the blocks count between the boundaries (no boundary: the day's own blocks), and how much of
+  -- it each figure covers (a figure only counts the blocks it has watts in)
+  b as (
+    select x.sn, x.pv, x.load, x.batt_in, x.batt_out, x.gin, x.gout,
+           x.c_pv / x.span as c_pv, x.c_load / x.span as c_load, x.c_batt / x.span as c_batt, x.c_grid / x.span as c_grid
+      from (select k.sn, (max(w.hi) - max(w.lo))::real as span,
+                   sum(k.pv_wh) / 1000 as pv, sum(k.load_wh) / 1000 as load,
+                   sum(case when pos_out then k.batt_neg_wh else k.batt_pos_wh end) / 1000 as batt_in,
+                   sum(case when pos_out then k.batt_pos_wh else k.batt_neg_wh end) / 1000 as batt_out,
+                   sum(k.grid_pos_wh) / 1000 as gin, sum(k.grid_neg_wh) / 1000 as gout,
+                   sum(k.covered_s) filter (where k.pv_wh is not null) as c_pv,
+                   sum(k.covered_s) filter (where k.load_wh is not null) as c_load,
+                   sum(k.covered_s) filter (where k.batt_pos_wh is not null) as c_batt,
+                   sum(k.covered_s) filter (where k.grid_pos_wh is not null) as c_grid
+              from (select s.sn, coalesce(bd.t0, d0 - 300) as lo, coalesce(bd.t1, d1 - 300) as hi
+                      from (select distinct sn from plants.inverter_5m where plant_id = p_plant and ts >= d0 and ts < d1 and sn <> '') s
+                      left join bd on bd.sn = s.sn) w
+              join plants.inverter_5m k on k.plant_id = p_plant and k.sn = w.sn and k.ts > w.lo and k.ts <= w.hi
+             group by k.sn) x
+  ),
+  -- the counters at the boundary blocks
+  c as (
+    select bd.sn, k0.pv_total as pv0, k1.pv_total as pv1, k0.load_total as ld0, k1.load_total as ld1,
+           k0.batt_chg_total as ch0, k1.batt_chg_total as ch1, k0.batt_dis_total as ds0, k1.batt_dis_total as ds1,
+           k0.grid_in_total as gi0, k1.grid_in_total as gi1, k0.grid_out_total as go0, k1.grid_out_total as go1
+      from bd
+      join plants.inverter_5m k0 on k0.plant_id = p_plant and k0.sn = bd.sn and k0.ts = bd.t0
+      join plants.inverter_5m k1 on k1.plant_id = p_plant and k1.sn = bd.sn and k1.ts = bd.t1
   ),
   t as (
     select c.sn,
@@ -65,42 +95,63 @@ begin
            case when c.gi1 >= c.gi0 then c.gi1 - c.gi0 end as gin, case when c.go1 >= c.go0 then c.go1 - c.go0 end as gout
       from c
   ),
-  -- a 5-minute logger's battery: the 7 days to p_day, the lifetime counters' rise over them
+  -- a 5-minute logger's battery: the 7 days to p_day, the lifetime counters' rise between the
+  -- boundary blocks; a counter that went back anywhere in the window (a reset) says nothing
+  w7 as (
+    select k.sn, k.ts, k.batt_pos_wh, k.batt_neg_wh, k.covered_s, k.batt_chg_total, k.batt_dis_total,
+           k.ts = bd.t7 as first, k.ts = bd.t1 as last, (bd.t1 - bd.t7)::real as span,
+           k.batt_chg_total < max(k.batt_chg_total) over (partition by k.sn order by k.ts rows between unbounded preceding and 1 preceding)
+             or k.batt_dis_total < max(k.batt_dis_total) over (partition by k.sn order by k.ts rows between unbounded preceding and 1 preceding) as back
+      from bd join plants.inverter_5m k on k.plant_id = p_plant and k.sn = bd.sn and k.ts >= bd.t7 and k.ts <= bd.t1
+     where bd.sn in (select sn from slow)
+  ),
   b7 as (
-    select sn, sum(covered_s) / (d1 - d7)::real as covered,
-           sum(case when pos_out then batt_neg_wh else batt_pos_wh end) / 1000 as batt_in,
-           sum(case when pos_out then batt_pos_wh else batt_neg_wh end) / 1000 as batt_out
-      from plants.inverter_5m where plant_id = p_plant and ts >= d7 and ts < d1 and sn in (select sn from slow) group by sn
+    select sn, sum(covered_s) filter (where batt_pos_wh is not null and not first) / max(span) as covered,
+           sum(case when pos_out then batt_neg_wh else batt_pos_wh end) filter (where not first) / 1000 as batt_in,
+           sum(case when pos_out then batt_pos_wh else batt_neg_wh end) filter (where not first) / 1000 as batt_out
+      from w7 group by sn
   ),
   t7 as (
-    select k.sn,
-           (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_chg_total is not null))[1]
-             - (array_agg(k.batt_chg_total order by k.ts desc) filter (where k.ts >= d7 - 1800 and k.ts < d7 and k.batt_chg_total is not null))[1] as batt_in,
-           (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d1 - 1800 and k.batt_dis_total is not null))[1]
-             - (array_agg(k.batt_dis_total order by k.ts desc) filter (where k.ts >= d7 - 1800 and k.ts < d7 and k.batt_dis_total is not null))[1] as batt_out
-      from plants.inverter_5m k
-     where k.plant_id = p_plant and (k.ts >= d7 - 1800 and k.ts < d7 or k.ts >= d1 - 1800 and k.ts < d1) and k.sn in (select sn from slow)
-     group by k.sn
+    select sn, max(batt_chg_total) filter (where last) - max(batt_chg_total) filter (where first) as batt_in,
+           max(batt_dis_total) filter (where last) - max(batt_dis_total) filter (where first) as batt_out
+      from w7 group by sn
+    having not coalesce(bool_or(back), false)
   ),
   inv as (
-    select b.sn, f.figure, f.ours, f.theirs, b.covered, 1 as days
+    select b.sn, f.figure, f.ours, f.theirs, coalesce(f.covered, 0) as covered, 1 as days
       from b join t on t.sn = b.sn
-     cross join lateral (values ('pv', b.pv, t.pv), ('load', b.load, t.load),
-                                ('batt_in', b.batt_in, t.batt_in), ('batt_out', b.batt_out, t.batt_out)) f(figure, ours, theirs)
+     cross join lateral (values ('pv', b.pv, t.pv, b.c_pv), ('load', b.load, t.load, b.c_load),
+                                ('batt_in', b.batt_in, t.batt_in, b.c_batt), ('batt_out', b.batt_out, t.batt_out, b.c_batt)) f(figure, ours, theirs, covered)
      where f.theirs is not null
        and not (f.figure like 'batt%' and b.sn in (select sn from slow))
     union all
-    select b7.sn, f.figure, f.ours, f.theirs, b7.covered, 7
+    select b7.sn, f.figure, f.ours, f.theirs, coalesce(b7.covered, 0) as covered, 7
       from b7 join t7 on t7.sn = b7.sn
      cross join lateral (values ('batt_in', b7.batt_in, t7.batt_in), ('batt_out', b7.batt_out, t7.batt_out)) f(figure, ours, theirs)
      where f.theirs >= 0   -- a counter that went back (a reset) says nothing
   ),
+  -- the plant's grid between the inverters' boundary blocks when they share them (else the day's
+  -- blocks, and the plant's figures are not covered: counters and blocks would span different times)
+  pw as (
+    select case when x.same then x.lo else d0 - 300 end as lo, case when x.same then x.hi else d1 - 300 end as hi, x.same
+      from (select coalesce(count(distinct bd.t0) = 1 and count(distinct bd.t1) = 1 and count(*) = count(bd.t0) and count(*) = count(bd.t1), false) as same,
+                   min(bd.t0) as lo, min(bd.t1) as hi
+              from b left join bd using (sn)) x
+  ),
   p as (
-    select sum(covered_s) / (d1 - d0)::real as covered, sum(bought_wh) / 1000 as bought, sum(sold_wh) / 1000 as sold
-      from plants.plant_5m where plant_id = p_plant and ts >= d0 and ts < d1
+    select case when bool_and(pw.same) then sum(k.covered_s) / (max(pw.hi) - max(pw.lo))::real else 0 end as covered, sum(k.bought_wh) / 1000 as bought, sum(k.sold_wh) / 1000 as sold
+      from pw join plants.plant_5m k on k.plant_id = p_plant and k.ts > pw.lo and k.ts <= pw.hi
   ),
   pl as (
-    select '' as sn, f.figure, f.ours, f.theirs, p.covered, 1 as days
+    -- the balance counts on the least covered of what it sums
+    select '' as sn, f.figure, f.ours, f.theirs,
+           case when f.figure = 'balance' then least(p.covered, (select min(least(
+             -- a counter that moved with none of its watts read: none of it covered
+             case when t.pv > 0 then coalesce(b.c_pv, 0) else b.c_pv end,
+             case when t.load > 0 then coalesce(b.c_load, 0) else b.c_load end,
+             case when coalesce(t.batt_in, 0) + coalesce(t.batt_out, 0) > 0 then coalesce(b.c_batt, 0) else b.c_batt end))
+             from b left join t using (sn))) else p.covered end as covered,
+           1 as days
       from p cross join lateral (values
         ('bought', p.bought, (select sum(gin) * scale from t having count(gin) > 0)),
         ('sold', p.sold, (select sum(gout) * scale from t having count(gout) > 0)),
