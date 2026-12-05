@@ -59,11 +59,11 @@ check(r2.life === null && r2.chg === null, `an inverter with no reading: lifetim
 const base = `jsonb_build_object('day', current_date, 'tot', jsonb_build_object('lifetime', to_jsonb(array[1,2,3,4,5,6,7,8,9,10,11,12,13]::float8[])), 'tr', '{}'::jsonb, 'days', '[]'::jsonb)`;
 must(sql(`insert into public.plant_config (plant_id, tariff_import) values (${P}, 2) on conflict (plant_id) do update set tariff_import = 2`), 'rate');
 const f = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null, array[5135, 4745, null, 283.4, 3016.1, 2412.4]::float8[])->'lifetime'`), 'now_figures'));
-// import has no counter (one inverter lacks it): the rows' 3. Independence 1 - 3 / 4745, saved (4750, as 4.75 MWh shows, - 3) x 2
+// import has no counter (one inverter lacks it): the rows' 3. Independence 1 - 3 / 4745 to 0.1%, saved (4,745 kWh as shown - 3) x 2 (SOLAR-794)
 check(f.pv === 5135 && f.load === 4745 && f.imp === 3 && f.exp === 283.4 && f.flows?.pvHome === 7 && f.own === undefined,
   `now_figures: lifetime ${JSON.stringify(f)}`);
-check(JSON.stringify(f.counted) === '["pv","load","exp","chg","dischg"]' && f.independence === 100 && f.saved === 9494,
-  `counted ${JSON.stringify(f.counted)}, independence ${f.independence} (want 100), saved ${f.saved} (want 9494)`);
+check(JSON.stringify(f.counted) === '["pv","load","exp","chg","dischg"]' && f.independence === 99.9 && f.saved === 9484,
+  `counted ${JSON.stringify(f.counted)}, independence ${f.independence} (want 99.9), saved ${f.saved} (want 9484)`);
 const f0 = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null)->'lifetime'`), 'now_figures without'));
 check(f0.pv === 1 && JSON.stringify(f0.counted) === '[]', `no counters: the rows, counted ${JSON.stringify(f0.counted)}`);
 

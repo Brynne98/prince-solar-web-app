@@ -28,7 +28,7 @@ const LINK = `${APP}/#sample-link`;
 
 const base = {
   plant: PLANT, plantId: PLANT_ID, madeKwh: 812.4, homeKwh: 905.2, importKwh: 214.7, exportKwh: null,
-  independencePct: 76, savedRand: 2140,
+  independencePct: 76.4, savedRand: 2140, avgKwh: 26.2,
 };
 
 const mails: Record<string, [from: string, mail: Email]> = {
@@ -38,7 +38,7 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "account-deleted": [FROM_ACCOUNT, accountDeleted("you@example.com")],
   "welcome": [FROM_HELLO, welcome()],
   "history-synced": [FROM_HELLO, historySynced({
-    plant: PLANT, plantId: PLANT_ID, days: 60, from: "19 Aug", to: "17 Oct", madeKwh: 1484, homeKwh: 1702, importKwh: 431, independencePct: 75,
+    plant: PLANT, plantId: PLANT_ID, days: 60, from: "19 Aug", to: "17 Oct", madeKwh: 1484, homeKwh: 1702, importKwh: 431, independencePct: 75, avgKwh: 25.6,
     // A plausible spring: rising with the season, cloudy dips, three days SunSynk lost.
     ...(() => {
       const daily = Array.from({ length: 60 }, (_, i) => [17, 18, 41].includes(i) ? null : Math.round((16 + i * 0.22 + (i % 7 === 3 ? -9 : 0) + (i % 11 === 5 ? -6 : 0) + ((i * 37) % 5)) * 10) / 10);

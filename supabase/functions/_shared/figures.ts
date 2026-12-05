@@ -2,66 +2,66 @@
 // server's alone, from the kWh as shown (plants.day_ratios, plants.figure_trends; SOLAR-715,
 // SOLAR-729). plants.shown_kwh rounds as energyParts does: change both together.
 
-/** kWh as every screen and email shows it (SOLAR-714, SOLAR-715): rounded to 0.1 kWh first,
- *  then MWh to 0.01 from 1,000 kWh. [number, unit]; ["—", ""] for none. */
-export function energyParts(k: number | null | undefined): [string, string] {
+// decimal rounding, as the server's numeric round: to 12 digits first, so a sum's binary error goes
+// (4.35 * 10 is 43.5, not 43.4999…), then halves away from zero (-9999.5 is -10000); never -0
+const r = (v: number) => { const n = Number(v.toPrecision(12)); return Math.sign(n) * Math.round(Math.abs(n)) + 0; };
+const en = (v: number, d: number) => v.toLocaleString("en", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/** kWh as every screen, email and push shows it (SOLAR-794): "123.4 kWh" under 1,000, "9,950 kWh"
+ *  from 1,000, "12.3 MWh" from 10,000. Rounded in steps, as plants.shown_kwh: to 0.1, then whole
+ *  from 1,000, then to 100 kWh from 10,000 (999.96 is 1,000 kWh). [number, unit]; ["—", ""] for none.
+ *  unit "MWh": the server's one unit for figures shown side by side (plants.shown_unit), so a figure
+ *  under 10,000 kWh among them reads in MWh too ("9.6 MWh" next to "10.7 MWh"). */
+export function energyParts(k: number | null | undefined, unit?: string | null): [string, string] {
   if (k == null || Number.isNaN(k)) return ["—", ""];
-  // decimal rounding, as the server's plants.shown_kwh: 4.35 is 4.4, not binary 43.4999… → 4.3
-  const r = (v: number) => Math.round(Number(v.toPrecision(12)));
   k = r(k * 10) / 10;
-  if (Math.abs(k) >= 1000) return [(r(k / 10) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "MWh"];
-  return [k.toLocaleString("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }), "kWh"];
+  if (Math.abs(k) >= 1000) k = r(k);
+  if (Math.abs(k) >= 10000 || unit === "MWh") return [en(r(k / 100) / 10, 1), "MWh"];
+  return [en(k, Math.abs(k) >= 1000 ? 0 : 1), "kWh"];
 }
 
-/** A change as the server sends it (plants.figure_trends): % (Independence: its whole-% change),
- *  or the kWh (money) change at 200% or more or from nothing; from the figures as shown, but
- *  Saved's % from the shown kWh, before its rand are rounded (SOLAR-754). */
-export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number; kwh?: number; none?: boolean };
+/** A percentage as shown (SOLAR-794): the server's one decimal, "70.4%". [number, unit]; ["—", ""] for none. */
+export function pctParts(v: number | null | undefined): [string, string] {
+  return v == null || Number.isNaN(v) ? ["—", ""] : [en(r(v * 10) / 10, 1), "%"];
+}
 
-// SOLAR-794: one form for the app and the emails waits on the owner's answer. Until then
-// ONE_FORM is false and each prints what it printed before: the app the currency's own locale (en-ZA
-// prints "R 12,3" in some browsers and "R 9,950" in others), the emails "R12,300" (moneyMail), a kWh
-// change never in MWh. true: every place "R9,950" / "R12.3k", "," and ".", a kWh change in MWh from 1,000.
-const ONE_FORM = false;
+/** A change as the server sends it (plants.figure_trends): % (Independence: the change of its shown
+ *  one-decimal %, dp 1), or the kWh (money) change at 200% or more or from nothing; from the figures
+ *  as shown, but Saved's % from the shown kWh, before its rand are rounded (SOLAR-754). */
+export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number; kwh?: number; dp?: number; none?: boolean };
+
 // The currency's home locale, for its symbol and where it goes (R12, 12 MTn).
 const CURRENCY_LOCALE: Record<string, string> = { ZAR: "en-ZA", GBP: "en-GB", EUR: "en-IE", AUD: "en-AU", NZD: "en-NZ", USD: "en-US", KES: "en-KE", NGN: "en-NG", ZMW: "en-ZM", BWP: "en-BW", NAD: "en-NA", MZN: "pt-MZ", INR: "en-IN", PKR: "en-PK", BRL: "pt-BR" };
 // a plant with no currency set: the home market's
 const HOME_CURRENCY = "ZAR";
 const moneyFmts: Record<string, Intl.NumberFormat | null> = {};
-// From this amount money shows in thousands to one decimal, "R12.3k" (plants.shown_money rounds to R100 there)
-const MONEY_BIG = 10000;
 
-/** Money as every screen and email shows it (SOLAR-794): whole units, "R9,950"; from 10,000 in
- *  thousands, "R12.3k". dp: a rate's decimals instead ("R3.50"). The number is always "en" ("," and
- *  "."); the currency's locale gives only its symbol and where it goes. No space after a leading
- *  symbol. "—" for none. */
-export function moneyText(v: number | null | undefined, cur?: string | null, dp?: number): string {
+/** Money as every screen, email and push shows it (SOLAR-794): "R123.40" under 1,000, "R9,950" from
+ *  1,000, "R12.3k" from 10,000. Rounded in steps, as plants.shown_money. The number is always "en"
+ *  ("," and "."); the currency's locale gives only its symbol and where it goes. No space after a
+ *  leading symbol. "—" for none. */
+export function moneyText(v: number | null | undefined, cur?: string | null): string {
   if (v == null || Number.isNaN(v)) return "—";
   cur ||= HOME_CURRENCY;
-  const big = dp == null && Math.abs(v) >= MONEY_BIG, d = dp ?? (big ? 1 : 0), n = big ? v / 1000 : v, key = cur + ":" + d;
-  const num = Math.abs(n).toLocaleString("en", { minimumFractionDigits: d, maximumFractionDigits: d }) + (big ? "k" : "");
-  if (!(key in moneyFmts)) {
-    try {
-      moneyFmts[key] = new Intl.NumberFormat(CURRENCY_LOCALE[cur] || "en", { style: "currency", currency: cur, minimumFractionDigits: d, maximumFractionDigits: d });
-    } catch { moneyFmts[key] = null; }
+  v = r(v * 100) / 100;
+  if (Math.abs(v) >= 1000) v = r(v);
+  const big = Math.abs(v) >= 10000, d = big ? 1 : Math.abs(v) >= 1000 ? 0 : 2;
+  const num = en(big ? r(Math.abs(v) / 100) / 10 : Math.abs(v), d) + (big ? "k" : "");
+  if (!(cur in moneyFmts)) {
+    try { moneyFmts[cur] = new Intl.NumberFormat(CURRENCY_LOCALE[cur] || "en", { style: "currency", currency: cur }); }
+    catch { moneyFmts[cur] = null; }
   }
-  const f = moneyFmts[key];
-  if (!f) return ONE_FORM ? (n < 0 ? "-" : "") + cur + " " + num : cur + "\u2009" + n.toFixed(d) + (big ? "k" : "");
-  const parts = f.formatToParts(n);
+  const f = moneyFmts[cur];
+  if (!f) return (v < 0 ? "-" : "") + cur + " " + num;
+  const parts = f.formatToParts(v);
   let put = false;
   return parts.filter((p, i) => !(p.type === "literal" && /^\s+$/.test(p.value) && i > 0 && parts[i - 1].type === "currency"))
     .map((p) => {
-      if (!ONE_FORM) return p.value;
       if (!["integer", "group", "decimal", "fraction"].includes(p.type)) return p.value;
       if (put) return "";
       put = true;
       return num;
-    }).join("") + (!ONE_FORM && big ? "k" : "");
-}
-
-/** Money in an email (report, Est. saved): moneyText once ONE_FORM; until then "R12,300" as before. */
-export function moneyMail(v: number): string {
-  return ONE_FORM ? moneyText(v) : "R" + Math.round(v).toLocaleString("en-US");
+    }).join("");
 }
 
 /** The currency's symbol alone, for labels like "R/kWh". */
@@ -72,17 +72,17 @@ export function moneySymbol(cur?: string | null): string {
 }
 
 /** A change's words, as the app's badge and the emails print them (SOLAR-794): the % (a decimal under
- *  1%, so a tiny change isn't "0%"), or the kWh (money) change the server sends at 200% or more, as
- *  every other kWh figure (MWh from 1,000). null: none. flat: reads 0, no arrow and no colour. */
+ *  1%, so a tiny change isn't "0%"; the server's dp when it sends one), or the kWh (money) change the
+ *  server sends at 200% or more, as every other kWh (money) figure. null: none. flat: reads 0, no arrow
+ *  and no colour. */
 export function changeWords(t: Change | null | undefined, unit = "%", money?: (v: number) => string): { n: number; abs: string; flat: boolean } | null {
   if (!t || t.none) return null;
   const n = t.as === "delta" ? t.delta : t.pct;
   if (n == null || !Number.isFinite(n)) return null;
   const m = Math.abs(n);
   if (t.as === "pct" && m < 0.05) return { n, abs: "0" + unit, flat: true };
-  const e = energyParts(m);
   const abs = t.as === "delta"
-    ? (money ? money(m) : ONE_FORM && e[1] === "MWh" ? e.join(" ") : (m < 10 ? m.toFixed(1) : String(Math.round(m))) + " kWh")
-    : (m < 1 ? m.toFixed(1) : String(Math.round(m))) + unit;
+    ? (money ? money(m) : energyParts(m).join(" "))
+    : en(m, t.dp ?? (m < 1 ? 1 : 0)) + unit;
   return { n, abs, flat: m === 0 };
 }
