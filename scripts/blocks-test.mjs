@@ -87,7 +87,7 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
     `1. a reading every ${gap / 60} min at 1,200 W: 12 blocks of 100 Wh`, b.map((x) => [x.pv_wh, x.covered_s]));
 }
 
-// 2. every 10 minutes: 360 s of each 600 s with under 5 gaps seen; with 6, the whole hour
+// 2. every 10 minutes: 360 s of each 600 s with under 50 gaps seen (upload_hold); with the day before's 50 uploads too, the whole hour
 {
   const rows = [];
   for (let t = H; t <= H + 3600; t += 600) rows.push(rd(P + 1, SNS[3], t, { pv_w: 1200, device_time: `x${t}` }));
@@ -97,11 +97,13 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   check(near(sum(b, 'covered_s'), 6 * 360, 1) && near(sum(b, 'pv_wh'), 6 * 120, 1),
     '2. a 10-minute uploader, gap not known: 360 s of each 600 s', [sum(b, 'covered_s'), sum(b, 'pv_wh')]);
   must(sql(`set session_replication_role = replica; delete from public.readings where plant_id = ${P + 1}`), 'clear');
-  putReadings(rows.map((r, i) => rd(P + 1, SNS[3], H + i * 600, { pv_w: 1200 })));
+  // the 50 uploads before the hour give upload_hold its 50 gaps (they hold only up to the hour)
+  putReadings([...Array.from({ length: 50 }, (_, i) => rd(P + 1, SNS[3], H - (50 - i) * 600, { pv_w: 0 })),
+    ...rows.map((r, i) => rd(P + 1, SNS[3], H + i * 600, { pv_w: 1200 }))]);
   build(P + 1, H, H + 3601);
   b = blocks(P + 1, SNS[3]).filter((x) => x.ts >= H && x.ts < H + 3600);
   check(sum(b, 'covered_s') === 3600 && near(sum(b, 'pv_wh'), 1200, 1),
-    '2. its gap known (6 uploads 10 min apart): the whole hour, 1.2 kWh', [sum(b, 'covered_s'), sum(b, 'pv_wh')]);
+    '2. its gap known (50 uploads 10 min apart before): the whole hour, 1.2 kWh', [sum(b, 'covered_s'), sum(b, 'pv_wh')]);
 }
 
 // 3. jitter: gaps of 50-70 s
@@ -292,6 +294,8 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
   const now = Math.floor(Date.now() / 1000), t = now - (now % 300) - 7200;
   const rows = [];
   for (let x = t; x <= now - 60; x += 60) rows.push(rd(P + 16, 'b790x', x, { pv_w: 600 }));
+  // an hour before, so upload_hold has its 50 gaps when the first block is built again below
+  for (let x = t - 3600; x < t; x += 60) rows.push(rd(P + 16, 'b790x', x, { pv_w: 600 }));
   putReadings(rows);
   build(P + 16, t, now);
   const b = blocks(P + 16, 'b790x'), after = Math.ceil(Date.now() / 1000);
@@ -358,7 +362,7 @@ for (const [i, gap] of [[0, 60], [1, 120], [2, 300]]) {
 }
 
 // 23. a read whose upload time is no date (waits on private.upload_hold doing the same check)
-if (must(sql(`select prosrc ~ 'pg_input_is_valid' from pg_proc where proname = 'upload_hold'`), 'upload_hold') !== 't') {
+if (must(sql(`select prosrc ~ 'pg_input_is_valid|device_ts' from pg_proc where proname = 'upload_hold'`), 'upload_hold') !== 't') {
   console.log('skip  23. upload_hold does not check its upload times yet');
 } else {
   putReadings([rd(P + 22, 'b790d2', H, { pv_w: 600, device_time: '0000-00-00 00:00:00' }), rd(P + 22, 'b790d2', H + 60, { pv_w: 600 })]);
