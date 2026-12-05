@@ -228,7 +228,7 @@ export function judge(i: Inputs): Verdict[] {
              detail: { oldest_due: i.mail_due ?? null } });
   // A failing check whose shard, job or item is gone (fewer shards, job unscheduled, refund sent) clears.
   for (const [name, c] of Object.entries(i.checks)) {
-    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !(COST_CHECKS.test(name) && !i.costs) && !out.some((v) => v.name === name)) {
+    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !(COST_CHECKS.test(name) && !i.costs) && !(name.startsWith("run-time:") && !i.costs?.jobs) && !out.some((v) => v.name === name)) {
       const job = name.startsWith("poll:") ? "poll" : name.startsWith("billing:") ? "billing" : name.startsWith("msg:push:") ? "notify-push"
         : name.startsWith("msg:") ? "notify-email" : name.replace(/^(cron|call|run-time):/, "");
       out.push({ name, job, failing: false, detail: { gone: true } });
@@ -246,22 +246,28 @@ export function judgeCosts(c: Costs, now: number): Verdict[] {
              detail: { day, calls, inverters, per_inverter: per, limit: CALLS_PER_INVERTER_DAY } });
   // a job's longest run in the last day against the time to its next start
   for (const j of c.jobs ?? []) {
+    // the shorter of its last two gaps, so a schedule with a window (every 3 min, 04:00-05:59) keeps its limit
     const due = lastFire(j.schedule, now), prev = due == null ? null : lastFire(j.schedule, due - 60_000);
+    const prev2 = prev == null ? null : lastFire(j.schedule, prev - 60_000);
     if (due == null || prev == null) continue;
-    const limit = Math.min((due - prev) / 1000, LONGEST_RUN_S);
+    const limit = Math.min((due - prev) / 1000, prev2 == null ? Infinity : (prev - prev2) / 1000, LONGEST_RUN_S);
     out.push({ name: `run-time:${j.job}`, job: j.job, failing: j.max_s > limit,
                detail: { longest_s: j.max_s, limit_s: limit, runs: j.runs } });
   }
-  if (c.trend_lag_s != null) out.push({ name: "trend-lag", job: "plant-now", failing: c.trend_lag_s > TREND_LAG_S,
-                                         detail: { oldest_s: c.trend_lag_s, limit_s: TREND_LAG_S } });
+  // not read (null): the state stays
+  out.push({ name: "trend-lag", job: "plant-now", failing: c.trend_lag_s == null ? null : c.trend_lag_s > TREND_LAG_S,
+             detail: { oldest_s: c.trend_lag_s, limit_s: TREND_LAG_S } });
   const m = c.midnight;
   out.push({ name: "midnight-build", job: "plant-now", failing: m.behind > 0 || (m.s ?? 0) > MIDNIGHT_RUN_S,
              detail: { run_at: m.at ?? null, run_s: m.s ?? null, limit_s: MIDNIGHT_RUN_S, plants_on_yesterday: m.behind } });
-  // growth in the last day against the usual day before it; not judged without a day and a week back
+  // growth in the last day against the usual day before it; without a day and a week back, apart, the
+  // state stays
   const g = c.growth;
-  if (g?.day_at && g.week_at && g.day_db != null && g.week_db != null) {
-    const days = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86_400_000;
-    const dayN = days(g.at, g.day_at), weekN = days(g.day_at, g.week_at);
+  const days = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86_400_000;
+  const dayN = g?.day_at ? days(g.at, g.day_at) : 0, weekN = g?.day_at && g.week_at ? days(g.day_at, g.week_at) : 0;
+  if (!g || g.day_db == null || g.week_db == null || !(dayN > 0) || !(weekN > 0)) {
+    out.push({ name: "table-growth", job: "admin-snapshot", failing: null, detail: {} });
+  } else {
     const sizes = (s: Sizes) => new Map((s ?? []).map((x) => [x.name, x.bytes]));
     const [now_, then, before] = [sizes(g.tables), sizes(g.day_tables), sizes(g.week_tables)];
     const rows = [["database", g.db, g.day_db, g.week_db] as const,

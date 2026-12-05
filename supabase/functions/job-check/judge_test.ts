@@ -171,9 +171,17 @@ Deno.test("costs: each broken figure fails its own check only", () => {
   }
 });
 
-Deno.test("costs: no inverter read keeps the calls state; not read keeps every cost check; a week not yet kept skips growth", () => {
+Deno.test("costs: what is not read or not yet kept keeps its state; a windowed schedule keeps its limit", () => {
   eq(pick(judge({ ...base, costs: costs({ calls: { day: "d", calls: 0, inverters: 0 } }) } as any), "calls-per-inverter")?.failing, null, "no inverters");
   const kept = judge({ ...base, costs: null, checks: { "trend-lag": { failing: true, since: base.now } } } as any);
   eq(pick(kept, "trend-lag"), undefined, "kept");
-  eq(pick(judge({ ...base, costs: costs({ growth: { ...costs().growth, week_at: null } }) } as any), "table-growth"), undefined, "no week");
+  eq(pick(judge({ ...base, costs: costs({ growth: { ...costs().growth, week_at: null } }) } as any), "table-growth")?.failing, null, "no week");
+  // a week back that is the day back (a gap in the snapshots): not judged, not a pass
+  eq(pick(judge({ ...base, costs: costs({ growth: { ...costs().growth, week_at: costs().growth.day_at, week_db: costs().growth.day_db } }) } as any), "table-growth")?.failing, null, "week = day");
+  eq(pick(judge({ ...base, costs: costs({ trend_lag_s: null }) } as any), "trend-lag")?.failing, null, "trend lag not read");
+  // jobs not read: a failing run-time check stays failing
+  eq(pick(judge({ ...base, costs: costs({ jobs: null }), checks: { "run-time:x": { failing: true, since: base.now } } } as any), "run-time:x"), undefined, "run-time kept");
+  // a windowed schedule keeps its 3-minute limit at its first fire of the window
+  const w = judge({ ...base, now: "2026-11-10T04:02:00Z", costs: costs({ jobs: [{ job: "billing-run", schedule: "1-58/3 4-5 * * *", runs: 40, max_s: 200 }] }) } as any);
+  eq(pick(w, "run-time:billing-run")?.failing, true, "window first fire");
 });

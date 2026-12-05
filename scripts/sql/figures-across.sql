@@ -1,7 +1,7 @@
 -- SOLAR-794 A: one fixture, what each place a figure is shown reads for it. Not run on its own:
 -- scripts/figures-across.mjs runs it after the helpers at the top of plant-state-journey-tests.sql, in
 -- one transaction it rolls back, and compares the lines it prints (label TAB json).
--- Plants of 1, 2 and 3 inverters, at R3.20/kWh. D is today at the plant. Minutes on D-4, D-2 and
+-- Plants of 1, 2 and 3 inverters, at R3.20/kWh. D is today at the plant (or a day or two back, below). Minutes on D-4, D-2 and
 -- D-1, none on D-3 (a part month); the brand's day rows for D-70 to D-11 (25 kWh solar, 60 kWh home,
 -- 5 kWh bought a day: over 1,000 kWh and R10,000 together). With --months (t_flags), also the brand's
 -- month rows two and three months back with no day rows under them (audit item 3, SOLAR-790). Each day: 1,000 W of solar for 261 minutes from 08:00 (4.35 kWh, a rounding
@@ -62,7 +62,12 @@ begin
   end if;
 end $$;
 
-do $$ declare k int; p bigint; d date := public.today_tz('Africa/Johannesburg'); x date; begin
+-- D is today, or a day or two back so it is neither a Monday nor a 1st: a period with no finished day
+-- yet has no independence in the app and 0 in the emails, which says nothing about the figures
+do $$ declare k int; p bigint; x date;
+  d date := (select max(y)::date from generate_series(public.today_tz('Africa/Johannesburg') - 2, public.today_tz('Africa/Johannesburg'), interval '1 day') y
+              where extract(isodow from y) > 1 and extract(day from y) > 1);
+begin
   for k in 1..3 loop
     p := pg_temp.plant('across' || k, 'Across');
     perform pg_temp.inv(p, 'A' || p || '-' || g) from generate_series(1, k) g;

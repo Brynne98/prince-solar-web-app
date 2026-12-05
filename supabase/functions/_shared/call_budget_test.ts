@@ -49,12 +49,17 @@ let fail: ((path: string, login: string) => number | null) | null = null;
 watchMock((path, login) => {
   asked.push({ path, login });
   const status = fail?.(path, login);
+  if (status) fired++;
   if (status) return new Response(JSON.stringify({ code: status, msg: "test" }), { status });
 });
+// a case that sets `fail` must see it answer at least once, or it measured nothing broken
+let fired = 0;
 async function count(work: () => Promise<unknown>, only?: string): Promise<number> {
   asked = [];
-  await work();
-  fail = null;
+  fired = 0;
+  const failing = fail != null;
+  try { await work(); } finally { fail = null; }
+  assert(!failing || fired > 0, "the case's failure never happened");
   return asked.filter((x) => !only || x.login === only).length;
 }
 
@@ -82,6 +87,8 @@ async function within(name: string, b: Budget, run: (s: typeof SHAPES[number]) =
   for (const s of SHAPES) {
     const n = await run(s);
     seen[name].push(n);
+    // nothing asked is a case that failed before its calls, not a cheap one
+    assert(n > 0 || b.base + b.per === 0, `${name}, ${s.k} inverter(s): no calls at all`);
     assert(n <= b.base + b.per * s.k, `${name}, ${s.k} inverter(s): ${n} calls, budget ${b.base} + ${b.per} per inverter = ${b.base + b.per * s.k}`);
   }
 }
@@ -164,7 +171,10 @@ test("plant-sync side job: an hour costs each login its list on its 6 list minut
   const hour = Math.floor(Date.now() / 3_600_000) * 3600;
   const per: Record<string, number> = {};
   asked = [];
-  for (let m = 0; m < 60; m++) await runSync(hour + m * 60);
+  for (let m = 0; m < 60; m++) {
+    const r = await runSync(hour + m * 60);
+    assert(r.failed === 0, `plant-sync minute ${m}: ${r.failed} login(s) failed`);
+  }
   for (const x of asked) per[x.login] = (per[x.login] ?? 0) + 1;
   seen["plant-sync, an hour"] = SHAPES.map((s) => per[s.login] ?? 0);
   for (const s of SHAPES) {

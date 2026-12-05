@@ -48,17 +48,16 @@ begin
   end if;
   return jsonb_build_object(
     'calls', (select jsonb_build_object('day', y, 'calls', c.calls, 'inverters',
-                (select count(*) from plants.plant_info p
-                   cross join lateral (select distinct i.sn from plants.inverter_5m i
-                                        where i.plant_id = p.id and i.ts >= lo and i.ts < hi and i.sn <> '') i
-                  where p.brand <> 'mock'))
+                -- an inverter read that day has a block in it: found at its first block, not counted over all
+                (select count(*) from plants.inverter_info v join plants.plant_info p on p.id = v.plant_id
+                  where p.brand <> 'mock'
+                    and exists (select 1 from plants.inverter_5m i where i.plant_id = v.plant_id and i.sn = v.sn and i.ts >= lo and i.ts < hi)))
                 from plants.calls_on(y) c),
     'jobs', jobs,
     'trend_lag_s', (select max(extract(epoch from now() - n.trends_at))::int from plants.now n),
     'midnight', coalesce(mid, '{}'::jsonb) || jsonb_build_object('behind',
-                  (select count(*) from plants.now n
-                    where (now() at time zone plants.tz(n.plant))::time >= time '00:10'
-                      and n.answer->>'day' is distinct from (now() at time zone plants.tz(n.plant))::date::text)),
+                  (select count(*) from plants.now n cross join lateral (select now() at time zone plants.tz(n.plant) as t) l
+                    where l.t::time >= time '00:10' and n.answer->>'day' is distinct from l.t::date::text)),
     'growth', (select jsonb_build_object(
                  'at', a.at, 'db', a.db_bytes, 'tables', a.data->'tables',
                  'day_at', b.at, 'day_db', b.db_bytes, 'day_tables', b.data->'tables',
