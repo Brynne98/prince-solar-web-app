@@ -14,7 +14,7 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtPower, shiftDate } from './components.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtKwh, fmtPower, shiftDate } from './components.jsx';
 import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
