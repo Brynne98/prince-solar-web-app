@@ -19,11 +19,11 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id between ${P0} and ${P0 + 9};
-    delete from public.strings where plant_id between ${P0} and ${P0 + 9};
-    delete from private.inverters where plant_id between ${P0} and ${P0 + 9};
-    delete from public.plant_config where plant_id between ${P0} and ${P0 + 9};
-    delete from public.plant_energy where plant_id between ${P0} and ${P0 + 9};
+    delete from public.readings where plant_id between ${P0} and ${P0 + 12};
+    delete from public.strings where plant_id between ${P0} and ${P0 + 12};
+    delete from private.inverters where plant_id between ${P0} and ${P0 + 12};
+    delete from public.plant_config where plant_id between ${P0} and ${P0 + 12};
+    delete from public.plant_energy where plant_id between ${P0} and ${P0 + 12};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -54,7 +54,16 @@ const scale = (p) => must(sql(`select coalesce(public.q_grid_feed_scale(${p})::t
 check(scale(G2) === '2', `parallel plant, slave quiet 4 days: x${scale(G2)} (want x2)`);
 check(scale(G0) === 'null', `parallel plant, no reading yet: ${scale(G0)} (want null: wait)`);
 check(scale(GS) === 'null', `parallel plant, only the slave read yet: ${scale(GS)} (want null: the CT one is unread)`);
-check(scale(G31) === '1', `three inverters with their own grid counters, one read yet: x${scale(G31)} (want x1, not x3)`);
+// Sol follow-up: a parallel plant just linked, only its CT inverter read yet: null (the slave may be a second inverter
+// without a counter); one reading for weeks whose other inverter never reads (gone): read / CT
+const GN = P0 + 11, GG = P0 + 12;
+must(sql(`set session_replication_role = replica;
+  insert into private.inverters (sn, plant_id) values ('gnm', ${GN}), ('gns', ${GN}), ('ggm', ${GG}), ('ggx', ${GG});
+  insert into public.readings (plant_id, sn, ts, carried, grid_import_total_kwh) values
+    (${GN}, 'gnm', ${now - 120}, false, 340), (${GG}, 'ggm', ${now - 120}, false, 340), (${GG}, 'ggm', ${now - 4 * 86400}, false, 330);`), 'new and ghost');
+check(scale(GN) === 'null', `parallel plant just linked, only the CT inverter read: ${scale(GN)} (want null: wait)`);
+check(scale(GG) === '1', `plant reading for days, one listed inverter never reads: x${scale(GG)} (want x1)`);
+check(scale(G31) === 'null', `three inverters with their own grid counters, one read yet (new plant): ${scale(G31)} (want null, not x3 or x1)`);
 check(scale(G1) === '1', `one inverter: x${scale(G1)}`);
 check(scale(G3) === '1', `three inverters, each with its own grid counter: x${scale(G3)}`);
 

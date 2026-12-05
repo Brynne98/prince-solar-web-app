@@ -28,3 +28,11 @@ Deno.test("nothing older than the first month; no first month known: the recent 
 Deno.test("a following step still asks a recent month that holds no day row", () => {
   assertEquals(planMonths(now, "2026-09-01", ["2026-12-01"], 16, true).months, ["2026-11", "2026-10", "2026-09"]);
 });
+
+Deno.test("Sol follow-up: a step whose budget went to the years and recent months goes on; an empty older batch stops", async () => {
+  const { goOn } = await import("./totals.ts");
+  assertEquals(goOn(true, 0, 0), true, "no older month asked yet: next step");
+  assertEquals(goOn(true, 5, 120), true, "older months came back: next step");
+  assertEquals(goOn(true, 5, 0), false, "older months all empty: stop");
+  assertEquals(goOn(false, 0, 0), false, "nothing left");
+});

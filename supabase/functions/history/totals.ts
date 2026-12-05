@@ -51,6 +51,12 @@ function localParts(tz: string, d = new Date()) {
   return { y, m, day };
 }
 
+/**
+ * Older months left: the next step goes on in 5 minutes, also when this one's calls all went to the
+ * years and the recent months; a step whose older months all came back empty stops (no loop).
+ */
+export const goOn = (more: boolean, olderAsked: number, olderGot: number) => more && (olderAsked === 0 || olderGot > 0);
+
 export async function runTotals(s: Step & { refused?: boolean }): Promise<Result> {
   const h = brandOf(s.login.brand).history;
   // the brand counts grid only on CT-bearing inverters (the slave has none): scale it up so
@@ -102,18 +108,17 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
     }
   }
   // the days of each month back to the first (SOLAR-787 release): newest first, within the step's calls
-  let more = false, olderGot = 0;
+  let more = false, olderAsked = 0, olderGot = 0;
   if (s.full) {
     const plan = planMonths(now, first ?? at?.first ?? null, at?.have ?? [], Math.max(DAILY_MONTHS, FULL_CALLS - calls), cont);
     more = plan.more;
     for (const [i, ym] of plan.months.entries()) {
       const n = await dayRows(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)));
-      if (i >= (cont ? 0 : Math.min(DAILY_MONTHS, plan.months.length))) olderGot += n;
+      if (i >= (cont ? 0 : Math.min(DAILY_MONTHS, plan.months.length))) { olderAsked++; olderGot += n; }
     }
   }
   // written only while the plant is read and the claim holds (H8)
   const banked = rows.length ? await write(s, "totals", { rows }) : 0;
   if (s.refused) return { result: "refused" };
-  // older months left: the next step goes on in 5 minutes; a step whose older months came back empty stops
-  return more && olderGot > 0 ? { result: "wait", note: "more months of day rows to fetch", banked } : { result: "ok", banked };
+  return goOn(more, olderAsked, olderGot) ? { result: "wait", note: "more months of day rows to fetch", banked } : { result: "ok", banked };
 }
