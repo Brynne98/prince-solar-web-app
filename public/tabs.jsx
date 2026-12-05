@@ -316,8 +316,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const rateExp = snap.config?.tariffExport ?? 0;
   // remembered for the skeleton, which draws before the plant's settings arrive
   React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 || rateExp > 0 ? '1' : '0'); } catch (e) {} }, [rate, rateExp]);
-  // stored import even when the grid is off now: a period still holds the times it was on (SOLAR-418)
-  const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = fig?.imp ?? null, pExp = hasGrid ? fig?.exp ?? null : 0;
+  // stored import even when the grid is off now: a period still holds the times it was on (SOLAR-418);
+  // today on a plant with no grid reads 0 (D3)
+  const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = period === 'today' && !hasGrid ? 0 : fig?.imp ?? null, pExp = hasGrid ? fig?.exp ?? null : 0;
   // Independence = 1 - imported / home, 0 to 100%, once home is above 0; Saved = (home -
   // imported) x rate, no export income (D3). Both the server's (SOLAR-715).
   const pSuff = fig?.independence != null ? Math.round(fig.independence) : null;
@@ -1801,7 +1802,10 @@ function EqBatteryCard({ st, snap, now }) {
   if (!st.battStale) rows.push(['In · out today', kwhPair(periodFigs(snap).today?.chg ?? null, periodFigs(snap).today?.dischg ?? null, ' · ')]);
   // each figure keeps its unit on its line when the row wraps (SOLAR-411)
   const nb = s => String(s).replace(/ /g, NBSP);
-  if (a.battChgTotal > 0) rows.push(['In · out since installed', nb(fmtEnergySmart(a.battChgTotal)) + ' · ' + nb(fmtEnergySmart(a.battDischgTotal))]);
+  // the Lifetime figures, when both are the inverters' own counters (SOLAR-795)
+  const life = periodFigs(snap);
+  if (counted(life, 'chg') && counted(life, 'dischg') && life.lifetime.chg > 0)
+    rows.push(['In · out since installed', nb(fmtEnergySmart(life.lifetime.chg)) + ' · ' + nb(fmtEnergySmart(life.lifetime.dischg))]);
   const modules = st.shared ? Math.max(0, ...st.withBatt.map(i => i.numberOfBatteries || 0)) : st.withBatt.reduce((n, i) => n + (i.numberOfBatteries || 0), 0);
   // each pack under the inverter that reads its sensor: the slaves on a shared pack read -100.
   // One whose answer came back empty this minute is likely it, so it keeps the pack.

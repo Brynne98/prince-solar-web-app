@@ -241,8 +241,6 @@ function withInverters(snap, list) {
   return { ...snap, inverters: invs, aggregate: { ...snap.aggregate,
     battVoltage: withVolts.length ? r1(withVolts.reduce((a, x) => a + Number(x.battVolt), 0) / withVolts.length) : 0,
     battCurrent: r1(sum((x) => x.battCurrent)),
-    battChgTotal: r1(sum((x) => x.chgTotal)),
-    battDischgTotal: r1(sum((x) => x.dischgTotal)),
     gridFreq: gf ? gf.gridFreq : (invs[0] ? invs[0].gridFreq : 0),
     gridPf: invs[0] ? invs[0].gridPf : 0,
   } };
