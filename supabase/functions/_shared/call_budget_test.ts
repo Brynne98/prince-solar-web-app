@@ -1,6 +1,6 @@
 // SOLAR-794 B: the SunSynk calls each inverter costs, counted on the fake SunSynk (mock-fetch.mts)
 // for a plant of 1, 2 and 3 inverters: linking, a steady minute, an outage, a retry, a backfill day
-// and an hour of the plant-sync side job. Each count must stay at or under its budget, which is
+// and a day of the plant-sync side job. Each count must stay at or under its budget, which is
 // what the code spends today: a change that spends more fails here, by its number.
 // deno test -A --node-modules-dir=none _shared/call_budget_test.ts
 import { assert } from "jsr:@std/assert@1";
@@ -12,7 +12,8 @@ import { type Account, brandOf, brandForUsername, type InverterInfo } from "./br
 import { watchMock } from "./mock-fetch.mts";
 import { ACCOUNTS, PLANTS } from "./mock-sunsynk.mjs";
 import { MOCK_PLANT_OFFSET } from "./gate.ts";
-import { isListMinute, isPlantsMinute } from "../poll/minutes.mts";
+import { isSyncMinute } from "../poll/minutes.mts";
+import { PastCallWindow } from "./side_window.ts";
 
 // a plant of three inverters, which the fake has none of
 const P = PLANTS as Record<number, any>, A = ACCOUNTS as Record<string, any>;
@@ -43,13 +44,14 @@ useDb({
   configuredPlants: async (ids: number[]) => (configured ? ids : []),
 } as any);
 
-// every request the fake answers, by login; `fail` answers a path with a status instead
+// every request the fake answers, by login; `fail` answers a path with a status, or a whole reply, instead
 let asked: { path: string; login: string }[] = [];
-let fail: ((path: string, login: string) => number | null) | null = null;
+let fail: ((path: string, login: string) => number | Response | null) | null = null;
 watchMock((path, login) => {
   asked.push({ path, login });
   const status = fail?.(path, login);
   if (status) fired++;
+  if (status instanceof Response) return status;
   if (status) return new Response(JSON.stringify({ code: status, msg: "test" }), { status });
 });
 // a case that sets `fail` must see it answer at least once, or it measured nothing broken
@@ -127,15 +129,23 @@ test("steady minute: a new upload reads 4 parts, a repeat only the upload time, 
   });
 });
 
-test("outage: grid off reads the far side too; SunSynk down costs each part twice", async () => {
+test("outage: grid off reads the far side too; SunSynk down or no upload time asks input only", async () => {
   const ts = minuteNow();
   await within("outage, grid off", { base: 0, per: 5 }, async (s) => {
     const acc = account(s.login);
     return count(() => readAccount(acc, jobsOf(s, acc), ts, { cached: cachedOf(s, () => ({ device_time: "2000-01-01 00:00:00", output_fetched_ts: ts, grid_relay_status: "0" })) }));
   });
-  await within("outage, SunSynk down", { base: 0, per: 8 }, async (s) => {
+  // input failed after its one retry: no row this minute, so the other parts are not asked (SOLAR-790)
+  await within("outage, SunSynk down", { base: 0, per: 2 }, async (s) => {
     const acc = account(s.login);
     fail = (_p, login) => (login === s.login ? 502 : null);
+    return count(() => readAccount(acc, jobsOf(s, acc), ts, { cached: cachedOf(s, () => ({ device_time: "2000-01-01 00:00:00", output_fetched_ts: ts })) }));
+  });
+  // input answers with no upload time (a logger gone quiet): no anchor, nothing else asked
+  await within("outage, no upload time", { base: 0, per: 1 }, async (s) => {
+    const acc = account(s.login);
+    fail = (p, login) => (login === s.login && /\/realtime\/input$/.test(p)
+      ? new Response(JSON.stringify({ code: 0, msg: "Success", data: { pvIV: [] } }), { status: 200 }) : null);
     return count(() => readAccount(acc, jobsOf(s, acc), ts, { cached: cachedOf(s, () => ({ device_time: "2000-01-01 00:00:00", output_fetched_ts: ts })) }));
   });
 });
@@ -166,23 +176,40 @@ test("backfill: one past day per inverter, as history.cost reserves it (4), and 
   });
 });
 
-test("plant-sync side job: an hour costs each login its list on its 6 list minutes and its plants once", async () => {
+test("plant-sync side job: a day costs each login its inverter list and its plant list once", async () => {
   configured = true;
-  const hour = Math.floor(Date.now() / 3_600_000) * 3600;
+  const day = Math.floor(Date.now() / 86_400_000) * 86_400;
   const per: Record<string, number> = {};
   asked = [];
-  for (let m = 0; m < 60; m++) {
-    const r = await runSync(hour + m * 60);
+  for (let m = 0; m < 1440; m++) {
+    const r = await runSync(day + m * 60);
     assert(r.failed === 0, `plant-sync minute ${m}: ${r.failed} login(s) failed`);
   }
-  for (const x of asked) per[x.login] = (per[x.login] ?? 0) + 1;
-  seen["plant-sync, an hour"] = SHAPES.map((s) => per[s.login] ?? 0);
+  const kinds: Record<string, Set<string>> = {};
+  for (const x of asked) {
+    per[x.login] = (per[x.login] ?? 0) + 1;
+    (kinds[x.login] ??= new Set()).add(x.path.replace(/\?.*$/, ""));
+  }
+  seen["plant-sync, a day"] = SHAPES.map((s) => per[s.login] ?? 0);
   for (const s of SHAPES) {
-    const lists = Array.from({ length: 60 }, (_, m) => hour + m * 60).filter((ts) => isListMinute(loginId(s.login), ts)).length;
-    const plants = Array.from({ length: 60 }, (_, m) => hour + m * 60).filter((ts) => isPlantsMinute(loginId(s.login), ts)).length;
-    // a sync that drops a login makes no calls for it: each list minute must ask
-    assert((per[s.login] ?? 0) >= lists, `plant-sync, ${s.k} inverter(s): ${per[s.login] ?? 0} calls in an hour, ${lists} list minutes`);
-    assert((per[s.login] ?? 0) <= lists + plants, `plant-sync, ${s.k} inverter(s): ${per[s.login]} calls in an hour, budget ${lists} lists + ${plants} plant lists`);
+    const minutes = Array.from({ length: 1440 }, (_, m) => day + m * 60).filter((ts) => isSyncMinute(loginId(s.login), ts)).length;
+    assert(minutes === 1, `plant-sync, ${s.k} inverter(s): ${minutes} sync minutes a day`);
+    // a sync that drops a login makes no calls for it; the inverter list and the plant list, one call each
+    assert(per[s.login] === 2 && kinds[s.login]?.size === 2, `plant-sync, ${s.k} inverter(s): ${per[s.login] ?? 0} calls a day to ${[...kinds[s.login] ?? []].join(", ")}, budget one inverter list and one plant list`);
+  }
+});
+
+test("side-job window: a call after it starts nothing, on the web host, the official API or a token renewal", async () => {
+  for (const s of SHAPES) {
+    const sn = cachedOf(s, () => ({}))[0].sn;
+    for (const [how, fresh, web] of [["web host", true, true], ["official", true, false], ["renewal", false, false]] as const) {
+      const acc = { ...account(s.login, fresh), callUntil: Date.now() - 1 };
+      let cut = false;
+      const n = await count(() => brandOf(acc.brand).history.inverterDay(acc, sn, "2026-12-01", web)
+        // the cut is the first call's own: the web host's, not the official fallback's after it
+        .catch((e) => { cut = e instanceof PastCallWindow && /^web:/.test(e.message) === web; }));
+      assert(cut && n === 0, `${s.k} inverter(s), ${how}: ${n} calls after the window, refused ${cut}`);
+    }
   }
 });
 

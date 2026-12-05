@@ -104,20 +104,6 @@ export type Database = {
                   Relationships: [
                     
                   ]
-                },"grid_off": {
-                  Row: {
-                    "ended_at": string | null,"last_off_at": string,"minutes_off": number,"plant_id": number,"started_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "ended_at"?: string | null,"last_off_at": string,"minutes_off": number,"plant_id": number,"started_at": string
-                  }
-                  Update: {
-                    "ended_at"?: string | null,"last_off_at"?: string,"minutes_off"?: number,"plant_id"?: number,"started_at"?: string
-                  }
-                  Relationships: [
-                    
-                  ]
                 },"inverter_history": {
                   Row: {
                     "ac_c": number | null,"batt_c": number | null,"batt_v": number | null,"batt_w": number | null,"dc_c": number | null,"export_kwh": number | null,"fac_hz": number | null,"grid_fac_hz": number | null,"grid_v": number | null,"grid_w": number | null,"import_kwh": number | null,"load_w": number | null,"plant_id": number,"pv_w": number | null,"relay": number | null,"sn": string,"soc": number | null,"ts": number,"vac_v": number | null

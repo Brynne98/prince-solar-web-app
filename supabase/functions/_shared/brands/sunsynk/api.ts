@@ -30,6 +30,7 @@ import { slot } from "../../limit.mts";
 import { fakeLogin, MOCK_PLANT_OFFSET } from "../../gate.ts";
 import { mockFetch } from "../../mock-fetch.mts";
 import { rpc } from "../../db.ts";
+import { PastCallWindow } from "../../side_window.ts";
 import { type Account, LoginRejected, RelinkNeeded, SignInFailed, type VendorErrorKind, VendorError, type VendorPlant,
   type VendorPlantDetail, type VendorPlantId, vendorPlantId } from "../types.ts";
 export type { Account };
@@ -198,6 +199,7 @@ async function accessTokenFor(acc: Account, force = false): Promise<string> {
 async function renewToken(acc: Account): Promise<string> {
   const refresh = await rpc<string | null>("account_refresh_get", { p_account: acc.id });
   if (!refresh) throw new RelinkNeeded(acc.id, "no refresh token stored");
+  checkWindow(acc, "token");   // a renewal is a call too
 
   // The share login (SOLAR-310) has its password in a secret: sign in again rather than wait for a person.
   const sharePw = isShareAccount(acc) ? Deno.env.get("SUNSYNK_SHARE_PASSWORD") : undefined;
@@ -238,6 +240,10 @@ export const apiCallCounts = new Map<string, number>();
 /** Calls per account that stayed rate-limited after the retries: the history queue backs off on them (0246). */
 export const throttledCounts = new Map<string, number>();
 const countCall = (acc: Account) => apiCallCounts.set(acc.id, (apiCallCounts.get(acc.id) ?? 0) + 1);
+/** Every call, retries included, starts here: none after a side job's window (side_window.ts). */
+function checkWindow(acc: Account, pathname: string) {
+  if (acc.callUntil != null && Date.now() > acc.callUntil) throw new PastCallWindow(`${pathname}: past the side-job window`);
+}
 
 /**
  * Every SunSynk request by data type and result, with response times (SOLAR-468). The
@@ -347,6 +353,7 @@ export async function apiGet(pathname: string, acc: Account): Promise<any> {
     }
     try {
       const tok = await accessTokenFor(acc, force);
+      checkWindow(acc, pathname);
       countCall(acc);
       const t0 = Date.now();
       try {
@@ -411,13 +418,16 @@ const WEB_BASE = "https://api.sunsynk.net/api/v1";
 const WEB_TIMEOUT_MS = 20_000;
 export async function webGet(pathname: string, acc: Account): Promise<any> {
   const tok = await accessTokenFor(acc);
-  if (isFake(tok)) throw new Error("web host: not for fake logins");
-  countCall(acc);
   const share = isShareAccount(acc);
   const kind = `web:${pathname}`;
   // the web host's calls wait out the login's back-off too (SOLAR-686 H9)
   for (let until; (until = backoffUntil.get(acc.id) ?? 0) > Date.now();) await wait(until - Date.now());
   const done = await slot(acc.id, MAX_IN_FLIGHT, MAX_WAIT_MS);
+  try {
+    checkWindow(acc, kind);
+    if (isFake(tok)) throw new Error("web host: not for fake logins");
+  } catch (e) { done(); throw e; }
+  countCall(acc);
   const t0 = Date.now();
   let res: Response;
   try {

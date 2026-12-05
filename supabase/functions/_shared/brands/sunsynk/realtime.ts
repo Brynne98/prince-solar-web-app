@@ -186,13 +186,21 @@ export async function fetchInverter(inv: InverterInfo, acc: Account, ts: number,
     return { inv, raw: { input: null, grid: null, battery: null, load: null, output: null }, carried: true, fetched: new Set(), sign, skipped: true, answered: true };
   }
   const paths = realtimePaths(inv.sn);
-  const input = await apiGet(paths.input, acc).catch((e) => { if (signInDead(e)) throw e; return null; });
+  let inputFailed = false;
+  const input = await apiGet(paths.input, acc).catch((e) => { if (signInDead(e)) throw e; inputFailed = true; return null; });
   const inputTime = inputTimeOf(input);
   const raw: RawBundle = { input, grid: null, battery: null, load: null, output: null };
+  // input failed after its one retry (a 5xx twice, a time-out, SunSynk down): the minute has no
+  // anchor and stores no row for this inverter (readAccount's noAnchor), so the other parts are
+  // not asked: 1-2 calls an inverter in an outage, not 8 (SOLAR-790)
+  if (inputFailed) return { inv, raw, carried: false, fetched: new Set(), sign, answered: false };
   // input came back as an input payload (its PV list, with or without an upload time): SunSynk
   // is answering (SOLAR-697). An error body in a 200 ({}, null) is no answer.
   const answered = Array.isArray(input?.pvIV);
   if (canCarry(inv, inputTime)) return { inv, raw, carried: true, fetched: new Set(), sign, answered };
+  // an answer with no upload time (a logger gone quiet) is no anchor either: no row, no strings and no
+  // meta are stored for it (readAccount's noAnchor), so the other parts are not asked (SOLAR-790)
+  if (inputTime == null) return { inv, raw, carried: false, fetched: new Set(), sign, answered };
 
   const want = wantEndpoints(inv.lastReading, ts);
   await fetchInto(raw, [...want], inv.sn, acc);

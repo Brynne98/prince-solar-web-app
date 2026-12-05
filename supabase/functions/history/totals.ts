@@ -9,7 +9,7 @@
 //   * monthly rows for every year with data (Lifetime / Monthly / Year)
 //   * daily rows back to the first month (Week, Month, Year and Daily trends, the Overview arrows)
 import { db } from "../_shared/db.ts";
-import { brandOf } from "../_shared/brands/index.ts";
+import { brandOf, stopsStep } from "../_shared/brands/index.ts";
 import { noteError } from "../_shared/errors.ts";
 import { jobs, type Result, type Step, write } from "./step.ts";
 
@@ -129,11 +129,10 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
     // refused too (the brand down, a broken login) and the step fails with no try spent, before
     // the other months are asked. A 429 always ends the step.
     const refused: { ym: string; e: unknown }[] = [];
-    const rateLimited = (e: unknown) => /rate-limited/.test(String(e instanceof Error ? e.message : e));
     for (const [i, ym] of plan.months.entries()) {
       const n = await dayRows(Number(ym.slice(0, 4)), Number(ym.slice(5, 7))).catch(async (e) => {
-        if (rateLimited(e)) throw e;
-        if (answered === 0) await h.yearRows(s.login, s.vendor_plant_id, now.y, gridMul).then(() => { answered++; }, () => { throw e; });
+        if (stopsStep(e)) throw e;
+        if (answered === 0) await h.yearRows(s.login, s.vendor_plant_id, now.y, gridMul).then(() => { answered++; }, (e2) => { throw stopsStep(e2) ? e2 : e; });
         refused.push({ ym, e });
         return 0;
       });

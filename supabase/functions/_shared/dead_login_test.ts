@@ -7,8 +7,8 @@ import { useDb } from "./db.ts";
 import { accountFailed, emailOutcome, readAccount } from "./poller.ts";
 import { type Account, RelinkNeeded } from "./brands/index.ts";
 import { runSync } from "./sidejobs.ts";
-import { runTemps, tempMinute } from "../history/temps.ts";
-import { isListMinute } from "../poll/minutes.mts";
+import { runTemps, TEMP_EVERY_MIN, tempMinute } from "../history/temps.ts";
+import { isSyncMinute } from "../poll/minutes.mts";
 
 const marks: Record<string, unknown>[] = [];
 useDb({
@@ -113,7 +113,7 @@ Deno.test({ name: "plant-jobs marks a login whose refresh is refused", sanitizeO
   marks.length = 0;
   brand();
   let t = ts;
-  while (!isListMinute(LOGIN, t)) t += 60;
+  while (!isSyncMinute(LOGIN, t)) t += 60;
   const out = await runSync(t);
   assert(out.failed >= 1);
   assertEquals(marks.at(-1)?.p_account, LOGIN);
@@ -125,7 +125,7 @@ Deno.test({ name: "history temps marks a refused login once, however many of its
   marks.length = 0;
   brand();
   let t = ts;
-  while (tempMinute("2303222237") !== Math.floor(t / 60) % 10) t += 60;   // both serials share the minute
+  while (tempMinute("2303222237") !== Math.floor(t / 60) % TEMP_EVERY_MIN) t += 60;   // both serials share the minute
   tempTs = t;
   const out = await runTemps(t);
   assertEquals(out.failed, 2);

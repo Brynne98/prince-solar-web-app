@@ -62,6 +62,6 @@ begin
   end loop;
   -- the names before SOLAR-681 R16: gone, so no job runs twice
   perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy',
-    -- SOLAR-794: nothing reads its tables (public.grid_off, private.grid_off_progress, kept for now)
+    -- SOLAR-794: its tables went in SOLAR-790
     'grid-off');
 end $function$;

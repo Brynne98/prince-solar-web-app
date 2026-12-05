@@ -7,6 +7,7 @@
 // where the other is wanted.
 
 import type { DayClock } from "../localtime.ts";
+import { PastCallWindow } from "../side_window.ts";
 export type { DayClock };
 export type PlantId = number & { readonly __plantId: unique symbol };
 export type VendorPlantId = string & { readonly __vendorPlantId: unique symbol };
@@ -22,6 +23,8 @@ export type Account = {
   access_expires_at: number | null;
   /** aborted: the read this login is in was dropped: no more calls start for it */
   signal?: AbortSignal;
+  /** epoch ms: a side job's window end (side_window.ts); no call starts after it */
+  callUntil?: number;
 };
 
 export type TokenSet = { access_token: string; refresh_token: string; expires_in: number };
@@ -75,6 +78,11 @@ export class VendorError extends Error {
     super(message);
   }
 }
+
+/** A 429 that outlasted the retries, or a call the side-job window refused: the login's, not the
+ *  day's. A history step ends with nothing banked and no try spent. */
+export const stopsStep = (e: unknown) =>
+  e instanceof PastCallWindow || /rate-limited/.test(String(e instanceof Error ? e.message : e));
 
 /** Whose fault a failed login was, for alerts (email_poll_step outcomes). */
 export function faultOf(e: unknown): "relink" | "sign_in" | "vendor" | "ours" {

@@ -398,7 +398,7 @@ with Resend; those that went out: `update msg.outbox set status = 'sent', done_a
 3. **[ok]** Note `until`. `supabase secrets unset JOBS_OFF --remote=$REF`, then `select cron.alter_job(jobid, active := true) from cron.job where jobname = 'job-check'`; within 5 minutes `until` has moved on and is ahead of now. It stays so from here, so every other job is held by `active` alone: keep the order.
    Reader **[ok]**: `select cron.alter_job(jobid, active := true) from cron.job where jobname in ('reader','reader-watch','plant-now','plant-sync','plant-check','alerts','temps')`.
    Check in 5 minutes: a reading under 5 minutes old per chosen plant; logins by status against 1.1 (SunSynk may refuse a token from before T: those link again).
-4. History **[ok]**: `history`, `history-check`, `history-totals`, `history-trim`, `day-energy`, `grid-off`, `rollup-old-days`, `agg-minute-rollup`, `ensure-partitions`, `purge-cron-log`, `client-errors-trim`, `plan-link-names`, `admin-snapshot`, `error-mail`.
+4. History **[ok]**: `history`, `history-check`, `history-totals`, `history-trim`, `day-energy`, `rollup-old-days`, `agg-minute-rollup`, `ensure-partitions`, `purge-cron-log`, `client-errors-trim`, `plan-link-names`, `admin-snapshot`, `error-mail`.
 5. Mail **[ok]**: look at the queue once more, `NOTIFY_LIVE=1`, then jobs `notify-email`, `notify-push`. Read Resend for 15 minutes.
 6. Last **[ok]**: 3c's two previews again, then `billing-run` (not 04:00 to 06:00 UTC; watch the next morning's run), then `billing-delete`, `history-delete`, `history-delete-slow`. `select count(*) from cron.job where not active` is 0.
 7. [B] Better Stack on. Delete the dump after 30 days. Mail owners who lost something **[ok]**.

@@ -2,6 +2,7 @@
 // login and claims. Vendor calls go through the login's brand adapter (brands/index.ts).
 import { noteError } from "./errors.ts";
 import { db, dbHandle, rpc } from "./db.ts";
+import { PastCallWindow } from "./side_window.ts";
 import {
   type Account, brandOf, DEFAULT_BRAND, type InverterInfo, LoginRejected, type VendorPlant, type VendorPlantDetail,
   type VendorPlantId, vendorPlantId,
@@ -71,6 +72,7 @@ export async function withOwnLists(acc: Account, invs: InverterInfo[], want: Map
         else if (out[k].plantId == null) out[k] = { ...out[k], plantId: id };
       }
     } catch (e) {
+      if (e instanceof PastCallWindow) throw e;   // a side job's window ended: not a failure
       noteError("plant_inverters_failed", e, { plant: id, user: acc.user_id, hourly: true });
     }
   }
@@ -154,7 +156,7 @@ export async function linkAccount(userId: string, username: string, password: st
  * rand: the app serves South Africa only for now. Never overwrites a
  * config row (the user's edits are theirs) and never removes a plant_users row
  * (unlinking stays a user action). Called at link time and by the poller's
- * hourly refresh, so a plant added at the brand later shows up on its own.
+ * daily refresh (plant-sync), so a plant added at the brand later shows up on its own.
  *
  * Plant detail is one call per plant and only ever seeds a missing config row, so
  * it is fetched only for plants that have none (one select, zero brand calls
@@ -163,9 +165,9 @@ export async function linkAccount(userId: string, username: string, password: st
 const MAX_BOOTSTRAP_KICKS = 5;
 export async function syncPlants(acc: Account, linked?: { list: VendorPlant[]; invs: InverterInfo[] }):
   Promise<{ all: PlantInfo[]; active: PlantInfo[] }> {
-  // The hourly refresh links a plant the brand shows later. The database links it locked
+  // The daily refresh links a plant the brand shows later. The database links it locked
   // (0197 trigger); the user sees it in Plants and ticks it or upgrades. The whole list goes:
-  // a plant missing from it 50 minutes is gone (plants.list_seen, R8).
+  // a plant missing from two lists in a row, at least 50 minutes apart, is gone (plants.list_seen, R8).
   const all = await listSeen(acc, linked?.list ?? await brandOf(acc.brand).listPlants(acc));
   const ids = new Map(all.map((p) => [String(p.vendorId), p.id]));
   const invs = linked?.invs ? withPlantIds(linked.invs, ids) : undefined;
@@ -226,6 +228,7 @@ export async function seedPlants(acc: Account, all: PlantInfo[], paused: Set<num
         await rpc("inverters_seed", { p_rows: seed.map((i) => ({ sn: i.sn, plant_id: i.plantId, account_id: acc.id })) });
       }
     } catch (e) {
+      if (e instanceof PastCallWindow) throw e;   // a side job's window ended: not a failure
       // History waits on a plant with no serials, and the first poll stores them.
       console.warn(`inverter seed for ${seededIds.join(",")}:`, e instanceof Error ? e.message : e);
       noteError("inverter_seed_failed", e, { user: acc.user_id, hourly: true });

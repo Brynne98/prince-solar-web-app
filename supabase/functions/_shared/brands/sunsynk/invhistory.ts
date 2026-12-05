@@ -37,7 +37,7 @@ export type SeriesMap = Map<string, Sample[]>;
 
 /** Spine values for one minute; null where any inverter is missing that series. */
 export type { SpineRow } from "../types.ts";
-import type { SpineRow } from "../types.ts";
+import { type SpineRow, stopsStep } from "../types.ts";
 
 export const historyPaths = (sn: string, day: string) => {
   const q = `lan=en&date=${day}&edate=${day}`;
@@ -173,7 +173,7 @@ export const webDayPath = (sn: string, day: string) =>
 export async function webInverterDay(acc: Account, sn: string, day: string): Promise<InverterDay | null> {
   const m = parseSeries(await webGet(webDayPath(sn, day), acc).catch((e) => {
     // a 429 is the login's: the official calls would meet it too (SOLAR-686 H9)
-    if (/rate-limited/.test(String(e instanceof Error ? e.message : e))) throw e;
+    if (stopsStep(e)) throw e;
     return null;
   }));
   const soc = seriesLike(m, "soc"), grid = seriesLike(m, "p-grid"), load = seriesLike(m, "p-load"), pv = seriesLike(m, "p-pv");
@@ -203,7 +203,7 @@ export async function fetchInverterDay(acc: Account, sn: string, day: string, we
     const keys = Object.keys(paths);
     const settled = await Promise.allSettled(keys.map((k) => apiGet(paths[k], acc)));
     // a 429 is the login's, as on the web host: the step ends throttled before anything is banked
-    const limited = settled.find((r) => r.status === "rejected" && /rate-limited/.test(String(r.reason instanceof Error ? r.reason.message : r.reason)));
+    const limited = settled.find((r) => r.status === "rejected" && stopsStep(r.reason));
     if (limited) throw (limited as PromiseRejectedResult).reason;
     keys.forEach((k, i) => {
       const r = settled[i];
@@ -263,8 +263,10 @@ export const extrasOf = (out: SeriesMap | undefined, grid: SeriesMap | undefined
  */
 export async function fetchInverterExtras(acc: Account, sn: string, day: string, gridOnly = false): Promise<Extras & { failed: string[] }> {
   const p = extrasPaths(sn, day);
-  // gridOnly: today's output/day is the poller's, every 10 minutes (bankTodayTemps).
+  // gridOnly: today's output/day is History temps', every 30 minutes (temps.ts).
   const [out, grid] = await Promise.allSettled([gridOnly ? Promise.resolve(null) : apiGet(p.output, acc), apiGet(p.grid, acc)]);
+  const stop = [out, grid].find((r) => r.status === "rejected" && stopsStep(r.reason));
+  if (stop) throw (stop as PromiseRejectedResult).reason;
   const failed: string[] = [];
   const val = (r: PromiseSettledResult<any>, k: string) => {
     if (r.status === "fulfilled") return parseSeries(r.value);

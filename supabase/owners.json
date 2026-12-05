@@ -469,12 +469,6 @@
     "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
-  "private.grid_off_progress": {
-   "part": "alerts",
-   "writers": [
-    "supabase/schemas/functions/private/grid_off_update.sql"
-   ]
-  },
   "private.history_delete_log": {
    "part": "history",
    "writers": [
@@ -674,12 +668,6 @@
     "supabase/schemas/functions/public/api_send_feedback.sql",
     "supabase/schemas/functions/public/email_sweep.sql",
     "supabase/schemas/functions/public/share_claim_any.sql"
-   ]
-  },
-  "public.grid_off": {
-   "part": "alerts",
-   "writers": [
-    "supabase/schemas/functions/private/grid_off_update.sql"
    ]
   },
   "public.inverter_history": {

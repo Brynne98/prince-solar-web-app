@@ -58,11 +58,13 @@ begin
     wait_s := history.back_off(d.lane, p_at);
     update history.days set claim = null, claimed_until = null, due_at = p_at + make_interval(secs => wait_s) where id = p_id;
   elsif p_result in ('wait', 'refused') then
+    -- refused (a lost claim, a plant not read now, a call past the side-job window): due at the next
+    -- minute's start, so that minute's window (20-40 s, SOLAR-790) can take it
     update history.days set claim = null, claimed_until = null, note = coalesce(p_note, note),
-                            due_at = p_at + case when p_result = 'wait' then interval '5 minutes' else interval '1 minute' end
+                            due_at = case when p_result = 'wait' then p_at + interval '5 minutes' else date_trunc('minute', p_at) + interval '1 minute' end
      where id = p_id;
     -- the plant waits, not just this day: its other days would meet the same answer
-    update history.imports set next_at = p_at + case when p_result = 'wait' then interval '5 minutes' else interval '1 minute' end
+    update history.imports set next_at = case when p_result = 'wait' then p_at + interval '5 minutes' else date_trunc('minute', p_at) + interval '1 minute' end
      where id = d.import and status = 'open';
     return jsonb_build_object('status', 'queued');
   elsif p_result = 'failed' and d.tries + 1 < 3 then

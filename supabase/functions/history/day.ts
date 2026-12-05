@@ -9,7 +9,7 @@
 //     row is never overwritten; the last 10 minutes are the reader's (history.missing).
 // It runs when the day has a hole in its minutes or its blocks, or lacks its temperatures.
 import { db, rpc } from "../_shared/db.ts";
-import { brandOf, type FeedScale, type SpineRow } from "../_shared/brands/index.ts";
+import { brandOf, type FeedScale, type SpineRow, stopsStep } from "../_shared/brands/index.ts";
 import { dayClock, localDate } from "../_shared/localtime.ts";
 import { noteError } from "../_shared/errors.ts";
 import { jobs, type Result, type Step, write } from "./step.ts";
@@ -50,7 +50,7 @@ async function currentFeedScale(s: Step): Promise<FeedScale | null> {
     return scale;
   } catch (e) {
     // a 429 is the login's: the step ends throttled
-    if (/rate-limited/.test(String(e instanceof Error ? e.message : e))) throw e;
+    if (stopsStep(e)) throw e;
     noteError("feed_scale_failed", e, { plant: s.plant, hourly: true });
     return null;
   }
@@ -104,7 +104,7 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
     // a 429 is the login's: the step ends throttled and the login backs off (H7, H9). Nothing is
     // banked: a throttled step spends no try, and what a part of it banked could make the day look
     // whole to the next one
-    if (/rate-limited/.test(String(e instanceof Error ? e.message : e))) throw e;
+    if (stopsStep(e)) throw e;
     failed++;
     noteError("invhistory_failed", e, { plant: s.plant, hourly: true });
     // some inverters only: their sum is not the plant's, so no spine; the feed fills the day

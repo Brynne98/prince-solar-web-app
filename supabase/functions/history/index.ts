@@ -8,7 +8,7 @@
 //       every write carries it (H6).
 //   { task: "check" }   6-hourly: queues the last 14 days' holes and yesterday's temperatures.
 //   { task: "trim" }    daily: rolls inverter history past 31 days into 5-minute rows (H13).
-//   { task: "temps" }   every minute: today's temperatures and grid Hz (H12).
+//   { task: "temps" }   every minute: today's temperatures (each inverter once in 30 min) and grid Hz (H12).
 //   ?dry=1&plant=ID&day=YYYY-MM-DD  a day's spine against its reader rows, writing nothing (H22).
 //
 // The server key only.
@@ -21,22 +21,13 @@ import { dryRun, runMinutes } from "./day.ts";
 import { runTotals } from "./totals.ts";
 import { runTemps } from "./temps.ts";
 import { isRefused, jobs, type Result, type Step } from "./step.ts";
+import { enterSideWindow, PastCallWindow, sideWait } from "../_shared/side_window.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 // every minute from pg_cron: stop well inside the minute so runs do not pile up
 const QUEUE_BUDGET_MS = 45_000;
 // no new step after this: a step (4 inverters, retries, the feed) ends before the next minute's call
-const TAKE_UNTIL_MS = 40_000;   // with stepWait: steps run 20-40 s past the minute (R29)
-// R29: history's brand calls stay out of the reader's seconds. The reader's groups start 0-4 s past
-// the minute and are done by about 15 s; a step starts from 20 s and none after 40 s, so its calls on a
-// login never meet that login's live read (a 429 there would cost the minute, SOLAR-701).
-export const STEP_FROM_S = 20, STEP_UNTIL_S = 40;
-/** ms to wait before a step may start at this moment, or null when this minute's window has passed. */
-export function stepWait(nowMs: number): number | null {
-  const s = (nowMs % 60_000) / 1000;
-  if (s < STEP_FROM_S) return (STEP_FROM_S - s) * 1000;
-  return s <= STEP_UNTIL_S ? 0 : null;
-}
+const TAKE_UNTIL_MS = 40_000;   // with sideWait: steps run in the side-job window (R29, side_window.ts)
 const RENEW_MS = 30_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -56,6 +47,8 @@ export async function runStep(s: Step & { refused?: boolean }): Promise<Result> 
     r = s.kind === "totals" ? await runTotals(s) : await runMinutes(s);
   } catch (e) {
     if (isRefused(e)) r = { result: "refused" };
+    // a call the window's end refused: taken again next minute, nothing banked, no try spent
+    else if (e instanceof PastCallWindow) r = { result: "refused", note: "past the call window" };
     else {
       noteError("history_step_failed", e, { plant: s.plant, hourly: true });
       r = { result: "failed", note: String(e instanceof Error ? e.message : e).slice(0, 300) };
@@ -79,20 +72,21 @@ async function runQueue(shard: number, shards: number, started: number) {
   const out = { steps: 0, calls: 0, results: {} as Record<string, number> };
   for (;;) {
     if (Date.now() - started > TAKE_UNTIL_MS) break;
-    const wait = stepWait(Date.now());
     // past this minute's window, or a wait that would run past this call's own budget (a call that
-    // started late would sleep into the next minute's): the next call takes it
-    if (wait == null || Date.now() - started + wait > TAKE_UNTIL_MS) break;
-    if (wait > 0) await sleep(wait);
-    if (stepWait(Date.now()) == null) break;   // a late wake-up starts nothing past 40 s
+    // started late would sleep into the next minute's): the next call takes it. No step's call starts
+    // after this minute's window (Sol, SOLAR-794), fixed before the take so a take that ends in the
+    // next minute starts nothing: a step taken at 39 s ends refused at its first late call
+    const until = await enterSideWindow(TAKE_UNTIL_MS - (Date.now() - started));
+    if (until == null) break;
     const steps = ((await jobs<Step[]>("take", { shard, shards })) ?? []).filter(Boolean);
+    for (const s of steps) s.login.callUntil = until;
     if (!steps.length) {
       // a paced import's next day may be seconds away: wait for it inside the minute (H4), else
       // leave it to the next one
       const next = await jobs<number | null>("next");
       if (next == null) break;   // nothing queued anywhere
       const wait = Math.max(5, Number(next)) * 1000;   // at most one idle look every 5 s
-      if (Date.now() - started + wait > TAKE_UNTIL_MS || stepWait(Date.now() + wait) == null) break;
+      if (Date.now() - started + wait > TAKE_UNTIL_MS || sideWait(Date.now() + wait) == null) break;
       await sleep(wait);
       continue;
     }
@@ -140,7 +134,11 @@ if (import.meta.main) serve("history", async (req) => {
         return json({ ok: true, task: "check", ...r });
       }
       case "trim": return json({ ok: true, task: "trim", ...(await runTrim()) });
-      case "temps": return json({ ok: true, task: "temps", ...(await runTemps(nowMinuteEpoch())) });
+      case "temps": {
+        const ts = nowMinuteEpoch(), until = await enterSideWindow();
+        if (until == null) return json({ ok: true, task: "temps", skipped: "past the side-job window" });
+        return json({ ok: true, task: "temps", ...(await runTemps(ts, until)) });
+      }
       default: return json({ error: "task must be queue, check, trim or temps" }, 400);
     }
   } catch (e) {
