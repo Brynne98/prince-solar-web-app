@@ -63,7 +63,7 @@ Already passed live: renewal on a saved card (23 Nov), refund email and webhook 
 
 | # | Do | Expected | Who |
 |---|---|---|---|
-| 23 | Sign-in mail back to Infobip (SOLAR-658); a reset arrives with Infobip headers; a bouncing sign-up mails admin@ | Config reads Infobip | W + B |
+| 23 | Sign-in mail stays on Resend (Brynne, 6 Dec; Infobip later, SOLAR-658): a +test reset arrives through Resend | Config reads smtp.resend.com | W |
 | 24 | Tester secrets off; clean-up dry run read, then run; redirect list; mail limit stays 30 | Read back each | W |
 | 25 | `LET_GO_ON` = 1 after `reports/solar-749-first-run.sql`; privacy lines in the same release | List read first; lines true | W |
 | 26 | 24 h after: plant-now, save timeouts, late commits, string check (read only) | Worst under 3.5 s; 0 timeouts | W |
@@ -78,7 +78,7 @@ login; Supabase's in-place restore (SOLAR-751 part 2 is a clone); real load of 5
 1. Part 1 exits 0 throughout; 0 double charges.
 2. Steps 10-12 charge exactly the sum shown; 14 has both notices and one email each.
 3. Delete refused while paid, then works; `LET_GO_ON` on with privacy lines true.
-4. Sign-up, reset, Google and sign-up links work; Infobip sends.
+4. Sign-up, reset, Google and sign-up links work; sign-in mail arrives through Resend.
 5. No open money, privacy or data-loss bug; every launch ticket Done or moved by Brynne.
 
 About 20 worker hours, 1 h of Brynne (step 10-14, 17, 21). A money, privacy or data-loss fail stops the run.

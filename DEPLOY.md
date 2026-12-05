@@ -494,7 +494,8 @@ disputes never arrive. Left for launch, in this order (SOLAR-756), each on Brynn
    then `update public.app_config set value = 1 where key = 'LET_GO_ON'`,
    and in the same release the two privacy.html lines that say a plant's name, settings, location and
    equipment stay (wording agreed 6 Dec 2026, on SOLAR-749).
-6. Sign-in mail back to Infobip (SOLAR-658; Resend until launch, Brynne 24 Nov). Account ib58083, admin@ (Theron Chrome).
+6. LATER, NOT AT LAUNCH (Brynne, 6 Dec 2026): sign-in mail stays on Resend until we outgrow Resend's free tier.
+   When that day comes, sign-in mail moves to Infobip (SOLAR-658). Account ib58083, admin@ (Theron Chrome).
    Brynne makes and pastes the keys himself; nothing is pasted in chat:
    1. [B] Infobip → Developer tools → API keys: a new key, scope `email:message:send` only. Paste it in Supabase
       Dashboard → Authentication → Emails → SMTP Settings → Password. Same screen: host `smtp-api.infobip.com`,
