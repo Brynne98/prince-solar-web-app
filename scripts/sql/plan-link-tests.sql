@@ -701,7 +701,8 @@ begin
   update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 minute' where id = pg_temp.lid(t);
   perform pg_temp.eq('7i3 a payment open: not told', pg_temp.state('i1')->>'plan_link_over', 'false');
   perform pg_temp.as_user(pg_temp.u('i1'));
-  perform pg_temp.eq('7j2 the link opened again: not expired', concat_ws(' ', public.api_plan_link(t)->>'status', public.api_plan_link(t)->>'mine'), 'used yours');
+  -- payment_open: the app opens with no card and keeps the link (SOLAR-777, Sol)
+  perform pg_temp.eq('7j2 the link opened again: a payment going through', concat_ws(' ', public.api_plan_link(t)->>'status', public.api_plan_link(t)->>'mine'), 'expired payment_open');
   perform pg_temp.eq('7j2 nor tried again', pg_temp.claim('i1', t), 'payment_open');
   perform public.api_plan_link_told();
   perform pg_temp.ok('7j2 nor told by the way', (select told_at is null from billing.plan_links where id = pg_temp.lid(t)));
