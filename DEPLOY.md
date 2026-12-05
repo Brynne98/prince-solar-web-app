@@ -472,13 +472,45 @@ Production runs on the Paystack live key, `PAYSTACK_TEST_USERS` is not set, and 
 webhook URL is set (SOLAR-752, 2 Dec 2026: the key by evidence, the URL seen in the dashboard on 1 Dec).
 Test and live modes keep separate webhook URLs; live's is
 `https://pmakzojwhouamawgszrc.supabase.co/functions/v1/billing/webhook`. Without it refunds and
-disputes never arrive. Left for launch, in this order:
+disputes never arrive. Left for launch, in this order (SOLAR-756), each on Brynne's say-so and read back after:
 
-1. `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, or a tester can link again.
-2. Remove the test accounts, every fake SunSynk login (`name@mock`, SOLAR-270) and its fake plants
-   (an account with a real login or plant stays, and so does every bill and payment):
+1. `supabase secrets unset TESTER_USERS TESTER_EMAIL_PATTERN`, or a tester can link again. Nothing to paste.
+   Read back: `supabase secrets list` no longer shows either name.
+2. Remove the test accounts (brynneprince98+test and +testN only), their fake SunSynk logins (`name@mock`,
+   SOLAR-270) and fake plants. Real testers (any other address) keep their account, fake logins and
+   plants; a test account with a real login or plant stays; every bill and payment stays:
    `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`.
    That is the dry run: it lists each account. The top of the file says how to run it for real (SOLAR-750).
+   It refuses while a test account's plan runs (+test2's cancelled plan ends 10 Dec 2026).
+3. Sign-in redirect list (Dashboard → Authentication → URL Configuration → Redirect URLs): keep only
+   `https://app.princesolarhub.co.za/**` and `https://admin.princesolarhub.co.za/**`. Take off
+   `http://localhost:3003/**`, `https://app.princesolarhub.com/**` and `https://admin.princesolarhub.com/**`
+   (.com 301s to .co.za since SOLAR-190). Site URL stays `https://app.princesolarhub.co.za`.
+   Read back: `GET /v1/projects/<ref>/config/auth`, field `uri_allow_list`.
+4. Sign-in mail limit (Dashboard → Authentication → Rate Limits → emails sent per hour): stays 30 an hour for
+   the whole project (Brynne, 6 Dec 2026), until real sign-ups show it's too low. It can't be above what the
+   SMTP provider's plan sends. Read back: field `rate_limit_email_sent` is 30.
+5. Settings go with an account (SOLAR-749): first `reports/solar-749-first-run.sql` (read only, the list the first run takes),
+   then `update public.app_config set value = 1 where key = 'LET_GO_ON'`,
+   and in the same release the two privacy.html lines that say a plant's name, settings, location and
+   equipment stay (wording agreed 6 Dec 2026, on SOLAR-749).
+6. LATER, NOT AT LAUNCH (Brynne, 6 Dec 2026): sign-in mail stays on Resend until we outgrow Resend's free tier.
+   When that day comes, sign-in mail moves to Infobip (SOLAR-658). Account ib58083, admin@ (Theron Chrome).
+   Brynne makes and pastes the keys himself; nothing is pasted in chat:
+   1. [B] Infobip → Developer tools → API keys: a new key, scope `email:message:send` only. Paste it in Supabase
+      Dashboard → Authentication → Emails → SMTP Settings → Password. Same screen: host `smtp-api.infobip.com`,
+      port `587`, username `App`, sender `noreply@princesolarhub.co.za`, name `Prince Solar Hub`. Save.
+      Read back (a dashboard save has written back a stale host before): `GET /v1/projects/<ref>/config/auth`,
+      `smtp_host` is `smtp-api.infobip.com`, `smtp_port` 587, `smtp_user` `App`.
+   2. [B] A second key, scope email logs read only. `supabase secrets set INFOBIP_API_KEY=<it>` in his own terminal.
+      Then `supabase secrets set INFOBIP_BASE_URL=https://<account>.api.infobip.com` (the base URL on Infobip's
+      home page; not a secret). job-check reads both on its next start: no redeploy (the check is in v0.78 already).
+   3. A reset to +test: arrives from noreply@princesolarhub.co.za, links rewritten through `tracking.ib58083`, DKIM
+      `ib-smtp1`, SPF and DMARC pass.
+   4. One sign-up to an address that bounces: within the hour job-check fails `signin-email` and admin@ gets one mail.
+   5. privacy.html, "Who receives your data": Infobip delivers sign-up, password reset and password changed mail;
+      Resend the rest. Same release as the switch; wording through control first.
+   Back to Resend if Infobip fails: the SMTP settings of SOLAR-657 (`smtp.resend.com`, 465, user `resend`).
 
 Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477). Each function that
 calls SunSynk answers a `name@mock` login itself (`_shared/mock-fetch.mts`, SOLAR-637; the
