@@ -69,14 +69,11 @@ const plantLabel = (p) => p.name || p.plant_name || 'Plant ' + (p.id ?? p.plant_
 const fmtEnergyParts = (k) => energyParts(k);
 const fmtKwh = (k) => (k == null || isNaN(k) ? '—' : energyParts(k).join(' '));
 const fmtEnergySmart = fmtKwh;
-// Money in the plant's currency, as every screen and email shows it (figures.ts moneyText, SOLAR-794):
-// "R9,950", from 10,000 "R12.3k"
+// Money in the plant's currency (figures.ts moneyText, SOLAR-794): whole, from 10,000 "R12.3k"
 const fmtMoneySmart = (v) => moneyText(v, plantNow.currency);
 // the symbol alone, for labels like "R/kWh"
 const moneySymbol = () => figMoneySymbol(plantNow.currency);
 const fmtRandSmart = fmtMoneySmart;
-// a rate, "R3.50"
-const fmtRate = (v) => moneyText(v, plantNow.currency, 2);
 // A clock time at the plant shown (SOLAR-445), not on the viewer's device.
 function fmtTime(d, tz = plantNow.tz) {
   return fmtPlantTime(d, tz);
@@ -272,4 +269,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoneySmart, fmtRate, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtRandSmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };

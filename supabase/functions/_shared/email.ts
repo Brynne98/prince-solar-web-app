@@ -49,7 +49,7 @@ const HELP = `Need help? Email <a href="mailto:hello@princesolarhub.co.za">hello
 
 export type Email = { subject: string; html: string; text: string };
 import { type AlertMail, alertMail, type LoginEvent, type Mail as TextMail, pageNames, type PlantEvent } from "./text.ts";
-import { type Change, changeWords, energyParts, moneyText } from "./figures.ts";
+import { type Change, changeWords, energyParts, moneyMail } from "./figures.ts";
 
 // Same roles as the app's :root (public/index.html, SOLAR-346). The five power colours
 // mean only solar, home, grid, charge and battery; status words take ok, warn or bad;
@@ -545,8 +545,8 @@ const trend = (t: Change | null | undefined, prev: string, better: "up" | "down"
   if (w.flat) return { delta: { n: w.n, prev } };
   return { delta: { n: w.n, prev, tone: (w.n > 0) === (better === "up") ? "good" : "bad", abs: w.abs } };
 };
-// money as the app shows it (figures.ts moneyText, SOLAR-794)
-const rand = (n: number) => moneyText(n);
+// money in an email (figures.ts moneyMail, SOLAR-794)
+const rand = (n: number) => moneyMail(n);
 const EVERY: Record<Period, string> = { week: "Weekly", month: "Monthly", year: "Yearly" };
 
 export function report(r: Report): Email {
