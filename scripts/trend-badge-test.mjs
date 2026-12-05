@@ -29,12 +29,11 @@ eq('money 3 shows', show(delta(3), { deltaFmt: fmtRandSmart }), ['trend-badge go
 eq('same rand, a % of its own', show({ as: 'pct', pct: 1.9, delta: 0, prev: 5 }, { deltaFmt: fmtRandSmart }), ['trend-badge good', '▲ 2%']);
 eq('same rand, an amount: flat', show({ as: 'delta', pct: 300, delta: 0, prev: 0 }, { deltaFmt: fmtRandSmart }), ['trend-badge flat', fmtRandSmart(0)]);
 eq('none', show({ none: true }), null);
-// one formatter for the app and the emails (figures.ts, SOLAR-794): MWh from 1,000 kWh; money whole,
-// thousands to one decimal from R10,000, "," and "." whatever the locale
-eq('kWh change from 1,000 is MWh', show(delta(1250)), ['trend-badge good', '▲ 1.25 MWh']);
-eq('kWh change under 1,000 stays kWh', show(delta(999.9)), ['trend-badge good', '▲ 1000 kWh']);
-eq('money under 10,000', [fmtRandSmart(9950), fmtRandSmart(57.4), fmtRandSmart(-120)], ['R9,950', 'R57', '-R120']);
-eq('money from 10,000', [fmtRandSmart(12300), fmtRandSmart(10000), fmtRandSmart(1234500)], ['R12.3k', 'R10.0k', 'R1,234.5k']);
+// one formatter for the app and the emails (figures.ts, SOLAR-794); until the owner picks one form
+// (ONE_FORM) the app prints what it did: the currency's locale, thousands from R10,000, kWh never MWh
+const zar = (dp, v) => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', minimumFractionDigits: dp, maximumFractionDigits: dp }).format(v).replace(/^R\s+/, 'R');
+eq('kWh change from 1,000 stays kWh, as before', show(delta(1250)), ['trend-badge good', '▲ 1250 kWh']);
+eq('money as before', [fmtRandSmart(9950), fmtRandSmart(57.4), fmtRandSmart(12300)], [zar(0, 9950), zar(0, 57.4), zar(1, 12.3) + 'k']);
 
 console.log(`${n} badge checks, ${bad} failed`);
 process.exit(bad ? 1 : 0);

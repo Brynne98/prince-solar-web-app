@@ -18,8 +18,12 @@ export function energyParts(k: number | null | undefined): [string, string] {
  *  Saved's % from the shown kWh, before its rand are rounded (SOLAR-754). */
 export type Change = { as: "pct" | "delta"; pct?: number | null; delta?: number; prev?: number; kwh?: number; none?: boolean };
 
-// The currency's home locale, for its symbol and where it goes (R12, 12 MTn). The separators are
-// always "," and "." (SOLAR-794): en-ZA prints "R 12,3" in some browsers and "R 9,950" in others.
+// SOLAR-794: one form for the app and the emails waits on the owner's answer. Until then
+// ONE_FORM is false and each prints what it printed before: the app the currency's own locale (en-ZA
+// prints "R 12,3" in some browsers and "R 9,950" in others), the emails "R12,300" (moneyMail), a kWh
+// change never in MWh. true: every place "R9,950" / "R12.3k", "," and ".", a kWh change in MWh from 1,000.
+const ONE_FORM = false;
+// The currency's home locale, for its symbol and where it goes (R12, 12 MTn).
 const CURRENCY_LOCALE: Record<string, string> = { ZAR: "en-ZA", GBP: "en-GB", EUR: "en-IE", AUD: "en-AU", NZD: "en-NZ", USD: "en-US", KES: "en-KE", NGN: "en-NG", ZMW: "en-ZM", BWP: "en-BW", NAD: "en-NA", MZN: "pt-MZ", INR: "en-IN", PKR: "en-PK", BRL: "pt-BR" };
 // a plant with no currency set: the home market's
 const HOME_CURRENCY = "ZAR";
@@ -42,16 +46,22 @@ export function moneyText(v: number | null | undefined, cur?: string | null, dp?
     } catch { moneyFmts[key] = null; }
   }
   const f = moneyFmts[key];
-  if (!f) return (n < 0 ? "-" : "") + cur + " " + num;
+  if (!f) return ONE_FORM ? (n < 0 ? "-" : "") + cur + " " + num : cur + "\u2009" + n.toFixed(d) + (big ? "k" : "");
   const parts = f.formatToParts(n);
   let put = false;
   return parts.filter((p, i) => !(p.type === "literal" && /^\s+$/.test(p.value) && i > 0 && parts[i - 1].type === "currency"))
     .map((p) => {
+      if (!ONE_FORM) return p.value;
       if (!["integer", "group", "decimal", "fraction"].includes(p.type)) return p.value;
       if (put) return "";
       put = true;
       return num;
-    }).join("");
+    }).join("") + (!ONE_FORM && big ? "k" : "");
+}
+
+/** Money in an email (report, Est. saved): moneyText once ONE_FORM; until then "R12,300" as before. */
+export function moneyMail(v: number): string {
+  return ONE_FORM ? moneyText(v) : "R" + Math.round(v).toLocaleString("en-US");
 }
 
 /** The currency's symbol alone, for labels like "R/kWh". */
@@ -72,7 +82,7 @@ export function changeWords(t: Change | null | undefined, unit = "%", money?: (v
   if (t.as === "pct" && m < 0.05) return { n, abs: "0" + unit, flat: true };
   const e = energyParts(m);
   const abs = t.as === "delta"
-    ? (money ? money(m) : e[1] === "MWh" ? e.join(" ") : (m < 10 ? m.toFixed(1) : String(Math.round(m))) + " kWh")
+    ? (money ? money(m) : ONE_FORM && e[1] === "MWh" ? e.join(" ") : (m < 10 ? m.toFixed(1) : String(Math.round(m))) + " kWh")
     : (m < 1 ? m.toFixed(1) : String(Math.round(m))) + unit;
   return { n, abs, flat: m === 0 };
 }
