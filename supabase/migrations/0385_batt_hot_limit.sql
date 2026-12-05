@@ -1,7 +1,7 @@
 -- SOLAR-808: one battery-hot limit, plants.batt_hot_c (45 C). plants.batt_temp_word judges by it; the
 -- hot alert carries it (limitC) and its words ("Notices start above 45 °C", "Over 45°C") read it.
 -- Alerts queued before carry it too.
--- Going back: batt_temp_word and email_plant_apply as 0379 left them; drop plants.batt_hot_c.
+-- Going back: batt_temp_word and email_plant_apply as 0370 left them; drop plants.batt_hot_c.
 
 begin;
 set local lock_timeout = '5s';

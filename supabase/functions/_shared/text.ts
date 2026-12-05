@@ -922,7 +922,8 @@ export function alertLine(r: AlertRow): AlertLine | null {
       break;
     case "grid_back": title = "Grid back"; body = cat("Off for ", took, "."); break;
     // limitC: the server's hot limit, in the alert (plants.batt_hot_c, SOLAR-808)
-    case "batt_hot": title = "Battery hot"; body = cat(jtext(d.tempC), " °C. Notices start above ", jtext(d.limitC), " °C."); break;
+    // an alert queued without it (before the release; Sol): the temperature alone
+    case "batt_hot": title = "Battery hot"; body = d.limitC == null ? cat(jtext(d.tempC), " °C.") : cat(jtext(d.tempC), " °C. Notices start above ", jtext(d.limitC), " °C."); break;
     case "batt_hot_back": title = "Battery cooled"; body = cat("Down to ", jtext(d.tempC), " °C. Hot for ", took, "."); break;
     case "bank_drift":
       title = "Batteries uneven";
@@ -984,7 +985,7 @@ export function alertPush(kind: string, t: AlertLine, plantName: string | null, 
 export type PlantEvent =
   | { kind: "grid_down"; at: string; from?: string; chargePct?: number }
   | { kind: "grid_back"; since: string; at: string; lasted?: string; chargePct?: number }
-  | { kind: "batt_hot"; at: string; tempC: number; limitC: number; hotDays?: number }
+  | { kind: "batt_hot"; at: string; tempC: number; limitC?: number; hotDays?: number }
   | { kind: "bank_drift"; banks: { name: string; chargePct: number }[] }
   | { kind: "string_dead"; string: string; inverter: string; since: string }
   | { kind: "string_back"; string: string; inverter: string; since: string; at: string; lasted: string }
@@ -1048,7 +1049,7 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
     case "batt_hot":
       return alert(`Battery hot at ${plant}`, "inverters", "battery", [{ box: {
         hero: { label: "Battery", value: `${e.tempC}°C`, tone: "bad", sub: `at ${e.at} ${on}` },
-        rows: (e.hotDays ?? 1) > 1 ? [[`Over ${e.limitC}°C`, `${e.hotDays} of the last 30 days`]] : [] } }]);
+        rows: (e.hotDays ?? 1) > 1 && e.limitC != null ? [[`Over ${e.limitC}°C`, `${e.hotDays} of the last 30 days`]] : [] } }]);
     case "bank_drift": {
       const pcts = e.banks.map((b) => b.chargePct);
       return alert(`Batteries charging unevenly at ${plant}`, "inverters", "battery", [{ box: {
