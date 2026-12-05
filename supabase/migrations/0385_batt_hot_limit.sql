@@ -229,11 +229,11 @@ begin
   select string_agg(
            -- not concat_ws: it drops a null and shifts the columns left
            to_char(public.local_ts_tz(x.ts, tz), 'YYYY-MM-DD HH24:MI')
-             || ',' || coalesce(round(x.pv_w::numeric)::text, '')   || ',' || coalesce(round(x.pv::numeric / 1000, 3)::text, '')
-             || ',' || coalesce(round(x.home_w::numeric)::text, '') || ',' || coalesce(round(x.home::numeric / 1000, 3)::text, '')
-             || ',' || coalesce(round(x.grid_w::numeric)::text, '') || ',' || coalesce(round(x.grid::numeric / 1000, 3)::text, '')
-             || ',' || coalesce(round(x.chg_w::numeric)::text, '')  || ',' || coalesce(round(x.chg::numeric / 1000, 3)::text, '')
-             || ',' || coalesce(round(x.dis_w::numeric)::text, '')  || ',' || coalesce(round(x.dis::numeric / 1000, 3)::text, '')
+             || ',' || coalesce(round(x.pv_w::numeric)::text, '')   || ',' || coalesce(round(x.pv::numeric / 1000, 4)::text, '')
+             || ',' || coalesce(round(x.home_w::numeric)::text, '') || ',' || coalesce(round(x.home::numeric / 1000, 4)::text, '')
+             || ',' || coalesce(round(x.grid_w::numeric)::text, '') || ',' || coalesce(round(x.grid::numeric / 1000, 4)::text, '')
+             || ',' || coalesce(round(x.chg_w::numeric)::text, '')  || ',' || coalesce(round(x.chg::numeric / 1000, 4)::text, '')
+             || ',' || coalesce(round(x.dis_w::numeric)::text, '')  || ',' || coalesce(round(x.dis::numeric / 1000, 4)::text, '')
              || ',' || coalesce(round(x.soc::numeric)::text, ''),
            e'\n' order by x.ts)
     into body

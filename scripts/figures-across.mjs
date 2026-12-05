@@ -5,7 +5,7 @@
 // the emails' energyParts and moneyMail, independence to the whole %), read back to a number, and
 // compared: "R12.3k" and "R12,300" are one figure, "R12.3k" and "R12,400" are not.
 //   yesterday   the app's today at 23:59:59, the app's day row after midnight, the emails' day and
-//               span of one day, and the export's kWh columns added up
+//               span of one day; the export's kWh columns added up, to the app's day within their rounding
 //   week, month, year   the app's period after midnight against the emails' span to yesterday
 //   lifetime    the app's after midnight against the inverters' own counters, each where every
 //               inverter has one, else the emails' span from the first day (the emails show no
@@ -96,7 +96,8 @@ plants.forEach((pl, i) => {
   const row = (mid.figures?.days ?? []).find((d) => d[0] === y);
   const eday = (email.days ?? []).find((d) => d.period === y);
   const sums = { pv: 0, load: 0, imp: 0 };
-  for (const line of csv.split('\n').slice(1).filter((l) => l.startsWith(y))) {
+  const lines = csv.split('\n').slice(1).filter((l) => l.startsWith(y));
+  for (const line of lines) {
     const c = line.split(',').map(Number);
     sums.pv += c[2]; sums.load += c[4]; sums.imp += c[6];   // the kWh columns, added up as an owner would
   }
@@ -109,8 +110,14 @@ plants.forEach((pl, i) => {
     'app today at 23:59:59': kwhOnly(app(late.figures?.today)),
     'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
     'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
-    export: { pv: kwh(sums.pv), load: kwh(sums.load), imp: kwh(sums.imp) },
   });
+  // the export's kWh columns add up to the day's figure, within their own rounding (a tenth of a Wh a row):
+  // rounded again to the app's tenth, a sum on a .x5 edge can land on either side
+  n++;
+  for (const k of ['pv', 'load', 'imp']) {
+    const want = late.figures?.today?.[k], off = Math.abs(sums[k] - want);
+    if (want == null || !lines.length || off > lines.length * 0.00005 + 1e-9) { bad++; console.error(`DIFFERENT  ${who}, yesterday's ${k}: export adds up to ${sums[k].toFixed(3)} kWh in ${lines.length} rows, the app has ${want}`); }
+  }
   for (const k of ['week', 'month', 'year', 'lifetime']) {
     const a = app(mid.figures?.[k]);
     if (k !== 'lifetime') same(`${who}, ${k}`, { 'app after midnight': a, 'emails, to yesterday': mail(email[k]) });
