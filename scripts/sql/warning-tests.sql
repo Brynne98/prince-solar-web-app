@@ -195,6 +195,7 @@ do $$ begin
   perform pg_temp.r(9004, 5, 'M', 239, 45.3); perform pg_temp.r(9004, 5, 'S', 239, -100); perform pg_temp.step(5);
 end $$;
 select pg_temp.eq('hot: the first minute at 45.3 °C sends Battery hot (not rounded down)', pg_temp.sent(9004, 'batt_hot'), 1);
+select pg_temp.eq('hot: it carries the hot limit for its words (SOLAR-808)', (select (data->>'limitC')::float8 from public.email_queue where plant_id = pg_temp.pid(9004) and kind = 'batt_hot' order by id desc limit 1), plants.batt_hot_c());
 -- 44 °C is still the same hot spell: neither a second Battery hot nor a Battery cooled.
 do $$ begin
   perform pg_temp.r(9004, 6, 'M', 239, 47); perform pg_temp.r(9004, 6, 'S', 239, -100); perform pg_temp.step(6);

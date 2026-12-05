@@ -76,7 +76,7 @@ begin
     if not s.hot and s.hot_run_n >= 1 then
       s.hot := true; s.hot_since := p_ts; s.hot_n := 1; s.hot_sent_at := now(); s.hot_clear_at := null;
       perform private.email_enqueue_plant(p_plant, 'batt_hot', 'batt_hot:' || p_plant || ':' || s.hot_since || ':1',
-        jsonb_build_object('at', p_ts, 'tempC', round(temp)));
+        jsonb_build_object('at', p_ts, 'tempC', round(temp), 'limitC', plants.batt_hot_c()));
     elsif s.hot and temp <= 43 then
       s.hot_clear_at := coalesce(s.hot_clear_at, p_ts);
       if true then                                -- SOLAR-727: no 15 min wait

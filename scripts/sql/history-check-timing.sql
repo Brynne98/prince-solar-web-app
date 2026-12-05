@@ -3,9 +3,9 @@
 --   psql "$DB" -v ON_ERROR_STOP=1 -f scripts/sql/history-check-timing.sql
 -- Each plant: 30 days of history stored summed (sn = '') before its 14 days of inverter blocks (the
 -- rows block_gap's first-block search walked), every minute of the 14 days in agg_minute, its spans.
--- Limit: 2 s for a check after the first (production cancels at 8 s; it took 7.5 s on 9 plants before
--- SOLAR-813). This fixture took 10.8 s on the old check. The first check after the release counts all
--- 14 days once (~5 s here, 5 million minutes; production has 9 plants) and remembers the whole ones.
+-- Limit: each run stops at its 4 s budget (production cancels at 8 s; it took 7.5 s on 9 plants before
+-- SOLAR-813; this fixture took 10.8 s on the old check). Days not reached go to the next run.
+-- SOLAR-813 (2): runs cut by their budget keep their progress: scripts/sql/history-check-prodlike.sql.
 -- Exit 0 when under the limit; raises (psql exits 3) when over.
 begin;
 set client_min_messages = warning;
@@ -35,6 +35,8 @@ begin
 end $$;
 
 create temp table pl as select pg_temp.plant('9908130' || lpad(g::text, 3, '0')) as p from generate_series(1, 250) g;
+-- their imports finished: no day left queued by them (a queued day is not checked again)
+update history.days d set status = 'done', closed_at = now() from pl where d.plant = pl.p and d.status = 'queued';
 set local session_replication_role = replica;
 insert into private.inverters (sn, plant_id) select pl.p || x.s, pl.p from pl cross join (values ('a'), ('b')) x(s);
 -- 30 days stored summed before the 14 days of inverter blocks
@@ -56,17 +58,23 @@ set local session_replication_role = origin;
 analyze plants.inverter_5m; analyze public.agg_minute; analyze plants.inverter_spans;
 
 do $$
-declare t0 timestamptz; ms1 numeric; ms2 numeric; r jsonb; lim numeric := 2000;
+declare t0 timestamptz; ms numeric; r jsonb; done_ms numeric;
 begin
-  -- the first check after the release counts every day once; later ones only the days not yet whole
+  -- the first checks after the release: each stops at its budget (4 s), well inside production's
+  -- 8 s limit, whatever is left
+  for n in 1..3 loop
+    t0 := clock_timestamp();
+    r := history.check_queue(now() + make_interval(mins => n));
+    ms := round(extract(epoch from clock_timestamp() - t0)::numeric * 1000);
+    raise warning 'history.check_queue, 500 inverters, run %: % ms: %', n, ms, r;
+    if ms > 5000 then raise exception 'FAIL: run % took % ms, over 5000 ms', n, ms; end if;
+  end loop;
+  -- given the time, one run reaches every day (how long depends on the machine: ~2-3 s here unloaded)
   t0 := clock_timestamp();
-  r := history.check_queue(now());
-  ms1 := round(extract(epoch from clock_timestamp() - t0)::numeric * 1000);
-  t0 := clock_timestamp();
-  r := history.check_queue(now() + interval '6 hours');
-  ms2 := round(extract(epoch from clock_timestamp() - t0)::numeric * 1000);
-  raise warning 'history.check_queue, 500 inverters: first % ms, next % ms (limit % ms): %', ms1, ms2, lim, r;
-  if ms2 > lim then raise exception 'FAIL: history.check_queue took % ms, over % ms', ms2, lim; end if;
+  r := history.check_queue(now() + interval '5 minutes', interval '10 minutes');
+  done_ms := round(extract(epoch from clock_timestamp() - t0)::numeric * 1000);
+  raise warning 'history.check_queue, 500 inverters, every day: % ms: %', done_ms, r;
+  if (r->>'left')::int > 0 then raise exception 'FAIL: % days left after an unbudgeted run', r->>'left'; end if;
 end $$;
 
 rollback;

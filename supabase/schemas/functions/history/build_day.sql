@@ -14,5 +14,11 @@ declare
   d date := (select x.day from history.days x where x.id = p_id);
   tz text := plants.tz(pl);
 begin
+  -- SOLAR-813 (2): days within 2 of it are checked again (history.check_queue): an inverter's new blocks
+  -- here make it count on them (history.block_gap). The lock waits for a check that is judging this
+  -- plant's days on the old blocks, so its marks land before this delete, not after it
+  perform pg_advisory_xact_lock(hashtext('history.minute_days'), hashtext(pl::text));
+  delete from history.minute_days m
+   where m.plant_id = pl and m.day_end > public.day_start_epoch_tz(d - 2, tz) and m.day_start < public.day_start_epoch_tz(d + 3, tz);
   return plants.blocks_build(pl, public.day_start_epoch_tz(d, tz), public.day_start_epoch_tz(d + 1, tz));
 end $function$;
