@@ -443,7 +443,8 @@
    "part": "system",
    "writers": [
     "supabase/schemas/functions/public/fn_run_end.sql",
-    "supabase/schemas/functions/public/fn_run_start.sql"
+    "supabase/schemas/functions/public/fn_run_start.sql",
+    "supabase/schemas/functions/public/job_check_costs.sql"
    ]
   },
   "private.gaps": {

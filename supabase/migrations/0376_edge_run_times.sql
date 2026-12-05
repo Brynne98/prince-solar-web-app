@@ -1,8 +1,9 @@
 -- SOLAR-794 C follow-up: the run time of background edge runs. pg_cron sees a job that calls an edge
 -- function end within 5 s (call_fn), while the function works on in the background; one that overlaps
 -- its next run, or never ends, was invisible.
---   private.fn_runs        one row per background run (serve, _shared/errors.ts): function, task, shard,
---                          start and end. Kept 2 days (trimmed by fn_run_end).
+--   private.fn_runs        one row per background run (serve, _shared/errors.ts): its id (made by the
+--                          run), function, task, shard, start and end. Kept 2 days (trimmed by
+--                          job_check_costs every 5 minutes, off the runs' own path).
 --   public.fn_run_start / fn_run_end   the run's marks, service_role only
 --   public.job_check_costs 'edge': per function and task, longest run, overlaps and hung runs (24 h)
 -- job-check judges them (judgeCosts edge-run:<fn>).
@@ -13,7 +14,7 @@ begin;
 set local lock_timeout = '5s';
 
 create table if not exists private.fn_runs (
-  id bigint generated always as identity primary key,
+  id uuid primary key,
   fn text not null,
   task text,
   shard int,
@@ -22,32 +23,33 @@ create table if not exists private.fn_runs (
   status int
 );
 create index if not exists fn_runs_started on private.fn_runs (started_at);
+create index if not exists fn_runs_key on private.fn_runs (fn, task, shard, started_at, id) include (ended_at);
 alter table private.fn_runs enable row level security;
 revoke all on private.fn_runs from public, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.fn_run_start(p_fn text, p_task text, p_shard integer)
- RETURNS bigint
- LANGUAGE sql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-  insert into private.fn_runs (fn, task, shard) values (left(p_fn, 60), left(p_task, 60), p_shard) returning id
-$function$;
-
-CREATE OR REPLACE FUNCTION public.fn_run_end(p_id bigint, p_status integer)
+CREATE OR REPLACE FUNCTION public.fn_run_start(p_id uuid, p_fn text, p_task text, p_shard integer)
  RETURNS void
  LANGUAGE sql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  update private.fn_runs set ended_at = now(), status = p_status where id = p_id and ended_at is null;
-  delete from private.fn_runs where started_at < now() - interval '2 days';
+  insert into private.fn_runs (id, fn, task, shard) values (p_id, left(p_fn, 60), left(p_task, 60), p_shard)
+  on conflict (id) do nothing
+$function$;
+
+CREATE OR REPLACE FUNCTION public.fn_run_end(p_id uuid, p_status integer)
+ RETURNS void
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  update private.fn_runs set ended_at = now(), status = p_status where id = p_id and ended_at is null
 $function$;
 
 CREATE OR REPLACE FUNCTION public.job_check_costs()
  RETURNS jsonb
  LANGUAGE plpgsql
- STABLE SECURITY DEFINER
+ SECURITY DEFINER
  SET search_path TO ''
 AS $function$
 declare
@@ -59,6 +61,8 @@ declare
   jobs jsonb;
   mid jsonb;
 begin
+  -- the background runs' log over 2 days (here, not on the runs' own path: SOLAR-794)
+  delete from private.fn_runs where started_at < now() - interval '2 days';
   -- pg_cron's log is on the live project only
   if to_regclass('cron.job_run_details') is not null then
     select coalesce(jsonb_agg(jsonb_build_object('job', j.jobname, 'schedule', j.schedule, 'runs', x.n, 'max_s', x.mx)
@@ -98,9 +102,11 @@ begin
                                        order by e.k), '[]')
                from (select r.fn || coalesce(':' || r.task, '') as k, count(*) as n,
                             round(max(extract(epoch from r.ended_at - r.started_at))::numeric, 1) as mx,
-                            count(*) filter (where r.prev_end > r.started_at) as ov,
+                            -- the first polls after links run side by side on purpose
+                            count(*) filter (where r.prev_end > r.started_at and r.task is distinct from 'kick') as ov,
                             count(*) filter (where r.ended_at is null and r.started_at < now() - interval '10 minutes') as hung
-                       from (select f.*, lag(coalesce(f.ended_at, 'infinity')) over (partition by f.fn, f.task, f.shard order by f.started_at) as prev_end
+                       from (select f.fn, f.task, f.started_at, f.ended_at,
+                                    lag(coalesce(f.ended_at, 'infinity')) over (partition by f.fn, f.task, f.shard order by f.started_at, f.id) as prev_end
                                from private.fn_runs f where f.started_at > now() - interval '24 hours') r
                       group by 1) e),
     'growth', (select jsonb_build_object(
@@ -115,9 +121,9 @@ begin
 end $function$;
 
 
-revoke all on function public.fn_run_start(text, text, integer) from public, anon, authenticated;
-grant execute on function public.fn_run_start(text, text, integer) to service_role;
-revoke all on function public.fn_run_end(bigint, integer) from public, anon, authenticated;
-grant execute on function public.fn_run_end(bigint, integer) to service_role;
+revoke all on function public.fn_run_start(uuid, text, text, integer) from public, anon, authenticated;
+grant execute on function public.fn_run_start(uuid, text, text, integer) to service_role;
+revoke all on function public.fn_run_end(uuid, integer) from public, anon, authenticated;
+grant execute on function public.fn_run_end(uuid, integer) to service_role;
 
 commit;

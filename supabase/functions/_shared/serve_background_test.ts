@@ -74,7 +74,7 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
     const m = u.match(/\/rest\/v1\/rpc\/(fn_run_start|fn_run_end)$/);
     if (u.startsWith(db) && m) {
       marks.push([m[1], JSON.parse(String(init?.body))]);
-      return new Response(m[1] === "fn_run_start" ? "42" : "null", { status: 200 });
+      return new Response("null", { status: m[1] === "fn_run_end" && !marks.some(([k]) => k === "fn_run_end" + "!") ? (marks.push(["fn_run_end!", null]), 503) : 200 });
     }
     if (u.startsWith(db)) return new Response("null", { status: 200 });
     return real(input, init);
@@ -84,7 +84,10 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
     const r = await real(`http://127.0.0.1:${server.addr.port}/`, { method: "POST", headers: fromServer, body: '{"task":"queue","shard":3}' });
     await r.body?.cancel();
     await new Promise((r) => setTimeout(r, 800));
-    assertEquals(marks, [["fn_run_start", { p_fn: "bg_marks", p_task: "queue", p_shard: 3 }], ["fn_run_end", { p_id: 42, p_status: 207 }]]);
+    // the end's first try answered 503: tried once more, with the id the start carried
+    const id = (marks[0][1] as { p_id: string }).p_id;
+    assertEquals(marks, [["fn_run_start", { p_id: id, p_fn: "bg_marks", p_task: "queue", p_shard: 3 }],
+                         ["fn_run_end", { p_id: id, p_status: 207 }], ["fn_run_end!", null], ["fn_run_end", { p_id: id, p_status: 207 }]]);
   } finally {
     globalThis.fetch = real;
     await server.shutdown();

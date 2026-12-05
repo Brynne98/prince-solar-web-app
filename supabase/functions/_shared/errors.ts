@@ -228,7 +228,9 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       const copy = new Request(req.url, { method: req.method, headers: req.headers, body });
       // its start and end (SOLAR-794): pg_cron sees the call end in 5 s, not the run (job-check edge-run)
-      const runId = runMark("fn_run_start", { p_fn: fn, ...taskOf(body) });
+      // the run's id is made here, so its end is marked even when the start's answer was lost
+      const runId = crypto.randomUUID();
+      const started = runMark("fn_run_start", { p_id: runId, p_fn: fn, ...taskOf(body) });
       let status = 0;
       const work = run(fn, handler, copy).then((res) => {
         status = res.status;
@@ -238,8 +240,10 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
         }
       }).catch((e) => console.error(`${fn}: background run threw:`, e instanceof Error ? e.message : e))   // reported in run()
         .finally(async () => {
-          const id = await runId;
-          await Promise.all([flushErrors(fn), id != null ? runMark("fn_run_end", { p_id: id, p_status: status }) : null]);
+          // after the start (a short run's end must not land first); tried twice: a lost end reads as hung
+          await started;
+          const end = { p_id: runId, p_status: status };
+          await Promise.all([flushErrors(fn), runMark("fn_run_end", end).then((ok) => ok || runMark("fn_run_end", end))]);
         });
       // on Supabase the runtime keeps the worker for it; under plain Deno (tests) the server keeps running
       (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work);
@@ -253,25 +257,27 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
   });
 }
 
-// a background run's task and shard, from its JSON body ({task, shard})
+// a background run's task and shard, from its JSON body ({task, shard}). A reader group called again
+// (recall) and a first poll after a link (account) are runs of their own kind, not the schedule's
 function taskOf(body: ArrayBuffer | undefined): { p_task: string | null; p_shard: number | null } {
   try {
     const b = JSON.parse(new TextDecoder().decode(body ?? new ArrayBuffer(0)) || "{}");
-    return { p_task: typeof b.task === "string" ? b.task : null, p_shard: Number.isInteger(b.shard) ? b.shard : null };
+    const task = typeof b.task === "string" ? b.task : b.recall != null ? "recall" : b.account != null ? "kick" : null;
+    return { p_task: task, p_shard: Number.isInteger(b.shard) ? b.shard : null };
   } catch { return { p_task: null, p_shard: null }; }
 }
-// a run mark (0376): the run goes on without it when the database doesn't answer within 2 s
-async function runMark(rpcName: string, args: Record<string, unknown>): Promise<number | null> {
+// a run mark (0376), true when the database took it; the run goes on without it after 2 s
+async function runMark(rpcName: string, args: Record<string, unknown>): Promise<boolean> {
   const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) return null;
+  if (!url || !key) return false;
   try {
     const r = await fetch(`${url}/rest/v1/rpc/${rpcName}`, {
       method: "POST", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(2000), body: JSON.stringify(args),
     });
-    const v = r.ok ? await r.json() : (await r.body?.cancel(), null);
-    return typeof v === "number" ? v : null;
-  } catch { return null; }
+    await r.body?.cancel();
+    return r.ok;
+  } catch { return false; }
 }
 
 async function run(fn: string, handler: (req: Request) => Response | Promise<Response>, req: Request): Promise<Response> {

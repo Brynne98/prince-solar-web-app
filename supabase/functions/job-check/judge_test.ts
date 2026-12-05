@@ -186,14 +186,15 @@ Deno.test("costs: what is not read or not yet kept keeps its state; a windowed s
   eq(pick(w, "run-time:billing-run")?.failing, true, "window first fire");
 });
 
-Deno.test("edge runs (0376): a hung run or more than EDGE_OVERLAPS overlaps fails; not read keeps the state", () => {
+Deno.test("edge runs (0376): more than EDGE_HUNG unended runs or EDGE_OVERLAPS overlaps fails; not read keeps the state", () => {
   const e = (o: Record<string, unknown>) => ({ fn: "plant-jobs:sync", runs: 1440, max_s: 3.2, overlaps: 0, hung: 0, ...o });
   const at = (x: unknown) => pick(judge({ ...base, costs: costs({ edge: [x] }) } as any), "edge-run:plant-jobs:sync");
   eq(at(e({}))?.failing, false, "healthy");
   eq(at(e({}))?.job, "plant-jobs", "job");
   eq(at(e({ overlaps: 2 }))?.failing, false, "two hiccups");
   eq(at(e({ overlaps: 3 }))?.failing, true, "too slow for its schedule");
-  eq(at(e({ hung: 1 }))?.failing, true, "never ended");
+  eq(at(e({ hung: 2 }))?.failing, false, "two ends lost");
+  eq(at(e({ hung: 3 }))?.failing, true, "never ended");
   const kept = judge({ ...base, costs: costs({ edge: null }), checks: { "edge-run:plant-jobs:sync": { failing: true, since: base.now } } } as any);
   eq(pick(kept, "edge-run:plant-jobs:sync"), undefined, "kept");
 });

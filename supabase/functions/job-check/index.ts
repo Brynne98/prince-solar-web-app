@@ -63,9 +63,10 @@ export const MIDNIGHT_RUN_S = 30;
 // a table that grew more than 3 times its usual day, and by more than 50 MB, in the last day
 export const GROWTH_TIMES = 3, GROWTH_MIN_BYTES = 50 * 1024 * 1024;
 const COST_CHECKS = /^(calls-per-inverter|run-time:|edge-run:|trend-lag|midnight-build|table-growth)/;
-// a background run that started while the one before it on the same shard was still going: more than
-// this in a day is a job too slow for its schedule; one is a hiccup
-export const EDGE_OVERLAPS = 2;
+// a background run that started while the one before it on the same shard was still going, or one that
+// never marked its end (a deploy or the platform cut it, or the mark was lost): more than this in a day
+// is a job too slow for its schedule or one that hangs; one or two are hiccups
+export const EDGE_OVERLAPS = 2, EDGE_HUNG = 2;
 // A check's email goes the next minute: one this late means error-alert or the email service is down.
 export const MAIL_STUCK_MS = 15 * 60_000;
 // more re-calls than this in an hour: the cause of the late starts is back (SOLAR-690)
@@ -259,10 +260,10 @@ export function judgeCosts(c: Costs, now: number): Verdict[] {
     out.push({ name: `run-time:${j.job}`, job: j.job, failing: j.max_s > limit,
                detail: { longest_s: j.max_s, limit_s: limit, runs: j.runs } });
   }
-  // a background edge run past its next start, or one that never ended (killed, hung)
+  // background edge runs past their next start, or that never ended (killed, hung)
   for (const e of c.edge ?? []) {
-    out.push({ name: `edge-run:${e.fn}`, job: e.fn.replace(/:.*/, ""), failing: e.hung > 0 || e.overlaps > EDGE_OVERLAPS,
-               detail: { runs: e.runs, longest_s: e.max_s, overlaps: e.overlaps, overlaps_allowed: EDGE_OVERLAPS, never_ended: e.hung } });
+    out.push({ name: `edge-run:${e.fn}`, job: e.fn.replace(/:.*/, ""), failing: e.hung > EDGE_HUNG || e.overlaps > EDGE_OVERLAPS,
+               detail: { runs: e.runs, longest_s: e.max_s, overlaps: e.overlaps, overlaps_allowed: EDGE_OVERLAPS, never_ended: e.hung, never_ended_allowed: EDGE_HUNG } });
   }
   // not read (null): the state stays
   out.push({ name: "trend-lag", job: "plant-now", failing: c.trend_lag_s == null ? null : c.trend_lag_s > TREND_LAG_S,

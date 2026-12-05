@@ -1,7 +1,7 @@
 CREATE OR REPLACE FUNCTION public.job_check_costs()
  RETURNS jsonb
  LANGUAGE plpgsql
- STABLE SECURITY DEFINER
+ SECURITY DEFINER
  SET search_path TO ''
 AS $function$
 declare
@@ -13,6 +13,8 @@ declare
   jobs jsonb;
   mid jsonb;
 begin
+  -- the background runs' log over 2 days (here, not on the runs' own path: SOLAR-794)
+  delete from private.fn_runs where started_at < now() - interval '2 days';
   -- pg_cron's log is on the live project only
   if to_regclass('cron.job_run_details') is not null then
     select coalesce(jsonb_agg(jsonb_build_object('job', j.jobname, 'schedule', j.schedule, 'runs', x.n, 'max_s', x.mx)
@@ -52,9 +54,11 @@ begin
                                        order by e.k), '[]')
                from (select r.fn || coalesce(':' || r.task, '') as k, count(*) as n,
                             round(max(extract(epoch from r.ended_at - r.started_at))::numeric, 1) as mx,
-                            count(*) filter (where r.prev_end > r.started_at) as ov,
+                            -- the first polls after links run side by side on purpose
+                            count(*) filter (where r.prev_end > r.started_at and r.task is distinct from 'kick') as ov,
                             count(*) filter (where r.ended_at is null and r.started_at < now() - interval '10 minutes') as hung
-                       from (select f.*, lag(coalesce(f.ended_at, 'infinity')) over (partition by f.fn, f.task, f.shard order by f.started_at) as prev_end
+                       from (select f.fn, f.task, f.started_at, f.ended_at,
+                                    lag(coalesce(f.ended_at, 'infinity')) over (partition by f.fn, f.task, f.shard order by f.started_at, f.id) as prev_end
                                from private.fn_runs f where f.started_at > now() - interval '24 hours') r
                       group by 1) e),
     'growth', (select jsonb_build_object(
