@@ -50,6 +50,8 @@ begin
     ('plan-link-names',     '51 4 * * *',         $c$select billing.plan_link_names_trim()$c$),
     -- SOLAR-790: each plant's inverter caps and its last two days of blocks, rebuilt from raw
     ('blocks-nightly',       '23 3 * * *',         $c$call plants.blocks_nightly()$c$),
+    -- each inverter's hold, worked out once an hour for every reader (SOLAR-790)
+    ('holds-hourly',         '47 * * * *',         $c$call private.holds_refresh_all()$c$),
     ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),
     -- the next minute's calls at 50 s, ahead of the round-minute crowd (SOLAR-711)
     ('reader',               '* * * * *',          $c$call private.reader_call_minute()$c$)

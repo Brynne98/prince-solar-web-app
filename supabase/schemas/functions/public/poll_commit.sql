@@ -90,11 +90,25 @@ begin
   -- the inverter list is saved, so a new plant's first minute counts all its inverters. A failed
   -- build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
   begin
+    -- an inverter whose hold is not learned yet (no row, or under 50 gaps and 10 minutes old), or
+    -- whose row is over 2 hours old (back after a silence the hourly job skipped), has it worked out
+    -- again first (SOLAR-790; the rest by the hourly job)
+    perform private.holds_refresh(x.plant_id)
+       from (select distinct r.plant_id from _rd r order by 1) x
+      -- the inverters in this save only: a replaced one that never reports again refreshes nothing
+      where exists (select 1 from _rd i
+                     where i.plant_id = x.plant_id
+                       and not exists (select 1 from plants.inverter_holds h
+                                        where h.plant_id = x.plant_id and h.sn = i.sn
+                                          and h.at > now() - case when h.live_n >= 50 then interval '2 hours' else interval '10 minutes' end));
+  exception when others then
+    raise warning 'holds_refresh failed: %', sqlerrm;
+  end;
+  begin
     perform plants.blocks_build(x.plant_id, x.lo, x.hi)
-       -- from 10 min back at least: a 5-minute logger's new upload can be timed in the block before
-       -- this read's
-       from (select r.plant_id, min(least(coalesce((select max(p.ts) from public.readings p
-                                                     where p.sn = r.sn and p.ts < r.ts and p.ts >= r.ts - 1800), r.ts), r.ts - 600)) as lo,
+       -- from 30 min back: an upload is timed by its device time up to 30 min before the read
+       -- (blocks_build), so a late one lands in a block that far back
+       from (select r.plant_id, min(r.ts - 1800) as lo,
                     max(r.ts) + 1 as hi
                from _rd r group by r.plant_id order by r.plant_id) x;
   exception when others then

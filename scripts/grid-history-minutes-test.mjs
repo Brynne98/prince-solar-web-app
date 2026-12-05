@@ -33,6 +33,8 @@ const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.readings where plant_id in (${P}, ${P} + 30); delete from public.inverter_history where plant_id between ${P} and ${P} + 30;
     delete from public.readings_5m where plant_id = ${P}; delete from public.inverter_history_5m where plant_id = ${P};
+    delete from plants.inverter_holds where plant_id between ${P} and ${P} + 30;
+    delete from public.readings where plant_id in (${P} + 28, ${P} + 29);
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -117,7 +119,9 @@ for (const c of PACES) {
   const samples = [];
   for (let t = a + 30; t < a + 86400; t += c * 60) if (t < a + 43200 || t >= a + 46800) samples.push(t);
   must(sql(`set session_replication_role = replica;
-    insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) select ${P} + ${c}, '${SN}-' || ${c}, t, 0 from unnest(array[${samples}]::bigint[]) t;`), 'pace');
+    insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) select ${P} + ${c}, '${SN}-' || ${c}, t, 0 from unnest(array[${samples}]::bigint[]) t;
+    -- as the hourly job stores it (SOLAR-790)
+    select private.holds_refresh(${P} + ${c}, ${a} + 86400);`), 'pace');
   const hold = Math.min(900, Math.max(120, Math.round(1.25 * c * 60)));
   let want = 0;
   for (let m = 0; m < 1440; m++) {
@@ -147,6 +151,33 @@ check(first === '60 60' && second === first, `live and history on one of two inv
 const offIn = (lo, hi) => Number(must(sql(`select count(*) from private.grid_minutes(${Q}, ${lo}, ${hi}) where not present`), 'midnight'));
 const before = offIn(e - 86400, e), after = offIn(e, e + 600), across = offIn(e - 600, e + 600);
 check(before === 1 && after === 5 && across === 6, `a sample at 23:59:30: ${before} Off minute before midnight, ${after} after, ${across} over both`);
+
+
+// 7. votes judged by their own inverter's freshness, before the newest is picked (SOLAR-790): a fast
+//    inverter's carried vote 630 s old has run out; a slow one's 660 s old still holds (hold 900 s)
+{
+  const R = P + 29, t = Math.floor(Date.now() / 60000) * 60 - 60;
+  const loc = (x) => `to_char(to_timestamp(${x}) at time zone '${TZ}', 'YYYY-MM-DD HH24:MI:SS')`;
+  must(sql(`set session_replication_role = replica;
+    insert into plants.inverter_holds (plant_id, sn, live_s, history_s, live_n) values (${R}, 'fast7', 120, 360, 60), (${R}, 'slow7', 900, 360, 60);
+    insert into public.readings (plant_id, sn, ts, grid_volt_v, device_time) values
+      (${R}, 'fast7', ${t}, 0, ${loc(t - 630)}), (${R}, 'slow7', ${t}, 230, ${loc(t - 660)});`), 'votes');
+  const got = must(sql(`select present || ' ' || (until - ${t}) from private.grid_minutes(${R}, ${t}, ${t} + 60)`), 'fresh votes');
+  check(got === 'true 300', `the slow inverter's fresh vote decides (On), held 960 s from its upload: ${got}`);
+}
+
+
+// 8. both inverters upload at T, the fast one 0 V, the slow one 230 V: On, held by the slow one's freshness
+{
+  const R = P + 28, t = Math.floor(Date.now() / 60000) * 60 - 60;
+  const loc = (x) => `to_char(to_timestamp(${x}) at time zone '${TZ}', 'YYYY-MM-DD HH24:MI:SS')`;
+  must(sql(`set session_replication_role = replica;
+    insert into plants.inverter_holds (plant_id, sn, live_s, history_s, live_n) values (${R}, 'fast8', 120, 360, 60), (${R}, 'slow8', 900, 360, 60);
+    insert into public.readings (plant_id, sn, ts, grid_volt_v, device_time) values
+      (${R}, 'fast8', ${t}, 0, ${loc(t - 60)}), (${R}, 'slow8', ${t}, 230, ${loc(t - 60)});`), 'votes 8');
+  const got = must(sql(`select present || ' ' || (until - ${t}) from private.grid_minutes(${R}, ${t}, ${t} + 60)`), 'until');
+  check(got === 'true 900', `the On vote's own freshness holds it (960 s from its upload): ${got}`);
+}
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

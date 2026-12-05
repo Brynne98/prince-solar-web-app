@@ -21,7 +21,8 @@ const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.readings where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 20; delete from public.readings_5m where plant_id = ${P};
     delete from public.agg_minute where plant_id = ${P};
-    delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 20;
+    delete from public.agg_5m where plant_id = ${P}; delete from plants.inverter_holds where plant_id between ${P} and ${P} + 20;
+    delete from public.plant_config where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 20;
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -74,7 +75,9 @@ for (const c of PACES) {
     -- the 21 h before: uploads at the same pace (marked carried, so they don't vote), for the hold's 50 gaps
     insert into public.readings (plant_id, sn, ts, status, batt_soc, carried, device_time)
     select ${q}, '${SN}-' || ${c}, t, 1, 50, true, to_char(to_timestamp(t) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
-      from generate_series(${s0} - 21 * 3600, ${s0} - 1, ${c * 60}) t;`), 'pace');
+      from generate_series(${s0} - 21 * 3600, ${s0} - 1, ${c * 60}) t;
+    -- as the hourly job stores it (SOLAR-790)
+    select private.holds_refresh(${q});`), 'pace');
   const rc = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${q}, 'charging');`), 'pace check'));
   check(rc.decided === true && rc.detected === 'discharging', `every ${c} min: ${JSON.stringify(rc.votes)} -> ${rc.detected || 'nothing'}`);
 }
