@@ -31,7 +31,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); i
 
 clean();
 made.push(...must(sql(`select 'readings_d' || to_char(d, 'YYYYMMDD') from (
-    select (now() at time zone 'UTC')::date - g as d from generate_series(-1, 1) g) x
+    select (now() at time zone 'UTC')::date - g as d from generate_series(-1, 2) g) x
   where private.ensure_day_partition('readings', d)`), 'day tables').split('\n').filter(Boolean));
 const now = Math.floor(Date.now() / 1000), t0 = now - 3 * 3600;
 must(sql(`
@@ -70,7 +70,11 @@ for (const c of PACES) {
     insert into public.plant_config (plant_id) values (${q});
     insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried, device_time)
     select ${q}, '${SN}-' || ${c}, t, 1, 20 + (t - ${s0}) / 300, -2000, 2000, false, to_char(to_timestamp(t) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
-      from generate_series(${s0}, ${now} - 60, ${c * 60}) t;`), 'pace');
+      from generate_series(${s0}, ${now} - 60, ${c * 60}) t;
+    -- the 21 h before: uploads at the same pace (marked carried, so they don't vote), for the hold's 50 gaps
+    insert into public.readings (plant_id, sn, ts, status, batt_soc, carried, device_time)
+    select ${q}, '${SN}-' || ${c}, t, 1, 50, true, to_char(to_timestamp(t) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+      from generate_series(${s0} - 21 * 3600, ${s0} - 1, ${c * 60}) t;`), 'pace');
   const rc = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${q}, 'charging');`), 'pace check'));
   check(rc.decided === true && rc.detected === 'discharging', `every ${c} min: ${JSON.stringify(rc.votes)} -> ${rc.detected || 'nothing'}`);
 }

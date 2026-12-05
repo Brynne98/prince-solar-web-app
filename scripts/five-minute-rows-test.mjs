@@ -9,6 +9,7 @@
 //   3. Equipment's inverter list: the newest reading is a minute with no strings row (a skipped
 //      upload); each inverter's strings of its last upload still show
 //   4. a 10-minute logger's strings 8 min old still show; 20 min old (over its hold) don't
+//   (readings carry impossible upload times, '2026-02-30' and '0000-00-00', one the newest: skipped, nothing throws)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +43,7 @@ if (now - t0 < 1800) { console.log('skip  under 30 min since local midnight: run
 // each pace's newest row, a minute or more ago
 const last = (c) => t0 + Math.floor((now - t0 - 60) / (c * 60)) * (c * 60);
 const nowMin = now - (now % 60);
-const h0 = t0 - 6 * 3600; // readings from 6 h before midnight, so each pace has its gaps to measure
+const h0 = t0 - 24 * 3600; // readings from a day before midnight, so each pace has its 50 gaps to measure
 must(sql(`
   set session_replication_role = replica; -- made-up plant: past the guard that drops rows of a plant nobody has
   insert into private.inverters (sn, plant_id) select '${SN}-' || c, ${P} from unnest(array[${PACES}]) c;
@@ -56,6 +57,14 @@ must(sql(`
   -- yesterday 10:00: one slot with 2 minutes, the next with all 5, all solar going to the home
   insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w)
   select ${t0} - 14 * 3600 + m * 60, ${P}, 1000, 1000, 0, 0 from unnest(array[0, 1, 5, 6, 7, 8, 9]) m;`), 'setup');
+
+// two older readings with an impossible upload time (they fit the pattern): skipped, nothing throws
+must(sql(`set session_replication_role = replica;
+  update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3600;
+  update public.readings set device_time = '0000-00-00 00:00:00' where plant_id = ${P} and sn = '${sn(5)}' and ts = ${nowMin} - 3540;
+  update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and sn = '${sn(2)}' and ts = ${nowMin};`), 'bad times');
+check(must(sql(`select coalesce(private.device_ts('2026-02-30 10:00:00')::text, 'null') || ' ' || coalesce(private.device_ts('0000-00-00 00:00:00')::text, 'null') || ' ' || private.device_ts('2026-12-05 01:02:03')`), 'device_ts')
+  === 'null null 2026-12-05 01:02:03', 'device_ts: impossible times are null, a real one reads');
 
 // 1. the string check, its own statement with the plant and zone put in (as string-health-read-test)
 const sh = body('public/api_string_health.sql').split('$function$')[1].trim().replace(/;$/, '')
@@ -78,6 +87,8 @@ const inv = body('public/api_inverters.sql').replace(/CREATE OR REPLACE FUNCTION
   .replace('public.my_plant(p_plant)', `${P}::bigint`);
 if (!inv.includes('pg_temp.inv785()') || !inv.includes(`${P}::bigint`)) { console.error('api_inverters changed shape: fix this test'); clean(); process.exit(1); }
 const listed = () => JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'inverter list').split('\n').at(-1));
+const two = listed().find((i) => i.sn === sn(2));
+check(two && two.readAt === null, `an impossible upload time on the newest reading: no readAt, nothing throws (${two && two.readAt})`);
 for (const i of listed()) {
   const st = i.pv.strings;
   check(st.length === 1 && st[0].power === 1200, `${i.sn}: strings shown ${nowMin - Math.max(...PACES.map((c) => i.sn === sn(c) ? last(c) : 0))} s after its last upload`);

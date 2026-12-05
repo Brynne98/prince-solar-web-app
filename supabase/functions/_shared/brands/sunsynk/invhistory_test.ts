@@ -103,8 +103,8 @@ Deno.test("SOLAR-785 samples every 1, 2, 5, 10 minutes hold to the next, at most
     assertEquals(after, Math.max(0, Math.ceil((last + Math.min(900, Math.max(120, Math.round(1.25 * c * 60))) - 59 - 43200) / 60)), `noon gap at every ${c} min`);
     assertEquals(m.slice(781, 1440).every((v) => v === 1000), true, `afternoon at every ${c} min`);
   }
-  // under 5 gaps to measure: toMinutes' 360 s
-  assertEquals(usualHold([{ t: 0, v: 1 }, { t: 600, v: 1 }]), 360);
+  // under 50 gaps to measure: toMinutes' 360 s
+  assertEquals(usualHold(Array.from({ length: 40 }, (_, i) => ({ t: i * 600, v: 1 }))), 360);
   // a jittery 1-minute logger (one gap in ten is 6 minutes, as on 1000000000047): held 7.5 minutes, not 2
   const jitter = [];
   for (let t = 0, i = 0; t < 86400; t += i++ % 10 === 9 ? 360 : 60) jitter.push({ t, v: 1 });

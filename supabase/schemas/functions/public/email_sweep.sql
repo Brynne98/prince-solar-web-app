@@ -157,9 +157,9 @@ begin
         join unnest(rd_plant, rd_at) as t(plant, at) on t.plant = s.plant_id
        cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
        where not s.stale and coalesce(s.new_ts, s.last_dev) <= w.since
-         and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(s.plant_id)) > s.last_dev
+         and not coalesce((select extract(epoch from max(private.device_ts(x.device_time)) at time zone plants.tz(s.plant_id)) > s.last_dev
                              from public.readings x where x.plant_id = s.plant_id and x.ts > w.since and x.ts > now_s - 4000
-                              and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
+                              and private.device_ts(x.device_time) is not null), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
          and not private.readings_said_elsewhere(s.plant_id)
@@ -186,9 +186,9 @@ begin
        cross join lateral (select s.stepped_ts - 3600 as since) w
        where not i.stale and coalesce(i.new_ts, i.last_dev) <= w.since
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
-         and not coalesce((select extract(epoch from max(x.device_time)::timestamp at time zone plants.tz(i.plant_id)) > i.last_dev
+         and not coalesce((select extract(epoch from max(private.device_ts(x.device_time)) at time zone plants.tz(i.plant_id)) > i.last_dev
                              from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since and x.ts > now_s - 4000
-                              and x.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), false)
+                              and private.device_ts(x.device_time) is not null), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          and not private.readings_said_elsewhere(i.plant_id)
          and not s.stale and coalesce(s.new_ts, s.last_dev) >= s.stepped_ts - 900

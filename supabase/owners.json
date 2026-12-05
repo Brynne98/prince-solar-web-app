@@ -294,11 +294,25 @@
     "supabase/schemas/functions/plants/unclaim.sql"
    ]
   },
+  "plants.day_checks": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/plants/day_check.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql"
+   ]
+  },
   "plants.day_energy": {
    "part": "state",
    "writers": [
     "supabase/schemas/functions/plants/day_energy_run.sql",
     "supabase/schemas/functions/plants/now_save.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql"
+   ]
+  },
+  "plants.inverter_5m": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/plants/blocks_build.sql",
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
@@ -344,6 +358,13 @@
     "supabase/schemas/functions/plants/purge.sql"
    ]
   },
+  "plants.plant_5m": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/plants/blocks_build.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql"
+   ]
+  },
   "plants.plants": {
    "part": "plants",
    "writers": [
@@ -351,6 +372,13 @@
     "supabase/schemas/functions/plants/plant_for.sql",
     "supabase/schemas/functions/plants/purge.sql",
     "supabase/schemas/functions/public/plant_config_seed.sql"
+   ]
+  },
+  "plants.string_5m": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/plants/blocks_build.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
   "private.admin_actions": {
@@ -455,7 +483,8 @@
   "private.job_checks": {
    "part": "system",
    "writers": [
-    "supabase/schemas/functions/public/job_check_save.sql"
+    "supabase/schemas/functions/public/job_check_save.sql",
+    "supabase/schemas/functions/plants/day_check.sql"
    ]
   },
   "private.jobs_lease": {

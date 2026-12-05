@@ -60,8 +60,7 @@ begin
              'soft', m.soft_ver, 'hmi', m.hmi_ver, 'commType', m.comm_type,
              -- when the inverter took this reading, epoch seconds; a 5-minute logger can be minutes behind (0075)
              -- guarded: one malformed device_time must not take the whole snapshot down with a cast error
-             'readAt', case when r.device_time ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                         then extract(epoch from (r.device_time::timestamp at time zone public.plant_tz(v_plant)))::bigint end,
+             'readAt', extract(epoch from (private.device_ts(r.device_time) at time zone public.plant_tz(v_plant)))::bigint,
              'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.is_today then r.pv_today_kwh end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, '[]'::jsonb),
                      -- inputs the inverter reports, wired or not (0061); the page shows the rest as unused
                      'stringSlots', m.string_slots),

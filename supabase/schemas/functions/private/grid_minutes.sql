@@ -18,8 +18,7 @@ AS $function$
   ),
   newest as (
     select v.ts, max(v.device_time) as dt,
-           case when max(v.device_time) ~ '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
-                then extract(epoch from (max(v.device_time)::timestamp at time zone plants.tz(p_plant)))::bigint end as at
+           extract(epoch from (private.device_ts(max(v.device_time)) at time zone plants.tz(p_plant)))::bigint as at
       from voters v group by v.ts
   ),
   ours as (
