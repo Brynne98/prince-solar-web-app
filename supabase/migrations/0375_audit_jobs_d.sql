@@ -1,84 +1,14 @@
--- SOLAR-794 (d): job timing, waste and retention.
--- now_save: the build that turns a plant's day waits for its own second of 00:00-00:05 (plant id
--- mod 300), so not every plant's new day is built in one minute; until then the answer stays
--- yesterday's, which the app shows as no figures for today yet (D2).
--- history.totals_queue + history-totals job: hourly at :11, each plant queued in its own first hour,
--- so yesterday's brand totals land ~00:11 at the plant (was 02:15 UTC, 04:15 in South Africa).
+-- SOLAR-794 (d): waste and retention.
 -- admin_snapshot_take: table sizes once an hour (tables_at), carried between.
 -- api_plant_states: only the status fields the plant menu reads, not every plant's figures.
--- private.retention_trim + retention-trim job (04:53 daily): finished messages and config changes
--- over 364 days, gap marks over 90 days. Billing events kept.
+-- private.retention_trim + plants.config_changes_trim + retention-trim job (04:53 daily): config
+-- changes over 364 days, gap marks over 90 days. The message tables and billing events are kept.
 -- Drops the grid-off job, private.grid_off_update(_all), public.grid_off and
 -- private.grid_off_progress: nothing read them (billing.has_history and history_delete_run named them).
--- Going back: the functions as 0373 left them; the tables and job from 0283 (their rows are gone).
+-- Going back: the functions as the migration before left them; the tables and job from 0283 (their rows are gone).
 
 begin;
 set local lock_timeout = '5s';
-
-CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare o plants.now; n plants.now; d date; turn timestamptz;
-begin
-  -- one build at a time per plant: the G3 counters count each minute once
-  perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
-  select * into o from plants.now where plant = p_plant;
-  -- a build stamped later is already saved (a job that took the lock first, though this save
-  -- began before it): build again at that moment, never back in time. The lock orders the builds,
-  -- and each reads what was saved before it took the lock, so this one sees all that one saw and
-  -- this save's own readings too; skipping lost them until the next build (SOLAR-716)
-  p_at := greatest(p_at, o.built_at);
-  -- the plant's day, worked out here and nowhere else in a build: after the lock and the line above,
-  -- as a save begun before midnight may be built after it (SOLAR-753)
-  d := (p_at at time zone plants.tz(p_plant))::date;
-  -- SOLAR-794: the build that turns the day waits for the plant's own second of 00:00-00:05, so not
-  -- every plant's new day is built in the same minute. Until then its answer stays yesterday's, which
-  -- the app already shows as no figures for today yet (D2); a reader's save in between changes nothing
-  turn := (d::timestamp at time zone plants.tz(p_plant)) + make_interval(secs => p_plant % 300);
-  if not p_full and o.plant is not null and o.answer->>'day' is distinct from d::text and p_at < turn then
-    update plants.now set due_at = turn where plant = p_plant;
-    return o.answer;
-  end if;
-  -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
-  -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
-  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row). The
-  -- job runs at 2-27/5 and 32-57/5 past the hour for at most 40 s, so it never holds it at a
-  -- plant's midnight in a zone on the hour or half hour
-  if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
-     and (select x.due and x.minutes from plants.past_days(p_plant, d - 1, p_at) x)
-     and pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text)) then
-    insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
-  end if;
-  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d);
-  insert into plants.now values (n.*)
-  on conflict (plant) do update set
-    answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,
-    grid_on_at = excluded.grid_on_at, grid_on_from = excluded.grid_on_from, grid_off_n = excluded.grid_off_n,
-    grid_seen_ts = excluded.grid_seen_ts, trends = excluded.trends, trends_at = excluded.trends_at, sums = excluded.sums,
-    flows = excluded.flows, base = excluded.base;
-  return n.answer;
-end $function$;
-
-CREATE OR REPLACE FUNCTION history.totals_queue(p_at timestamp with time zone DEFAULT now())
- RETURNS integer
- LANGUAGE sql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-  -- SOLAR-794: run every hour; each plant is queued in its own first hour (the job runs at :11, so
-  -- ~00:11 at the plant), so yesterday's brand totals land just after its midnight, not at 04:15
-  with ins as (
-    insert into history.totals as t (plant, full_sweep, due_at)
-    select r.plant, extract(dow from p_at at time zone plants.tz(r.plant)) = 0, p_at
-      from (select distinct plant from billing.reading_routes(p_at)) r
-     where extract(hour from p_at at time zone plants.tz(r.plant)) = 0
-    on conflict (plant) do update set full_sweep = t.full_sweep or excluded.full_sweep, due_at = least(t.due_at, excluded.due_at)
-    returning 1)
-  select count(*)::integer from ins
-$function$;
 
 CREATE OR REPLACE FUNCTION private.admin_snapshot_take()
  RETURNS void
@@ -208,17 +138,12 @@ $function$;
 CREATE OR REPLACE PROCEDURE private.retention_trim()
  LANGUAGE plpgsql
 AS $procedure$  -- no SET clause: a procedure with one cannot COMMIT
--- SOLAR-794: tables that grew for good, trimmed daily. Messages finished over 364 days ago (an
--- alert's email and its bell row; their msg.outbox and msg.push_sends rows go with them, by foreign
--- key), config changes over 364 days old, gap marks over 90 days old (only today's are read).
--- Billing events (billing.*) are kept. Each table gains a few thousand rows a year at most, so one
--- delete each, committed apart
+-- SOLAR-794: tables that grew for good, trimmed daily: config changes over 364 days old, gap marks
+-- over 90 days old (only today's are read). Not the message tables (public.email_queue, msg.outbox,
+-- msg.push_sends): their rows are the once-only keys (the history email) and the open alerts that a
+-- "back" email and push are paired with, at any age. Billing events (billing.*) are kept.
 begin
   if not private.jobs_on() then return; end if;   -- a restored copy deletes nothing (0339)
-  delete from public.email_queue q
-   where q.created_at < now() - interval '364 days' and q.status in ('sent', 'skipped', 'failed', 'outbox')
-     and not exists (select 1 from msg.outbox o where o.event_id = q.id and o.status = 'queued');
-  commit;
   perform plants.config_changes_trim();
   commit;
   delete from private.gaps g where g.to_ts < extract(epoch from now() - interval '90 days')::bigint;
@@ -406,8 +331,7 @@ begin
     ('history-check',        '6 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
     -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)
     ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
-    -- hourly; each plant in its own first hour, so ~00:11 at the plant (SOLAR-794)
-    ('history-totals',       '11 * * * *',         $c$select history.totals_queue()$c$),
+    ('history-totals',       '15 2 * * *',         $c$select history.totals_queue()$c$),
     ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
     ('history-delete',       '* * * * *',          $c$call private.history_delete_run()$c$),
     ('history-delete-slow',  '7-59/15 * * * *',    $c$call private.history_delete_check()$c$),
@@ -419,7 +343,7 @@ begin
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),
     -- SOLAR-757: error reports over 364 days
     ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
-    -- messages and config changes after a year, gap marks after 90 days (SOLAR-794)
+    -- config changes after a year, gap marks after 90 days (SOLAR-794)
     ('retention-trim',       '53 4 * * *',         $c$call private.retention_trim()$c$),
     -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
     ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),
@@ -447,7 +371,7 @@ drop function private.grid_off_update(bigint, bigint);
 drop table public.grid_off;
 drop table private.grid_off_progress;
 
--- the jobs (history-totals hourly, retention-trim, grid-off gone): run as postgres, where pg_cron is
+-- the jobs (retention-trim, grid-off gone): run as postgres, where pg_cron is
 do $$ begin
   if current_user = 'postgres' and exists (select 1 from pg_extension where extname = 'pg_cron') then
     perform private.schedule_jobs();

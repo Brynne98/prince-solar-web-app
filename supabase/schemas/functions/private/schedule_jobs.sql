@@ -31,8 +31,7 @@ begin
     ('history-check',        '6 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
     -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)
     ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
-    -- hourly; each plant in its own first hour, so ~00:11 at the plant (SOLAR-794)
-    ('history-totals',       '11 * * * *',         $c$select history.totals_queue()$c$),
+    ('history-totals',       '15 2 * * *',         $c$select history.totals_queue()$c$),
     ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
     ('history-delete',       '* * * * *',          $c$call private.history_delete_run()$c$),
     ('history-delete-slow',  '7-59/15 * * * *',    $c$call private.history_delete_check()$c$),
@@ -44,7 +43,7 @@ begin
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),
     -- SOLAR-757: error reports over 364 days
     ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
-    -- messages and config changes after a year, gap marks after 90 days (SOLAR-794)
+    -- config changes after a year, gap marks after 90 days (SOLAR-794)
     ('retention-trim',       '53 4 * * *',         $c$call private.retention_trim()$c$),
     -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
     ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),

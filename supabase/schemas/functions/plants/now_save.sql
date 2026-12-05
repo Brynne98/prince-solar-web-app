@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with t
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare o plants.now; n plants.now; d date; turn timestamptz;
+declare o plants.now; n plants.now; d date;
 begin
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
@@ -17,14 +17,6 @@ begin
   -- the plant's day, worked out here and nowhere else in a build: after the lock and the line above,
   -- as a save begun before midnight may be built after it (SOLAR-753)
   d := (p_at at time zone plants.tz(p_plant))::date;
-  -- SOLAR-794: the build that turns the day waits for the plant's own second of 00:00-00:05, so not
-  -- every plant's new day is built in the same minute. Until then its answer stays yesterday's, which
-  -- the app already shows as no figures for today yet (D2); a reader's save in between changes nothing
-  turn := (d::timestamp at time zone plants.tz(p_plant)) + make_interval(secs => p_plant % 300);
-  if not p_full and o.plant is not null and o.answer->>'day' is distinct from d::text and p_at < turn then
-    update plants.now set due_at = turn where plant = p_plant;
-    return o.answer;
-  end if;
   -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
   -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
   -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row). The
