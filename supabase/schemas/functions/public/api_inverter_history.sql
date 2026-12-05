@@ -7,9 +7,10 @@ AS $function$
   with pl as (select public.my_plant(p_plant) as id),
   pz as (select public.plant_tz((select id from pl)) as tz),
   d as (select coalesce(p_date, public.today_tz((select tz from pz))) as day),
-  -- the plant's day, 23 or 25 h long at a clock change (SOLAR-794)
+  -- the plant's day: 23 h at a clock change; a 25 h day keeps its first 24, the chart's 288 slots (SOLAR-794)
   lo as (select public.day_start_epoch_tz((select day from d), (select tz from pz)) as t0,
-                public.day_start_epoch_tz((select day from d) + 1, (select tz from pz)) as t1),
+                least(public.day_start_epoch_tz((select day from d) + 1, (select tz from pz)),
+                      public.day_start_epoch_tz((select day from d), (select tz from pz)) + 86400) as t1),
   raw as (
     select t.sn, ((t.ts - (select t0 from lo)) / 300)::int as bkt, t.ts, t.ac_c, t.dc_c, t.vac_v, t.fac_hz, t.grid_fac_hz
       from public.inverter_history t, lo
@@ -63,6 +64,6 @@ AS $function$
                      'ac', x.ac, 'dc', x.dc, 'vmin', x.vmin, 'vmax', x.vmax, 'v', x.v,
                      'fmin', x.fmin, 'fmax', x.fmax, 'gmin', x.gmin, 'gmax', x.gmax,
                      'outOff', x.fmin < 10 or x.vmin < 50) order by g.i)
-                     from generate_series(0, ((select (t1 - t0) / 300 from lo) - 1)::int) g(i) left join b x on x.sn = s.sn and x.bkt = g.i)
+                     from generate_series(0, 287) g(i) left join b x on x.sn = s.sn and x.bkt = g.i)
       ) order by s.alias) from sns s), '[]'::jsonb))
 $function$;

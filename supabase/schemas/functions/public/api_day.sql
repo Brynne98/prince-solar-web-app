@@ -30,7 +30,7 @@ AS $function$
   )
   , fr as materialized (select public.day_row((select id from pl), (select day from d)) as f)
   select jsonb_build_object('date', (select day from d)::text, 'figures', (select f from fr))
-         || case when (select f from fr) is null and (select c from n) > 0
+         || case when (select f from fr) is null and (select c from n) > 0 and (select day from d) < public.today_tz((select tz from pz))
                  then jsonb_strip_nulls(jsonb_build_object('flows', public.day_flows((select id from pl), (select day from d))))
                  else '{}' end
          || case when (select c from n) = 0 then jsonb_build_object('approx', true)

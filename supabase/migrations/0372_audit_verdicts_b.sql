@@ -4,12 +4,12 @@
 -- api_inverter_history: each inverter's last temperature and the reading over its limit (temp),
 -- the limits (hot, plants.inv_hot: AC 60 C, DC 75 C; were the app's EQ_HOT_AC/DC), each bucket's
 -- output off (outOff: 0 Hz or under 50 V; was the app's outageRuns), and the plant's day from
--- day_start_epoch_tz (was +86400, SOLAR-794 item 11).
+-- day_start_epoch_tz (was +86400, SOLAR-794 item 11; a 25 h day keeps its first 24 h, the chart's 288 slots).
 -- now_build: hasBattery in the answer (was the app's fallback on a live charge).
 -- public.day_flows / api_day flows: a past day with no row, its flows from plants.day_flows_raw (was
 -- the app's dayFlows, a second copy of the rule).
 -- admin_snapshot_take: sending from plants.now lastTs, not a read of agg_minute per plant.
--- Going back: the functions as 0370 left them; drop the three new ones.
+-- Going back: the functions as 0371 left them; drop the three new ones.
 
 begin;
 set local lock_timeout = '5s';
@@ -189,9 +189,10 @@ AS $function$
   with pl as (select public.my_plant(p_plant) as id),
   pz as (select public.plant_tz((select id from pl)) as tz),
   d as (select coalesce(p_date, public.today_tz((select tz from pz))) as day),
-  -- the plant's day, 23 or 25 h long at a clock change (SOLAR-794)
+  -- the plant's day: 23 h at a clock change; a 25 h day keeps its first 24, the chart's 288 slots (SOLAR-794)
   lo as (select public.day_start_epoch_tz((select day from d), (select tz from pz)) as t0,
-                public.day_start_epoch_tz((select day from d) + 1, (select tz from pz)) as t1),
+                least(public.day_start_epoch_tz((select day from d) + 1, (select tz from pz)),
+                      public.day_start_epoch_tz((select day from d), (select tz from pz)) + 86400) as t1),
   raw as (
     select t.sn, ((t.ts - (select t0 from lo)) / 300)::int as bkt, t.ts, t.ac_c, t.dc_c, t.vac_v, t.fac_hz, t.grid_fac_hz
       from public.inverter_history t, lo
@@ -245,7 +246,7 @@ AS $function$
                      'ac', x.ac, 'dc', x.dc, 'vmin', x.vmin, 'vmax', x.vmax, 'v', x.v,
                      'fmin', x.fmin, 'fmax', x.fmax, 'gmin', x.gmin, 'gmax', x.gmax,
                      'outOff', x.fmin < 10 or x.vmin < 50) order by g.i)
-                     from generate_series(0, ((select (t1 - t0) / 300 from lo) - 1)::int) g(i) left join b x on x.sn = s.sn and x.bkt = g.i)
+                     from generate_series(0, 287) g(i) left join b x on x.sn = s.sn and x.bkt = g.i)
       ) order by s.alias) from sns s), '[]'::jsonb))
 $function$;
 
@@ -589,7 +590,7 @@ begin
     -- setting; not decided, once a charge reads (a home with none read as a dead battery at 0 W,
     -- SOLAR-348); null before any reading (the box stays, SOLAR-623)
     'hasBattery', case when c.has_battery is not null then c.has_battery
-                       when coalesce(live, o.answer->'live') is null then null
+                       when coalesce(live, o.answer->'live')->>'ts' is null then null   -- a stored 'null' too
                        else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end,
     'today', today,
     'trends', n.trends,
@@ -604,21 +605,25 @@ end $function$;
 
 CREATE OR REPLACE FUNCTION public.day_flows(p_plant bigint, p_day date)
  RETURNS jsonb
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
+declare
+  id bigint := public.my_plant(p_plant);
+  f double precision[];
+begin
   -- SOLAR-794: a past day with no day row (before the plant's history): its seven flows from its
   -- 5-minute readings, the one rule (plants.day_flows_raw; was the app's dayFlows). Only for the
-  -- caller's own plants (public.my_plant); null for today or a day with no readings
-  select jsonb_build_object('pvHome', round(f[1]::numeric, 4), 'pvBatt', round(f[2]::numeric, 4), 'pvGrid', round(f[3]::numeric, 4),
+  -- caller's own plants (public.my_plant); null for today or a day with no readings. plpgsql, so
+  -- the day is read once
+  if id is null or p_day >= (now() at time zone plants.tz(id))::date then return null; end if;
+  f := plants.day_flows_raw(id, p_day);
+  if f is null then return null; end if;
+  return jsonb_build_object('pvHome', round(f[1]::numeric, 4), 'pvBatt', round(f[2]::numeric, 4), 'pvGrid', round(f[3]::numeric, 4),
            'battHome', round(f[4]::numeric, 4), 'battGrid', round(f[5]::numeric, 4),
-           'gridHome', round(f[6]::numeric, 4), 'gridBatt', round(f[7]::numeric, 4))
-    from (select plants.day_flows_raw(x.id, p_day) as f
-            from (select public.my_plant(p_plant) as id) x
-           where p_day < (now() at time zone plants.tz(x.id))::date) y
-   where f is not null
-$function$;
+           'gridHome', round(f[6]::numeric, 4), 'gridBatt', round(f[7]::numeric, 4));
+end $function$;
 
 CREATE OR REPLACE FUNCTION public.api_day(p_date date DEFAULT NULL::date, p_plant bigint DEFAULT NULL::bigint)
  RETURNS jsonb
@@ -652,7 +657,7 @@ AS $function$
   )
   , fr as materialized (select public.day_row((select id from pl), (select day from d)) as f)
   select jsonb_build_object('date', (select day from d)::text, 'figures', (select f from fr))
-         || case when (select f from fr) is null and (select c from n) > 0
+         || case when (select f from fr) is null and (select c from n) > 0 and (select day from d) < public.today_tz((select tz from pz))
                  then jsonb_strip_nulls(jsonb_build_object('flows', public.day_flows((select id from pl), (select day from d))))
                  else '{}' end
          || case when (select c from n) = 0 then jsonb_build_object('approx', true)
