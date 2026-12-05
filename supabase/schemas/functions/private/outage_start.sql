@@ -9,23 +9,25 @@ declare
   -- (email_plant_apply) and the bell (grid_notice_data). p_seen: a minute the grid was seen Off.
   -- since: the first Off minute after the last On, at or before p_seen; from: that last On, when it
   -- is over 3 min before since (the minutes between are not known: "went off between"). Null when
-  -- no grid minute is known. Read from p_after (now_build's last On), else the plant's last On
-  -- before p_seen (plants.now), else 2 days back; when no On is found there (late Off minutes
-  -- covered it), read again from 2 days back.
-  back bigint := p_seen - 172800;
-  lo bigint := coalesce(p_after, (select n.grid_on_at from plants.now n
-                                    where n.plant = p_plant and n.grid_on_at between 1 and p_seen), back);
-  on_ts bigint; off_ts bigint; k bigint;
+  -- no grid minute is known. The last On is looked for from p_after (now_build's last On), else the
+  -- plant's last On before p_seen (plants.now), else a day back; with none there, a day further back
+  -- each time (grid_minutes reads old 5-minute rows a day at a time), until a day with no minute.
+  hint bigint := coalesce(nullif(p_after, 0), (select n.grid_on_at from plants.now n
+                                                 where n.plant = p_plant and n.grid_on_at between 1 and p_seen));
+  lo bigint := least(coalesce(hint, p_seen), p_seen - 86400);
+  hi bigint := p_seen + 1;
+  on_ts bigint; off_ts bigint; k bigint; any_k boolean := false;
 begin
   loop
-    with m as (select g.ts, g.present from private.grid_minutes(p_plant, lo, p_seen) g),
-    o as (select max(m.ts) filter (where m.present) as on_ts, count(*) as k from m)
-    select o.on_ts, o.k, (select min(m.ts) from m where not m.present and m.ts > coalesce(o.on_ts, -1))
-      into on_ts, k, off_ts from o;
-    exit when on_ts is not null or lo <= back;
-    lo := back;
+    select max(g.ts) filter (where g.present), count(*) into on_ts, k
+      from private.grid_minutes(p_plant, lo, hi) g;
+    any_k := any_k or k > 0;
+    exit when on_ts is not null or k = 0;
+    hi := lo; lo := lo - 86400;
   end loop;
-  if k = 0 then return null; end if;
+  if not any_k then return null; end if;
+  select min(g.ts) into off_ts
+    from private.grid_minutes(p_plant, coalesce(on_ts + 1, hi), p_seen + 1) g where not g.present;
   return jsonb_build_object('since', coalesce(off_ts, p_seen))
       || case when on_ts is not null and coalesce(off_ts, p_seen) - on_ts > 180
               then jsonb_build_object('from', on_ts) else '{}'::jsonb end;

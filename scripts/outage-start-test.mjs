@@ -68,6 +68,16 @@ check(Number(fromOn) === T0 - 180, `3b. from Live's saved last On (10:00, now Of
 const early = must(sql(`select private.outage_start(${P + 1}, ${T0 + 30})->>'since'`), 'seen early');
 check(Number(early) === T0 + 30, `3c. seen at 10:00:30: no Off minute after it is taken (${early})`);
 
+// an outage over a day long: the last On is found a day further back, by every reader
+const LONG = T0 - 90000;
+must(sql(`set session_replication_role = replica;
+  insert into public.readings (plant_id, sn, ts, grid_volt_v, device_time)
+  select ${P + 5}, 'os5', t, case when t <= ${LONG} then 230 else 0 end,
+         to_char(to_timestamp(t) at time zone '${TZ}', 'YYYY-MM-DD HH24:MI:SS')
+    from generate_series(${LONG - 3600}, ${SEEN}, 60) t;`), 'long outage');
+const r5 = three(P + 5);
+check(same(r5, LONG + 60, undefined), `3d. Off for over a day: since the minute after the last On a day and more back, everywhere (${show(r5)})`);
+
 const r4 = three(P + 4);
 const kept = JSON.stringify(r4.bell) === JSON.stringify({ since: SEEN });
 check(r4.alert === null && kept, `4. no grid minute: outage_start null, bell keeps the notice (${show(r4)})`);

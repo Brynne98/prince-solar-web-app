@@ -44,7 +44,7 @@ begin
           s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
         end if;
       elsif s.grid_off_key is not null then
-        perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || s.grid_since,
+        perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || split_part(s.grid_off_key, ':', 3),  -- SOLAR-816: its own outage's
           jsonb_build_object('since', coalesce((private.outage_start(p_plant, s.grid_since)->>'since')::bigint, s.grid_since),  -- SOLAR-816
                              'at', s.grid_run_start), s.grid_off_key);
         s.grid_off_key := null;
