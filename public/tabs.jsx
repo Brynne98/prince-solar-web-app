@@ -7,11 +7,11 @@
 import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
-import { changeWords } from '../supabase/functions/_shared/figures.ts';
+import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
@@ -321,9 +321,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // today on a plant with no grid reads 0 (D3, the server's: plants.now_build, SOLAR-799)
   const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = fig?.imp ?? null, pExp = fig?.exp ?? null;
   // Independence = 1 - imported / home, 0 to 100%, once home is above 0; Saved = (home -
-  // imported) x rate, no export income (D3). Both the server's (SOLAR-715).
-  const pSuff = fig?.independence != null ? Math.round(fig.independence) : null;
-  const pSaved = rate > 0 ? fig?.saved ?? null : null;
+  // imported) x rate, no export income (D3); none with no rate. Both the server's (SOLAR-715), as
+  // shown (SOLAR-807)
+  const pSaved = fig?.saved ?? null;
   // Show an Exported tile when this plant sells (a feed-in rate is set, or it has exported)
   // Only plants paid for export get an Exported tile. Every grid-tied inverter leaks a
   // few Wh of backflow, so a non-zero counter alone is not a sign the site sells.
@@ -336,7 +336,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // says why (SOLAR-713).
   const tr = fig?.trend || null;
   const pick = (k) => (!tr ? null : tr.none ? NO_TREND : tr[k] || null);
-  const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = rate > 0 ? pick('saved') : null;
+  const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = pick('saved');
   const cmpVs = { today: 'vs yesterday', week: 'vs last week', month: 'vs last month', year: 'vs last year' }[period];
   // the (?)'s second line (SOLAR-713): when the trend compares with and the figure then, both
   // the server's (trends are worked out every 5 minutes, the figures every minute), or why
@@ -347,28 +347,29 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // Lifetime: from the inverters' own counters, the words the Solar, Home and Grid Lifetime tiles
   // use; from the day rows, from when (SOLAR-795)
   const life = (key) => period !== 'lifetime' ? null : counted(pf, key) ? OWN_TOTAL : lifetimeStart(pf.since);
-  const nGen = note(tGen, kwh) || life('pv'), nCon = note(tCon, kwh) || life('load'), nImp = note(tImp, kwh) || life('imp'), nSaved = note(tSaved, fmtRandSmart);
-  const nSuff = note(tSuff, (v) => Math.round(v) + '%');
+  const nGen = note(tGen, kwh) || life('pv'), nCon = note(tCon, kwh) || life('load'), nImp = note(tImp, kwh) || life('imp'), nSaved = note(tSaved, fmtMoneySmart);
+  const nSuff = note(tSuff, (v) => pctParts(v).join(''));
 
-  // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309)
+  // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309). Their
+  // energy figures share the period's one unit, the server's (fig.unit, plants.shown_unit)
   const strip = (
     <div className="today-strip" data-today={period === 'today' || undefined}>
-      <MiniStat loading={pending} label="Made" value={fmtEnergyParts(pPv)} color={CC.pv} trend={tGen} trendVs={cmpVs} trendNote={nGen}
+      <MiniStat loading={pending} label="Made" value={fmtEnergyParts(pPv, fig?.unit)} color={CC.pv} trend={tGen} trendVs={cmpVs} trendNote={nGen}
         info={OV_INFO.made} />
-      <MiniStat loading={pending} label="Home" value={fmtEnergyParts(pLoad)} color={CC.load} trend={tCon} trendInvert trendVs={cmpVs} trendNote={nCon}
+      <MiniStat loading={pending} label="Home" value={fmtEnergyParts(pLoad, fig?.unit)} color={CC.load} trend={tCon} trendInvert trendVs={cmpVs} trendNote={nCon}
         info={OV_INFO.home} />
-      <MiniStat loading={pending} label="Independence" value={pSuff != null ? [pSuff, '%'] : '—'} color={CC.soc} trend={tSuff} trendVs={cmpVs} trendNote={nSuff}
+      <MiniStat loading={pending} label="Independence" value={pctParts(fig?.independence)} color={CC.soc} trend={tSuff} trendVs={cmpVs} trendNote={nSuff}
         info={OV_INFO.suff} />
-      {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
+      {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp, fig?.unit)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
         info={OV_INFO.imp} />}
       {!showImp && <MiniStat loading={pending} label="Grid" value="Off" color={CC.grid}
         info={OV_INFO.grid} />}
       {/* after Imported, the order Power flow uses */}
-      {showExport && <MiniStat loading={pending} label="Exported" value={fmtEnergyParts(pExp)} color={CC.grid}
+      {showExport && <MiniStat loading={pending} label="Exported" value={fmtEnergyParts(pExp, fig?.unit)} color={CC.grid}
         info={OV_INFO.exp} />}
       <MiniStat loading={pending} label="Saved" color="var(--money)"
-        value={rate > 0 && pSaved != null ? fmtRandSmart(pSaved) : '—'}
-        trend={tSaved} trendDeltaFmt={fmtRandSmart} trendVs={cmpVs} trendNote={nSaved}
+        value={fmtMoneySmart(pSaved)}
+        trend={tSaved} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nSaved}
         // no rate yet: the line under the dash opens Settings on Tariff
         sub={!(rate > 0) ? <button type="button" className="mini-link" onClick={() => onOpenSettings('tariff')}>{RATE_ASK}</button> : undefined}
         info={OV_INFO.saved} />
@@ -490,7 +491,7 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
 
 
 // Two kWh figures with one unit when they share it ("6.0 of 12.0 kWh"), each its own when one
-// passes 1,000 kWh ("600.0 kWh of 1.20 MWh")
+// passes 10,000 kWh ("600.0 kWh of 12.0 MWh")
 function kwhPair(a, b, sep) {
   const [x, u] = fmtEnergyParts(a), [y, v] = fmtEnergyParts(b);
   return (u === v || !u ? x : x + ' ' + u) + sep + y + (v ? ' ' + v : '');
@@ -768,20 +769,12 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
     if (sel) {
       // energy between the two times: ∫ power dt, + and − kept apart
       const [a, b] = sel;
-      let pos = 0, neg = 0;
-      for (let i = a; i <= b; i++) {
-        const val = v(i); if (val == null) continue;
-        const nx = points[i + 1], dt = (nx && nx.t > points[i].t ? nx.t - points[i].t : 5) / 60;
-        if (val > 0) pos += val / 1000 * dt; else neg += -val / 1000 * dt;
-      }
-      const mins = points[b].t - points[a].t;
-      const dur = mins >= 60 ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m` : `${mins}m`;
+      const [pos, neg] = rangeKwh(points, a, b, p => p[field]);
       tip = (
-        <div className="chart-range">
-          <div className="cr-head"><span className="tip-time">{HM(points[a].t)} – {HM(points[b].t)} · {dur}</span><button className="cr-x" onClick={() => setSel(null)} aria-label="Clear">×</button></div>
-          <TipRow color={color} label={sums[0]}>{pos.toFixed(2)} kWh</TipRow>
-          {sums[1] && <TipRow color={color} label={sums[1]}>{neg.toFixed(2)} kWh</TipRow>}
-        </div>
+        <RangeTip t0={points[a].t} t1={points[b].t} onClear={() => setSel(null)}>
+          <TipRow color={color} label={sums[0]}>{fmtKwh(pos)}</TipRow>
+          {sums[1] && <TipRow color={color} label={sums[1]}>{fmtKwh(neg)}</TipRow>}
+        </RangeTip>
       );
     } else if (hp != null && !drag) {
       tip = (
@@ -1161,12 +1154,12 @@ function GridTab(props) {
   const today = periodFigs(props.snap).today, used = today?.load ?? null;
   if ((props.snap.features || {}).hasGrid === false) {
     // today's independence: the server's (100% with no grid, plants.now_build, SOLAR-799)
-    const selfSuff = today?.independence != null ? Math.round(today.independence) : null;
+    const [selfSuff, pct] = pctParts(today?.independence);
     return (
       <div className="stack">
         <div className="trio">
           <StatTile label="GRID" value="Off" unit="" accent={CC.grid} sub="Not connected" />
-          <StatTile label="INDEPENDENCE" value={selfSuff ?? '—'} unit={selfSuff != null ? '%' : ''} accent={CC.soc} sub={NBSP} />
+          <StatTile label="INDEPENDENCE" value={selfSuff} unit={pct} accent={CC.soc} sub={NBSP} />
           <StatTile label="USED TODAY" value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
         </div>
         <Card>

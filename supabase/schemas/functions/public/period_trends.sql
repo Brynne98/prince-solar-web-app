@@ -5,15 +5,12 @@ CREATE OR REPLACE FUNCTION public.period_trends(p_plant bigint, p_from date, p_t
  SET search_path TO ''
 AS $function$
   -- SOLAR-793: the one trend of finished days, for the app's week, month and year (plants.now_figures)
-  -- and the emails: null unless every day of both spans has readings: figures, and some solar or use
-  -- (a day of zeros is a vendor's filler for a day with none; a house always uses something)
+  -- and the emails: null unless every day of both spans has readings (plants.days_read)
   select case when r.c = p_to - p_from + 1 and r.p = p_prev_to - p_prev_from + 1 and r.c > 0 and r.p > 0
               then plants.figure_trends(array[c.pv, c.load, c.imp], array[p.pv, p.load, p.imp],
                      (select g.tariff_import from public.plant_cfg(p_plant) g)) end
     from plants.period_figures(p_plant, p_from, p_to) c, plants.period_figures(p_plant, p_prev_from, p_prev_to) p,
-         (select count(*) filter (where e.day between p_from and p_to) as c,
-                 count(*) filter (where e.day between p_prev_from and p_prev_to) as p
-            from plants.day_energy e
-           where e.plant_id = p_plant and (e.day between p_from and p_to or e.day between p_prev_from and p_prev_to)
-             and e.pv is not null and (e.pv > 0 or e.load > 0)) r
+         -- days with readings (plants.days_read, SOLAR-807)
+         (select (select count(*) from plants.days_read(p_plant, p_from, p_to)) as c,
+                 (select count(*) from plants.days_read(p_plant, p_prev_from, p_prev_to)) as p) r
 $function$;

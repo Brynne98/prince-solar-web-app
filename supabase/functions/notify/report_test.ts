@@ -20,11 +20,20 @@ let trends: Record<string, unknown> = {
   const answer = (data: unknown) => Promise.resolve({ data, error: null });
   switch (fn) {
     case "plant_link": return answer({ linked_at: "2026-11-12T11:06:28Z", plant_name: "Home" });
-    case "plant_days": return answer(rows.filter((r) => r.period >= a.p_from && r.period <= a.p_to));
+    case "plant_days": {
+      const days = rows.filter((r) => r.period >= a.p_from && r.period <= a.p_to);
+      if (!a.p_months) return answer(days);
+      // a row a month, its days summed (as the server)
+      const by = new Map<string, number>();
+      for (const r of days) by.set(r.period.slice(0, 7) + "-01", (by.get(r.period.slice(0, 7) + "-01") ?? 0) + r.pv_kwh);
+      return answer([...by].map(([period, pv_kwh]) => ({ period, pv_kwh, load_kwh: null, imp_kwh: null })));
+    }
     case "period_figures": {
       spans.push(`${a.p_from}..${a.p_to}`);
       const n = rows.filter((r) => r.period >= a.p_from && r.period <= a.p_to).length;
-      return answer({ made_kwh: 10 * n, home_kwh: 8 * n, import_kwh: n, independence_pct: 87.5, saved_rand: rate ? 5 : null });
+      return answer({ made_kwh: 10 * n, home_kwh: 8 * n, import_kwh: n, independence_pct: 87.5, saved_rand: rate ? 5 : null,
+        currency: "ZAR", best_day: n ? { day: a.p_from, kwh: 10 } : null, busiest_day: n ? { day: a.p_from, kwh: 8 } : null,
+        day_avg_kwh: n ? 10 : null, month_avg_kwh: n ? 300 : null });
     }
     case "period_trends": {
       // as the server: none unless every day of both spans has readings (SOLAR-793)
@@ -32,7 +41,6 @@ let trends: Record<string, unknown> = {
       const all = (f: string, t: string) => days(f, Math.round((Date.parse(t) - Date.parse(f)) / 86400e3) + 1).every((d) => rows.some((r) => r.period === d && (r.pv_kwh > 0 || r.load_kwh > 0)));
       return answer(all(a.p_from, a.p_to) && all(a.p_prev_from, a.p_prev_to) ? trends : null);
     }
-    case "plant_cfg": return answer([{ tariff_import: rate }]);
     case "plant_now_get": return answer({ grid: { kind: "grid" } });
   }
   throw new Error(`unexpected rpc ${fn}`);
@@ -88,16 +96,16 @@ Deno.test("the changes are the server's, as the app shows them (SOLAR-729)", asy
   eq(line("Independence").includes("vs October"), false, `Independence 100% both: ${line("Independence")}`);
 });
 
-Deno.test("worded as the app's badge: a decimal under 1%, kWh as the badge rounds it (SOLAR-729)", async () => {
+Deno.test("worded as the app's badge: a decimal under 1%, kWh as every kWh figure (SOLAR-729, SOLAR-794)", async () => {
   trends = { pv: { as: "pct", pct: -0.5, delta: -1, prev: 200 }, load: { as: "delta", pct: null, delta: 10.4, prev: 0 },
-             imp: { as: "pct", pct: 0.04, delta: 0.1, prev: 2500 }, independence: { as: "pct", pct: -3, prev: 90 }, saved: null };
+             imp: { as: "pct", pct: 0.04, delta: 0.1, prev: 2500 }, independence: { as: "pct", pct: -3, dp: 1, prev: 90 }, saved: null };
   const m = await build(row("report_month", "2026-12-01"));
   if (!m) throw new Error("no email");
   const line = (label: string) => m.text.split("\n").find((l) => l.startsWith(label + ":")) ?? "";
   eq(line("Made").includes("↓ 0.5% vs October"), true, `Made: ${line("Made")}`);
-  eq(line("Home").includes("↑ 10 kWh vs October"), true, `Home: ${line("Home")}`);
+  eq(line("Home").includes("↑ 10.4 kWh vs October"), true, `Home: ${line("Home")}`);
   eq(line("Imported").includes("→ 0% vs October"), true, `Imported: ${line("Imported")}`);
-  eq(line("Independence").includes("↓ 3% vs October"), true, `Independence: ${line("Independence")}`);
+  eq(line("Independence").includes("↓ 3.0% vs October"), true, `Independence: ${line("Independence")}`);
 });
 
 Deno.test("Saved's % is the server's, also with the same rand both times (SOLAR-754)", async () => {
@@ -117,4 +125,14 @@ Deno.test("Saved's % is the server's, also with the same rand both times (SOLAR-
   eq(tiny.includes("→ 0% vs October"), true, `Est. saved, under 0.05%: ${tiny}`);
   eq((await saved({ as: "pct", pct: 0, delta: 0, prev: 500, kwh: 0 })).includes("vs October"), false, "Est. saved, flat");
   rate = 0;
+});
+
+Deno.test("a year report's chart: each month's days summed by the server, its average the server's (SOLAR-807)", async () => {
+  rows = [...days("2026-10-01", 31), ...days("2026-11-01", 30)].map(day);
+  trends = { pv: null, load: null, imp: null, independence: null, saved: null };
+  const y = await build(row("report_year", "2027-01-05"));
+  if (!y) throw new Error("no email");
+  eq(y.text.includes("O 310.0 kWh"), true, `October summed:\n${y.text}`);
+  eq(y.text.includes("N 300.0 kWh"), true, "November summed");
+  eq(y.html.includes("Average 300.0 kWh a month"), true, "the server's average");
 });

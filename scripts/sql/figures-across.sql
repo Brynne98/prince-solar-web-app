@@ -1,7 +1,7 @@
 -- SOLAR-794 A: one fixture, what each place a figure is shown reads for it. Not run on its own:
 -- scripts/figures-across.mjs runs it after the helpers at the top of plant-state-journey-tests.sql, in
 -- one transaction it rolls back, and compares the lines it prints (label TAB json).
--- Plants of 1, 2 and 3 inverters, at R3.20/kWh. D is today at the plant (or a day or two back, below). Minutes on D-4, D-2 and
+-- Plants of 1, 2 and 3 inverters, at R3.20/kWh (the 3-inverter one at R0.50: saved from R1,000 to R9,999). D is today at the plant (or a day or two back, below). Minutes on D-4, D-2 and
 -- D-1, none on D-3 (a part month); the brand's day rows for D-70 to D-11 (25 kWh solar, 60 kWh home,
 -- 5 kWh bought a day: over 1,000 kWh and R10,000 together). Also the brand's month rows two and
 -- three months back with no day rows under them (audit item 3, SOLAR-790). Each day: 1,000 W of solar for 261 minutes from 08:00 (4.35 kWh, a rounding
@@ -75,7 +75,7 @@ begin
     p := pg_temp.plant('across' || k, 'Across');
     perform pg_temp.inv(p, 'A' || p || '-' || g) from generate_series(1, k) g;
     set local session_replication_role = replica;   -- the setting without its trigger's build at the real clock
-    update public.plant_config set tariff_import = 3.2 where plant_id = p;
+    update public.plant_config set tariff_import = case k when 3 then 0.5 else 3.2 end where plant_id = p;
     set local session_replication_role = origin;
     perform pg_temp.brand_days(p, d - 70, d - 11);
     perform pg_temp.days(p);
