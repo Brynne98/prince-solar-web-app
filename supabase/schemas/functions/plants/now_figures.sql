@@ -8,10 +8,13 @@ AS $function$
 -- plants.now_base (p_base, whose day is the answer's), today from plants.now_build's minute sums
 -- (p_today: answer.today; p_raw: its pv, load, imp unrounded, for today's trend, as the matching slice is).
 -- Saved and independence: plants.day_ratios only, from the kWh as shown (SOLAR-729).
---   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence
---   lifetime.own  the Lifetime tiles' 6 totals: the inverters' own lifetime counters (p_life,
---           plants.inverter_counters), since each was installed; absent when one has none. The rest
---           of lifetime (Where it went) stays the day and month rows it can split (SOLAR-789)
+--   today, week, month, year, lifetime  pv, load, imp, exp, chg, dischg, flows, saved, independence,
+--           trend (D4 below; null when none was worked out). The one set every screen reads (SOLAR-795).
+--           today is null before the day's first reading.
+--   lifetime  each of the 6 totals is the inverters' own lifetime counter (p_life,
+--           plants.inverter_counters, since each was installed) where every inverter has one, else
+--           the day and month rows; saved and independence from those (SOLAR-795). counted: the
+--           totals from the counters. Its flows stay the rows they split (SOLAR-789)
 --   days    the last 30 days, today last: [date, 6 totals, 7 flows, measured]
 --   trends  D4 (p_trends: the ones worked out before, kept between 5-minute ticks). kWh in place of
 --           % at 200% or more.
@@ -96,12 +99,17 @@ begin
 
   -- today as now_build has it; each period its finished days plus today. A month with no day rows
   -- yet (a fresh link) counts the larger of the brand's month row and today (mrow)
-  out := jsonb_build_object('today', t, 'trends', trs, 'since', b->'since');
+  -- trends: kept by now_build between 5-minute ticks (its p_trends); the answer carries each in its period
+  out := jsonb_build_object('today', case when t is not null then t || jsonb_build_object('trend', trs->'today') end,
+                            'trends', trs, 'since', b->'since');
   foreach k in array array['week', 'month', 'year', 'lifetime'] loop
     x := array(select (b->'tot'->k->>(i - 1))::float8
                       + case when k <> 'week' and i <= 6 and b->'mrow' <> 'null'
                              then greatest((b->'mrow'->>(i - 1))::float8, coalesce(td[i], 0)) else coalesce(td[i], 0) end
                  from generate_series(1, 13) i);
+    if k = 'lifetime' and p_life is not null then
+      x := array(select coalesce(case when i <= 6 then p_life[i] end, x[i]) from generate_series(1, 13) i);
+    end if;
     select * into r from plants.day_ratios(x[2], x[3], rate);
     out := out || jsonb_build_object(k, jsonb_build_object(
       'pv', round(x[1]::numeric, 4), 'load', round(x[2]::numeric, 4), 'imp', round(x[3]::numeric, 4),
@@ -110,13 +118,11 @@ begin
       'flows', jsonb_build_object(
         'pvHome', round(x[7]::numeric, 4), 'pvBatt', round(x[8]::numeric, 4), 'pvGrid', round(x[9]::numeric, 4),
         'battHome', round(x[10]::numeric, 4), 'battGrid', round(x[11]::numeric, 4),
-        'gridHome', round(x[12]::numeric, 4), 'gridBatt', round(x[13]::numeric, 4))));
+        'gridHome', round(x[12]::numeric, 4), 'gridBatt', round(x[13]::numeric, 4)),
+      'trend', trs->k));
   end loop;
-  if p_life is not null then
-    out := jsonb_set(out, '{lifetime,own}', jsonb_build_object(
-      'pv', round(p_life[1]::numeric, 4), 'load', round(p_life[2]::numeric, 4), 'imp', round(p_life[3]::numeric, 4),
-      'exp', round(p_life[4]::numeric, 4), 'chg', round(p_life[5]::numeric, 4), 'dischg', round(p_life[6]::numeric, 4)));
-  end if;
+  out := jsonb_set(out, '{lifetime,counted}', coalesce((select jsonb_agg(f.k order by f.i)
+    from unnest(array['pv', 'load', 'imp', 'exp', 'chg', 'dischg']) with ordinality f(k, i) where p_life[f.i] is not null), '[]'::jsonb));
   -- the 30 days' bars: the 29 before and today (0 before its first reading, as Power flow's Today)
   out := out || jsonb_build_object('days', (b->'days') || jsonb_build_array(
     jsonb_build_array(d) || coalesce((select jsonb_agg(round(coalesce(td[i], 0)::numeric, 4) order by i) from generate_series(1, 13) i), '[]'::jsonb)

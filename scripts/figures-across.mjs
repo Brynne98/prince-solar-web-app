@@ -6,7 +6,12 @@
 // compared: "R12.3k" and "R12,300" are one figure, "R12.3k" and "R12,400" are not.
 //   yesterday   the app's today at 23:59:59, the app's day row after midnight, the emails' day and
 //               span of one day, and the export's minutes summed
-//   week, month, year, lifetime   the app's period after midnight against the emails' span to yesterday
+//   week, month, year   the app's period after midnight against the emails' span to yesterday
+//   lifetime    the app's after midnight against the inverters' own counters, each where every
+//               inverter has one, else the emails' span from the first day (the emails show no
+//               lifetime; SOLAR-795)
+//   screens     both answers drawn on Overview, Solar, Home and Grid, every period: each screen
+//               shows the answer's figure, so a screen reading any other source fails (SOLAR-795)
 // --months: also a month the plant has only as the brand's month row, which the emails' span does not
 // count yet (audit item 3): off until SOLAR-790 makes the two one fallback, then on in test:state.
 // Admin shows no energy or money figure today: a function of its that reads one fails here, so it
@@ -18,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO, psql } from './local-db.mjs';
+import { browser, closeApp, drawTab, loadApp } from './app-modules.mjs';
 
 // figures.ts as an ES module (this package is CommonJS, so a .ts here would load as one)
 const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'figures-across-')), 'figures.mts');
@@ -48,6 +54,29 @@ const mail = (e) => e && { pv: kwh(e.made_kwh), load: kwh(e.home_kwh), imp: kwh(
 const kwhOnly = (o) => o && { pv: o.pv, load: o.load, imp: o.imp };
 
 let bad = 0, n = 0, big = { kwh: false, money: false };
+
+// SOLAR-795: an answer as each screen shows it. Overview's cards for each period, and the Solar, Home
+// and Grid tiles, against the answer's own figure in the screens' text.
+browser();
+const ui = await loadApp();
+const TILE = { today: 'TODAY', week: 'THIS WEEK', month: 'THIS MONTH', year: 'THIS YEAR', lifetime: 'LIFETIME' };
+const word = (v) => (Array.isArray(v) ? v.join('') : v);
+function screens(who, ans, rate) {
+  const snap = { state: ans, aggregate: ui.aggregate(ans), config: { tariffImport: rate, timezone: ans.tz }, features: { hasBattery: true, hasGrid: true },
+    updated: new Date(ans.at * 1000), lastReading: ans.lastTs ? new Date(ans.lastTs * 1000) : null, sync: null, inverters: [] };
+  const tiles = Object.fromEntries([['pv', ui.SolarTab], ['load', ui.HomeTab], ['imp', ui.GridTab]].map(([k, T]) =>
+    [k, Object.fromEntries(drawTab(T, snap).filter((e) => e.props.label && 'accent' in e.props).map(({ props: p }) => [p.label, p.value + p.unit]))]));
+  for (const [period, label] of Object.entries(TILE)) {
+    const f = ans.figures?.[period];
+    const cards = Object.fromEntries(drawTab(ui.LiveTab, snap, period).filter((e) => e.type === ui.MiniStat).map(({ props: p }) => [p.label, word(p.value)]));
+    const e = (v) => word(ui.fmtEnergyParts(v ?? null));
+    same(`${who}, ${period} on the screens`, {
+      answer: { pv: e(f?.pv), load: e(f?.load), imp: e(f?.imp), independence: f?.independence == null ? '—' : Math.round(f.independence) + '%', saved: f?.saved == null ? '—' : ui.fmtRandSmart(f.saved) },
+      Overview: { pv: cards.Made, load: cards.Home, imp: cards.Imported, independence: cards.Independence, saved: cards.Saved },
+      'Solar, Home, Grid': { pv: tiles.pv[label], load: tiles.load[label], imp: tiles.imp[label], independence: cards.Independence, saved: cards.Saved },
+    });
+  }
+}
 const same = (what, places) => {
   n++;
   const [first, ...rest] = Object.entries(places);
@@ -74,22 +103,32 @@ plants.forEach((pl, i) => {
   }
   if (late.day !== y) { bad++; console.error(`${who}: the 23:59:59 build is on ${late.day}, not ${y}`); }
   same(`${who}, yesterday`, {
-    'app today at 23:59:59': app(late.today),
+    'app today at 23:59:59': app(late.figures?.today),
     'emails, the day': mail(email.yesterday),
   });
   same(`${who}, yesterday's kWh`, {
-    'app today at 23:59:59': kwhOnly(app(late.today)),
+    'app today at 23:59:59': kwhOnly(app(late.figures?.today)),
     'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
     'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
     export: { pv: kwh(sums.pv), load: kwh(sums.load), imp: kwh(sums.imp) },
   });
   for (const k of ['week', 'month', 'year', 'lifetime']) {
     const a = app(mid.figures?.[k]);
-    same(`${who}, ${k}`, { 'app after midnight': a, 'emails, to yesterday': mail(email[k]) });
+    if (k !== 'lifetime') same(`${who}, ${k}`, { 'app after midnight': a, 'emails, to yesterday': mail(email[k]) });
     if (a?.pv >= 1000) big.kwh = true;
     if (a?.saved >= 10000) big.money = true;
   }
+  const rows = mail(email.lifetime), c = email.counters || [];
+  if (c.some((v) => v != null)) big.counters = true;
+  if (c.some((v) => v == null) && c.some((v) => v != null)) big.mixed = true;
+  same(`${who}, lifetime`, {
+    'app after midnight': kwhOnly(app(mid.figures?.lifetime)),
+    'counters, else the rows': { pv: c[0] != null ? kwh(c[0]) : rows.pv, load: c[1] != null ? kwh(c[1]) : rows.load, imp: c[2] != null ? kwh(c[2]) : rows.imp },
+  });
+  for (const [when, ans] of [['23:59:59', late], ['midnight', mid]]) screens(`${who} at ${when}`, ans, email.rate);
 });
+if (!big.counters) { bad++; console.error('no plant with lifetime counters: the fixture lost that case'); }
+if (!big.mixed) { bad++; console.error('no lifetime with one total from the rows beside counters: the fixture lost that case'); }
 // the fixture's own cases, so a change to it can't quietly drop one
 if (!big.kwh) { bad++; console.error('no figure of 1,000 kWh or more: the fixture lost that case'); }
 if (!big.money) { bad++; console.error('no figure of R10,000 or more: the fixture lost that case'); }
@@ -103,4 +142,5 @@ for (const s of fs.readdirSync(path.join(REPO, ADMIN))) for (const f of fs.readd
   }
 }
 console.log(`${n} figure groups on 3 plants (1, 2, 3 inverters): ${bad ? bad + ' different' : 'the same in the app, emails and export; admin shows none'}`);
+await closeApp();
 process.exit(bad ? 1 : 0);

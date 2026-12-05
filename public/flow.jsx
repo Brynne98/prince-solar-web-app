@@ -32,7 +32,7 @@ function flowAlpha(color, a) {
   return `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
 }
 
-function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting }) {
+function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
   const C = COLORS, T = COLORS_TEXT;
@@ -85,19 +85,19 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
   const sunOut = sunToHome + sunToBatt + gridExport;
   const sunScale = sunOut > agg.pvNow ? agg.pvNow / sunOut : 1;
 
-  // Today's figures, in a column of their own on desktop and under a rule on a phone. Every
-  // row always shows, 0 until the day's figures arrive, so no box changes shape (SOLAR-707 R2, R3).
+  // Today's figures (day: periodFigs' today), in a column of their own on desktop and under a rule
+  // on a phone. Every row always shows, 0 until the day's figures arrive, so no box changes shape (SOLAR-707 R2, R3).
   const today = (...rows) => rows.map(([k, v]) => [k, v ?? 0]);
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow, icon: 'sun',
       split: [['Home', C.load, sunToHome * sunScale, T.load], ['Battery', C.batt, sunToBatt * sunScale, T.batt], ['Grid', C.grid, gridExport * sunScale, T.grid]],
-      today: today(['Made', agg.pvToday]) },
+      today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
     bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: agg.battPower,
       icon: 'battery', soc: agg.battSoc, reverse: charging, state: battState, charge: agg.battSoc,
-      today: today(['Charged', agg.battChgToday], ['Discharged', agg.battDischgToday]) },
+      today: today(['Charged', day?.chg], ['Discharged', day?.dischg]) },
     // flows both ways: an export runs the animation back towards the grid (SOLAR-41); the
     // watts print with no sign, the state word says which way (SOLAR-791)
     grid: hasGrid && { key: 'grid', label: 'Grid', color: C.grid, w: gridExport > 0 ? gridExport : gridImport,
@@ -108,10 +108,10 @@ function PowerFlow({ agg, inverters, total, battInfo, onBattInfo, typicalSoc, ty
       // since the grid may be off (SOLAR-417)
       state: gridOff ? null : gridWord(gridImport - gridExport) || (gridKnown ? 'On, not in use' : 'Not known yet'),
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
-      today: today(['Imported', agg.gridFromToday], ['Exported', agg.gridToToday]) },
+      today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow, icon: 'home',
       split: [['Solar', C.pv, solarIn, T.pv], ['Battery', C.batt, battIn, T.batt], ['Grid', C.grid, gridIn, T.grid]],
-      today: today(['Used', agg.loadToday]) },
+      today: today(['Used', day?.load]) },
   };
   // A silent plant: each box shows a dash, with no state, share, charge (nor the battery
   // icon's fill) or grid chip, and no line runs: none of it is known now. Today's figures

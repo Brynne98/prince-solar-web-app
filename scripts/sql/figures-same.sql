@@ -111,7 +111,7 @@ begin
     jsonb_build_object('answer', o.answer - 'dayRev', 'newRev', rev is distinct from o.answer->>'dayRev', 'due', o.due_at, 'built', o.built_at,
       'first', o.first_read, 'g', jsonb_build_array(o.grid_on_at, o.grid_on_from, o.grid_off_n, o.grid_seen_ts), 'trends_at', o.trends_at,
       'sums', (select jsonb_object_agg(s.key, coalesce(nullif(s.value, 'null'), '0')) from jsonb_each(o.sums - 'sign') s),
-      'flows', case when o.answer->'today' <> 'null' then coalesce(nullif(o.flows->'f', '[]'), '[0, 0, 0, 0, 0, 0, 0]') end, 'tr', o.base->'tr',
+      'flows', case when o.answer->'figures'->'today' <> 'null' then coalesce(nullif(o.flows->'f', '[]'), '[0, 0, 0, 0, 0, 0, 0]') end, 'tr', o.base->'tr',
       'since', o.base->'since', 'mrow', o.base->'mrow',
       'rows', (select jsonb_agg(to_jsonb(e) - 'built_at' - 'sign_at' - 'src_synced' - 'src_refill' || jsonb_build_object('sign', e.sign_at is not null, 'refill', e.src_refill is not null) order by e.day)
                  from plants.day_energy e where e.plant_id = p)));

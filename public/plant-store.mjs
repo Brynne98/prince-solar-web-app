@@ -32,7 +32,7 @@ const WHAT = {
   states: { states: 1, now: 1 },
 };
 // The answer has no today yet and the plant is sending: its figures are on their way (SOLAR-348)
-export const todayBehind = (st) => st.today == null && (st.status === 'live' || st.status === 'delayed');
+export const todayBehind = (st) => st.figures?.today == null && (st.status === 'live' || st.status === 'delayed');
 const join = (a, b) => {
   const o = { ...a };
   for (const k in b) o[k] = a[k] || b[k];

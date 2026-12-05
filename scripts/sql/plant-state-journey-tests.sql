@@ -468,26 +468,26 @@ begin
   s := pg_temp.st(p, d0 + 5);
   perform pg_temp.ok('D1 the plant''s own day', s->>'day' = public.today_tz('Africa/Johannesburg')::text, s->>'day');
   perform pg_temp.ok('D1 the next midnight is sent', (s->>'nextMidnight')::bigint = d0 + 86400, s->>'nextMidnight');
-  perform pg_temp.ok('D2 at midnight today''s figures are a dash, not yesterday''s', s->'today' = 'null', s->>'today');
+  perform pg_temp.ok('D2 at midnight today''s figures are a dash, not yesterday''s', s->'figures'->'today' = 'null', s->'figures'->>'today');
   perform pg_temp.ok('D2 the answer is due again at the next midnight at the latest', (select due_at from plants.now where plant = p) <= pg_temp.at(d0 + 86400));
   -- from minute 1, the minute data: 60 minutes of 6 kW made, 3 kW home, 1 kW bought
   for i in 0 .. 59 loop perform pg_temp.am(p, d0 + 6 * 3600 + i * 60, 6000, 3000, 1000); end loop;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('D3 solar from the minute data', (s->'today'->>'pv')::numeric = 6, s->>'today');
-  perform pg_temp.ok('D3 home from the minute data', (s->'today'->>'load')::numeric = 3, s->>'today');
-  perform pg_temp.ok('D3 imported from the minute data', (s->'today'->>'imp')::numeric = 1, s->>'today');
-  perform pg_temp.ok('D3 saved = (home - imported) x rate, no export income', (s->'today'->>'saved')::numeric = 4, s->>'today');
-  perform pg_temp.ok('D3 independence = 1 - imported / home, a whole %', (s->'today'->>'independence')::numeric = 67, s->>'today');
+  perform pg_temp.ok('D3 solar from the minute data', (s->'figures'->'today'->>'pv')::numeric = 6, s->'figures'->>'today');
+  perform pg_temp.ok('D3 home from the minute data', (s->'figures'->'today'->>'load')::numeric = 3, s->'figures'->>'today');
+  perform pg_temp.ok('D3 imported from the minute data', (s->'figures'->'today'->>'imp')::numeric = 1, s->'figures'->>'today');
+  perform pg_temp.ok('D3 saved = (home - imported) x rate, no export income', (s->'figures'->'today'->>'saved')::numeric = 4, s->'figures'->>'today');
+  perform pg_temp.ok('D3 independence = 1 - imported / home, a whole %', (s->'figures'->'today'->>'independence')::numeric = 67, s->'figures'->>'today');
 end $$;
 do $$
 declare p bigint := pg_temp.plant('990705017'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; i int;
 begin
   perform pg_temp.am(p, d0 + 60, 0, 0, 0);
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('D3 independence shown only once home is above 0', s->'today'->'independence' = 'null', s->>'today');
+  perform pg_temp.ok('D3 independence shown only once home is above 0', s->'figures'->'today'->'independence' = 'null', s->'figures'->>'today');
   for i in 1 .. 60 loop perform pg_temp.am(p, t - 60 * i, 0, 600, 900); end loop;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('D3 independence kept between 0 and 100%', (s->'today'->>'independence')::numeric = 0, s->>'today');
+  perform pg_temp.ok('D3 independence kept between 0 and 100%', (s->'figures'->'today'->>'independence')::numeric = 0, s->'figures'->>'today');
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -506,22 +506,22 @@ begin
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1500, 500, 0 from generate_series(d0, d0 + 43200, 60) m;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('D4 under 90% of yesterday''s minutes: No data for yesterday', (s->'trends'->'today'->>'none')::boolean, s->>'trends');
+  perform pg_temp.ok('D4 under 90% of yesterday''s minutes: No data for yesterday', (s->'figures'->'today'->'trend'->>'none')::boolean, s->'figures'->'today'->>'trend');
   -- the missing fifth filled: 100%
   insert into public.readings (plant_id, sn, ts, device_time, status)
   select p, 'T1', m, pg_temp.dt(m), 1 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 = 0;
   update plants.now set trends_at = null where plant = p;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('D4 today against yesterday up to the same minute, in %', (s->'trends'->'today'->'pv'->>'pct')::numeric = 50
-    and s->'trends'->'today'->'pv'->>'as' = 'pct', s->>'trends');
-  perform pg_temp.ok('D4 Independence as % too', s->'trends'->'today'->'independence'->>'as' = 'pct', s->>'trends');
+  perform pg_temp.ok('D4 today against yesterday up to the same minute, in %', (s->'figures'->'today'->'trend'->'pv'->>'pct')::numeric = 50
+    and s->'figures'->'today'->'trend'->'pv'->>'as' = 'pct', s->'figures'->'today'->>'trend');
+  perform pg_temp.ok('D4 Independence as % too', s->'figures'->'today'->'trend'->'independence'->>'as' = 'pct', s->'figures'->'today'->>'trend');
   -- 200% or more: kWh
   update public.agg_minute set pv_w = 4000 where plant_id = p and ts >= d0;
   -- today's part of a trend is the cards' today (SOLAR-715), summed again as a refill would
   update plants.now set trends_at = null, sums = null where plant = p;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('D4 kWh in place of % at 200% or more', s->'trends'->'today'->'pv'->>'as' = 'delta', s->>'trends');
-  perform pg_temp.ok('D4 sent with the figures, in the one answer', s ? 'today' and s ? 'trends');
+  perform pg_temp.ok('D4 kWh in place of % at 200% or more', s->'figures'->'today'->'trend'->'pv'->>'as' = 'delta', s->'figures'->'today'->>'trend');
+  perform pg_temp.ok('D4 sent with the figures, in the one answer', s->'figures'->'today' ? 'trend');
 end $$;
 
 -- SOLAR-729: today's ratios from the kWh as sent: 0.049 kWh goes out as 0.05 and prints 0.1, so
@@ -533,8 +533,8 @@ begin
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 1000, 49 from generate_series(t - 3600, t - 60, 60) m;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('SOLAR-729 today''s independence from the kWh as sent', (s->'today'->>'imp')::numeric = 0.05
-    and (s->'today'->>'load')::numeric = 1 and (s->'today'->>'independence')::numeric = 90, s->>'today');
+  perform pg_temp.ok('SOLAR-729 today''s independence from the kWh as sent', (s->'figures'->'today'->>'imp')::numeric = 0.05
+    and (s->'figures'->'today'->>'load')::numeric = 1 and (s->'figures'->'today'->>'independence')::numeric = 90, s->'figures'->>'today');
 end $$;
 
 -- SOLAR-729: figures and trends from the values as shown. 538820 on 1 Dec: yesterday nothing
@@ -552,12 +552,12 @@ begin
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 500, case when m < d0 + 720 then 150 else 0 end from generate_series(d0, d0 + 43200, 60) m;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('SOLAR-729 Imported 0.0 kWh is Independence 100%', (s->'today'->>'imp')::numeric < 0.05
-    and (s->'today'->>'imp')::numeric > 0 and (s->'today'->>'independence')::numeric = 100, s->>'today');
-  perform pg_temp.ok('SOLAR-729 0.0 against 0.0 kWh imported is flat', (s->'trends'->'today'->'imp'->>'delta')::numeric = 0
-    and (s->'trends'->'today'->'imp'->>'pct')::numeric = 0, s->'trends'->>'today');
-  perform pg_temp.ok('SOLAR-729 100% against 100% is flat', (s->'trends'->'today'->'independence'->>'pct')::numeric = 0
-    and (s->'trends'->'today'->'independence'->>'prev')::numeric = 100, s->'trends'->>'today');
+  perform pg_temp.ok('SOLAR-729 Imported 0.0 kWh is Independence 100%', (s->'figures'->'today'->>'imp')::numeric < 0.05
+    and (s->'figures'->'today'->>'imp')::numeric > 0 and (s->'figures'->'today'->>'independence')::numeric = 100, s->'figures'->>'today');
+  perform pg_temp.ok('SOLAR-729 0.0 against 0.0 kWh imported is flat', (s->'figures'->'today'->'trend'->'imp'->>'delta')::numeric = 0
+    and (s->'figures'->'today'->'trend'->'imp'->>'pct')::numeric = 0, s->'figures'->'today'->>'trend');
+  perform pg_temp.ok('SOLAR-729 100% against 100% is flat', (s->'figures'->'today'->'trend'->'independence'->>'pct')::numeric = 0
+    and (s->'figures'->'today'->'trend'->'independence'->>'prev')::numeric = 100, s->'figures'->'today'->>'trend');
   perform pg_temp.ok('SOLAR-729 saved from the shown kWh, as printed', (plants.day_ratios(6, 0.06, 2)).saved = 12
     and (plants.day_ratios(20000, 0, 1)).saved = 20000 and (plants.day_ratios(10040, 0, 1)).saved = 10000);
   perform pg_temp.ok('SOLAR-729 independence a whole %', (plants.day_ratios(3, 1, null)).independence = 67);
@@ -691,7 +691,7 @@ begin
   union all
   select p, m, 5000, 51300.0 / 12.0166667, 0 from generate_series((select d0 from tz), (select d0 from tz) + 43200, 60) m;
   update plants.now set trends_at = null, sums = null where plant = p;
-  t := pg_temp.st(p, pg_temp.noon())->'trends'->'today';
+  t := pg_temp.st(p, pg_temp.noon())->'figures'->'today'->'trend';
   perform pg_temp.ok('SOLAR-754 the app: 37.5% on both', (t->'load'->>'pct')::numeric = 37.5 and (t->'saved'->>'pct')::numeric = 37.5
     and (t->'saved'->>'prev')::numeric = 127, t::text);
 end $$;
@@ -1041,12 +1041,12 @@ begin
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
   select q, m, 800, 500, 200, -100, 'poller' from generate_series(d0 + 21600, t, 60) m;
   s := pg_temp.st(q, t);
-  perform pg_temp.ok('SOLAR-715 today''s flows in the answer', (s->'today'->'flows'->>'pvHome')::numeric > 0
-    and (s->'today'->'flows'->>'pvHome')::numeric + (s->'today'->'flows'->>'battHome')::numeric + (s->'today'->'flows'->>'gridHome')::numeric
-        <= (s->'today'->>'load')::numeric + 0.01
-    and (s->'today'->'flows'->>'pvBatt')::numeric <= (s->'today'->>'chg')::numeric + 0.01, s->>'today');
+  perform pg_temp.ok('SOLAR-715 today''s flows in the answer', (s->'figures'->'today'->'flows'->>'pvHome')::numeric > 0
+    and (s->'figures'->'today'->'flows'->>'pvHome')::numeric + (s->'figures'->'today'->'flows'->>'battHome')::numeric + (s->'figures'->'today'->'flows'->>'gridHome')::numeric
+        <= (s->'figures'->'today'->>'load')::numeric + 0.01
+    and (s->'figures'->'today'->'flows'->>'pvBatt')::numeric <= (s->'figures'->'today'->>'chg')::numeric + 0.01, s->'figures'->>'today');
   perform pg_temp.ok('SOLAR-715 saved and independence unchanged by the shared formula',
-    (s->'today'->>'independence')::numeric = 100.0, s->>'today');
+    (s->'figures'->'today'->>'independence')::numeric = 100.0, s->'figures'->>'today');
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
@@ -1087,7 +1087,7 @@ begin
   select count(*) into n from plants.day_energy e where e.plant_id = p and e.day >= date_trunc('month', d) and e.day < d;
   perform pg_temp.ok('SOLAR-715 month: its finished days plus today', (f->'month'->>'pv')::numeric = n * 10 + 1.2, f->>'month');
   perform pg_temp.ok('SOLAR-715 month: flows summed with today''s', (f->'month'->'flows'->>'pvHome')::numeric
-    = round((n * 6 + (s->'today'->'flows'->>'pvHome')::numeric), 4), f->>'month');
+    = round((n * 6 + (s->'figures'->'today'->'flows'->>'pvHome')::numeric), 4), f->>'month');
   -- lifetime: the brand's month row before the first whole month of day rows, then the day rows
   lt := (date_trunc('month', d - 40) + case when extract(day from d - 40) = 1 then interval '0' else interval '1 month' end)::date;
   select count(*) into n from plants.day_energy e where e.plant_id = p and e.day >= lt and e.day < d;
@@ -1100,7 +1100,8 @@ begin
   perform pg_temp.ok('SOLAR-715 the 30 days: 29 before and today, today last',
     jsonb_array_length(f->'days') = 30 and f->'days'->29->>0 = d::text and (f->'days'->29->>1)::numeric = 1.2
     and f->'days'->0->>0 = (d - 29)::text, (f->'days'->29)::text);
-  perform pg_temp.ok('SOLAR-715 the answer keeps the trends where the screens read them', s->'trends'->'today' is not null and f->'trends' is null, s->>'trends');
+  perform pg_temp.ok('SOLAR-795 each period carries its trend, in the one set the screens read', f->'today'->'trend' is not null and f->'week'->'trend' is not null
+    and f->'trends' is null and not s ? 'trends' and not s ? 'today', f::text);
   -- a day row built again (a refill, the brand's finished row) is counted at the next build
   rev := s->>'dayRev';
   update plants.day_energy set pv = 20, built_at = clock_timestamp() where plant_id = p and day = d - 1;
@@ -1259,7 +1260,7 @@ begin
     perform pg_temp.am(p, m, 6000, 3000, 1000) from generate_series(d0 + 6 * 3600, d0 + 6 * 3600 + 3540, 60) m;
     perform pg_temp.am(p, d0 + 7 * 3600, 0, 0, 0, 0, 50, 'poller_partial');
     s := pg_temp.st(p, t);
-    perform pg_temp.ok(format('SOLAR-735 %s %s: before the refill 6 kWh', w, r), (s->'today'->>'pv')::numeric = 6, s->>'today');
+    perform pg_temp.ok(format('SOLAR-735 %s %s: before the refill 6 kWh', w, r), (s->'figures'->'today'->>'pv')::numeric = 6, s->'figures'->>'today');
     -- the refill banks 07:00 in full and 08:00-08:29, behind the kept sums: 3.1 kWh more
     c := gen_random_uuid();
     insert into history.days (plant, day, kind, why, due_at, claim, claimed_until, version, lane)
@@ -1269,12 +1270,12 @@ begin
     perform history.bank_minutes(did, c, (select jsonb_agg(jsonb_build_object('ts', m, 'pv_w', 6000, 'load_w', 3000, 'grid_w', 1000, 'batt_w', 0))
       from (select d0 + 7 * 3600 as m union all select generate_series(d0 + 8 * 3600, d0 + 8 * 3600 + 1740, 60)) x), 'invhistory', pg_temp.at(t + 30));
     perform pg_temp.ok(format('SOLAR-735 %s: the answer counts them as they are banked', w),
-      (select (o.answer->'today'->>'pv')::numeric from plants.now o where o.plant = p) = 9.1,
-      (select o.answer->>'today' from plants.now o where o.plant = p));
+      (select (o.answer->'figures'->'today'->>'pv')::numeric from plants.now o where o.plant = p) = 9.1,
+      (select o.answer->'figures'->>'today' from plants.now o where o.plant = p));
     perform history.step_done('day', did, c, r, null, pg_temp.at(t + 60));
     s := pg_temp.st(p, t + 60);
     perform pg_temp.ok(format('SOLAR-735 %s refill of today, step %s: its minutes count (9.1 kWh)', w, r),
-      (s->'today'->>'pv')::numeric = 9.1, s->>'today');
+      (s->'figures'->'today'->>'pv')::numeric = 9.1, s->'figures'->>'today');
   end loop;
 end $$;
 
@@ -1291,8 +1292,8 @@ begin
   insert into plants.day_energy select f.* from plants.day_figures(p, d - 1) f;
   perform pg_temp.st(p, t);
   perform pg_temp.ok('SOLAR-737 before the decision: 2 kWh charged today',
-    (select (o.answer->'today'->>'chg')::numeric = 2 and (o.answer->'today'->>'dischg')::numeric = 0 from plants.now o where o.plant = p),
-    (select o.answer->>'today' from plants.now o where o.plant = p));
+    (select (o.answer->'figures'->'today'->>'chg')::numeric = 2 and (o.answer->'figures'->'today'->>'dischg')::numeric = 0 from plants.now o where o.plant = p),
+    (select o.answer->'figures'->>'today' from plants.now o where o.plant = p));
   -- the poller took + as charging; the raw watts say + is discharging: negative while the charge climbs
   for i in 0 .. 89 loop
     insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
@@ -1303,7 +1304,7 @@ begin
   -- the next build, a minute on: its kept sums are of the old sign
   s := pg_temp.st(p, t + 60);
   perform pg_temp.ok('SOLAR-737 the next build sums today again: 2 kWh discharged, none charged',
-    (s->'today'->>'chg')::numeric = 0 and (s->'today'->>'dischg')::numeric = 2, s->>'today');
+    (s->'figures'->'today'->>'chg')::numeric = 0 and (s->'figures'->'today'->>'dischg')::numeric = 2, s->'figures'->>'today');
   perform plants.day_energy_run();
   perform pg_temp.ok('SOLAR-737 yesterday''s day row is built again with the new sign',
     (select e.chg = 0 and e.dischg = 1 from plants.day_energy e where e.plant_id = p and e.day = d - 1),

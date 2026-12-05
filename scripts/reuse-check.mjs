@@ -96,6 +96,9 @@ const rules = [
   // SOLAR-794: money and a change's words have one formatter for the app and the emails
   [/style:\s*['"]currency['"]|\.toFixed\(1\)\s*:\s*String\(Math\.round/, 'money or a change worded by hand: use fmtMoneySmart, fmtKwh or TrendBadge (figures.ts moneyText, changeWords)'],
   [/\bPLAN_NAME\b|toLocaleString\(['"]en-US['"]\)/, 'a plan name or a price made on screen: use AccountText (_shared/text.ts), filled from api_account_state'],
+  // SOLAR-795: today to lifetime, with their trends, are one set from the server, read in one place
+  [/\.(figures|trends)\b|\bstate\??\.today\b|\b(a|agg|aggregate)\.(pv|load|gridFrom|gridTo|saved|independence|battChg|battDischg)Today\b/,
+    'a period figure or trend read on its own: use periodFigs (data.jsx)', 'data.jsx'],
 ];
 const icons = [...read('app.jsx').matchAll(/^\s+\w+: '(<path d="[^"]+"\/>)/gm)].map(m => m[1].match(/d="([^"]+)"/)[1]);
 for (const f of jsx) {

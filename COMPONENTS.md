@@ -146,6 +146,7 @@ a row of on/off settings (email and push preferences); `saveFlag` sends its own 
 `dayFor(day, date)` is a `fetchDay` series only when it is that day's (just past midnight today's can
 still be yesterday's, SOLAR-648); `realPoints(day)` counts its buckets with a reading (a line needs two).
 `dayPeak(day, 'pv' | 'load' | 'grid')` is the day's top minute and its time (SOLAR-676); never scan the 5-minute points for a peak.
+`periodFigs(snap)` is every period's figures, the server's one set (plants.now_figures, SOLAR-795): `today` to `lifetime`, each with its kWh, flows, saved, independence and `trend`; lifetime's `counted` names the totals from the inverters' own counters; `since`, `days`. Today is 0 while a sending plant waits for its first reading (`waiting`, SOLAR-753) and never below 0. Every screen reads period figures here only (`reuse-check.mjs`).
 The plant on screen's readings, today's series, periods, alerts and plant states come from one
 store with one clock (`plant-store.mjs`, SOLAR-707): `store.request(reason)` (app.jsx) for every
 ask, `store.need(period)` for a period's rows, `useUpdates(fn)` for a page with answers of its own
@@ -224,7 +225,6 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `EqSpark` | A small day chart in a tile: `vals` as `[minute, value]`, `lo`/`hi`, a `stroke` (with `fill` for an area) or `heat` for the temperature shading, `outages` shaded red (SOLAR-397). |
 | `EqMore` | Rows folded under "More detail" (a native `details`); rows with no value are left out. |
 | `scaleParts`, `totalTile`, `changePct`, `PERIODS` | Shared maths and pieces behind the Solar, Home and Grid tabs. |
-| `todayAgg(snap)` | The snapshot's aggregate for a card that shows today: 0 while a sending plant waits for its day's first reading (App's `todayZeroUntil`), else as sent (SOLAR-753). |
 
 ## Edge function sending (`supabase/functions/_shared`)
 

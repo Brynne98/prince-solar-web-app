@@ -3,7 +3,7 @@
 // Where it went code (tabs.jsx dayShares) with flows as the server sends them (capped at the
 // shown totals by plants.day_split), and the kWh text the screens and emails share.
 //   node scripts/figure-cards-test.mjs        exit 1 on any failure
-import { browser, loadApp } from './app-modules.mjs';
+import { browser, drawTab, loadApp } from './app-modules.mjs';
 
 browser();
 const { dayShares, dayTurned, withInverters, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtRandSmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, todayZeroUntil, useRedrawAt } = await loadApp();
@@ -48,18 +48,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   const MID = 1796248800 * 1000, real = Date.now;   // the plant's midnight, 3 Dec 00:00 SAST
   let now = MID + 5000;
   Date.now = () => now;
-  const draw = (Tab, snap, period = 'today') => {
-    globalThis.reactStub = { useState: (v) => [v === 'today' ? period : typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
-      useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
-    globalThis.localStorage = { getItem: () => null, setItem() {} };
-    const out = [];
-    const walk = (el) => { if (Array.isArray(el)) el.forEach(walk); else if (el?.props) { out.push(el); walk(el.props.children); } };
-    let el = Tab({ snap, today: null, refreshKey: 0, onOpenSettings() {} });
-    if (el?.type?.name === 'GridBody') el = el.type(el.props);
-    walk(el);
-    delete globalThis.reactStub;
-    return out;
-  };
+  const draw = drawTab;
   const text = (v) => (Array.isArray(v) ? v.join('') : v);
   const cards = (snap, period) => Object.fromEntries(draw(LiveTab, snap, period).filter(e => e.type === MiniStat)
     .map(({ props: p }) => [p.label, (p.loading ? 'bar' : text(p.value)) + (p.trend ? ' badge' : '')]));
@@ -69,11 +58,11 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   const up = { as: 'pct', pct: 5, delta: 1, prev: 2 }, tr = { pv: up, load: up, imp: up, saved: up, independence: up, cut: 1 };
   const snapOf = (o = {}) => ({ updated: new Date(now), lastReading: new Date(o.last ?? MID - 60000), config: { tariffImport: o.rate ?? 3, timezone: 'Africa/Johannesburg' },
     features: { hasBattery: true, hasGrid: o.grid ?? true }, sync: null, inverters: [], fetchFailed: !!o.failed, loginCut: o.cut,
-    aggregate: { pvNow: 1, loadNow: 1, gridPower: 1, pvToday: o.today?.pv ?? null, loadToday: o.today?.load ?? null, gridFromToday: o.today?.imp ?? null,
-      gridToToday: o.today?.exp ?? null, savedToday: o.today?.saved ?? null, independenceToday: o.today?.independence ?? null },
-    state: { status: o.status || 'live', day: o.day || '2026-12-03', nextMidnight: (o.mid ?? MID + 86400000) / 1000, today: o.today || null, total: 1, notReporting: 0,
-      trends: { today: tr, week: tr, month: tr, year: tr }, grid: { now: 'on', kind: 'grid' }, battery: {}, inverters: {},
-      figures: { today: o.today || null, since: '2026-09-01', days: [], ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, { ...day, pv: 101.7, load: 52.5, imp: 8.6 }])) } } });
+    aggregate: { pvNow: 1, loadNow: 1, gridPower: 1 },
+    state: { status: o.status || 'live', day: o.day || '2026-12-03', nextMidnight: (o.mid ?? MID + 86400000) / 1000, total: 1, notReporting: 0,
+      grid: { now: 'on', kind: 'grid' }, battery: {}, inverters: {},
+      figures: { today: o.today ? { ...o.today, trend: tr } : null, since: '2026-09-01', days: [],
+        ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, { ...day, pv: 101.7, load: 52.5, imp: 8.6, trend: k === 'lifetime' ? null : tr, ...(k === 'lifetime' && { counted: [] }) }])) } } });
   // as App hands it to the tabs
   const app = (s) => ({ ...s, todayZeroUntil: todayZeroUntil?.(s) });
   const turned = (o = {}) => app(dayTurned(snapOf({ today: day, day: '2026-12-02', mid: MID, ...o })));
@@ -143,17 +132,20 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     eq('a range held over midnight', err, null);
   }
   eq('LIFETIME keeps its since line', draw(SolarTab, turned()).find(e => e.props.label === 'LIFETIME').props.sub, 'since Sep 2026');
-  // SOLAR-789: with the inverters' own counters the Lifetime tile shows them, with no since line and
-  // its own (?); Where it went's Lifetime keeps the rows it splits and says from when
+  // SOLAR-789, SOLAR-795: with the inverters' own counters every Lifetime figure is them, with no since
+  // line and their own (?), on Solar, Home, Grid and Overview alike
   {
-    const own = (() => { const x = turned(); x.state.figures.lifetime.own = { pv: 27867, load: 41401.9, imp: 16647.6, exp: 99.7, chg: 22547.4, dischg: 22125.7 }; return x; })();
+    const own = (() => { const x = turned(); Object.assign(x.state.figures.lifetime, { pv: 27867, load: 41401.9, imp: 16647.6, exp: 99.7, chg: 22547.4, dischg: 22125.7,
+      counted: ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'] }); return x; })();
     for (const [T, name, want] of [[SolarTab, 'Solar', '27.87MWh'], [HomeTab, 'Home', '41.40MWh'], [GridTab, 'Grid', '16.65MWh']]) {
       const t = draw(T, own).find(e => e.props.label === 'LIFETIME').props;
       eq(name + ': LIFETIME from the counters, no since line, its own (?)', [t.value + t.unit, typeof t.sub === 'string' ? t.sub.trim() : t.sub, t.info],
         [want, '', 'Each inverter’s own total since it was installed.']);
     }
     const made = draw(LiveTab, own, 'lifetime').find(e => e.type === MiniStat && e.props.label === 'Made').props;
-    eq('Where it went, Lifetime: the day rows, and from when', [text(made.value), made.trendNote], ['101.7kWh', 'History here starts Sep 2026.']);
+    eq('Overview, Lifetime: the counters and their (?)', [text(made.value), made.trendNote], ['27.87MWh', 'Each inverter’s own total since it was installed.']);
+    const rows = draw(LiveTab, turned(), 'lifetime').find(e => e.type === MiniStat && e.props.label === 'Made').props;
+    eq('Overview, Lifetime without counters: the day rows, and from when', [text(rows.value), rows.trendNote], ['101.7kWh', 'History here starts Sep 2026.']);
   }
   Date.now = real;
 }

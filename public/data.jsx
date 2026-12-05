@@ -187,15 +187,27 @@ function mapInverter(s, st) {
   return out;
 }
 
-// today: the plant's figures from the server (D3), null before the day's first reading (D2).
+// SOLAR-795: every period's figures, the server's one set (plants.now_figures, answer.figures):
+// { today, week, month, year, lifetime, since, days }. Each period has pv, load, imp, exp, chg,
+// dischg, flows, saved, independence and its trend; lifetime also counted (the totals from the
+// inverters' own counters). Every screen reads them here and nowhere else.
+// today: null before the day's first reading (D2); 0 and R0 while a sending plant waits for it
+// (SOLAR-753, until App's todayZeroUntil; waiting: true, no reading behind it); a kWh below 0
+// reads 0 on every card (SOLAR-714).
+const KWH_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
+export function periodFigs(snap) {
+  const f = snap?.state?.figures || {}, t = f.today;
+  const today = serverClock.now() < (snap?.todayZeroUntil || 0)
+    ? { pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: 0, independence: null, trend: null, flows: null, waiting: true }
+    : t ? { ...t, ...Object.fromEntries(KWH_KEYS.map(k => [k, t[k] == null ? null : Math.max(0, t[k])])) } : null;
+  return { week: null, month: null, year: null, lifetime: null, since: null, days: null, ...f, today };
+}
+
 // Watts and charge now: the server's live sample (SOLAR-716), null when nothing read.
 function aggregate(st) {
-  const today = st.today || {}, live = st.live || {};
-  // energy can't be below 0: a negative counter reads 0 on every card at once (SOLAR-714)
-  const day = (k) => (!st.today ? null : today[k] == null || k === 'saved' ? today[k] : Math.max(0, today[k]));
+  const live = st.live || {};
   return {
     pvNow: live.pv ?? null,
-    pvToday: day('pv'),
     // null when no inverter's battery answered this minute (stored as unknown, SOLAR-231)
     battSoc: live.soc ?? null,
     battPower: live.batt != null ? Math.abs(live.batt) : null,
@@ -203,18 +215,10 @@ function aggregate(st) {
     battState: st.battery ? st.battery.dir : 'unknown',
     battToEmpty: st.battery ? st.battery.toEmpty : null,
     battToFull: st.battery ? st.battery.toFull : null,
-    battChgToday: day('chg'),
-    battDischgToday: day('dischg'),
     gridPower: live.grid ?? null,
     // the server's grid now (G1): true On, false Off, null not known
     gridPresent: st.grid ? { on: true, off: false }[st.grid.now] ?? null : null,
-    gridFromToday: day('imp'),
-    gridToToday: day('exp'),
-    // today's saved and independence: one formula, the server's (D3)
-    savedToday: day('saved'),
-    independenceToday: day('independence'),
     loadNow: live.load ?? null,
-    loadToday: day('load'),
   };
 }
 
@@ -268,7 +272,7 @@ async function fetchSnapshot() {
   plantNow.gapDay = st.day || null;
   plantNow.gaps = st.gaps || [];
   // a reading's day joins the date bar's list of days (SOLAR-648)
-  plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.today ? st.day : plantNow.lastReadDay;
+  plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.figures?.today ? st.day : plantNow.lastReadDay;
   return {
     state: st,
     updated: new Date(api.generatedAt || serverClock.now()),

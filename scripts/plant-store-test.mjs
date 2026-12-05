@@ -37,7 +37,7 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   const env = fakeTime(start);
   const asks = { snapshot: 0, day: 0, notifs: 0, states: 0 };
   let plantAsked = null;
-  const reading = (t) => ({ state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: null },
+  const reading = (t) => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: null },
     lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
   const io = {
     snapshot: async () => { asks.snapshot++; const p = plantAsked; await null; return { ...reading(env.now()), plant: p }; },
@@ -104,7 +104,7 @@ await test('SOLAR-722: the figures show before a slow day series, once a plant h
 await test('SOLAR-722: figures shown early before midnight still turn at midnight while the series stalls', async () => {
   const t = setup(Date.UTC(2026, 10, 29, 21, 59, 30));
   const midnight = Date.UTC(2026, 10, 29, 22, 0, 0) / 1000;
-  t.io.snapshot = async () => ({ state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: midnight },
+  t.io.snapshot = async () => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: midnight },
     lastReading: new Date(t.env.now()), updated: new Date(t.env.now()) });
   t.io.day = () => new Promise(() => {});
   t.store.setPlant(1); t.store.start();
@@ -206,7 +206,7 @@ await test('midnight: today empties at once, then the snapshot is asked', async 
   const t = setup(start);
   const mid = Math.floor(start / 1000) + 10;
   const snap = t.io.snapshot;
-  t.io.snapshot = async () => ({ ...(await snap()), state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: mid } });
+  t.io.snapshot = async () => ({ ...(await snap()), state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: mid } });
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
   const a = t.asks.snapshot;
@@ -252,7 +252,7 @@ await test('a series asked before midnight that lands after it is dropped', asyn
   const t = setup(start);
   const mid = Math.floor(start / 1000) + 1;
   const snap = t.io.snapshot;
-  t.io.snapshot = async () => ({ ...(await snap()), state: { status: 'live', today: { pv: 1 }, day: '2026-11-29', nextMidnight: mid } });
+  t.io.snapshot = async () => ({ ...(await snap()), state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: mid } });
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
   let answer;
@@ -266,7 +266,7 @@ await test('a series asked before midnight that lands after it is dropped', asyn
 await test('a wake that swallows the minute tick keeps its 5 s retry', async () => {
   const t = setup(Date.UTC(2026, 10, 29, 10, 3, 0));
   // the reading is from the minute before the answer's
-  t.io.snapshot = async () => (t.asks.snapshot++, { state: { status: 'live', today: { pv: 1 } }, lastReading: new Date(t.env.now() - 60000), updated: new Date(t.env.now()) });
+  t.io.snapshot = async () => (t.asks.snapshot++, { state: { status: 'live', figures: { today: { pv: 1 } } }, lastReading: new Date(t.env.now() - 60000), updated: new Date(t.env.now()) });
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
   await t.env.advance(plantSecond(1) - 100);

@@ -9,7 +9,7 @@ import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickM
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
-import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
+import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords } from '../supabase/functions/_shared/figures.ts';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
@@ -137,7 +137,8 @@ function LiveSkeleton({ cfg }) {
 const WAITING = 'Waiting for the first reading';
 
 function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
-  const a = todayAgg(snap);
+  const a = snap.aggregate;
+  const pf = periodFigs(snap);
   const feat = snap.features || {};
   const hasBatt = feat.hasBattery !== false;
   const hasGrid = feat.hasGrid !== false;
@@ -307,28 +308,20 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
 
   // ---- period overview: Today / Week / Month / Year / Lifetime ----
   const [period, setPeriod] = React.useState('today');
-  const isAgg = period === 'week' || period === 'month' || period === 'year' || period === 'lifetime';
-  // a week to a lifetime: the server's figures, as the Solar, Home and Grid tabs show them (SOLAR-715)
-  const heavy = isAgg ? figs(snap)?.[period] || null : null;
-  const pending = isAgg && !heavy;
+  // every period's figures and trend: the server's one set (periodFigs, SOLAR-795). Today has none
+  // before its first reading: a dash (D2); a period not sent yet: its bar
+  const fig = pf[period];
+  const pending = period !== 'today' && !fig;
   const rate = snap.config?.tariffImport ?? 0;
   const rateExp = snap.config?.tariffExport ?? 0;
   // remembered for the skeleton, which draws before the plant's settings arrive
   React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 || rateExp > 0 ? '1' : '0'); } catch (e) {} }, [rate, rateExp]);
-  let pPv, pLoad, pImp, pExp;
-  // today's figures are the server's (D3); none before the day's first reading: 0 while the plant
-  // is sending (todayAgg), else a dash (D2)
-  if (period === 'today') { pPv = a.pvToday; pLoad = a.loadToday; pImp = hasGrid ? a.gridFromToday : 0; pExp = hasGrid ? a.gridToToday : 0; }
-  // stored import even when the grid is off now: a year or lifetime still holds the
-  // months it was on (SOLAR-418)
-  else if (heavy) { pPv = heavy.pv; pLoad = heavy.load; pImp = heavy.imp; pExp = hasGrid ? heavy.exp : 0; }
-  else { pPv = pLoad = pImp = pExp = null; } // aggregate period still loading
+  // stored import even when the grid is off now: a period still holds the times it was on (SOLAR-418)
+  const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = fig?.imp ?? null, pExp = hasGrid ? fig?.exp ?? null : 0;
   // Independence = 1 - imported / home, 0 to 100%, once home is above 0; Saved = (home -
-  // imported) x rate, no export income (D3). Every period's are the server's (SOLAR-715).
-  const isToday = period === 'today';
-  const suffNow = isToday ? a.independenceToday : heavy ? heavy.independence : null;
-  const pSuff = suffNow != null ? Math.round(suffNow) : null;
-  const pSaved = isToday ? a.savedToday : rate > 0 && heavy ? heavy.saved : null;
+  // imported) x rate, no export income (D3). Both the server's (SOLAR-715).
+  const pSuff = fig?.independence != null ? Math.round(fig.independence) : null;
+  const pSaved = rate > 0 ? fig?.saved ?? null : null;
   // Show an Exported tile when this plant sells (a feed-in rate is set, or it has exported)
   // Only plants paid for export get an Exported tile. Every grid-tied inverter leaks a
   // few Wh of backflow, so a non-zero counter alone is not a sign the site sells.
@@ -336,10 +329,10 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // grid off now, but a period that imported still shows how much (SOLAR-420)
   const showImp = hasGrid || pImp > 0;
   // The trend against the period before: today against yesterday up to the same plant minute,
-  // week, month and year their whole finished days (SOLAR-793); the server's, sent with the
+  // week, month and year their whole finished days (SOLAR-793); the server's, in the period's
   // figures (D4). { none } when too little to compare. The card then shows no trend line; its (?)
   // says why (SOLAR-713).
-  const tr = period === 'today' && !snap.state?.today ? null : snap.state?.trends?.[period] || null; // no badge on a day with no figure
+  const tr = fig?.trend || null;
   const pick = (k) => (!tr ? null : tr.none ? NO_TREND : tr[k] || null);
   const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = rate > 0 ? pick('saved') : null;
   const cmpVs = { today: 'vs yesterday', week: 'vs last week', month: 'vs last month', year: 'vs last year' }[period];
@@ -349,9 +342,10 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const when = trendWhen(period, tr, tz);
   const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : when + ': ' + fmt(t.prev);
   const kwh = (v) => fmtEnergyParts(v).join(' ');
-  // Lifetime here splits the days it has rows for, not the inverters' own totals: from when (SOLAR-789)
-  const lifeFrom = period === 'lifetime' ? lifetimeStart(figs(snap)?.since) : null;
-  const nGen = note(tGen, kwh) || lifeFrom, nCon = note(tCon, kwh) || lifeFrom, nImp = note(tImp, kwh) || lifeFrom, nSaved = note(tSaved, fmtRandSmart);
+  // Lifetime: from the inverters' own counters, the words the Solar, Home and Grid Lifetime tiles
+  // use; from the day rows, from when (SOLAR-795)
+  const life = (key) => period !== 'lifetime' ? null : counted(pf, key) ? OWN_TOTAL : lifetimeStart(pf.since);
+  const nGen = note(tGen, kwh) || life('pv'), nCon = note(tCon, kwh) || life('load'), nImp = note(tImp, kwh) || life('imp'), nSaved = note(tSaved, fmtRandSmart);
   const nSuff = note(tSuff, (v) => Math.round(v) + '%');
 
   // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309)
@@ -390,7 +384,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
             value={period} onChange={setPeriod} />
         </div>
         {strip}
-        {isAgg && histLoading() && <p className="overview-loading">{HIST_LOADING}: these totals grow as it comes in.</p>}
+        {period !== 'today' && histLoading() && <p className="overview-loading">{HIST_LOADING}: these totals grow as it comes in.</p>}
       </div>
       <div className={'flow-fs-wrap' + (wall ? ' wall' : '') + (wall && idle ? ' idle' : '')} ref={flowRef}>
         {wall && (
@@ -410,7 +404,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
               <FsEnterIcon /><span>Fullscreen</span>
             </button>
           }>POWER FLOW</SectionTitle>}
-          <PowerFlow agg={a} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null}
+          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null}
             pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime()) : null} />
         </Card>
       </div>
@@ -499,22 +493,16 @@ function kwhPair(a, b, sep) {
   const [x, u] = fmtEnergyParts(a), [y, v] = fmtEnergyParts(b);
   return (u === v || !u ? x : x + ' ' + u) + sep + y + (v ? ' ' + v : '');
 }
-// SOLAR-715: every energy figure is the server's, from one function (plants.now_figures, in
-// the plant's answer): a period's totals, flows, saved and independence, and the last 30 days.
-const figs = (snap) => snap.state?.figures || null;
-// Today on the cards while a sending plant waits for its day's first reading: 0.0 kWh and R0, not a
-// dash (Brynne, SOLAR-753); independence stays a dash. Until when: App's todayZeroUntil.
-const todayZero = (snap) => serverClock.now() < (snap.todayZeroUntil || 0);
-const todayAgg = (snap) => (todayZero(snap) ? { ...snap.aggregate, pvToday: 0, loadToday: 0, gridFromToday: 0, gridToToday: 0, savedToday: 0 } : snap.aggregate);
-// a figure for Week to Lifetime: { week, month, year, lifetime }, null each until the answer. The
-// Lifetime tile's is the inverters' own counters when the server has them (lifetime.own, SOLAR-789)
-const periodFig = (snap, key) => Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k =>
-  [k, (k === 'lifetime' ? figs(snap)?.lifetime?.own?.[key] : null) ?? figs(snap)?.[k]?.[key] ?? null]));
+// SOLAR-715, SOLAR-795: every energy figure is the server's, from one function (plants.now_figures),
+// read through periodFigs (data.jsx) only: each period's totals, flows, saved, independence and
+// trend, and the last 30 days.
+// one figure for every period: { today, week, month, year, lifetime }, null each until the answer
+const periodFig = (pf, key) => Object.fromEntries(PERIODS.map(({ value: k }) => [k, pf[k]?.[key] ?? null]));
 const FIG_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
 const FLOW_KEYS = ['pvHome', 'pvBatt', 'pvGrid', 'battHome', 'battGrid', 'gridHome', 'gridBatt'];
 // The last 30 days, today last: { date, pv … dischg, flows, measured }; null until the answer
-function useFigDays(snap) {
-  const days = figs(snap)?.days;
+function useFigDays(pf) {
+  const days = pf.days;
   return React.useMemo(() => (!days ? null : days.map(r => ({
     date: r[0], ...Object.fromEntries(FIG_KEYS.map((k, i) => [k, r[1 + i]])),
     flows: Object.fromEntries(FLOW_KEYS.map((k, i) => [k, r[7 + i]])), measured: !!r[14],
@@ -522,7 +510,7 @@ function useFigDays(snap) {
 }
 // A past day's figures: its own day row (plants.day_energy), sent with the day's reply, or the
 // 30 days' row for it while that loads; today's is the 30 days' last row (SOLAR-715)
-const dayRow = (day, daily, date) => (day && day.figures && day.date === date ? day.figures : null)
+const dayRow = (day, daily, date) => (day && day.figures && day.date === date ? day.figures : null) // reuse-check: allow (a past day's own row, api_day)
   || (daily || []).find(r => r.date === date) || null;
 // A day's flows: its day row's, else (no day row: before the plant's history) the server's from its
 // readings (api_day flows, SOLAR-794)
@@ -542,10 +530,12 @@ function lifetimeInfo(since) {
   return since ? lifetimeStart(since) + ' Each inverter’s total counts from its own install.' : null;
 }
 const lifetimeStart = (since) => since ? 'History here starts ' + dayText(since.slice(0, 7) + '-01', { month: 'short', year: 'numeric' }) + '.' : null;
+// a lifetime total from the inverters' own counters, not the day rows (SOLAR-795)
+const counted = (pf, key) => (pf.lifetime?.counted || []).includes(key);
+const OWN_TOTAL = 'Each inverter’s own total since it was installed.';
 // The Lifetime tile's second line and (?): no since line on the inverters' own counters (SOLAR-789)
-const lifetimeLines = (snap, earliest, key) => figs(snap)?.lifetime?.own?.[key] != null
-  ? [null, false, 'Each inverter’s own total since it was installed.']
-  : [lifetimeSince(figs(snap)?.since, earliest), false, lifetimeInfo(figs(snap)?.since)];
+const lifetimeLines = (pf, earliest, key) => counted(pf, key)
+  ? [null, false, OWN_TOTAL] : [lifetimeSince(pf.since, earliest), false, lifetimeInfo(pf.since)];
 
 const WIW_INFO = {
   // the inverters' own use is the gap to the Home, Solar and battery figures (SOLAR-675)
@@ -1010,10 +1000,7 @@ function dayShares(raw, totals, has) {
   return out;
 }
 // The day's totals a tab's split needs, each as Power flow and the 30 days have it.
-const dayTotals = (total, daily, a) => ({
-  pv: total(daily, 'pv', a.pvToday), load: total(daily, 'load', a.loadToday), imp: total(daily, 'imp', a.gridFromToday),
-  exp: total(daily, 'exp', a.gridToToday), chg: total(daily, 'chg', a.battChgToday), dischg: total(daily, 'dischg', a.battDischgToday),
-});
+const dayTotals = (total, daily, t) => Object.fromEntries(FIG_KEYS.map(k => [k, total(daily, k, t?.[k] ?? null)]));
 const NOT_MEASURED = 'Not measured';
 
 // Scroll a tab's day card into view after a bar picked its day.
@@ -1027,8 +1014,8 @@ const titled = (title, word) => <>{title} · <span style={{ color: 'var(--text)'
 
 // A tab's week, month or year trend for one figure: the server's (D4), as on Live's overview.
 // "▲ 12% vs last month"; a jump the server sends as kWh reads "▲ 14 kWh more than last month".
-function periodTrend(snap, period, key, word, invert) {
-  const r = snap.state?.trends?.[period];
+function periodTrend(pf, period, key, word, invert) {
+  const r = pf[period]?.trend;
   if (!r) return null;
   if (r.none) return null; // nothing to compare: no line (SOLAR-713)
   const t = r[key];
@@ -1071,7 +1058,8 @@ function EnergySkeleton({ tab }) {
 }
 
 function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
-  const a = todayAgg(snap);
+  const a = snap.aggregate;
+  const pf = periodFigs(snap);
   const cfg = snap.config || {};
   const feat = snap.features || {};
   const tz = cfg.timezone;
@@ -1082,17 +1070,17 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   // ---- totals ----
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
-  const tot = periodFig(snap, 'pv');
+  const tot = periodFig(pf, 'pv');
   // Every tile keeps its second line, empty or not: the trends and the since-date land after
   // the totals, and a row whose tiles had none yet was 29px short until they did.
   const tile = totalTile(CC.pv);
-  const trend = (k, word) => periodTrend(snap, k, 'pv', word);
+  const trend = (k, word) => periodTrend(pf, k, 'pv', word);
   const kwp = cfg.systemKwp;
   React.useEffect(() => { try { localStorage.setItem('synsynk.kwpSet', kwp > 0 ? '1' : '0'); } catch (e) {} }, [kwp]);
   const [nowN, nowU] = fmtPowerParts(a.pvNow);
 
   // ---- last 30 days (also the day totals Where it went scales to) ----
-  const daily = useFigDays(snap);
+  const daily = useFigDays(pf);
 
   // ---- the day on the chart ----
   const pick = useDayPicker(earliest, plantToday); // the plant's date, as the totals and bars use
@@ -1109,12 +1097,12 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   const peak = peakOf(day);
   // the Today tile always shows today's peak, whichever day the chart is on, so the tiles
   // keep their height and a scroll to the chart lands where it aimed
-  const todayPeak = peakOf(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
   const flows = React.useMemo(() => shownFlows(day, daily, view.date), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
   // A destination is shown only once it holds something: a 0.0 kWh column would be a
   // zero-width segment under a full-width label, and "the battery got none of it" is said
   // better by its absence than by a zero.
-  const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: hasGrid });
+  const shares = dayShares(flows, dayTotals(total, daily, pf.today), { batt: hasBatt, grid: hasGrid });
   const shownTotal = shares.total.solar;
   const dests = shares.solar.filter(d => d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
@@ -1128,7 +1116,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   // sum out in a sentence. Rejected here on 2026-09-19 after trying it three ways.
 
   // ---- last 30 days ----
-  const bars = withLiveToday(daily, plantToday, 'pv', a.pvToday);
+  const bars = withLiveToday(daily, plantToday, 'pv', tot.today);
   const best = bestDay(bars, 'pv', plantToday);
   const openDay = (d) => { pick.setDate(d); scrollToDay('solar-day'); };
 
@@ -1138,11 +1126,11 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? <><b>{Math.round(a.pvNow / 10 / kwp)}%</b> of your {kwp} kW of panels</>
             : <button type="button" className="mini-link" onClick={() => onOpenSettings('plant')}>Add your panels to see this</button>} />
-        {tile('TODAY', a.pvToday, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
+        {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'pv'))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, 'pv'))}
       </div>
 
       <Card id="solar-day">
@@ -1179,7 +1167,8 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
 // lifetime, the day's home power, the last 30 days, and where the day's use came from.
 
 function HomeTab({ snap, today, refreshKey }) {
-  const a = todayAgg(snap);
+  const a = snap.aggregate;
+  const pf = periodFigs(snap);
   const cfg = snap.config || {};
   const feat = snap.features || {};
   const plantToday = plantDayNow(cfg.timezone);
@@ -1189,19 +1178,19 @@ function HomeTab({ snap, today, refreshKey }) {
   // ---- totals ----
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
-  const tot = periodFig(snap, 'load');
+  const tot = periodFig(pf, 'load');
   const tile = totalTile(CC.load);
   // less used is better, as on Grid
-  const trend = (k, word) => periodTrend(snap, k, 'load', word, true);
+  const trend = (k, word) => periodTrend(pf, k, 'load', word, true);
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
   const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
   const solarNow = a.loadNow > 50 ? Math.round(Math.min(a.loadNow, Math.max(0, a.pvNow || 0)) / a.loadNow * 100) : null;
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
-  const todayPeak = peakOf(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
 
   // ---- the day on the chart ----
-  const daily = useFigDays(snap);
+  const daily = useFigDays(pf);
   const pick = useDayPicker(earliest, plantToday);
   const { view, dim, day, total, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev);
   const noReadings = dayProblem(view, day, points, silent);
@@ -1209,13 +1198,13 @@ function HomeTab({ snap, today, refreshKey }) {
 
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
   const flows = React.useMemo(() => shownFlows(day, daily, view.date), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: hasGrid });
+  const shares = dayShares(flows, dayTotals(total, daily, pf.today), { batt: hasBatt, grid: hasGrid });
   const shownTotal = shares.total.home;
   const srcs = shares.home.filter(d => d[1] >= 0.05);
   const splitTotal = srcs.reduce((t, d) => t + d[1], 0);
 
   // ---- last 30 days ----
-  const bars = withLiveToday(daily, plantToday, 'load', a.loadToday);
+  const bars = withLiveToday(daily, plantToday, 'load', tot.today);
   const most = bestDay(bars, 'load', plantToday);
   const openDay = (d) => { pick.setDate(d); scrollToDay('home-day'); };
 
@@ -1224,11 +1213,11 @@ function HomeTab({ snap, today, refreshKey }) {
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
-        {tile('TODAY', a.loadToday, todayPeak ? <>Peak <b>{fmtPower(todayPeak.load)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
+        {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.load)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'load'))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, 'load'))}
       </div>
 
       <Card id="home-day">
@@ -1264,7 +1253,7 @@ function HomeTab({ snap, today, refreshKey }) {
 // Equipment (SOLAR-71).
 
 function GridTab(props) {
-  const a = todayAgg(props.snap);
+  const used = periodFigs(props.snap).today?.load ?? null;
   if ((props.snap.features || {}).hasGrid === false) {
     const selfSuff = 100;
     return (
@@ -1272,7 +1261,7 @@ function GridTab(props) {
         <div className="trio">
           <StatTile label="GRID" value="Off" unit="" accent={CC.grid} sub="Not connected" />
           <StatTile label="INDEPENDENCE" value={selfSuff} unit="%" accent={CC.soc} sub={NBSP} />
-          <StatTile label="USED TODAY" value={fmtEnergyParts(a.loadToday)[0]} unit={' ' + fmtEnergyParts(a.loadToday)[1]} accent={CC.load} sub={NBSP} />
+          <StatTile label="USED TODAY" value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
         </div>
         <Card>
           <SectionTitle>OFF-GRID</SectionTitle>
@@ -1285,7 +1274,8 @@ function GridTab(props) {
 }
 
 function GridBody({ snap, today, refreshKey, onOpenSettings }) {
-  const a = todayAgg(snap);
+  const a = snap.aggregate;
+  const pf = periodFigs(snap);
   const cfg = snap.config || {};
   const tz = cfg.timezone;
   const plantToday = plantDayNow(tz);
@@ -1297,9 +1287,9 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // ---- totals: what was bought ----
   // Today is the logger's own integral, as Live's Imported tile uses: one inverter's CT on a
   // two-inverter plant reads nothing, so the inverters' own counters undercount.
-  const tot = periodFig(snap, 'imp');
+  const tot = periodFig(pf, 'imp');
   const tile = totalTile(CC.grid);
-  const trend = (k, word) => periodTrend(snap, k, 'imp', word, true);
+  const trend = (k, word) => periodTrend(pf, k, 'imp', word, true);
   // no sign: the line under it says which way; any power out is exporting, as Live's Grid box
   // says (no deadband, SOLAR-628; SOLAR-791)
   const [nowN, nowU] = fmtGridPowerParts(a.gridPower);
@@ -1308,7 +1298,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const nowSub = a.gridPresent === false ? <span style={{ color: 'var(--bad)' }}>The grid is off</span>
     : gridWord(a.gridPower); // zero or not known: no word (SOLAR-791)
   const importPeak = (d) => { const pk = dayPeak(d, 'grid'); return pk && pk.grid > 50 ? pk : null; };
-  const todayPeak = importPeak(snap.state.today && dayFor(today, plantToday) && !today.approx ? today : null);
+  const todayPeak = importPeak(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
   // A silent plant's last figures aren't now: a dash and when they were read.
   const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
@@ -1344,9 +1334,9 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const chart = shownChart.current;
   const chartFaded = chart && chart.date !== pick.date;
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
-  const daily = useFigDays(snap);
+  const daily = useFigDays(pf);
   const flows = React.useMemo(() => shownFlows(day, daily, view.date), [daily, view.date, day]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shares = dayShares(flows, dayTotals(total, daily, a), { batt: hasBatt, grid: true });
+  const shares = dayShares(flows, dayTotals(total, daily, pf.today), { batt: hasBatt, grid: true });
   const shownTotal = shares.total.grid;
   const dests = shares.grid.filter(d => d[1] >= 0.05);
   const splitTotal = dests.reduce((t, d) => t + d[1], 0);
@@ -1357,7 +1347,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const battOut = outOf('Battery'), otherOut = outOf(NOT_MEASURED);
 
   // ---- last 30 days ----
-  const bars = withLiveToday(daily, plantToday, 'imp', a.gridFromToday);
+  const bars = withLiveToday(daily, plantToday, 'imp', tot.today);
   const most = bestDay(bars, 'imp', plantToday);
   const openDay = (d) => { pick.setDate(d); scrollToDay('grid-day'); };
 
@@ -1365,11 +1355,11 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
     <div className="stack solar-tab">
       <div className="solar-stats">
         <StatTile label="GRID NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.grid} sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : nowSub} />
-        {tile('TODAY', a.gridFromToday, sells ? <>Exported <b>{fmtKwh(a.gridToToday)}</b></> : todayPeak ? <>Peak <b>{fmtPower(todayPeak.grid)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
+        {tile('TODAY', tot.today, sells ? <>Exported <b>{fmtKwh(pf.today?.exp ?? null)}</b></> : todayPeak ? <>Peak <b>{fmtPower(todayPeak.grid)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year)}
-        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(snap, earliest, 'imp'))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, 'imp'))}
       </div>
 
       <Card id="grid-day" className="grid-day">
@@ -1561,8 +1551,9 @@ export function equipmentState(snap, health, now, invT = {}) {
 
   // Today's solar: as of the last reading when the plant is quiet, none when that was another
   // day (the server sends none for today then, D2).
-  const oldDay = allQuiet && a.pvToday == null;
-  const pvParts = oldDay ? ['—', ''] : fmtEnergyParts(a.pvToday);
+  const td = periodFigs(snap).today;
+  const oldDay = allQuiet && td?.pv == null;
+  const pvParts = oldDay ? ['—', ''] : fmtEnergyParts(td?.pv ?? null);
   const pvSub = oldDay ? 'No readings today' : allQuiet ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
 
   return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
@@ -1807,7 +1798,7 @@ function EqBatteryCard({ st, snap, now }) {
     if (st.badSensor) rows.push(['Temperature', 'Sensor not reading', true]);
     else if (st.battTemp != null) rows.push(['Temperature', Math.round(st.battTemp) + ' °C' + (st.battWord ? ', ' + st.battWord : ''), st.hot]);
   }
-  if (!st.battStale) rows.push(['In · out today', kwhPair(a.battChgToday, a.battDischgToday, ' · ')]);
+  if (!st.battStale) rows.push(['In · out today', kwhPair(periodFigs(snap).today?.chg ?? null, periodFigs(snap).today?.dischg ?? null, ' · ')]);
   // each figure keeps its unit on its line when the row wraps (SOLAR-411)
   const nb = s => String(s).replace(/ /g, NBSP);
   if (a.battChgTotal > 0) rows.push(['In · out since installed', nb(fmtEnergySmart(a.battChgTotal)) + ' · ' + nb(fmtEnergySmart(a.battDischgTotal))]);
@@ -3395,4 +3386,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { todayAgg, DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };
+export { DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, dayShares, withLiveToday, trendWhen, TrendBadge };

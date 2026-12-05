@@ -7,6 +7,8 @@
 -- month rows two and three months back with no day rows under them (audit item 3, SOLAR-790). Each day: 1,000 W of solar for 261 minutes from 08:00 (4.35 kWh, a rounding
 -- tie), 500 W home all day; on D-1 the grid goes off at 23:50 (a late outage) and the battery
 -- carries the home to midnight. Built at 23:59:59 on D-1 and again at 00:00:30 on D (midnight).
+-- The 2-inverter plant's readings carry the inverters' own lifetime counters, all but import
+-- (SOLAR-795: lifetime is the counters, each where every inverter has one, else the rows).
 create temp table t_across (n serial, label text, j jsonb);
 
 create function pg_temp.brand_days(p bigint, f date, g date) returns void language sql as $$
@@ -54,7 +56,8 @@ begin
              'lifetime', public.period_figures(p, date '2000-01-01', d - 1),
              'yesterday', public.period_figures(p, d - 1, d - 1),
              'days', (select jsonb_agg(to_jsonb(x)) from public.plant_days(p, d - 4, d - 1) x),
-             'rate', (select c.tariff_import from public.plant_config c where c.plant_id = p));
+             'rate', (select c.tariff_import from public.plant_config c where c.plant_id = p),
+             'counters', (select to_jsonb(c.life) from plants.inverter_counters(p, public.day_start_epoch_tz(d, plants.tz(p))) c));
     select up.user_id into u from plants.user_plants up where up.plant_id = p limit 1;
     perform set_config('request.jwt.claims', jsonb_build_object('sub', u, 'role', 'authenticated')::text, true);
     insert into t_across (label, j) values (what || ' export', to_jsonb(public.api_export(d - 1, d - 1, p)));
@@ -87,6 +90,11 @@ begin
     insert into t_across (label, j) values ('plant', jsonb_build_object('plant', p, 'inverters', k, 'day', d));
   end loop;
   perform plants.day_energy_run(100000);
+  set local session_replication_role = replica;
+  update public.readings r set pv_total_kwh = 4100.37, load_total_kwh = 9000.04, grid_export_total_kwh = 0,
+                               batt_chg_total_kwh = 700.5, batt_dischg_total_kwh = 650.25
+   where r.plant_id = (select (j->>'plant')::bigint from t_across where label = 'plant' and (j->>'inverters')::int = 2);
+  set local session_replication_role = origin;
   for p in select (j->>'plant')::bigint from t_across where label = 'plant' order by n loop
     perform pg_temp.shown('late', p, public.day_start_epoch_tz(d, plants.tz(p)) - 1);
     perform pg_temp.shown('midnight', p, public.day_start_epoch_tz(d, plants.tz(p)) + 30);

@@ -139,13 +139,11 @@ await test('Where it went today equals Power flow today', async () => {
   try {
     const pick = { date: '2026-12-01', todayStr: '2026-12-01', isToday: true };
     const now = { pv: 36.06, load: 28.91, imp: 0, exp: 2.69, chg: 14.7, dischg: 10.4 }; // a plants.now today
-    const a = { pvToday: now.pv, loadToday: now.load, gridFromToday: now.imp, gridToToday: now.exp, battChgToday: now.chg, battDischgToday: now.dischg };
     const flows = { pvHome: 20.4, pvBatt: 12.9, pvGrid: 2.1, battHome: 8.2, battGrid: 0.5, gridHome: 0.3, gridBatt: 0 }; // 5-minute sums
     const yesterdays = [{ date: '2026-11-30', pv: 30, load: 25, imp: 1, exp: 2, chg: 9, dischg: 9 }];
     for (const daily of [yesterdays, [{ date: '2026-12-01', pv: 1, load: 1, imp: 1, exp: 1, chg: 1, dischg: 1 }], null, false]) {
       const s = ctx.useShownDay(pick, { points: [] }, 0);
-      const sh = valid(flows, { pv: s.total(daily, 'pv', a.pvToday), load: s.total(daily, 'load', a.loadToday), imp: s.total(daily, 'imp', a.gridFromToday),
-        exp: s.total(daily, 'exp', a.gridToToday), chg: s.total(daily, 'chg', a.battChgToday), dischg: s.total(daily, 'dischg', a.battDischgToday) });
+      const sh = valid(flows, Object.fromEntries(['pv', 'load', 'imp', 'exp', 'chg', 'dischg'].map(k => [k, s.total(daily, k, now[k])])));
       eq([sh.total.solar, sh.total.home, sh.total.grid, sh.total.out], [36.1, 28.9, 0, 2.7]);
     }
     // a total on a rounding tie: the rows add to the figure Power flow prints
@@ -188,8 +186,8 @@ await test('Where it went: no unlabelled kWh, one clamp, one rounding, nothing g
   // Sent out 3.0, solar 1.0, discharged 1.0: the rows add up to 3.0
   eq(rowsOf(valid({ pvGrid: 1, battGrid: 2 }, { exp: 3, dischg: 1 }), 'out'), [['Solar', 1], ['Battery', 1], ['Not measured', 1]]);
   // a negative counter reads 0 where Power flow and the cards both read it
-  const agg = ctx.aggregate({ today: { load: -1, pv: 2, chg: -0.5, saved: -3 } });
-  eq([agg.loadToday, agg.pvToday, agg.battChgToday, agg.savedToday], [0, 2, 0, -3]);
+  const td = ctx.periodFigs({ state: { figures: { today: { load: -1, pv: 2, chg: -0.5, saved: -3 } } } }).today;
+  eq([td.load, td.pv, td.chg, td.saved], [0, 2, 0, -3]);
   // 1004.96 kWh reads the same in Power flow (raw) and on the card
   eq(ctx.fmtEnergyParts(1004.96), ctx.fmtEnergyParts(rowOf(valid({ pvHome: 1004.96 }, { pv: 1004.96, load: 1004.96 }), 'solar', 'Home')));
   eq(ctx.fmtEnergySmart(1004.96), ctx.fmtEnergySmart(1005));

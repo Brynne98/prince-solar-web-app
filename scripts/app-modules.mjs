@@ -47,3 +47,19 @@ export async function loadApp({ fresh = false, files = FILES } = {}) {
   return all;
 }
 export const closeApp = () => server?.close();
+
+// A tab drawn once with its hooks stubbed, the period picker on `period`: every element it makes,
+// flat, so a card's props are what it shows (figure-cards-test, figures-across)
+export function drawTab(Tab, snap, period = 'today') {
+  globalThis.reactStub = { useState: (v) => [v === 'today' ? period : typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
+    useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  const out = [];
+  const walk = (el) => { if (Array.isArray(el)) el.forEach(walk); else if (el?.props) { out.push(el); walk(el.props.children); } };
+  try {
+    let el = Tab({ snap, today: null, refreshKey: 0, onOpenSettings() {} });
+    if (el?.type?.name === 'GridBody') el = el.type(el.props);
+    walk(el);
+  } finally { delete globalThis.reactStub; }
+  return out;
+}

@@ -6,7 +6,8 @@
 //      summed per inverter; yesterday's rows do not count
 //   2. lifetime: each inverter's newest lifetime counters, however old, grid x2 (one CT of two)
 //   3. an inverter with no reading: neither from the counters (null): a partial sum is worse
-//   4. plants.now_figures puts them in lifetime.own and leaves lifetime's own rows as they were
+//   4. plants.now_figures: lifetime's totals are the counters, each where every inverter has one, else
+//      the rows; saved and independence from those as shown; counted names them; flows stay the rows (SOLAR-795)
 //   5. yesterday filled from history from 00:04 still gives today's trend at 00:08 (SOLAR-789 item 2)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
@@ -16,7 +17,7 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.agg_minute where plant_id = ${P2}; delete from private.inverters where plant_id in (${P}, ${P2});
+    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.agg_minute where plant_id = ${P2}; delete from private.inverters where plant_id in (${P}, ${P2}); delete from public.plant_config where plant_id in (${P}, ${P2});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -56,10 +57,15 @@ const r2 = JSON.parse(must(sql(`select to_jsonb(c) from plants.inverter_counters
 check(r2.life === null && r2.chg === null, `an inverter with no reading: lifetime ${JSON.stringify(r2.life)}, today ${r2.chg} (want null both: the minutes stand)`);
 
 const base = `jsonb_build_object('day', current_date, 'tot', jsonb_build_object('lifetime', to_jsonb(array[1,2,3,4,5,6,7,8,9,10,11,12,13]::float8[])), 'tr', '{}'::jsonb, 'days', '[]'::jsonb)`;
-const f = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null, array[5135, 4745, 674.6, 283.4, 3016.1, 2412.4]::float8[])->'lifetime'`), 'now_figures'));
-check(f.own?.pv === 5135 && f.own?.imp === 674.6 && f.pv === 1 && f.flows?.pvHome === 7, `now_figures: lifetime.own ${JSON.stringify(f.own)}, rows' pv ${f.pv}`);
+must(sql(`insert into public.plant_config (plant_id, tariff_import) values (${P}, 2) on conflict (plant_id) do update set tariff_import = 2`), 'rate');
+const f = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null, array[5135, 4745, null, 283.4, 3016.1, 2412.4]::float8[])->'lifetime'`), 'now_figures'));
+// import has no counter (one inverter lacks it): the rows' 3. Independence 1 - 3 / 4745, saved (4750, as 4.75 MWh shows, - 3) x 2
+check(f.pv === 5135 && f.load === 4745 && f.imp === 3 && f.exp === 283.4 && f.flows?.pvHome === 7 && f.own === undefined,
+  `now_figures: lifetime ${JSON.stringify(f)}`);
+check(JSON.stringify(f.counted) === '["pv","load","exp","chg","dischg"]' && f.independence === 100 && f.saved === 9494,
+  `counted ${JSON.stringify(f.counted)}, independence ${f.independence} (want 100), saved ${f.saved} (want 9494)`);
 const f0 = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null)->'lifetime'`), 'now_figures without'));
-check(f0.own === undefined, 'no counters: no lifetime.own');
+check(f0.pv === 1 && JSON.stringify(f0.counted) === '[]', `no counters: the rows, counted ${JSON.stringify(f0.counted)}`);
 
 // 5. now 00:08 at the plant (default zone); yesterday holds history from 00:04 (today's trend; week,
 // month and year compare whole days since SOLAR-793)

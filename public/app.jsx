@@ -1432,11 +1432,10 @@ function Setup({ links, acct }) {
 
 // The snapshot as it reads the moment the plant's day turns, before the new day's first answer
 // (D2): no figures for today and no trends.
-const TODAY_KEYS = ['pvToday', 'loadToday', 'gridFromToday', 'gridToToday', 'battChgToday', 'battDischgToday', 'savedToday', 'independenceToday'];
 export function dayTurned(s) {
-  const a = { ...s.aggregate };
-  TODAY_KEYS.forEach(k => { a[k] = null; });
-  return { ...s, aggregate: a, state: { ...s.state, day: shiftDate(s.state.day, 1), today: null, trends: null } };
+  const f = s.state.figures; // reuse-check: allow (clears today and the trends at the turn)
+  const figures = f && { ...f, today: null, ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, f[k] && { ...f[k], trend: null }])) };
+  return { ...s, state: { ...s.state, day: shiftDate(s.state.day, 1), figures } };
 }
 
 // Until when today reads 0 on the cards (epoch ms; 0: it doesn't): the plant is sending and its day

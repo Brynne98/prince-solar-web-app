@@ -340,8 +340,7 @@ begin
     'hasBattery', case when c.has_battery is not null then c.has_battery
                        when last_ts is null then null
                        else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end,
-    'today', today,
-    'trends', n.trends,
+    -- every period's figures and trends in one set, read by every screen (SOLAR-795)
     'figures', fig - 'trends',
     -- the past days' stamp: it changes when a day row is built again (a refill, a rebuild) or the
     -- battery's sign is turned on the stored minutes, so a day graph kept in the browser is asked

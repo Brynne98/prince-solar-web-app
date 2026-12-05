@@ -30,7 +30,7 @@ function stateOf(api) {
     grid: { now: gp === true ? 'on' : gp === false ? 'off' : 'unknown', kind: (api.config || {}).hasGrid === false ? 'off_grid' : gp === false ? 'outage' : 'grid' },
     battery: { dir: t.batteryDirection || 'unknown', toEmpty: null, toFull: null },
     hasBattery: (api.config || {}).hasBattery ?? null,
-    today: { pv: t.todayPv, load: null, imp: t.todayGridImport, exp: t.todayGridExport },
+    figures: { today: { pv: t.todayPv, load: null, imp: t.todayGridImport, exp: t.todayGridExport } },
   };
 }
 // One recorded answer, changed by `edit`, through the page's own snapshot code.
