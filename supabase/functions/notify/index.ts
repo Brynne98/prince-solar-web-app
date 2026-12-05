@@ -24,7 +24,6 @@ import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as p
 export { EMAIL_READY };
 import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
-import { enoughToCompare } from "../_shared/figures.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
 export const LIVE = Deno.env.get("NOTIFY_LIVE") === "1";
@@ -170,11 +169,10 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
       titles: dates.map((d, i) => `${dayLabel(d)}: ${days[i] == null ? "no data" : days[i] + " kWh"}`),
     };
   }
-  // the period before counts only with readings on 90% of its days, as the app's trends (D4)
-  const hasPrev = enoughToCompare(prev.length, Math.round((Date.parse(pTo) - Date.parse(pFrom)) / 86400e3) + 1);
-  // each change by the app's rule, from the figures as shown (SOLAR-729)
-  const t = hasPrev ? await rpc<Record<"pv" | "load" | "imp" | "independence" | "saved", Change | null>>("period_trends",
-    { p_plant: p.id, p_from: from, p_to: to, p_prev_from: pFrom, p_prev_to: pTo }) : null;
+  // each change by the app's rule and function, from the figures as shown (SOLAR-729): none unless
+  // every day of both periods has figures (SOLAR-793)
+  const t = await rpc<Record<"pv" | "load" | "imp" | "independence" | "saved", Change | null> | null>("period_trends",
+    { p_plant: p.id, p_from: from, p_to: to, p_prev_from: pFrom, p_prev_to: pTo });
   // History that starts after the period starts gets a note (SOLAR-273); a gap after earlier days doesn't.
   const first = cur.reduce((d, r) => (r.period < d ? r.period : d), to);
   return {

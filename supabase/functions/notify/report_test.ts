@@ -26,7 +26,12 @@ let trends: Record<string, unknown> = {
       const n = rows.filter((r) => r.period >= a.p_from && r.period <= a.p_to).length;
       return answer({ made_kwh: 10 * n, home_kwh: 8 * n, import_kwh: n, independence_pct: 87.5, saved_rand: rate ? 5 : null });
     }
-    case "period_trends": spans.push(`${a.p_prev_from}..${a.p_prev_to}`); return answer(trends);
+    case "period_trends": {
+      // as the server: none unless every day of both spans has figures (SOLAR-793)
+      spans.push(`${a.p_prev_from}..${a.p_prev_to}`);
+      const all = (f: string, t: string) => days(f, Math.round((Date.parse(t) - Date.parse(f)) / 86400e3) + 1).every((d) => rows.some((r) => r.period === d));
+      return answer(all(a.p_from, a.p_to) && all(a.p_prev_from, a.p_prev_to) ? trends : null);
+    }
     case "plant_cfg": return answer([{ tariff_import: rate }]);
     case "plant_now_get": return answer({ grid: { kind: "grid" } });
   }
@@ -58,11 +63,12 @@ Deno.test("nor from the week report", async () => {
   eq(w.text.includes("From "), false, "partial note");
 });
 
-Deno.test("days missing at the start after a full month before: no history-starts note", async () => {
+Deno.test("days missing at the start after a full month before: no history-starts note, no change", async () => {
   rows = [...days("2026-10-01", 31), ...days("2026-11-12", 19)].map(day);
   const m = await build(row("report_month", "2026-12-01"));
   eq(m?.text.includes("From "), false, "note");
-  eq(m?.text.includes("vs October"), true, "compared with October");
+  // the app's rule (SOLAR-793): every day of both months, so no change against October
+  eq(m?.text.includes("vs October"), false, "compared with October");
 });
 
 Deno.test("history that starts mid-month keeps its note", async () => {

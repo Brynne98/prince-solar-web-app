@@ -18,9 +18,9 @@ AS $function$
 --           today: so far today against yesterday up to the same plant minute; shown only when
 --           yesterday has 90% of its minutes up to now (from its 5th) from every inverter; else none.
 --           week, month, year: whole finished days only, both sides (SOLAR-793): this period to
---           yesterday against the one before to the day before the matching day; shown only when
---           every one of those days has figures; else none. The period's first day has no finished
---           day: none, why 'first-day'. The same sums and rule as the emails (public.period_trends).
+--           yesterday against the one before to yesterday a week, a month, a year back (to), from
+--           public.period_trends as the emails: shown only when every one of those days has
+--           figures; else none. The period's first day has no finished day: none, why 'first-day'.
 declare
   tz text := plants.tz(p_plant);
   now_s bigint := extract(epoch from p_at)::bigint;
@@ -31,7 +31,7 @@ declare
   t jsonb := p_today;
   td double precision[];
   x double precision[];
-  k text; e jsonb; pa date; a_lo bigint; a_cut bigint; w int; ok boolean;
+  k text; e jsonb; pa date; pz date; a_lo bigint; a_cut bigint; w int; ok boolean;
   mat record; r record;
   cur double precision[]; prv double precision[];
   trs jsonb := '{}'::jsonb;
@@ -53,27 +53,27 @@ begin
   else
     foreach k in array array['today', 'week', 'month', 'year'] loop
       e := b->'tr'->k;
-      -- no such day before (31 Oct has no 31 Sep): 'why' tells the card's (?) (SOLAR-713)
-      if e->>'pa' is null then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'no-day')); continue; end if;
-      pa := (e->>'pa')::date;
-      a_lo := public.day_start_epoch_tz(pa, tz);
       -- SOLAR-793: week, month, year compare whole finished days only, both sides: this period to
-      -- yesterday (cur) against the one before to the day before the matching day (prev), as
-      -- plants.now_base summed them; today's slice never counts. cut: the last second of the day
-      -- before the matching day, for the card's (?). okc: every one of this period's has figures (a
-      -- base built before 0361 has none and counts as yes). The first day has no finished day yet
+      -- yesterday against the one before to yesterday a week, a month, a year back (pz); today's
+      -- slice never counts. public.period_trends, as the emails: none unless every one of those
+      -- days has figures. to: pz, for the card's (?). The first day has no finished day yet; no such
+      -- day before (on 31 Mar, no 30 Feb): 'why' tells the card's (?) (SOLAR-713). A base built
+      -- before 0364 has the matching day (pa) in place of pz
       if k <> 'today' then
+        pz := coalesce((e->>'pz')::date, (e->>'pa')::date - 1);
         if date_trunc(k, d)::date = d then
           trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'first-day'));
-        elsif (e->>'ok')::boolean and coalesce((e->>'okc')::boolean, true) then
-          trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_lo - 1)
-                   || plants.figure_trends(array[(e->'cur'->>0)::float8, (e->'cur'->>1)::float8, (e->'cur'->>2)::float8],
-                                           array[(e->'prev'->>0)::float8, (e->'prev'->>1)::float8, (e->'prev'->>2)::float8], rate));
+        elsif pz is null then
+          trs := trs || jsonb_build_object(k, jsonb_build_object('none', true, 'why', 'no-day'));
         else
-          trs := trs || jsonb_build_object(k, jsonb_build_object('none', true));
+          e := public.period_trends(p_plant, date_trunc(k, d)::date, d - 1, date_trunc(k, pz)::date, pz);
+          trs := trs || jsonb_build_object(k, case when e is null then jsonb_build_object('none', true)
+                                                    else jsonb_build_object('to', pz) || e end);
         end if;
         continue;
       end if;
+      pa := (e->>'pa')::date;
+      a_lo := public.day_start_epoch_tz(pa, tz);
       -- today: so far against yesterday up to the same plant minute, never past yesterday's end (a
       -- day 23 h long at a clock change)
       a_cut := least(a_lo + (now_s - lo), public.day_start_epoch_tz(pa + 1, tz) - 1);
@@ -82,16 +82,12 @@ begin
       -- from the minute rows or, where they are gone (kept 31 days), the five-minute rows (SOLAR-708).
       -- Counted from the day's 5th minute: a 5-minute logger's first upload of a day lands at ~00:04,
       -- so a day filled from history may start there (SOLAR-789)
-      ok := (e->>'ok')::boolean;
-      if ok then
-        select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false)
-          into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
-      end if;
+      select coalesce(bool_and(c.n >= 0.9 * greatest(w - 5, 0)), false)
+        into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
-      cur := array[(e->'cur'->>0)::float8 + coalesce(p_raw[1], td[1], 0), (e->'cur'->>1)::float8 + coalesce(p_raw[2], td[2], 0),
-                   (e->'cur'->>2)::float8 + coalesce(p_raw[3], td[3], 0)];
-      prv := array[(e->'prev'->>0)::float8 + mat.pv, (e->'prev'->>1)::float8 + mat.load, (e->'prev'->>2)::float8 + mat.imp];
+      cur := array[coalesce(p_raw[1], td[1], 0), coalesce(p_raw[2], td[2], 0), coalesce(p_raw[3], td[3], 0)];
+      prv := array[mat.pv, mat.load, mat.imp];
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
       trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate));

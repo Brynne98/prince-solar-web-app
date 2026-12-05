@@ -11,9 +11,9 @@ AS $function$
 --         row when there is one, else the day rows it has. This month counts its day rows.
 --   mrow  this month's brand row when no day of this month before today has figures (a fresh
 --         link): the month then shows the larger of it and today, as before
---   tr    each trend's finished days: this period's before today (cur), and the period before's
---         up to the matching day (prev, with ok: every one of them has figures; okc: every one of
---         this period's has, SOLAR-792)
+--   tr    today: the matching day (pa), yesterday. week, month, year: the period before's last day
+--         (pz), yesterday a week, a month, a year back; null where there is no such day (on 31 Mar,
+--         no 30 Feb; on 1 Mar after a 29 Feb, none a year back). plants.now_figures compares from them (SOLAR-793)
 --   days  the 29 days before p_day: date, 6 totals, 7 flows, measured
 declare
   d date := p_day;
@@ -50,18 +50,11 @@ begin
                (select min(e.day) from plants.day_energy e where e.plant_id = p_plant and e.day >= m0 and e.day < d and e.pv > 0))
     into tot, since;
 
-  -- D4's finished days: this period's before today, and the period before's up to the matching day
-  -- (no such day before: 31 Oct has no 31 Sep)
-  select jsonb_object_agg(t.k, case when t.pa is null then jsonb_build_object('pa', null)
-           else jsonb_build_object('pa', t.pa, 'ok', p.n >= t.pa - t.ps, 'okc', c.n >= d - t.cs,
-                  'cur', jsonb_build_array(c.pv, c.load, c.imp), 'prev', jsonb_build_array(p.pv, p.load, p.imp)) end)
+  -- D4's matching day (today) and each period before's last day, from yesterday (no such day: none)
+  select jsonb_object_agg(x.k, case when x.k = 'today' then jsonb_build_object('pa', x.back)
+           else jsonb_build_object('pz', case when x.k = 'week' or extract(day from x.back) = extract(day from d - 1) then x.back end) end)
     into tr
-    from (select x.k, x.cs, x.ps, case when x.k in ('today', 'week') or extract(day from x.back) = extract(day from d) then x.back end as pa
-            from (values ('today', d, d - 1, d - 1), ('week', w0, w0 - 7, d - 7),
-                         ('month', m0, (m0 - interval '1 month')::date, (d - interval '1 month')::date),
-                         ('year', y0, (y0 - interval '1 year')::date, (d - interval '1 year')::date)) x(k, cs, ps, back)) t
-    cross join lateral plants.period_figures(p_plant, t.cs, d - 1) c
-    cross join lateral plants.period_figures(p_plant, t.ps, t.pa - 1) p;
+    from (values ('today', d - 1), ('week', d - 8), ('month', (d - 1 - interval '1 month')::date), ('year', (d - 1 - interval '1 year')::date)) x(k, back);
 
   return jsonb_build_object('day', d, 'v', plants.base_version(p_plant), 'since', since, 'mrow', to_jsonb(mrow),
     'tot', tot,

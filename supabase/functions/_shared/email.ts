@@ -521,7 +521,7 @@ export type Report = {
   exportKwh: number | null; // null: the plant doesn't export, so the tile is left out
   independencePct: number;
   savedRand: number | null; // null: no tariff set
-  // each change vs prevLabel, the app's (public.period_trends, SOLAR-729); none without enough before
+  // each change vs prevLabel, the app's (public.period_trends, SOLAR-729); none unless every day of both has figures
   change: { made?: Change | null; home?: Change | null; import?: Change | null; independence?: Change | null; saved?: Change | null };
   bestDay?: { label: string; kwh: number };
   highestUse?: { label: string; kwh: number }; // the day the home used the most ("Busiest day")

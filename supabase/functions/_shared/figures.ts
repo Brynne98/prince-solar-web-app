@@ -12,6 +12,3 @@ export function energyParts(k: number | null | undefined): [string, string] {
   if (Math.abs(k) >= 1000) return [(r(k / 10) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "MWh"];
   return [k.toLocaleString("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }), "kWh"];
 }
-
-/** D4: a previous period counts for a trend only with readings on 90% of it. */
-export const enoughToCompare = (have: number, of: number): boolean => of > 0 && have >= 0.9 * of;

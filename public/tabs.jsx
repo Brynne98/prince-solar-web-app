@@ -426,29 +426,31 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
 
 // A trend too thin to show: the slice it compares with has under 90% of its minutes (D4)
 const NO_TREND = { none: true };
-// What an Overview trend's (?) says (SOLAR-713): "Yesterday up to 21:23", "Last week up to Mon"
-// (whole days, SOLAR-793), from where the server's matching side ends (tr.cut, epoch s); or, with
-// nothing to compare, why. tr: the
-// period's trends; day: the plant's YYYY-MM-DD; tz: its zone. A month (a year) back is the same
-// day of the month; the server sends why 'no-day' where there was none (31 Oct has no 31 Sep).
+// What an Overview trend's (?) says (SOLAR-713): "Yesterday up to 21:23", from where the server's
+// matching slice ends (tr.cut, epoch s); "Last week up to Mon", whole days to tr.to (SOLAR-793); or,
+// with nothing to compare, why. tr: the period's trends; day: the plant's YYYY-MM-DD; tz: its zone.
+// A month (a year) back is the same day of the month as yesterday; the server sends why 'no-day'
+// where there was none (on 31 Mar, no 30 Feb).
 function trendWhen(period, tr, day, tz) {
   const word = { today: 'yesterday', week: 'last week', month: 'last month', year: 'last year' }[period];
   if (!word || !tr) return null;
   if (tr.none && tr.why === 'no-day') {
-    const [y, m, d] = day.split('-').map(Number);
+    // week, month, year compare to yesterday (SOLAR-793): on 31 Mar there was no 30 Feb
+    const [y, m, d] = shiftDate(day, -1).split('-').map(Number);
     const back = period === 'year' ? [y - 1, m] : m === 1 ? [y - 1, 12] : [y, m - 1];
     const mon = dayText(back[0] + '-' + String(back[1]).padStart(2, '0') + '-01', { month: 'short' });
     return 'No trend: there was no ' + d + ' ' + mon + (period === 'year' ? ' last year.' : '.');
   }
   // SOLAR-793: a period's first day has no whole day to compare yet
   if (tr.none && tr.why === 'first-day') return 'No whole day this ' + period + ' yet. Trend shows from tomorrow.';
-  if (tr.none) return 'No trend: ' + word + ' has too few readings to compare.';
+  if (tr.none) return period === 'today' ? 'No trend: yesterday has too few readings to compare.'
+    : 'No trend: some days this ' + period + ' or ' + word + ' have no readings.';
+  // week, month, year: whole finished days, to tr.to, the period before's last one (SOLAR-793)
+  if (period !== 'today') return !tr.to ? null : { week: 'Last week up to ' + dayText(tr.to, { weekday: 'short' }),
+    month: 'Last month up to ' + dayText(tr.to, { day: 'numeric', month: 'short' }),
+    year: 'Last year up to ' + dayText(tr.to, { day: 'numeric', month: 'short', year: 'numeric' }) }[period];
   if (tr.cut == null || !tz) return null; // an answer from before 0299, until its next refresh
-  const at = new Date(tr.cut * 1000), ymd = plantDateStr(tz, at);
-  // week, month, year: whole finished days, to the day before the matching day (SOLAR-793)
-  return { today: 'Yesterday up to ' + fmtPlantTime(at, tz), week: 'Last week up to ' + dayText(ymd, { weekday: 'short' }),
-    month: 'Last month up to ' + dayText(ymd, { day: 'numeric', month: 'short' }),
-    year: 'Last year up to ' + dayText(ymd, { day: 'numeric', month: 'short', year: 'numeric' }) }[period];
+  return 'Yesterday up to ' + fmtPlantTime(new Date(tr.cut * 1000), tz);
 }
 // t: the server's trend (D4): { as: 'pct' | 'delta', pct, delta, prev }. No hover: what it compares
 // with is said once, in the card's (?) (SOLAR-713).
