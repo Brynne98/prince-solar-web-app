@@ -79,14 +79,18 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
     if (u.startsWith(db)) return new Response("null", { status: 200 });
     return real(input, init);
   }) as typeof fetch;
-  const server = serve("bg_marks", async () => { await new Promise((r) => setTimeout(r, 300)); return new Response("{}", { status: 207 }); }) as Deno.HttpServer<Deno.NetAddr>;
+  // the reader marks nothing: it has its own timing (one server at a time: serve takes the default port)
   const reader = serve("poll", () => new Response("{}")) as Deno.HttpServer<Deno.NetAddr>;
   try {
-    // the reader marks nothing: it has its own timing
     const p = await real(`http://127.0.0.1:${reader.addr.port}/`, { method: "POST", headers: fromServer, body: '{"shard":1}' });
     await p.body?.cancel();
     await new Promise((r) => setTimeout(r, 300));
     assertEquals(marks, []);
+  } finally {
+    await reader.shutdown();
+  }
+  const server = serve("bg_marks", async () => { await new Promise((r) => setTimeout(r, 300)); return new Response("{}", { status: 207 }); }) as Deno.HttpServer<Deno.NetAddr>;
+  try {
     const r = await real(`http://127.0.0.1:${server.addr.port}/`, { method: "POST", headers: fromServer, body: '{"task":"queue","shard":3}' });
     await r.body?.cancel();
     await new Promise((r) => setTimeout(r, 800));
@@ -98,6 +102,5 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
   } finally {
     globalThis.fetch = real;
     await server.shutdown();
-    await reader.shutdown();
   }
 } });
