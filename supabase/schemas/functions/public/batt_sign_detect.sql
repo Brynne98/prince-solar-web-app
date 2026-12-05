@@ -34,7 +34,7 @@ begin
   -- By time, not by row: a 5-minute uploader has a real row every ~5 min, so the row 30 back
   -- was ~150 min back and never voted (SOLAR-786). The earlier row: the newest 28-35 min back;
   -- the power's sign must not change from that row on (k counts each inverter's sign changes),
-  -- and the span needs 3 real rows with no gap over the inverter's hold after that row (upload_hold;
+  -- and the span needs 3 real rows with no gap over the inverter's hold after that row (hold_s;
   -- loggers upload every 1, 2, 5, 10 minutes or other; g counts each inverter's gaps over its hold,
   -- so a gap before the earlier row doesn't count), so samples with an unseen stretch between them
   -- don't vote.
@@ -49,7 +49,7 @@ begin
        and batt_soc between 1 and 100
        and batt_power_w is not null
   ),
-  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint, 'live') u),
+  pace as (select u.sn, u.hold_s as hold from private.hold_s(p_plant, extract(epoch from now())::bigint, 'live') u),
   r1 as (
     select r0.sn, r0.ts, r0.batt_soc, r0.batt_power_w,
            count(*) filter (where r0.ch) over (partition by r0.sn order by r0.ts rows unbounded preceding) as k,

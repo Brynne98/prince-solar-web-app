@@ -6,41 +6,50 @@
 --     counted as seen now, so a logger sending only that read as on time).
 --   public.batt_sign_detect: only gaps after the vote's earlier row count against the hold (a
 --     gap just before it stopped the vote); g counts gaps over the hold, as k counts sign changes.
--- Read time only. Going back: each function's body in its last migration before this one (0363-0366).
+-- Read time only. Going back: each function's body in its last migration before this one (0363-0368).
 
 begin;
 set local lock_timeout = '5s';
 
 CREATE OR REPLACE FUNCTION private.grid_minutes(p_plant bigint, p_from bigint, p_to bigint)
- RETURNS TABLE(ts bigint, present boolean, at bigint)
+ RETURNS TABLE(ts bigint, present boolean, at bigint, until bigint)
  LANGUAGE sql
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  -- G1/G2 (SOLAR-705), per minute: only the rows with the newest device time vote; L1 over 100 V
-  -- is On, a dated 0 V or a low voltage is Off, an undated 0 V does not vote, and a minute whose
-  -- newest vote is over 10 min old says nothing. A minute with no stored voltage takes the
-  -- brand's history: 40 Hz or more is On.
-  with voters as (
+  -- G1/G2 (SOLAR-705), per minute: a vote counts while it is fresh (its inverter's: 10 min, or a
+  -- slower logger's hold plus the poll's minute); of those only the ones with the newest device time
+  -- vote; L1 over 100 V is On, a dated 0 V or a low voltage is Off, an undated 0 V does not vote. A
+  -- minute with no stored voltage takes the brand's history: 40 Hz or more is On. until: when the
+  -- deciding evidence stops saying the grid's state (G1 now: until it has passed, and due then).
+  -- each inverter's freshness, as of the window's end (the one hold rule, private.hold_s)
+  with vh as materialized (select u.sn, greatest(600, u.hold_s + 60) as fresh from private.hold_s(p_plant, p_to, 'live') u),
+  voters as (
     -- an impossible upload time (device_ts null) is no date: it neither dates a vote nor wins
-    -- "newest" over a real one (text max picked '2026-02-30' over '2026-02-28')
-    select r.ts, r.grid_volt_v, case when private.device_ts(r.device_time) is not null then r.device_time end as device_time
+    -- "newest" over a real one (as text, '2099-02-30' beat any real time; SOLAR-785)
+    select r.ts, r.sn, r.grid_volt_v, case when private.device_ts(r.device_time) is not null then r.device_time end as device_time
       from public.readings r
      where r.plant_id = p_plant
        and r.ts >= p_from - 900 and r.ts < p_to   -- 15 min before (the longest hold): where a held sample stops (hist)
        and r.grid_volt_v is not null
        and (r.grid_volt_v <> 0 or private.device_ts(r.device_time) is not null)
   ),
-  newest as (
-    select v.ts, max(v.device_time) as dt,
-           extract(epoch from (private.device_ts(max(v.device_time)) at time zone plants.tz(p_plant)))::bigint as at
-      from voters v group by v.ts
+  fv as (
+    -- the votes still fresh: an old upload carried into this minute does not vote
+    select x.* from (
+      select v.*, extract(epoch from (private.device_ts(v.device_time) at time zone plants.tz(p_plant)))::bigint as dev,
+             coalesce((select vh.fresh from vh where vh.sn = v.sn), 600) as fresh
+        from voters v) x
+     where x.dev is null or x.dev >= x.ts - x.fresh
   ),
+  newest as (select v.ts, max(v.device_time) as dt from fv v group by v.ts),
   ours as (
-    select v.ts, bool_or(public.grid_live(v.grid_volt_v)) as present, coalesce(min(n.at), v.ts) as at
-      from voters v join newest n on n.ts = v.ts
+    select v.ts, bool_or(public.grid_live(v.grid_volt_v)) as present, coalesce(min(v.dev), v.ts) as at,
+           -- an On vote decides (one inverter On is On), so its own freshness says how long
+           coalesce(max(coalesce(v.dev, v.ts) + v.fresh) filter (where public.grid_live(v.grid_volt_v)),
+                    max(coalesce(v.dev, v.ts) + v.fresh)) as until
+      from fv v join newest n on n.ts = v.ts
      where v.device_time is not distinct from n.dt
-       and (n.at is null or n.at >= v.ts - 600)
      group by v.ts
   ),
   nogrid as (
@@ -56,20 +65,22 @@ AS $function$
        and h.grid_fac_hz is not null
        and not (select yes from nogrid)
   ),
-  -- how long each inverter's sample holds: the one shared rule (upload_hold)
+  -- how long each inverter's sample holds: the one shared rule, as stored (hold_s)
   -- (materialized: read only when there are samples, and once)
-  hh as materialized (select u.sn, u.hold_s::bigint as hold from private.upload_hold(p_plant, p_to, 'history') u),
+  hh as materialized (select u.sn, u.hold_s::bigint as hold from private.hold_s(p_plant, p_to, 'history') u),
   hist as (
     -- a history sample holds each minute up to the next sample of its inverter, as toMinutes
     -- does (minute m takes the newest sample at or before m*60+59, under the hold older): samples
     -- come every 1, 5, 10 minutes or other, so one minute per sample counted a fraction of an
     -- outage and broke the band between samples (SOLAR-783). At most the inverter's hold
-    -- (hh, upload_hold): a longer gap is an outage of the feed and stays empty. It stops at the next minute our
+    -- (hh, hold_s): a longer gap is an outage of the feed and stays empty. It stops at the next minute our
     -- own reading votes: that is newer evidence. And only past minutes, besides the sample's own:
     -- a minute read now must not be taken before its reading lands. A minute any inverter has
     -- 40 Hz or more for is On.
     select m.ts, bool_or(s.present) as present,
-           coalesce(max(s.ts) filter (where s.present), max(s.ts)) as at   -- the evidence that decided
+           coalesce(max(s.ts) filter (where s.present), max(s.ts)) as at,   -- the evidence that decided
+           -- how long it says the grid's state: 10 min, or the sample's hold plus the poll's minute
+           coalesce(max(s.ts + greatest(600, s.hold + 60)) filter (where s.present), max(s.ts + greatest(600, s.hold + 60))) as until
       from (select e.ts, e.present, lead(e.ts) over (partition by e.sn order by e.ts) as nx, e.nv,
                    coalesce((select hh.hold from hh where hh.sn = e.sn), 360) as hold
               from (select x.sn, x.ts, x.present,
@@ -125,14 +136,14 @@ AS $function$
      where f.ts + i * 60 >= p_from and f.ts + i * 60 < p_to
        and not exists (select 1 from hist x where x.ts = f.ts + i * 60)
   )
-  select o.ts, o.present, o.at from ours o where o.ts >= p_from
+  select o.ts, o.present, o.at, o.until from ours o where o.ts >= p_from
   union all
-  select h.ts, h.present, h.at from hist h where not exists (select 1 from voters v where v.ts = h.ts)
-                                            and not exists (select 1 from r5 where r5.ts = h.ts)
+  select h.ts, h.present, h.at, h.until from hist h where not exists (select 1 from voters v where v.ts = h.ts)
+                                                         and not exists (select 1 from r5 where r5.ts = h.ts)
   union all
-  select r.ts, r.present, r.at from r5 r
+  select r.ts, r.present, r.at, r.at + 600 from r5 r
   union all
-  select h.ts, h.present, h.at from h5 h
+  select h.ts, h.present, h.at, h.at + 600 from h5 h
 $function$;
 
 CREATE OR REPLACE FUNCTION plants.now_build(p_plant bigint, p_old plants.now, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true, p_day date DEFAULT NULL::date)
@@ -155,7 +166,7 @@ declare
   inv record;
   invs jsonb := '{}'::jsonb;
   n_inv int := 0; n_late int := 0; n_off int := 0;
-  st text; rh int; age bigint;
+  st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
   g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; since bigint;
@@ -225,17 +236,22 @@ begin
         'battSign', sign(inv.l_braw),
         'soc', round(case when c.battery_banks = 'shared' then inv.l_first else inv.l_avg end));
     end if;
-    -- the learned rhythm: about 60 s for a master, 300 s for a slave; 300 until learned
-    rh := case when inv.k >= 2 then least(600, greatest(60, ((inv.seen - inv.first) / (inv.k - 1))::int)) else 300 end;
+    -- the inverter's hold (the one rule, as stored: private.hold_s) and the poll's minute: an upload
+    -- seen longer ago than that is late; past 15 minutes, or 3 minutes more than that if its hold is
+    -- longer (a slow logger is late before it is offline), not reporting
+    if holds is null then
+      holds := coalesce((select jsonb_object_agg(h.sn, h.hold_s) from private.hold_s(p_plant, now_s, 'live') h), '{}');
+    end if;
+    rh := coalesce((holds->>inv.sn)::int, 360) + 60;
     -- one device time across the whole half hour: that upload is older than the window
     if inv.k = 1 and inv.first <= now_s - 1740 then inv.seen := null; end if;
     age := now_s - inv.seen;
     -- an upload already over 15 min old by its own clock when first seen is old news (R1)
-    st := case when inv.seen is null or age > 900 or inv.seen - inv.dev > 900 then 'not_reporting'
-               when age > 2 * rh then 'late' else 'on_time' end;
+    st := case when inv.seen is null or age > greatest(900, rh + 180) or inv.seen - inv.dev > 900 then 'not_reporting'
+               when age > rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
-    if st = 'on_time' then due := least(due, inv.seen + 2 * rh + 1);
-    elsif st = 'late' then due := least(due, inv.seen + 901); end if;
+    if st = 'on_time' then due := least(due, inv.seen + rh + 1);
+    elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180) + 1); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
       -- B1 per inverter: the brand's sign, no threshold; none without a reading in 15 min
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
@@ -295,17 +311,17 @@ begin
   g3 as (select max(g.ts) filter (where g.present) as on_ts, max(g.ts) as last_ts,
                 count(*) filter (where not g.present) as off_all
            from g where g.ts >= g3_lo)
-  select g1.ts as g1_ts, g1.present as g1_on, g1.at as g1_at, g3.on_ts, g3.last_ts, g3.off_all,
+  select g1.ts as g1_ts, g1.present as g1_on, g1.until as g1_until, g3.on_ts, g3.last_ts, g3.off_all,
          (select count(*) from g where g.ts > g3.on_ts and not g.present) as off_after,
          array(select g.ts from g where not g.present order by g.ts) as offs
     into m
     from g3 left join lateral (
-      -- G1: the newest minute of the one grid rule whose evidence is under 10 min old
-      select g.ts, g.present, g.at from g where g.ts >= now_s - 1200 and g.at >= now_s - 600
+      -- G1: the newest minute of the one grid rule whose evidence still holds (grid_minutes' until)
+      select g.ts, g.present, g.until from g where g.ts >= now_s - 1200 and g.until >= now_s
        order by g.ts desc limit 1) g1 on true;
   g_ts := m.g1_ts; g_on := m.g1_on; offs := m.offs;
   g_now := case when g_ts is null then 'unknown' when g_on then 'on' else 'off' end;
-  if g_ts is not null then due := least(due, m.g1_at + 601); end if;
+  if g_ts is not null then due := least(due, m.g1_until + 1); end if;
 
   -- G3: every known minute since the last build is counted once: On ends the Off run, Off adds to it
   n.grid_on_at := coalesce(o.grid_on_at,
@@ -512,7 +528,7 @@ begin
   -- By time, not by row: a 5-minute uploader has a real row every ~5 min, so the row 30 back
   -- was ~150 min back and never voted (SOLAR-786). The earlier row: the newest 28-35 min back;
   -- the power's sign must not change from that row on (k counts each inverter's sign changes),
-  -- and the span needs 3 real rows with no gap over the inverter's hold after that row (upload_hold;
+  -- and the span needs 3 real rows with no gap over the inverter's hold after that row (hold_s;
   -- loggers upload every 1, 2, 5, 10 minutes or other; g counts each inverter's gaps over its hold,
   -- so a gap before the earlier row doesn't count), so samples with an unseen stretch between them
   -- don't vote.
@@ -527,7 +543,7 @@ begin
        and batt_soc between 1 and 100
        and batt_power_w is not null
   ),
-  pace as (select u.sn, u.hold_s as hold from private.upload_hold(p_plant, extract(epoch from now())::bigint, 'live') u),
+  pace as (select u.sn, u.hold_s as hold from private.hold_s(p_plant, extract(epoch from now())::bigint, 'live') u),
   r1 as (
     select r0.sn, r0.ts, r0.batt_soc, r0.batt_power_w,
            count(*) filter (where r0.ch) over (partition by r0.sn order by r0.ts rows unbounded preceding) as k,

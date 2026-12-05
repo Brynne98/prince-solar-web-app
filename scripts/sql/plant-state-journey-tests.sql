@@ -261,7 +261,8 @@ end $$;
 -- R1, R2: inverters by their own uploads; the plant's status
 -- ---------------------------------------------------------------------------------------------
 do $$
-declare p bigint := pg_temp.plant('990705010'); t bigint := pg_temp.noon(); s jsonb; i int;
+-- now, not noon: the stored holds are the ones of now (private.hold_s), and noon may be past
+declare p bigint := pg_temp.plant('990705010'); t bigint := (extract(epoch from now())::bigint / 60) * 60; s jsonb; i int;
 begin
   perform pg_temp.inv(p, 'RM'); perform pg_temp.inv(p, 'RS');
   -- the master uploads every minute, the slave every 5 minutes (its rows carry the old upload)
@@ -270,15 +271,21 @@ begin
     perform pg_temp.rd(p, 'RS', t - 1740 + i * 60, t - 1800 + ((i / 5) * 300));
     perform pg_temp.am(p, t - 1740 + i * 60, 1000, 800, 0);
   end loop;
+  -- their holds as the hourly job stores them (private.holds_refresh, SOLAR-790): 120 s and 375 s
+  insert into plants.inverter_holds (plant_id, sn, live_s, history_s) values (p, 'RM', 120, 360), (p, 'RS', 375, 360);
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('R1 the rhythm is learned: about 1 min for a master', (s->'inverters'->'RM'->>'rhythm')::int between 55 and 65, s->>'inverters');
-  perform pg_temp.ok('R1 about 5 min for a slave', (s->'inverters'->'RS'->>'rhythm')::int between 290 and 310, s->>'inverters');
+  perform pg_temp.ok('R1 the rhythm is the stored hold and the poll''s minute: a master', (s->'inverters'->'RM'->>'rhythm')::int = 180, s->>'inverters');
+  perform pg_temp.ok('R1 a slave', (s->'inverters'->'RS'->>'rhythm')::int = 435, s->>'inverters');
   perform pg_temp.ok('R2 every inverter on time: Live', s->>'status' = 'live', s->>'status');
-  s := pg_temp.st(p, t + 200);
-  perform pg_temp.ok('R1 the master past twice its rhythm: Late', s->'inverters'->'RM'->>'state' = 'late', s->>'inverters');
-  perform pg_temp.ok('R1 the slave inside twice its rhythm: on time', s->'inverters'->'RS'->>'state' = 'on_time', s->>'inverters');
+  s := pg_temp.st(p, t + 190);
+  perform pg_temp.ok('R1 the master past its rhythm: Late', s->'inverters'->'RM'->>'state' = 'late', s->>'inverters');
+  perform pg_temp.ok('R1 the slave inside its rhythm: on time', s->'inverters'->'RS'->>'state' = 'on_time', s->>'inverters');
   perform pg_temp.ok('R2 some inverter late: Delayed', s->>'status' = 'delayed', s->>'status');
   perform pg_temp.ok('R1 the answer is due again when the next one turns', (select due_at from plants.now where plant = p) <= pg_temp.at(t + 600));
+  -- a 15-minute logger's hold (900 s): 16 min after its upload it is on time; not reporting only past its hold (SOLAR-790)
+  update plants.inverter_holds set live_s = 900 where plant_id = p and sn = 'RS';
+  s := pg_temp.st(p, t + 700);
+  perform pg_temp.ok('R1 a 900 s hold, seen 940 s ago: on time, not offline at 15 min', s->'inverters'->'RS'->>'state' = 'on_time', s->>'inverters');
   update plants.logins set last_try_at = pg_temp.at(t + 1000), last_ok_at = pg_temp.at(t + 1000) where id = pg_temp.login(p);
   s := pg_temp.st(p, t + 1000);
   perform pg_temp.ok('R1 no upload for 15 min: Not reporting', s->'inverters'->'RM'->>'state' = 'not_reporting', s->>'inverters');
