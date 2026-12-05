@@ -98,6 +98,7 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 | Name | Use it for |
 |---|---|
 | `mockFetch(base, idOffset, url, init)` | Answers a fake (`@mock`) SunSynk call inside the function, with no network call. `_shared/sunsynk.ts` uses it for every fake call in production (SOLAR-637). |
+| `watchMock(fn)` | Tests only: hears every fake call (path, login) and may answer one instead (a 502). The SunSynk call budget per inverter (`_shared/call_budget_test.ts`, SOLAR-794) counts with it. |
 
 ## Forms and sign-in (`auth.jsx`)
 

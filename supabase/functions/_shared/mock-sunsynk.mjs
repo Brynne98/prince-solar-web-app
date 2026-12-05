@@ -397,6 +397,8 @@ function inverterDay(plantId, inv, day, column) {
     const pv = rec("pv");
     const warm = (base, k) => pv.map((r) => ({ time: r.time, value: String(r1(base + k * Number(r.value) / Math.max(1, plant.kwp * 1000))) }));
     return { infos: [
+      // the history step asks P-pv with the extras in one call (OUTPUT_COLUMNS)
+      ...(/(^|,)ppv(,|$)/.test(column) ? [{ label: "P-pv", unit: "W", records: scale("pv")(pv) }] : []),
       { label: "AC TEMP", unit: "℃", records: warm(44, 10) },
       { label: "DC TEMP", unit: "℃", records: warm(55, 12) },
       { label: "V-ac-1", unit: "V", records: pv.map((r) => ({ time: r.time, value: "238.5" })) },
