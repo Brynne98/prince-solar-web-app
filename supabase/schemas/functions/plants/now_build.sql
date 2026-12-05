@@ -77,7 +77,7 @@ begin
                 select max(q.f) as seen, min(q.f) as first, count(*) as k
                   from (select min(r.ts) as f from public.readings r
                          where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 1800 and r.ts <= now_s
-                           and r.device_time is not null
+                           and private.device_ts(r.device_time) is not null   -- an impossible time is no upload
                          group by r.device_time) q) u
              where i.plant_id = p_plant and x.ts is not null) y
      order by y.sn

@@ -9,12 +9,14 @@ AS $function$
   -- newest vote is over 10 min old says nothing. A minute with no stored voltage takes the
   -- brand's history: 40 Hz or more is On.
   with voters as (
-    select r.ts, r.grid_volt_v, r.device_time
+    -- an impossible upload time (device_ts null) is no date: it neither dates a vote nor wins
+    -- "newest" over a real one (text max picked '2026-02-30' over '2026-02-28')
+    select r.ts, r.grid_volt_v, case when private.device_ts(r.device_time) is not null then r.device_time end as device_time
       from public.readings r
      where r.plant_id = p_plant
        and r.ts >= p_from - 900 and r.ts < p_to   -- 15 min before (the longest hold): where a held sample stops (hist)
        and r.grid_volt_v is not null
-       and (r.grid_volt_v <> 0 or r.device_time is not null)
+       and (r.grid_volt_v <> 0 or private.device_ts(r.device_time) is not null)
   ),
   newest as (
     select v.ts, max(v.device_time) as dt,

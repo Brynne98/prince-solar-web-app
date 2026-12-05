@@ -96,6 +96,14 @@ check(g1.offMinutes === n1 && offSlots.length === 288, `history day on the Grid 
 must(sql(`set session_replication_role = replica;
   update public.readings set device_time = '2026-02-30 10:00:00' where plant_id = ${P} and ts = ${b} + 7200;`), 'bad time');
 check(off(b, b + 86400) === 28, `live day: ${off(b, b + 86400)} Off minutes, 28 stored (one reading with an impossible upload time: no error)`);
+// two inverters on one minute: a real 230 V and a 0 V whose upload time is impossible. The impossible
+// one is no date: it doesn't win "newest" (as text, '2026-02-30' beat '2026-02-28'), so the minute is On ('2099-02-30' sorts above any real time)
+must(sql(`set session_replication_role = replica;
+  insert into public.readings (plant_id, sn, ts, grid_volt_v, device_time) values
+    (${P}, '${SN2}', ${b} + 50400, 0, '2099-02-30 10:00:00');
+  update public.readings set grid_volt_v = 230 where plant_id = ${P} and sn = '${SN}' and ts = ${b} + 50400;`), 'impossible voter');
+const both2 = must(sql(`select present from private.grid_minutes(${P}, ${b} + 50400, ${b} + 50460)`), 'impossible voter minute');
+check(both2 === 't', `a 0 V reading with an impossible upload time beside a real 230 V: the minute reads ${both2 === 't' ? 'On' : 'Off'}`);
 const held = must(sql(`select coalesce(string_agg((ts - ${b} - 36000) / 60 || ':' || present, ' ' order by ts), '') from private.grid_minutes(${P}, ${b} + 36000, ${b} + 36000 + 600)
   where ts in (${b} + 36000 + 180, ${b} + 36000 + 240)`), 'held minutes');
 check(held === '', `a held sample stops at a newer reading: minutes 10:03, 10:04 ${held ? 'read ' + held : 'say nothing'}`);

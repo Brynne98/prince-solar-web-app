@@ -19,9 +19,9 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 20; delete from public.readings_5m where plant_id = ${P};
+    delete from public.readings where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 30; delete from public.readings_5m where plant_id = ${P};
     delete from public.agg_minute where plant_id = ${P};
-    delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 20;
+    delete from public.agg_5m where plant_id = ${P}; delete from public.plant_config where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 30;
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -77,6 +77,25 @@ for (const c of PACES) {
       from generate_series(${s0} - 21 * 3600, ${s0} - 1, ${c * 60}) t;`), 'pace');
   const rc = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${q}, 'charging');`), 'pace check'));
   check(rc.decided === true && rc.detected === 'discharging', `every ${c} min: ${JSON.stringify(rc.votes)} -> ${rc.detected || 'nothing'}`);
+}
+
+// 6. a 10-minute logger (hold 750 s) with one 14-minute gap just before a half hour: the gap is
+//    before that vote's earlier row, so it doesn't stop the vote (it stopped it when every gap in
+//    the 35-min frame counted)
+{
+  const q = P + 30, s0 = now - 3 * 3600 - (now - 3 * 3600) % 600;
+  const real = [s0 - 840, ...Array.from({ length: Math.floor((now - 60 - s0) / 600) + 1 }, (_, i) => s0 + i * 600)];
+  must(sql(`set session_replication_role = replica;
+    insert into public.plant_config (plant_id) values (${q});
+    insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried, device_time)
+    select ${q}, '${SN}-gap', t, 1, 20 + (t - ${s0 - 840}) / 300, -2000, 2000, false, to_char(to_timestamp(t) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+      from unnest(array[${real}]::bigint[]) t;
+    insert into public.readings (plant_id, sn, ts, status, batt_soc, carried, device_time)
+    select ${q}, '${SN}-gap', t, 1, 50, true, to_char(to_timestamp(t) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+      from generate_series(${s0 - 840} - 21 * 3600, ${s0 - 840} - 600, 600) t;`), 'gap plant');
+  const want = real.filter((t) => t >= s0 + 1800).length;
+  const rg = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${q}, 'charging');`), 'gap check'));
+  check(rg.votes && rg.votes.discharging === want, `a gap before the earlier row: ${rg.votes && rg.votes.discharging} votes, every half hour from the first full one says ${want}`);
 }
 
 clean();
