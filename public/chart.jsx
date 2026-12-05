@@ -277,7 +277,7 @@ export function outageAt(runs, i) {
 }
 // "Grid off 9h" by the date; its square is the band's red, so it names the shading.
 export function OutagePill({ mins, what }) {
-  return mins > 0 ? <Tip className="hv-gap" text={what === 'Grid' ? 'How long the grid was off.' : 'When the ' + what.toLowerCase() + ' was off, to the nearest 5 minutes.'}><i className="hv-gap-sq" />{what} off {fmtDuration(mins)}</Tip> : null;
+  return mins > 0 ? <Tip className="hv-gap" text={what === 'Grid' ? 'How long the grid was off.' : 'When the ' + what.toLowerCase() + ' was off.'}><i className="hv-gap-sq" />{what} off {fmtDuration(mins)}</Tip> : null;
 }
 // A series from index `from` to `to` as an SVG path: x(i) across, yAt(i) down, which is null
 // where there is no reading, so the line breaks there rather than bridging the gap.

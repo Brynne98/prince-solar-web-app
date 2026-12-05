@@ -5,7 +5,7 @@
 // the emails' energyParts and moneyMail, independence to the whole %), read back to a number, and
 // compared: "R12.3k" and "R12,300" are one figure, "R12.3k" and "R12,400" are not.
 //   yesterday   the app's today at 23:59:59, the app's day row after midnight, the emails' day and
-//               span of one day, and the export's minutes summed
+//               span of one day, and the export's kWh columns added up
 //   week, month, year   the app's period after midnight against the emails' span to yesterday
 //   lifetime    the app's after midnight against the inverters' own counters, each where every
 //               inverter has one, else the emails' span from the first day (the emails show no
@@ -98,7 +98,7 @@ plants.forEach((pl, i) => {
   const sums = { pv: 0, load: 0, imp: 0 };
   for (const line of csv.split('\n').slice(1).filter((l) => l.startsWith(y))) {
     const c = line.split(',').map(Number);
-    sums.pv += c[1] / 60000; sums.load += c[2] / 60000; sums.imp += c[3] / 60000;
+    sums.pv += c[2]; sums.load += c[4]; sums.imp += c[6];   // the kWh columns, added up as an owner would
   }
   if (late.day !== y) { bad++; console.error(`${who}: the 23:59:59 build is on ${late.day}, not ${y}`); }
   same(`${who}, yesterday`, {
