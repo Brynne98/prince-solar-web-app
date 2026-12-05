@@ -52,6 +52,12 @@ must(run(`
          generate_series(extract(epoch from date_trunc('day', now()) - interval '1 day')::bigint,
                          extract(epoch from date_trunc('day', now()))::bigint - 60, 60) m
    where p.id between 980000001 and 980000400 on conflict do nothing;
+  -- yesterday's and today's 5-minute blocks, for job_check_costs' inverters read (SOLAR-794 C)
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s)
+  select i.plant_id, m, i.sn, 300, 300 from private.inverters i,
+         generate_series(extract(epoch from date_trunc('day', now()) - interval '1 day')::bigint,
+                         extract(epoch from now())::bigint - 300, 300) m
+   where i.plant_id between 980000001 and 980000400 on conflict do nothing;
   insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh)
   select p.id, 'day', d::date, 20, 18 from plants.plants p,
          generate_series(current_date - 30, current_date - 1, interval '1 day') d
@@ -165,6 +171,7 @@ for (const l of later) {
   else { failed++; console.log(`FAIL  ${l.name} (postgres, 120s, commits): ${ms} ms: ${r.stderr.trim().split('\n')[0]}`); }
 }
 must(run('select lt3.clear()'), 'clear');
+must(run('delete from plants.inverter_5m where plant_id between 980000001 and 980000500'), 'blocks');
 must(run(`do $$ declare n text; begin
   for n in select name from lt3.made loop execute format('drop table if exists public.%I', n); end loop;
   drop table lt3.made;

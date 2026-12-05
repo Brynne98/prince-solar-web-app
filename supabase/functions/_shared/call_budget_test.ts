@@ -180,6 +180,8 @@ test("plant-sync side job: an hour costs each login its list on its 6 list minut
   for (const s of SHAPES) {
     const lists = Array.from({ length: 60 }, (_, m) => hour + m * 60).filter((ts) => isListMinute(loginId(s.login), ts)).length;
     const plants = Array.from({ length: 60 }, (_, m) => hour + m * 60).filter((ts) => isPlantsMinute(loginId(s.login), ts)).length;
+    // a sync that drops a login makes no calls for it: each list minute must ask
+    assert((per[s.login] ?? 0) >= lists, `plant-sync, ${s.k} inverter(s): ${per[s.login] ?? 0} calls in an hour, ${lists} list minutes`);
     assert((per[s.login] ?? 0) <= lists + plants, `plant-sync, ${s.k} inverter(s): ${per[s.login]} calls in an hour, budget ${lists} lists + ${plants} plant lists`);
   }
 });
