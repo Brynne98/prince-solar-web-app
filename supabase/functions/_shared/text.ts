@@ -465,6 +465,7 @@ export function switchConfirm(s: AccountState, goingIds: number[], comingIds: nu
   const going = goingIds.map(byId).filter(Boolean) as PlantState[];
   const coming = comingIds.map(byId).filter(Boolean) as PlantState[];
   const inNames = names(coming.map(plantName));
+  if (!atPayment) return stopConfirm(going, coming, inNames);
   const title = going.length && coming.length ? `Switch to ${inNames}?`
     : coming.length ? `Read ${inNames}?` : `Stop reading ${names(going.map(plantName))}?`;
   const now = atPayment ? "" : " now";
@@ -475,6 +476,20 @@ export function switchConfirm(s: AccountState, goingIds: number[], comingIds: nu
   if (coming.length) lines.push(`${inNames} ${forms(coming.length, { one: "starts", many: "start" })}${now}.`);
   if (going.length && coming.length) lines.push("Switching often slows history loading.");
   return { title, lines, button: going.length && coming.length ? "Switch" : coming.length ? "Read" : "Stop reading", danger: going.some((p) => !p.kept_elsewhere) };
+}
+
+/** Choose plants asks only when a plant stops (SOLAR-798; a plant that only starts saves at once):
+ *  each stop whose history another account keeps says so, the rest are deleted now; a plant
+ *  starting in the same save follows. */
+function stopConfirm(going: PlantState[], coming: PlantState[], inNames: string) {
+  const kept = going.filter((p) => p.kept_elsewhere), gone = going.filter((p) => !p.kept_elsewhere);
+  const lines = kept.map((p) => `${plantName(p)} stops. Another account keeps its history; you lose access to it.`);
+  if (gone.length) {
+    const whose = kept.length ? `${names(gone.map(plantName))}'s` : forms(gone.length, { one: "its", many: "their" });
+    lines.push(`All of ${whose} history is deleted now. This can't be undone.`);
+  }
+  if (coming.length) lines.push(`${inNames} ${forms(coming.length, { one: "starts", many: "start" })} now.`, "Switching often slows history loading.");
+  return { title: `Stop reading ${names(going.map(plantName))}?`, lines, button: gone.length ? "Stop and delete" : "Stop reading", danger: gone.length > 0 };
 }
 
 /** A plant's word on the Plants page. A refused login: the header's words, not a button's (SOLAR-697). */

@@ -98,10 +98,11 @@ test('Choose plants shows only when a choice exists (SOLAR-781, SOLAR-700 #13)',
   eq(ctx.mayPick(acct({ places: 2, chosen: 1, open: 1, plants: [plant(1, { chosen: true }), plant(2)] }), true), true);
 });
 
-// ---- 12: every change of plants read now is confirmed ------------------------------------
-test('adding a plant opens the confirm (fix 12)', () => {
-  eq(ctx.pickNext('choose', [], [2]), 'confirm');
+// ---- 12, SOLAR-798: only a plant stopping is confirmed ---------------------------------
+test('starting a plant saves at once, stopping one asks first (SOLAR-798)', () => {
+  eq(ctx.pickNext('choose', [], [2]), 'save');
   eq(ctx.pickNext('choose', [1], []), 'confirm');
+  eq(ctx.pickNext('choose', [1], [2]), 'confirm');
   eq(ctx.pickNext('choose', [], []), 'close');
 });
 test('the checkout pick confirms a chosen plant going, not a plant coming (fix 12)', () => {
@@ -109,9 +110,15 @@ test('the checkout pick confirms a chosen plant going, not a plant coming (fix 1
   eq(ctx.pickNext('checkout', [], [2]), 'done');
   eq(ctx.pickNext('keep', [1], []), 'done');
 });
-test('the confirm for a plant coming says it starts', () => {
-  const t = ctx.AccountText.switchConfirm(acct({ plants: [plant(1, { chosen: true }), plant(2)] }), [], [2]);
-  eq([t.title, t.button], ['Read Plant 2?', 'Read']);
+test('stopping a plant warns its history is deleted, now and for good (SOLAR-798)', () => {
+  const a = acct({ plants: [plant(1, { chosen: true }), plant(2, { chosen: true }), plant(3, { chosen: true, kept_elsewhere: true }), plant(4)] });
+  const t = (g, c = []) => { const x = ctx.AccountText.switchConfirm(a, g, c); return [x.title, ...x.lines, x.button, x.danger]; };
+  eq(t([1]), ['Stop reading Plant 1?', 'All of its history is deleted now. This can\'t be undone.', 'Stop and delete', true]);
+  eq(t([1, 2]), ['Stop reading Plant 1 and Plant 2?', 'All of their history is deleted now. This can\'t be undone.', 'Stop and delete', true]);
+  eq(t([3]), ['Stop reading Plant 3?', 'Plant 3 stops. Another account keeps its history; you lose access to it.', 'Stop reading', false]);
+  eq(t([1, 3]), ['Stop reading Plant 1 and Plant 3?', 'Plant 3 stops. Another account keeps its history; you lose access to it.',
+    'All of Plant 1\'s history is deleted now. This can\'t be undone.', 'Stop and delete', true]);
+  eq(t([1], [4]), ['Stop reading Plant 1?', 'All of its history is deleted now. This can\'t be undone.', 'Plant 4 starts now.', 'Switching often slows history loading.', 'Stop and delete', true]);
 });
 
 // ---- 13: the switch decides every row; a move takes its interval (SOLAR-675) -------------
@@ -230,7 +237,7 @@ test('checkout confirm: nothing changes until the payment goes through (final fi
   const a = acct({ ...tz, plants: [plant(1, { chosen: true }), plant(2)] });
   eq(ctx.AccountText.switchConfirm(a, [1], [2], true).lines,
     ['When the payment goes through:', 'Plant 1 stops and its history is deleted.', 'Plant 2 starts.', 'Switching often slows history loading.']);
-  eq(ctx.AccountText.switchConfirm(a, [1], [], false).lines, ['Plant 1 stops and its history is deleted now.']);
+  eq(ctx.AccountText.switchConfirm(a, [1], [], false).lines, ['All of its history is deleted now. This can\'t be undone.']);
 });
 test('delete reminder, plants on different dates: never one date for all (final fix 10)', () => {
   const s = { ...acct(), ...tz, at: '2026-12-10T08:00:00Z', access_ended_at: '2026-12-01T08:00:00Z', history_kept_until: '2026-12-31T08:00:00Z',

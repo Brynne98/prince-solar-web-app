@@ -694,10 +694,9 @@ export { acctLogins };
 // with no history); a keep pick, only the chosen ones.
 const pickLogins = (a, mode) => acctLogins(a, p => mode !== 'keep' || p.chosen);
 export { pickLogins };
-// The pick's button: 'close' (nothing changed), 'confirm' (SwitchConfirm first: any change of
-// the plants read now, or a chosen plant going in the checkout pick), 'save' (the pick after a
-// link: no confirm, SOLAR-781), else 'done'.
-const pickNext = (mode, going, coming, from = null) => mode === 'choose' ? (!going.length && !coming.length ? 'close' : from === 'link' && !going.length ? 'save' : 'confirm')
+// The pick's button: 'close' (nothing changed), 'confirm' (SwitchConfirm first: a plant read now
+// stops), 'save' (only plants starting: no confirm, SOLAR-781, SOLAR-798), else 'done'.
+const pickNext = (mode, going, coming) => mode === 'choose' ? (!going.length && !coming.length ? 'close' : !going.length ? 'save' : 'confirm')
   : mode === 'checkout' && going.length ? 'confirm' : 'done';
 export { pickNext };
 // After a payment: a place open and a plant not read yet.
@@ -723,9 +722,9 @@ const linkPick = (a, fresh) => {
 };
 export { linkPick };
 
-// Every change of chosen plants is confirmed here (pickNext): it names the plants that go and
-// says whether each one's history is deleted now or kept by another account, the plants that
-// start, and the one line on history loading (design, "History fetch speed").
+// A plant going is confirmed here (pickNext): it names the plants that go and says whether each
+// one's history is deleted now or kept by another account, the plants that start, and the one line
+// on history loading (design, "History fetch speed"). The checkout pick's says when the payment goes through.
 function SwitchConfirm({ acct, going, coming, atPayment = false, busy, onConfirm, onCancel }) {
   const t = AT.switchConfirm(acct, going, coming, atPayment);
   return (
@@ -742,8 +741,8 @@ function SwitchConfirm({ acct, going, coming, atPayment = false, busy, onConfirm
 
 // Choosing plants: one pop-up for every pick (SOLAR-641).
 //   mode 'choose'    the plants read now (Plants page, after a link, after a payment), up to
-//                    the plan's places or the free week's. Saved through api_choose_plants; any
-//                    change is confirmed first (SwitchConfirm). prefill: ids to tick.
+//                    the plan's places or the free week's. Saved through api_choose_plants; a
+//                    plant stopping is confirmed first (SwitchConfirm). prefill: ids to tick.
 //   mode 'checkout'  the final choice for plan (a first plan, a restart, an upgrade), before
 //                    paying: onDone(ids); a chosen plant going is confirmed first.
 //   mode 'keep'      the plants a smaller plan keeps: onDone(ids).
@@ -792,7 +791,7 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
   };
   const next = () => {
     if (mode !== 'choose' && !picked.length) return;
-    const n = pickNext(mode, going, coming, from);
+    const n = pickNext(mode, going, coming);
     if (n === 'close') return onDone(null);
     if (n === 'save') return save();
     if (n === 'confirm') return setConfirm(true);
