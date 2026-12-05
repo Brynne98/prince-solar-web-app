@@ -81,6 +81,18 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   }
   eq('a refresh that fails keeps the server\'s 0', cards(turned({ failed: true })), zero);
   eq('an answer with no turn (an older server): dashes', cards(turned({ turn: null })), dash);
+  // the 30 days move on a day at the turn: the new day's bar 0, the oldest gone (Sol, Neon)
+  const moved = dayTurned(snapOf({ today: day, day: '2026-12-02', mid: MID, turn: wait() })).state.figures;
+  eq('... the 30 days move on with the day', moved.days, []);
+  {
+    const s0 = snapOf({ today: day, day: '2026-12-02', mid: MID, turn: wait() });
+    s0.state.figures.days = [['2026-12-01', 5, ...Array(13).fill(1)], ['2026-12-02', 6, ...Array(13).fill(1)]];
+    eq('... the new day\'s bar 0, the oldest gone', dayTurned(s0).state.figures.days.map(r => [r[0], r[1], r[14]]), [['2026-12-02', 6, 1], ['2026-12-03', 0, 0]]);
+  }
+  // a server still answering with yesterday 2 minutes past midnight: no real 0
+  now = MID + 121000;
+  eq('yesterday\'s answer past 2 min: a dash', cards(turned()), dash);
+  now = MID + 5000;
   for (const [T, name, wk] of [[SolarTab, 'Solar', '101.7kWh'], [HomeTab, 'Home', '52.5kWh'], [GridTab, 'Grid', '8.6kWh']]) {
     const t = tiles(T, turned());
     eq(name + ': TODAY 0.0, the rest last night\'s, LIFETIME with its (?)', [t.TODAY, t['THIS WEEK'], t['THIS MONTH'], t['THIS YEAR'], t.LIFETIME],
