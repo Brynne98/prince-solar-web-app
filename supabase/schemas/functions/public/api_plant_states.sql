@@ -6,7 +6,10 @@ CREATE OR REPLACE FUNCTION public.api_plant_states()
 AS $function$
   select coalesce(jsonb_agg(jsonb_build_object(
            'id', pu.plant_id,
-           'state', n.answer - 'trends' - 'today' - 'gaps',
+           -- the plant menu's status word only (plantStatus, StatusPill; Settings' zone and brand), not
+           -- every plant's figures (SOLAR-794)
+           'state', (select jsonb_object_agg(e.k, e.v) from jsonb_each(n.answer) e(k, v)
+                      where e.k in ('at', 'day', 'tz', 'status', 'reason', 'login', 'brand', 'lastTs', 'inverters', 'total', 'late', 'notReporting')),
            'sync', history.progress(pu.plant_id))                              -- SOLAR-686 H16
          order by pu.linked_at, pu.plant_id), '[]'::jsonb)
     from plants.user_plants pu

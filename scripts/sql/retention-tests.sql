@@ -106,6 +106,37 @@ select pg_temp.ok('V5 no browser role can run the trigger function', to_regproce
   and not has_function_privilege('anon', to_regprocedure('plants.login_secret_clear()'), 'execute')
   and not has_function_privilege('authenticated', to_regprocedure('plants.login_secret_clear()'), 'execute'));
 
+-- R1 (SOLAR-794): messages finished over 364 days ago go with their outbox rows; a queued one, newer
+-- ones, config changes under a year and gap marks under 90 days stay
+insert into public.email_queue (to_email, kind, key, status, created_at) values
+  ('t794@x.test', 't794', 't794-old', 'sent', now() - interval '400 days'),
+  ('t794@x.test', 't794', 't794-queued', 'queued', now() - interval '400 days'),
+  ('t794@x.test', 't794', 't794-new', 'sent', now() - interval '10 days');
+insert into msg.outbox (event_id, channel, lane, kind, dedupe_key, expires_at, status, done_at)
+select q.id, 'email', 'bulk', 't794', 't794-ob-' || q.key, now(), 'sent', q.created_at from public.email_queue q where q.kind = 't794';
+insert into public.config_changes (plant_id, field, changed_at) values (-794, 't794-old', now() - interval '400 days'), (-794, 't794-new', now() - interval '10 days');
+select set_config('billing.guarded', 'on', false);   -- a made-up plant, past the row guard
+insert into private.gaps (plant_id, from_ts, to_ts) values
+  (-794, extract(epoch from now() - interval '100 days')::bigint, extract(epoch from now() - interval '99 days')::bigint),
+  (-794, extract(epoch from now() - interval '2 days')::bigint, extract(epoch from now() - interval '1 day')::bigint);
+select set_config('billing.guarded', 'off', false);
+select coalesce(substring(pg_get_functiondef('private.schedule_jobs'::regproc)
+                          from '\(''retention-trim'',\s*''[^'']+'',\s*\$c\$([^$]*)\$c\$'), '') as rjob \gset
+select pg_temp.ok('R1 a scheduled job trims the message, change and gap tables', :'rjob' <> '');
+select case when :'rjob' = '' then 'select 1' else :'rjob' end as rjob \gset
+:rjob ;
+select pg_temp.ok('R1 old finished messages and their outbox rows go, the rest stay',
+  (select string_agg(key, ' ' order by key) from public.email_queue where kind = 't794') = 't794-new t794-queued'
+  and (select count(*) from msg.outbox where kind = 't794') = 2,
+  (select string_agg(key, ' ' order by key) from public.email_queue where kind = 't794'));
+select pg_temp.ok('R1 config changes over a year go', (select string_agg(field, ' ') from public.config_changes where plant_id = -794) = 't794-new');
+select pg_temp.ok('R1 gap marks over 90 days go', (select count(*) from private.gaps where plant_id = -794) = 1);
+select pg_temp.ok('R1 no browser role can run it', not has_function_privilege('authenticated', to_regprocedure('private.retention_trim()'), 'execute')
+  and not has_function_privilege('anon', to_regprocedure('private.retention_trim()'), 'execute'));
+delete from public.email_queue where kind = 't794';
+delete from public.config_changes where plant_id = -794;
+delete from private.gaps where plant_id = -794;
+
 delete from vault.secrets s where s.id = :'sb' or s.name like 't757 %' or s.id = :'sa';
 delete from auth.users where email like 't757-%@x.test';
 delete from public.client_errors where app_version = 't757';

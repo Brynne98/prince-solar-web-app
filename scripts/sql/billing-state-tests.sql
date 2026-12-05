@@ -42,8 +42,8 @@ create function private.t659_rows(p bigint) returns void language plpgsql as $$
 declare t text;
 begin
   foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'public.inverter_history', 'public.readings_5m',
-                           'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy', 'public.grid_off',
-                           'private.gaps', 'private.grid_off_progress', 'plants.day_energy'] loop
+                           'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy',
+                           'private.gaps', 'plants.day_energy'] loop
     execute format('delete from %s where plant_id = $1', t) using p;
   end loop;
 end $$;

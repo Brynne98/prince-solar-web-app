@@ -6,6 +6,10 @@ CREATE OR REPLACE FUNCTION private.admin_snapshot_take()
 AS $function$
 declare
   prev jsonb := (select s.data->'cron' from private.admin_snapshot s order by s.at desc limit 1);
+  -- the table sizes once an hour (SOLAR-794): sizing every partition takes a lock that waits on the
+  -- partition drops; the snapshots between carry the last sizes
+  sizes jsonb := (select jsonb_build_object('tables', s.data->'tables', 'at', s.data->'tables_at') from private.admin_snapshot s
+                   where (s.data->>'tables_at')::timestamptz > now() - interval '55 minutes' order by s.at desc limit 1);
   today timestamptz := (now() at time zone plants.market_tz())::date::timestamp at time zone plants.market_tz();
   d jsonb;
   quiet jsonb;
@@ -61,7 +65,8 @@ begin
     'connections', (select sum(b.numbackends) from pg_catalog.pg_stat_database b),
     'connections_max', current_setting('max_connections')::int,
     -- the biggest data: a parted table's days together
-    'tables', (select jsonb_agg(jsonb_build_object('name', x.name, 'bytes', x.bytes) order by x.bytes desc)
+    'tables_at', coalesce(sizes->'at', to_jsonb(now())),
+    'tables', coalesce(sizes->'tables', (select jsonb_agg(jsonb_build_object('name', x.name, 'bytes', x.bytes) order by x.bytes desc)
                  from (select n.nspname || '.' || c.relname as name, sum(pg_catalog.pg_total_relation_size(p.relid))::bigint as bytes
                          from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
                         cross join lateral pg_catalog.pg_partition_tree(c.oid) p
@@ -72,7 +77,7 @@ begin
                          from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
                         where c.relkind = 'r' and not c.relispartition
                           and n.nspname in ('public', 'private', 'plants', 'billing', 'history', 'msg', 'auth', 'cron', 'net')
-                       order by 2 desc limit 8) x),
+                       order by 2 desc limit 8) x)),
     -- errors of the last 24 hours, not their words (they may hold an email); 'first' is the first in the 8 days they are kept
     'errors', (select coalesce(jsonb_agg(jsonb_build_object('fn', e.fn, 'kind', e.kind, 'n', e.n, 'first', e.first, 'last', e.last) order by e.last desc), '[]')
                  from (select e.fn, e.kind, sum(e.n) filter (where e.at > now() - interval '24 hours') as n, min(e.at) as first, max(e.at) as last

@@ -1118,7 +1118,13 @@ begin
   perform pg_temp.ok('SOLAR-717 no rebuilt day: the stamp stays', (select answer->>'dayRev' from plants.now where plant = p) = rev);
   -- midnight: the build that turns the day counts yesterday, built from its minutes at once
   delete from plants.day_energy where plant_id = p and day = d;
-  s := pg_temp.st(p, d0 + 86400 + 30);
+  -- SOLAR-794: the build that turns the day waits for the plant's own second of 00:00-00:05
+  if p % 300 > 30 then
+    s := pg_temp.st(p, d0 + 86400 + 30);
+    perform pg_temp.ok('SOLAR-794 midnight: before the plant''s turn the answer stays yesterday''s',
+      s->>'day' = d::text and (select due_at from plants.now where plant = p) = pg_temp.at(d0 + 86400 + p % 300), s->>'day');
+  end if;
+  s := pg_temp.st(p, d0 + 86400 + p % 300 + 30);
   f := s->'figures';
   perform pg_temp.ok('SOLAR-715 midnight: the new day''s base in the same build',
     (select base->>'day' from plants.now where plant = p) = (d + 1)::text and f->'days'->28->>0 = d::text

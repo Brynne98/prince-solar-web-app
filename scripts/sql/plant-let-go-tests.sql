@@ -59,9 +59,7 @@ begin
     insert into public.agg_5m (plant_id, ts, n, n_poller) values (p, t0, 5, 5);
     insert into public.inverter_history_5m (plant_id, sn, ts, n) values (p, s, t0, 5);
     insert into public.plant_energy (plant_id, bucket, period) values (p, 'day', current_date - 2);
-    insert into public.grid_off (plant_id, started_at, last_off_at, minutes_off) values (p, now() - interval '2 hours', now() - interval '1 hour', 60);
     insert into private.gaps (plant_id, from_ts, to_ts) values (p, t0, t0 + 60);
-    insert into private.grid_off_progress (plant_id, through_ts) values (p, t0);
     insert into plants.day_energy select r.* from plants.day_figures(p, current_date - 1) r on conflict do nothing;
     perform set_config('billing.guarded', 'off', false);
   end if;
