@@ -487,9 +487,9 @@ disputes never arrive. Left for launch, in this order (SOLAR-756), each on Brynn
    `http://localhost:3003/**`, `https://app.princesolarhub.com/**` and `https://admin.princesolarhub.com/**`
    (.com 301s to .co.za since SOLAR-190). Site URL stays `https://app.princesolarhub.co.za`.
    Read back: `GET /v1/projects/<ref>/config/auth`, field `uri_allow_list`.
-4. Sign-in mail limit (Dashboard → Authentication → Rate Limits → emails sent per hour): 30 an hour for the
-   whole project until launch. Set the number Brynne picks. Mail goes out through Resend's SMTP, so it can't
-   be above what the Resend plan sends. Read back: field `rate_limit_email_sent`.
+4. Sign-in mail limit (Dashboard → Authentication → Rate Limits → emails sent per hour): stays 30 an hour for
+   the whole project (Brynne, 6 Dec 2026), until real sign-ups show it's too low. It can't be above what the
+   SMTP provider's plan sends. Read back: field `rate_limit_email_sent` is 30.
 5. Settings go with an account (SOLAR-749): first `reports/solar-749-first-run.sql` (read only, the list the first run takes),
    then `update public.app_config set value = 1 where key = 'LET_GO_ON'`,
    and in the same release the two privacy.html lines that say a plant's name, settings, location and
