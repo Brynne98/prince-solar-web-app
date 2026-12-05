@@ -82,7 +82,7 @@ const EDGE = {
   'history:trim': [svc(`select public.history_jobs('trim_plants', '{}')`)],
   'job-check': [svc('begin; select public.jobs_renew(); rollback;'), svc('begin; select public.job_check_inputs(); rollback;'),
                 svc(`select public.billing_jobs('alerts', '{}')`), svc('select public.job_check_partitions()'),
-                svc('select public.job_check_msg()'),
+                svc('select public.job_check_msg()'), svc('select public.job_check_costs()'),
                 svc(`select public.history_jobs('stuck', '{}')`)],
   'notify-email': [svc('begin; select count(*) from public.msg_email_take(100); rollback;')],
   'notify-push': [svc('begin; select count(*) from public.msg_push_take(100); rollback;')],

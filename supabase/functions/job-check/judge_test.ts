@@ -136,3 +136,44 @@ Deno.test("each new failed refund or stuck payment is a check of its own, with n
     eq(names(judge({ ...base, billing: [{ kind, ref: "a" }, { kind, ref: "b" }] })).length, 2, kind);
   }
 });
+
+// SOLAR-794 C: cost and timing
+const costs = (o: Record<string, unknown> = {}) => ({
+  calls: { day: "2026-11-09", calls: 30_000, inverters: 6 },
+  jobs: [{ job: "plant-now", schedule: "* * * * *", runs: 1440, max_s: 15 }, { job: "blocks-nightly", schedule: "23 3 * * *", runs: 1, max_s: 32 }],
+  trend_lag_s: 297,
+  midnight: { at: "2026-11-09T22:00:00Z", s: 2.4, behind: 0 },
+  growth: { at: "2026-11-10T20:00:00Z", db: 1_400e6, tables: [{ name: "public.readings", bytes: 344e6 }],
+            day_at: "2026-11-09T20:00:00Z", day_db: 1_390e6, day_tables: [{ name: "public.readings", bytes: 340e6 }],
+            week_at: "2026-11-03T20:00:00Z", week_db: 1_330e6, week_tables: [{ name: "public.readings", bytes: 316e6 }] },
+  ...o,
+});
+const C = ["calls-per-inverter", "run-time:plant-now", "run-time:blocks-nightly", "trend-lag", "midnight-build", "table-growth"];
+
+Deno.test("costs: today's live figures pass every check", () => {
+  const v = judge({ ...base, costs: costs() } as any);
+  for (const n of C) eq(pick(v, n)?.failing, false, n);
+});
+
+Deno.test("costs: each broken figure fails its own check only", () => {
+  const broke: [string, Record<string, unknown>][] = [
+    ["calls-per-inverter", { calls: { day: "2026-11-09", calls: 6 * 7_201, inverters: 6 } }],
+    ["run-time:plant-now", { jobs: [{ job: "plant-now", schedule: "* * * * *", runs: 1440, max_s: 61 }, { job: "blocks-nightly", schedule: "23 3 * * *", runs: 1, max_s: 32 }] }],
+    ["run-time:blocks-nightly", { jobs: [{ job: "plant-now", schedule: "* * * * *", runs: 1440, max_s: 15 }, { job: "blocks-nightly", schedule: "23 3 * * *", runs: 1, max_s: 601 }] }],
+    ["trend-lag", { trend_lag_s: 901 }],
+    ["midnight-build", { midnight: { at: "2026-11-09T22:00:00Z", s: 31, behind: 0 } }],
+    ["midnight-build", { midnight: { behind: 1 } }],
+    ["table-growth", { growth: { ...costs().growth, db: 1_390e6 + 60e6 } }],
+  ];
+  for (const [name, o] of broke) {
+    const v = judge({ ...base, costs: costs(o) } as any);
+    for (const n of C) eq(pick(v, n)?.failing, n === name, `${name} broken: ${n}`);
+  }
+});
+
+Deno.test("costs: no inverter read keeps the calls state; not read keeps every cost check; a week not yet kept skips growth", () => {
+  eq(pick(judge({ ...base, costs: costs({ calls: { day: "d", calls: 0, inverters: 0 } }) } as any), "calls-per-inverter")?.failing, null, "no inverters");
+  const kept = judge({ ...base, costs: null, checks: { "trend-lag": { failing: true, since: base.now } } } as any);
+  eq(pick(kept, "trend-lag"), undefined, "kept");
+  eq(pick(judge({ ...base, costs: costs({ growth: { ...costs().growth, week_at: null } }) } as any), "table-growth"), undefined, "no week");
+});

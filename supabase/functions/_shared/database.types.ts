@@ -599,6 +599,9 @@ export type Database = {
 "inverters_seed":
 { Args: { "p_rows": Json }; Returns: undefined
                            },
+"job_check_costs":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "job_check_inputs":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },

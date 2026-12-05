@@ -36,7 +36,31 @@ type Inputs = {
   reader_recalls?: number;
   /** when the failing check waiting longest for its email became due (0331); null when none waits */
   mail_due?: string | null;
+  /** job_check_costs() (SOLAR-794 C); null when not read */
+  costs?: Costs | null;
 };
+type Sizes = { name: string; bytes: number }[] | null;
+type Costs = {
+  calls: { day: string; calls: number; inverters: number };
+  jobs: { job: string; schedule: string; runs: number; max_s: number }[] | null;
+  trend_lag_s: number | null;
+  midnight: { at?: string; s?: number; behind: number };
+  growth: { at: string; db: number; tables: Sizes; day_at: string | null; day_db: number | null; day_tables: Sizes;
+            week_at: string | null; week_db: number | null; week_tables: Sizes } | null;
+};
+// SOLAR-794 C. The brand accepts a poll a minute per inverter, 5 calls (2026-11-10): over that a day
+// is more than every reason to call adds up to.
+export const CALLS_PER_INVERTER_DAY = 5 * 1440;
+// a run past its next start overlaps itself; a daily job may take 10 minutes
+export const LONGEST_RUN_S = 600;
+// trends are built every 5 minutes (plants.now_build): three missed builds
+export const TREND_LAG_S = 15 * 60;
+// the plant builds' midnight run holds every plant's new day: it must end well inside its minute
+// (live 2-6 s for 50 plants, 7.6 s for 500 locally, 5 Dec 2026)
+export const MIDNIGHT_RUN_S = 30;
+// a table that grew more than 3 times its usual day, and by more than 50 MB, in the last day
+export const GROWTH_TIMES = 3, GROWTH_MIN_BYTES = 50 * 1024 * 1024;
+const COST_CHECKS = /^(calls-per-inverter|run-time:|trend-lag|midnight-build|table-growth)/;
 // A check's email goes the next minute: one this late means error-alert or the email service is down.
 export const MAIL_STUCK_MS = 15 * 60_000;
 // more re-calls than this in an hour: the cause of the late starts is back (SOLAR-690)
@@ -198,16 +222,53 @@ export function judge(i: Inputs): Verdict[] {
                                           detail: { recalls_last_hour: i.reader_recalls } });
   if (i.history) out.push({ name: "history-queue", job: "history", failing: i.history.stuck,
                             detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
+  if (i.costs) out.push(...judgeCosts(i.costs, now));
   // The email path's own check (SOLAR-758): what the heartbeat says; every other check is mailed.
   out.push({ name: "error-mail", job: "error-alert", failing: i.mail_due != null && now - Date.parse(i.mail_due) > MAIL_STUCK_MS,
              detail: { oldest_due: i.mail_due ?? null } });
   // A failing check whose shard, job or item is gone (fewer shards, job unscheduled, refund sent) clears.
   for (const [name, c] of Object.entries(i.checks)) {
-    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !out.some((v) => v.name === name)) {
+    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !(COST_CHECKS.test(name) && !i.costs) && !out.some((v) => v.name === name)) {
       const job = name.startsWith("poll:") ? "poll" : name.startsWith("billing:") ? "billing" : name.startsWith("msg:push:") ? "notify-push"
-        : name.startsWith("msg:") ? "notify-email" : name.replace(/^(cron|call):/, "");
+        : name.startsWith("msg:") ? "notify-email" : name.replace(/^(cron|call|run-time):/, "");
       out.push({ name, job, failing: false, detail: { gone: true } });
     }
+  }
+  return out;
+}
+
+/** SOLAR-794 C: calls per inverter, job durations, trend lag, the midnight build and table growth. */
+export function judgeCosts(c: Costs, now: number): Verdict[] {
+  const out: Verdict[] = [];
+  const { calls, inverters, day } = c.calls;
+  const per = inverters > 0 ? Math.round(calls / inverters) : null;
+  out.push({ name: "calls-per-inverter", job: "poll", failing: per == null ? null : per > CALLS_PER_INVERTER_DAY,
+             detail: { day, calls, inverters, per_inverter: per, limit: CALLS_PER_INVERTER_DAY } });
+  // a job's longest run in the last day against the time to its next start
+  for (const j of c.jobs ?? []) {
+    const due = lastFire(j.schedule, now), prev = due == null ? null : lastFire(j.schedule, due - 60_000);
+    if (due == null || prev == null) continue;
+    const limit = Math.min((due - prev) / 1000, LONGEST_RUN_S);
+    out.push({ name: `run-time:${j.job}`, job: j.job, failing: j.max_s > limit,
+               detail: { longest_s: j.max_s, limit_s: limit, runs: j.runs } });
+  }
+  if (c.trend_lag_s != null) out.push({ name: "trend-lag", job: "plant-now", failing: c.trend_lag_s > TREND_LAG_S,
+                                         detail: { oldest_s: c.trend_lag_s, limit_s: TREND_LAG_S } });
+  const m = c.midnight;
+  out.push({ name: "midnight-build", job: "plant-now", failing: m.behind > 0 || (m.s ?? 0) > MIDNIGHT_RUN_S,
+             detail: { run_at: m.at ?? null, run_s: m.s ?? null, limit_s: MIDNIGHT_RUN_S, plants_on_yesterday: m.behind } });
+  // growth in the last day against the usual day before it; not judged without a day and a week back
+  const g = c.growth;
+  if (g?.day_at && g.week_at && g.day_db != null && g.week_db != null) {
+    const days = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86_400_000;
+    const dayN = days(g.at, g.day_at), weekN = days(g.day_at, g.week_at);
+    const sizes = (s: Sizes) => new Map((s ?? []).map((x) => [x.name, x.bytes]));
+    const [now_, then, before] = [sizes(g.tables), sizes(g.day_tables), sizes(g.week_tables)];
+    const rows = [["database", g.db, g.day_db, g.week_db] as const,
+      ...[...now_].filter(([k]) => then.has(k) && before.has(k)).map(([k, v]) => [k, v, then.get(k)!, before.get(k)!] as const)];
+    const grew = rows.map(([name, a, b, w]) => ({ name, last_day: Math.round((a - b) / dayN), usual_day: Math.round(Math.max(0, b - w) / weekN) }))
+      .filter((x) => x.last_day > GROWTH_MIN_BYTES && x.last_day > GROWTH_TIMES * x.usual_day);
+    out.push({ name: "table-growth", job: "admin-snapshot", failing: grew.length > 0, detail: { grew } });
   }
   return out;
 }
@@ -240,6 +301,10 @@ if (import.meta.main) serve("job-check", async (req) => {
     noteError("job_check_history", e, { hourly: true });
     return null;
   }) as Inputs["history"];
+  i.costs = await rpc("job_check_costs").catch((e) => {
+    noteError("job_check_costs", e, { hourly: true });
+    return null;
+  }) as Inputs["costs"];
   i.msg = await rpc("job_check_msg").catch((e) => {
     noteError("job_check_msg", e, { hourly: true });
     return null;
