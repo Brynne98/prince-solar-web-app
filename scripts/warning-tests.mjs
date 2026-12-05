@@ -27,7 +27,8 @@ function stateOf(api) {
     status: 'live', reason: null, login: 'ok', lastTs: api.lastTs, total: api.inverters.length, late: 0, notReporting: 0,
     inverters: Object.fromEntries(api.inverters.map(i => [i.sn, { state: 'on_time', readAt: i.readAt,
       batt: i.battery.signedPower == null ? 'unknown' : i.battery.signedPower > 0 ? 'charging' : i.battery.signedPower < 0 ? 'discharging' : 'idle' }])),
-    grid: { now: gp === true ? 'on' : gp === false ? 'off' : 'unknown', kind: (api.config || {}).hasGrid === false ? 'off_grid' : gp === false ? 'outage' : 'grid' },
+    grid: (() => { const kind = (api.config || {}).hasGrid === false ? 'off_grid' : gp === false ? 'outage' : 'grid';
+      return { now: gp === true ? 'on' : gp === false ? 'off' : 'unknown', kind, gridOff: kind === 'outage', usesGrid: kind !== 'off_grid' }; })(),
     battery: { dir: t.batteryDirection || 'unknown', toEmpty: null, toFull: null },
     hasBattery: (api.config || {}).hasBattery ?? null,
     figures: { today: { pv: t.todayPv, load: null, imp: t.todayGridImport, exp: t.todayGridExport } },

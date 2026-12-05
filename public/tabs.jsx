@@ -5,7 +5,7 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
@@ -92,8 +92,9 @@ function skelVal(w) {
 // cfg: the plant's saved settings from api_me, so the row holds the cards LiveTab will draw
 const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, also in its skeleton
 function LiveSkeleton({ cfg }) {
-  const grid = cfg?.has_grid !== false;
-  const exp = grid && cfg?.tariff_export > 0;
+  // the server's (api_me, SOLAR-804)
+  const grid = cfg?.usesGrid !== false;
+  const exp = !!cfg?.exports;
   const rateSet = cfg ? cfg.tariff_import > 0 || cfg.tariff_export > 0
     : (() => { try { return localStorage.getItem('synsynk.rateSet') !== '0'; } catch (e) { return true; } })();
   return (
@@ -326,7 +327,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // Show an Exported tile when this plant sells (a feed-in rate is set, or it has exported)
   // Only plants paid for export get an Exported tile. Every grid-tied inverter leaks a
   // few Wh of backflow, so a non-zero counter alone is not a sign the site sells.
-  const showExport = hasGrid && rateExp > 0;
+  const showExport = !!snap.state?.grid?.exports;   // the server's (SOLAR-804)
   // grid off now, but a period that imported still shows how much (SOLAR-420)
   const showImp = hasGrid || pImp > 0;
   // The trend against the period before: today against yesterday up to the same plant minute,
@@ -1171,7 +1172,7 @@ function GridTab(props) {
         </div>
         <Card>
           <SectionTitle>OFF-GRID</SectionTitle>
-          <div className="field-note" style={{ marginTop: 0 }}>No grid for over a day. Figures return when it’s back.</div>
+          <div className="field-note" style={{ marginTop: 0 }}>You said this plant has no grid. Change it in Settings.</div>
         </Card>
       </div>
     );
@@ -1185,7 +1186,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const cfg = snap.config || {};
   const tz = cfg.timezone;
   const plantToday = plantDayNow(tz);
-  const sells = (cfg.tariffExport ?? 0) > 0; // same rule as the Overview tile: only plants paid for export
+  const sells = !!snap.state?.grid?.exports; // the server's, as the Overview tile (SOLAR-804)
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
 
@@ -1557,8 +1558,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
     return [i * 5, vs.length ? Math.max(...vs) : null];
   });
   // ---- grid: voltage now, and any time off today, from our own minute readings (SOLAR-398) ----
-  const liveInv = st.invs.filter(i => !st.quiet.includes(i));
-  const volt = liveInv.map(i => i.gridVolt).find(v => v > 50) || null;
+  const volt = st.state?.grid?.volt ?? null;   // the server's: over 100 V, the first inverter by order (SOLAR-804)
   const gb = (gridDay && gridDay.buckets) || [];
   // the band is the server's minutes, as on the Grid tab (SOLAR-421, G2)
   const outages = gridOffRuns(gb);
@@ -2565,7 +2565,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   // else on Total.
   const fromCfg = (c) => {
     const t = cfgFields(c);
-    return { rate: t.rate, grid: usesGrid(c || {}), res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
+    return { rate: t.rate, grid: (c || {}).usesGrid !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
       pMode: t.groups ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
   };
   const [f, setF] = useState(() => fromCfg(cfg));
@@ -2592,7 +2592,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     ...sumPatch('size', batt, f.bMode),
     ...sumPatch('panels', pan, f.pMode),
     // only a change is the owner's answer; untouched, the 24 h rule keeps deciding (G3)
-    ...(f.grid !== usesGrid(cfg) ? { has_grid: f.grid } : {}),
+    ...(f.grid !== (cfg.usesGrid !== false) ? { has_grid: f.grid } : {}),
   };
   const bad = { rate: !rateOk, res: !resOk, batt: !batt.ok, pan: !pan.ok };
   // Numbers are compared as numbers, not as typed: 12.60 over a stored 12.6 is not a change.
