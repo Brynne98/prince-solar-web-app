@@ -294,8 +294,9 @@ begin
   -- brand's finished row or a battery or grid setting; a brand month row synced)
   n.base := case when not p_full and not newday and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
+  -- today's trend from the kWh as sent in today (to 0.01), so its shown figure is the tile's (SOLAR-794)
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
-                            case when t.k > 0 then array[t.pv, t.load, t.imp] end, ic.life);
+                            case when t.k > 0 then array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2)]::float8[] end, ic.life);
   n.trends := fig->'trends';
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot

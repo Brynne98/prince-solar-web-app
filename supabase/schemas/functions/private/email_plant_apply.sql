@@ -66,11 +66,11 @@ begin
     s.new_ts := p_ts;
   end if;
 
-  -- Battery temperature: the hottest inverter this minute, over 45 C (unrounded, as the
-  -- app judges it), on the first such minute. Ends on the first minute at 43 C or below
+  -- Battery temperature: the hottest inverter this minute, hot by plants.batt_temp_word (over 45 C,
+  -- unrounded, as the app shows it), on the first such minute. Ends on the first minute at 43 C or below
   -- (SOLAR-727; was 3 minutes in a row, and 15 min at 43 C).
   if (f->>'has_batt')::boolean and temp is not null then
-    s.hot_run_n := case when temp <= 45 then 0
+    s.hot_run_n := case when plants.batt_temp_word(temp::float8) is distinct from 'hot' then 0
                         when p_ts - coalesce(s.hot_at, 0) <= 120 then s.hot_run_n + 1 else 1 end;
     s.hot_temp := round(temp); s.hot_at := p_ts;
     if not s.hot and s.hot_run_n >= 1 then

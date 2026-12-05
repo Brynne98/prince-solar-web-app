@@ -82,8 +82,6 @@ declare t0 timestamptz; r jsonb := '{}';
 begin
   t0 := clock_timestamp(); perform public.api_overview(p_plant);
   r := r || jsonb_build_object('overview', round(extract(epoch from clock_timestamp() - t0) * 1000));
-  t0 := clock_timestamp(); perform public.api_balance(p_plant);
-  r := r || jsonb_build_object('balance', round(extract(epoch from clock_timestamp() - t0) * 1000));
   t0 := clock_timestamp(); perform public.api_day(null, p_plant);
   r := r || jsonb_build_object('history', round(extract(epoch from clock_timestamp() - t0) * 1000));
   t0 := clock_timestamp(); perform public.api_energy('week', p_plant);

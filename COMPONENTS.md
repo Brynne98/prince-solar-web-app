@@ -53,7 +53,7 @@ Formatting and dates (also `components.jsx`). The plant's today is `plantToday()
 | `shiftDate(s, days)` | A `YYYY-MM-DD` moved by whole days. |
 | `dayText(s, opts)` | A `YYYY-MM-DD` as "Mon 3 Nov", or with your own `Intl` options. |
 | `plantLabel(p)` | A plant's name, or "Plant 123". |
-| `cleanTemp` | Battery temperatures with sensor junk removed. Battery power is shown as the brand sends it, no threshold (SOLAR-705 B1). |
+| (none) | Battery temperatures come cleaned, with their hot/cold word, from the server (`plants.batt_temp`, `battTempWord`; SOLAR-794). Battery power is shown as the brand sends it, no threshold (SOLAR-705 B1). |
 | `COLORS` | The series colours as `var(--…)`, so charts follow the theme: solar, home, grid, battery, charge. |
 | `COLORS_TEXT` | The same colours for small text (a darker shade in light, SOLAR-427). |
 

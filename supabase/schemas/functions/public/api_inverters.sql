@@ -66,7 +66,7 @@ begin
                      'stringSlots', m.string_slots),
              'battery', jsonb_build_object(
                'power', round(abs(r.batt_w)), 'signedPower', round(r.batt_w),
-               'soc', r.batt_soc, 'voltage', r.batt_voltage_v, 'current', r.batt_current_a, 'temperature', r.batt_temp_c,
+               'soc', r.batt_soc, 'voltage', r.batt_voltage_v, 'current', r.batt_current_a, 'temperature', plants.batt_temp(r.batt_temp_c), 'tempWord', plants.batt_temp_word(r.batt_temp_c),
                'capacity', m.capacity_ah, 'numberOfBatteries', m.number_of_batteries,
                'todayCharged', case when r.is_today then r.batt_chg_today_kwh end,
                'todayDischarged', case when r.is_today then r.batt_dischg_today_kwh end,
@@ -74,7 +74,7 @@ begin
                -- second bank (the API's *2 fields), only when the firmware reports one (0042)
                'bank2', case when r.batt2_soc is not null then jsonb_build_object(
                  'soc', r.batt2_soc, 'voltage', r.batt2_voltage_v, 'current', r.batt2_current_a,
-                 'power', r.batt2_power_w, 'temperature', r.batt2_temp_c) end),
+                 'power', r.batt2_power_w, 'temperature', plants.batt_temp(r.batt2_temp_c)) end),
              'grid', jsonb_build_object(
                'power', round(r.grid_w), 'direction', case when r.grid_w >= 0 then 'importing' else 'exporting' end,
                'todayImport', case when r.is_today then r.grid_import_today_kwh end,

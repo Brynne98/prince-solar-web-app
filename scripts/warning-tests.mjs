@@ -124,16 +124,17 @@ test('two inverters, shared battery, normal minute: nothing needs a look', async
   eq(issues(ctx.equipmentState(s, null, at(s))), []);
 });
 test('shared battery, no inverter reads a temperature: sensor not reading', async () => {
-  const s = await snap('overview-three-shared-offgrid', (a, i) => { i.M1.battery.temperature = -100; });
+  const s = await snap('overview-three-shared-offgrid', (a, i) => { i.M1.battery.temperature = null; });
   eq(ctx.equipmentState(s, null, at(s)).badSensor, true);
 });
-test('separate batteries, one reads -100: sensor not reading', async () => {
+test('separate batteries, one reads none (-100 at the brand): sensor not reading', async () => {
   const s = await snap('overview-two-shared-grid', a => { a.config.batteryBanks = 'per-inverter'; });
   eq(ctx.equipmentState(s, null, at(s)).badSensor, true);
 });
-test('battery 46 °C is hot, 45 °C is not', async () => {
-  const hot = async t => { const s = await snap('overview-two-shared-grid', (a, i) => { i.M1.battery.temperature = t; }); return ctx.equipmentState(s, null, at(s)).hot; };
-  eq([await hot(46), await hot(45)], [true, false]);
+// 45/46 °C is the server's (plants.batt_temp_word, SOLAR-794): the page follows its word
+test('battery the server calls hot is hot, with its °C; one it does not is not', async () => {
+  const hot = async (t, w) => { const s = await snap('overview-two-shared-grid', (a, i) => { Object.assign(i.M1.battery, { temperature: t, tempWord: w }); }); const st = ctx.equipmentState(s, null, at(s)); return [st.hot, st.battTemp]; };
+  eq([await hot(46, 'hot'), await hot(45, null)], [[true, 46], [false, 45]]);
 });
 test('inverter not reporting: header and Equipment both name it', async () => {
   const s = await snap('overview-three-shared-offgrid', (a, i, st) => { quiet(st, 'S2'); st.status = 'delayed'; });

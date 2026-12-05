@@ -8,7 +8,7 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, usesGrid, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, DateBar, EQ_HOT_AC, EQ_HOT_DC, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, cleanTemp, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtRand, fmtRandSmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
@@ -1604,14 +1604,15 @@ export function equipmentState(snap, health, now, invT = {}) {
   // A battery answer that came back empty is stored as unknown (SOLAR-231): it says
   // nothing about the sensor this minute.
   const readBatt = liveBatt.filter(i => i.battSoc != null);
-  const temps = readBatt.map(i => cleanTemp(i.battTemp)).filter(t => t != null);
-  const battTemp = temps.length ? Math.max(...temps) : null;
+  // the hottest pack, its word the server's (SOLAR-794)
+  const top = readBatt.filter(i => i.battTemp != null).sort((x, y) => y.battTemp - x.battTemp)[0];
+  const battTemp = top ? top.battTemp : null, battWord = top ? top.battTempWord : null;
   // A shared pack has one sensor; the slaves on it read -100 for good (SOLAR-229), so
   // it is judged only when every inverter on it answered.
   const badSensor = hasBatt && readBatt.length > 0 && (feat.banks === 'shared'
     ? readBatt.length === liveBatt.length && battTemp == null
-    : readBatt.some(i => cleanTemp(i.battTemp) == null));
-  const hot = hasBatt && battTemp != null && battTemp > 45;
+    : readBatt.some(i => i.battTemp == null));
+  const hot = hasBatt && battWord === 'hot';
   invs.forEach(inv => {
     const t = invT[inv.sn];
     if (!t) return;
@@ -1629,7 +1630,7 @@ export function equipmentState(snap, health, now, invT = {}) {
   const pvSub = oldDay ? 'No readings today' : allQuiet ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
 
   return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
-    withBatt, battStale, battAt, battTemp, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub };
+    withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub };
 }
 
 // Simple names no strings: every string problem folds into one card about the panels.
@@ -1868,7 +1869,7 @@ function EqBatteryCard({ st, snap, now }) {
     if (cap > 0 && a.battSoc != null) rows.push(['Stored', kwhPair(a.battSoc * cap / 100, cap, ' of ')]);
     if (a.battVoltage > 0) rows.push(['Voltage · current', a.battVoltage.toFixed(1) + ' V · ' + Math.abs(a.battCurrent || 0).toFixed(1) + ' A']);
     if (st.badSensor) rows.push(['Temperature', 'Sensor not reading', true]);
-    else if (st.battTemp != null) rows.push(['Temperature', Math.round(st.battTemp) + ' °C' + (st.battTemp > 45 ? ', hot' : st.battTemp < 5 ? ', cold' : ''), st.battTemp > 45]);
+    else if (st.battTemp != null) rows.push(['Temperature', Math.round(st.battTemp) + ' °C' + (st.battWord ? ', ' + st.battWord : ''), st.hot]);
   }
   if (!st.battStale) rows.push(['In · out today', kwhPair(a.battChgToday, a.battDischgToday, ' · ')]);
   // each figure keeps its unit on its line when the row wraps (SOLAR-411)
@@ -1877,7 +1878,7 @@ function EqBatteryCard({ st, snap, now }) {
   const modules = st.shared ? Math.max(0, ...st.withBatt.map(i => i.numberOfBatteries || 0)) : st.withBatt.reduce((n, i) => n + (i.numberOfBatteries || 0), 0);
   // each pack under the inverter that reads its sensor: the slaves on a shared pack read -100.
   // One whose answer came back empty this minute is likely it, so it keeps the pack.
-  const packInv = st.withBatt.find(i => cleanTemp(i.battTemp) != null) || st.withBatt.find(i => i.battSoc == null) || st.withBatt[0];
+  const packInv = st.withBatt.find(i => i.battTemp != null) || st.withBatt.find(i => i.battSoc == null) || st.withBatt[0];
   const packLine = (soc, volt, t) => [soc != null ? soc + '%' : '—', volt != null ? volt.toFixed(1) + ' V' : '—', t != null ? Math.round(t) + ' °C' : '—'].join(' · ');
   // a second bank on an inverter is a pack of its own (SOLAR-632)
   const packInvs = st.shared ? [packInv].filter(Boolean) : st.withBatt;
@@ -1887,8 +1888,8 @@ function EqBatteryCard({ st, snap, now }) {
   const more = [];
   packInvs.forEach((inv, k, all) => {
     const name = all.length > 1 ? invName(inv) + ', pack' : 'Pack';
-    more.push([inv.bank2 ? name + ' 1' : name, packLine(inv.battSoc, inv.battVolt, cleanTemp(inv.battTemp))]);
-    if (inv.bank2) more.push([name + ' 2', packLine(inv.bank2.soc, inv.bank2.voltage, cleanTemp(inv.bank2.temperature))]);
+    more.push([inv.bank2 ? name + ' 1' : name, packLine(inv.battSoc, inv.battVolt, inv.battTemp)]);
+    if (inv.bank2) more.push([name + ' 2', packLine(inv.bank2.soc, inv.bank2.voltage, inv.bank2.temperature)]);
   });
   const ah = st.shared ? Math.max(0, ...st.withBatt.map(i => i.battCap || 0)) : st.withBatt.reduce((n, i) => n + (i.battCap || 0), 0);
   if (ah > 0) more.push(['Capacity', Math.round(ah) + ' Ah']);

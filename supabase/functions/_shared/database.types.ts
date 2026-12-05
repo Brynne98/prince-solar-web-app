@@ -380,9 +380,6 @@ export type Database = {
 "api_alerts":
 { Args: { "p_before"?: number,"p_before_ts"?: string,"p_from"?: string,"p_limit"?: number,"p_switch"?: string,"p_unread"?: boolean }; Returns: Json
                            },
-"api_balance":
-{ Args: { "p_plant"?: number }; Returns: Json
-                           },
 "api_choose_plants":
 { Args: { "p_plants": (number)[] }; Returns: Json
                            },

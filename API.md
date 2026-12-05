@@ -66,7 +66,6 @@ needed its transport swapped.
 | `api_trends_by_hour` | `p_days` | Avg power per hour-of-day from complete days only: `pv_w / load_w / baseline_load_w / grid_w / soc / surplus_w / spare_w`, plus the house-mix split `solar_w / batt_load_w / grid_load_w`  |
 | `api_trends_daily` | `p_days` | Last N days of plant kWh totals. Previous days come from the `plant_energy` cache; **today is computed live from `agg_minute`**, since the cache only refreshes on the daily cron (see migration 0013 for the source-mixing caveat). The `expected` column went with the forecast in 0074 (SOLAR-64) |
 | `api_trends_compare` | — | Period-over-period totals, each compared against the same elapsed slice of the previous period |
-| `api_balance` | — | Bank desync signal (sustained 10-min SOC spread) plus battery temperature and time-at-full |
 
 Internal `q_*` primitives (the equivalent of the old `db.js` exports) are
 `service_role`-only except for the read-only ones the `api_*` wrappers call.

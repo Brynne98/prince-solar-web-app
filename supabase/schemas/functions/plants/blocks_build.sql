@@ -65,7 +65,7 @@ begin
       select lr.sn, lr.s, least(coalesce(lead(lr.s) over (partition by lr.sn order by lr.s), b), lr.s + c.lc, b) as e, true as live,
              lr.pv_w::real as pv, lr.load_w::real as load, lr.grid_w::real as grid, lr.batt_power_w::real as batt,
              nullif(lr.batt_soc, 0)::real as soc, nullif(lr.batt_voltage_v, 0)::real as batt_v,
-             (case when lr.batt_temp_c between -40 and 100 then lr.batt_temp_c end)::real as batt_c,
+             plants.batt_temp(lr.batt_temp_c)::real as batt_c,
              lr.grid_volt_v::real as grid_v,
              nullif(lr.grid_freq_hz, 0)::real as grid_hz, lr.output_volt_v::real as out_v, nullif(lr.output_freq_hz, 0)::real as out_hz,
              -- L1 over 100 V is On; a dated 0 V or a low voltage is Off; an undated 0 V does not vote

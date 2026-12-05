@@ -64,8 +64,6 @@ for (const [email, plants] of Object.entries(EXPECT)) {
   for (const pid of ALL.filter((p) => !plants.includes(p))) {
     const ov = await rpc(jwt, "api_overview", { p_plant: pid });
     check(ov.status >= 400, `api_overview(${pid}) refused (${ov.status})`);
-    const bal = await rpc(jwt, "api_balance", { p_plant: pid });
-    check(bal.status >= 400, `api_balance(${pid}) refused (${bal.status})`);
   }
   const cfg = await rest(jwt, "plant_config?select=plant_id");
   const cfgIds = (cfg.body || []).map((r) => Number(r.plant_id)).sort();

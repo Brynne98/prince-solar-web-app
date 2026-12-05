@@ -11,7 +11,7 @@
       "grid": { "power": -109, "relay": "1", "voltage": 239, "voltages": [239], "direction": "exporting", "frequency": 49.86, "powerFactor": 1, "todayExport": 0, "todayImport": 0, "totalExport": 0, "totalImport": 0 },
       "load": { "power": 45, "today": 4.1, "total": 1884.6, "frequency": 49.86 },
       "output": { "power": 108, "voltage": 239, "voltages": [239], "frequency": 49.9 },
-      "battery": { "soc": 99, "bank2": null, "power": 50, "status": "discharging", "current": 0.94, "voltage": 53.3, "capacity": 200, "signedPower": -50, "temperature": -100, "todayCharged": 3.8, "totalCharged": 1130.5, "todayDischarged": 2.4, "totalDischarged": 1080.9, "numberOfBatteries": null } },
+      "battery": { "soc": 99, "bank2": null, "power": 50, "status": "discharging", "current": 0.94, "voltage": 53.3, "capacity": 200, "signedPower": -50, "temperature": null, "todayCharged": 3.8, "totalCharged": 1130.5, "todayDischarged": 2.4, "totalDischarged": 1080.9, "numberOfBatteries": null } },
     { "sn": "M1", "alias": "M1", "model": "M1", "status": 1, "readAt": 1793284795, "soft": "1.5.1.6", "hmi": "E.4.4.4", "commType": "RS485",
       "pv": { "power": 157, "today": 7.8, "total": 2179.5, "stringSlots": 2, "strings": [{ "no": 1, "power": 0, "today": 0, "current": 0, "voltage": 4.6 }, { "no": 2, "power": 161, "today": 0, "current": 0.5, "voltage": 279.3 }] },
       "grid": { "power": -13, "relay": "1", "voltage": 239.6, "voltages": [239.6], "direction": "exporting", "frequency": 49.95, "powerFactor": 1, "todayExport": 0.6, "todayImport": 0, "totalExport": 105.5, "totalImport": 295.2 },

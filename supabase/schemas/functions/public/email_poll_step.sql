@@ -191,10 +191,10 @@ begin
              'dev', max(extract(epoch from (private.device_ts(rd.device_time) at time zone plants.tz(c.plant_id)))::bigint),
              -- SOLAR-727: each inverter's newest reading of the last 2 minutes, so one missing from
              -- a part-failed minute does not read as the battery cooling
-             'temp', (select max(t.batt_temp_c) from (
+             'temp', (select max(plants.batt_temp(t.batt_temp_c)) from (
                         select distinct on (x.sn) x.batt_temp_c from public.readings x
                          where x.plant_id = c.plant_id and x.ts between p_ts - 120 and p_ts
-                         order by x.sn, x.ts desc) t where t.batt_temp_c > 0 and t.batt_temp_c < 80),
+                         order by x.sn, x.ts desc) t),
              'spread', case when count(distinct rd.sn) filter (where rd.batt_soc between 1 and 100) >= 2
                             then max(rd.batt_soc) filter (where rd.batt_soc between 1 and 100)
                                - min(rd.batt_soc) filter (where rd.batt_soc between 1 and 100) end,

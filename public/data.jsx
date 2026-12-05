@@ -150,7 +150,9 @@ function mapInverter(s, st) {
     battSoc: s.battery.soc,
     battVolt: s.battery.voltage,
     battCurrent: s.battery.current,
+    // null when no reading; hot, cold or null: the server's (plants.batt_temp_word, SOLAR-794)
     battTemp: s.battery.temperature,
+    battTempWord: s.battery.tempWord ?? null,
     battCap: s.battery.capacity,
     numberOfBatteries: s.battery.numberOfBatteries ?? 1,
     secondBank: false,
