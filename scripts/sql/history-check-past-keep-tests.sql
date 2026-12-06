@@ -67,7 +67,10 @@ select pg_temp.ok('floor_ts: the first block',
   history.floor_ts(p2) = (select d0 from tz) - 20 * 86400, history.floor_ts(p2)::text) from pl;
 select pg_temp.ok('ready: a plant with blocks was read before', history.ready(p2)) from pl;
 
-select history.check_queue(now(), interval '30 s');
+-- a cut (10 minutes back) on a quarter hour is a minute earlier, so the old quarter-hour count would
+-- always take in a filled slot past it (the p3 check below)
+select history.check_queue(now() - case when (extract(epoch from now())::bigint - 600) / 60 * 60 % 900 = 0
+                                        then interval '1 minute' else interval '0' end, interval '30 s');
 
 select pg_temp.ok('check: the day with a lost slot is queued',
   exists (select 1 from history.days d where d.plant = p1 and d.day = (select public.today_tz(z) from tz) - 10 and d.status = 'queued' and d.why = 'check')) from pl;

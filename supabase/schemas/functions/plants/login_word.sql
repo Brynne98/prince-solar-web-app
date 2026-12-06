@@ -17,9 +17,9 @@ AS $function$
                         on r.plant_id = lp.plant and r.ts >= extract(epoch from l.reconnected_at)::bigint
                        and r.ts >= extract(epoch from p_at)::bigint - 8 * 86400
                       where lp.login = l.id)
-     -- past the raw readings' 8 days: an inverter's block read live, wholly after the reconnect
+     -- past the raw readings' 8 days: an inverter's block read live, ending after the reconnect
      and not exists (select 1 from plants.login_plants lp join plants.inverter_5m k
-                        on k.plant_id = lp.plant and k.ts >= (extract(epoch from l.reconnected_at)::bigint + 299) / 300 * 300
+                        on k.plant_id = lp.plant and k.ts + 300 > extract(epoch from l.reconnected_at)::bigint
                        and k.sn <> '' and k.live_s > 0
                       where lp.login = l.id) then 'reconnected'
     else 'ok' end

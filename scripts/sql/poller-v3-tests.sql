@@ -419,7 +419,7 @@ select pg_temp.eq('S1 this minute: the later login''s row', (select pv_w from pu
 select pg_temp.eq('S1 a minute back: the stored row stays', (select pv_w from public.readings where sn = 'S1' and ts = (select ts - 60 from k)), 111::float8);
 select pg_temp.eq('S1 two minutes back: the first login''s row', (select pv_w from public.readings where sn = 'S1' and ts = (select ts - 120 from k)), 2::float8);
 -- SOLAR-790 plan 3b: the plant minutes sent (p_agg) are not written
-select pg_temp.ok('no plant minutes written', not exists (select 1 from public.agg_minute where ts = (select ts from k)));
+select pg_temp.ok('no plant minutes written', not exists (select 1 from public.agg_minute where plant_id between 973000001 and 973000099 and ts = (select ts from k)));
 select pg_temp.eq('strings kept: S1 inputs 1, 3, 4, 5 (2 never used)',
   (select array_agg(no order by no) from public.strings where sn = 'S1' and ts = (select ts from k)), '{1,3,4,5}'::int[]);
 select pg_temp.eq('S1 input 6 two minutes back: the live row', (select volt_v from public.strings where sn = 'S1' and no = 6 and ts = (select ts - 120 from k)), 9::float8);
