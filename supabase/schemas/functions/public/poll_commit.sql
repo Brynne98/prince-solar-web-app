@@ -58,6 +58,8 @@ begin
            coalesce((r->>'partial')::boolean, false) as partial
       from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) r
      where r->>'plant_id' is not null
+     -- plant id up: History's queue's one lock order (SOLAR-815, history.gap_queue below)
+     order by (r->>'plant_id')::bigint
   loop
     plant_list := plant_list || a.plant_id;
 

@@ -8,5 +8,7 @@ AS $function$
   select p_plant, d::date, 'minutes', 'gap', p_at
     from generate_series((to_timestamp(p_from) at time zone plants.tz(p_plant))::date,
                          (to_timestamp(p_to) at time zone plants.tz(p_plant))::date, interval '1 day') d
+   -- newest day first, the queue's one lock order (SOLAR-815, history.check_queue)
+   order by d desc
   on conflict (plant, day, kind) where status = 'queued' do nothing
 $function$;

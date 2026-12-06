@@ -283,8 +283,8 @@ async function fetchSnapshot() {
     sync: api.sync || null,
     // What this plant has. null (not decided yet) shows everything; false hides it.
     features: {
-      // the server's (plants.now hasBattery, SOLAR-794)
-      hasBattery: 'hasBattery' in st ? st.hasBattery : cfg.hasBattery ?? null,   // an answer built before 0371: the setting
+      // the server's only (plants.now hasBattery, SOLAR-794, SOLAR-819)
+      hasBattery: st.hasBattery ?? null,
       // off-grid is the server's: the owner's answer only, and the grid not on now (SOLAR-796, 804)
       hasGrid: st.grid?.kind !== 'off_grid',
       decided: cfg.featuresSource != null && cfg.featuresSource !== 'default',
