@@ -19,12 +19,20 @@ begin
     from public.inverter_history
    where plant_id = p_plant and ts < cutoff
    group by plant_id, sn, (ts / 300) * 300
-  -- a slot rolled up before, from a partial fetch: a retry with more minutes replaces it (SOLAR-790 step 4)
+  -- a slot rolled up before, from a partial fetch: a retry's samples are merged in, no value lost
+  -- (greatest/least skip nulls) (SOLAR-790 step 4)
   on conflict (plant_id, sn, ts) do update
-    set n = excluded.n, ac_max = excluded.ac_max, dc_max = excluded.dc_max, dc_min = excluded.dc_min,
-        vac_min = excluded.vac_min, vac_max = excluded.vac_max, vac_last = excluded.vac_last,
-        fac_min = excluded.fac_min, fac_max = excluded.fac_max, gfac_min = excluded.gfac_min, gfac_max = excluded.gfac_max
-    where public.inverter_history_5m.n < excluded.n;
+    set n = greatest(inverter_history_5m.n, excluded.n),
+        ac_max = greatest(inverter_history_5m.ac_max, excluded.ac_max),
+        dc_max = greatest(inverter_history_5m.dc_max, excluded.dc_max),
+        dc_min = least(inverter_history_5m.dc_min, excluded.dc_min),
+        vac_min = least(inverter_history_5m.vac_min, excluded.vac_min),
+        vac_max = greatest(inverter_history_5m.vac_max, excluded.vac_max),
+        vac_last = coalesce(inverter_history_5m.vac_last, excluded.vac_last),
+        fac_min = least(inverter_history_5m.fac_min, excluded.fac_min),
+        fac_max = greatest(inverter_history_5m.fac_max, excluded.fac_max),
+        gfac_min = least(inverter_history_5m.gfac_min, excluded.gfac_min),
+        gfac_max = greatest(inverter_history_5m.gfac_max, excluded.gfac_max);
 
   with del as (
     delete from public.inverter_history

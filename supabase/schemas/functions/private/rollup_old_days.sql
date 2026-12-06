@@ -70,6 +70,12 @@ begin
     select * into pr from private.rollup_progress
      where hi <= cutoff and part_oid <> all (skip) order by lo, parent limit 1;
     exit when not found;
+    -- minutes banked into a registered raw day since (a History refill): wait for agg_minute_rollup
+    if pr.parent = 'readings' and exists (select 1 from public.agg_minute a
+                                           where a.ts >= pr.lo and a.ts < pr.hi and a.plant_id is not null) then
+      skip := skip || pr.part_oid;
+      continue;
+    end if;
 
     if pr.next_ts < pr.hi or cardinality(pr.redo) > 0 then
       -- ── a slice or a redo: the key, then the partition as registered ──
@@ -236,10 +242,15 @@ begin
   delete from private.rollup_slow where at < now() - interval '30 days';
   commit;
 
-  if exists (select 1 from private.rollup_progress where created_at < now() - interval '24 hours') then
+  -- a raw day waiting for agg_minute_rollup is not stuck: that job has its own check
+  if exists (select 1 from private.rollup_progress g where g.created_at < now() - interval '24 hours'
+              and not (g.parent = 'readings' and exists (select 1 from public.agg_minute a
+                        where a.ts >= g.lo and a.ts < g.hi and a.plant_id is not null))) then
     raise exception 'rollup_old_days: % waiting over 24 h, not yet rolled up and dropped',
-      (select string_agg(part_name, ', ' order by lo, parent) from private.rollup_progress
-        where created_at < now() - interval '24 hours');
+      (select string_agg(g.part_name, ', ' order by g.lo, g.parent) from private.rollup_progress g
+        where g.created_at < now() - interval '24 hours'
+          and not (g.parent = 'readings' and exists (select 1 from public.agg_minute a
+                    where a.ts >= g.lo and a.ts < g.hi and a.plant_id is not null)));
   end if;
   select part_name, ms into slow_part, slow_ms from private.rollup_slow
    where at > now() - interval '24 hours' order by ms desc limit 1;

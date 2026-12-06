@@ -64,10 +64,10 @@ begin
     plant_list := plant_list || a.plant_id;
 
     select max(ts) into prev_ts from public.agg_minute where plant_id = a.plant_id;
-    if prev_ts is null then
-      -- past the 8 days of minutes: the last minute of its newest 5-minute row, as far back as
-      -- the minutes were once kept (31 days) (SOLAR-790 step 4)
-      select max(ts) + 240 into prev_ts from public.agg_5m
+    if prev_ts is null or prev_ts < p_ts - 7 * 86400 then
+      -- past the 8 days of minutes (or only an old import's): the last minute of its newest
+      -- 5-minute row if newer, as far back as the minutes were once kept (31 days) (SOLAR-790 step 4)
+      select greatest(prev_ts, max(ts) + 240) into prev_ts from public.agg_5m
        where plant_id = a.plant_id and ts >= p_ts - 31 * 86400;
     end if;
     if prev_ts is not null and p_ts - prev_ts > 90 then

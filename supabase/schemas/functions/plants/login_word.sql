@@ -16,9 +16,10 @@ AS $function$
                         on a.plant_id = lp.plant and a.ts >= extract(epoch from l.reconnected_at)::bigint
                        and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
                       where lp.login = l.id)
-     -- past the 8 days of minutes: a 5-minute row with a poller minute (SOLAR-790 step 4)
+     -- past the 8 days of minutes: a 5-minute row with a poller minute, wholly after the reconnect
+     -- (SOLAR-790 step 4)
      and not exists (select 1 from plants.login_plants lp join public.agg_5m f
-                        on f.plant_id = lp.plant and f.ts >= extract(epoch from l.reconnected_at)::bigint / 300 * 300
+                        on f.plant_id = lp.plant and f.ts >= (extract(epoch from l.reconnected_at)::bigint + 299) / 300 * 300
                        and f.n_poller > 0
                       where lp.login = l.id) then 'reconnected'
     else 'ok' end

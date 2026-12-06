@@ -12,12 +12,15 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed++; };
 let id = null;
 let DAY = null;
+let DAY2 = null;
 const clean = () => sql(`${id ? `delete from public.agg_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
   delete from public.config_changes where plant_id = ${id}; delete from plants.now where plant = ${id};
   delete from public.inverter_history where plant_id = ${id}; delete from public.inverter_history_5m where plant_id = ${id};
   delete from plants.plants where id = ${id};` : ''}
   ${DAY ? `delete from private.rollup_progress where part_name = '${DAY}'; delete from private.partitions_dropped where partition_name = '${DAY}';
-  drop table if exists public.${DAY};` : ''}`);
+  drop table if exists public.${DAY};` : ''}
+  ${DAY2 ? `delete from private.rollup_progress where part_name = '${DAY2}'; delete from private.partitions_dropped where partition_name = '${DAY2}';
+  drop table if exists public.${DAY2};` : ''}`);
 const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
 const one = (q, what = q) => must(sql(q), what);
 
@@ -42,18 +45,29 @@ one(`select private.agg_minute_rollup(31)`);
 check(one(`select count(*) from public.agg_minute where plant_id = ${id}`) === '0', 'agg_minute_rollup takes the minutes');
 one('call private.rollup_old_days(31)');
 check(!rawDay(), 'then rollup_old_days takes the raw day');
-// inverter history past 8 days: a slot rolled up from a partial fetch, then a retry with more minutes
+// a raw day registered first, then a History refill banks a minute of it
+DAY2 = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - 41, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - 41)`);
+const raw2 = () => one(`select to_regclass('public.${DAY2}') is not null`) === 't';
+one(`call private.rollup_old_days(31, '0 seconds')`);
+check(raw2() && one(`select count(*) from private.rollup_progress where part_name = '${DAY2}'`) === '1', 'a second raw day: registered, not yet rolled up');
+one(`set session_replication_role = replica; insert into public.agg_minute (plant_id, ts, pv_w) values (${id}, ${lo} - 86400 + 3600, 1)`);
+one('call private.rollup_old_days(31)');
+check(raw2(), 'a minute banked after it was registered: the raw day is kept');
+one(`select private.agg_minute_rollup(31)`);
+one('call private.rollup_old_days(31)');
+check(!raw2(), 'once the minute is rolled up, the raw day goes');
+// inverter history past 8 days: a slot rolled up from a partial fetch, then retries; values merge, none lost
 const old5 = one(`select ((extract(epoch from now())::bigint - 10 * 86400) / 300) * 300`);
-one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c) values (${id}, 'rw1', ${old5}, 30)`);
+const ins = (rows) => one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c, vac_v) values ${rows}`);
+const row5 = () => one(`select n || '|' || ac_max || '|' || vac_min from public.inverter_history_5m where plant_id = ${id} and sn = 'rw1' and ts = ${old5}`);
+ins(`(${id}, 'rw1', ${old5}, 30, 230)`);
 one(`select public.q_prune_inverter_history(${id})`);
-one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c) values (${id}, 'rw1', ${old5}, 31), (${id}, 'rw1', ${old5} + 60, 40), (${id}, 'rw1', ${old5} + 120, 35)`);
+ins(`(${id}, 'rw1', ${old5}, 30, 230), (${id}, 'rw1', ${old5} + 60, 40, 228), (${id}, 'rw1', ${old5} + 120, 35, 231)`);
 one(`select public.q_prune_inverter_history(${id})`);
-check(one(`select n || '|' || ac_max from public.inverter_history_5m where plant_id = ${id} and sn = 'rw1' and ts = ${old5}`) === '3|40',
-  'a retry with more minutes replaces the partial 5-minute row');
-one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c) values (${id}, 'rw1', ${old5}, 99)`);
+check(row5() === '3|40|228', `a retry with more minutes is merged into the partial 5-minute row (${row5()})`);
+ins(`(${id}, 'rw1', ${old5} + 60, null, null), (${id}, 'rw1', ${old5} + 120, null, null), (${id}, 'rw1', ${old5} + 180, null, null)`);
 one(`select public.q_prune_inverter_history(${id})`);
-check(one(`select n || '|' || ac_max from public.inverter_history_5m where plant_id = ${id} and sn = 'rw1' and ts = ${old5}`) === '3|40',
-  'one with fewer minutes does not');
+check(row5() === '3|40|228', `a retry with no temperatures or volts keeps them (${row5()})`);
 one(`delete from public.inverter_history_5m where plant_id = ${id}; delete from public.agg_5m where plant_id = ${id}`);
 must(clean(), 'clean-up');
 console.log(failed ? `${failed} failed` : 'all held');

@@ -271,12 +271,20 @@ begin
     from public.inverter_history
    where plant_id = p_plant and ts < cutoff
    group by plant_id, sn, (ts / 300) * 300
-  -- a slot rolled up before, from a partial fetch: a retry with more minutes replaces it (SOLAR-790 step 4)
+  -- a slot rolled up before, from a partial fetch: a retry's samples are merged in, no value lost
+  -- (greatest/least skip nulls) (SOLAR-790 step 4)
   on conflict (plant_id, sn, ts) do update
-    set n = excluded.n, ac_max = excluded.ac_max, dc_max = excluded.dc_max, dc_min = excluded.dc_min,
-        vac_min = excluded.vac_min, vac_max = excluded.vac_max, vac_last = excluded.vac_last,
-        fac_min = excluded.fac_min, fac_max = excluded.fac_max, gfac_min = excluded.gfac_min, gfac_max = excluded.gfac_max
-    where public.inverter_history_5m.n < excluded.n;
+    set n = greatest(inverter_history_5m.n, excluded.n),
+        ac_max = greatest(inverter_history_5m.ac_max, excluded.ac_max),
+        dc_max = greatest(inverter_history_5m.dc_max, excluded.dc_max),
+        dc_min = least(inverter_history_5m.dc_min, excluded.dc_min),
+        vac_min = least(inverter_history_5m.vac_min, excluded.vac_min),
+        vac_max = greatest(inverter_history_5m.vac_max, excluded.vac_max),
+        vac_last = coalesce(inverter_history_5m.vac_last, excluded.vac_last),
+        fac_min = least(inverter_history_5m.fac_min, excluded.fac_min),
+        fac_max = greatest(inverter_history_5m.fac_max, excluded.fac_max),
+        gfac_min = least(inverter_history_5m.gfac_min, excluded.gfac_min),
+        gfac_max = greatest(inverter_history_5m.gfac_max, excluded.gfac_max);
 
   with del as (
     delete from public.inverter_history
@@ -354,10 +362,10 @@ begin
     plant_list := plant_list || a.plant_id;
 
     select max(ts) into prev_ts from public.agg_minute where plant_id = a.plant_id;
-    if prev_ts is null then
-      -- past the 8 days of minutes: the last minute of its newest 5-minute row, as far back as
-      -- the minutes were once kept (31 days) (SOLAR-790 step 4)
-      select max(ts) + 240 into prev_ts from public.agg_5m
+    if prev_ts is null or prev_ts < p_ts - 7 * 86400 then
+      -- past the 8 days of minutes (or only an old import's): the last minute of its newest
+      -- 5-minute row if newer, as far back as the minutes were once kept (31 days) (SOLAR-790 step 4)
+      select greatest(prev_ts, max(ts) + 240) into prev_ts from public.agg_5m
        where plant_id = a.plant_id and ts >= p_ts - 31 * 86400;
     end if;
     if prev_ts is not null and p_ts - prev_ts > 90 then
@@ -446,9 +454,10 @@ AS $function$
                         on a.plant_id = lp.plant and a.ts >= extract(epoch from l.reconnected_at)::bigint
                        and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
                       where lp.login = l.id)
-     -- past the 8 days of minutes: a 5-minute row with a poller minute (SOLAR-790 step 4)
+     -- past the 8 days of minutes: a 5-minute row with a poller minute, wholly after the reconnect
+     -- (SOLAR-790 step 4)
      and not exists (select 1 from plants.login_plants lp join public.agg_5m f
-                        on f.plant_id = lp.plant and f.ts >= extract(epoch from l.reconnected_at)::bigint / 300 * 300
+                        on f.plant_id = lp.plant and f.ts >= (extract(epoch from l.reconnected_at)::bigint + 299) / 300 * 300
                        and f.n_poller > 0
                       where lp.login = l.id) then 'reconnected'
     else 'ok' end
@@ -529,6 +538,12 @@ begin
     select * into pr from private.rollup_progress
      where hi <= cutoff and part_oid <> all (skip) order by lo, parent limit 1;
     exit when not found;
+    -- minutes banked into a registered raw day since (a History refill): wait for agg_minute_rollup
+    if pr.parent = 'readings' and exists (select 1 from public.agg_minute a
+                                           where a.ts >= pr.lo and a.ts < pr.hi and a.plant_id is not null) then
+      skip := skip || pr.part_oid;
+      continue;
+    end if;
 
     if pr.next_ts < pr.hi or cardinality(pr.redo) > 0 then
       -- ── a slice or a redo: the key, then the partition as registered ──
@@ -695,10 +710,15 @@ begin
   delete from private.rollup_slow where at < now() - interval '30 days';
   commit;
 
-  if exists (select 1 from private.rollup_progress where created_at < now() - interval '24 hours') then
+  -- a raw day waiting for agg_minute_rollup is not stuck: that job has its own check
+  if exists (select 1 from private.rollup_progress g where g.created_at < now() - interval '24 hours'
+              and not (g.parent = 'readings' and exists (select 1 from public.agg_minute a
+                        where a.ts >= g.lo and a.ts < g.hi and a.plant_id is not null))) then
     raise exception 'rollup_old_days: % waiting over 24 h, not yet rolled up and dropped',
-      (select string_agg(part_name, ', ' order by lo, parent) from private.rollup_progress
-        where created_at < now() - interval '24 hours');
+      (select string_agg(g.part_name, ', ' order by g.lo, g.parent) from private.rollup_progress g
+        where g.created_at < now() - interval '24 hours'
+          and not (g.parent = 'readings' and exists (select 1 from public.agg_minute a
+                    where a.ts >= g.lo and a.ts < g.hi and a.plant_id is not null)));
   end if;
   select part_name, ms into slow_part, slow_ms from private.rollup_slow
    where at > now() - interval '24 hours' order by ms desc limit 1;
