@@ -9,8 +9,8 @@
 --   public.q_by_hour (Trends by hour): the plant's 5-minute slots (plants.block_slots), which hold
 --     history refills too (agg_minute's 'invhistory' minutes are not in the raw readings); a figure
 --     moves by up to 2% or 10 W (scripts/agg-readers-compare.mjs on production data)
---   billing.has_history: agg_minute left out (on prod no plant has minutes without a reading,
---     a 5-minute row, a brand total or inverter history, 6 Dec 2026)
+--   billing.has_history stays on agg_minute until the plant feed writes blocks (3b, plan 2): a
+--     history import's minutes are only there until then
 -- Going back: the functions as in the migrations before this one.
 
 begin;
@@ -233,24 +233,6 @@ begin
   return jsonb_build_object('minutes', n, 'upto', upto);
 end $function$;
 
-CREATE OR REPLACE FUNCTION billing.has_history(p_plant bigint)
- RETURNS boolean
- LANGUAGE plpgsql
- STABLE
- SET search_path TO 'public', 'private', 'pg_temp'
-AS $function$
-begin
-  if p_plant is null then return false; end if;
-  -- the tables keyed on the plant first; readings last, a probe of each day table (SOLAR-745)
-  -- (agg_minute left out, SOLAR-790 plan 3a: its minutes are readings or a history import's, which
-  -- the tables below hold too)
-  if exists (select 1 from public.agg_5m where plant_id = p_plant)
-     or exists (select 1 from public.plant_energy where plant_id = p_plant)
-     or exists (select 1 from public.inverter_history where plant_id = p_plant) then
-    return true;
-  end if;
-  return plants.has_reading(p_plant);
-end $function$;
 
 CREATE OR REPLACE FUNCTION public.q_by_hour(p_plant bigint, p_days integer DEFAULT 14)
  RETURNS TABLE(hour integer, pv_w numeric, load_w numeric, baseline_load_w numeric, grid_w numeric, soc numeric, samples bigint, surplus_w numeric, spare_w numeric, solar_w numeric, batt_load_w numeric, grid_load_w numeric)

@@ -88,14 +88,6 @@ const cur = (file) => fs.readFileSync(path.join(REPO, `supabase/schemas/function
   check(a === b && a.length > 10, `alerts_now minutes in the 10 before: old ${a} new ${b}`);
 }
 
-// 3. billing.has_history: a plant read, a plant never read
-{
-  const def = old('billing/has_history').replace('billing.has_history(', 'pg_temp.old_has_history(');
-  const out = must(sql(`${def};
-    select string_agg(pg_temp.old_has_history(p)::text || '/' || billing.has_history(p)::text, ' ' order by p) from unnest(array[${P}, ${Q}, ${E}]::bigint[]) p;`), 'has_history').split('\n').at(-1);
-  check(out === 'true/true true/true false/false', `has_history old/new: ${out}`);
-}
-
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
 process.exit(failed ? 1 : 0);
