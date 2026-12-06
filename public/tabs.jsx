@@ -607,16 +607,12 @@ export function invName(inv) {
 }
 
 // The verdict from api_string_health plus the snapshot: which state, the alerts, and per
-// inverter what its line says. The server judges the strings and the check's stage (SOLAR-794);
-// this adds what only now knows: an inverter not reporting, and night. Pure, so every state can be
-// checked without a screen.
+// inverter what its line says. The state, the inverters not reporting and night are the server's
+// (plants.string_check, SOLAR-817); this only words them. Pure, so every state can be checked
+// without a screen.
 export function panelsVerdict(h, snap, now) {
-  const tz = (snap.config || {}).timezone;
-  const hour = plantHour(tz, new Date(now));
-  const night = (hour >= 18 || hour < 6) && !(snap.aggregate.pvNow > 20);
   const bySn = Object.fromEntries((h.inverters || []).map(i => [i.sn, i]));
-  // a silent inverter: not reporting, the server's word (SOLAR-705 R1)
-  const silent = snap.inverters.filter(inv => inv.status === 'offline');
+  const silent = snap.inverters.filter(inv => (h.silent || []).includes(inv.sn));
   const alerts = [];
   const broken = {};
   (h.inverters || []).forEach(hi => hi.strings.forEach(st => {
@@ -626,9 +622,7 @@ export function panelsVerdict(h, snap, now) {
     alerts.push({ kind: st.alert, inv, no: st.no, multi, usual: multi ? st.usualInvShare : st.usualPlantShare, today: multi ? st.todayInvShare : st.todayPlantShare });
     if (st.alert === 'nothing') broken[hi.sn] = (broken[hi.sn] || 0) + 1;
   }));
-  const c = h.check;
-  const state = c === 'none' ? 'none' : silent.length ? 'silent' : c === 'dim' ? (night ? 'dull' : 'early')
-    : c === 'ok' ? (night ? 'resting' : 'normal') : c;
+  const state = h.state, night = !!h.night;
   const lines = snap.inverters.filter(inv => bySn[inv.sn]).map(inv => {
     const n = bySn[inv.sn].strings.length;
     const quiet = silent.includes(inv);
@@ -1027,7 +1021,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
     <div className="stack solar-tab">
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
-          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? <><b>{Math.round(a.pvNow / 10 / kwp)}%</b> of your {kwp} kW of panels</>
+          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? (a.pvPct != null ? <><b>{a.pvPct}%</b> of your {kwp} kW of panels</> : NBSP)
             : <button type="button" className="mini-link" onClick={() => onOpenSettings('plant')}>Add your panels to see this</button>} />
         {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
@@ -1085,7 +1079,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
   const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
-  const solarNow = a.loadNow > 50 ? Math.round(Math.min(a.loadNow, Math.max(0, a.pvNow || 0)) / a.loadNow * 100) : null;
+  const solarNow = a.homeSolarPct; // the server's (SOLAR-808)
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
   const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
 
@@ -1395,8 +1389,8 @@ export function equipmentState(snap, health, now, invT = {}) {
   const lastAt = ps.last ? ps.last.getTime() : null;
   const since = t => t ? 'Since ' + readAgo(t, now) : '';
   const verdict = health && !allQuiet ? panelsVerdict(health, snap, now) : null;
-  const hour = plantHour(tz, new Date(now));
-  const night = verdict ? verdict.night : (hour >= 18 || hour < 6) && !(a.pvNow > 20);
+  // night is the server's (plants.now_build, SOLAR-817)
+  const night = a.night;
 
   const issues = [];
   // The whole plant gone quiet is one problem, not one per inverter. With the grid down at
@@ -1836,9 +1830,22 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   // open, on refresh, on coming back and with the store's update every 10 minutes; the shares move slowly.
   const [health, setHealth] = React.useState(null);
   const healthAt = React.useRef(0);
-  const loadHealth = () => { healthAt.current = Date.now(); fetchStringHealth().then(setHealth).catch((e) => isStale(e) || setHealth(false)); };
+  // (the newest ask wins: an older answer landing late is dropped, SOLAR-817)
+  const healthAsked = React.useRef(0);
+  const loadHealth = () => {
+    healthAt.current = Date.now();
+    const n = ++healthAsked.current;
+    fetchStringHealth().then((h) => { if (n === healthAsked.current) setHealth(h); })
+      .catch((e) => isStale(e) || (n === healthAsked.current && setHealth(false)));
+  };
   React.useEffect(loadHealth, [refreshKey]);
   useUpdates((w) => { if (w.wake || Date.now() - healthAt.current >= 600000) loadHealth(); });
+  // its state names the inverters not reporting and night as the plant's answer did: asked again
+  // when those change, so Panels never disagrees with the rest of the page (SOLAR-817)
+  const quietKey = Object.entries(plant?.state?.inverters || {}).filter(([, v]) => v.state === 'not_reporting').map(([sn]) => sn).sort().join()
+    + '|' + !!plant?.aggregate?.night;
+  const quietSeen = React.useRef(quietKey);
+  React.useEffect(() => { if (quietSeen.current !== quietKey) { quietSeen.current = quietKey; loadHealth(); } }, [quietKey]);
   // Today's temperatures: the same answer the Temperature chart asks for, shared, so no extra call
   // (each with its day, so the plant's midnight never shows yesterday's as today's, SOLAR-769)
   const [histGot, setHist] = React.useState(null);

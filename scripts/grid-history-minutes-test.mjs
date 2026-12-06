@@ -10,7 +10,9 @@
 //   3. 40 days ago, only the 5-minute tables (the minutes rolled up): an hour of readings_5m Off
 //      slots on both inverters reads 60 Off minutes (one of them dropping out after a minute in a
 //      slot of it), an hour Off on one inverter only reads On; an
-//      hour of brand-history 5-minute slots at 0 Hz reads 60
+//      hour of brand-history 5-minute slots at 0 Hz reads 60. The Grid screen reads that day's summed
+//      blocks' off seconds (SOLAR-790 step 3); summed blocks carry no voltage, so no slot has one
+//      (production, 6 Dec: no old 5-minute row at any summed block's time)
 //   4. a history sample half a minute old fills no minute after its own (the poller's reading of
 //      the next minute has not landed yet)
 //   5. history every 1, 2, 5 and 10 minutes (one plant each), grid off all day, with an hour of no
@@ -34,6 +36,9 @@ const clean = () => {
     delete from public.readings where plant_id in (${P}, ${P} + 30); delete from public.inverter_history where plant_id between ${P} and ${P} + 30;
     delete from public.readings_5m where plant_id = ${P}; delete from public.inverter_history_5m where plant_id = ${P};
     delete from plants.inverter_holds where plant_id between ${P} and ${P} + 30;
+    delete from plants.inverter_5m where plant_id between ${P} and ${P} + 30; delete from plants.plant_5m where plant_id between ${P} and ${P} + 30;
+    delete from plants.string_5m where plant_id between ${P} and ${P} + 30;
+    delete from plants.inverter_spans where plant_id between ${P} and ${P} + 30;
     delete from public.readings where plant_id in (${P} + 28, ${P} + 29);
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -77,7 +82,16 @@ must(sql(`
     from generate_series(${c}, ${c} + 43200 - 300, 300) t;
   update public.readings_5m set n = 1, grid_off_min = 1 where plant_id = ${P} and sn = '${SN2}' and ts = ${c} + 36000;
   insert into public.inverter_history_5m (plant_id, sn, ts, n, gfac_min, gfac_max)
-  select ${P}, '${SN}', t, 1, 0, 0 from generate_series(${c} + 43200, ${c} + 43200 + 3600 - 300, 300) t;`), 'setup');
+  select ${P}, '${SN}', t, 1, 0, 0 from generate_series(${c} + 43200, ${c} + 43200 + 3600 - 300, 300) t;
+  -- the same day as history converted to summed blocks (sn = '', SOLAR-790): the plant's grid
+  -- off seconds in plants.plant_5m (10:00-11:00 both inverters, 12:00-13:00 the brand's history), no voltage
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s)
+  select ${P}, t, '', 300, 0, 300, 0 from generate_series(${c}, ${c} + 43200 + 3600 - 300, 300) t;
+  insert into plants.plant_5m (plant_id, ts, covered_s, voted_s, grid_off_s)
+  select ${P}, t, 300, 300, case when (t >= ${c} + 36000 and t < ${c} + 39600) or t >= ${c} + 43200 then 300 else 0 end
+    from generate_series(${c}, ${c} + 43200 + 3600 - 300, 300) t;`), 'setup');
+// the rows went in past the triggers (replica): the inverters' spans from the same evidence the triggers use
+must(sql(`select count(plants.spans_seen(e.plant_id, e.sn, e.from_ts, e.last_ts)) from (select * from plants.spans_evidence(${P}) order by sn, from_ts) e`), 'spans');
 
 const off = (lo, hi) => Number(must(sql(`select count(*) from private.grid_minutes(${P}, ${lo}, ${hi}) where not present`), 'grid minutes'));
 
@@ -86,6 +100,8 @@ const n1 = off(a, a + 86400);
 check(n1 >= 1436 - 4 && n1 <= 1440, `history day: ${n1} Off minutes, all day is ~1,436 (first sample 00:04)`);
 const fn = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/public/api_grid_today.sql'), 'utf8').split('$function$')[1].trim().replace(/;$/, '');
 const grid = (k) => {
+  // the day's blocks, as each saved reading builds them (SOLAR-790 step 3: the Grid screen reads them)
+  if (k < 31) must(sql(`select plants.blocks_build(${P}, ${d0(k)}, ${d0(k)} + 86400)`), 'blocks');
   const q = fn.replace('public.my_plant(p_plant)', `${P}::bigint`).replaceAll('p_date', `'${day(k)}'::date`);
   if (!q.includes(`${P}::bigint`)) { console.error('api_grid_today changed shape: fix this test'); clean(); process.exit(1); }
   return JSON.parse(must(sql(q), 'grid today'));
@@ -116,9 +132,9 @@ check(held === '', `a held sample stops at a newer reading: minutes 10:03, 10:04
 
 // 3. past 31 days, from the 5-minute tables
 const g3 = grid(40);
-check(g3.offMinutes === 120, `40 days back: ${g3.offMinutes} Off minutes, 60 from readings (both inverters) and 60 from brand history`);
+check(g3.offMinutes === 120, `40 days back: ${g3.offMinutes} Off minutes, the summed blocks' 120`);
+check(g3.buckets.length === 156 && g3.buckets.every((x) => x.v == null), `40 days back: ${g3.buckets.length} slots, ${g3.buckets.filter((x) => x.v != null).length} with a voltage (summed blocks have none)`);
 check(g3.offRuns.length > 0 && JSON.stringify(g3.offRuns) === JSON.stringify(runsOf(g3)), `40 days back: runs ${JSON.stringify(g3.offRuns)} are the off slots grouped`);
-check(g3.buckets.filter((x) => x.v != null).length === 132, `40 days back: ${g3.buckets.filter((x) => x.v != null).length} slots with a voltage, 132 stored on`);
 
 // 4. no minute taken ahead of its reading
 const nw = Math.floor(Date.now() / 1000);

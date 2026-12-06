@@ -13,5 +13,7 @@ begin
      from history.imports i
     where i.status = 'open'
       and (private.history_deleting(i.plant)
-           or not exists (select 1 from history.import_accounts a where a.import = i.id and a.left_at is null));
+           or not exists (select 1 from history.import_accounts a where a.import = i.id and a.left_at is null))
+    -- plant id up: the one lock order on History's rows (SOLAR-815)
+    order by i.plant;
 end $function$;

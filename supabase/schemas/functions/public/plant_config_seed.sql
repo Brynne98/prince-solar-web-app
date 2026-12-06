@@ -22,4 +22,6 @@ AS $function$
   select history.start((r->>'plant_id')::bigint, null, 'link')
     from jsonb_array_elements(p_rows) r
    where not coalesce((r->>'paused')::boolean, false)
+   -- plant id up: the one lock order on History's rows (SOLAR-815)
+   order by (r->>'plant_id')::bigint
 $function$;

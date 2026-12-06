@@ -83,13 +83,13 @@ await test('a day still loading leaves the shown day its own split', async () =>
 await test('a past day is asked once and kept until its rev changes', async () => {
   const rpc = globalThis.sbStub.rpc, asks = [];
   globalThis.sbStub.rpc = (fn, params) => { asks.push([fn, params.p_date]); return Promise.resolve({ data: {
-    date: params.p_date, pv: [null, 1200], load: [null, 800], batt: [null, -300], grid: [null, 0], soc: [null, 55], est: [1],
+    date: params.p_date, pv: [null, 1200], load: [null, 800], batt: [null, 300], grid: [null, 0], soc: [null, 55], est: [1],
     peak: { pv: { w: 1500, time: '00:07' } }, split: { total: { solar: 1.5 } } }, error: null }); };
   try {
     ctx.setCurrentPlant(7);
     const [a, b] = await Promise.all([ctx.fetchDay('2026-11-29', 'r1', 0), ctx.fetchDay('2026-11-29', 'r1', 0)]);
     eq([asks.length, a === b], [1, true]);
-    eq(a.points[1], { t: 5, pv: 1200, load: 800, batt: -300, grid: 0, soc: 55, est: true });
+    eq(a.points[1], { t: 5, pv: 1200, load: 800, batt: -300, grid: 0, soc: 55, est: true }); // sent + = charging, drawn - (SOLAR-821)
     eq([a.points[0].pv, a.points[0].est, ctx.dayPeak(a, 'pv'), a.split], [null, false, { t: 7, pv: 1500 }, { total: { solar: 1.5 } }]);
     await ctx.fetchDay('2026-11-29', 'r1', 0);
     eq(asks.length, 1);

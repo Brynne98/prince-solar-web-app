@@ -31,4 +31,18 @@ eq('under 2 kWh today is not judged', run(health(0.01, (h) => ({ ...h, todayKwh:
 eq('one string: single', run(health(7.83, (h) => ({ ...h, inverters: [h.inverters[0]] }))), ['single', []]);
 eq('no strings: none', run({ todayKwh: 0, historyDays: 0, inverters: [] }), ['none', []]);
 eq('a string usually under 2% is not judged', run(health(0.01, (h) => { h.inverters[0].strings[0].usualPlantShare = 0.019; return h; })), ['ok', []]);
+// the panels' final state (SOLAR-817): an inverter not reporting outranks the check; night turns
+// dim into dull and ok into resting
+const state = (h) => {
+  const r = psql(`select plants.string_check($j$${JSON.stringify(h)}$j$::jsonb)->>'state'`, ['-At']);
+  if (r.status !== 0) { console.error(r.stderr); process.exit(1); }
+  return r.stdout.trim();
+};
+eq('state: ok by day is normal', state(health(7.83)), 'normal');
+eq('state: ok at night is resting', state(health(7.83, (h) => ({ ...h, night: true }))), 'resting');
+eq('state: dim by day is early', state(health(7.83, (h) => ({ ...h, todayKwh: 1.5 }))), 'early');
+eq('state: dim at night is dull', state(health(7.83, (h) => ({ ...h, todayKwh: 1.5, night: true }))), 'dull');
+eq('state: an inverter not reporting outranks an alert', state(health(2.5, (h) => ({ ...h, silent: ['S1'] }))), 'silent');
+eq('state: alert stays alert at night', state(health(0.01, (h) => ({ ...h, night: true }))), 'alert');
+eq('state: no strings is none, even with one not reporting', state({ todayKwh: 0, historyDays: 0, inverters: [], silent: ['M1'] }), 'none');
 process.exit(bad ? 1 : 0);

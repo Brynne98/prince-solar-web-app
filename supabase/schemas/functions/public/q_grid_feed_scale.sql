@@ -22,9 +22,15 @@ AS $function$
       from inv
   ),
   n as (select count(*) as inv, count(x.imp) filter (where x.imp > 0) as ct, count(x.imp) as seen from x)
+  -- SOLAR-742: the new-plant test only where it decides (an inverter unread and a CT seen), and as
+  -- the plant's newest reading over 2 days old through its (plant_id, ts) index: as an exists, the
+  -- function's generic plan read every old partition whole for a plant with none (~1.3 s a build,
+  -- 40% of the minute builds over 3.5 s)
   select case when inv <= 1 then 1
-              when seen < inv and not exists (select 1 from public.readings r where r.plant_id = p_plant
-                                               and r.ts < extract(epoch from now())::bigint - 2 * 86400) then null
+              when seen < inv and ct > 0
+                   and (select r.ts from public.readings r where r.plant_id = p_plant
+                         and r.ts < extract(epoch from now())::bigint - 2 * 86400
+                         order by r.plant_id, r.ts desc limit 1) is null then null
               when ct > 0 then seen::double precision / ct
               when seen < inv then null   -- the unread one may hold the CT
               else 1 end

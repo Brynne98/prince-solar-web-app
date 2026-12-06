@@ -10,34 +10,29 @@ AS $function$
       from p
   ),
   lo as (
-    select z.id, extract(epoch from coalesce(p_date, (now() at time zone z.tz)::date)::timestamp at time zone z.tz)::bigint as t0,
+    select z.id, z.tz, extract(epoch from coalesce(p_date, (now() at time zone z.tz)::date)::timestamp at time zone z.tz)::bigint as t0,
            least(extract(epoch from (coalesce(p_date, (now() at time zone z.tz)::date) + 1)::timestamp at time zone z.tz)::bigint,
                  extract(epoch from now())::bigint + 60) as t1
       from z
   ),
-  m as (
-    select g.ts, g.present
-      from lo, private.grid_minutes(lo.id, lo.t0, lo.t1) g
+  -- the day's 5-minute blocks (SOLAR-790 step 3): the plant's grid off seconds (plants.plant_5m, the
+  -- grid rule's minutes as built) and its inverters' grid voltage (history summed into blocks has
+  -- none). A block with a dead moment has its average pulled down: its live top stands in. A bucket
+  -- by the local clock, as the day graph's slots (public.api_day): a repeated hour shares them
+  o as (
+    select x.b, bool_or(x.grid_off_s > 0) as off, sum(x.grid_off_s) as grid_off_s from (
+      select (extract(hour from l.lt) * 12 + extract(minute from l.lt)::int / 5)::int as b, g.grid_off_s
+        from lo join plants.plant_5m g on g.plant_id = lo.id and g.ts >= lo.t0 and g.ts < lo.t1
+             cross join lateral (select public.local_ts_tz(g.ts, lo.tz) as lt) l
+       where g.voted_s > 0) x
+     group by x.b
   ),
   v as (
-    select ((r.ts - lo.t0) / 300)::int as b,
-           avg(r.grid_volt_v) filter (where public.grid_live(r.grid_volt_v)) as volt
-      from lo join public.readings r on r.plant_id = lo.id and r.ts >= lo.t0 and r.ts < lo.t1
-     group by 1
-    union all
-    -- past 31 days the minutes are rolled up: the 5-minute rows' voltage (SOLAR-783). A slot with
-    -- a dead minute has its average pulled down: its live top stands in
-    select ((f.ts - lo.t0) / 300)::int,
-           avg(case when public.grid_live(f.grid_volt_v_min) then f.grid_volt_v_avg else f.grid_volt_v_max end)
-             filter (where public.grid_live(f.grid_volt_v_max))
-      from lo join public.readings_5m f on f.plant_id = lo.id and f.ts >= lo.t0 and f.ts < lo.t1
-     where lo.t0 < extract(epoch from now())::bigint - 30 * 86400
-       and not exists (select 1 from public.readings r where r.plant_id = lo.id and r.ts >= f.ts and r.ts < f.ts + 300)
-     group by 1
-  ),
-  o as (
-    select ((m.ts - lo.t0) / 300)::int as b, bool_or(not m.present) as off
-      from m, lo
+    select (extract(hour from l.lt) * 12 + extract(minute from l.lt)::int / 5)::int as b,
+           avg(case when public.grid_live(k.grid_v_min) then k.grid_v_avg else k.grid_v_max end)
+             filter (where public.grid_live(k.grid_v_max)) as volt
+      from lo join plants.inverter_5m k on k.plant_id = lo.id and k.ts >= lo.t0 and k.ts < lo.t1
+           cross join lateral (select public.local_ts_tz(k.ts, lo.tz) as lt) l
      group by 1
   )
   select jsonb_build_object(
@@ -48,7 +43,7 @@ AS $function$
                'off', coalesce(o.off, false))
              order by coalesce(v.b, o.b))
         from v full join o on o.b = v.b), '[]'::jsonb),
-    'offMinutes', (select count(*) from m where not m.present),
+    'offMinutes', (select round(coalesce(sum(o.grid_off_s), 0) / 60.0) from o),
     -- the off 5-minute slots as runs [first, last], the server's (SOLAR-818): the page draws them as given
     'offRuns', coalesce((select jsonb_agg(jsonb_build_array(q.a, q.z) order by q.a)
                            from (select min(r.b) as a, max(r.b) as z

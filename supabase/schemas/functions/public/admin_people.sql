@@ -15,7 +15,7 @@ begin
   -- by part of an email (no pattern signs), or a whole plant ID, the brand's or ours. A test user is
   -- only found by a search, and is in no list. Soonest end first on a free week or plan, else newest first.
   with st as materialized (
-    select x from private.admin_states(true) x
+    select x from private.admin_states(s is not null and p_filter is null) x
   ), hit as (
     select (st.x).*, u.email from st join auth.users u on u.id = (st.x).user_id
      where ((s is not null and p_filter is null) or not (st.x).test)

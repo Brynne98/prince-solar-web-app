@@ -27,8 +27,7 @@ begin
                'email', u.email,
                'linkedAt', pu.linked_at,
                'inverters', (select count(*) from plants.meta_info m where m.plant_id = pu.plant_id),
-               'lastTs', (select a.ts from public.agg_minute a
-                           where a.plant_id = pu.plant_id order by a.ts desc limit 1)
+               'lastTs', (select (n.answer->>'lastTs')::bigint from plants.now n where n.plant = pu.plant_id)
              ) order by u.email, pu.plant_id), '[]'::jsonb)
         from plants.user_plants pu
         join auth.users u on u.id = pu.user_id),
