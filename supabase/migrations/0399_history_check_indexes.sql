@@ -7,25 +7,27 @@
 -- search for the plant's first inverter block walked 4,908 to 10,939 index entries a call, every day.
 -- These indexes answer the check's reads from the index alone. Built CONCURRENTLY, each on its own
 -- (the CLI runs such a statement outside the file's transaction), so the poller's writes never wait.
--- A build cut short leaves an invalid index: the check at the end fails the migration; drop that
--- index (drop index concurrently <name>) and push again.
+-- A build cut short leaves an invalid index, which "if not exists" would then skip: the check at the end
+-- fails the migration on it; drop that index (drop index concurrently <name>) and push again. The
+-- builds that finished stay and are skipped on the next push.
 -- check_queue: real plants before test (mock) plants, so a run cut by its budget reaches them first.
 -- Going back: drop the four indexes; check_queue as 0390.
 
-create index concurrently agg_minute_whole on public.agg_minute (plant_id, ts) where source <> 'poller_partial';
-create index concurrently inverter_5m_plant_sn_ts on plants.inverter_5m (plant_id, sn, ts) include (covered_s);
-create index concurrently inverter_5m_first_block on plants.inverter_5m (plant_id, ts) where sn <> '' and covered_s > 0;
-create index concurrently inverter_history_pv on public.inverter_history (plant_id, ts) include (sn) where pv_w is not null;
+create index concurrently if not exists agg_minute_whole on public.agg_minute (plant_id, ts) where source <> 'poller_partial';
+create index concurrently if not exists inverter_5m_plant_sn_ts on plants.inverter_5m (plant_id, sn, ts) include (covered_s);
+create index concurrently if not exists inverter_5m_first_block on plants.inverter_5m (plant_id, ts) where sn <> '' and covered_s > 0;
+create index concurrently if not exists inverter_history_pv on public.inverter_history (plant_id, ts) include (sn) where pv_w is not null;
 
 do $$
 begin
-  if exists (select 1 from pg_index x join pg_class c on c.oid = x.indexrelid
-              where c.relname in ('agg_minute_whole', 'inverter_5m_plant_sn_ts', 'inverter_5m_first_block', 'inverter_history_pv')
-                and not (x.indisvalid and x.indisready)) then
-    raise exception 'SOLAR-832: an index build did not finish; drop it concurrently and push again';
-  end if;
-  if (select count(*) from pg_class where relname in ('agg_minute_whole', 'inverter_5m_plant_sn_ts', 'inverter_5m_first_block', 'inverter_history_pv') and relkind = 'i') <> 4 then
-    raise exception 'SOLAR-832: an index is missing';
+  -- each index valid, ready and on its own table
+  if (select count(*) from pg_index x join pg_class c on c.oid = x.indexrelid
+       where x.indisvalid and x.indisready
+         and (c.oid, x.indrelid) in (('public.agg_minute_whole'::regclass, 'public.agg_minute'::regclass),
+                                     ('plants.inverter_5m_plant_sn_ts'::regclass, 'plants.inverter_5m'::regclass),
+                                     ('plants.inverter_5m_first_block'::regclass, 'plants.inverter_5m'::regclass),
+                                     ('public.inverter_history_pv'::regclass, 'public.inverter_history'::regclass))) <> 4 then
+    raise exception 'SOLAR-832: an index build did not finish (invalid or not ready); drop it concurrently and push again';
   end if;
 end $$;
 
