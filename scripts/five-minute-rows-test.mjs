@@ -133,7 +133,10 @@ must(sql(`set session_replication_role = replica;
   insert into public.readings_5m (plant_id, sn, ts, n, batt_soc_avg, pv_total_kwh, batt_temp_c_avg)
     select ${P}, s, t, 5, 55, 1234, 25 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s, unnest(array[${ts5} - 300, ${ts5}]) t;
   insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg)
-    select ${P}, s, 1, ${ts5} - 300, 5, 300, 3, 900 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s;
+    select ${P}, s, 1, t, 5, 300, 3, case when t = ${ts5} - 300 then 900 else 700 end
+      from unnest(array[${PACES.filter((c) => c !== 5).map((c) => `'${sn(c)}'`).join(', ')}]) s, unnest(array[${ts5} - 600, ${ts5} - 300]) t;
+  -- one inverter's last strings over 15 min before its newest row: none shown
+  insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg) values (${P}, '${sn(5)}', 1, ${ts5} - 1200, 5, 300, 3, 700);
   -- the newest slot: carried minutes only, no strings (no new reading)
   insert into public.readings_5m (plant_id, sn, ts, n, n_carried, batt_soc_avg)
     select ${P}, s, ${ts5} + 300, 2, 2, 11 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s;
@@ -143,7 +146,7 @@ must(sql(`set session_replication_role = replica;
   insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg) values (${P}, '${sn(10)}', 1, ${ts5} - 86400, 5, 300, 3, 900);`), 'silent 10 days');
 const eq = JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'equipment').split('\n').at(-1));
 check(eq.inverters.length === PACES.length && eq.inverters.every((i) => i.readAt === (i.sn === sn(10) ? ts5 - 86400 : ts5) && i.battery.soc === 55 && i.pv.total === 1234
-  && i.pv.strings.length === 1 && i.pv.strings[0].power === 900),
+  && (i.sn === sn(5) ? i.pv.strings.length === 0 : i.pv.strings.length === 1 && i.pv.strings[0].power === 900)),
   `silent 10 days: every inverter listed from its newest 5-minute row (${JSON.stringify(eq.inverters.map((i) => [i.sn, i.readAt - ts5, i.battery.soc, i.pv.strings.length]))})`);
 check(eq.battery.packs >= 1, `silent 10 days: its battery packs still counted (${eq.battery.packs})`);
 

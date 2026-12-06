@@ -564,15 +564,21 @@ begin
      group by s.sn
   ),
   -- a 5-minute row's strings: the inverter's newest strings slot at or before it, at most 15 min
-  -- older (the longest upload hold), their averages
+  -- older (the longest upload hold), their averages. One probe per string number: the key is
+  -- (plant_id, sn, no, ts), so a lookup without the number would read the inverter's whole history
   st5 as (
-    select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w_avg, 'voltage', s.volt_v_avg,
-             'current', s.current_a_avg, 'today', null) order by s.no) as strings
-      from r cross join lateral (select max(x.ts) as ts from public.strings_5m x
-                                  where x.plant_id = v_plant and x.sn = r.sn and x.ts <= r.ts and x.ts >= r.ts - 900) l
-      join public.strings_5m s on s.plant_id = v_plant and s.sn = r.sn and s.ts = l.ts
-     where r.from5
-     group by s.sn
+    select y.sn, jsonb_agg(jsonb_build_object('id', null, 'no', y.no, 'power', y.power_w_avg, 'voltage', y.volt_v_avg,
+             'current', y.current_a_avg, 'today', null) order by y.no) as strings
+      from (select r.sn, g.no, x.ts, x.power_w_avg, x.volt_v_avg, x.current_a_avg, max(x.ts) over (partition by r.sn) as top
+              from r left join plants.meta_info m on m.sn = r.sn
+              cross join lateral generate_series(1, greatest(coalesce(m.string_slots, 0), 32)) g(no)
+              cross join lateral (select f.ts, f.power_w_avg, f.volt_v_avg, f.current_a_avg from public.strings_5m f
+                                   where f.plant_id = v_plant and f.sn = r.sn and f.no = g.no
+                                     and f.ts <= r.ts and f.ts >= r.ts - 900
+                                   order by f.ts desc limit 1) x
+             where r.from5) y
+     where y.ts = y.top
+     group by y.sn
   ),
   inv as (
     select r.sn,
