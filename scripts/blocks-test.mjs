@@ -52,10 +52,12 @@
 //  47. SOLAR-811: one inverter read to 10:02 (held 120 s), the plant feed's minutes 10:03 and 10:04: the
 //      feed counts for the 60 s no reading covers, beside the inverter's block, in the figures, the
 //      slot's watts and the plant's grid; built again: the same; the inverter's history filling the gap: gone
-//  48. two inverters: a feed minute one of them covers adds nothing; only the seconds neither covers count;
-//      the plant's grid takes the feed's where not both are known
+//  48. two inverters: where one reads, the feed adds the other's share (the feed less the one read); where
+//      neither, the feed; the plant's grid takes the feed's where not both are known
 //  49. a block stored summed before (not rest) with the feed's minutes: a rest block once the rest and the
 //      inverters cover as much; one standing for more (converted history) stays, alone
+//  50. the battery: two inverters discharging 500 W each (+ is discharging), the feed's -1,000 W (+ = charging)
+//      where one or neither reads: discharged 1,000 W all 5 minutes, nothing charged
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -63,7 +65,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 53 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 54 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -691,7 +693,7 @@ const dayCheck = (plant) => {
 const feed = (plant, rows) => must(sql(`set session_replication_role = replica; insert into public.agg_minute (plant_id, ts, source, pv_w, load_w, grid_w, batt_w)
   values ${rows.map((r) => `(${plant}, ${r.ts}, 'plantfeed', ${r.pv ?? 'null'}, ${r.load ?? 'null'}, ${r.grid ?? 'null'}, ${r.batt ?? 'null'})`).join(',')}`), 'feed');
 const restOf = (plant) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.inverter_5m b where plant_id = ${plant} and sn = ''`), 'rest'));
-const sums = (plant, lo, hi) => must(sql(`select round(pv::numeric / 60, 2) || ' ' || round(load::numeric / 60, 2) || ' ' || round(imp::numeric / 60, 2) from plants.block_sums(${plant}, ${lo}, ${hi})`), 'sums');
+const sums = (plant, lo, hi) => must(sql(`select concat_ws(' ', coalesce(round(pv::numeric / 60, 2)::text, '-'), coalesce(round(load::numeric / 60, 2)::text, '-'), coalesce(round(imp::numeric / 60, 2)::text, '-')) from plants.block_sums(${plant}, ${lo}, ${hi})`), 'sums');
 const slotPv = (plant, ts) => Number(must(sql(`select round(pv_w::numeric) from plants.block_slots(${plant}, ${ts}, ${ts + 300})`), 'slot'));
 const rows = (plant, ts) => must(sql(`select string_agg(sn || ':' || rest, ',' order by sn) from plants.block_rows(${plant}, ${ts}, ${ts + 300})`), 'rows');
 // one inverter, every minute for an hour up to H + 120 (n = 63; its hold is then 120 s)
@@ -728,7 +730,8 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   feed(Q, [{ ts: H + 180, pv: 1200, grid: 100 }, { ts: H + 240, pv: 1200, grid: 100 }]);
   build(Q, H - 3600, H + 300);
   const r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
-  check(r.length === 1 && r[0].covered_s === 60 && near(r[0].pv_wh, 20, 0.01), '48. two inverters: 10:03 (A still read) adds nothing, 10:04 (neither) counts', r);
+  check(r.length === 1 && r[0].covered_s === 120 && near(r[0].pv_wh, 10 + 20, 0.01) && sums(P + 50, H, H + 300).startsWith('100.00 '),
+    '48. two inverters: 10:03 (A read) adds B\'s 600 W, 10:04 (neither) the feed\'s 1,200 W: 100 Wh, as 1,200 W all 5 minutes', [r, sums(P + 50, H, H + 300)]);
   check(g.covered_s === 300 && near(g.bought_wh, 180 * 100 / 3600 + 120 * 100 / 3600, 0.01), '48. ... the plant\'s grid: both known 180 s, the feed for the other 120 s', [g.covered_s, g.bought_wh]);
 }
 
@@ -745,6 +748,17 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   const a = restOf(P + 51), b = restOf(P + 52);
   check(a.length === 1 && a[0].rest && a[0].covered_s === 60 && rows(P + 51, H) === ':true,b790s51:false', '49. a summed block of the feed\'s minutes becomes a rest block beside the inverter\'s', [a, rows(P + 51, H)]);
   check(b.length === 1 && !b[0].rest && b[0].covered_s === 300 && rows(P + 52, H) === ':false', '49. ... one standing for more stays, alone', [b, rows(P + 52, H)]);
+}
+
+// 50. A discharging 500 W read to 10:02, B to 10:01; the feed's 10:03 and 10:04 at -1,000 W
+{
+  const Q = P + 53;
+  upTo(Q, 'b790s53a', { batt_power_w: 500, grid_volt_v: 230 });
+  upTo(Q, 'b790s53b', { batt_power_w: 500, grid_volt_v: 230 }, 62);
+  feed(Q, [{ ts: H + 180, batt: -1000 }, { ts: H + 240, batt: -1000 }]);
+  build(Q, H - 3600, H + 300);
+  const x = must(sql(`select round(chg::numeric / 60, 2) || ' ' || round(dischg::numeric / 60, 2) from plants.block_sums(${Q}, ${H}, ${H + 300})`), 'batt');
+  check(x === '0.00 83.33', '50. the battery: the feed adds B\'s 500 W where A reads, 1,000 W where neither: 83.33 Wh out, none in', x);
 }
 
 clean();
