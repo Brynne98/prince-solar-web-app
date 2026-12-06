@@ -105,7 +105,7 @@ end $$;
 
 -- One clock with the "No readings" alert (inverter_alert_state, the minute the newest upload reached
 -- us): an old upload read again after a poll outage is not new; an upload newer than the alert step
--- has seen is; a clock set back is not new for either
+-- has seen is; an older one (a clock set back) is new for neither
 do $$
 declare
   t bigint := (select t from fx); p bigint; a jsonb; o int := 40; c record;

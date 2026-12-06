@@ -321,7 +321,8 @@ begin
   s := pg_temp.st(p, t + 190);
   perform pg_temp.ok('R1 the master past its rhythm: Late', s->'inverters'->'RM'->>'state' = 'late', s->>'inverters');
   perform pg_temp.ok('R1 the slave inside its rhythm: on time', s->'inverters'->'RS'->>'state' = 'on_time', s->>'inverters');
-  perform pg_temp.ok('R2 some inverter late: Delayed', s->>'status' = 'delayed', s->>'status');
+  -- SOLAR-806: Delayed only from 15 min quiet (plants.quiet); late under that is still Live
+  perform pg_temp.ok('R2 some inverter late, under 15 min: still Live', s->>'status' = 'live', s->>'status');
   perform pg_temp.ok('R1 the answer is due again when the next one turns', (select due_at from plants.now where plant = p) <= pg_temp.at(t + 600));
   -- a 15-minute logger's hold (900 s): 16 min after its upload it is on time; not reporting only past its hold (SOLAR-790)
   update plants.inverter_holds set live_s = 900 where plant_id = p and sn = 'RS';
@@ -330,8 +331,12 @@ begin
   update plants.logins set last_try_at = pg_temp.at(t + 1000), last_ok_at = pg_temp.at(t + 1000) where id = pg_temp.login(p);
   s := pg_temp.st(p, t + 1000);
   perform pg_temp.ok('R1 no upload for 15 min: Not reporting', s->'inverters'->'RM'->>'state' = 'not_reporting', s->>'inverters');
-  perform pg_temp.ok('R2 no inverter reporting: Offline', s->>'status' = 'offline', s->>'status');
+  -- SOLAR-806: every inverter quiet 15 min: Delayed, faded, the newest reading's time; Offline from 60
+  perform pg_temp.ok('R2 no inverter reporting for 15 min: Delayed, faded', s->>'status' = 'delayed' and (s->>'faded')::boolean and s->'detail' ? 'lastAt', s::text);
   perform pg_temp.ok('R3 calls fine, readings old: inverters not uploading', s->>'reason' = 'not_uploading', s->>'reason');
+  update plants.logins set last_try_at = pg_temp.at(t + 3700), last_ok_at = pg_temp.at(t + 3700) where id = pg_temp.login(p);
+  s := pg_temp.st(p, t + 3700);
+  perform pg_temp.ok('R2 no inverter reporting for 60 min: Offline', s->>'status' = 'offline', s->>'status');
 end $$;
 do $$
 declare p bigint := pg_temp.plant('990705011'); q bigint := pg_temp.plant('990705012'); t bigint := pg_temp.noon(); s jsonb;

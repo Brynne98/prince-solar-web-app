@@ -17,7 +17,7 @@ declare
   last_ts bigint;
   inv record;
   invs jsonb := '{}'::jsonb;
-  n_inv int := 0; n_late int := 0; n_off int := 0; n_dead int := 0; last_dev bigint; q text; detail jsonb; faded boolean;
+  n_inv int := 0; n_late int := 0; n_off int := 0; n_dead int := 0; last_dev bigint; q text; detail jsonb; faded boolean; by_step boolean;
   st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
@@ -112,19 +112,19 @@ begin
     if inv.k = 1 and inv.first <= now_s - (case when inv.a_dev is null then 3840 else 1740 end) then inv.seen := null; end if;
     -- SOLAR-806, one clock with the "No readings" alert: the alert step's minute the newest upload
     -- reached us (inverter_alert_state, as email_sweep), so an old upload read again after a poll
-    -- outage, or a clock set back, is not new here either; an upload newer than the step has seen
-    -- yet (it runs ~2 min behind) by the readings' first sight above
-    if inv.a_dev is not null and (inv.dev is null or inv.dev <= inv.a_dev or inv.seen is null) then
-      inv.seen := coalesce(inv.a_new, inv.a_dev);
-    end if;
+    -- outage, or an older one (a clock set back, a stale sample) is not new here either; an upload
+    -- newer than the step has seen yet (it runs ~2 min behind) by the readings' first sight above
+    by_step := inv.a_dev is not null and (inv.dev is null or inv.dev <= inv.a_dev or inv.seen is null);
+    if by_step then inv.seen := coalesce(inv.a_new, inv.a_dev); end if;
     age := now_s - inv.seen;
     q := plants.quiet(coalesce(inv.seen, 0), now_s, rh);
-    -- an upload already over 15 min old by its own clock when first seen is old news (R1)
-    if q is null and inv.seen - inv.dev > 900 then q := 'delayed'; end if;
+    -- an upload already over 15 min old by its own clock when first seen is old news (R1); only
+    -- before the alert step has it: after that its own clock rules (a slow clock is not quiet)
+    if q is null and not by_step and inv.seen - inv.dev > 900 then q := 'delayed'; end if;
     st := case when q is not null then 'not_reporting' when age > rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
     if q = 'offline' then n_dead := n_dead + 1; end if;
-    last_dev := greatest(last_dev, inv.dev);
+    last_dev := greatest(last_dev, least(inv.dev, inv.seen));   -- a clock ahead: never a time to come
     -- the grid's voltage (SOLAR-804): the first reporting inverter whose newest reading, in the last
     -- 15 min, has the grid on (public.grid_live); one not reporting may repeat an old upload
     if volt is null and st <> 'not_reporting' and inv.ts > now_s - 900 and public.grid_live(inv.gv) then
@@ -188,6 +188,10 @@ begin
     -- reasons turn on the logins' clocks: look again each minute
     due := least(due, now_s + 60);
   end if;
+
+  -- SOLAR-806: the live watts fade once every reading is quiet (plants.quiet), or the sign-in stopped
+  faded := (n_inv > 0 and n_off = n_inv) or (n_inv = 0 and status in ('delayed', 'offline'))
+           or reason is not distinct from 'login_refused';
 
   -- G1, G3: one read of the grid minutes (SOLAR-716): the last 20 min, or back to the last
   -- build's newest minute when that is older (at most a day)
@@ -336,9 +340,9 @@ begin
   -- SOLAR-753: a sending plant's today before its first reading reads 0 (R0; Saved none with no
   -- rate), waiting: true, no reading behind it (SOLAR-799, was the app's). Sent as today then, and as
   -- figures.turn, what the app shows from the plant's midnight until the new day's answer, while the
-  -- newest reading is still under 15 min old at that midnight. The build that turns the plant offline
-  -- sends neither: a dash.
-  if status in ('live', 'delayed') and reason is distinct from 'login_refused' then
+  -- newest reading is not yet quiet at that midnight (faded, SOLAR-806). The build that fades the
+  -- plant sends neither: a dash.
+  if status in ('live', 'delayed') and not faded then
     select * into m from plants.day_ratios(0, 0, c.tariff_import);
     wait := jsonb_build_object('pv', 0, 'load', 0, 'imp', 0, 'exp', 0, 'chg', null, 'dischg', null,
       'saved', m.saved, 'independence', null, 'flows', null, 'trend', null, 'waiting', true);
@@ -407,13 +411,11 @@ begin
   if fetching then due := least(due, now_s + 60); end if;
 
   -- SOLAR-806: what the header adds: every inverter quiet, the newest reading's own time; some, how
-  -- many of how many. The live watts fade once every reading is quiet, or the sign-in stopped.
+  -- many of how many (faded: above).
   if status in ('delayed', 'offline') then
     detail := case when n_inv = 0 or n_off = n_inv then jsonb_build_object('lastAt', coalesce(last_dev, last_ts))
                    else jsonb_build_object('notReporting', n_off, 'total', n_inv) end;
   end if;
-  faded := (n_inv > 0 and n_off = n_inv) or (n_inv = 0 and status in ('delayed', 'offline'))
-           or reason is not distinct from 'login_refused';
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(

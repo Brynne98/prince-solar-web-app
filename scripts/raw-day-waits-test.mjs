@@ -30,6 +30,9 @@ if (one(`select (select count(*) from private.jobs_lease) + (select count(*) fro
 DAY = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - 40, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - 40)`);
 const lo = one(`select extract(epoch from ((now() at time zone 'UTC')::date - 40)::timestamp at time zone 'UTC')::bigint`);
 const rawDay = () => one(`select to_regclass('public.${DAY}') is not null`) === 't';
+// minutes of that day another test left (any plant) would hold the raw day: a full test:state run
+// failed once on that; the day starts empty here
+one(`delete from public.agg_minute where ts >= ${lo} and ts < ${lo} + 86400`);
 
 id = one(`select plants.plant_for('sunsynk', '${P}')`);
 one(`select public.plant_config_seed('[{"plant_id": ${id}, "timezone": "Africa/Johannesburg"}]') \\g /dev/null
