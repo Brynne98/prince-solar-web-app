@@ -68,4 +68,6 @@ assert.equal(away(10, 15), null, 'then stops');
 assert.equal(away(11, 24), null, 'and stays silent to minute 24 of the next hour (70 min)');
 assert.ok(away(11, 25), 'then uploads again');
 assert.ok(away(11, 59), 'and through the odd hour');
+assert.ok(away(21, 59), 'past midnight: uploads at 23:59 there');
+assert.equal(away(22, 15), null, 'and stops again at 00:15, an even hour');
 console.log('mock-fetch: ok');
