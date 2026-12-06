@@ -546,7 +546,8 @@ function SharePie({ parts, word, empty, whole }) {
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
   const only = empty && whole && whole[0] >= 0.05 ? whole : null;
   if (empty) parts = only ? [['', only[0], only[1]]] : [];
-  const total = parts.reduce((t, d) => t + d[1], 0);
+  // the server's total (day_shares' total; its rows add up to it), never a sum here (SOLAR-715)
+  const total = whole[0];
   const R = 61, C = 2 * Math.PI * R, gap = parts.length > 1 ? 3 : 0;
   const [n, u] = fmtEnergyParts(total);
   let at = 0;
@@ -1007,7 +1008,6 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   // is said better by its absence than by a zero.
   const shownTotal = split?.total.solar ?? 0;
   const dests = splitRows(split, 'solar');
-  const splitTotal = dests.reduce((t, d) => t + d[1], 0);
   // The percentages were a permanent column until 2026-09-19; the bar says the same thing,
   // so they moved to the bar's hover title rather than being printed twice.
   // No money on this card. It answers one question — where the day's sun went — and the parts
@@ -1050,7 +1050,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         <Card className="wiw" {...dim}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.solar} /></SectionTitle>
           {!day ? <WiwBodySkeleton />
-            : <SharePie parts={dests} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || splitTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
+            : <SharePie parts={dests} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
         </Card>
         <Card>
           <SectionTitle right={best && best.pv > 0 ? <>Best <b>{fmtKwh(best.pv)}</b> on {dayText(best.date)}</> : RIGHT_HOLD}>
@@ -1098,7 +1098,6 @@ function HomeTab({ snap, today, refreshKey }) {
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
   const shownTotal = split?.total.home ?? 0;
   const srcs = splitRows(split, 'home');
-  const splitTotal = srcs.reduce((t, d) => t + d[1], 0);
 
   // ---- last 30 days ----
   const bars = daily || []; // today's bar is the server's, sent with today's figures (SOLAR-799)
@@ -1130,7 +1129,7 @@ function HomeTab({ snap, today, refreshKey }) {
         <Card className="wiw" {...dim}>
           <SectionTitle>{titled('WHERE IT CAME FROM', dayWord)}<InfoDot text={WIW_INFO.home} /></SectionTitle>
           {!day ? <WiwBodySkeleton />
-            : <SharePie parts={srcs} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || splitTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
+            : <SharePie parts={srcs} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
         </Card>
         <Card>
           <SectionTitle right={most && most.load > 0 ? <>Most <b>{fmtKwh(most.load)}</b> on {dayText(most.date)}</> : RIGHT_HOLD}>
@@ -1234,7 +1233,6 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const daily = useFigDays(pf);
   const shownTotal = split?.total.grid ?? 0;
   const dests = splitRows(split, 'grid');
-  const splitTotal = dests.reduce((t, d) => t + d[1], 0);
   // What was sent out, and from where (SOLAR-629): the same flows Solar's card shows, the
   // battery's measured too, and Not measured for the rest. The total is Live's Exported.
   const sentOut = split?.total.out ?? 0;
@@ -1277,7 +1275,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         <Card className="wiw" {...dim}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.grid} /></SectionTitle>
           {!day ? <WiwBodySkeleton />
-            : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || splitTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
+            : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
           {day && !day.failed && sentOut >= 0.05 && (
             <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
           )}
@@ -3309,4 +3307,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, trendWhen, TrendBadge };
+export { DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, trendWhen, TrendBadge, EqPanelsCard, EqBatteryCard };

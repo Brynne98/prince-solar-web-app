@@ -193,13 +193,11 @@ function mapInverter(s, st) {
 // inverters' own counters). Every screen reads them here and nowhere else.
 // today: null before the day's first reading (D2); 0 and R0 while a sending plant waits for it, from
 // its midnight on (SOLAR-753; waiting: true, no reading behind it; Saved a dash when the server sends
-// none, a plant with no rate): the server's (plants.now_build, SOLAR-799; App's dayTurned); a kWh
-// below 0 reads 0 on every card (SOLAR-714).
-const KWH_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
+// none, a plant with no rate): the server's (plants.now_build, SOLAR-799; App's dayTurned); none below
+// 0 (the server's since SOLAR-715, SOLAR-714).
 export function periodFigs(snap) {
-  const f = snap?.state?.figures || {}, t = f.today;
-  const today = t ? { ...t, ...Object.fromEntries(KWH_KEYS.map(k => [k, t[k] == null ? null : Math.max(0, t[k])])) } : null;
-  return { week: null, month: null, year: null, lifetime: null, since: null, days: null, ...f, today };
+  const f = snap?.state?.figures || {};
+  return { week: null, month: null, year: null, lifetime: null, since: null, days: null, ...f, today: f.today || null };
 }
 
 // Watts and charge now: the server's live sample (SOLAR-716), null when nothing read.
