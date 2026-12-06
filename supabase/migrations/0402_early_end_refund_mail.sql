@@ -25,7 +25,7 @@ AS $function$
     join billing.invoices ri on ri.subscription = sb.id and ri.interval = 'year' and ri.period_end = sb.period_end
     join billing.payment_attempts pa on pa.invoice = ri.id and pa.status = 'success'
     join billing.refunds r on r.attempt = pa.id and r.reason = 'manual' and r.status not in ('failed', 'closed')
-   where sb.id = p_sub and sb.interval = 'year' and r.created_at >= p_end - interval '1 day'
+   where sb.id = p_sub and sb.interval = 'year' and r.created_at >= p_end - interval '24 hours'
    order by r.created_at desc, r.id desc limit 1
 $function$;
 
