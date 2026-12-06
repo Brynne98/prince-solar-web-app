@@ -134,16 +134,16 @@ begin
     end if;
     rh := coalesce((holds->>inv.sn)::int, 360) + 60;
     -- one device time across the whole window: that upload is older than the window
-    -- (an upload newer than the alert step's, with the step stalled: its own first poll minute, from
-    -- the 2 days of readings, so it is not judged by the step's older clock)
-    if inv.k = 1 and inv.first <= now_s - (case when inv.a_dev is null then 3840 else 1740 end) then
-      if inv.a_dev is not null and inv.dev > inv.a_dev then
-        select min(r.ts) into inv.seen from public.readings r
-         where r.sn = inv.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
-           and extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint = inv.dev;
-      else
-        inv.seen := null;
-      end if;
+    -- An upload newer than the alert step's, alone in the window (the step stalled, the poll maybe
+    -- gapped): its own first poll minute from the 2 days of readings, wherever in them it was, so it
+    -- is judged by neither the window's edge nor the step's older clock. Rare: the step runs ~2 min
+    -- behind, and a steady inverter has several uploads in the window.
+    if inv.k = 1 and inv.a_dev is not null and inv.dev > inv.a_dev then
+      select min(r.ts) into inv.seen from public.readings r
+       where r.sn = inv.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
+         and extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint = inv.dev;
+    elsif inv.k = 1 and inv.first <= now_s - (case when inv.a_dev is null then 3840 else 1740 end) then
+      inv.seen := null;
     end if;
     -- SOLAR-806, one clock with the "No readings" alert: the alert step's minute the newest upload
     -- reached us (inverter_alert_state, as email_sweep), so an old upload read again after a poll

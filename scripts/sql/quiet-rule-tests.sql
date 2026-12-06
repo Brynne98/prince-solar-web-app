@@ -117,6 +117,8 @@ begin
       ('stale after new', 'live', null),
       -- an upload newer than the alert step's, first polled 29 min ago, the step stalled 90 min
       ('step stalled', 'delayed', 1740),
+      -- the same, first polled 70 min ago, then a poll gap: only the last 28 min hold its repeats
+      ('stalled, gap', 'offline', 4200),
       -- only a stale sample since the alert step's upload: the step's time, not the sample's
       ('stale only', 'delayed', 1800),
       -- an inverter whose clock runs 20 min slow, each upload new, not yet seen by the alert step
@@ -144,6 +146,12 @@ begin
       select p, 'A' || o, t - m * 60, m < 29, to_char(to_timestamp(t - 1740) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
              '1', 1000, 500, 0, 0, 80 from generate_series(0, 29) m;
       insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) values (p, 'A' || o, t - 5400, t - 5400);
+    elsif c.k = 'stalled, gap' then
+      insert into private.inverters (sn, plant_id) values ('A' || o, p);
+      insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc)
+      select p, 'A' || o, t - m * 60, m < 70, to_char(to_timestamp(t - 4200) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
+             '1', 1000, 500, 0, 0, 80 from generate_series(0, 70) m where m <= 28 or m = 70;
+      insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) values (p, 'A' || o, t - 5400, t - 5400);
     elsif c.k = 'stale only' then
       insert into private.inverters (sn, plant_id) values ('A' || o, p);
       insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc)
@@ -165,12 +173,25 @@ begin
     perform pg_temp.eq('one clock, ' || c.k || ': status', a->>'status', c.st);
     perform pg_temp.eq('one clock, ' || c.k || ': updated time (min before)', (t - (a->'detail'->>'lastAt')::bigint) / 60, c.last_min::bigint / 60);
     -- the inverter's own times: the upload's device time and the minute it first reached us
-    if c.k in ('stale after new', 'stale only', 'step stalled') then
+    if c.k in ('stale after new', 'stale only', 'step stalled', 'stalled, gap') then
       perform pg_temp.eq('one clock, ' || c.k || ': readAt, seenAt (s before)',
         (t - (a->'inverters'->('A' || o)->>'readAt')::bigint) || ',' || (t - (a->'inverters'->('A' || o)->>'seenAt')::bigint),
-        case c.k when 'stale after new' then '120,120' when 'stale only' then '1800,1800' else '1740,1740' end);
+        case c.k when 'stale after new' then '120,120' when 'stale only' then '1800,1800' when 'stalled, gap' then '4200,4200' else '1740,1740' end);
     end if;
   end loop;
+end $$;
+
+-- Offline is due at exactly 60 min: built 1 s before, the next build is at the 60-min second
+do $$
+declare t bigint := (select t from fx); p bigint;
+begin
+  p := plants.plant_for('sunsynk', '9806090');
+  perform pg_temp.owner('00000000-0000-0000-0806-000000000090'::uuid, p, 'Quiet 90');
+  perform pg_temp.uploads(p, 'A90', t, 59, true);
+  perform plants.now_save(p, to_timestamp(t + 59));
+  perform pg_temp.eq('due at exactly 60 min: status', (select n.answer->>'status' from plants.now n where n.plant = p), 'delayed');
+  perform pg_temp.eq('due at exactly 60 min: due (s after the upload was first seen)',
+    (select extract(epoch from n.due_at)::bigint from plants.now n where n.plant = p) - (t - 3540), 3600::bigint);
 end $$;
 
 -- the new day's 0 at the plant's midnight (figures.turn) only while some upload is not yet quiet
