@@ -620,11 +620,12 @@ export function panelsVerdict(h, snap, now) {
   const alerts = [];
   const broken = {};
   (h.inverters || []).forEach(hi => hi.strings.forEach(st => {
+    // a stopped string is broken; one shown after the check (no shares) is not one it compared
+    if (st.deadSince || st.alert === 'nothing') broken[hi.sn] = (broken[hi.sn] || 0) + 1;
     if (!st.alert) return;
-    const multi = hi.strings.length >= 2;
+    const multi = hi.strings.filter(x => 'todayPlantShare' in x).length >= 2;
     const inv = snap.inverters.find(x => x.sn === hi.sn) || { sn: hi.sn };
     alerts.push({ kind: st.alert, inv, no: st.no, multi, usual: multi ? st.usualInvShare : st.usualPlantShare, today: multi ? st.todayInvShare : st.todayPlantShare });
-    if (st.alert === 'nothing') broken[hi.sn] = (broken[hi.sn] || 0) + 1;
   }));
   const state = h.state, night = !!h.night;
   const lines = snap.inverters.filter(inv => bySn[inv.sn]).map(inv => {

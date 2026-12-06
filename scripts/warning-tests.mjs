@@ -210,6 +210,13 @@ test('panels: a string the alert step says stopped is named with its plant time,
       ctx.equipmentState(q, dead(health('silent', null, { silent: ['S1'] }), 'S1'), at(q)).stopped.length],
      [['M1 2'], name + ', string 2 stopped at 10:00', [name + ', string 2 stopped at 10:00'], 0]);
 });
+test('panels: a stopped string shown after the check counts as not working and leaves the alert\'s comparison alone (SOLAR-805)', async () => {
+  const s = await snap('overview-two-shared-grid');
+  const h = health('alert', 'low');
+  h.inverters[0].strings.push({ no: 3, todayKwh: 0, deadSince: 1796544000 });
+  const v = ctx.panelsVerdict(h, s, at(s));
+  eq([v.alerts[0].multi, v.lines.find(l => l.sn === 'M1').sub], [false, '1 of 2 strings working']);
+});
 test('panels: a stopped string flagged "made nothing" too is one issue, the stopped one (SOLAR-805)', async () => {
   const s = await snap('overview-two-shared-grid');
   const h = health('alert', 'nothing');
