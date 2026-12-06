@@ -84,6 +84,9 @@ function clean() {
 const as = (u) => `select set_config('request.jwt.claims', json_build_object('sub', '${u}', 'role', 'authenticated')::text, true);`;
 const poll = (login) => `select public.poll_commit_v2('{"${P2}": ${version}}'::jsonb, '${login}', extract(epoch from date_trunc('minute', now()))::bigint,
   '[]', '[]', '[{"plant_id": ${P2}, "pv_w": 1}]', '[]', '[]', 'lock-access', 4102444800);`;
+// the same with one raw reading (an inverter of P2 the test names, removed in clean())
+const pollRead = (login) => poll(login).replace(`'[]', '[]', '[{"plant_id"`,
+  `jsonb_build_array(jsonb_build_object('plant_id', ${P2}, 'sn', 'LOCK771', 'ts', extract(epoch from date_trunc('minute', now()))::bigint, 'pv_w', 1, 'carried', false)), '[]', '[{"plant_id"`);
 const reconnect = `select public.link_login_live('${u1}', '${name}', 'lock-access', 4102444800, 'lock-refresh', '[{"id": ${V2}}]');`;
 const tx = (body) => `begin;\n${body}\nrollback;`;
 // gate: what it holds for 2 s; first: starts at 0.3 s; second: at 0.8 s
@@ -130,13 +133,27 @@ const races = [
     second: `${tx(poll(l1))}\n${tx(`select public.account_mark('${l2}', 'needs_reconnect', 'lock test');`)}` },
   // SOLAR-771: the job's build of the plant's answer (plants.now_save with trends) held its lock
   // 12-22 s on production; the poll save waited for it to its statement timeout and lost the minute.
-  // The save now skips the answer and keeps its readings
+  // The save now keeps its readings and marks the plant due instead
   { name: '7. poll save vs a slow build of the plant\'s answer',
+    before: `select plants.now_save(${P2}); update plants.now set due_at = now() + interval '1 hour' where plant = ${P2};`,
     gate: `select pg_advisory_xact_lock(hashtext('plants.now'), hashtext('${P2}'));`,
-    first: tx(`set local statement_timeout = '1s'; ${poll(l1)}
-      do $$ begin if not exists (select 1 from public.agg_minute where plant_id = ${P2} and ts = extract(epoch from date_trunc('minute', now()))::bigint)
-        then raise exception 'the minute was not saved'; end if; end $$;`),
+    first: tx(`set local statement_timeout = '1s'; ${pollRead(l1)}
+      do $$ begin
+        if not exists (select 1 from public.agg_minute where plant_id = ${P2} and ts = extract(epoch from date_trunc('minute', now()))::bigint)
+          or not exists (select 1 from public.readings where plant_id = ${P2} and sn = 'LOCK771' and ts = extract(epoch from date_trunc('minute', now()))::bigint)
+        then raise exception 'the minute was not saved'; end if;
+        if (select due_at > now() from plants.now where plant = ${P2}) then raise exception 'the plant was not marked due'; end if;
+      end $$;`),
     second: tx(`select 1;`) },
+  // the build running at the time keeps that mark (its own due time is later): a save marks the plant
+  // due while the build waits on it, the build writes after
+  { name: '8. a slow build keeps the due mark a save made meanwhile',
+    before: `select plants.now_save(${P2}); update plants.now set due_at = now() + interval '1 hour' where plant = ${P2};`,
+    gate: `select pg_advisory_xact_lock(hashtext('plants.now'), hashtext('${P2}')); select pg_sleep(1);
+      select plants.now_save(${P2}, clock_timestamp());
+      do $$ begin if (select due_at >= built_at from plants.now where plant = ${P2}) then raise exception 'the due mark was lost'; end if; end $$;`,
+    first: tx(`select 1;`),
+    second: `begin; update plants.now set due_at = least(due_at, now()) where plant = ${P2}; select pg_sleep(1.5); commit;` },
 ];
 
 let failed = 0;

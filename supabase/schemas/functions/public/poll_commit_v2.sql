@@ -44,12 +44,16 @@ begin
                 union select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) e);
   -- each plant's answer, built from what was just saved (SOLAR-705), the trends left to the job.
   -- SOLAR-771: never waits for another build of it (the job's with trends took 12-22 s at times):
-  -- the save timed out and the minute's readings were lost. Skipped, the next minute's save or the
-  -- job builds it from all saved readings
-  perform plants.now_save(x.plant, now(), false, false)
-     from (select distinct (e->>'plant_id')::bigint as plant
-             from jsonb_array_elements(coalesce(billing.only_plants(p_agg, ok), '[]'::jsonb)) e) x
-    where pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(x.plant::text)) order by x.plant;
+  -- the save timed out and the minute's readings were lost. Busy, the plant is due now instead: the
+  -- job's next minute builds it from all saved readings (plants.now_save keeps this due time)
+  for pl in select distinct (e->>'plant_id')::bigint as id
+              from jsonb_array_elements(coalesce(billing.only_plants(p_agg, ok), '[]'::jsonb)) e order by 1 loop
+    if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(pl.id::text)) then
+      perform plants.now_save(pl.id, now(), false, false);
+    else
+      update plants.now set due_at = least(due_at, now()) where plant = pl.id;
+    end if;
+  end loop;
   return out || jsonb_build_object('refused', to_jsonb(array(
     select k::bigint from jsonb_object_keys(coalesce(p_versions, '{}')) k where k::bigint <> all (ok) order by 1)));
 end $function$;

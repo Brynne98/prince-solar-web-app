@@ -1,9 +1,10 @@
 -- SOLAR-771: a reader's save (poll_commit_v2) built each plant's answer (plants.now_save) and
 -- waited for any other build of it. The job's build with trends (plants.now_due_run) took 12-22 s at
 -- times (5 Dec 09:33, 6 Dec 10:38 UTC): every save of that minute hit its statement timeout and its
--- readings were lost. Now the save skips the answer when another build holds it; the next minute's
--- save or the job builds it from all saved readings.
--- Going back: poll_commit_v2 as 0320 left it.
+-- readings were lost. Now the save never waits: when another build holds the plant, it marks the
+-- plant due now and the job's next minute builds it from all saved readings. now_save keeps that
+-- mark when the build running at the time writes its own due time.
+-- Going back: poll_commit_v2 as 0320 left it, now_save as 0328 did.
 
 begin;
 set local lock_timeout = '5s';
@@ -54,14 +55,60 @@ begin
                 union select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) e);
   -- each plant's answer, built from what was just saved (SOLAR-705), the trends left to the job.
   -- SOLAR-771: never waits for another build of it (the job's with trends took 12-22 s at times):
-  -- the save timed out and the minute's readings were lost. Skipped, the next minute's save or the
-  -- job builds it from all saved readings
-  perform plants.now_save(x.plant, now(), false, false)
-     from (select distinct (e->>'plant_id')::bigint as plant
-             from jsonb_array_elements(coalesce(billing.only_plants(p_agg, ok), '[]'::jsonb)) e) x
-    where pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(x.plant::text)) order by x.plant;
+  -- the save timed out and the minute's readings were lost. Busy, the plant is due now instead: the
+  -- job's next minute builds it from all saved readings (plants.now_save keeps this due time)
+  for pl in select distinct (e->>'plant_id')::bigint as id
+              from jsonb_array_elements(coalesce(billing.only_plants(p_agg, ok), '[]'::jsonb)) e order by 1 loop
+    if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(pl.id::text)) then
+      perform plants.now_save(pl.id, now(), false, false);
+    else
+      update plants.now set due_at = least(due_at, now()) where plant = pl.id;
+    end if;
+  end loop;
   return out || jsonb_build_object('refused', to_jsonb(array(
     select k::bigint from jsonb_object_keys(coalesce(p_versions, '{}')) k where k::bigint <> all (ok) order by 1)));
+end $function$;
+
+CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false, p_trends boolean DEFAULT true)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare o plants.now; n plants.now; d date;
+begin
+  -- one build at a time per plant: the G3 counters count each minute once
+  perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
+  select * into o from plants.now where plant = p_plant;
+  -- a build stamped later is already saved (a job that took the lock first, though this save
+  -- began before it): build again at that moment, never back in time. The lock orders the builds,
+  -- and each reads what was saved before it took the lock, so this one sees all that one saw and
+  -- this save's own readings too; skipping lost them until the next build (SOLAR-716)
+  p_at := greatest(p_at, o.built_at);
+  -- the plant's day, worked out here and nowhere else in a build: after the lock and the line above,
+  -- as a save begun before midnight may be built after it (SOLAR-753)
+  d := (p_at at time zone plants.tz(p_plant))::date;
+  -- SOLAR-715: the build that turns the day has yesterday's row to count, before the day job
+  -- comes round (plants.day_energy_run builds it again as its last minutes land). Never waits on
+  -- the day job: the plant's day-row lock, tried (the job takes it before it writes a row). The
+  -- job runs at 2-27/5 and 32-57/5 past the hour for at most 40 s, so it never holds it at a
+  -- plant's midnight in a zone on the hour or half hour
+  if not exists (select 1 from plants.day_energy e where e.plant_id = p_plant and e.day = d - 1)
+     and (select x.due and x.minutes from plants.past_days(p_plant, d - 1, p_at) x)
+     and pg_try_advisory_xact_lock(hashtext('plants.day_energy'), hashtext(p_plant::text)) then
+    insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
+  end if;
+  n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d);
+  insert into plants.now as cur values (n.*)
+  on conflict (plant) do update set
+    -- a reader's save that found this build running marked the plant due (SOLAR-771): kept, as this
+    -- build may not have seen that save's readings
+    answer = excluded.answer,
+    due_at = case when cur.due_at is distinct from o.due_at then least(cur.due_at, excluded.due_at) else excluded.due_at end, built_at = excluded.built_at, first_read = excluded.first_read,
+    grid_on_at = excluded.grid_on_at, grid_on_from = excluded.grid_on_from, grid_off_n = excluded.grid_off_n,
+    grid_seen_ts = excluded.grid_seen_ts, trends = excluded.trends, trends_at = excluded.trends_at, sums = excluded.sums,
+    flows = excluded.flows, base = excluded.base;
+  return n.answer;
 end $function$;
 
 commit;

@@ -28,9 +28,12 @@ begin
     insert into plants.day_energy select r.* from plants.day_figures(p_plant, d - 1) r on conflict (plant_id, day) do nothing;
   end if;
   n := plants.now_build(p_plant, o, p_at, p_full, p_trends, d);
-  insert into plants.now values (n.*)
+  insert into plants.now as cur values (n.*)
   on conflict (plant) do update set
-    answer = excluded.answer, due_at = excluded.due_at, built_at = excluded.built_at, first_read = excluded.first_read,
+    -- a reader's save that found this build running marked the plant due (SOLAR-771): kept, as this
+    -- build may not have seen that save's readings
+    answer = excluded.answer,
+    due_at = case when cur.due_at is distinct from o.due_at then least(cur.due_at, excluded.due_at) else excluded.due_at end, built_at = excluded.built_at, first_read = excluded.first_read,
     grid_on_at = excluded.grid_on_at, grid_on_from = excluded.grid_on_from, grid_off_n = excluded.grid_off_n,
     grid_seen_ts = excluded.grid_seen_ts, trends = excluded.trends, trends_at = excluded.trends_at, sums = excluded.sums,
     flows = excluded.flows, base = excluded.base;
