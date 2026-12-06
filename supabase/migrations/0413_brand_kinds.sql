@@ -2,7 +2,9 @@
 --   kinds sunsynk_down / sunsynk_back are brand_down / brand_back (stored rows renamed: email_queue
 --   kind, key and pair_key; msg.kinds; msg.outbox kind); the switch sunsynk is brand (email_prefs and
 --   push_prefs columns renamed; email_unsubscribe still takes 'sunsynk' from links in sent emails)
---   plants.brand_name (new): the brand's name for a plant, the default brand's with no plant
+--   plants.brand_name (new): the brand's name for a plant; with no plant the login's, else the user's
+--   logins' when one brand, else the default brand's
+--   email_queue_alerts_idx rebuilt with the new kinds
 --   api_alerts, msg_email_take, msg_push_take: data.brandName, so the words name the brand (text.ts)
 -- Release order: this migration, then the functions, then the app. Until the functions are out, a
 -- brand_down or brand_back email is tried again until they are (a pop-up then goes without words);
@@ -21,14 +23,26 @@ update public.email_queue set key = 'brand_' || substr(key, 9) where key like 's
 update public.email_queue set pair_key = 'brand_' || substr(pair_key, 9) where pair_key like 'sunsynk\_down:%';
 update msg.outbox set kind = 'brand_' || substr(kind, 9) where kind in ('sunsynk_down', 'sunsynk_back');
 
-CREATE OR REPLACE FUNCTION plants.brand_name(p_plant bigint)
+-- the alert list's index names every alert kind (api_alerts reads through private.is_alert)
+drop index public.email_queue_alerts_idx;
+create index email_queue_alerts_idx on public.email_queue (user_id, created_at desc)
+ where kind = any (array['grid_down', 'grid_back', 'batt_hot', 'batt_hot_back', 'bank_drift', 'bank_drift_back',
+                         'string_dead', 'string_back', 'logger_stale', 'logger_back', 'brand_down', 'brand_back',
+                         'needs_relink', 'relinked', 'share_down', 'share_back']);
+
+CREATE OR REPLACE FUNCTION plants.brand_name(p_plant bigint, p_login text DEFAULT NULL::text, p_user uuid DEFAULT NULL::uuid)
  RETURNS text
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- SOLAR-731: the name an owner reads for a plant's brand; with no plant, the default brand's
+  -- SOLAR-731: the name an owner reads for a brand: the plant's; with no plant, the login's (an alert's
+  -- data.account); else the user's logins' when they are all one brand; else the default brand's
   select coalesce((select b.display_name from plants.brands b where b.code = plants.brand_of(p_plant)),
+                  (select b.display_name from plants.logins l join plants.brands b on b.code = l.brand
+                    where l.id::text = p_login),
+                  (select min(b.display_name) from plants.logins l join plants.brands b on b.code = l.brand
+                    where l.user_id = p_user and l.kind = 'login' having count(distinct l.brand) = 1),
                   (select b.display_name from plants.brands b where b.is_default order by b.code limit 1))
 $function$;
 
@@ -155,7 +169,7 @@ AS $function$
                          order by b.id limit 1), s.data)
                      else s.data end
                      -- SOLAR-731: the plant's brand, for the words
-                     || jsonb_build_object('brandName', plants.brand_name(s.plant_id)),
+                     || jsonb_build_object('brandName', plants.brand_name(s.plant_id, s.data->>'account', auth.uid())),
              'created', extract(epoch from s.created_at), 'tz', public.plant_tz(s.plant_id))
         order by s.created_at desc, s.id desc) from shown s),
       '[]'::jsonb));
@@ -557,7 +571,7 @@ begin
               when bk.key is not null then q.data || billing.mail_facts(q, now())
               else q.data end, '{}'::jsonb)
          -- SOLAR-731: the plant's brand for the words, the default brand's with no plant
-         || jsonb_build_object('brandName', plants.brand_name(q.plant_id)),
+         || jsonb_build_object('brandName', plants.brand_name(q.plant_id, q.data->>'account', q.user_id)),
          -- a kind with a switch gets the user's unsubscribe token, as email_claim
          case when q.user_id is not null and (private.email_switch_of(q.kind, q.data) is not null or bk.reminder)
               then public.email_unsub_token(q.user_id) end
@@ -650,7 +664,7 @@ begin
                      for update of s2 skip locked)
     returning s.id, s.outbox_id, s.sub_id)
   select l.id, v_claim, q.id, q.kind, q.plant_id,
-         coalesce(q.data, '{}'::jsonb) || jsonb_build_object('brandName', plants.brand_name(q.plant_id)), extract(epoch from q.created_at),   -- SOLAR-731
+         coalesce(q.data, '{}'::jsonb) || jsonb_build_object('brandName', plants.brand_name(q.plant_id, q.data->>'account', q.user_id)), extract(epoch from q.created_at),   -- SOLAR-731
          public.plant_tz(q.plant_id), pu.plant_name,     -- 0264
          (select count(*)::int from plants.user_plants n where n.user_id = q.user_id),
          ps.endpoint, ps.p256dh, ps.auth
@@ -662,6 +676,6 @@ begin
    order by l.id;
 end $function$;
 
-revoke all on function plants.brand_name(bigint) from public, anon, authenticated;
+revoke all on function plants.brand_name(bigint, text, uuid) from public, anon, authenticated;
 
 commit;

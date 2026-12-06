@@ -61,7 +61,7 @@ AS $function$
                          order by b.id limit 1), s.data)
                      else s.data end
                      -- SOLAR-731: the plant's brand, for the words
-                     || jsonb_build_object('brandName', plants.brand_name(s.plant_id)),
+                     || jsonb_build_object('brandName', plants.brand_name(s.plant_id, s.data->>'account', auth.uid())),
              'created', extract(epoch from s.created_at), 'tz', public.plant_tz(s.plant_id))
         order by s.created_at desc, s.id desc) from shown s),
       '[]'::jsonb));

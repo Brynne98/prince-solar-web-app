@@ -86,7 +86,7 @@ begin
               when bk.key is not null then q.data || billing.mail_facts(q, now())
               else q.data end, '{}'::jsonb)
          -- SOLAR-731: the plant's brand for the words, the default brand's with no plant
-         || jsonb_build_object('brandName', plants.brand_name(q.plant_id)),
+         || jsonb_build_object('brandName', plants.brand_name(q.plant_id, q.data->>'account', q.user_id)),
          -- a kind with a switch gets the user's unsubscribe token, as email_claim
          case when q.user_id is not null and (private.email_switch_of(q.kind, q.data) is not null or bk.reminder)
               then public.email_unsub_token(q.user_id) end

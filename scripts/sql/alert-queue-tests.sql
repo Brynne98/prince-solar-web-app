@@ -181,6 +181,14 @@ begin
   perform pg_temp.ok('731 brand_name is the plant''s brand', plants.brand_name(r.plant_id) = 'SunSynk', plants.brand_name(r.plant_id));
   perform pg_temp.ok('731 brand_name with no plant is the default brand''s',
     plants.brand_name(null) = (select display_name from plants.brands where is_default));
+  -- a login-level alert (needs_relink, share_down) with no plant names the login's brand; a no-plant
+  -- email names the user's logins' brand when they are one brand
+  update plants.logins set brand = 'mock' where account = a;
+  perform pg_temp.ok('731 brand_name with no plant is the login''s brand',
+    plants.brand_name(null, pg_temp.login(a)::text) = 'Test plants', plants.brand_name(null, pg_temp.login(a)::text));
+  perform pg_temp.ok('731 brand_name with no plant or login is the user''s one brand',
+    plants.brand_name(null, null, u) = 'Test plants', plants.brand_name(null, null, u));
+  update plants.logins set brand = 'sunsynk' where account = a;
   perform pg_temp.ok('731 brand_down and brand_back are alerts on the brand switch',
     private.is_alert('brand_down') and private.is_alert('brand_back') and private.alert_back_kind('brand_down') = 'brand_back'
     and private.email_switch('brand_down') = 'brand' and private.alert_group('needs_relink') = 'brand');

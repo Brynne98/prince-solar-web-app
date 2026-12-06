@@ -3041,6 +3041,7 @@ function NotificationsSection({ userId, head }) {
   const { useState, useEffect } = React;
   // "<brand> is down": each brand of the user's plants once, from their answers; none read yet: the header's word
   const ds = usePlantStore();
+  useEffect(() => { requestStates(); }, []);
   const brands = [...new Set([ds.snap?.state?.brand, ...Object.values(ds.states || {}).map(x => x?.state?.brand)].filter(Boolean))];
   const NOTIF_GROUPS = notifGroups(brands.length ? brands.join(' and ') : 'Inverter cloud');
   // each channel's switches, by channel id; null while on its way

@@ -491,7 +491,11 @@ async function fetchNotifications() {
     must(sb.rpc('api_alerts', { p_from: new Date(serverClock.now() - 30 * 86400000).toISOString() }))]);
   // api_alerts sends each alert's facts; the words come from the text catalog, as the pop-up's
   // and the email's do (SOLAR-645, 0264).
-  const worded = a.items.map(it => ({ ...it, ...AccountText.alertLine({ kind: it.kind, data: it.data, created: it.created, tz: it.tz }) }));
+  // a kind this app has no words for (one renamed after it loaded) is left out, not drawn without a day
+  const worded = a.items.flatMap(it => {
+    const w = AccountText.alertLine({ kind: it.kind, data: it.data, created: it.created, tz: it.tz });
+    return w ? [{ ...it, ...w }] : [];
+  });
   // api_alerts sends rows newest-written first; a row shows when it happened (at), which can
   // be earlier (a grid cut found after a gap), so the list sorts by that (SOLAR-617).
   const items = worded.sort((x, y) => (y.at - x.at) || (y.id - x.id));
