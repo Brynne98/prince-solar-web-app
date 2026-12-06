@@ -135,6 +135,8 @@ must(sql(`set session_replication_role = replica;
   insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg)
     select ${P}, s, 1, t, 5, 300, 3, case when t = ${ts5} - 300 then 900 else 700 end
       from unnest(array[${PACES.filter((c) => c !== 5).map((c) => `'${sn(c)}'`).join(', ')}]) s, unnest(array[${ts5} - 600, ${ts5} - 300]) t;
+  -- a second string read only in the older slot: not mixed into the newest slot's list
+  insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg) values (${P}, '${sn(1)}', 2, ${ts5} - 600, 5, 300, 3, 700);
   -- one inverter's last strings over 15 min before its newest row: none shown
   insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg) values (${P}, '${sn(5)}', 1, ${ts5} - 1200, 5, 300, 3, 700);
   -- the newest slot: carried minutes only, no strings (no new reading)
