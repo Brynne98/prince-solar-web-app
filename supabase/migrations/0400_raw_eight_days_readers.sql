@@ -11,6 +11,7 @@ create index if not exists readings_5m_import_total on public.readings_5m (plant
  where grid_import_total_kwh is not null;
 -- the grid fallback (private.grid_minutes) reads a plant's 5-minute rows by time, every inverter at once
 create index if not exists readings_5m_plant_ts on public.readings_5m (plant_id, ts);
+create index if not exists inverter_history_5m_plant_ts on public.inverter_history_5m (plant_id, ts);
 
 CREATE OR REPLACE FUNCTION private.rollup_partition(p_parent text, p_child text, p_from bigint DEFAULT NULL::bigint, p_to bigint DEFAULT NULL::bigint, p_plant bigint DEFAULT NULL::bigint)
  RETURNS bigint
