@@ -35,7 +35,8 @@ export const postgrest: Db = {
   async rpc(fn, args) {
     let { data, error, status } = await db.rpc(fn, args);
     if (error && READS.has(fn) && gatewayFailed(status)) ({ data, error } = await db.rpc(fn, args));
-    if (error) throw new Error(`${fn}: ${error.message}`);
+    // the Postgres error code goes along (57014: statement timeout), as pgdb.ts DbError does
+    if (error) throw Object.assign(new Error(`${fn}: ${error.message}`), { code: error.code });
     return data;
   },
   async configuredPlants(ids) {

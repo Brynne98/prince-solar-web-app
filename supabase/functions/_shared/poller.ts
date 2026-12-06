@@ -135,10 +135,14 @@ export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): P
   // The whole minute in one transaction (migration 0030): readings and strings
   // last-write-wins, agg_minute first-write-wins with gap detection, meta, the
   // inverter mirror and the account's token.
-  const committed = await rpc<Committed>("poll_commit_v2", {
+  const commit = () => rpc<Committed>("poll_commit_v2", {
     p_versions: r.versions, p_account: r.account, p_ts: ts, p_readings: r.readings, p_strings: r.strings,
     p_agg: r.agg, p_meta: r.meta, p_inverters: r.inverters, p_access: r.access, p_expires: r.expires,
   });
+  // A save that hit the statement timeout (57014) rolled back whole: tried once more, so a slow
+  // database does not cost the minute (SOLAR-771: 5 and 6 Dec). Safe to repeat: readings and
+  // strings are replaced per minute, agg_minute keeps the first write.
+  const committed = await commit().catch((e) => (e as { code?: string })?.code === "57014" ? commit() : Promise.reject(e));
   // SOLAR-727: the alert step for the plants just saved, at once, any minute it missed first
   // (alerts_now). private.alerts_minute is only the catch-up now. Its failure loses no readings.
   if (committed.plants?.length) {
