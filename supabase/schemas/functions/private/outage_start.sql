@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION private.outage_start(p_plant bigint, p_seen bigint, p
 AS $function$
 declare
   -- One outage's start (SOLAR-816), for the Live tile (plants.now_build), the alert and email
-  -- (email_plant_apply) and the bell (grid_notice_data). p_seen: a minute the grid was seen Off.
+  -- (email_plant_apply), which saves it on the notice the bell shows. p_seen: a minute the grid was seen Off.
   -- since: the first Off minute after the last On, at or before p_seen; from: that last On, when it
   -- is over 3 min before since (the minutes between are not known: "went off between"). Null when
   -- no grid minute is known. The last On is looked for from p_after (now_build's last On), else the
