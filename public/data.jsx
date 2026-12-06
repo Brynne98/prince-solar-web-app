@@ -218,6 +218,8 @@ function aggregate(st) {
     // the server's grid now (G1): true On, false Off, null not known
     gridPresent: st.grid ? { on: true, off: false }[st.grid.now] ?? null : null,
     loadNow: live.load ?? null,
+    // night at the plant (18:00-06:00, no solar over 20 W): the server's (SOLAR-817)
+    night: !!st.night,
   };
 }
 

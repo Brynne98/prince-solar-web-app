@@ -80,8 +80,12 @@ AS $function$
       left join usual us on us.sn = u.sn and us.no = u.no
      group by u.sn
   )
-  -- the check itself: plants.string_check (SOLAR-794)
+  -- the check itself: plants.string_check (SOLAR-794); the inverters not reporting and night are
+  -- the plant's answer's, as the page shows them (SOLAR-817)
   select plants.string_check(jsonb_build_object(
+    'silent', coalesce((select jsonb_agg(e.key order by e.key) from plants.now n, jsonb_each(n.answer->'inverters') e
+                         where n.plant = (select id from pl) and e.value->>'state' = 'not_reporting'), '[]'::jsonb),
+    'night', (select (n.answer->>'night')::boolean from plants.now n where n.plant = (select id from pl)),
     'historyDays', (select n from hist),
     'todayKwh', round(coalesce((select max(plant_kwh) from shares where k = 0), 0)::numeric, 2),
     'inverters', coalesce((select jsonb_agg(jsonb_build_object(

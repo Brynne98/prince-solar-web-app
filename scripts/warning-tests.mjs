@@ -160,31 +160,28 @@ test('empty battery answer on a plant with one battery inverter shows no charge,
 });
 
 // ---- Panels -----------------------------------------------------------------------------
-// The judging is the server's (plants.string_check, scripts/string-check-test.mjs, SOLAR-794): the
-// page adds an inverter not reporting and night, and lists the strings the server flagged.
-const health = (check, alert2 = null) => ({ todayKwh: 14.37, historyDays: 14, minDays: 7, minKwh: 2, check, inverters: [
+// The judging and the final state are the server's (plants.string_check, scripts/string-check-test.mjs,
+// SOLAR-794, SOLAR-817): the page words the state, lists the strings flagged and the inverters not reporting.
+const health = (state, alert2 = null, more = {}) => ({ todayKwh: 14.37, historyDays: 14, minDays: 7, minKwh: 2, state, silent: [], night: false, ...more, inverters: [
   { sn: 'M1', strings: [{ no: 2, todayKwh: 7.83, todayInvShare: 1, usualInvShare: 1, todayPlantShare: 0.5449, usualPlantShare: 0.5254, alert: alert2 }], battFull: false },
   { sn: 'S1', strings: [{ no: 2, todayKwh: 6.54, todayInvShare: 1, usualInvShare: 1, todayPlantShare: 0.4554, usualPlantShare: 0.4746, alert: null }], battFull: false }] });
-test('panels: the server still learning shows learning', async () => {
+test('panels: the state is the server\'s', async () => {
   const s = await snap('overview-two-shared-grid');
-  eq(ctx.panelsVerdict(health('learning'), s, at(s)).state, 'learning');
-});
-test('panels: the server ok in the day shows normal', async () => {
-  const s = await snap('overview-two-shared-grid');
-  eq(ctx.panelsVerdict(health('ok'), s, at(s)).state, 'normal');
+  eq(['learning', 'normal', 'resting', 'unchecked'].map(x => ctx.panelsVerdict(health(x), s, at(s)).state), ['learning', 'normal', 'resting', 'unchecked']);
 });
 test('panels: a string the server says made nothing alerts and counts as not working', async () => {
   const s = await snap('overview-two-shared-grid');
   const v = ctx.panelsVerdict(health('alert', 'nothing'), s, at(s));
   eq([v.state, v.alerts.map(x => x.kind), v.lines.find(l => l.sn === 'M1').sub], ['alert', ['nothing'], '0 of 1 strings working']);
 });
-test('panels: an inverter not reporting outranks the server check', async () => {
+test('panels: an inverter the server says is not reporting has no kWh on its line', async () => {
   const s = await snap('overview-two-shared-grid', (a, i, st) => quiet(st, 'S1'));
-  eq(ctx.panelsVerdict(health('alert', 'low'), s, at(s)).state, 'silent');
+  const v = ctx.panelsVerdict(health('silent', null, { silent: ['S1'] }), s, at(s));
+  eq([v.state, v.silent.map(x => x.sn), v.lines.find(l => l.sn === 'S1').kwh], ['silent', ['S1'], null]);
 });
-test('panels: unchecked as the server says', async () => {
+test('panels: night is the server\'s', async () => {
   const s = await snap('overview-two-shared-grid');
-  eq(ctx.panelsVerdict(health('unchecked'), s, at(s)).state, 'unchecked');
+  eq([ctx.panelsVerdict(health('dull', null, { night: true }), s, at(s)).night, ctx.equipmentState(s, null, at(s)).night], [true, false]);
 });
 
 let fail = 0, gaps = 0;

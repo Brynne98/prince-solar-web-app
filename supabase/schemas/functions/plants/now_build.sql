@@ -402,6 +402,10 @@ begin
     'battery', batt,
     -- whether the page shows a battery (hb above, SOLAR-794)
     'hasBattery', hb,
+    -- night at the plant: 18:00 to 06:00 with no solar over 20 W; Equipment's words and the panels
+    -- check read it (SOLAR-817)
+    'night', extract(hour from to_timestamp(now_s) at time zone tz) not between 6 and 17
+             and not coalesce((coalesce(live, o.answer->'live')->>'pv')::numeric > 20, false),
     -- every period's figures and trends in one set, read by every screen (SOLAR-795)
     'figures', (fig - 'trends') || jsonb_build_object('turn', case when last_ts > nxt - 900 then wait end),
     -- the past days' stamp: it changes when a day row is built again (a refill, a rebuild) or the
