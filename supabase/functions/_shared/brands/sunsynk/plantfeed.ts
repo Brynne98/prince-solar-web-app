@@ -123,6 +123,10 @@ export function bucketizeAgg(aggRows: any[]): any[] {
  * fmtKwh renders null as an em dash, so an unsent series now reads as "no figure"
  * instead of "nothing generated".
  */
+/** One grid multiplier, or one per row by its time (a day "YYYY-MM-DD", a month "1".."12"): the
+ *  scale of the inverters the plant had then (SOLAR-790 item 7). */
+export type GridMul = number | ((time: string) => number);
+const mulOf = (m: GridMul, t: string) => typeof m === "function" ? m(t) : m;
 const kwh = (v: number | undefined, mul = 1): number | null =>
   v == null ? null : Math.round(v * mul * 10) / 10;
 
@@ -134,7 +138,7 @@ const kwh = (v: number | undefined, mul = 1): number | null =>
  * on CT-bearing inverters (the slave has no CT), while PV and load are already
  * full-sum. Keeps these rows on the same convention as the live grid-today tile.
  */
-export function rowsFromEnergy(infos: any[], granularity: "day" | "month", gridMul = 1) {
+export function rowsFromEnergy(infos: any[], granularity: "day" | "month", gridMul: GridMul = 1) {
   const byKey: Record<string, Record<string, number>> = {};
   let times: string[] = [];
   for (const info of infos || []) {
@@ -150,20 +154,20 @@ export function rowsFromEnergy(infos: any[], granularity: "day" | "month", gridM
     granularity,
     pv: kwh(byKey.pv?.[t]),
     load: kwh(byKey.load?.[t]),
-    imp: kwh(byKey.imp?.[t], gridMul),
-    exp: kwh(byKey.exp?.[t], gridMul),
+    imp: kwh(byKey.imp?.[t], mulOf(gridMul, t)),
+    exp: kwh(byKey.exp?.[t], mulOf(gridMul, t)),
     chg: kwh(byKey.chg?.[t]),
     dischg: kwh(byKey.dischg?.[t]),
   }));
 }
 
-export async function fetchMonthRows(acc: Account, plantId: VendorPlantId, year: number, month1: number, gridMul = 1) {
+export async function fetchMonthRows(acc: Account, plantId: VendorPlantId, year: number, month1: number, gridMul: GridMul = 1) {
   const date = `${year}-${String(month1).padStart(2, "0")}`;
   const data = await apiGet(`/plant/energy/${plantId}/month?lan=en&date=${date}&id=${plantId}`, acc);
   return rowsFromEnergy(data && data.infos, "day", gridMul);
 }
 
-export async function fetchYearRows(acc: Account, plantId: VendorPlantId, year: number, gridMul = 1) {
+export async function fetchYearRows(acc: Account, plantId: VendorPlantId, year: number, gridMul: GridMul = 1) {
   const data = await apiGet(`/plant/energy/${plantId}/year?lan=en&date=${year}&id=${plantId}`, acc);
   return rowsFromEnergy(data && data.infos, "month", gridMul);
 }

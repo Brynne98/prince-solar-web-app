@@ -190,8 +190,8 @@ export interface BrandHistory {
   /** our agg_minute rows in the plant feed's buckets */
   bucketsOf(aggRows: any[]): any[];
   /** plant_energy rows for a month (daily) or a year (monthly) */
-  monthRows(acc: Account, id: VendorPlantId, year: number, month1: number, gridMul?: number): Promise<any[]>;
-  yearRows(acc: Account, id: VendorPlantId, year: number, gridMul?: number): Promise<any[]>;
+  monthRows(acc: Account, id: VendorPlantId, year: number, month1: number, gridMul?: number | ((time: string) => number)): Promise<any[]>;
+  yearRows(acc: Account, id: VendorPlantId, year: number, gridMul?: number | ((time: string) => number)): Promise<any[]>;
   /** calls still rate-limited after retries, per login (the history queue backs off on them) */
   throttled(acc: Account): number;
 }
