@@ -780,7 +780,8 @@ const stepMarks = (me, plant) => {
 };
 function firstSteps(me, plantId) {
   const plant = (me?.plants || []).find(p => p.id === plantId);
-  if (!plant) return null;
+  // an admin's view of another person's plant (SOLAR-425): its setup is its owner's
+  if (!plant || plant.view) return null;
   const c = plant.config || {};
   const mine = stepMarks(me, plant);
   // finished once, finished for good: clearing a setting later does not bring the card back
@@ -1754,7 +1755,7 @@ function App({ links }) {
   };
   const notices = acctNotices(acct, noticeAct);
   const cards = notices;
-  const multi = (me?.plants || []).length > 1;
+  const multi = (me?.plants || []).filter(p => !p.view).length > 1;
   const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpen={loadNotifs} onSeen={readNotifs}
                          onSettings={() => openSettings('notifications')} />;
   const loginDead = links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
@@ -1792,7 +1793,7 @@ function App({ links }) {
         : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
           <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
       <BillCards notices={cards} tab={tab} />
-      {snap && tab === 'live' && <GridAskCard snap={snap} plantId={plantId} onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} />}
+      {snap && tab === 'live' && !(me?.plants || []).find(p => p.id === plantId)?.view && <GridAskCard snap={snap} plantId={plantId} onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} />}
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
         {dataPage && !snap && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
