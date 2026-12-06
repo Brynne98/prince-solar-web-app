@@ -32,7 +32,7 @@ window.CURRENT_PLANT = window.CURRENT_PLANT ?? null;
 // The plant on screen, for every module. tz: the plant's timezone: every clock time on screen
 // is the plant's, as alerts and emails are (SOLAR-445). lastReadDay: the newest reading's day.
 // sync: the 60-day fetch's progress, from the snapshot. days: the plant's days with data.
-export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [], lastReadDay: null, sync: null, days: null, gridKey: null };
+export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [], lastReadDay: null, sync: null, days: null };
 // The plant's today: the day on screen (the store's, SOLAR-769); before the plant's answer names
 // one, its date at the server's time. Never the viewer's clock.
 export const plantToday = (tz = plantNow.tz) => plantNow.day || plantDateStr(tz, new Date(serverClock.now()));
@@ -278,8 +278,6 @@ async function fetchSnapshot() {
   plantNow.dayStart = st.dayStart || null;
   plantNow.gapDay = st.day || null;
   plantNow.gaps = st.gaps || [];
-  // the grid's state now: a cut starting or ending asks today's grid again (fetchGridToday, SOLAR-770)
-  plantNow.gridKey = st.grid ? st.grid.now + '|' + st.grid.since : null;
   // a reading's day joins the date bar's list of days (SOLAR-648)
   plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.figures?.today && !st.figures.today.waiting ? st.day : plantNow.lastReadDay;
   return {
@@ -419,12 +417,9 @@ async function fetchStringHealth() {
 // per 5-minute step, off minutes (0159, SOLAR-398, 0166). date: a past day; none is today.
 // Shared: Equipment's Grid tile and the Grid tab's day chart ask for the same answer (SOLAR-421);
 // today's is kept under its day and carries it (day), so the new day never shows yesterday's (SOLAR-769).
-// Today's is asked again when the grid turns (plantNow.gridKey: a cut while the page is open, SOLAR-770);
-// callers keep plantNow.gridKey among their effect's keys.
 async function fetchGridToday(rk, date) {
   const day = date || plantToday();
-  const turn = date && date !== plantToday() ? '' : ':' + plantNow.gridKey;
-  return sharedAsk('gridtoday:' + day + turn, MIN5, rk, () => getJSON('/api/grid/today?date=' + day).then(r => ({ ...r, day })));
+  return sharedAsk('gridtoday:' + day, MIN5, rk, () => getJSON('/api/grid/today?date=' + day).then(r => ({ ...r, day })));
 }
 
 // ---- me: plan, preferences, plants -----------------------------------------
