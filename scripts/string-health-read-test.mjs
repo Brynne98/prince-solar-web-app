@@ -7,8 +7,9 @@
 //      index and vacuums early (a vacuumed page is what lets the index answer alone)
 //   2. the function's own statement reads the 15 days from the blocks by their key, and of the
 //      minutes opens only the day tables from the plant's midnight
-//   3. a string the alert step holds dead carries its stopped time (deadSince, SOLAR-805); the
-//      others none
+//   3. a string the alert step holds dead carries its stopped time (deadSince, SOLAR-805), even one
+//      with no power in the 15 days; one back while its group is still out (clear_at) and an alive
+//      one none
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,10 +81,14 @@ check(blockScans.length > 0 && blockScans.every((t) => /Index|Bitmap/.test(t)), 
 // 3. deadSince: string 1 of the plant dead since an hour ago (the alert step's row), string 2 alive
 const since = Math.floor(Date.now() / 1000) - 3600;
 must(sql(`set session_replication_role = replica; -- a made-up plant has no plant_config
-  insert into private.string_alert_state (plant_id, sn, no, dead, dead_since) values (${P}, 'sh4', 1, true, ${since}), (${P}, 'sh4', 2, false, null)`), 'dead string');
+  insert into private.string_alert_state (plant_id, sn, no, dead, dead_since, clear_at) values (${P}, 'sh4', 1, true, ${since}, null),
+    (${P}, 'sh4', 2, false, null, null), (${P}, 'sh4', 3, true, ${since}, null), (${P + 1}, 'sh5', 1, true, ${since}, ${since + 600})`), 'dead string');
 const dead = JSON.parse(must(sql(`select coalesce(jsonb_agg(jsonb_build_array(x->'no', x->'deadSince') order by x->'no'), '[]') from (${body}) h(j)
   cross join jsonb_array_elements(h.j->'inverters') i cross join jsonb_array_elements(i->'strings') x where i->>'sn' = 'sh4'`), 'deadSince'));
-check(JSON.stringify(dead) === JSON.stringify([[1, since], [2, null]]), `a dead string carries its stopped time, an alive one none (${JSON.stringify(dead)})`);
+check(JSON.stringify(dead) === JSON.stringify([[1, since], [2, null], [3, since]]), `a dead string carries its stopped time, one with no power in 15 days too, an alive one none (${JSON.stringify(dead)})`);
+const back = must(sql(`select coalesce(string_agg(x->>'deadSince', ','), 'none') from (${body.replace(`${P}::bigint`, `${P + 1}::bigint`)}) h(j)
+  cross join jsonb_array_elements(h.j->'inverters') i cross join jsonb_array_elements(i->'strings') x where i->>'sn' = 'sh5' and x->>'no' = '1'`), 'back');
+check(back === 'none', `a string back while its group is still out is not stopped (${back})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

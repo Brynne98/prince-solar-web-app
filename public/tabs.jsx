@@ -1414,7 +1414,14 @@ export function equipmentState(snap, health, now, invT = {}) {
   } else {
     quiet.forEach(inv => issues.push({ title: invName(inv) + ' isn’t reporting', since: since(inv.readAt), todo: 'Check it is on and its Wi-Fi dongle shows a light.' }));
   }
-  if (verdict && verdict.state === 'alert') verdict.alerts.forEach(x => issues.push({
+  // strings stopped right now, of the inverters still reporting: the alert step's (deadSince, SOLAR-805)
+  const stopped = !health ? [] : (health.inverters || []).flatMap(hi => {
+    const inv = invs.find(x => x.sn === hi.sn);
+    return !inv || quiet.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
+  });
+  const stoppedWord = x => (invs.length > 1 ? invName(x.inv) + ', string ' : 'String ') + x.no + ' stopped at ' + x.at;
+  stopped.forEach(x => issues.push({ title: stoppedWord(x), todo: 'Check its breaker or isolator.' }));
+  if (verdict && verdict.state === 'alert') verdict.alerts.filter(x => !stopped.some(y => y.inv.sn === x.inv.sn && y.no === x.no)).forEach(x => issues.push({
     string: x.kind,
     title: invName(x.inv) + ', string ' + x.no + (x.kind === 'nothing' ? ' made nothing today' : ' is making less than usual'),
     todo: x.kind === 'nothing' ? 'Check its breaker or isolator.' : 'Check for shade, dirt or a tripped breaker.' }));
@@ -1445,13 +1452,8 @@ export function equipmentState(snap, health, now, invT = {}) {
   const pvParts = oldDay ? ['—', ''] : fmtEnergyParts(td?.pv ?? null);
   const pvSub = oldDay ? 'No readings today' : allQuiet ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
 
-  // strings stopped right now, of the inverters still reporting: the alert step's (deadSince, SOLAR-805)
-  const stopped = !health ? [] : (health.inverters || []).flatMap(hi => {
-    const inv = invs.find(x => x.sn === hi.sn);
-    return !inv || quiet.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
-  });
   // one line for every stopped string (SOLAR-805)
-  const stoppedLine = stopped.map(x => (invs.length > 1 ? invName(x.inv) + ', string ' : 'String ') + x.no + ' stopped at ' + x.at).join(' · ');
+  const stoppedLine = stopped.map(stoppedWord).join(' · ');
   return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
 }
@@ -1520,8 +1522,9 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // before the first reading nothing is known: each tile says so (SOLAR-622)
   const NONE = ['stale', 'No reading yet'];
   const pvState = st.ps.none ? NONE : st.allQuiet ? QUIET
+    : st.stopped.length ? ['warn', 'Needs a look']
     : st.quiet.length ? ['stale', 'Not all reporting']
-    : alerts.length || st.stopped.length ? ['warn', 'Needs a look']
+    : alerts.length ? ['warn', 'Needs a look']
     : st.night ? ['ok', 'Resting for the night']
     : ['ok', 'Working'];
   const pvVals = pts.map(p => [p.t, p.pv == null ? null : Math.max(0, p.pv)]);

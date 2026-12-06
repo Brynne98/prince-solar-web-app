@@ -199,14 +199,22 @@ test('panels: night is the server\'s', async () => {
   const s = await snap('overview-two-shared-grid');
   eq([ctx.panelsVerdict(health('dull', null, { night: true }), s, at(s)).night, ctx.equipmentState(s, null, at(s)).night], [true, false]);
 });
-test('panels: a string the alert step says stopped is named with its time; not on a quiet inverter (SOLAR-805)', async () => {
+test('panels: a string the alert step says stopped is named with its plant time, in the issues too; not on a quiet inverter (SOLAR-805)', async () => {
   const s = await snap('overview-two-shared-grid');
-  const dead = (h, sn) => { h.inverters.find(i => i.sn === sn).strings[0].deadSince = Math.floor(at(s) / 1000) - 3600; return h; };
+  // 08:00 UTC is 10:00 at the plant (Africa/Harare); deadSince is in seconds
+  const dead = (h, sn) => { h.inverters.find(i => i.sn === sn).strings[0].deadSince = 1796544000; return h; };
   const st = ctx.equipmentState(s, dead(health('normal'), 'M1'), at(s));
+  const name = ctx.invName(s.inverters.find(i => i.sn === 'M1'));
   const q = await snap('overview-two-shared-grid', (a, i, x) => quiet(x, 'S1'));
-  eq([st.stopped.map(x => x.inv.sn + ' ' + x.no), /string 2 stopped at \d\d:\d\d$/.test(st.stoppedLine),
+  eq([st.stopped.map(x => x.inv.sn + ' ' + x.no), st.stoppedLine, issues(st).filter(t => /stopped/.test(t)),
       ctx.equipmentState(q, dead(health('silent', null, { silent: ['S1'] }), 'S1'), at(q)).stopped.length],
-     [['M1 2'], true, 0]);
+     [['M1 2'], name + ', string 2 stopped at 10:00', [name + ', string 2 stopped at 10:00'], 0]);
+});
+test('panels: a stopped string flagged "made nothing" too is one issue, the stopped one (SOLAR-805)', async () => {
+  const s = await snap('overview-two-shared-grid');
+  const h = health('alert', 'nothing');
+  h.inverters[0].strings[0].deadSince = 1796544000;
+  eq(issues(ctx.equipmentState(s, h, at(s))).filter(t => /string 2/.test(t)).length, 1);
 });
 
 // ---- Equipment list after a failed ask (SOLAR-827) ---------------------------------------

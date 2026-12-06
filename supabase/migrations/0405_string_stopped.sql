@@ -1,5 +1,5 @@
 -- SOLAR-805: a stopped string in the app. api_string_health gives each string's deadSince (the
--- alert step's dead string, the "Panels stopped" mail's, since when); plants.string_check gives
+-- alert step's dead string, the "Panels stopped" mail's, since when, still out; listed however long ago it last made power); plants.string_check gives
 -- daysToGo (the app's "String checks start in N days"). "Less than usual" stays app-only: no new mail.
 
 CREATE OR REPLACE FUNCTION public.api_string_health(p_plant bigint DEFAULT NULL::bigint)
@@ -26,6 +26,10 @@ AS $function$
        and b.ts >= (select d0 from days where k = 14)
        and b.max_w >= 50
      group by b.sn, b.no
+    -- a string still stopped is listed however long ago it last made power (SOLAR-805)
+    union
+    select da.sn, da.no from private.string_alert_state da
+     where da.plant_id = (select id from pl) and da.dead and da.clear_at is null
   ),
   s as (
     -- each day's kWh to the same time of day as now, from the 5-minute blocks (SOLAR-790): a past
@@ -79,12 +83,13 @@ AS $function$
              'todayPlantShare', round(td.plant_share::numeric, 4),
              'usualInvShare', round(us.inv_share::numeric, 4),
              'usualPlantShare', round(us.plant_share::numeric, 4),
-             -- stopped right now: the alert step's dead string (the "Panels stopped" mail), since when
+             -- stopped right now: the alert step's dead string (the "Panels stopped" mail), since when;
+             -- one back while the rest of its group is still out (clear_at) is not
              'deadSince', da.dead_since) order by u.no) as strings
       from used u
       left join shares td on td.k = 0 and td.sn = u.sn and td.no = u.no
       left join usual us on us.sn = u.sn and us.no = u.no
-      left join private.string_alert_state da on da.plant_id = (select id from pl) and da.sn = u.sn and da.no = u.no and da.dead
+      left join private.string_alert_state da on da.plant_id = (select id from pl) and da.sn = u.sn and da.no = u.no and da.dead and da.clear_at is null
      group by u.sn
   )
   -- the check itself: plants.string_check (SOLAR-794); the inverters not reporting and night are
