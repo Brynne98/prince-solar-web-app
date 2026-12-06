@@ -62,7 +62,18 @@ check(b.pages < 1000 && b.rows < 100, 'building a plant with no reading opens un
 const h = cost(`billing.has_history(${EMPTY})`);
 show('has_history, no reading', h);
 check(h.pages < 300 && h.rows < 100, 'has_history for a plant with no reading opens under 300 pages');
-// the first ask after a delete walks the plant's own dead entries and marks them; cost() asks once before it counts
+// the first ask after a delete walks the plant's own dead entries and marks them; cost() asks once before it counts.
+// It can mark them only when no older snapshot is open: an autoanalyze left by earlier tests holds one,
+// and then every ask walks the whole day tables (7,463 pages in a full run). So first: a waiting lock on
+// each table autovacuum is on makes it step aside, then wait out any other open snapshot (up to 60 s).
+const others = () => must(sql(`select count(*) from pg_stat_activity
+  where pid <> pg_backend_pid() and datname = current_database() and backend_xmin is not null`), 'snapshots');
+for (let i = 0; i < 120 && others() !== '0'; i++) {
+  const busy = must(sql(`select distinct substring(query from 'autovacuum: [A-Z ()]+ ([a-z_0-9.]+)') from pg_stat_activity
+    where backend_type = 'autovacuum worker' and query ~ 'autovacuum: [A-Z ()]+ [a-z_0-9.]+'`), 'autovacuum').split('\n').filter(Boolean);
+  for (const t of busy) sql(`begin; set local lock_timeout = '30s'; lock table ${t} in share update exclusive mode; commit;`);
+  if (!busy.length) must(sql('select pg_sleep(0.5)'), 'wait');
+}
 must(sql(`delete from public.readings where plant_id = ${P + 1};`), 'plant deleted');
 const d = cost(`billing.has_history(${P + 1})`);
 show('has_history, rows deleted, not vacuumed', d);
