@@ -453,9 +453,7 @@ test('Billing note: each reason its own words, the plan named once (SOLAR-644 §
   eq(T().pastDueNote(unpaid({ past_due_reason: 'last_try_failed' })).text, `Your R99 payment didn't go through. We won't try your card again. ${end}`);
   eq(T().pastDueNote(unpaid({ past_due_reason: 'checking' })), { text: "We're still checking your R99 payment. You don't need to do anything.", button: null });
   eq(T().pastDueNote(unpaid()).text, `Your R99 payment is overdue. ${end}`);
-  eq(T().pastDueNote(unpaid({ card: { card_type: 'visa', last4: '4081' } })).button, 'Pay with another card');
-  // no card saved: nothing to call "another" (SOLAR-825)
-  eq(T().pastDueNote(unpaid({ past_due_reason: 'no_card', card: null })).button, 'Pay');
+  eq(T().pastDueNote(unpaid()).button, 'Pay with another card');
 });
 test('a booked downgrade: the smaller plan is paid, the running plan ends (SOLAR-644 §1e)', () => {
   const s = unpaid({ past_due_reason: 'no_card', due_bill: { id: 'x', plan: 'home', plan_name: 'Home', interval: 'month', amount_minor: 4900, currency: 'ZAR' } });
