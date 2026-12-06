@@ -7,6 +7,7 @@ declare
   n int;
   target int;
   counted boolean;
+  pl bigint;
 begin
   if coalesce(cardinality(p_plants), 0) = 0 then return; end if;
   select (after->>'fetch_no')::int, coalesce((after->>'counted')::boolean, true) into n, counted from billing.account_events
@@ -22,6 +23,9 @@ begin
                               jsonb_build_object('fetch_no', n, 'counted', counted, 'plants', to_jsonb(p_plants)));
   end if;
   target := case when n <= 3 then 0 else least(1200 * power(2, least(n - 4, 10)), 86400)::int end;
-  -- History's queue (SOLAR-686 H4): this account's pace on each plant's import
-  perform history.start(x, p_account, p_reason, target, n, p_at) from unnest(p_plants) x;
+  -- History's queue (SOLAR-686 H4): this account's pace on each plant's import. Plant id up: the
+  -- queue's one lock order (SOLAR-815, history.check_queue)
+  for pl in select distinct x from unnest(p_plants) x order by 1 loop
+    perform history.start(pl, p_account, p_reason, target, n, p_at);
+  end loop;
 end $function$;

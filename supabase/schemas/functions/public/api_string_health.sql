@@ -80,8 +80,17 @@ AS $function$
       left join usual us on us.sn = u.sn and us.no = u.no
      group by u.sn
   )
-  -- the check itself: plants.string_check (SOLAR-794)
+  -- the check itself: plants.string_check (SOLAR-794); the inverters not reporting and night are
+  -- the plant's answer's, as the page shows them (SOLAR-817): of the inverters the page lists (a
+  -- reading in 2 days, api_inverters), one the answer does not name yet is not reporting, as on the page
   select plants.string_check(jsonb_build_object(
+    'silent', coalesce((select jsonb_agg(i.sn order by i.sn) from plants.inverter_info i
+                         left join plants.now n on n.plant = i.plant_id
+                        where i.plant_id = (select id from pl)
+                          and coalesce(n.answer->'inverters'->i.sn->>'state', 'not_reporting') = 'not_reporting'
+                          and exists (select 1 from public.readings r where r.sn = i.sn and r.plant_id = i.plant_id
+                                         and r.ts > (select nw from t) - 2 * 86400)), '[]'::jsonb),
+    'night', (select (n.answer->>'night')::boolean from plants.now n where n.plant = (select id from pl)),
     'historyDays', (select n from hist),
     'todayKwh', round(coalesce((select max(plant_kwh) from shares where k = 0), 0)::numeric, 2),
     'inverters', coalesce((select jsonb_agg(jsonb_build_object(

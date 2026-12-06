@@ -58,6 +58,8 @@ begin
     insert into history.days as d (plant, import, day, kind, why, due_at)
     select p_plant, imp, split_part(w, ':', 1)::date, split_part(w, ':', 2), 'import', p_at
       from unnest(want) w
+     -- newest day first, the queue's one lock order (SOLAR-815, history.check_queue)
+     order by split_part(w, ':', 1)::date desc
     on conflict (plant, day, kind) where status = 'queued'
     do update set import = excluded.import, why = 'import', grid_only = false;
   end if;
