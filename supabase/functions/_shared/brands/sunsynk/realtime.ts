@@ -118,13 +118,6 @@ export const anchored = (f: Fetched) => f.carried || inputTimeOf(f.raw.input) !=
 export const missingParts = (f: Fetched): string[] =>
   f.carried ? [] : ALL_ENDPOINTS.filter((k) => !(f.fetched.has(k) && f.raw[k] != null));
 
-/**
- * SOLAR-788: a fresh row whose battery, grid or load call failed holds that part's last watts
- * (readingRow). The minute is then partial, so history replaces it from the inverter's own
- * upload. Output is read every 10 minutes on purpose and is not counted.
- */
-export const heldPower = (f: Fetched): boolean => missingParts(f).some((k) => k !== "output");
-
 /** The carry rules that hold whatever input says: a known last upload, no outage, no hold, not too many carries. */
 export function carryAllowed(inv: InverterInfo): boolean {
   const prev = inv.lastReading;

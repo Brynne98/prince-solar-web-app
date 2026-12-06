@@ -264,7 +264,7 @@ one unused capability worth building on (backfill + a real freshness signal).
 ### 🔎 Inverter settings probe — 7 Nov 2026 (openapi.sunsynk.net, the production key)
 
 Asked for the battery reserve (Low SOC / Shutdown SOC), which pvbiz shows on its read-only
-Inverter settings page. Master 2508290475, via the temporary `recover ?dry=1&probe=` path.
+Inverter settings page. Master 2508290475, via the temporary `recover ?dry=1&probe=` path (removed since; SOLAR-790 plan 3b).
 Every path answered `HTTP 404 API not found` from the gateway: `/common/setting/{sn}/read`
 (with and without `?lan=en`), `/inverter/{sn}/setting`, `/inverter/{sn}/settings`,
 `/inverter/setting/{sn}`, `/inverter/{sn}/read`, `/setting/{sn}/read`,

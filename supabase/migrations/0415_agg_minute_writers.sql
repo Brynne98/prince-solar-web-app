@@ -1361,12 +1361,13 @@ begin
       can_keep := pg_try_advisory_xact_lock(hashtext('history.minute_days'), hashtext(dd.p::text));
     end if;
     -- the day's 5-minute slots with a block of any inverter, or the plant's own (SOLAR-790 plan 3b;
-    -- an inverter's holes in a slot others cover are history.block_gap's). Every zone's day starts
-    -- on a quarter hour; a quarter hour cut by the first block or by 10 minutes ago counts whole. One
+    -- an inverter's holes in a slot others cover are history.block_gap's): every slot that [lo, hi)
+    -- touches, counted and expected over the same slots, so a slot cut by the first block or by
+    -- 10 minutes ago counts whole and a filled slot past either end never stands in for a hole. One
     -- index range a day, inside the budget
     select count(distinct k.ts) into have from plants.inverter_5m k
-     where k.plant_id = dd.p and k.ts >= dd.lo - dd.lo % 900 and k.ts < (dd.hi + 899) / 900 * 900 and k.covered_s > 0;
-    gap := have < (dd.hi - dd.lo) / 300 or history.block_gap(dd.p, dd.d, p_at)
+     where k.plant_id = dd.p and k.ts >= dd.lo - dd.lo % 300 and k.ts < (dd.hi + 299) / 300 * 300 and k.covered_s > 0;
+    gap := have < (dd.hi + 299) / 300 - dd.lo / 300 or history.block_gap(dd.p, dd.d, p_at)
            -- yesterday's temperatures: the same day step brings them (one call per inverter, SOLAR-790)
            or (dd.yday and not history.has_extras(dd.p, dd.d));
     if gap then

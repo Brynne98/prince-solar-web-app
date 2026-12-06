@@ -30,8 +30,8 @@ begin
   return p;
 end $$;
 
-create temp table pl as select pg_temp.plant('990790401') as p1, pg_temp.plant('990790402') as p2;
-update history.days d set status = 'done', closed_at = now() from pl where d.plant in (pl.p1, pl.p2) and d.status = 'queued';
+create temp table pl as select pg_temp.plant('990790401') as p1, pg_temp.plant('990790402') as p2, pg_temp.plant('990790403') as p3;
+update history.days d set status = 'done', closed_at = now() from pl where d.plant in (pl.p1, pl.p2, pl.p3) and d.status = 'queued';
 -- the other plant's import stopped: its first minute and "read before" come from its rows only
 update history.imports i set status = 'stopped' from pl where i.plant = pl.p2;
 set local session_replication_role = replica;
@@ -48,6 +48,14 @@ select pl.p1, pl.p1 || x.s, (select d0 from tz) - 14 * 86400, (extract(epoch fro
 insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s, pv_wh, load_wh)
 select pl.p2, t, pl.p2 || 'a', 300, 300, 0, 0, 10, 10
   from pl cross join generate_series((select d0 from tz) - 20 * 86400, (select d0 from tz) - 19 * 86400 - 300, 300) t;
+-- a third plant (one inverter): a block every 5 minutes from 14 days back to 5 minutes ago, but
+-- today's 00:05 slot. Today is cut 10 minutes ago, inside a quarter hour: the slots past the cut
+-- that are filled must not stand in for the hole (Sol, plan 3b)
+insert into private.inverters (sn, plant_id) select pl.p3 || 'a', pl.p3 from pl;
+insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s, pv_wh, load_wh)
+select pl.p3, t, pl.p3 || 'a', 300, 300, 0, 0, 10, 10
+  from pl cross join generate_series((select d0 from tz) - 14 * 86400, extract(epoch from now())::bigint - 300, 300) t
+ where t <> (select d0 from tz) + 300;
 set local session_replication_role = origin;
 
 create function pg_temp.ok(what text, yes boolean, got text default null) returns void language plpgsql as $$
@@ -71,6 +79,13 @@ select pg_temp.ok('check: no other day 8-13 days back is queued',
 select pg_temp.ok('check: whole days past the raw readings with every slot are remembered',
   (select count(*) from history.minute_days m where m.plant_id = p1 and m.day_end <= (select d0 from tz) - 7 * 86400) = 5,
   (select count(*) from history.minute_days m where m.plant_id = p1)::text) from pl;
+select pg_temp.ok('check: today''s hole is queued, though slots past the 10-minute cut are filled',
+  extract(epoch from now())::bigint - 600 < (select d0 from tz) + 600
+  or exists (select 1 from history.days d where d.plant = p3 and d.day = (select public.today_tz(z) from tz) and d.status = 'queued'),
+  (select string_agg(d.day::text || ' ' || d.status, ',') from history.days d where d.plant = p3)) from pl;
+select pg_temp.ok('check: the third plant''s whole days are not queued',
+  not exists (select 1 from history.days d where d.plant = p3 and d.status = 'queued' and d.day < (select public.today_tz(z) from tz) - 1),
+  (select string_agg(d.day::text, ',') from history.days d where d.plant = p3 and d.status = 'queued')) from pl;
 -- the day step brings the lost slot back: the plant feed's rest block (sn '') is enough
 delete from history.days d using pl where d.plant = pl.p1 and d.status = 'queued';
 insert into plants.inverter_5m (plant_id, ts, sn, rest, covered_s, live_s, voted_s, grid_off_s, pv_wh, load_wh)
