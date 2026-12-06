@@ -1726,6 +1726,12 @@ function App({ links }) {
       loadMe().then(() => store.request('reload'));
     }
   }, [listedIds.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  // an admin's viewed plant (SOLAR-425) the plant list no longer has (its owner removed it or his
+  // plan ended): read api_me again, which moves off it as a removal does
+  const viewedGone = ds.states ? (me?.plants || []).filter(p => p.view && !ds.states[p.id]).map(p => p.id) : [];
+  useEffect(() => {
+    if (viewedGone.length) loadMe().then(() => store.request('reload'));
+  }, [viewedGone.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const plantLogins = loginsFor(plantId);
   // every login refused (snap.loginCut, the server's reason): cut off at once (SOLAR-385)
