@@ -1,9 +1,15 @@
 CREATE OR REPLACE FUNCTION public.q_grid_feed_scale(p_plant bigint)
  RETURNS double precision
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE
  SET search_path TO 'public', 'pg_temp'
+ SET plan_cache_mode TO 'force_generic_plan'
 AS $function$
+begin
+  -- SOLAR-742: plpgsql with one generic plan, so a run of builds plans it once: a SQL function's
+  -- queries are planned at every call (Postgres 17), ~45 ms over the 39 day tables for 2 ms of work.
+  -- The day tables are cut at run time (the bounds are parameters and now())
+  return (
   -- the plant's inverters from its inverter list, each by its newest reading, however old (the last
   -- 2 days first, so the usual call opens 2 days of rows): a slave quiet for days still counts.
   -- Scale = inverters read / those with a grid counter. Null (the totals step waits) while a listed
@@ -34,5 +40,6 @@ AS $function$
               when ct > 0 then seen::double precision / ct
               when seen < inv then null   -- the unread one may hold the CT
               else 1 end
-    from n
+    from n);
+end
 $function$;

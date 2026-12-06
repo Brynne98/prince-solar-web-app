@@ -572,9 +572,13 @@ function SharePie({ parts, word, empty, whole }) {
     </div>
   );
 }
+// A part of a page whose answer failed, with a way to ask again
+function LoadFailed({ onRetry }) {
+  return <div className="solar-note">Couldn’t load. <button type="button" className="mini-link" onClick={onRetry}>Try again</button></div>;
+}
 // Solar, Home and Grid's last-30-days card body: why there are no bars yet, or the bars.
 function DaysPanel({ daily, onRetry, rows, ...bars }) {
-  if (daily === false) return <div className="solar-note">Couldn’t load. <button type="button" className="mini-link" onClick={onRetry}>Try again</button></div>;
+  if (daily === false) return <LoadFailed onRetry={onRetry} />;
   if (!daily) return <PlotSkeleton heights={[170, 220]} r={10} />;
   if (rows.length < 2) return <div className="solar-note">{emptyText(plantNow.days)}</div>;
   return <DaysBars rows={rows} {...bars} />;
@@ -1363,6 +1367,9 @@ function InvertersSkeleton() {
 // reading reaches our key, and recover fetches the history every six hours, so each comes
 // with its time. The server's (api_inverter_history temp, SOLAR-794): a DC sensor that never moves
 // is absent, and hot is the reading over its limit, else null.
+// Equipment's list after a failed ask (SOLAR-827): the plant's last list stays; with none yet for
+// this plant, false (the tab says it couldn't load)
+export const listAfterFail = (cur, p) => cur && cur.p === p && cur.l ? cur : { p, l: false };
 function invTemps(rows) {
   return Object.fromEntries((rows || []).filter(r => r.temp).map(r => [r.sn, r.temp]));
 }
@@ -1816,7 +1823,8 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const loadList = () => {
     const p = window.CURRENT_PLANT, n = ++asked.current;
     const keep = (l) => { if (n === asked.current) setList({ p, l }); };
-    fetchInverters().then(keep).catch((e) => isStale(e) || keep({ inverters: [], battery: null }));
+    // a failed ask keeps the plant's last list, so a known fault stays shown (SOLAR-827)
+    fetchInverters().then(keep).catch((e) => { if (!isStale(e) && n === asked.current) setList((cur) => listAfterFail(cur, p)); });
   };
   React.useEffect(loadList, [refreshKey]);
   useUpdates(loadList);
@@ -1859,7 +1867,8 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const gridDay = gridGot && gridGot.day === plantDayNow() ? gridGot : null;
   const temps = React.useMemo(() => invTemps(hist), [hist]);
   const mine = list && list.p === window.CURRENT_PLANT ? list.l : null;
-  const snap = React.useMemo(() => mine == null ? null : withInverters(plant, mine), [plant, mine]);
+  const snap = React.useMemo(() => !mine ? null : withInverters(plant, mine), [plant, mine]);
+  if (mine === false) return <div className="stack eq-tab"><Card><LoadFailed onRetry={loadList} /></Card></div>;
   if (!snap) return <InvertersSkeleton />;
   // the string check only for the plant's today (its answer says its day, SOLAR-802)
   const healthNow = health && health.day === plantDayNow() ? health : null;

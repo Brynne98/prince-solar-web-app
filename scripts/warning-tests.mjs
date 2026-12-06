@@ -199,6 +199,13 @@ test('panels: night is the server\'s', async () => {
   eq([ctx.panelsVerdict(health('dull', null, { night: true }), s, at(s)).night, ctx.equipmentState(s, null, at(s)).night], [true, false]);
 });
 
+// ---- Equipment list after a failed ask (SOLAR-827) ---------------------------------------
+test('a failed refresh keeps the plant\'s last list; with none yet, the tab says it couldn\'t load', async () => {
+  const last = { p: 7, l: { inverters: [{ sn: 'M1' }], battery: null } };
+  eq([ctx.listAfterFail(last, 7) === last, ctx.listAfterFail(last, 8), ctx.listAfterFail(null, 7), ctx.listAfterFail({ p: 7, l: false }, 7)],
+     [true, { p: 8, l: false }, { p: 7, l: false }, { p: 7, l: false }]);
+});
+
 let fail = 0, gaps = 0;
 for (const c of cases) {
   let err = null, ok;

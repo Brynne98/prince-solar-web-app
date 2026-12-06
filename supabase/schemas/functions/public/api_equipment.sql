@@ -107,12 +107,17 @@ begin
     select r.sn, coalesce(m.ord, 9999) as ord, coalesce(m.number_of_batteries, 1) as nb, coalesce(m.capacity_ah, 0) as ah,
            r.batt_soc as soc, plants.batt_temp(r.batt_temp_c) as t, plants.batt_temp_word(r.batt_temp_c) as word,
            plants.batt_temp(r.batt2_temp_c) as t2, plants.batt_temp_word(r.batt2_temp_c) as word2,
-           r.batt2_soc is not null as two,
+           r.batt2_soc is not null as two, r.batt2_soc as soc2,
+           -- reports a second bank at all (a charge, volts or a temperature): it takes part in that bank's sensor check
+           coalesce(r.batt2_soc, r.batt2_voltage_v, r.batt2_temp_c) is not null as has2,
            coalesce((select x.answer->'inverters'->r.sn->>'state' from plants.now x where x.plant = v_plant), 'not_reporting') <> 'not_reporting' as reading
       from r left join plants.meta_info m on m.sn = r.sn
      where coalesce(m.number_of_batteries, 1) > 0 or r.batt_soc > 0
   ),
   sh as (select coalesce((select c.battery_banks = 'shared' from public.plant_cfg(v_plant) c), false) as shared),
+  -- each bank an inverter reports (a second one only when it reads its charge), for its sensor (SOLAR-828)
+  bk as (select bi.reading, b.no, b.soc, b.t from bi cross join lateral (values (1, bi.soc, bi.t), (2, bi.soc2, bi.t2)) b(no, soc, t)
+          where b.no = 1 or bi.has2),
   -- a shared pack's rows under the inverter that reads its sensor (the slaves read -100); one whose
   -- answer came back empty this minute is likely it; else the first
   pk as (
@@ -133,14 +138,16 @@ begin
       'packs', coalesce((select sum(case when pk.two then 2 else 1 end) from pk), 0),
       'packSns', coalesce((select jsonb_agg(pk.sn order by pk.ord, pk.sn) from pk), '[]'::jsonb),
       'temp', (select round(hp.t::numeric) from hp), 'tempWord', (select hp.word from hp),
-      -- a sensor not reading, judged on the inverters reading now with a charge read: a shared pack
-      -- has one sensor (its slaves read -100), so it is judged only when every one of them answered
-      'sensorOff', coalesce((select count(*) filter (where bi.soc is not null) > 0
-                                    and case when sh.shared
-                                             then count(*) filter (where bi.soc is not null) = count(*)
-                                                  and count(*) filter (where bi.soc is not null and bi.t is not null) = 0
-                                             else count(*) filter (where bi.soc is not null and bi.t is null) > 0 end
-                               from bi, sh where bi.reading group by sh.shared), false)))
+      -- a sensor not reading, judged bank by bank on the inverters reading now with that bank's charge
+      -- read: a shared pack has one sensor (its slaves read -100), so it is judged only when every one
+      -- of them answered
+      'sensorOff', coalesce((select bool_or(x.off) from (
+                               select count(*) filter (where bk.soc is not null) > 0
+                                      and case when sh.shared
+                                               then count(*) filter (where bk.soc is not null) = count(*)
+                                                    and count(*) filter (where bk.soc is not null and bk.t is not null) = 0
+                                               else count(*) filter (where bk.soc is not null and bk.t is null) > 0 end as off
+                                 from bk, sh where bk.reading group by sh.shared, bk.no) x), false)))
     into v_out;
   return v_out;
 end $function$;

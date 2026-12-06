@@ -139,18 +139,22 @@ begin
             select iv.sn, iv.s, null, iv.s, iv.e, iv.live, 0 from iv) z
     window w as (partition by z.sn order by z.t, z.k rows unbounded preceding)
   ),
+  -- only while the inverter is one of the plant's (SOLAR-812: a stale upload of one back after
+  -- days adds no watts and casts no grid vote). Cut here, on its own: as a filter on piece the
+  -- planner joined every reading to every block of its inverter first (6 M rows sorted on disk,
+  -- 55 s of a 2-day rebuild of a 3-inverter plant, SOLAR-829)
+  evm as materialized (
+    select ev.* from ev join mem on mem.sn = ev.sn and mem.blk = ev.t - ev.t % 300 where ev.t2 is not null
+  ),
   piece as materialized (
     select ev.sn, ev.t, (ev.t2 - ev.t)::int as dur, iv.s, iv.live, iv.pv, iv.load, iv.grid, iv.batt, iv.soc,
            iv.batt_v, iv.batt_c, iv.grid_v, iv.grid_hz, iv.out_v, iv.out_hz, iv.present,
            (iv.pv is not null or iv.load is not null or iv.grid is not null or iv.batt is not null) as powered
       -- the live reading while its hold lasts, else the history sample while its hold lasts: history
       -- under a live hold starts where it ends and goes on after a short one
-      from ev join iv on iv.sn = ev.sn and iv.live = coalesce(ev.le > ev.t, false)
+      from evm ev join iv on iv.sn = ev.sn and iv.live = coalesce(ev.le > ev.t, false)
                      and iv.s = case when ev.le > ev.t then ev.ls else ev.hs end
-     where ev.t2 is not null and ev.t < iv.e
-       -- only while the inverter is one of the plant's (SOLAR-812: a stale upload of one back after
-       -- days adds no watts and casts no grid vote); a hashed list, as a join made it a nested loop
-       and (ev.sn, ev.t - ev.t % 300) in (select mem.sn, mem.blk from mem)
+     where ev.t < iv.e
   ),
   temps as (
     -- the brand's temperatures and output side, as sampled (not held)

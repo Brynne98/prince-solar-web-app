@@ -51,7 +51,7 @@ begin
     -- SOLAR-768: names on links never used, 90 days after their end
     ('plan-link-names',     '51 4 * * *',         $c$select billing.plan_link_names_trim()$c$),
     -- SOLAR-790: each plant's inverter caps and its last two days of blocks, rebuilt from raw
-    ('blocks-nightly',       '23 3 * * *',         $c$call plants.blocks_nightly()$c$),
+    ('blocks-nightly',       '23-59 3 * * *',      $c$call plants.blocks_nightly(true)$c$),
     -- each inverter's hold, worked out once an hour for every reader (SOLAR-790)
     ('holds-hourly',         '47 * * * *',         $c$call private.holds_refresh_all()$c$),
     ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),

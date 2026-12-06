@@ -173,7 +173,13 @@ begin
   update public.readings set batt2_soc = 80, batt2_temp_c = 50 where plant_id = p and sn = 'S555';
   b := public.api_equipment(p)->'battery';
   perform pg_temp.eq('SOLAR-802 a second bank can be the hottest', (b->>'temp')::numeric || ' ' || (b->>'tempWord'), '50 hot');
+  perform pg_temp.eq('SOLAR-828 both banks read: sensor fine', (b->>'sensorOff')::boolean, false);
+  -- the second bank reads its charge but no temperature: its sensor is not reading
+  update public.readings set batt2_temp_c = null where plant_id = p and sn = 'S555';
+  perform pg_temp.eq('SOLAR-828 second bank without a temperature: sensor not reading',
+    (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, true);
   update public.readings set batt2_soc = null, batt2_temp_c = null where plant_id = p and sn = 'S555';
+  perform pg_temp.eq('SOLAR-828 no second bank: sensor fine again', (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, false);
   -- one shared pack: counted once, its rows under the inverter that reads the sensor
   update public.readings set batt_temp_c = -100 where plant_id = p and sn = 'M555';
   update public.plant_config set battery_banks = 'shared' where plant_id = p;
@@ -182,6 +188,14 @@ begin
   perform pg_temp.eq('SOLAR-802 shared pack: one pack', (b->>'packs')::int, 1);
   perform pg_temp.eq('SOLAR-802 shared pack: under the sensor''s reader', b->'packSns', '["S555"]'::jsonb);
   perform pg_temp.eq('SOLAR-802 shared pack, its reader reads: sensor fine', (b->>'sensorOff')::boolean, false);
+  -- a shared second bank: its reader sends volts but no charge this minute, a slave reads -100: not judged
+  update public.readings set batt2_voltage_v = 52 where plant_id = p and sn = 'S555';
+  update public.readings set batt2_soc = 70, batt2_temp_c = -100 where plant_id = p and sn = 'M555';
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"on_time"') where plant = p;
+  perform pg_temp.eq('SOLAR-828 shared second bank, its reader without a charge: not judged',
+    (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, false);
+  update public.readings set batt2_soc = null, batt2_temp_c = null, batt2_voltage_v = null where plant_id = p and sn in ('M555', 'S555');
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"not_reporting"') where plant = p;
   update public.readings set batt_temp_c = -100 where plant_id = p and sn = 'S555';
   perform pg_temp.eq('SOLAR-802 shared pack, no inverter reads a temperature: sensor not reading',
     (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, true);
