@@ -421,9 +421,6 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   };
   const outages = isTemp ? [] : kind === 'ac' ? (gridDay && gridDay.offRuns) || [] : (got && got.date === date && got.outRuns) || [];
   const outageMin = kind === 'ac' ? gridOffMinutes(gridDay) || 0 : outageMinutes(outages);
-  // the pointer and the band reach the last off run too: today's grid minutes can run past the
-  // inverters' history, which comes every 6 hours (SOLAR-822)
-  const reach = Math.max(lastIdx, ...outages.map(r => Math.min(DAY_LAST, r[1])));
   const offWord = kind === 'output' ? 'Output' : 'Grid';
 
   // legend value: hovered bucket, else the latest reading; never a reading from another time
@@ -445,7 +442,13 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const fVal = fInv ? valAt(fInv, fKey[1]) : null;
   const fColor = kind === 'output' ? 'var(--muted)' : C.grid;
 
-  const onMove = e => setHover(idxFromPointer(e.clientX, e.currentTarget, m, innerW, reach));
+  // the pointer reaches an off run past the last reading too (today's grid minutes run ahead of the
+  // inverters' history, which comes every 6 hours); elsewhere past it, the last reading (SOLAR-822)
+  const pointAt = (clientX, el) => {
+    const i = idxFromPointer(clientX, el, m, innerW, DAY_LAST);
+    return i <= lastIdx || outages.some(([a, b]) => i >= a && i <= b) ? i : lastIdx;
+  };
+  const onMove = e => setHover(pointAt(e.clientX, e.currentTarget));
   const hp = hover != null && nInv ? hover : null;
   const xticks = xTicksFor(mobile);
 
@@ -503,8 +506,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
       plot={nInv > 0 && (
           <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
             onMouseMove={onMove} onMouseLeave={() => setHover(null)}
-            onTouchStart={e => e.touches[0] && setHover(idxFromPointer(e.touches[0].clientX, e.currentTarget, m, innerW, reach))}
-            onTouchMove={e => e.touches[0] && setHover(idxFromPointer(e.touches[0].clientX, e.currentTarget, m, innerW, reach))}>
+            onTouchStart={e => e.touches[0] && setHover(pointAt(e.touches[0].clientX, e.currentTarget))}
+            onTouchMove={e => e.touches[0] && setHover(pointAt(e.touches[0].clientX, e.currentTarget))}>
             {isTemp && hasV && (
               <defs>
                 {/* red above the server's hot limits (api_inverter_history hot, SOLAR-794) */}
@@ -529,7 +532,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
             ))}
             {!isTemp && hasF && <text x={m.l + innerW + 10} y={m.t - 9} className="ax" fill={fColor} fillOpacity="0.55">Hz</text>}
             {outages.map(([a, b], i) => (
-              <rect key={'o' + i} x={x(Math.max(0, a - 0.5))} y={m.t} width={Math.max(2, x(Math.min(reach, b + 0.5)) - x(Math.max(0, a - 0.5)))} height={innerH} fill="var(--bad)" fillOpacity="0.18" />
+              <rect key={'o' + i} x={x(Math.max(0, a - 0.5))} y={m.t} width={Math.max(2, x(Math.min(DAY_LAST, b + 0.5)) - x(Math.max(0, a - 0.5)))} height={innerH} fill="var(--bad)" fillOpacity="0.18" />
             ))}
             {shown.map((inv, k) => {
               const c = color(k);
