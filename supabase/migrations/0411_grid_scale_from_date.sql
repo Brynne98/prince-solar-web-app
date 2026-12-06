@@ -40,7 +40,7 @@ AS $function$
       from plants.inverter_spans s, tz where s.plant_id = p_plant
   ),
   -- the counter as q_grid_feed_scale reads it (raw readings first: a fresh plant's blocks may not
-  -- hold one yet), then the blocks, then the old 5-minute rows
+  -- hold one yet), then the blocks
   ct as (
     select x.sn, coalesce(
              (select r.grid_import_total_kwh from public.readings r
@@ -48,10 +48,7 @@ AS $function$
                order by r.ts desc limit 1),
              (select k.grid_in_total from plants.inverter_5m k
                where k.plant_id = p_plant and k.sn = x.sn and k.grid_in_total is not null
-               order by k.ts desc limit 1),
-             (select r.grid_import_total_kwh from public.readings_5m r
-               where r.plant_id = p_plant and r.sn = x.sn and r.grid_import_total_kwh is not null
-               order by r.ts desc limit 1), 0) > 0 as ct
+               order by k.ts desc limit 1), 0) > 0 as ct
       from (select distinct sp.sn from sp) x
   ),
   -- an inverter's end counts only when the plant still reads 2 days on: inverters going quiet
