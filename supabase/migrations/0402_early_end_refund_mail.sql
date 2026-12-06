@@ -1,11 +1,102 @@
--- SOLAR-831: a yearly plan ended early by hand (end_sub reason 'ended_early', DEPLOY.md) and its hand
--- refund: the refund email's facts carry the plan's name, interval and end, so the email names the end
--- instead of "Your plan stays as it is": only a yearly plan, a hand refund made after the end, of the
--- paid payment for the year running then. billing.mail_facts adds refund.ended_early; nothing else.
--- Going back: mail_facts as 0301.
+-- SOLAR-831: a yearly plan ended early by hand (end_sub reason 'ended_early', DEPLOY.md "Promises in the
+-- terms" 1). The hand refund of the unused full months less one is recorded first, then the plan ends:
+-- end_sub refuses an early end with no refund recorded where one is owed (two full months or more
+-- left). Both emails then say "Your <plan> yearly plan ended on <date>. We refunded the unused months,
+-- less one month.": the plan-ended email when that final-year refund is recorded (plan_ended_facts
+-- early_refund), the refund email for that refund (mail_facts refund.ended_early). No refund: neither.
+-- New: billing.final_year_refund, billing.ended_early. Going back: end_sub, mail_facts, plan_ended_facts
+-- as before 0402; drop the two new functions.
 
 begin;
 set local lock_timeout = '5s';
+
+CREATE OR REPLACE FUNCTION billing.final_year_refund(p_sub uuid, p_end timestamp with time zone)
+ RETURNS uuid
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+  -- SOLAR-831: a yearly plan ended early by hand: the newest hand refund (not failed or given up) of the
+  -- paid payment for the year running at the plan's end (its invoice's period ends with the plan's), made
+  -- on the day of the end p_end or after it (DEPLOY.md: the refund, then the end, on the end day): an
+  -- earlier hand refund of the same payment is not this one
+  select r.id from billing.subscriptions sb
+    join billing.invoices ri on ri.subscription = sb.id and ri.interval = 'year' and ri.period_end = sb.period_end
+    join billing.payment_attempts pa on pa.invoice = ri.id and pa.status = 'success'
+    join billing.refunds r on r.attempt = pa.id and r.reason = 'manual' and r.status not in ('failed', 'closed')
+   where sb.id = p_sub and sb.interval = 'year' and r.created_at >= p_end - interval '1 day'
+   order by r.created_at desc, r.id desc limit 1
+$function$;
+
+CREATE OR REPLACE FUNCTION billing.ended_early(p_sub uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+  -- SOLAR-831: the plan's newest ending was by hand, ended early (end_sub reason 'ended_early', DEPLOY.md)
+  select coalesce((select e.reason = 'ended_early' from billing.subscriptions sb join billing.account_events e
+                     on e.account = sb.account and e.kind = 'plan_ended' and e.after->>'sub' = sb.id::text
+                    where sb.id = p_sub and sb.status = 'ended'
+                    order by e.at desc, e.id desc limit 1), false)
+$function$;
+
+CREATE OR REPLACE FUNCTION billing.end_sub(p_sub uuid, p_ended_at timestamp with time zone, p_reason text, p_at timestamp with time zone, p_actor text, p_bump boolean DEFAULT true)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare s billing.subscriptions;
+begin
+  -- a yearly plan ended early by hand (DEPLOY.md, SOLAR-831): the refund of the unused full months less
+  -- one is recorded first, so both emails can say so; none owed (under two full months left): none needed
+  if p_reason = 'ended_early' then
+    select * into s from billing.subscriptions where id = p_sub and status in ('active', 'past_due');
+    if found and s.interval = 'year'
+       and (select extract(year from x) * 12 + extract(month from x) from age(s.period_end, p_ended_at) x) >= 2
+       and billing.final_year_refund(p_sub, p_ended_at) is null then
+      raise exception 'end_sub: record the refund for the unused months first (record_refund_event), then end the plan';
+    end if;
+  end if;
+  update billing.subscriptions set status = 'ended', ended_at = p_ended_at, past_due_since = null, version = version + 1
+   where id = p_sub and status in ('active', 'past_due') returning * into s;
+  if not found then return; end if;
+  -- money taken back stays owed when the plan ends (B19)
+  update billing.invoices set status = 'void' where subscription = p_sub and status = 'open' and kind <> 'owed';
+  if p_bump then perform billing.bump(s.account); end if;
+  perform billing.log_event(s.account, p_at, p_actor, 'plan_ended', null,
+                            jsonb_build_object('sub', p_sub, 'ended_at', p_ended_at), p_reason);
+end $function$;
+
+CREATE OR REPLACE FUNCTION billing.plan_ended_facts(o billing.mail)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+  select jsonb_build_object(
+    'ended_at', coalesce(o.ended_at, s.ended_at),
+    'reason', (select e.reason from billing.account_events e
+                where e.account = o.account and e.kind = 'plan_ended' and e.after->>'sub' = o.ref
+                  and (o.ended_at is null or (e.after->>'ended_at')::timestamptz = o.ended_at)
+                order by e.at desc, e.id desc limit 1),
+    'paid_unknown', exists (select 1 from billing.payment_attempts pa
+                             where (pa.invoice = (select i.id from billing.invoices i where i.subscription = s.id
+                                                     and i.kind = 'renewal' order by i.created_at desc limit 1)
+                                    or pa.invoice in (select i.id from billing.invoices i where i.subscription = s.id and i.kind = 'owed'))
+                               and pa.channel = 'card_page' and pa.created_at < coalesce(o.ended_at, s.ended_at)
+                               and (pa.status in ('created', 'pending', 'unknown')
+                                    or (pa.status = 'failed' and pa.gateway_response like 'timeout: %'))),
+    -- money taken back still owed at the end (SOLAR-720): the email names it, even if paid since
+    'owed_minor', (select coalesce(sum(i.amount_minor), 0) from billing.invoices i
+                    where i.account = o.account and i.kind = 'owed' and i.status <> 'void'
+                      and i.created_at < coalesce(o.ended_at, s.ended_at)
+                      and (i.paid_at is null or i.paid_at >= coalesce(o.ended_at, s.ended_at))),
+    -- a yearly plan ended early by hand whose final-year refund is recorded (SOLAR-831): the email says so
+    'early_refund', case when billing.ended_early(s.id) and billing.final_year_refund(s.id, s.ended_at) is not null
+                         then jsonb_build_object('plan_name', (select p.name from billing.plans p where p.code = s.plan), 'interval', s.interval) end)
+    from billing.subscriptions s where s.id::text = o.ref
+$function$;
 
 CREATE OR REPLACE FUNCTION billing.mail_facts(q email_queue, p_at timestamp with time zone)
  RETURNS jsonb
@@ -56,18 +147,13 @@ begin
                        'paid_at', pa.settled_at, 'paid_minor', pa.amount_minor,
                        -- the card the refunded payment came from, not the one saved now
                        'card_type', rpm.card_type, 'last4', rpm.last4,
-                       -- a yearly plan ended early by hand (SOLAR-831): its name and end, only for a hand refund
-                       -- made after that end, of the paid payment for the year that was running then
+                       -- a yearly plan ended early by hand (SOLAR-831): its name and end, only for its final-year
+                       -- hand refund (billing.final_year_refund)
                        'ended_early', (select jsonb_build_object('plan_name', p.name, 'interval', sb.interval, 'ended_at', sb.ended_at)
                                          from billing.invoices ri join billing.subscriptions sb on sb.id = ri.subscription
                                          join billing.plans p on p.code = sb.plan
-                                         cross join lateral (select e.reason, e.at from billing.account_events e
-                                                where e.account = sb.account and e.kind = 'plan_ended' and e.after->>'sub' = sb.id::text
-                                                order by e.at desc, e.id desc limit 1) ev
-                                        where r.reason = 'manual' and pa.status = 'success' and ri.id = pa.invoice
-                                          and sb.status = 'ended' and sb.interval = 'year' and ri.interval = 'year'
-                                          and ri.period_end = sb.period_end
-                                          and ev.reason = 'ended_early' and r.created_at >= ev.at))
+                                        where r.reason = 'manual' and ri.id = pa.invoice and sb.status = 'ended'
+                                          and billing.ended_early(sb.id) and r.id = billing.final_year_refund(sb.id, sb.ended_at)))
                  from billing.refunds r left join billing.payment_attempts pa on pa.id = r.attempt
                  left join billing.payment_methods rpm on rpm.id = pa.payment_method
                 where o.key = 'refund' and r.id = o.ref::uuid),
@@ -80,5 +166,8 @@ begin
                        (select pu.plant_name from plants.user_plants pu where pu.plant_id = p.id and pu.user_id = q.user_id limit 1)))
                 from plants.plant_info p where o.key = 'history_deleted' and p.id = o.ref::bigint));
 end $function$;
+
+revoke all on function billing.final_year_refund(uuid, timestamptz) from public, anon, authenticated;
+revoke all on function billing.ended_early(uuid) from public, anon, authenticated;
 
 commit;

@@ -687,7 +687,9 @@ export type MailInput = {
   plant?: { id: number; name: string | null } | null;
   /** plan_ended: that ending's date, why, whether a renewal card page never got a final answer,
    *  and the money taken back still owed at the end (SOLAR-720). */
-  ended?: { ended_at: Iso | null; reason: string | null; paid_unknown: boolean; owed_minor?: number } | null;
+  ended?: { ended_at: Iso | null; reason: string | null; paid_unknown: boolean; owed_minor?: number;
+    /** a yearly plan ended early by hand, its final-year refund recorded (SOLAR-831) */
+    early_refund?: { plan_name: string; interval: string } | null } | null;
 };
 
 /** The chosen plants waiting to be deleted, grouped by their delete date, earliest first. A date
@@ -715,6 +717,10 @@ function keptLine(s: AccountState): string | null {
 }
 
 /** The email for one outbox row, from the state read at send time (and the frozen bill for a receipt). */
+/** A yearly plan ended early by hand and its refund (SOLAR-831): the refund and the plan-ended emails. */
+const earlyEnd = (s: AccountState, plan: string, interval: string, at: Iso | null) =>
+  `Your ${plan} ${interval === "year" ? "yearly" : "monthly"} plan ended on ${day(s, at)}. We refunded the unused months, less one month.`;
+
 export function mail(m: MailInput): Mail | null {
   const s = m.state;
   const $ = (n: number | null | undefined, cur = s.currency) => money(n, cur, s.locale);
@@ -765,7 +771,7 @@ export function mail(m: MailInput): Mail | null {
       const early = r.ended_early;
       if (r.reason === "manual" && r.amount_minor < r.paid_minor) rows.unshift(["Payment", $(r.paid_minor, r.currency)]);
       return { subject: `${$(r.amount_minor, r.currency)} is on its way back to your card`, title: "Your refund is on its way",
-        parts: [{ lead: r.reason === "manual" && early ? `Your ${early.plan_name} ${early.interval === "year" ? "yearly" : "monthly"} plan ended on ${day(s, early.ended_at)}. We refunded the unused months, less one month.`
+        parts: [{ lead: r.reason === "manual" && early ? earlyEnd(s, early.plan_name, early.interval, early.ended_at)
             : r.reason === "manual" ? `We refunded ${r.amount_minor < r.paid_minor ? "part of " : ""}your payment. Your plan stays as it is.`
             : r.reason === "wrong_amount" ? "The amount didn't match your bill, so we sent it back."
             : r.reason === "owed_first" ? "The money your bank took back is paid first, so we sent this back. We'll charge it again after that."
@@ -784,7 +790,7 @@ export function mail(m: MailInput): Mail | null {
         : unpaid ? "We didn't receive the renewal payment, so readings have stopped." : "Readings have stopped.";
       return { subject: `Your ${s.last_plan_name} plan has ended`,
         title: at ? `${s.last_plan_name} ended on ${day(s, at)}` : `Your ${s.last_plan_name} plan has ended`,
-        parts: [{ lead: [why, kept].filter(Boolean).join(" ") },
+        parts: [{ lead: [e?.early_refund ? earlyEnd(s, e.early_refund.plan_name, e.early_refund.interval, at) : null, why, kept].filter(Boolean).join(" ") },
           ...(owed ? [{ button: { label: billing.pay, page: "pay" as const, bill: owed.id } }, { note: "Or open Billing in the app." }]
             : [{ button: { label: billing.seePlans, page: "plans" as const } }])] };
     }

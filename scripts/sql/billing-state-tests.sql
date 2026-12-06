@@ -6565,14 +6565,18 @@ begin
 exception when others then perform pg_temp.ok('GB90 runs', false, sqlerrm);
 end $$;
 
--- S831 a yearly plan ended early by hand, then a hand refund: the refund email's facts name the plan's end.
--- None for: a hand refund made before the end, a monthly plan ended so, a payment for an earlier period,
--- an end for another reason
+-- S831 a yearly plan ended early by hand (DEPLOY.md): the refund first, then the end. end_sub refuses the
+-- end while a refund is owed and none recorded that day; then both emails' facts name the plan and its end.
+-- None for: a hand refund made earlier in the year, a payment for an earlier period, an end for another
+-- reason, a monthly plan; nothing owed (under two full months left): the end goes ahead, no line
 create function pg_temp.f831(p_rf text, p_at timestamptz) returns jsonb language sql as $$
   select billing.mail_facts(q, p_at)->'refund' from public.email_queue q join billing.refunds r on r.id::text = q.data->>'ref'
    where q.kind = 'refund' and r.provider_refund_id = p_rf $$;
+create function pg_temp.f831e(p_acc uuid, p_at timestamptz) returns jsonb language sql as $$
+  select billing.mail_facts(q, p_at)->'ended' from public.email_queue q join billing.accounts ac on ac.user_id = q.user_id
+   where ac.id = p_acc and q.kind = 'plan_ended' order by q.created_at desc, q.id desc limit 1 $$;
 do $$
-declare a uuid; ids bigint[]; ref text; sid uuid; f jsonb;
+declare a uuid; ids bigint[]; ref text; sid uuid; f jsonb; refused boolean;
 begin
   a := pg_temp.acct('s831'); perform pg_temp.link(a, 's831', '{990831001}', pg_temp.t(0)); ids := pg_temp.pids('{990831001}');
   perform pg_temp.buy(a, 'home', 'year', ids, pg_temp.t(0), 'AUTH_s831');
@@ -6580,24 +6584,44 @@ begin
   perform billing.record_refund_event(ref, 'processed', 'RF_831a', 1000, null, pg_temp.t(10));
   f := pg_temp.f831('RF_831a', pg_temp.t(10));
   perform pg_temp.ok('S831 a hand refund on a running plan: no early end', f is not null and f->'ended_early' = 'null'::jsonb, f::text);
+  -- the end first, with 8 full months left and only that earlier refund: refused, the plan runs on
+  begin
+    perform billing.end_sub(sid, pg_temp.t(100), 'ended_early', pg_temp.t(100), 'hand'); refused := false;
+  exception when others then refused := sqlerrm like 'end_sub: record the refund%';
+  end;
+  perform pg_temp.ok('S831 ended early with the refund not recorded: refused, the plan runs on',
+    refused and (pg_temp.sub(a)).status = 'active', (pg_temp.sub(a)).status::text);
+  perform billing.record_refund_event(ref, 'processed', 'RF_831b', 50000, null, pg_temp.t(100));
   perform billing.end_sub(sid, pg_temp.t(100), 'ended_early', pg_temp.t(100), 'hand');
-  perform billing.record_refund_event(ref, 'processed', 'RF_831b', 50000, null, pg_temp.t(101));
-  f := pg_temp.f831('RF_831b', pg_temp.t(101));
-  perform pg_temp.ok('S831 ended early: the plan, yearly and the end date', f->'ended_early'->>'plan_name' = 'Home'
+  f := pg_temp.f831('RF_831b', pg_temp.t(100));
+  perform pg_temp.ok('S831 the refund email: the plan, yearly and the end date', f->'ended_early'->>'plan_name' = 'Home'
     and f->'ended_early'->>'interval' = 'year' and (f->'ended_early'->>'ended_at')::timestamptz = pg_temp.t(100)
     and f->>'reason' = 'manual' and (f->>'amount_minor')::int = 50000, f::text);
+  f := pg_temp.f831e(a, pg_temp.t(100));
+  perform pg_temp.ok('S831 the plan-ended email: the plan and yearly', f->'early_refund'->>'plan_name' = 'Home'
+    and f->'early_refund'->>'interval' = 'year' and f->>'reason' = 'ended_early', f::text);
   f := pg_temp.f831('RF_831a', pg_temp.t(101));
-  perform pg_temp.ok('S831 a hand refund made before the end, read after it: no early end', f->'ended_early' = 'null'::jsonb, f::text);
+  perform pg_temp.ok('S831 a hand refund made earlier in the year, read after the end: no early end', f->'ended_early' = 'null'::jsonb, f::text);
   -- the refunded payment bought an earlier period than the one running at the end
   update billing.subscriptions set period_start = period_end, period_end = period_end + interval '1 year' where id = sid;
   f := pg_temp.f831('RF_831b', pg_temp.t(101));
-  perform pg_temp.ok('S831 a payment for an earlier year: no early end', f->'ended_early' = 'null'::jsonb, f::text);
+  perform pg_temp.ok('S831 a payment for an earlier year: no early end', f->'ended_early' = 'null'::jsonb
+    and pg_temp.f831e(a, pg_temp.t(101))->'early_refund' = 'null'::jsonb, f::text);
   update billing.subscriptions set period_end = period_start, period_start = period_start - interval '1 year' where id = sid;
   -- the same end for another reason: none
   update billing.account_events set reason = 'cancelled' where account = a and kind = 'plan_ended';
   f := pg_temp.f831('RF_831b', pg_temp.t(101));
-  perform pg_temp.ok('S831 ended for another reason: no early end', f->'ended_early' = 'null'::jsonb, f::text);
-  -- a monthly plan ended the same way: none (the terms' rule is for a year)
+  perform pg_temp.ok('S831 ended for another reason: no early end', f->'ended_early' = 'null'::jsonb
+    and pg_temp.f831e(a, pg_temp.t(101))->'early_refund' = 'null'::jsonb, f::text);
+  -- nothing owed (25 days left): the end goes ahead with no refund, and no line
+  a := pg_temp.acct('s831n'); perform pg_temp.link(a, 's831n', '{990831003}', pg_temp.t(0)); ids := pg_temp.pids('{990831003}');
+  perform pg_temp.buy(a, 'home', 'year', ids, pg_temp.t(0), 'AUTH_s831n');
+  sid := (pg_temp.sub(a)).id;
+  perform billing.end_sub(sid, (pg_temp.sub(a)).period_end - interval '25 days', 'ended_early', pg_temp.t(340), 'hand');
+  f := pg_temp.f831e(a, pg_temp.t(340));
+  perform pg_temp.ok('S831 nothing owed: ended with no refund, no line', (pg_temp.sub(a)).status = 'ended'
+    and f->>'reason' = 'ended_early' and f->'early_refund' = 'null'::jsonb, f::text);
+  -- a monthly plan ended the same way: none (the terms' rule is for a year), and no refund asked for
   a := pg_temp.acct('s831m'); perform pg_temp.link(a, 's831m', '{990831002}', pg_temp.t(0)); ids := pg_temp.pids('{990831002}');
   perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s831m');
   sid := (pg_temp.sub(a)).id; ref := pg_temp.buy_ref(a);
