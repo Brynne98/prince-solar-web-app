@@ -66,6 +66,14 @@ begin
   r := public.api_day(d3, p);
   insert into t values ('history only: the top slot''s average', r #>> '{peak,pv,w}' || ' at ' || (r #>> '{peak,pv,time}'), '2500 at 10:00');
 
+  -- SOLAR-821: the battery + = charging, as every figure: a block charging 1.2 kW (stored as the
+  -- inverter's sign says: by default + = discharging, so in batt_neg_wh) while its charge rises
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, batt_pos_wh, batt_neg_wh, soc_last, voted_s, grid_off_s)
+  values (p, lo3 + 12 * 3600, 'A', 300, 300, 200, 50, 0, 100, 40, 300, 0),
+         (p, lo3 + 12 * 3600 + 300, 'A', 300, 300, 200, 50, 0, 100, 45, 300, 0);
+  r := public.api_day(d3, p);
+  insert into t values ('charging is +, and the charge rises', (r -> 'batt' -> 144)::text || ' ' || (r -> 'soc' -> 144)::text || ' ' || (r -> 'soc' -> 145)::text, '1200 40 45');
+
   -- a day with nothing: no peak, no slots
   r := public.api_day('2026-01-12', p);
   insert into t values ('empty day', (r - 'split')::text, '{"date": "2026-01-12", "approx": true}');

@@ -20,7 +20,7 @@ begin
                  'name', up.plant_name, 'plant', p.vendor_id,
                  'inverters', (select count(*) from plants.meta_info m where m.plant_id = p.id),
                  'read', coalesce(billing.reads_plant(acc, p.id, now()), false),
-                 'last', (select to_timestamp(m.ts) from public.agg_minute m where m.plant_id = p.id order by m.ts desc limit 1))
+                 'last', (select to_timestamp((n.answer->>'lastTs')::bigint) from plants.now n where n.plant = p.id))
                  order by up.linked_at, p.id), '[]')
                  from plants.user_plants up join plants.plant_info p on p.id = up.plant_id
                 where up.user_id = p_user and up.share_gone_at is null),
