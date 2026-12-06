@@ -592,6 +592,23 @@ test('the pick reads choose_places and may_start as sent (SOLAR-820)', () => {
   eq(ctx.linkPick(acct({ state: 'trialing', trial_places: 5, free_places: 5, plants: [plant(1, { trial_used_elsewhere: true, may_start: true })] }), [1]), { on: [1], pick: [] });
 });
 
+// SOLAR-823: in the choose pick a "Plan needed" plant is shut and never ticked from a prefill;
+// in the checkout pick (a plan) it can be
+test('a Plan needed plant can\'t be ticked in the choose pick (SOLAR-823)', () => {
+  const a = acct({ state: 'trialing', trial_places: 5, places: 0, free_places: 5,
+    plants: [plant(1), plant(2, { trial_used_elsewhere: true })] });
+  const shut = (mode) => {
+    globalThis.reactStub = { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
+    try {
+      const find = (el, ok) => { if (Array.isArray(el)) { for (const x of el) { const r = find(x, ok); if (r) return r; } return null; } return !el?.props ? null : ok(el) ? el : find(el.props.children, ok); };
+      const pick = find(ctx.ChooseDialog({ acct: a, mode, plan: { name: 'Home', places: 2 }, prefill: [1, 2], onDone() {} }), e => e.props.lock && e.props.logins);
+      return [1, 2].map(id => pick.props.lock({ plant_id: id })).concat([pick.props.value]);
+    } finally { delete globalThis.reactStub; }
+  };
+  eq(shut('choose'), [false, true, [1]]);
+  eq(shut('checkout').slice(0, 2), [false, false]);
+});
+
 let failed = 0;
 for (const c of cases) {
   try { await c.fn(); console.log('ok    ' + c.name); }
