@@ -554,7 +554,7 @@ function SharePie({ parts, word, empty, whole }) {
   let at = 0;
   return (
     <div className={'pie-wrap' + (only ? ' whole' : '')}>
-      <svg className="pie" viewBox="0 0 150 150" role="img" aria-label={bare ? empty : word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '))}>
+      <svg className="pie" viewBox="0 0 150 150" role="img" aria-label={(bare ? empty + ' ' : '') + word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '))}>
         <circle className="pie-track" cx="75" cy="75" r={R} />
         {parts.map(([l, v, c]) => {
           const len = total > 0 ? v / total * C : 0;
@@ -917,7 +917,7 @@ const USUAL_ROWS = { solar: ['Home', 'Battery'], home: ['Solar', 'Battery', 'Gri
 const splitRows = (split, card, feat) => {
   const got = split?.[card] || [];
   const usual = USUAL_ROWS[card].filter(n => !(n === 'Battery' && feat?.hasBattery === false) && !(n === 'Grid' && feat?.hasGrid === false));
-  return [...usual.map(n => got.find(r => r[0] === n) || [n, 0]), ...got.filter(r => !usual.includes(r[0]))]
+  return [...usual.map(n => got.find(r => r[0] === n) || [n, 0]), ...got.filter(r => !USUAL_ROWS[card].includes(r[0]))]
     .map(([name, kwh]) => [name, kwh, SPLIT_COLOR[name]]);
 };
 const NOT_MEASURED = 'Not measured';
