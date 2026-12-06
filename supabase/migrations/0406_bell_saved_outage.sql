@@ -6,8 +6,14 @@
 
 begin;
 set local lock_timeout = '5s';
--- no alert step mid-way while the functions change and old notices are filled in: one that began
--- before waits out (its plant row locked), the next runs the new email_plant_apply
+-- the notices sent before this: since and from as the bell worked them out, worked out before the
+-- lock below (a day of grid minutes each), written under it unless a notice changed since
+create temp table t_start on commit drop as
+  select x.id, x.data->'since' was, private.outage_start(x.plant_id, (x.data->>'since')::bigint) start
+    from public.email_queue x
+   where x.kind in ('grid_down', 'grid_back') and x.plant_id is not null and x.data ? 'since';
+-- no alert step mid-way while the functions change: one that began before waits out (its plant row
+-- locked), the next runs the new email_plant_apply
 lock table private.plant_alert_state in exclusive mode;
 
 CREATE OR REPLACE FUNCTION private.email_plant_apply(p_plant bigint, p_ts bigint, f jsonb)
@@ -59,10 +65,20 @@ begin
         -- SOLAR-835: since and from saved here, so the bell shows them as sent (it worked them out on every
         -- read); Off minutes that landed late move its Grid off's too, so the two still agree
         off := private.outage_start(p_plant, s.grid_since);  -- SOLAR-816
+        -- with no grid minute known: the start its Grid off saved, else the one seen then
         perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || split_part(s.grid_off_key, ':', 3),  -- SOLAR-816: its own outage's
-          coalesce(off, jsonb_build_object('since', s.grid_since)) || jsonb_build_object('at', s.grid_run_start), s.grid_off_key);
-        -- after the insert (its user row locked first, as an account delete does); with no grid minute
-        -- known (off null) the Grid off keeps what it saved
+          coalesce(off,
+                   (select jsonb_strip_nulls(jsonb_build_object('since', d.data->'since', 'from', d.data->'from'))
+                      from public.email_queue d where d.key = s.grid_off_key and d.kind = 'grid_down' and d.data ? 'since'
+                     order by d.id limit 1),
+                   jsonb_build_object('since', s.grid_since)) || jsonb_build_object('at', s.grid_run_start), s.grid_off_key);
+        -- the Grid off rows' users first, as an account delete locks them (user, then its rows); with no
+        -- grid minute known (off null) the Grid off keeps what it saved
+        if off is not null then
+          perform 1 from auth.users u
+           where u.id in (select q.user_id from public.email_queue q where q.key = s.grid_off_key and q.kind = 'grid_down')
+           order by u.id for key share of u;
+        end if;
         update public.email_queue q set data = (q.data - 'from') || off
          where off is not null and q.key = s.grid_off_key and q.kind = 'grid_down' and q.plant_id = p_plant
            and (q.data->'since' is distinct from off->'since' or q.data->'from' is distinct from off->'from');
@@ -222,13 +238,10 @@ AS $function$
       '[]'::jsonb));
 $function$;;
 
--- the notices sent before this: since and from as the bell worked them out
 update public.email_queue q
    set data = (q.data - 'from') || o.start
-  from (select x.id, private.outage_start(x.plant_id, (x.data->>'since')::bigint) start
-          from public.email_queue x
-         where x.kind in ('grid_down', 'grid_back') and x.plant_id is not null and x.data ? 'since') o
- where o.id = q.id and o.start is not null;
+  from t_start o
+ where o.id = q.id and o.start is not null and q.data->'since' = o.was;
 
 drop function private.grid_notice_data(bigint, text, jsonb);
 
