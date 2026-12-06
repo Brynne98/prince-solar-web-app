@@ -3,11 +3,11 @@
 -- The rollup keeps a lifetime counter that read only 0 as 0 (was null), so a 5-minute row says it.
 -- q_missing_minutes_day had no caller but a test: dropped.
 
--- an inverter's newest 5-minute row with a lifetime counter, a non-zero one first (inverter_counters,
--- q_grid_feed_scale): one probe, however long the inverter's rows
-create index if not exists readings_5m_pv_total on public.readings_5m (plant_id, sn, (pv_total_kwh <> 0), ts)
+-- an inverter's newest 5-minute row with a lifetime counter (inverter_counters, q_grid_feed_scale):
+-- one probe, however long the inverter's rows and however many have no counter
+create index if not exists readings_5m_pv_total on public.readings_5m (plant_id, sn, ts)
  where pv_total_kwh is not null;
-create index if not exists readings_5m_import_total on public.readings_5m (plant_id, sn, (grid_import_total_kwh <> 0), ts)
+create index if not exists readings_5m_import_total on public.readings_5m (plant_id, sn, ts)
  where grid_import_total_kwh is not null;
 
 CREATE OR REPLACE FUNCTION private.rollup_partition(p_parent text, p_child text, p_from bigint DEFAULT NULL::bigint, p_to bigint DEFAULT NULL::bigint, p_plant bigint DEFAULT NULL::bigint)
@@ -465,14 +465,14 @@ begin
           from public.readings r
          where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
-      -- past the 8 days of minutes, its newest 5-minute row with a counter, a non-zero one first: a
-      -- 5-minute row keeps a 0 only when its counter read nothing else there (SOLAR-790 step 4)
+      -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
+      -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
       left join lateral (
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings_5m r
          where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
-         order by (r.pv_total_kwh <> 0) desc, r.ts desc limit 1) f on true
+         order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
   s as (
@@ -518,11 +518,11 @@ begin
              (select r.grid_import_total_kwh from public.readings r
                where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1),
-             -- past the 8 days of minutes, its newest 5-minute row with a counter, a non-zero one first:
-             -- a 5-minute row keeps a 0 only when its counter read nothing else there (SOLAR-790 step 4)
+             -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
+             -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
              (select r.grid_import_total_kwh from public.readings_5m r
                where r.plant_id = p_plant and r.sn = inv.sn and r.grid_import_total_kwh is not null
-               order by (r.grid_import_total_kwh <> 0) desc, r.ts desc limit 1)) as imp
+               order by r.ts desc limit 1)) as imp
       from inv
   ),
   n as (select count(*) as inv, count(x.imp) filter (where x.imp > 0) as ct, count(x.imp) as seen from x)

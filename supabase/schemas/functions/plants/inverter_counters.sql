@@ -41,14 +41,14 @@ begin
           from public.readings r
          where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
-      -- past the 8 days of minutes, its newest 5-minute row with a counter, a non-zero one first: a
-      -- 5-minute row keeps a 0 only when its counter read nothing else there (SOLAR-790 step 4)
+      -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
+      -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
       left join lateral (
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings_5m r
          where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
-         order by (r.pv_total_kwh <> 0) desc, r.ts desc limit 1) f on true
+         order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
   s as (
