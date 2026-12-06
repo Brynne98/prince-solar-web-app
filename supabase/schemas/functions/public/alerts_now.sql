@@ -10,8 +10,9 @@ declare
   failed jsonb := '[]'::jsonb;
 begin
   for m in
-    select distinct a.ts from public.agg_minute a join private.plant_alert_state s on s.plant_id = a.plant_id
-     where a.plant_id = any (p_plants) and a.ts >= p_ts - 600 and a.ts < p_ts and a.ts > coalesce(s.stepped_ts, 0)
+    -- the minutes read in the 10 before (raw readings: one per plant per minute read, SOLAR-790 plan 3)
+    select distinct r.ts from public.readings r join private.plant_alert_state s on s.plant_id = r.plant_id
+     where r.plant_id = any (p_plants) and r.ts >= p_ts - 600 and r.ts < p_ts and r.ts > coalesce(s.stepped_ts, 0)
      order by 1
   loop
     r := public.email_poll_step(m, '[]'::jsonb, p_plants);

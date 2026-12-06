@@ -37,9 +37,7 @@ begin
           off := coalesce(private.outage_start(p_plant, s.grid_run_start),          -- SOLAR-816
                         jsonb_build_object('since', s.grid_run_start));
           perform private.email_enqueue_plant(p_plant, 'grid_down', k, off || jsonb_build_object(   -- 0164
-            'chargePct', (select round(a.soc)::int from public.agg_minute a
-                           where a.plant_id = p_plant and a.ts between p_ts - 600 and p_ts and a.soc is not null
-                           order by a.ts desc limit 1)));
+            'chargePct', public.soc_at(p_plant, p_ts)));
           s.grid_off_key := k;
           s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
         end if;
