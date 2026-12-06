@@ -41,11 +41,11 @@ const clean = (p) => local(`set session_replication_role = replica;
   delete from plants.plant_5m where plant_id = ${p}; delete from plants.settings where plant_id = ${p};`);
 let bad = 0;
 for (const p of plants) {
-  clean(p);
   const ag = remote(`select plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source from public.agg_minute where plant_id = ${p} and ts >= ${since}`);
   const iv = remote(`select * from plants.inverter_5m where plant_id = ${p} and ts >= ${since - 300}`).map(({ built_at, ...r }) => r);
   const pl = remote(`select * from plants.plant_5m where plant_id = ${p} and ts >= ${since - 300}`);
   const st = remote(`select plant_id, batt_positive_means from plants.settings where plant_id = ${p}`);
+  clean(p);   // after every production read: a failed read leaves the local rows as they were
   local(`set session_replication_role = replica; ${copy('public.agg_minute', ag)} ${copy('plants.inverter_5m', iv)} ${copy('plants.plant_5m', pl)} ${copy('plants.settings', st)}`);
   const out = JSON.parse(local(`${old('public/q_by_hour', 'public.q_by_hour')};
     select coalesce(json_agg(json_build_object('h', coalesce(o.hour, n.hour), 'o', to_jsonb(o), 'n', to_jsonb(n))), '[]')
