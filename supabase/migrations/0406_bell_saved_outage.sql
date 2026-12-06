@@ -235,11 +235,12 @@ AS $function$
 $function$;;
 
 -- the notices sent before this: since and from worked out from the minute the outage was seen (the
--- number in the key, the same for a Grid off and its Grid back, so the pair agree), else its since
+-- number in the Grid off's key: a Grid back's pair_key, so the pair agree), else its since
 update public.email_queue q
    set data = (q.data - 'from') || o.start
-  from (select x.id, private.outage_start(x.plant_id, coalesce(substring(x.key from '^grid_(?:down|back):[0-9]+:([0-9]+)$')::bigint,
-                                                                 (x.data->>'since')::bigint)) start
+  from (select x.id, private.outage_start(x.plant_id,
+                       coalesce(substring(case when x.kind = 'grid_back' then x.pair_key else x.key end from '^grid_down:[0-9]+:([0-9]+)$')::bigint,
+                                (x.data->>'since')::bigint)) start
           from public.email_queue x
          where x.kind in ('grid_down', 'grid_back') and x.plant_id is not null and x.data ? 'since') o
  where o.id = q.id and o.start is not null;
