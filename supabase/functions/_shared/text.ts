@@ -440,7 +440,7 @@ export const keepPick = (s: AccountState, planName: string, places: number) => (
 /** The free week, before it starts: up to its places. */
 export const weekPick = (s: AccountState) => ({
   title: "Choose plants",
-  note: `The free week reads up to ${forms(s.choose_places ?? s.trial_places, { one: "1 plant", many: "{n} plants" })}.`,
+  note: `The free week reads up to ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}.`,
   button: "Start free week",
 });
 

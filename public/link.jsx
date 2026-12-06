@@ -699,8 +699,8 @@ export { pickLogins };
 const pickNext = (mode, going, coming) => mode === 'choose' ? (!going.length && !coming.length ? 'close' : !going.length ? 'save' : 'confirm')
   : mode === 'checkout' && going.length ? 'confirm' : 'done';
 export { pickNext };
-// After a payment: a place open and a plant not read yet.
-const pickWaiting = (a) => !!a && a.may_choose && a.open > 0 && a.plants.some(p => !p.chosen);
+// After a payment: a place open and a plant that may start (the server's may_start, SOLAR-820).
+const pickWaiting = (a) => !!a && a.may_choose && a.open > 0 && a.plants.some(p => p.may_start);
 export { pickWaiting };
 // Places not yet taken: the free week's, else the plan's; the server's (screen_state free_places, SOLAR-794).
 const placesFree = (a) => a.free_places ?? 0;
