@@ -9,5 +9,5 @@ AS $function$
   -- and the "No readings" alert), from 15 min 'delayed' (a slow logger: its own pace plus 3 min),
   -- else null; null with no time to judge (now_build passes 0 for an inverter not seen: offline)
   select case when p_at - p_since >= 3600 then 'offline'
-              when p_at - p_since > greatest(900, p_rhythm + 180) then 'delayed' end
+              when p_at - p_since >= greatest(900, p_rhythm + 180) then 'delayed' end
 $function$;

@@ -20,12 +20,13 @@ end $$;
 -- the rule itself
 do $$ begin
   perform pg_temp.eq('rule: 14 min', plants.quiet(0, 840), null::text);
-  perform pg_temp.eq('rule: exactly 15 min is not yet', plants.quiet(0, 900), null::text);
+  perform pg_temp.eq('rule: exactly 15 min is Delayed', plants.quiet(0, 900), 'delayed');
   perform pg_temp.eq('rule: 16 min', plants.quiet(0, 960), 'delayed');
   perform pg_temp.eq('rule: 59 min', plants.quiet(0, 3540), 'delayed');
   perform pg_temp.eq('rule: 60 min', plants.quiet(0, 3600), 'offline');
   perform pg_temp.eq('rule: no time at all is not judged (the caller says)', plants.quiet(null, 3600), null::text);
   perform pg_temp.eq('rule: a 15-min logger is not Delayed at 16 min', plants.quiet(0, 960, 960), null::text);
+  perform pg_temp.eq('rule: a 15-min logger is Delayed from its pace plus 3 min', plants.quiet(0, 1140, 960), 'delayed');
 end $$;
 
 -- An owner on a paid Home plan with the plant chosen, from a day back (0252)
@@ -111,7 +112,13 @@ declare
   t bigint := (select t from fx); p bigint; a jsonb; o int := 40; c record;
 begin
   for c in select * from (values
-      ('outage', 'offline'), ('newer', 'live'), ('set back', 'offline')) v(k, st)
+      ('outage', 'offline', 7200), ('newer', 'live', null), ('set back', 'offline', 4000),
+      -- a new upload, then a stale sample polled before the alert step has the new one
+      ('stale after new', 'live', null),
+      -- only a stale sample since the alert step's upload: the step's time, not the sample's
+      ('stale only', 'delayed', 1800),
+      -- an inverter whose clock runs 20 min slow, each upload new, not yet seen by the alert step
+      ('slow clock', 'live', null)) v(k, st, last_min)
   loop
     o := o + 1;
     p := plants.plant_for('sunsynk', '98060' || o);
@@ -123,6 +130,23 @@ begin
       select p, 'A' || o, t - m * 60, m < 5, to_char(to_timestamp(t - 7200) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
              '1', 1000, 500, 0, 0, 80 from generate_series(0, 5) m;
       insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) values (p, 'A' || o, t - 7200, t - 7200);
+    elsif c.k = 'stale after new' then
+      insert into private.inverters (sn, plant_id) values ('A' || o, p);
+      insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc)
+      select p, 'A' || o, t - m * 60, false, to_char(to_timestamp(case when m = 2 then t - 120 else t - 3000 end) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
+             '1', 1000, 500, 0, 0, 80 from generate_series(0, 2) m;
+      insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) values (p, 'A' || o, t - 1800, t - 1800);
+    elsif c.k = 'stale only' then
+      insert into private.inverters (sn, plant_id) values ('A' || o, p);
+      insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc)
+      select p, 'A' || o, t - m * 60, m < 5, to_char(to_timestamp(t - 3000) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
+             '1', 1000, 500, 0, 0, 80 from generate_series(0, 5) m;
+      insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) values (p, 'A' || o, t - 1800, t - 1800);
+    elsif c.k = 'slow clock' then
+      insert into private.inverters (sn, plant_id) values ('A' || o, p);
+      insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc)
+      select p, 'A' || o, t - m * 60, false, to_char(to_timestamp(t - m * 60 - 1200) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
+             '1', 1000, 500, 0, 0, 80 from generate_series(0, 30) m;
     else
       perform pg_temp.uploads(p, 'A' || o, t, 1);
       insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts)
@@ -131,6 +155,26 @@ begin
     perform plants.now_save(p, to_timestamp(t));
     a := (select n.answer from plants.now n where n.plant = p);
     perform pg_temp.eq('one clock, ' || c.k || ': status', a->>'status', c.st);
+    perform pg_temp.eq('one clock, ' || c.k || ': updated time (min before)', (t - (a->'detail'->>'lastAt')::bigint) / 60, c.last_min::bigint / 60);
+  end loop;
+end $$;
+
+-- the new day's 0 at the plant's midnight (figures.turn) only while some upload is not yet quiet
+-- then: first seen 23:44 and carried to 23:58 is quiet at midnight (16 min), 23:50 is not
+do $$
+declare
+  t bigint := public.day_start_epoch_tz((now() at time zone 'Africa/Johannesburg')::date, 'Africa/Johannesburg') - 120;
+  p bigint; a jsonb; o int := 60; c record;
+begin
+  for c in select * from (values (14, false), (8, true)) v(q, turn) loop
+    o := o + 1;
+    p := plants.plant_for('sunsynk', '98060' || o);
+    perform pg_temp.owner(('00000000-0000-0000-0806-0000000000' || o)::uuid, p, 'Quiet ' || o);
+    perform pg_temp.uploads(p, 'A' || o, t, c.q, true);
+    perform plants.now_save(p, to_timestamp(t));
+    a := (select n.answer from plants.now n where n.plant = p);
+    perform pg_temp.eq(format('midnight, first seen %s min before 23:58: live', c.q), a->>'status', 'live');
+    perform pg_temp.eq(format('midnight, first seen %s min before 23:58: turn sent', c.q), a->'figures'->'turn' is not null and a->'figures'->'turn' <> 'null', c.turn);
   end loop;
 end $$;
 
