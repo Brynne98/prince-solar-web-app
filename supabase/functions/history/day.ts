@@ -5,7 +5,7 @@
 //     them (history.build_day, plants.blocks_build);
 //   * the summed minutes for agg_minute (until the readers move to the blocks): per-inverter
 //     history first, then, for a day the plant feed still holds, the feed for what is left,
-//     calibrated against that day's own reader rows (thin days borrow today's scale). A complete
+//     calibrated against that day's own reader rows (thin days borrow a recent day's scale). A complete
 //     row is never overwritten; the last 10 minutes are the reader's (history.missing).
 // It runs when the day has a hole in its minutes or its blocks, or lacks its temperatures.
 import { db, rpc } from "../_shared/db.ts";
@@ -30,23 +30,25 @@ async function plantSign(plant: number): Promise<string | null> {
 const complete = (r: SpineRow | undefined): r is SpineRow => !!r && r.pv_w != null && r.grid_w != null && r.load_w != null;
 
 /**
- * Today's feed scale for a plant, for days with too little of our own data to calibrate against.
- * Cached only when worked out from today's feed. Null when it cannot be: today still thin (under 6
- * rows, just after midnight), a failed call or sign-in, an empty feed. No feed minutes are banked
- * unscaled; the step fails and is tried again (the 6-hourly check queues the day again later).
+ * A recent feed scale for a plant, for days with too little of our own data to calibrate against.
+ * Today's, or yesterday's while today is still thin (under 6 rows: just after midnight, when the
+ * 22:06 UTC check runs; SOLAR-845). Cached only when worked out. Null when it cannot be: both days
+ * thin, a failed call or sign-in, an empty feed. No feed minutes are banked unscaled; the step fails
+ * and is tried again (the 6-hourly check queues the day again later).
  */
 const scaleCache = new Map<number, FeedScale>();
 async function currentFeedScale(s: Step): Promise<FeedScale | null> {
   const hit = scaleCache.get(s.plant);
   if (hit) return hit;
   try {
-    const today = localDate(s.timezone);
-    const agg = await rpc("q_day_agg", { p_plant: s.plant, p_day: today, p_source: null });
-    if ((agg?.length ?? 0) <= 5) return null;
-    const feed = await H(s).plantDay(s.login, s.vendor_plant_id, today);
-    if (!feed) return null;
-    const scale = H(s).feedScale(feed, H(s).bucketsOf(agg));
-    scaleCache.set(s.plant, scale);
+    const now = Date.now();
+    const scale = await recentScale(
+      [localDate(s.timezone, new Date(now)), localDate(s.timezone, new Date(now - 86400_000))],
+      (day) => rpc("q_day_agg", { p_plant: s.plant, p_day: day, p_source: null }),
+      (day) => H(s).plantDay(s.login, s.vendor_plant_id, day),
+      (feed, agg) => H(s).feedScale(feed, H(s).bucketsOf(agg)),
+    );
+    if (scale) scaleCache.set(s.plant, scale);
     return scale;
   } catch (e) {
     // a 429 is the login's: the step ends throttled
@@ -54,6 +56,22 @@ async function currentFeedScale(s: Step): Promise<FeedScale | null> {
     noteError("feed_scale_failed", e, { plant: s.plant, hourly: true });
     return null;
   }
+}
+
+/** The first of `days` with over 5 of our rows and a feed gives the scale; null when none does. */
+export async function recentScale<F, A>(
+  days: string[],
+  agg: (day: string) => Promise<A[] | null>,
+  feed: (day: string) => Promise<F | null>,
+  scaleOf: (feed: F, agg: A[]) => FeedScale,
+): Promise<FeedScale | null> {
+  for (const day of days) {
+    const a = await agg(day);
+    if (!a || a.length <= 5) continue;
+    const f = await feed(day);
+    if (f) return scaleOf(f, a);
+  }
+  return null;
 }
 
 async function missingMinutes(s: Step): Promise<number[]> {
