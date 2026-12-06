@@ -10,13 +10,18 @@ AS $function$
   -- starts no part. No span at all: one part, now's scale (1 while now is null).
   with tz as (select plants.tz(p_plant) as z),
   f as (select public.q_grid_feed_scale(p_plant) as s),
-  -- a span that starts within 2 days of the plant's first counts from the first day: inverters
-  -- linked together often first read hours apart, and that is no change of set
+  -- a span counts from the first start within the 2 days before it that no span already covered:
+  -- inverters linked together, or back after a plant-wide gap, often first read hours apart, and
+  -- that is no change of set (a slave added while the plant reads keeps its own start)
+  s0 as (select s.sn, s.from_ts, s.last_ts from plants.inverter_spans s where s.plant_id = p_plant),
   sp as (
-    select s.sn, (to_timestamp(case when s.from_ts <= min(s.from_ts) over () + 2 * 86400
-                                    then min(s.from_ts) over () else s.from_ts end) at time zone tz.z)::date as d0,
+    select s.sn, (to_timestamp(coalesce(
+             (select min(o.from_ts) from s0 o
+               where o.from_ts between s.from_ts - 2 * 86400 and s.from_ts
+                 and not exists (select 1 from s0 c where c.from_ts < o.from_ts and c.last_ts + 2 * 86400 >= o.from_ts)),
+             s.from_ts)) at time zone tz.z)::date as d0,
            (to_timestamp(s.last_ts + 2 * 86400) at time zone tz.z)::date as d1
-      from plants.inverter_spans s, tz where s.plant_id = p_plant
+      from s0 s, tz
   ),
   -- the counter as q_grid_feed_scale reads it (raw readings first: a fresh plant's blocks may not
   -- hold one yet), then the blocks

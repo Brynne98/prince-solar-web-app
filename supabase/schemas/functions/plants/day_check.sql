@@ -28,8 +28,9 @@ declare
   pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
   -- the grid scale of p_day's inverters (SOLAR-790 item 7): its part, before the first the first
   -- (none while q_grid_feed_scale does not know: the grid figures are not judged)
-  scale double precision := (select (e.v->>'scale')::double precision
-                               from (select public.q_grid_scales(p_plant) as g) q
+  scale double precision := (with q as materialized (select public.q_grid_scales(p_plant) as g)
+                             select (e.v->>'scale')::double precision
+                               from q
                               cross join jsonb_array_elements(q.g->'parts') with ordinality e(v, i)
                               where q.g->>'now' is not null
                               order by coalesce((e.v->>'from')::date <= p_day, false) desc,

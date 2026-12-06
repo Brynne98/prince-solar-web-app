@@ -6,7 +6,7 @@
 -- Membership by day comes from plants.inverter_spans (an inverter counts from its first reading to
 -- 2 days past its last, as the blocks count it), so nothing new is stored and a change is "set"
 -- the day the new inverter first reads. Before a plant's first span its first part is used (no sign
--- of a change); a span starting within 2 days of the plant's first counts from the first day. Across
+-- of a change); spans starting within 2 days of each other after no span counts from the first. Across
 -- a gap where no inverter reads the part before runs on (the brand's totals there are still counted
 -- on the CT inverters), and an inverter's end counts only when the plant still reads 2 days on. q_grid_feed_scale's answer is returned apart as
 -- "now": null makes the totals step wait (SOLAR-788); a plant with no span yet uses it for all days.
@@ -31,13 +31,18 @@ AS $function$
   -- starts no part. No span at all: one part, now's scale (1 while now is null).
   with tz as (select plants.tz(p_plant) as z),
   f as (select public.q_grid_feed_scale(p_plant) as s),
-  -- a span that starts within 2 days of the plant's first counts from the first day: inverters
-  -- linked together often first read hours apart, and that is no change of set
+  -- a span counts from the first start within the 2 days before it that no span already covered:
+  -- inverters linked together, or back after a plant-wide gap, often first read hours apart, and
+  -- that is no change of set (a slave added while the plant reads keeps its own start)
+  s0 as (select s.sn, s.from_ts, s.last_ts from plants.inverter_spans s where s.plant_id = p_plant),
   sp as (
-    select s.sn, (to_timestamp(case when s.from_ts <= min(s.from_ts) over () + 2 * 86400
-                                    then min(s.from_ts) over () else s.from_ts end) at time zone tz.z)::date as d0,
+    select s.sn, (to_timestamp(coalesce(
+             (select min(o.from_ts) from s0 o
+               where o.from_ts between s.from_ts - 2 * 86400 and s.from_ts
+                 and not exists (select 1 from s0 c where c.from_ts < o.from_ts and c.last_ts + 2 * 86400 >= o.from_ts)),
+             s.from_ts)) at time zone tz.z)::date as d0,
            (to_timestamp(s.last_ts + 2 * 86400) at time zone tz.z)::date as d1
-      from plants.inverter_spans s, tz where s.plant_id = p_plant
+      from s0 s, tz
   ),
   -- the counter as q_grid_feed_scale reads it (raw readings first: a fresh plant's blocks may not
   -- hold one yet), then the blocks
@@ -106,8 +111,9 @@ declare
   pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
   -- the grid scale of p_day's inverters (SOLAR-790 item 7): its part, before the first the first
   -- (none while q_grid_feed_scale does not know: the grid figures are not judged)
-  scale double precision := (select (e.v->>'scale')::double precision
-                               from (select public.q_grid_scales(p_plant) as g) q
+  scale double precision := (with q as materialized (select public.q_grid_scales(p_plant) as g)
+                             select (e.v->>'scale')::double precision
+                               from q
                               cross join jsonb_array_elements(q.g->'parts') with ordinality e(v, i)
                               where q.g->>'now' is not null
                               order by coalesce((e.v->>'from')::date <= p_day, false) desc,
