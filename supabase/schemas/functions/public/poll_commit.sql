@@ -64,6 +64,12 @@ begin
     plant_list := plant_list || a.plant_id;
 
     select max(ts) into prev_ts from public.agg_minute where plant_id = a.plant_id;
+    if prev_ts is null then
+      -- past the 8 days of minutes: the last minute of its newest 5-minute row, as far back as
+      -- the minutes were once kept (31 days) (SOLAR-790 step 4)
+      select max(ts) + 240 into prev_ts from public.agg_5m
+       where plant_id = a.plant_id and ts >= p_ts - 31 * 86400;
+    end if;
     if prev_ts is not null and p_ts - prev_ts > 90 then
       insert into private.gaps (plant_id, from_ts, to_ts) values (a.plant_id, prev_ts, p_ts)
       on conflict (plant_id, from_ts) do nothing;

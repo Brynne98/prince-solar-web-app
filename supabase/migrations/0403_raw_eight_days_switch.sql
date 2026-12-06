@@ -271,7 +271,12 @@ begin
     from public.inverter_history
    where plant_id = p_plant and ts < cutoff
    group by plant_id, sn, (ts / 300) * 300
-  on conflict do nothing;
+  -- a slot rolled up before, from a partial fetch: a retry with more minutes replaces it (SOLAR-790 step 4)
+  on conflict (plant_id, sn, ts) do update
+    set n = excluded.n, ac_max = excluded.ac_max, dc_max = excluded.dc_max, dc_min = excluded.dc_min,
+        vac_min = excluded.vac_min, vac_max = excluded.vac_max, vac_last = excluded.vac_last,
+        fac_min = excluded.fac_min, fac_max = excluded.fac_max, gfac_min = excluded.gfac_min, gfac_max = excluded.gfac_max
+    where public.inverter_history_5m.n < excluded.n;
 
   with del as (
     delete from public.inverter_history
@@ -280,6 +285,428 @@ begin
   select count(*) into n from del;
   return n;
 end $function$;
+
+-- a plant back after 8+ days: its last minute from its newest 5-minute row, so the gap is refilled
+-- at once as when the minutes were kept 31 days
+CREATE OR REPLACE FUNCTION public.poll_commit(p_account uuid, p_ts bigint, p_readings jsonb, p_strings jsonb, p_agg jsonb, p_meta jsonb, p_inverters jsonb, p_access text, p_expires bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_temp'
+AS $function$
+declare
+  n_readings int := 0;
+  n_strings  int := 0;
+  gaps       bigint[] := '{}';
+  plant_list     bigint[] := '{}';
+  a          record;
+  prev_ts    bigint;
+begin
+  if to_regclass('pg_temp._rd') is not null then drop table _rd; end if;
+  if to_regclass('pg_temp._st') is not null then drop table _st; end if;
+
+  create temp table _rd on commit drop as
+    select * from jsonb_populate_recordset(null::public.readings, coalesce(p_readings, '[]'::jsonb))
+     where plant_id is not null;
+  delete from public.readings r using _rd where r.ts = p_ts and r.ts = _rd.ts and r.sn = _rd.sn;
+  insert into public.readings select * from _rd on conflict do nothing;
+  select count(*) into n_readings from _rd;
+
+  create temp table _st on commit drop as
+    select * from jsonb_populate_recordset(null::public.strings, coalesce(p_strings, '[]'::jsonb))
+     where plant_id is not null;
+  -- Remember every input that has ever produced, and how many inputs each inverter
+  -- reports (0061). An input that has never produced is not wired to anything: its
+  -- all-zero row is dropped rather than stored every minute. An input that has
+  -- produced keeps every row, zeros included, so a string that dies still shows.
+  update private.meta m
+     set used_strings = (select array_agg(distinct x order by x)
+                           from unnest(m.used_strings || array(
+                             select t.no from _st t
+                              where t.sn = m.sn and private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh))) x)
+   where exists (select 1 from _st t
+                  where t.sn = m.sn and not (t.no = any(m.used_strings))
+                    and private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh));
+  update private.meta m set string_slots = c.n
+    from (select sn, count(*)::int as n from _st group by sn) c
+   where m.sn = c.sn and m.string_slots is distinct from c.n;
+  delete from _st t
+   where not private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh)
+     and not exists (select 1 from plants.meta_info m where m.sn = t.sn and t.no = any(m.used_strings));
+  delete from public.strings s using _st where s.ts = p_ts and s.ts = _st.ts and s.sn = _st.sn and s.no = _st.no;
+  insert into public.strings select * from _st on conflict do nothing;
+  select count(*) into n_strings from _st;
+
+
+  for a in
+    select (r->>'plant_id')::bigint as plant_id,
+           nullif(r->>'pv_w',   '')::int as pv_w,
+           nullif(r->>'load_w', '')::int as load_w,
+           nullif(r->>'batt_w', '')::int as batt_w,
+           nullif(r->>'grid_w', '')::int as grid_w,
+           nullif(r->>'soc',    '')::int as soc,
+           coalesce((r->>'partial')::boolean, false) as partial
+      from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) r
+     where r->>'plant_id' is not null
+     -- plant id up: History's queue's one lock order (SOLAR-815, history.gap_queue below)
+     order by (r->>'plant_id')::bigint
+  loop
+    plant_list := plant_list || a.plant_id;
+
+    select max(ts) into prev_ts from public.agg_minute where plant_id = a.plant_id;
+    if prev_ts is null then
+      -- past the 8 days of minutes: the last minute of its newest 5-minute row, as far back as
+      -- the minutes were once kept (31 days) (SOLAR-790 step 4)
+      select max(ts) + 240 into prev_ts from public.agg_5m
+       where plant_id = a.plant_id and ts >= p_ts - 31 * 86400;
+    end if;
+    if prev_ts is not null and p_ts - prev_ts > 90 then
+      insert into private.gaps (plant_id, from_ts, to_ts) values (a.plant_id, prev_ts, p_ts)
+      on conflict (plant_id, from_ts) do nothing;
+      gaps := gaps || a.plant_id;
+      -- SOLAR-378: a hole over 10 minutes is refilled by History (SOLAR-686 H11).
+      if p_ts - prev_ts > 600 then
+        perform history.gap_queue(a.plant_id, prev_ts, p_ts);
+      end if;
+    end if;
+
+    insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+    values (a.plant_id, p_ts, a.pv_w, a.load_w, a.batt_w, a.grid_w, a.soc,
+            case when a.partial then 'poller_partial' else 'poller' end)
+    on conflict (plant_id, ts) do nothing;
+  end loop;
+
+  perform public.meta_upsert(coalesce(p_meta, '[]'::jsonb));
+  perform public.inverters_seed(coalesce(p_inverters, '[]'::jsonb));
+  -- the newer token wins: a shard that started on an older token (it slept up to 20 s)
+  -- must not overwrite one renewed since (SOLAR-649)
+  perform plants.tokens_saved(jsonb_build_array(jsonb_build_object('account', p_account, 'access', p_access, 'expires', p_expires)));
+  -- The other logins that can see these plant_list were served this minute too.
+  perform plants.logins_served(plant_list, array[p_account]);
+
+  -- SOLAR-790: the 5-minute blocks these readings touch, from each inverter's reading before; after
+  -- the inverter list is saved, so a new plant's first minute counts all its inverters. A failed
+  -- build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
+  begin
+    -- an inverter whose hold is not learned yet (no row, or under 50 gaps and 10 minutes old), or
+    -- whose row is over 2 hours old (back after a silence the hourly job skipped), has it worked out
+    -- again first (SOLAR-790; the rest by the hourly job)
+    perform private.holds_refresh(x.plant_id)
+       from (select distinct r.plant_id from _rd r order by 1) x
+      -- the inverters in this save only: a replaced one that never reports again refreshes nothing
+      where exists (select 1 from _rd i
+                     where i.plant_id = x.plant_id
+                       and not exists (select 1 from plants.inverter_holds h
+                                        where h.plant_id = x.plant_id and h.sn = i.sn
+                                          and h.at > now() - case when h.live_n >= 50 then interval '2 hours' else interval '10 minutes' end));
+  exception when others then
+    raise warning 'holds_refresh failed: %', sqlerrm;
+  end;
+  -- each plant's blocks on their own. A plant another build holds is skipped, not waited for (the
+  -- next minute's save builds from 30 min back), so the save never runs out of time on it
+  for a in select r.plant_id, min(r.ts - 1800) as lo, max(r.ts) + 1 as hi
+             -- from 30 min back: an upload is timed by its device time up to 30 min before the read
+             -- (blocks_build), so a late one lands in a block that far back
+             from _rd r group by r.plant_id order by r.plant_id loop
+    if not pg_try_advisory_xact_lock(hashtext('plants.blocks'), hashtext(a.plant_id::text)) then
+      raise warning 'blocks_build % skipped: another build holds it', a.plant_id;
+      continue;
+    end if;
+    begin
+      perform plants.blocks_build(a.plant_id, a.lo, a.hi);
+    exception when others then
+      raise warning 'blocks_build % failed: %', a.plant_id, sqlerrm;
+    end;
+  end loop;
+
+  return jsonb_build_object(
+    'readings', n_readings,
+    'strings',  n_strings,
+    'plants',   to_jsonb(plant_list),
+    'gaps',     to_jsonb(gaps));
+end;
+$function$;
+
+-- "Reconnected" ends at the first good reading, also once that minute is only in its 5-minute row
+CREATE OR REPLACE FUNCTION plants.login_word(p_login uuid, p_at timestamp with time zone DEFAULT now())
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- R4: ok | needs_reconnect | not_answering (10 min, as the brand-down alert) | couldnt_refresh
+  -- (our side) | reconnected (until the first good reading); null for a removed login
+  select case
+    when l.status = 'disabled' then null
+    when l.status = 'needs_reconnect' then 'needs_reconnect'
+    when l.last_try = 'vendor' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '10 minutes' then 'not_answering'
+    when l.last_try = 'ours' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '3 minutes' then 'couldnt_refresh'
+    when l.reconnected_at is not null
+     and not exists (select 1 from plants.login_plants lp join public.agg_minute a
+                        on a.plant_id = lp.plant and a.ts >= extract(epoch from l.reconnected_at)::bigint
+                       and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
+                      where lp.login = l.id)
+     -- past the 8 days of minutes: a 5-minute row with a poller minute (SOLAR-790 step 4)
+     and not exists (select 1 from plants.login_plants lp join public.agg_5m f
+                        on f.plant_id = lp.plant and f.ts >= extract(epoch from l.reconnected_at)::bigint / 300 * 300
+                       and f.n_poller > 0
+                      where lp.login = l.id) then 'reconnected'
+    else 'ok' end
+    from plants.logins l where l.id = p_login
+$function$;
+
+-- a raw day is left until agg_minute_rollup has rolled up its minutes (it reads the raw rows to tell
+-- which inverter read a refilled minute): a deploy or a failed 04:40 run can't let the 05:01 run drop it first
+CREATE OR REPLACE PROCEDURE private.rollup_old_days(IN p_days integer DEFAULT 31, IN p_cap interval DEFAULT '00:01:00'::interval, IN p_target_rows integer DEFAULT 25000, IN p_slow interval DEFAULT '00:00:02'::interval)
+ LANGUAGE plpgsql
+AS $procedure$
+declare
+  cutoff  bigint := extract(epoch from ((now() at time zone 'UTC')::date - p_days)::timestamp at time zone 'UTC')::bigint;
+  started timestamptz := clock_timestamp();
+  my_pid  integer := pg_backend_pid();
+  my_qs   timestamptz;
+  skip    oid[] := '{}';
+  c record; pr record;
+  est double precision; w integer; t_to bigint; n_in bigint; n_out bigint;
+  p bigint; live boolean; got boolean;
+  t_key timestamptz; slow_ms integer := 0; slow_part text; busy boolean; have boolean;
+begin
+  if not private.jobs_on() then return; end if;   -- a restored copy keeps its raw days (0339)
+  if p_days is null or p_days < 1 then
+    raise exception 'rollup_old_days: p_days must be 1 or more, got %', p_days;
+  end if;
+  select query_start into my_qs from pg_stat_activity where pid = my_pid;
+
+  -- register partitions past the line; forget rows whose partition is gone or changed
+  -- a partition replaced under the same name after part of it was rolled up: the new
+  -- rows can't overwrite the buckets already written (on conflict do nothing), so stop
+  -- and alert rather than drop the new raw rows. Clear by hand once checked.
+  if exists (select 1 from private.rollup_progress g
+              where g.next_ts > g.lo and to_regclass(format('public.%I', g.part_name)) is not null
+                and not private.rollup_part_ok(g.part_oid, g.part_name, g.parent, g.lo, g.hi)) then
+    raise exception 'rollup_old_days: % replaced after part of it was rolled up; check its 5-minute rows, then delete its rollup_progress row',
+      (select string_agg(g.part_name, ', ') from private.rollup_progress g
+        where g.next_ts > g.lo and to_regclass(format('public.%I', g.part_name)) is not null
+          and not private.rollup_part_ok(g.part_oid, g.part_name, g.parent, g.lo, g.hi));
+  end if;
+  delete from private.rollup_progress g
+   where not private.rollup_part_ok(g.part_oid, g.part_name, g.parent, g.lo, g.hi);
+  for c in
+    select p.relname as parent, ch.oid, ch.relname as name, ch.reltuples,
+           private.partbound_epoch(pg_get_expr(ch.relpartbound, ch.oid), 'FROM') as lo,
+           private.partbound_epoch(pg_get_expr(ch.relpartbound, ch.oid), 'TO')   as hi
+      from pg_inherits i
+      join pg_class ch on ch.oid = i.inhrelid
+      join pg_class p  on p.oid  = i.inhparent
+     where i.inhparent in ('public.readings'::regclass, 'public.strings'::regclass)
+     order by 6, 1
+  loop
+    continue when c.hi > cutoff;
+    -- a monthly, default or open-ended partition: not this job's
+    if c.lo is null or c.hi is null or c.hi - c.lo <> 86400 or c.lo % 300 <> 0 then
+      raise notice 'rollup_old_days: % is not a day partition, skipped', c.name;
+      continue;
+    end if;
+    continue when exists (select 1 from private.rollup_progress where part_oid = c.oid);
+    -- a raw day whose minutes agg_minute_rollup has not rolled up yet: it reads these raw rows to
+    -- know which inverter read a refilled minute, so leave the day until it has (SOLAR-790 step 4)
+    continue when c.parent = 'readings'
+              and exists (select 1 from public.agg_minute a
+                           where a.ts >= c.lo and a.ts < c.hi and a.plant_id is not null);
+    -- rows a day: the planner's count, or the size on disk when it has none yet
+    -- (pg_relation_size locks the table, so only for one not registered yet)
+    est := greatest(c.reltuples, pg_relation_size(c.oid) / case when c.parent = 'readings' then 200 else 80 end, 1);
+    w := least(86400, greatest(300, floor(p_target_rows * 86400.0 / est / 300) * 300))::integer;
+    insert into private.rollup_progress (part_oid, part_name, parent, lo, hi, next_ts, width)
+    values (c.oid, c.name, c.parent, c.lo, c.hi, c.lo, w)
+    on conflict (part_oid) do nothing;
+  end loop;
+  commit;
+
+  <<work>>
+  loop
+    exit when clock_timestamp() - started > p_cap;
+    select * into pr from private.rollup_progress
+     where hi <= cutoff and part_oid <> all (skip) order by lo, parent limit 1;
+    exit when not found;
+
+    if pr.next_ts < pr.hi or cardinality(pr.redo) > 0 then
+      -- ── a slice or a redo: the key, then the partition as registered ──
+      if not private.rollup_try_key() then exit work; end if;
+      select * into pr from private.rollup_progress where part_oid = pr.part_oid;
+      if not found then commit; continue; end if;
+      -- never wait for the table while holding the key: a history delete waits on the key
+      busy := false;
+      begin
+        execute format('lock table public.%I in access share mode nowait', pr.part_name);
+      exception
+        when undefined_table then null;
+        when lock_not_available then busy := true;
+      end;
+      if busy then commit; exit work; end if;
+      if not private.rollup_part_ok(pr.part_oid, pr.part_name, pr.parent, pr.lo, pr.hi) then
+        if pr.next_ts > pr.lo and to_regclass(format('public.%I', pr.part_name)) is not null then
+          raise exception 'rollup_old_days: % replaced after part of it was rolled up; check its 5-minute rows, then delete its rollup_progress row',
+            pr.part_name;
+        end if;
+        -- dropped, or replaced before any slice: forget it; a new one registers next run
+        raise notice 'rollup_old_days: % changed since it was registered, progress dropped', pr.part_name;
+        delete from private.rollup_progress where part_oid = pr.part_oid;
+        commit;
+        continue;
+      end if;
+      -- another run finished it meanwhile: let go of the key before the drop
+      if pr.next_ts >= pr.hi and cardinality(pr.redo) = 0 then commit; continue; end if;
+    end if;
+
+    if pr.next_ts < pr.hi then
+      -- ── a slice: mark it, then do it ──
+      w := pr.width;
+      if pr.attempt_pid is not null then
+        perform pg_stat_clear_snapshot();
+        select exists (select 1 from pg_stat_activity
+                        where pid = pr.attempt_pid and pid <> my_pid
+                          and state = 'active' and query_start = pr.attempt_qstart) into live;
+        if live then commit; exit work; end if;
+        -- the last slice died: half as wide for the rest of this partition
+        w := greatest(300, (pr.attempt_width / 2 / 300) * 300);
+        raise notice 'rollup_old_days: % slice of % s died, now % s', pr.part_name, pr.attempt_width, w;
+      end if;
+      update private.rollup_progress
+         set width = w, attempt_width = w, attempt_pid = my_pid, attempt_qstart = my_qs, updated_at = now()
+       where part_oid = pr.part_oid;
+      commit;
+
+      if not private.rollup_try_key() then
+        -- a history delete or the sign check came in between: undo our mark, try later
+        update private.rollup_progress set attempt_width = null, attempt_pid = null, attempt_qstart = null
+         where part_oid = pr.part_oid and attempt_pid = my_pid and attempt_qstart = my_qs;
+        commit;
+        exit work;
+      end if;
+      t_key := clock_timestamp();
+      select * into pr from private.rollup_progress where part_oid = pr.part_oid;
+      if not found or pr.attempt_pid is distinct from my_pid or pr.attempt_qstart is distinct from my_qs then
+        commit; continue;
+      end if;
+      -- never wait for the table while holding the key: a history delete waits on the key
+      busy := false;
+      begin
+        execute format('lock table public.%I in access share mode nowait', pr.part_name);
+      exception
+        when undefined_table then null;
+        when lock_not_available then busy := true;
+      end;
+      if busy then
+        update private.rollup_progress set attempt_width = null, attempt_pid = null, attempt_qstart = null
+         where part_oid = pr.part_oid and attempt_pid = my_pid and attempt_qstart = my_qs;
+        commit;
+        exit work;
+      end if;
+      if not private.rollup_part_ok(pr.part_oid, pr.part_name, pr.parent, pr.lo, pr.hi) then
+        commit; continue;   -- the check at the top of the next turn forgets it
+      end if;
+      t_to := least(pr.next_ts + pr.width, pr.hi);
+      execute format('select count(*) from public.%I where ts >= %s and ts < %s', pr.part_name, pr.next_ts, t_to)
+        into n_in;
+      perform private.rollup_partition(pr.parent, pr.part_name, pr.next_ts, t_to);
+      update private.rollup_progress
+         set next_ts = t_to, rows_in = rows_in + n_in,
+             attempt_width = null, attempt_pid = null, attempt_qstart = null, updated_at = now()
+       where part_oid = pr.part_oid;
+      commit;
+      if clock_timestamp() - t_key > p_slow and pr.width > 300 then
+        -- held the key too long: narrower from the next slice on
+        update private.rollup_progress set width = greatest(300, (width / 2 / 300) * 300)
+         where part_oid = pr.part_oid;
+        commit;
+      elsif pr.width = 300 and extract(epoch from clock_timestamp() - t_key) * 1000 > slow_ms then
+        -- the slowest slice that can't get narrower: the early warning for SOLAR-659
+        slow_ms := (extract(epoch from clock_timestamp() - t_key) * 1000)::integer;
+        slow_part := pr.part_name;
+      end if;
+
+    elsif cardinality(pr.redo) > 0 then
+      -- ── one plant again, from raw rows its sign check flipped (readings only) ──
+      p := pr.redo[1];
+      if pr.parent = 'readings' then
+        delete from public.readings_5m where plant_id = p and ts >= pr.lo and ts < pr.hi;
+        n_out := private.rollup_partition(pr.parent, pr.part_name, pr.lo, pr.hi, p);
+        raise notice 'rollup_old_days: % redone for plant %, % buckets', pr.part_name, p, n_out;
+      end if;
+      update private.rollup_progress set redo = array_remove(redo, p), updated_at = now()
+       where part_oid = pr.part_oid;
+      commit;
+
+    else
+      -- ── the drop: every lock without waiting, a few tries ──
+      got := false;
+      for i in 1..10 loop
+        begin
+          execute format('lock table only public.%I in access exclusive mode nowait', pr.parent);
+          if not pg_try_advisory_xact_lock(8, 651) then
+            raise exception 'rollup key busy' using errcode = 'lock_not_available';
+          end if;
+          select * into pr from private.rollup_progress where part_oid = pr.part_oid;
+          have := found;
+          if have then
+            -- the child too, before reading its bounds (that locks it), all without waiting
+            begin
+              execute format('lock table public.%I in access exclusive mode nowait', pr.part_name);
+            exception when undefined_table then
+              null;
+            end;
+          end if;
+          if not have then
+            null;   -- another run dropped it
+          elsif not private.rollup_part_ok(pr.part_oid, pr.part_name, pr.parent, pr.lo, pr.hi) then
+            if to_regclass(format('public.%I', pr.part_name)) is not null then
+              raise exception 'rollup_old_days: % replaced after part of it was rolled up; check its 5-minute rows, then delete its rollup_progress row',
+                pr.part_name;
+            end if;
+            delete from private.rollup_progress where part_oid = pr.part_oid;
+          elsif pr.next_ts >= pr.hi and cardinality(pr.redo) = 0 then
+            execute format('drop table public.%I', pr.part_name);
+            insert into private.partitions_dropped (partition_name, upper_bound, rows_dropped)
+            values (pr.part_name, to_timestamp(pr.hi), pr.rows_in)
+            on conflict (partition_name) do update
+              set dropped_at = now(), upper_bound = excluded.upper_bound, rows_dropped = excluded.rows_dropped;
+            delete from private.rollup_progress where part_oid = pr.part_oid;
+          end if;
+          got := true;
+        exception when lock_not_available then
+          got := false;
+        end;
+        if got then commit; exit; end if;
+        rollback;
+        perform pg_sleep(0.2);
+      end loop;
+      if not got then
+        raise notice 'rollup_old_days: % busy, drop left for the next run', pr.part_name;
+        skip := skip || pr.part_oid;
+      end if;
+    end if;
+  end loop;
+
+  -- the slow-slice alarm stays up for 24 h, so the cron check can't miss a one-off
+  if slow_ms > extract(epoch from p_slow) * 1000 then
+    insert into private.rollup_slow (part_name, ms) values (slow_part, slow_ms);
+  end if;
+  delete from private.rollup_slow where at < now() - interval '30 days';
+  commit;
+
+  if exists (select 1 from private.rollup_progress where created_at < now() - interval '24 hours') then
+    raise exception 'rollup_old_days: % waiting over 24 h, not yet rolled up and dropped',
+      (select string_agg(part_name, ', ' order by lo, parent) from private.rollup_progress
+        where created_at < now() - interval '24 hours');
+  end if;
+  select part_name, ms into slow_part, slow_ms from private.rollup_slow
+   where at > now() - interval '24 hours' order by ms desc limit 1;
+  if found then
+    raise exception 'rollup_old_days: a 300 s slice of % held the rollup key % ms in the last 24 h; plants are near the limit, see SOLAR-659',
+      slow_part, slow_ms;
+  end if;
+end $procedure$;
 
 CREATE OR REPLACE FUNCTION private.schedule_jobs()
  RETURNS void

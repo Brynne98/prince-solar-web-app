@@ -19,7 +19,12 @@ begin
     from public.inverter_history
    where plant_id = p_plant and ts < cutoff
    group by plant_id, sn, (ts / 300) * 300
-  on conflict do nothing;
+  -- a slot rolled up before, from a partial fetch: a retry with more minutes replaces it (SOLAR-790 step 4)
+  on conflict (plant_id, sn, ts) do update
+    set n = excluded.n, ac_max = excluded.ac_max, dc_max = excluded.dc_max, dc_min = excluded.dc_min,
+        vac_min = excluded.vac_min, vac_max = excluded.vac_max, vac_last = excluded.vac_last,
+        fac_min = excluded.fac_min, fac_max = excluded.fac_max, gfac_min = excluded.gfac_min, gfac_max = excluded.gfac_max
+    where public.inverter_history_5m.n < excluded.n;
 
   with del as (
     delete from public.inverter_history

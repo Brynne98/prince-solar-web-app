@@ -49,6 +49,11 @@ begin
       continue;
     end if;
     continue when exists (select 1 from private.rollup_progress where part_oid = c.oid);
+    -- a raw day whose minutes agg_minute_rollup has not rolled up yet: it reads these raw rows to
+    -- know which inverter read a refilled minute, so leave the day until it has (SOLAR-790 step 4)
+    continue when c.parent = 'readings'
+              and exists (select 1 from public.agg_minute a
+                           where a.ts >= c.lo and a.ts < c.hi and a.plant_id is not null);
     -- rows a day: the planner's count, or the size on disk when it has none yet
     -- (pg_relation_size locks the table, so only for one not registered yet)
     est := greatest(c.reltuples, pg_relation_size(c.oid) / case when c.parent = 'readings' then 200 else 80 end, 1);
