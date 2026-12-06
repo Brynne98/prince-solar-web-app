@@ -59,7 +59,8 @@ begin
       elsif s.grid_off_key is not null then
         -- SOLAR-835: since and from saved here, so the bell shows them as sent (it worked them out on every
         -- read); Off minutes that landed late move its Grid off's too, so the two still agree
-        off := private.outage_start(p_plant, s.grid_since);  -- SOLAR-816
+        -- from the minute the outage was seen (the number in its Grid off's key), as 0406 did for older ones
+        off := private.outage_start(p_plant, coalesce(substring(s.grid_off_key from '^grid_down:[0-9]+:([0-9]+)$')::bigint, s.grid_since));  -- SOLAR-816
         -- with no grid minute known: the start its Grid off saved, else the one seen then
         perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || split_part(s.grid_off_key, ':', 3),  -- SOLAR-816: its own outage's
           coalesce(off,
