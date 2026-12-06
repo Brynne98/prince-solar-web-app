@@ -156,10 +156,12 @@ const duePayment = (d: ReturnType<typeof due>) => `${d.amount} payment${d.plan !
 const nothingToDo = "You don't need to do anything.";
 /** Money taken back by the owner's bank (a lost dispute): owed until paid (B19). */
 const takenBack = (amount: string) => `Your bank took back ${amount} you paid us in a dispute.`;
+/** "Pay with another card" only when a card is saved; none saved: "Pay" (SOLAR-825). */
+const payButton = (s: AccountState) => s.card ? billing.payOther : billing.pay;
 export function pastDueNote(s: AccountState): { text: string; button: string | null } {
   // what is lost, framed as what is kept; only the plan being paid is named (a booked downgrade: Home)
   const d = due(s), yours = `Your ${duePayment(d)}`, end = `Pay by ${d.by} to keep your readings.`;
-  const text = (t: string) => ({ text: t, button: billing.payOther });
+  const text = (t: string) => ({ text: t, button: payButton(s) });
   if (s.due_bill?.kind === "owed" && s.past_due_reason !== "checking") {
     const tries = s.past_due_reason === "refused" ? " We won't try your saved card again."
       : s.past_due_reason === "retrying" ? ` We'll try your card again on ${dateOnly(s.next_try_on)}.`
@@ -635,7 +637,7 @@ export function notices(s: AccountState): Notice[] {
     const body = `${owed ? `${takenBack(d.amount)} ` : ""}Pay ${d.amount} by ${d.by} to keep your readings.`;
     const title = owed ? `Payment ${word}` : `${d.plan} payment ${word}`;
     out.push({ kind: "past_due", tone: "bad", title, short: title,
-      body, bodyShort: body, button: billing.payOther, action: "pay" });
+      body, bodyShort: body, button: payButton(s), action: "pay" });
   }
   const on = owedNote(s);
   if (on) out.push({ kind: "owed", tone: "bad", title: "Payment due", short: "Payment due", body: on.text, bodyShort: on.text, button: on.button, action: "pay" });
@@ -746,7 +748,7 @@ export function mail(m: MailInput): Mail | null {
       const what = owed ? `Your ${amount}` : `Your ${plan}`, back = owed ? `${takenBack(amount)} ` : "";
       const saved = card(b?.card_type, b?.last4) ?? "saved card";
       // the button, and a way to pay without trusting an email link
-      const pay: MailPart[] = [{ button: { label: billing.payOther, page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }];
+      const pay: MailPart[] = [{ button: { label: payButton(s), page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }];
       if (m.key === "payment_failed") return { subject: `${what} payment didn't go through`, title,
         parts: [{ lead: `${back}We couldn't charge your ${saved}. ${s.next_try_on ? `We'll try again on ${dateOnly(s.next_try_on)}.` : "We won't try again."}` }, ...pay] };
       if (m.key === "card_update") return { subject: `${what} payment didn't go through`, title,
