@@ -105,7 +105,13 @@ begin
   perform pg_temp.eq('overview: slave readAt is the newest minute', (s->>'readAt')::bigint, t);
   -- SOLAR-715: each inverter's home use today is its share of the plant's, by its own blocks: the
   -- master keeps the share of its minutes before it went quiet, and the rows add up to the plant's
-  perform pg_temp.eq('overview: master keeps its share of today''s home use', (m->'load'->>'today')::numeric > 0, true);
+  -- before 00:30 local the fixture's minutes (t at least 00:30) are still to come, and no block is
+  -- built for time to come (plants.blocks_build): the master's share is not known yet (SOLAR-846)
+  if t <= extract(epoch from now())::bigint then
+    perform pg_temp.eq('overview: master keeps its share of today''s home use', (m->'load'->>'today')::numeric > 0, true);
+  else
+    raise notice 'skip  master''s share of today''s home use: its minutes are still to come before 00:30 local';
+  end if;
   perform pg_temp.eq('overview: the inverters'' home use adds up to the plant''s',
     (m->'load'->>'today')::numeric + (s->'load'->>'today')::numeric, round((ov->'state'->'figures'->'today'->>'load')::numeric, 1));
   perform pg_temp.eq('overview: live solar is the slave alone', (ov->'state'->'live'->>'pv')::numeric, 3000::numeric);
