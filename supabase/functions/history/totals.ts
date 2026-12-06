@@ -48,6 +48,32 @@ export function gridScale(res: { data: unknown; error: { message: string } | nul
   return { gridMul: Number(res.data ?? 1) || 1, gridErr: undefined, wait: res.data == null };
 }
 
+/**
+ * The grid multiplier by date from q_grid_scales (SOLAR-790 item 7): [{from, scale}], oldest first,
+ * the last part today's (q_grid_feed_scale, as gridScale reads it). A day takes the part it falls
+ * in (before the first: the first). A month row takes its days' scales averaged: in the month an
+ * inverter came, the brand's month total mixes both counts. A failed lookup gives 1 everywhere.
+ */
+export function gridScales(res: { data: unknown; error: { message: string } | null }) {
+  if (res.error) return { atDay: (_: string) => 1, atMonth: (_y: number, _m: number) => 1, gridErr: `q_grid_scales: ${res.error.message}`, wait: false };
+  const parts = (Array.isArray(res.data) ? res.data : []) as { from: string | null; scale: number | null }[];
+  const last = parts.at(-1);
+  const wait = !last || last.scale == null;
+  const scales = parts.map((p, i) => ({ from: p.from ?? "", scale: i === parts.length - 1 ? gridScale({ data: p.scale, error: null }).gridMul : Number(p.scale) || 1 }));
+  const atDay = (day: string) => {
+    let s = scales[0]?.scale ?? 1;
+    for (const p of scales) if (p.from <= day) s = p.scale;
+    return s;
+  };
+  const atMonth = (y: number, m: number) => {
+    const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    let sum = 0;
+    for (let d = 1; d <= n; d++) sum += atDay(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    return sum / n;
+  };
+  return { atDay, atMonth, gridErr: undefined, wait };
+}
+
 function localParts(tz: string, d = new Date()) {
   const s = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
   const [y, m, day] = s.split("-").map(Number);
@@ -64,7 +90,8 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   const h = brandOf(s.login.brand).history;
   // the brand counts grid only on CT-bearing inverters (the slave has none): scale it up so
   // these rows share the live grid tile's convention
-  const { gridMul, gridErr, wait } = gridScale(await db.rpc("q_grid_feed_scale", { p_plant: s.plant }));
+  // by date: a plant that added an inverter keeps its older totals at the scale it had then
+  const { atDay, atMonth, gridErr, wait } = gridScales(await db.rpc("q_grid_scales", { p_plant: s.plant }));
   if (wait) return { result: "wait", note: "no reading yet: which inverter counts the grid is not known" };
   if (gridErr) noteError("grid_scale_failed", new Error(gridErr), { plant: s.plant, hourly: true });
   const now = localParts(s.timezone);
@@ -74,7 +101,7 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   const months: Record<string, number> = {};
   let answered = 0;   // calls the brand answered this step
   const dayRows = async (yr: number, mo: number) => {
-    const got = (await h.monthRows(s.login, s.vendor_plant_id, yr, mo, gridMul)).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.time)));
+    const got = (await h.monthRows(s.login, s.vendor_plant_id, yr, mo, atDay)).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.time)));
     for (const r of got) {
       rows.push({ plant_id: s.plant, bucket: "day", period: r.time, pv_kwh: r.pv, load_kwh: r.load, imp_kwh: r.imp,
         exp_kwh: r.exp, chg_kwh: r.chg, dischg_kwh: r.dischg, synced_at: syncedAt });
@@ -101,7 +128,7 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
     const lastYear = s.full ? now.y - MAX_YEARS_BACK : now.m === 1 ? now.y - 1 : now.y;
     for (let yr = now.y; yr >= lastYear; yr--) {
       calls++;
-      const got = (await h.yearRows(s.login, s.vendor_plant_id, yr, gridMul).then((x) => { answered++; return x; }))
+      const got = (await h.yearRows(s.login, s.vendor_plant_id, yr, (t) => atMonth(yr, Number(t))).then((x) => { answered++; return x; }))
         .filter((r) => (r.pv ?? 0) > 0 || (r.load ?? 0) > 0 || (r.imp ?? 0) > 0 || (r.exp ?? 0) > 0);
       if (!got.length) { if (foundAny) break; continue; }
       foundAny = true;
@@ -132,7 +159,7 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
     for (const [i, ym] of plan.months.entries()) {
       const n = await dayRows(Number(ym.slice(0, 4)), Number(ym.slice(5, 7))).catch(async (e) => {
         if (stopsStep(e)) throw e;
-        if (answered === 0) await h.yearRows(s.login, s.vendor_plant_id, now.y, gridMul).then(() => { answered++; }, (e2) => { throw stopsStep(e2) ? e2 : e; });
+        if (answered === 0) await h.yearRows(s.login, s.vendor_plant_id, now.y).then(() => { answered++; }, (e2) => { throw stopsStep(e2) ? e2 : e; });
         refused.push({ ym, e });
         return 0;
       });
