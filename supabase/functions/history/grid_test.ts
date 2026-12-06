@@ -26,8 +26,10 @@ Deno.test("SOLAR-788 a grid scale not known yet (no reading from a parallel plan
 import { gridScales } from "./totals.ts";
 import { rowsFromEnergy } from "../_shared/brands/sunsynk/plantfeed.ts";
 
+const res = (parts: unknown[], now: number | null = 2) => ({ data: { parts, now }, error: null });
+
 Deno.test("a slave added on 11 Mar 2025: days and months before keep x1, after x2, March mixed", () => {
-  const g = gridScales({ data: [{ from: "2024-01-05", scale: 1 }, { from: "2025-03-11", scale: 2 }], error: null });
+  const g = gridScales(res([{ from: "2024-01-05", scale: 1 }, { from: "2025-03-11", scale: 2 }]));
   eq(g.wait, false, "known");
   eq(g.atDay("2023-06-01"), 1, "before the first part: the first");
   eq(g.atDay("2025-03-10"), 1, "the day before");
@@ -40,12 +42,26 @@ Deno.test("a slave added on 11 Mar 2025: days and months before keep x1, after x
   eq(rows[1].imp, 20, "row after");
 });
 
-Deno.test("one part (no change): today's scale everywhere, as before; null waits; a failure gives 1", () => {
-  const g = gridScales({ data: [{ from: "2025-01-01", scale: 2 }], error: null });
+Deno.test("the month under way averages its days to today only", () => {
+  const g = gridScales(res([{ from: "2024-01-05", scale: 1 }, { from: "2026-12-05", scale: 2 }]), "2026-12-06");
+  eq(g.atMonth(2026, 12), (4 * 1 + 2 * 2) / 6, "1-6 Dec: 4 days x1, 2 days x2");
+  eq(g.atMonth(2026, 11), 1, "a finished month: all its days");
+});
+
+Deno.test("a dated change is kept when today's scale says otherwise; now only decides the wait", () => {
+  // a slave that stopped reading but stays listed: q_grid_feed_scale still says x2, the spans x1 from 3 Dec
+  const g = gridScales(res([{ from: "2024-01-05", scale: 1 }, { from: "2025-03-11", scale: 2 }, { from: "2026-12-03", scale: 1 }], 2));
+  eq(g.atDay("2025-01-01"), 1, "before the slave");
+  eq(g.atDay("2025-06-01"), 2, "with the slave");
+  eq(g.atDay("2026-12-04"), 1, "after it stopped");
+});
+
+Deno.test("one part (no change): its scale everywhere, as before; null now waits; a failure gives 1", () => {
+  const g = gridScales(res([{ from: "2025-01-01", scale: 2 }]));
   eq(g.atDay("2019-01-01"), 2, "old year");
   eq(g.atMonth(2019, 5), 2, "old month");
-  eq(gridScales({ data: [{ from: null, scale: null }], error: null }).wait, true, "not known: wait");
-  eq(gridScales({ data: [{ from: "2024-01-01", scale: 1 }, { from: "2025-01-01", scale: null }], error: null }).wait, true, "today's not known: wait");
+  eq(gridScales(res([{ from: null, scale: 1 }], null)).wait, true, "not known: wait");
+  eq(gridScales(res([{ from: "2024-01-01", scale: 1 }, { from: "2025-01-01", scale: 2 }], null)).wait, true, "today's not known: wait");
   const f = gridScales({ data: null, error: { message: "timeout" } });
   eq(f.wait, false, "a failed lookup still writes");
   eq(f.atDay("2025-01-01"), 1, "x1");

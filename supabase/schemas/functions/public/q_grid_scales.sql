@@ -4,10 +4,12 @@ CREATE OR REPLACE FUNCTION public.q_grid_scales(p_plant bigint)
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- [{from, scale}] by plant-local date, oldest first; the last part's scale is q_grid_feed_scale's
-  -- (null while it does not know). A part's scale: its inverters over those of them with a CT (an
-  -- inverter's newest grid import counter above 0, as q_grid_feed_scale tells one), 1 with none.
+  -- {parts: [{from, scale}] by plant-local date, oldest first, now: q_grid_feed_scale (null while it
+  -- does not know)}. A part's scale: its inverters over those of them with a CT (an inverter's newest
+  -- grid import counter above 0, as q_grid_feed_scale tells one), 1 with none. A day no span covers
+  -- starts no part. No span at all: one part, now's scale (1 while now is null).
   with tz as (select plants.tz(p_plant) as z),
+  f as (select public.q_grid_feed_scale(p_plant) as s),
   sp as (
     select s.sn, (to_timestamp(s.from_ts) at time zone tz.z)::date as d0,
            (to_timestamp(s.last_ts + 2 * 86400) at time zone tz.z)::date as d1
@@ -27,11 +29,11 @@ AS $function$
      group by e.d
   ),
   -- a part only where the scale changes
-  ch as (select p.d, p.scale, lag(p.scale) over (order by p.d) as prev from part p),
-  kept as (select c.d, c.scale, row_number() over (order by c.d desc) as back from ch c where c.prev is distinct from c.scale)
-  select coalesce(jsonb_agg(jsonb_build_object('from', k.d,
-                    'scale', case when k.back = 1 then to_jsonb(public.q_grid_feed_scale(p_plant)) else to_jsonb(k.scale) end)
-                  order by k.d),
-                  jsonb_build_array(jsonb_build_object('from', null, 'scale', to_jsonb(public.q_grid_feed_scale(p_plant)))))
-    from kept k
+  ch as (select p.d, p.scale, lag(p.scale) over (order by p.d) as prev from part p)
+  select jsonb_build_object(
+           'parts', coalesce((select jsonb_agg(jsonb_build_object('from', c.d, 'scale', c.scale) order by c.d)
+                                from ch c where c.prev is distinct from c.scale),
+                             jsonb_build_array(jsonb_build_object('from', null, 'scale', coalesce(f.s, 1)))),
+           'now', f.s)
+    from f
 $function$;

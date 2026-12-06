@@ -26,7 +26,12 @@ declare
   d1 bigint := public.day_start_epoch_tz(p_day + 1, plants.tz(p_plant));
   d7 bigint := public.day_start_epoch_tz(p_day - 6, plants.tz(p_plant));
   pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = p_plant), 'discharging') = 'discharging';
-  scale double precision := public.q_grid_feed_scale(p_plant);
+  -- the grid scale of p_day's inverters (SOLAR-790 item 7): its part, before the first the first
+  scale double precision := (select (e.v->>'scale')::double precision
+                               from jsonb_array_elements(public.q_grid_scales(p_plant)->'parts') with ordinality e(v, i)
+                              order by coalesce((e.v->>'from')::date <= p_day, false) desc,
+                                       case when (e.v->>'from')::date <= p_day then e.i end desc nulls last, e.i
+                              limit 1);
   n int;
 begin
   if (select i.brand from plants.plant_info i where i.id = p_plant) = 'mock' then return 0; end if;

@@ -49,26 +49,27 @@ export function gridScale(res: { data: unknown; error: { message: string } | nul
 }
 
 /**
- * The grid multiplier by date from q_grid_scales (SOLAR-790 item 7): [{from, scale}], oldest first,
- * the last part today's (q_grid_feed_scale, as gridScale reads it). A day takes the part it falls
- * in (before the first: the first). A month row takes its days' scales averaged: in the month an
+ * The grid multiplier by date from q_grid_scales (SOLAR-790 item 7): {parts: [{from, scale}], oldest
+ * first, from the inverters' spans; now: q_grid_feed_scale, read as gridScale reads it, only to wait
+ * (SOLAR-788)}. A day takes the part it falls in (before the first: the first). A month row takes
+ * its days' scales averaged, to `today` (plant-local) in the month under way: in the month an
  * inverter came, the brand's month total mixes both counts. A failed lookup gives 1 everywhere.
  */
-export function gridScales(res: { data: unknown; error: { message: string } | null }) {
+export function gridScales(res: { data: unknown; error: { message: string } | null }, today = "9999-12-31") {
   if (res.error) return { atDay: (_: string) => 1, atMonth: (_y: number, _m: number) => 1, gridErr: `q_grid_scales: ${res.error.message}`, wait: false };
-  const parts = (Array.isArray(res.data) ? res.data : []) as { from: string | null; scale: number | null }[];
-  const last = parts.at(-1);
-  const wait = !last || last.scale == null;
-  const scales = parts.map((p, i) => ({ from: p.from ?? "", scale: i === parts.length - 1 ? gridScale({ data: p.scale, error: null }).gridMul : Number(p.scale) || 1 }));
+  const got = (res.data ?? {}) as { parts?: { from: string | null; scale: number | null }[]; now?: number | null };
+  const wait = gridScale({ data: got.now ?? null, error: null }).wait;
+  const scales = (got.parts ?? []).map((p) => ({ from: p.from ?? "", scale: Number(p.scale) || 1 }));
   const atDay = (day: string) => {
     let s = scales[0]?.scale ?? 1;
     for (const p of scales) if (p.from <= day) s = p.scale;
     return s;
   };
   const atMonth = (y: number, m: number) => {
-    const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const ym = `${y}-${String(m).padStart(2, "0")}`;
+    const n = ym === today.slice(0, 7) ? Number(today.slice(8, 10)) : new Date(Date.UTC(y, m, 0)).getUTCDate();
     let sum = 0;
-    for (let d = 1; d <= n; d++) sum += atDay(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    for (let d = 1; d <= n; d++) sum += atDay(`${ym}-${String(d).padStart(2, "0")}`);
     return sum / n;
   };
   return { atDay, atMonth, gridErr: undefined, wait };
@@ -91,10 +92,11 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   // the brand counts grid only on CT-bearing inverters (the slave has none): scale it up so
   // these rows share the live grid tile's convention
   // by date: a plant that added an inverter keeps its older totals at the scale it had then
-  const { atDay, atMonth, gridErr, wait } = gridScales(await db.rpc("q_grid_scales", { p_plant: s.plant }));
+  const now = localParts(s.timezone);
+  const { atDay, atMonth, gridErr, wait } = gridScales(await db.rpc("q_grid_scales", { p_plant: s.plant }),
+    `${ymKey(now.y, now.m)}-${String(now.day).padStart(2, "0")}`);
   if (wait) return { result: "wait", note: "no reading yet: which inverter counts the grid is not known" };
   if (gridErr) noteError("grid_scale_failed", new Error(gridErr), { plant: s.plant, hourly: true });
-  const now = localParts(s.timezone);
   const syncedAt = new Date().toISOString();
   const rows: any[] = [];
   // each month whose days were asked, with the days that came back (history.month_held)
