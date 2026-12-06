@@ -398,8 +398,9 @@ test('the week ends soon: choose a plan to keep your readings, notice and email 
   eq([m.subject, m.parts[0].lead], [n.title, n.body]);
 });
 test('a plant that had its week elsewhere: Plan needed, label, pick and refusal (SOLAR-775)', () => {
-  const p = plant(1, { trial_used_elsewhere: true });
-  eq(['none', 'trialing', 'active'].map(state => A().plantTag(weekOver({ state }), p)), ['Plan needed', 'Plan needed', 'Locked']);
+  // week_used_elsewhere is the server's (screen_state, SOLAR-820): true before and in the week
+  eq(['none', 'trialing', 'active'].map(state => A().plantTag(weekOver({ state }), plant(1, { trial_used_elsewhere: true, week_used_elsewhere: state !== 'active' }))),
+    ['Plan needed', 'Plan needed', 'Locked']);
   eq(A().choosePlants(weekOver({ state: 'trialing', trial_places: 5 })).usedElsewhere, 'Plan needed');
   eq(A().refused('plant 1 already had its free week'), 'A plant you ticked needs a plan. Untick it.');
   eq(readFileSync(new URL('public/tabs.jsx', root), 'utf8').includes("tag === AT.planNeeded ?"), true);
@@ -578,6 +579,16 @@ test('pay flow words: refusals, paid, closed (SOLAR-644 §6)', () => {
   eq(T().paidText({ kind: 'renewal', plan_name: 'Home', changed: true }), 'Payment received. Home is now your plan.');
   eq(T().paidText({ kind: 'purchase', plan_name: 'Home' }), 'Payment received.');
   eq(T().pay.void, 'Payment not completed.');
+});
+
+// SOLAR-820: the pick's places and which plants may start are the server's, whatever the state says
+test('the pick reads choose_places and may_start as sent (SOLAR-820)', () => {
+  const w = acct({ state: 'trialing', trial_places: 5, places: 0, choose_places: 3 });
+  eq([A().choosePlants(w).note, A().choosePlants(w).tooMany], ['The free week reads up to 3 plants.', 'That is more than 3 plants. Untick one.']);
+  const p = acct({ places: 2, choose_places: 4 });
+  eq(A().choosePlants(p).tooMany, 'That is more than 4 plants. Untick one.');
+  eq(ctx.mayPick(acct({ places: 2, open: 2, free_places: 2, plants: [plant(1, { may_start: false })] }), true), false);
+  eq(ctx.linkPick(acct({ state: 'trialing', trial_places: 5, free_places: 5, plants: [plant(1, { trial_used_elsewhere: true, may_start: true })] }), [1]), { on: [1], pick: [] });
 });
 
 let failed = 0;

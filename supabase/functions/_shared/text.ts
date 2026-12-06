@@ -12,7 +12,9 @@
 export type Iso = string;
 export type PlantState = {
   plant: number; name: string | null; chosen: boolean; locked: boolean; read_now: boolean;
-  needs_reconnect: boolean; trial_used_elsewhere: boolean; delete_at: Iso | null; purged: boolean; deleting: boolean;
+  needs_reconnect: boolean; trial_used_elsewhere: boolean;
+  /** The server's (screen_state, SOLAR-820): a free week used on another account matters now; may be turned on. */
+  week_used_elsewhere?: boolean; may_start?: boolean; delete_at: Iso | null; purged: boolean; deleting: boolean;
   kept_elsewhere: boolean; payment_hold: boolean; drop_at_period_end: boolean; logins: string[]; gone_logins: string[]; claimed: boolean; shared: boolean;
 };
 export type PriceRow = {
@@ -51,7 +53,9 @@ export type AccountState = {
   plan_link?: { plan: string; plan_name: string; places: number; months: number; by: Iso } | null; plan_link_over?: boolean;
   /** Ended on a free plan (a grant ended last). */
   grant_ended?: boolean;
-  retention_days: number; trial_places: number; trial_ends_soon: boolean; cancel_soon: boolean;
+  retention_days: number; trial_places: number;
+  /** The places a pick of the plants read now fills: the free week's, else the plan's (screen_state, SOLAR-820). */
+  choose_places?: number; trial_ends_soon: boolean; cancel_soon: boolean;
   if_cancelled_delete_at: Iso | null; history_kept_until: Iso | null; history_purged: boolean;
   /** When the state was read. */
   at?: Iso;
@@ -436,7 +440,7 @@ export const keepPick = (s: AccountState, planName: string, places: number) => (
 /** The free week, before it starts: up to its places. */
 export const weekPick = (s: AccountState) => ({
   title: "Choose plants",
-  note: `The free week reads up to ${forms(s.trial_places, { one: "1 plant", many: "{n} plants" })}.`,
+  note: `The free week reads up to ${forms(s.choose_places ?? s.trial_places, { one: "1 plant", many: "{n} plants" })}.`,
   button: "Start free week",
 });
 
@@ -450,9 +454,9 @@ export const planNeeded = "Plan needed";
 export const choosePlants = (s: AccountState) => ({
   title: "Choose plants",
   note: s.state === "trialing" || s.state === "none"
-    ? `The free week reads up to ${forms(s.trial_places, { one: "1 plant", many: "{n} plants" })}.`
-    : `${planTitle(s)} reads ${forms(s.places, { one: "1 plant", many: "{n} plants" })}.`,
-  tooMany: `That is more than ${forms(s.state === "trialing" || s.state === "none" ? s.trial_places : s.places, { one: "1 plant", many: "{n} plants" })}. Untick one.`,
+    ? `The free week reads up to ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}.`
+    : `${planTitle(s)} reads ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}.`,
+  tooMany: `That is more than ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}. Untick one.`,
   usedElsewhere: planNeeded,
   button: "Save",
   more: "Need more plants? See plans.",
@@ -495,7 +499,7 @@ function stopConfirm(going: PlantState[], coming: PlantState[], inNames: string)
 /** A plant's word on the Plants page. A refused login: the header's words, not a button's (SOLAR-697). */
 export const plantTag = (s: AccountState, p: PlantState): string | null =>
   p.deleting ? deletingWord : p.needs_reconnect ? "Sign-in stopped" : p.chosen && p.read_now ? null : p.chosen ? (s.state === "ended" ? "Not read" : null)
-    : p.trial_used_elsewhere && (s.state === "trialing" || s.state === "none") ? planNeeded : "Locked";
+    : p.week_used_elsewhere ? planNeeded : "Locked";
 /** A plant's "kept until", only when it has a delete date. */
 export const plantKept = (s: AccountState, p: PlantState) =>
   p.delete_at && !p.purged && p.chosen && new Date(p.delete_at) > new Date(s.at ?? Date.now()) ? `History kept until ${day(s, p.delete_at)}`
