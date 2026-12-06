@@ -12,13 +12,16 @@ AS $function$
   f as (select public.q_grid_feed_scale(p_plant) as s),
   -- a span counts from the first start within the 2 days before it that no span already covered:
   -- inverters linked together, or back after a plant-wide gap, often first read hours apart, and
-  -- that is no change of set (a slave added while the plant reads keeps its own start)
+  -- that is no change of set (a slave added while the plant reads, or new after a gap, keeps its own start)
   s0 as (select s.sn, s.from_ts, s.last_ts from plants.inverter_spans s where s.plant_id = p_plant),
   sp as (
     select s.sn, (to_timestamp(coalesce(
              (select min(o.from_ts) from s0 o
                where o.from_ts between s.from_ts - 2 * 86400 and s.from_ts
-                 and not exists (select 1 from s0 c where c.from_ts < o.from_ts and c.last_ts + 2 * 86400 >= o.from_ts)),
+                 and not exists (select 1 from s0 c where c.from_ts < o.from_ts and c.last_ts + 2 * 86400 >= o.from_ts)
+                 -- after a gap only an inverter the plant had before comes back early; a new one keeps its start
+                 and (o.from_ts = (select min(f.from_ts) from s0 f)
+                      or exists (select 1 from s0 b where b.sn = s.sn and b.from_ts < o.from_ts))),
              s.from_ts)) at time zone tz.z)::date as d0,
            (to_timestamp(s.last_ts + 2 * 86400) at time zone tz.z)::date as d1
       from s0 s, tz

@@ -23,16 +23,16 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id between ${P0} and ${P0 + 20};
-    delete from public.strings where plant_id between ${P0} and ${P0 + 20};
-    delete from private.inverters where plant_id between ${P0} and ${P0 + 20};
-    delete from public.plant_config where plant_id between ${P0} and ${P0 + 20};
-    delete from public.plant_energy where plant_id between ${P0} and ${P0 + 20};
-    delete from history.month_fetches where plant_id between ${P0} and ${P0 + 20};
-    delete from plants.inverter_5m where plant_id between ${P0} and ${P0 + 20};
-    delete from plants.string_5m where plant_id between ${P0} and ${P0 + 20};
-    delete from plants.plant_5m where plant_id between ${P0} and ${P0 + 20};
-    delete from plants.inverter_spans where plant_id between ${P0} and ${P0 + 20};
+    delete from public.readings where plant_id between ${P0} and ${P0 + 21};
+    delete from public.strings where plant_id between ${P0} and ${P0 + 21};
+    delete from private.inverters where plant_id between ${P0} and ${P0 + 21};
+    delete from public.plant_config where plant_id between ${P0} and ${P0 + 21};
+    delete from public.plant_energy where plant_id between ${P0} and ${P0 + 21};
+    delete from history.month_fetches where plant_id between ${P0} and ${P0 + 21};
+    delete from plants.inverter_5m where plant_id between ${P0} and ${P0 + 21};
+    delete from plants.string_5m where plant_id between ${P0} and ${P0 + 21};
+    delete from plants.plant_5m where plant_id between ${P0} and ${P0 + 21};
+    delete from plants.inverter_spans where plant_id between ${P0} and ${P0 + 21};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -194,6 +194,15 @@ must(sql(`set session_replication_role = replica;
     (${GF}, 'gfm', ${now - 3600}, ${now - 120});`), 'stagger setup');
 check(JSON.stringify(parts(GLK)) === JSON.stringify([{ from: '2025-05-01', scale: 2 }]), `first reads 4 min apart across midnight: ${JSON.stringify(parts(GLK))} (want x2 from 2025-05-01)`);
 check(JSON.stringify(parts(GH)) === JSON.stringify([{ from: '2024-01-05', scale: 2 }]), `quiet 10 min apart across midnight, a gap, back 4 min apart across midnight: ${JSON.stringify(parts(GH))} (want x2 throughout)`);
+const GI = P0 + 21;
+must(sql(`set session_replication_role = replica;
+  insert into private.inverters (sn, plant_id) values ('gim', ${GI}), ('gin', ${GI});
+  insert into public.readings (plant_id, sn, ts, carried, grid_import_total_kwh) values (${GI}, 'gim', ${now - 120}, false, 900), (${GI}, 'gin', ${now - 120}, false, 0);
+  insert into plants.inverter_spans (plant_id, sn, from_ts, last_ts) values
+    (${GI}, 'gim', ${at('2024-01-05', '12:00')}, ${at('2024-06-01', '12:00')}), (${GI}, 'gim', ${at('2024-06-06', '23:58')}, ${now - 120}),
+    (${GI}, 'gin', ${at('2024-06-07', '00:02')}, ${now - 120});`), 'new slave after a gap setup');
+check(JSON.stringify(parts(GI)) === JSON.stringify([{ from: '2024-01-05', scale: 1 }, { from: '2024-06-07', scale: 2 }]),
+  `a new slave the day after the plant came back: ${JSON.stringify(parts(GI))} (want x1, x2 from 2024-06-07)`);
 check(scales(GF).now === null, `second inverter not read yet: now ${scales(GF).now} (want null)`);
 // the day check's scale: the line of plants.day_check, run for a day
 const dcLine = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/plants/day_check.sql'), 'utf8')
