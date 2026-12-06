@@ -56,7 +56,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 46 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 49 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -65,7 +65,8 @@ const clean = () => {
     delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
     delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
     delete from plants.day_checks where plant_id in (${ids}); delete from plants.inverter_holds where plant_id in (${ids}); delete from plants.inverter_spans where plant_id in (${ids});
-    delete from private.job_checks where name in (${PLANTS.map((p) => `'reading:${p}'`).join(',')});
+    delete from private.nightly_plants where plant_id in (${ids});
+    delete from private.job_checks where name in (${PLANTS.map((p) => `'reading:${p}','nightly:${p}'`).join(',')});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -651,6 +652,31 @@ const dayCheck = (plant) => {
   build(P + 45, H, H + 601);
   const p = pblocks(P + 45).find((x) => x.ts === H) || {};
   check(p.covered_s === 300, '45. an inverter removed over 2 days before does not stop the plant counting', p.covered_s);
+}
+
+// 46. the nightly, one plant per call (SOLAR-829): two plants with readings an hour and a half ago are
+// rebuilt and marked done; a third, marked tried tonight by a call that was cut off, is left alone
+// and shows as failing on the admin page; one that failed last night and finishes tonight is cleared and
+// stays cleared; a second call finds nothing to do
+{
+  const now = Math.floor(Date.now() / 1000), r0 = now - 5400 - (now % 60);
+  made.push(...must(sql(`select t || '_d' || to_char(d, 'YYYYMMDD') from (select (now() at time zone 'UTC')::date + g as d from generate_series(-2, 1) g) x,
+    unnest(array['strings', 'readings']) t where private.ensure_day_partition(t, d)`), 'today\'s tables').split('\n').filter(Boolean));
+  for (const k of [46, 47, 48]) {
+    putReadings(Array.from({ length: 11 }, (_, i) => rd(P + k, `b790s${k}`, r0 + i * 60, { pv_w: 600 })));
+    must(sql(spans(P + k)), 'spans');
+  }
+  must(sql(`insert into private.nightly_plants (night, plant_id, tried_at) values ((now() at time zone 'UTC')::date, ${P + 48}, now() - interval '10 minutes'), ((now() at time zone 'UTC')::date - 1, ${P + 47}, now() - interval '1 day')`), 'tried');
+  must(sql('call plants.blocks_nightly()'), 'nightly');
+  const st = () => must(sql(`select string_agg(n.plant_id - ${P} || ':' || (n.done_at is not null) || ':' ||
+      (select count(*) from plants.inverter_5m b where b.plant_id = n.plant_id), ' ' order by n.plant_id)
+    from private.nightly_plants n where n.night = (now() at time zone 'UTC')::date and n.plant_id in (${P + 46}, ${P + 47}, ${P + 48})`), 'state');
+  const first = st();
+  must(sql('call plants.blocks_nightly()'), 'nightly again');
+  const flags = must(sql(`select string_agg(name || '=' || failing, ' ' order by name) from private.job_checks
+    where name in ('nightly:${P + 46}', 'nightly:${P + 47}', 'nightly:${P + 48}')`), 'flags');
+  check(/^46:true:[1-9]\d* 47:true:[1-9]\d* 48:false:0$/.test(first) && st() === first && flags === `nightly:${P + 47}=false nightly:${P + 48}=true`,
+    '46. the nightly: each plant rebuilt and marked done, one cut off tonight left alone and failing, a second call does nothing', [first, st(), flags]);
 }
 
 clean();

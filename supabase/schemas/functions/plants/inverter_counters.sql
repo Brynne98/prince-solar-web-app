@@ -1,9 +1,15 @@
 CREATE OR REPLACE FUNCTION plants.inverter_counters(p_plant bigint, p_from bigint)
  RETURNS TABLE(chg double precision, dischg double precision, life double precision[])
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO ''
+ SET plan_cache_mode TO 'force_generic_plan'
 AS $function$
+#variable_conflict use_column
+begin
+  -- SOLAR-742: plpgsql with one generic plan, so a run of builds plans it once (as a SQL function
+  -- its three lookups were planned over the 39 day tables at every call, ~25 ms a build)
+  return query
   -- SOLAR-789: the inverters' own kWh counters, summed per inverter, never netted across them
   -- (parallel inverters can charge and discharge at once; a sum of plant minutes nets that away).
   --   chg, dischg  today's battery in and out: each inverter's newest row since p_from (the plant's
@@ -49,5 +55,6 @@ AS $function$
            array[s.pv, s.ld, s.imp * coalesce(g.k, 1), s.ex * coalesce(g.k, 1), s.lc, s.lx] end
     from s
     -- grid x the CT scale (the one rule, q_grid_feed_scale), asked only when there is a lifetime grid to scale
-    left join lateral (select public.q_grid_feed_scale(p_plant) as k where s.imp is not null or s.ex is not null) g on true
+    left join lateral (select public.q_grid_feed_scale(p_plant) as k where s.imp is not null or s.ex is not null) g on true;
+end
 $function$;

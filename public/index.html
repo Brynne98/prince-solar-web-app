@@ -1050,6 +1050,8 @@
     .eq-table td { padding-left: var(--sp-md); }
     /* a sub line such as "DC side 59 °C, at 20:00" wraps in its column, not past the card (SOLAR-411) */
     .eq-table td .eq-sub { white-space: normal; }
+    /* three inverters' model names break inside a word rather than push the table past the card (SOLAR-833) */
+    .eq-table td.wrap { overflow-wrap: anywhere; }
   }
   @media (min-width: 900px) { .eq-problems { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .eq-problems > :only-child { grid-column: 1 / -1; }
