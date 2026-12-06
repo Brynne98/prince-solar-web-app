@@ -926,7 +926,7 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
 {
   const Q = P + 65;
   upTo(Q, 'b790s65', { load_w: 600 }, 61);
-  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, load_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s65', 300, 300, 50, 0, 0), (${Q}, ${H}, '', 120, 0, 20, 0, 0)`), 'stored');
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s65', 300, 300, null, 50, 0, 0), (${Q}, ${H}, '', 120, 0, 20, null, 0, 0)`), 'stored');
   feed(Q, [0, 60, 120, 180, 240].map((d) => ({ ts: H + d, pv: 600 })));
   build(Q, H - 3600, H + 300);
   const r = restOf(Q).filter((x) => x.ts === H);
