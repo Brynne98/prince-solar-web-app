@@ -77,11 +77,14 @@ Deno.test("a month the scale changes in takes its grid from its scaled days when
   const same = { bucket: "month", period: "2025-05-01", imp_kwh: 80, exp_kwh: 0 };
   g.fixMonths([month, same, ...days]);
   eq(month.imp_kwh, 200, "the days' sum, not 100 x 1.5");
-  eq(month.exp_kwh, null, "no export on any day");
+  eq(month.exp_kwh, 0, "no export figure on any day: the month's own stays");
   eq(same.imp_kwh, 80, "a month with one scale: untouched");
   const part = { bucket: "month", period: "2025-04-01", imp_kwh: 150, exp_kwh: 0 };
   g.fixMonths([part, ...days.slice(1)]);
   eq(part.imp_kwh, 150, "a day missing: the average stays");
+  const nulled = { bucket: "month", period: "2025-04-01", imp_kwh: 150, exp_kwh: 0 };
+  g.fixMonths([nulled, { ...days[0], imp_kwh: null }, ...days.slice(1)]);
+  eq(nulled.imp_kwh, 150, "a day with no import figure: the average stays");
 });
 
 Deno.test("no span yet: one part from no date, its scale everywhere", () => {

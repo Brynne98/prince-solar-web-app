@@ -190,7 +190,7 @@ must(sql(`set session_replication_role = replica;
   insert into plants.inverter_spans (plant_id, sn, from_ts, last_ts) values
     (${GLK}, 'gkm', ${at('2025-05-01', '23:58')}, ${now - 120}), (${GLK}, 'gks', ${at('2025-05-02', '00:02')}, ${now - 120}),
     (${GH}, 'ghm', ${at('2024-01-05', '12:00')}, ${at('2024-06-01', '23:55')}), (${GH}, 'ghs', ${at('2024-01-05', '12:00')}, ${at('2024-06-02', '00:05')}),
-    (${GH}, 'ghm', ${at('2024-07-01', '12:00')}, ${now - 120}), (${GH}, 'ghs', ${at('2024-07-01', '12:00')}, ${now - 120}),
+    (${GH}, 'ghm', ${at('2024-06-06', '12:00')}, ${now - 120}), (${GH}, 'ghs', ${at('2024-06-06', '12:00')}, ${now - 120}),
     (${GF}, 'gfm', ${now - 3600}, ${now - 120});`), 'stagger setup');
 check(JSON.stringify(parts(GLK)) === JSON.stringify([{ from: '2025-05-01', scale: 2 }]), `first reads 4 min apart across midnight: ${JSON.stringify(parts(GLK))} (want x2 from 2025-05-01)`);
 check(JSON.stringify(parts(GH)) === JSON.stringify([{ from: '2024-01-05', scale: 2 }]), `quiet 10 min apart across midnight, then a gap: ${JSON.stringify(parts(GH))} (want x2 throughout)`);

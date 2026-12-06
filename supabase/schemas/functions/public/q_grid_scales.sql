@@ -30,12 +30,12 @@ AS $function$
                order by k.ts desc limit 1), 0) > 0 as ct
       from (select distinct sp.sn from sp) x
   ),
-  -- an inverter's end counts only when the plant still reads 2 days on: inverters going quiet
-  -- together (an outage) end hours apart, and that is a gap, no change of set
+  -- an inverter's end counts only when another inverter reads from it to 2 days on: inverters going
+  -- quiet together (an outage) end hours apart, and that is a gap, no change of set
   edge as (
     select sp.d0 as d from sp
     union
-    select e.d1 + 1 from sp e where exists (select 1 from sp o where o.d0 <= e.d1 + 3 and o.d1 >= e.d1 + 3)
+    select e.d1 + 1 from sp e where exists (select 1 from sp o where o.d0 <= e.d1 + 1 and o.d1 >= e.d1 + 3)
   ),
   part as (
     select e.d, coalesce(count(distinct sp.sn)::double precision / nullif(count(distinct sp.sn) filter (where ct.ct), 0), 1) as scale

@@ -81,11 +81,11 @@ export function gridScales(res: { data: unknown; error: { message: string } | nu
       if (r.bucket !== "month") continue;
       const days = daysOf(r.period.slice(0, 7));
       if (days.every((d) => atDay(d) === atDay(days[0]))) continue;
-      const got = rows.filter((x) => x.bucket === "day" && x.period.startsWith(r.period.slice(0, 8)));
-      if (new Set(got.map((x) => x.period)).size !== days.length) continue;
-      const sum = (k: "imp_kwh" | "exp_kwh") => got.some((x) => x[k] != null) ? Math.round(got.reduce((a, x) => a + (x[k] ?? 0), 0) * 10) / 10 : null;
-      r.imp_kwh = sum("imp_kwh");
-      r.exp_kwh = sum("exp_kwh");
+      // each field on its own, only when every day up to today has a figure for it
+      for (const k of ["imp_kwh", "exp_kwh"] as const) {
+        const by = new Map(rows.filter((x) => x.bucket === "day" && x[k] != null).map((x) => [x.period, x[k] as number]));
+        if (days.every((d) => by.has(d))) r[k] = Math.round(days.reduce((a, d) => a + by.get(d)!, 0) * 10) / 10;
+      }
     }
   };
   return { atDay, atMonth, fixMonths, gridErr: undefined, wait };
