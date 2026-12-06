@@ -1214,7 +1214,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
     setGridDay(null);
     fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [], offRuns: [], day: pick.date }); });
     return () => { alive = false; };
-  }, [pick.date, pick.isToday, refreshKey]);
+  }, [pick.date, pick.isToday, refreshKey, plantNow.gridKey]);
   // the band is the server's minutes only: unknown minutes are never drawn off (G2)
   const gb = gridDay && gridDay.buckets;
   // drawn once the answer is in, so a reload never shows part of the band first
@@ -1874,7 +1874,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
     fetchInverterHistory(day, refreshKey).then(r => { if (alive) setHist({ day, rows: r.inverters }); }).catch(() => {});
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
-  }, [refreshKey, plantDayNow()]);
+  }, [refreshKey, plantDayNow(), plantNow.gridKey]);
   // Simple or Detailed is this viewer's own choice, kept across visits
   const [view, setView] = React.useState(() => { try { return localStorage.getItem('synsynk.eqView') === 'detailed' ? 'detailed' : 'simple'; } catch (e) { return 'simple'; } });
   const pickView = (v) => { setView(v); try { localStorage.setItem('synsynk.eqView', v); } catch (e) {} };

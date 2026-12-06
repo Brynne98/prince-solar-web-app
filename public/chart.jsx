@@ -368,7 +368,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
     if (kind === 'ac') fetchGridToday(refreshKey, isToday ? null : date)
       .then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
-  }, [kind, date, isToday, refreshKey]);
+  }, [kind, date, isToday, refreshKey, plantNow.gridKey]);
 
   const isTemp = kind === 'temp';
   const fKey = kind === 'output' ? ['fmin', 'fmax'] : ['gmin', 'gmax'];
