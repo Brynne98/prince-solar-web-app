@@ -494,7 +494,10 @@ begin
   s := pg_temp.st(p, t);
   perform pg_temp.ok('R4 refused: Sign-in stopped', plants.login_word(l, pg_temp.at(t)) = 'needs_reconnect');
   perform pg_temp.ok('R3 every login refused: Login refused', s->>'reason' = 'login_refused', s->>'reason');
-  -- reconnected: until the first good reading
+  -- reconnected: until the first good reading. The reading above (an hour before noon) and its
+  -- blocks go, so the check holds at any time of day (before 11:00 local it lies after the reconnect)
+  delete from public.readings where plant_id = p;
+  delete from plants.inverter_5m where plant_id = p;
   update plants.logins set status = 'ok', last_try = 'ok', last_ok_at = now() where id = l;
   perform pg_temp.ok('R4 just reconnected: Reconnected', plants.login_word(l) = 'reconnected');
   -- (a raw reading: SOLAR-790 plan 3b)
@@ -1582,6 +1585,12 @@ do $$
 declare p bigint; t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb; did bigint; c uuid;
         w text; r text; n int := 0;
 begin
+  -- the refill's minutes become blocks (SOLAR-790 plan 3b), and no block is built for time still to
+  -- come (plants.blocks_build): before 08:30 local they cannot count yet
+  if extract(epoch from now())::bigint < d0 + 8 * 3600 + 1800 then
+    raise warning 'skip  SOLAR-735: its refill minutes (to 08:30 local) are still to come';
+    return;
+  end if;
   foreach w in array array['check:ok', 'import:ok', 'check:throttled'] loop
     n := n + 1; r := split_part(w, ':', 2); w := split_part(w, ':', 1);
     p := pg_temp.plant('99073500' || n);
@@ -1618,6 +1627,11 @@ do $$
 declare p bigint := pg_temp.plant('990737001'); d0 bigint := (select d0 from tz); y bigint := d0 - 86400; t bigint := pg_temp.noon();
         d date := public.today_tz('Africa/Johannesburg'); r jsonb; s jsonb; i int;
 begin
+  -- today's readings run to 02:00 local, and no block is built for time still to come
+  if extract(epoch from now())::bigint < d0 + 2 * 3600 + 300 then
+    raise warning 'skip  SOLAR-737: today''s readings (to 02:00 local) are still to come';
+    return;
+  end if;
   perform pg_temp.inv(p, 'B1');
   update public.plant_config set batt_positive_means = 'charging' where plant_id = p;
   -- yesterday 00:00-00:59: +2000 W raw, the charge steady (no vote): 2 kWh charged as the plant is set
