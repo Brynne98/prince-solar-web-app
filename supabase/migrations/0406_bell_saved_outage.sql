@@ -2,7 +2,7 @@
 -- outage start again (private.grid_notice_data -> outage_start, a day of grid minutes a read). Now
 -- email_plant_apply saves since and from on both notices when it sends them (Grid off did already),
 -- and the bell shows the saved data. The notices already sent get theirs once, here.
--- Going back: email_plant_apply and api_alerts as 0389 / 0283 left them, grid_notice_data as 0389.
+-- Going back: email_plant_apply and api_alerts as 0389 / 0283 left them.
 
 begin;
 set local lock_timeout = '5s';
@@ -10,13 +10,16 @@ set local lock_timeout = '5s';
 -- that began before waits out (its plant row locked), the next runs the new email_plant_apply. About
 -- 13 notices on production (~0.5 s each): steps wait a few seconds and catch up.
 -- The notices too, so the fill below can't deadlock with Mark all as read (it waits these seconds).
--- Both without waiting, let go together and tried again: an alert step locks plant_alert_state then
+-- All without waiting, let go together and tried again: an alert step locks plant_alert_state then
 -- writes email_queue, the sweep writes email_queue then locks plant_alert_state rows, so waiting for
--- either while holding the other can deadlock.
+-- either while holding the other can deadlock. The tables the fill reads (outage_start, grid_minutes)
+-- first, so a new day table or a dropped one can't make it wait while it holds the two.
 do $$
 begin
-  for i in 1..100 loop
+  for i in 1..300 loop
     begin
+      lock table public.readings, public.readings_5m, public.inverter_history, public.inverter_history_5m,
+                 plants.now, plants.settings in access share mode nowait;
       lock table private.plant_alert_state in exclusive mode nowait;
       lock table public.email_queue in share row exclusive mode nowait;
       return;
@@ -24,7 +27,7 @@ begin
       perform pg_sleep(0.1);
     end;
   end loop;
-  raise exception '0406: plant_alert_state and email_queue busy for 10 s, run it again';
+  raise exception '0406: tables busy for 30 s, nothing changed; run it again';
 end $$;
 
 CREATE OR REPLACE FUNCTION private.email_plant_apply(p_plant bigint, p_ts bigint, f jsonb)
@@ -268,6 +271,7 @@ update public.email_queue b
    and d.kind = 'grid_down' and d.key = b.pair_key and d.user_id = b.user_id and d.data ? 'since'
    and (b.data->'since' is distinct from d.data->'since' or b.data->'from' is distinct from d.data->'from');
 
-drop function private.grid_notice_data(bigint, text, jsonb);
+-- grid_notice_data stays: a bell call that began on the old api_alerts may still call it; the next
+-- migration drops it
 
 commit;
