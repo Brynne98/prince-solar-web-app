@@ -109,7 +109,8 @@ begin
   perform set_config('request.jwt.claims', '', true);
   perform pg_temp.eq('plant states: 2 inverters, the ghost left out', (ps->'state'->>'total')::int, 2::int);
   perform pg_temp.eq('plant states: the master 12 min silent is late (SOLAR-705 R1)', (ps->'state'->>'late')::int, 1);
-  perform pg_temp.eq('plant states: so the plant is Delayed', ps->'state'->>'status', 'delayed');
+  -- late under 15 min is still Live (SOLAR-806: Delayed from 15 min, scripts/sql/quiet-rule-tests.sql)
+  perform pg_temp.eq('plant states: so the plant is still Live', ps->'state'->>'status', 'live');
 
   -- silent since yesterday 23:00: listed and offline, adds nothing to today
   p := (select fy.p from fy);

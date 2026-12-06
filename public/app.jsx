@@ -6,7 +6,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
 import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
-import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
@@ -42,8 +42,8 @@ function useNow(ms) {
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
 
 // Header status: one word, coloured, as the server decided it (plants.now, SOLAR-705 R2, R3):
-// Live = every inverter on time; Delayed = an inverter late or not reporting; Offline = none
-// reporting; Setting up or No reading yet before the first reading; Paused when unpaid. With
+// Live; Delayed = an inverter with no new reading for 15 min; Offline = every inverter 60 min
+// (plants.quiet, SOLAR-806); what it adds (detail) and the faded watts are the server's too; Setting up or No reading yet before the first reading; Paused when unpaid. With
 // Delayed and Offline (and every refused login), the reason in its place when it says more: the sign-in stopped, the plant
 // gone from the brand, the brand down, our side failing, or the login just reconnected. Settings' login
 // line takes the same words (LOGIN_REASON in tabs.jsx; signed 2 Dec, SOLAR-697).
@@ -64,27 +64,24 @@ function plantStatus(snap, now = serverClock.now()) {
   const cut = st.reason === 'login_refused';
   // no reading yet; a stopped login still has its last answer's time (SOLAR-385)
   const none = !snap.lastReading && !cut;
-  // Offline: the age is the newest upload the server still counts (each inverter's own time),
-  // not the poller's newest row, which moves every minute while an old upload is read again;
-  // so the header no longer says Offline beside "just now" (SOLAR-707 R3)
-  const up = code === 'offline' ? Math.max(0, ...Object.values(st.inverters || {}).map(i => i.readAt ?? i.seenAt ?? 0)) : 0;
-  const last = up ? new Date(up * 1000) : snap.lastReading || snap.updated;
+  // every inverter quiet: the newest upload's own time from the server, not the poller's newest
+  // row, which moves every minute while an old upload is read again (SOLAR-707 R3, SOLAR-806)
+  const d = st.detail || {};
+  const last = d.lastAt ? new Date(d.lastAt * 1000) : snap.lastReading || snap.updated;
   const waiting = st.reason === 'reconnected';
   // the last ask failed: said on every status line, the header's and fullscreen's (SOLAR-603)
   const failed = !!snap.fetchFailed && !cut && !waiting;
-  const total = st.total || 0, off = st.notReporting || 0;
-  // Delayed with every inverter still uploading but one late: the word stays Delayed
   const status = code === 'setting_up' || code === 'no_reading' ? 'loading' : code;
   // the server gives a reason only when it says more; a refused login even while Live (SOLAR-736)
   const reason = st.reason ? REASON_WORD(st) : null;
   return {
     status, last: none ? null : last, none, waiting, old: status !== 'live' && status !== 'loading' && !none,
     tone: cut ? 'offline' : waiting ? 'loading' : failed && status === 'live' ? 'delayed' : STATUS_TONE[code] || 'loading',
-    // today's figures are not now: greyed when nothing reports or the login stopped (SOLAR-386)
-    faded: cut || code === 'offline',
+    // today's figures are not now: greyed when every reading is quiet or the login stopped (SOLAR-386, SOLAR-806)
+    faded: !!st.faded,
     word: failed ? 'Couldn’t refresh' : reason || STATUS_WORD[code] || 'No reading yet',
     named: false,
-    detail: cut || waiting || none ? null : off > 0 ? off + ' of ' + total + ' inverters not reporting' : 'updated ' + fmtAgo(last, now),
+    detail: cut || waiting || none ? null : d.notReporting > 0 ? d.notReporting + ' of ' + d.total + ' inverters not reporting' : 'updated ' + fmtAgo(last, now),
   };
 }
 
@@ -1460,7 +1457,7 @@ export function dayTurned(s) {
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
 const store = createPlantStore({
   snapshot: fetchSnapshot, day: () => fetchDay(), notifs: fetchNotifications, states: fetchPlantStates,
-  isStale, freshMs: READ_FRESH_MS,
+  isStale, sending: plantSending,
   // Week to Lifetime are finished days plus today, and the pages add today from the live reading,
   // so the rows change only when the plant's date turns and when the 04:15 sync swaps the
   // finished day in (0058): asked again then, or on a manual refresh (SOLAR-140).
@@ -1468,8 +1465,7 @@ const store = createPlantStore({
   // on its first load: its series is asked each minute until it draws (SOLAR-181, SOLAR-648).
   // A quiet plant adds nothing to ask for each minute: its chart waits for the 5th minute.
   thin: ({ snap, today }) => {
-    const sending = !!snap?.lastReading && serverClock.now() - snap.lastReading.getTime() < READ_FRESH_MS;
-    return (sending && (realPoints(today) < 2 || !!today.approx || !dayFor(today, plantNow.day))) || syncProgress(snap?.sync) != null;
+    return (plantSending(snap) && (realPoints(today) < 2 || !!today.approx || !dayFor(today, plantNow.day))) || syncProgress(snap?.sync) != null;
   },
   setDay: (day) => { plantNow.day = day; },
   emptyDay: (day) => ({ date: day, points: [], approx: false, peak: null }),

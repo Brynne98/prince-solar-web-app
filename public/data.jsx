@@ -122,9 +122,9 @@ sb.auth.onAuthStateChange((event) => {
 });
 const MIN5 = 5 * 60000;
 
-// A slave uploads every 5 min; a reading older than this is not worth asking again for each
-// minute (App's timers). Whether an inverter reports is the server's (plants.now, SOLAR-705 R1).
-export const READ_FRESH_MS = 15 * 60000;
+// The plant is sending: its readings not faded by the server (plants.now, SOLAR-806); a quiet one
+// is not asked again for each minute (App's timers).
+export const plantSending = (snap) => !!snap?.lastReading && !snap.state?.faded;
 
 // ---- /api/overview -> snapshot ---------------------------------------------
 // st: the inverter's part of the plant's answer (on_time, late, not_reporting; battery by sign)

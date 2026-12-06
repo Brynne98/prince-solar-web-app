@@ -44,7 +44,7 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
     day: async () => { asks.day++; return { date: '2026-11-29', points: [] }; },
     notifs: async () => { asks.notifs++; return { unread: 0, items: [] }; },
     states: async () => { asks.states++; return [{ id: 1, state: { status: 'live' } }]; },
-    isStale: (e) => !!e?.stale, freshMs: 15 * 60000,
+    isStale: (e) => !!e?.stale, sending: (s) => !!s?.lastReading && !s.state?.faded,
     thin: () => false, setDay() {}, emptyDay: (d) => ({ date: d, points: [] }), saved() {},
     now: env.now, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, visible: env.visible,
   };

@@ -17,7 +17,7 @@ declare
   last_ts bigint;
   inv record;
   invs jsonb := '{}'::jsonb;
-  n_inv int := 0; n_late int := 0; n_off int := 0;
+  n_inv int := 0; n_late int := 0; n_off int := 0; n_dead int := 0; last_dev bigint; q text; detail jsonb; faded boolean;
   st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
@@ -86,7 +86,7 @@ begin
               cross join lateral (
                 select max(q.f) as seen, min(q.f) as first, count(*) as k
                   from (select min(r.ts) as f from public.readings r
-                         where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 1800 and r.ts <= now_s
+                         where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 3900 and r.ts <= now_s
                            and private.device_ts(r.device_time) is not null   -- an impossible time is no upload
                          group by r.device_time) q) u
              where i.plant_id = p_plant and x.ts is not null) y
@@ -99,26 +99,31 @@ begin
         'soc', round(case when c.battery_banks = 'shared' then inv.l_first else inv.l_avg end));
     end if;
     -- the inverter's hold (the one rule, as stored: private.hold_s) and the poll's minute: an upload
-    -- seen longer ago than that is late; past 15 minutes, or 3 minutes more than that if its hold is
-    -- longer (a slow logger is late before it is offline), not reporting
+    -- seen longer ago than that is late; quiet by plants.quiet (SOLAR-806: 15 min, or 3 minutes more
+    -- than its hold if longer, then 60 min offline), not reporting
     if holds is null then
       holds := coalesce((select jsonb_object_agg(h.sn, h.hold_s) from private.hold_s(p_plant, now_s, 'live') h), '{}');
     end if;
     rh := coalesce((holds->>inv.sn)::int, 360) + 60;
-    -- one device time across the whole half hour: that upload is older than the window
-    if inv.k = 1 and inv.first <= now_s - 1740 then inv.seen := null; end if;
+    -- one device time across the whole window: that upload is older than the window (65 min, so
+    -- the rule's 60 min is seen)
+    if inv.k = 1 and inv.first <= now_s - 3840 then inv.seen := null; end if;
     age := now_s - inv.seen;
+    q := plants.quiet(coalesce(inv.seen, 0), now_s, rh);
     -- an upload already over 15 min old by its own clock when first seen is old news (R1)
-    st := case when inv.seen is null or age > greatest(900, rh + 180) or inv.seen - inv.dev > 900 then 'not_reporting'
-               when age > rh then 'late' else 'on_time' end;
+    if q is null and inv.seen - inv.dev > 900 then q := 'delayed'; end if;
+    st := case when q is not null then 'not_reporting' when age > rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
+    if q = 'offline' then n_dead := n_dead + 1; end if;
+    last_dev := greatest(last_dev, inv.dev);
     -- the grid's voltage (SOLAR-804): the first reporting inverter whose newest reading, in the last
     -- 15 min, has the grid on (public.grid_live); one not reporting may repeat an old upload
     if volt is null and st <> 'not_reporting' and inv.ts > now_s - 900 and public.grid_live(inv.gv) then
       volt := round(inv.gv);
     end if;
     if st = 'on_time' then due := least(due, inv.seen + rh + 1);
-    elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180) + 1); end if;
+    elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180) + 1);
+    elsif q = 'delayed' and inv.seen is not null then due := least(due, inv.seen + 3600 + 1); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
       -- B1 per inverter: the brand's sign, no threshold; none without a reading in 15 min
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
@@ -135,9 +140,14 @@ begin
   elsif not n.first_read then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;
-  elsif n_inv = 0 then status := case when last_ts > now_s - 900 then 'live' else 'offline' end;
-  elsif n_off = n_inv then status := 'offline';
-  elsif n_off + n_late > 0 then status := 'delayed';
+  -- SOLAR-806, plants.quiet: Offline when every inverter is quiet 60 min, Delayed when one is quiet
+  -- 15 min (a late one, under that, is still Live)
+  elsif n_inv = 0 then
+    status := coalesce(plants.quiet(coalesce(last_ts, 0), now_s), 'live');
+    if status = 'live' then due := least(due, last_ts + 901);
+    elsif status = 'delayed' then due := least(due, last_ts + 3601); end if;
+  elsif n_dead = n_inv then status := 'offline';
+  elsif n_off > 0 then status := 'delayed';
   else status := 'live';
   end if;
 
@@ -387,11 +397,19 @@ begin
    where g.plant_id = p_plant and g.to_ts > lo and g.from_ts < nxt and s.state is not null;
   if fetching then due := least(due, now_s + 60); end if;
 
+  -- SOLAR-806: what the header adds: every inverter quiet, the newest reading's own time; some, how
+  -- many of how many. The live watts fade once every reading is quiet, or the sign-in stopped.
+  if status in ('delayed', 'offline') then
+    detail := case when n_inv = 0 or n_off = n_inv then jsonb_build_object('lastAt', coalesce(last_dev, last_ts))
+                   else jsonb_build_object('notReporting', n_off, 'total', n_inv) end;
+  end if;
+  faded := (n_inv > 0 and n_off = n_inv) or (n_inv = 0 and status in ('delayed', 'offline'))
+           or reason is not distinct from 'login_refused';
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(
     'at', now_s, 'day', d, 'dayStart', lo, 'nextMidnight', nxt, 'tz', tz,
-    'status', status, 'reason', reason, 'login', login,
+    'status', status, 'reason', reason, 'login', login, 'detail', detail, 'faded', faded,
     'brand', (select b2.display_name from plants.brands b2 where b2.code = plants.brand_of(p_plant)),
     'lastTs', last_ts,
     -- L1: live watts and charge; nothing read in 2 days keeps the last sample. SOLAR-808: with the

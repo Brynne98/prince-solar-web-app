@@ -8,7 +8,7 @@ import path from 'node:path';
 import { REPO, psql } from './local-db.mjs';
 
 const FILES = ['msg-outbox-tests', 'msg-outbox-email-tests', 'msg-outbox-bulk-tests', 'alert-queue-tests', 'notify-lanes-tests',
-  'inverters-cached-tests', 'silent-inverter-tests', 'warning-tests', 'day-peak-tests', 'mail-blocked-tests',
+  'inverters-cached-tests', 'silent-inverter-tests', 'quiet-rule-tests', 'warning-tests', 'day-peak-tests', 'mail-blocked-tests',
   'messages-journey-tests', 'reports-due-tests', 'no-readings-tests'];
 
 let failed = 0;

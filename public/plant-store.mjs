@@ -108,7 +108,7 @@ export function watchRelease(clock, io) {
   return clock.on(b => { if (b.kind === 'wake' || b.fifth) check(); });
 }
 
-// io: snapshot(), day(), notifs(), states() (promises); isStale(e); freshMs;
+// io: snapshot(), day(), notifs(), states() (promises); isStale(e); sending(snap) (readings not faded);
 // thin(state) (today has no line yet:
 // ask its series each minute); setDay(day) (the plant's day, told as the page turns to it);
 // emptyDay(day) (that day's empty series, D2); saved(snap); now (the server's time), setTimeout,
@@ -182,7 +182,7 @@ export function createPlantStore(io, clock) {
       if (!behind) dayTries = 0;
       else if (dayTries < 3) { dayTries += 1; later(8000); }
       // the minute's ask found the minute before: once more 5 s later, then the next minute (R22)
-      if (w.minute && !behind && minuteMissing(live.v.lastReading, live.v.updated, io.freshMs)) later(RETRY_MS);
+      if (w.minute && !behind && minuteMissing(live.v.lastReading, live.v.updated, io.sending(live.v))) later(RETRY_MS);
       checkDay();
     } else if (failed && fails <= 3) later(10000); // a tablet waking: wifi may still be on its way
     updates.forEach(f => f(w));

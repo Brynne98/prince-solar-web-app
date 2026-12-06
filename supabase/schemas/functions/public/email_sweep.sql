@@ -117,7 +117,7 @@ begin
    where (rd.ts is not null or d.plant_id is null)
   on conflict do nothing;
 
-  -- No readings (SOLAR-772): 60 minutes with no newer upload saved, for the plant or one inverter,
+  -- No readings (SOLAR-772): 60 minutes with no newer upload saved (plants.quiet, SOLAR-806), for the plant or one inverter,
   -- the same for every upload pace. The 60 end at the last finished minute, never this run's clock:
   -- the plant's last alert step (stepped_ts), or the last good try of the login that reads it, one
   -- minute back as the mark can land in the next (a plant whose loggers answer without an upload
@@ -131,10 +131,10 @@ begin
     if exists (
       select 1 from (
         select x.plant_id from private.plant_alert_state x
-         where not x.stale and coalesce(x.new_ts, x.last_dev) <= now_s - 3540
+         where not x.stale and plants.quiet(coalesce(x.new_ts, x.last_dev), now_s + 60) = 'offline'
         union
         select i.plant_id from private.inverter_alert_state i join private.plant_alert_state x on x.plant_id = i.plant_id
-         where not i.stale and coalesce(i.new_ts, i.last_dev) <= now_s - 3540
+         where not i.stale and plants.quiet(coalesce(i.new_ts, i.last_dev), now_s + 60) = 'offline'
            and not x.stale and x.stepped_ts > now_s - 180
            and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)) q
        where exists (select 1 from billing.seats se
@@ -155,8 +155,8 @@ begin
     for r in
       select s.plant_id, s.last_dev from private.plant_alert_state s
         join unnest(rd_plant, rd_at) as t(plant, at) on t.plant = s.plant_id
-       cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w
-       where not s.stale and coalesce(s.new_ts, s.last_dev) <= w.since
+       cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w   -- plants.quiet's 60 min
+       where not s.stale and plants.quiet(coalesce(s.new_ts, s.last_dev), w.since + 3600) = 'offline'
          and not coalesce((select extract(epoch from max(private.device_ts(x.device_time)) at time zone plants.tz(s.plant_id)) > s.last_dev
                              from public.readings x where x.plant_id = s.plant_id and x.ts > w.since and x.ts > now_s - 4000
                               and private.device_ts(x.device_time) is not null), false)
@@ -183,15 +183,15 @@ begin
         join private.plant_alert_state s on s.plant_id = i.plant_id
         join unnest(rd_plant) as t(plant) on t.plant = i.plant_id
         left join plants.meta_info m on m.sn = i.sn
-       cross join lateral (select s.stepped_ts - 3600 as since) w
-       where not i.stale and coalesce(i.new_ts, i.last_dev) <= w.since
+       cross join lateral (select s.stepped_ts - 3600 as since) w   -- plants.quiet's 60 min
+       where not i.stale and plants.quiet(coalesce(i.new_ts, i.last_dev), s.stepped_ts) = 'offline'
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
          and not coalesce((select extract(epoch from max(private.device_ts(x.device_time)) at time zone plants.tz(i.plant_id)) > i.last_dev
                              from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since and x.ts > now_s - 4000
                               and private.device_ts(x.device_time) is not null), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          and not private.readings_said_elsewhere(i.plant_id)
-         and not s.stale and coalesce(s.new_ts, s.last_dev) >= s.stepped_ts - 900
+         and not s.stale and plants.quiet(coalesce(s.new_ts, s.last_dev), s.stepped_ts) is null
          and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(i.plant_id) and not bs.down

@@ -62,8 +62,8 @@ const issues = st => st.issues.map(i => i.title);
 const cases = [];
 const test = (name, fn, opts = {}) => cases.push({ name, fn, ...opts });
 const eq = (got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error('got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); };
-// an inverter the server calls not reporting
-const quiet = (st, sn) => { st.inverters[sn].state = 'not_reporting'; st.notReporting += 1; };
+// an inverter the server calls not reporting, and the count the header adds (plants.now_build's detail)
+const quiet = (st, sn) => { st.inverters[sn].state = 'not_reporting'; st.notReporting += 1; st.detail = { notReporting: st.notReporting, total: st.total }; };
 
 // ---- Inverter online or offline: the server's word (R1), shown as it is ------------------
 test('an inverter the server has on time is online, whatever SunSynk\'s flag', async () => {
@@ -94,7 +94,7 @@ test('Delayed with one not reporting: 1 of 3 not reporting', async () => {
   eq([p.status, p.word, p.detail], ['delayed', 'Delayed', '1 of 3 inverters not reporting']);
 });
 test('Offline reads Offline, greyed', async () => {
-  const s = await snap('overview-two-shared-grid', (a, i, st) => { quiet(st, 'S1'); quiet(st, 'M1'); st.status = 'offline'; st.reason = 'not_uploading'; });
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { quiet(st, 'S1'); quiet(st, 'M1'); st.status = 'offline'; st.reason = 'not_uploading'; st.faded = true; st.detail = { lastAt: a.lastTs - 7200 }; });
   const p = ctx.plantStatus(s, at(s));
   eq([p.status, p.word, p.faded], ['offline', 'Offline', true]);
 });
@@ -102,6 +102,7 @@ test('Offline dates from the last upload the server counts, not the newest row (
   const s = await snap('overview-two-shared-grid', (a, i, st) => {
     st.status = 'offline'; st.reason = 'not_uploading';
     Object.values(st.inverters).forEach((v, k) => Object.assign(v, { state: 'not_reporting', readAt: a.lastTs - 7200 - k * 60 }));
+    st.detail = { lastAt: a.lastTs - 7200 };   // the server's newest of them (plants.now_build)
   });
   const p = ctx.plantStatus(s, at(s));
   eq([p.old, p.last.getTime()], [true, (s.state.lastTs - 7200) * 1000]);
@@ -116,7 +117,7 @@ test('the brand down names the brand', async () => {
 });
 
 test('a refused login shows at once, while the readings are still fresh (SOLAR-736)', async () => {
-  const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'live'; st.reason = 'login_refused'; });
+  const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'live'; st.reason = 'login_refused'; st.faded = true; });
   const p = ctx.plantStatus(s, at(s));
   eq([p.word, p.tone, p.faded], ['Sign-in stopped', 'offline', true]);
 });

@@ -7,7 +7,7 @@
 -- SunSynk is unreachable), so quiet spells show only while other rows arrive; unknown grid
 -- minutes are skipped, as the email does; hot_email ignores the 43 °C release and 3-minute
 -- hold, so a battery hovering near 45 °C shows more runs than emails sent.
---   quiet       an inverter's newest reading over 15 min old (data.jsx READ_FRESH_MS)
+--   quiet       an inverter's newest reading over 15 min old (plants.now faded, SOLAR-806)
 --   grid_off    over 100 V nowhere among the rows with the newest device_time (0089, 0103)
 --   grid_unknown no voltage reported at all
 --   phase_down  grid present and a second or third leg under 100 V (0089)
