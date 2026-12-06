@@ -1830,7 +1830,14 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   // open, on refresh, on coming back and with the store's update every 10 minutes; the shares move slowly.
   const [health, setHealth] = React.useState(null);
   const healthAt = React.useRef(0);
-  const loadHealth = () => { healthAt.current = Date.now(); fetchStringHealth().then(setHealth).catch((e) => isStale(e) || setHealth(false)); };
+  // (the newest ask wins: an older answer landing late is dropped, SOLAR-817)
+  const healthAsked = React.useRef(0);
+  const loadHealth = () => {
+    healthAt.current = Date.now();
+    const n = ++healthAsked.current;
+    fetchStringHealth().then((h) => { if (n === healthAsked.current) setHealth(h); })
+      .catch((e) => isStale(e) || (n === healthAsked.current && setHealth(false)));
+  };
   React.useEffect(loadHealth, [refreshKey]);
   useUpdates((w) => { if (w.wake || Date.now() - healthAt.current >= 600000) loadHealth(); });
   // its state names the inverters not reporting and night as the plant's answer did: asked again
