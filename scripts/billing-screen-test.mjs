@@ -515,6 +515,11 @@ test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, neve
   eq(back2.parts[0].lead, "The money your bank took back is paid first, so we sent this back. We'll charge it again after that.");
   const wall = T().payScreen({ ...ended, had_plan: true, last_plan_name: 'Family', access_ended_at: '2026-12-01T08:00:00Z', plants: [] });
   eq([wall.button, wall.action], ['Pay', 'pay']);
+  // Billing shows the owed note in its own box: the card body says it once, not twice (SOLAR-824)
+  const owedEnded = { ...ended, had_plan: true, last_plan_name: 'Family', access_ended_at: '2026-12-01T08:00:00Z', history_kept_until: '2026-12-31T08:00:00Z' };
+  eq(/took back/.test(T().payScreen(owedEnded).body), true);
+  eq(/took back/.test(T().payScreen(owedEnded, true).body), false);
+  eq(T().payScreen(owedEnded, true).body.startsWith('Readings have stopped.'), true);
   eq(T().notices(ended).map((n) => [n.kind, n.action]), [['owed', 'pay']]);
   eq(T().accountAlert(ended, false), 'Payment due');
   eq(T().notices(unpaid({ past_due_reason: 'no_card', due_bill: back }))[0].title, 'Payment due');

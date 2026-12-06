@@ -588,7 +588,8 @@ export function removeLogin(s: AccountState, loginId: string, shared = false) {
  *  plan, never says the week ended or was used (SOLAR-775). */
 const yourPlants = (s: AccountState) => s.plants.length === 1 ? "your plant" : "your plants";
 const askPlan = (s: AccountState) => `Choose a plan to see ${yourPlants(s)}`;
-export function payScreen(s: AccountState) {
+/** owedApart: the owed note shows in its own box (Billing), so the body leaves it out (SOLAR-824). */
+export function payScreen(s: AccountState, owedApart = false) {
   const ended = s.state === "ended", over = s.grant_ended || s.had_plan;
   const title = !ended ? null
     : s.grant_ended ? "Your free plan has ended"
@@ -599,7 +600,7 @@ export function payScreen(s: AccountState) {
   const owed = owedNote(s);
   return {
     title,
-    body: [over ? "Readings have stopped." : null, owed?.text ?? keptLine(s)]
+    body: [over ? "Readings have stopped." : null, (!owedApart && owed?.text) || keptLine(s)]
       .filter(Boolean).join(" "),
     button: owed ? owed.button : "See plans",
     action: owed ? "pay" as const : "plans" as const,

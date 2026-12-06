@@ -2074,7 +2074,7 @@ function PlanSection({ acct, onPlans }) {
           : acct.state !== 'active' && !acct.owed_minor && <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>}>
         {acct.state !== 'past_due' && AT.planStatus(acct) && (!booked || acct.booked) && <div className="plan-meta plan-when">{AT.planStatus(acct)}</div>}
         {acct.state !== 'none' && acct.state !== 'ended' && <div className="plan-meta">{AT.placesLine(acct)}</div>}
-        {acct.state === 'ended' && !AT.planLink.waiting(acct) && acct.history_kept_until && <div className="plan-meta">{AT.payScreen(acct)?.body}</div>}
+        {acct.state === 'ended' && !AT.planLink.waiting(acct) && acct.history_kept_until && <div className="plan-meta">{AT.payScreen(acct, !!note)?.body}</div>}
         {note && (
           <PlanNote tone={acct.past_due_reason === 'checking' ? 'warn' : 'bad'} acts={note.button && <button type="button" className="save-btn" onClick={() => settlePayment(acct.due_bill?.id)}>{note.button}</button>}>
             {note.text}
