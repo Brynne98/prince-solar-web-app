@@ -166,7 +166,16 @@ PLANTS[6026] = { ...PLANTS[6005], name: "Quiet home", quiet: true, inverters: [{
 PLANTS[6027] = { ...PLANTS[6005], name: "Down home", inverters: [{ ...PLANTS[6005].inverters[0], sn: "D6027A" }] };
 ACCOUNTS[QUIET] = { plants: [6026] };
 ACCOUNTS[DOWN] = { plants: [6027] };
+// SOLAR-772: away@mock's logger stops for 70 minutes, past the 60-minute "No readings" rule:
+// from minute 15 of each even hour to minute 25 of the next (Johannesburg time), as quiet@mock
+PLANTS[6028] = { ...PLANTS[6005], name: "Away home", quiet: "away", inverters: [{ ...PLANTS[6005].inverters[0], sn: "A6028A" }] };
+ACCOUNTS["away@mock"] = { plants: [6028] };
+// the logger sent nothing in this minute of the day
+const silentAt = (plant, m) => plant.quiet === "away"
+  ? (Math.floor(m / 60) % 2 === 0 ? m % 60 >= FAULT_FROM : m % 60 < 25)
+  : !!plant.quiet && m % 60 >= FAULT_FROM;
 const faultNow = (tz, now) => localParts(tz, now).mm >= FAULT_FROM;
+const quietNow = (plant, now) => { const p = localParts(plant.tz, now); return silentAt(plant, p.hh * 60 + p.mm); };
 
 // ---------------------------------------------------------------------------
 // Time helpers
@@ -310,7 +319,7 @@ function feedRecords(plant, day, key, stepMin = 5, fmt = "hm") {
   const sim = simulateDay(plant, day, upto);
   const out = [];
   for (let m = 0; m <= upto; m += stepMin) {
-    if (plant.quiet && m % 60 >= FAULT_FROM) continue;   // the logger sent nothing then
+    if (silentAt(plant, m)) continue;   // the logger sent nothing then
     const r = sim.rows[m];
     const v = key === "pv" ? r.pv : key === "load" ? r.load : key === "batt" ? -r.batt : key === "grid" ? r.grid : r.soc;
     const hh = String(Math.floor(m / 60)).padStart(2, "0"), mm = String(m % 60).padStart(2, "0");
@@ -480,12 +489,12 @@ export function handle({ method, path, query: q, auth = "", body = "", idOffset 
   if ((m = /^\/inverter\/([A-Z0-9]+)\/realtime\/(input|output)$/.exec(path))) {
     const f = findInverter(m[1]); if (!f) return fail(404, "no such inverter");
     // a quiet logger: an answer with no upload time and nothing in it
-    if (f.plant.quiet && faultNow(f.plant.tz, now)) return ok(m[2] === "input" ? { pac: 0, etoday: 0, etotal: 0, pvIV: [], mpptIV: [] } : { pac: 0 });
+    if (quietNow(f.plant, now)) return ok(m[2] === "input" ? { pac: 0, etoday: 0, etotal: 0, pvIV: [], mpptIV: [] } : { pac: 0 });
     return ok(inverterRealtime(f.plantId, f.inv, now)[m[2]]);
   }
   if ((m = /^\/inverter\/(grid|battery|load)\/([A-Z0-9]+)\/realtime$/.exec(path))) {
     const f = findInverter(m[2]); if (!f) return fail(404, "no such inverter");
-    if (f.plant.quiet && faultNow(f.plant.tz, now)) return ok({ pac: 0, power: 0, totalPower: 0 });
+    if (quietNow(f.plant, now)) return ok({ pac: 0, power: 0, totalPower: 0 });
     return ok(inverterRealtime(f.plantId, f.inv, now)[m[1]]);
   }
   if ((m = /^\/plant\/energy\/(\d+)\/(day|month|year)$/.exec(path))) {

@@ -57,6 +57,7 @@ Already passed live: renewal on a saved card (23 Nov), refund email and webhook 
 | 19 | Every page at 390 and 1280, light and dark: Live, Solar, Home, Grid, Equipment, settings, Account, Billing, plans, bell | No sideways scroll, NaN, blank card or console error; same figure on every card | W | T |
 | 20 | Real SAST midnight 23:55-00:15 | 0.0 kWh, R0, Independence a dash; offline plant a dash | W | T |
 | 21 | `quiet@mock`, `down@mock` an hour each; pop-up on the iPhone `!` | One notice, one "back"; bell and email agree; pop-up opens the plant | W, B | T |
+| 21b | `away@mock`: logger silent 70 min (minute 15 of an even JHB hour to minute 25 of the next) `!` | "No readings" at 60 min, then one "back"; bell and email agree (SOLAR-772) | W | T |
 | 22 | Mail in Gmail and Outlook | Inbox; SPF, DKIM, DMARC pass | W | T |
 
 ## 4. Launch day (each on Brynne's say-so; DEPLOY.md "Going live")

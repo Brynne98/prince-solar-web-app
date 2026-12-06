@@ -55,4 +55,13 @@ assert.equal(call('/plants', 'quiet@mock', 20).status, 200, 'the login still wor
 assert.equal(call('/inverter/D6027A/realtime/input', 'down@mock', 5).status, 200, 'down@mock reads before minute 15');
 assert.equal(call('/inverter/D6027A/realtime/input', 'down@mock', 20).status, 502, 'then every call is a 502');
 assert.equal(call('/inverter/F6005A/realtime/input', 'flat@mock', 20).status, 200, 'other logins are not touched');
+// SOLAR-772: away@mock's logger is silent from minute 15 of an even hour to minute 25 of the next
+// (Johannesburg = UTC + 2: 10:mm UTC is 12:mm there, an even hour)
+const atH = (h, mm) => new Date(Date.UTC(2026, 11, 1, h, mm, 30));
+const away = (h, mm) => timeOf(handle({ method: 'GET', path: '/inverter/A6028A/realtime/input', query: new URLSearchParams(), auth: 'Bearer at:away@mock', idOffset: MOCK_PLANT_OFFSET, now: atH(h, mm) }));
+assert.ok(away(10, 14), 'away@mock uploads before minute 15 of an even hour');
+assert.equal(away(10, 15), null, 'then stops');
+assert.equal(away(11, 24), null, 'and stays silent to minute 24 of the next hour (70 min)');
+assert.ok(away(11, 25), 'then uploads again');
+assert.ok(away(11, 59), 'and through the odd hour');
 console.log('mock-fetch: ok');
