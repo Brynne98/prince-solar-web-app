@@ -106,8 +106,9 @@ begin
     round((app->>'independence')::numeric) = round((mail->>'independence_pct')::numeric), format('%s %s', app->>'independence', mail->>'independence_pct'));
   perform pg_temp.ok('R23 solar kWh: the app''s day = the mail''s', (app->>'pv')::numeric = (mail->>'made_kwh')::numeric and (app->>'pv')::numeric = 3,
     format('%s %s', app->>'pv', mail->>'made_kwh'));
+  -- from the raw readings (SOLAR-790 plan 3a): yesterday's hour, then its zero read at +2 h
   perform pg_temp.ok('R23 battery %: the newest minute in the 10 up to the time',
-    public.soc_at(p, t0 + 3600 + 59 * 60) = round(40 + 59 * 0.33) and public.soc_at(p, t0 + 3600 + 59 * 60 + 601) is null);
+    public.soc_at(p, t0 - 86400 + 3600 + 59 * 60) = round(40 + 59 * 0.33) and public.soc_at(p, t0 - 86400 + 7200 + 601) is null);
 end $$;
 
 -- R20: a save checks the route on the database's clock, not the time the caller sends

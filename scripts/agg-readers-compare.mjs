@@ -10,8 +10,8 @@ import { spawnSync } from 'node:child_process';
 import { REPO, psql } from './local-db.mjs';
 
 const BASE = process.env.AGG_READERS_BASE || '5b04a7fc';
-// q_by_hour moves from minutes to 5-minute slots. The app shows only its charge (Live's "typical at
-// this hour"): that must stay within 1 point. The watt figures are printed for information only (a
+// q_by_hour moves from minutes to 5-minute slots and keeps only its charge, the one figure the app
+// shows (Live's "typical at this hour"): that must stay within 1 point. Its watt fields went (a
 // 5-minute average smooths the minutes: least(solar, home) and "home under 1.5 kW" are not linear).
 const SOC_TOL = 1;
 const remote = (q) => {
@@ -50,19 +50,15 @@ for (const p of plants) {
   const out = JSON.parse(local(`${old('public/q_by_hour', 'public.q_by_hour')};
     select coalesce(json_agg(json_build_object('h', coalesce(o.hour, n.hour), 'o', to_jsonb(o), 'n', to_jsonb(n))), '[]')
       from pg_temp.old_q_by_hour(${p}, 7) o full join public.q_by_hour(${p}, 7) n on n.hour = o.hour;`).split('\n').at(-1));
-  let worst = { d: 0 }, socWorst = 0, miss = 0;
-  for (const { h, o, n } of out) {
+  let socWorst = 0, miss = 0;
+  for (const { o, n } of out) {
     if (!o || !n) { miss++; continue; }
     socWorst = Math.max(socWorst, Math.abs(Number(o.soc ?? 0) - Number(n.soc ?? 0)));
-    for (const k of ['pv_w', 'load_w', 'grid_w', 'solar_w', 'batt_load_w', 'grid_load_w', 'baseline_load_w']) {
-      const a = Number(o[k] ?? 0), b = Number(n[k] ?? 0), d = (b - a) / Math.max(Math.abs(a), 100);
-      if (Math.abs(d) > Math.abs(worst.d)) worst = { d, h, k, a, b };
-    }
   }
   const ok = !miss && socWorst <= SOC_TOL;
   if (!ok) bad++;
-  console.log(`${ok ? 'ok  ' : 'DIFF'}  plant ${p} q_by_hour: ${out.length} hours, ${miss} only on one side, charge off by at most ${socWorst}; `
-    + `watts (shown nowhere) worst ${worst.k ?? '-'} at ${worst.h ?? '-'}h ${worst.a ?? ''} -> ${worst.b ?? ''} (${ag.length} minutes, ${iv.length} inverter blocks)`);
+  console.log(`${ok ? 'ok  ' : 'DIFF'}  plant ${p} q_by_hour: ${out.length} hours, ${miss} only on one side, charge off by at most ${socWorst} `
+    + `(${ag.length} minutes, ${iv.length} inverter blocks)`);
   clean(p);
 }
 process.exit(bad ? 1 : 0);

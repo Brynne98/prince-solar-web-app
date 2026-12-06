@@ -769,7 +769,7 @@ export type Database = {
                            },
 "q_by_hour":
 { Args: { "p_days"?: number,"p_plant": number }; Returns: {
-              "baseline_load_w": number,"batt_load_w": number,"grid_load_w": number,"grid_w": number,"hour": number,"load_w": number,"pv_w": number,"samples": number,"soc": number,"solar_w": number,"spare_w": number,"surplus_w": number
+              "hour": number,"samples": number,"soc": number
             }[]
                            },
 "q_day_agg":
