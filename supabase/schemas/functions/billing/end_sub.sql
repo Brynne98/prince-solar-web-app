@@ -8,9 +8,10 @@ begin
   -- a yearly plan ended early by hand (DEPLOY.md, SOLAR-831): the refund of the unused full months less
   -- one is recorded first, so both emails can say so; none owed (under two full months left): none needed
   if p_reason = 'ended_early' then
-    select * into s from billing.subscriptions where id = p_sub and status in ('active', 'past_due');
+    -- locked: a payment settling now can't change the plan between this check and the end
+    select * into s from billing.subscriptions where id = p_sub and status in ('active', 'past_due') for update;
     if found and s.interval = 'year'
-       and (select extract(year from x) * 12 + extract(month from x) from age(s.period_end, p_ended_at) x) >= 2
+       and p_ended_at + interval '2 months' <= s.period_end   -- 31 Dec to 28 Feb is two months
        and billing.final_year_refund(p_sub, p_ended_at) is null then
       raise exception 'end_sub: record the refund for the unused months first (record_refund_event), then end the plan';
     end if;

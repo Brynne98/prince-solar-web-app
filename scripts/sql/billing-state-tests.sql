@@ -6627,6 +6627,16 @@ begin
   f := pg_temp.f831e(a, pg_temp.t(340));
   perform pg_temp.ok('S831 nothing owed: ended with no refund, no line', (pg_temp.sub(a)).status = 'ended'
     and f->>'reason' = 'ended_early' and f->'early_refund' = 'null'::jsonb, f::text);
+  -- two months to a shorter month's end (31 Dec to 28 Feb) still owe a refund: refused without one
+  a := pg_temp.acct('s831f'); perform pg_temp.link(a, 's831f', '{990831004}', pg_temp.t(0)); ids := pg_temp.pids('{990831004}');
+  perform pg_temp.buy(a, 'home', 'year', ids, pg_temp.t(0), 'AUTH_s831f');
+  sid := (pg_temp.sub(a)).id;
+  update billing.subscriptions set period_start = '2026-02-28 10:00+00', period_end = '2027-02-28 10:00+00' where id = sid;
+  begin
+    perform billing.end_sub(sid, '2026-12-31 10:00+00', 'ended_early', pg_temp.t(1), 'hand'); refused := false;
+  exception when others then refused := sqlerrm like 'end_sub: record the refund%';
+  end;
+  perform pg_temp.ok('S831 31 Dec to 28 Feb with no refund: refused', refused and (pg_temp.sub(a)).status = 'active');
   -- a monthly plan ended the same way: none (the terms' rule is for a year), and no refund asked for
   a := pg_temp.acct('s831m'); perform pg_temp.link(a, 's831m', '{990831002}', pg_temp.t(0)); ids := pg_temp.pids('{990831002}');
   perform pg_temp.buy(a, 'home', 'month', ids, pg_temp.t(0), 'AUTH_s831m');

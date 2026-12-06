@@ -20,9 +20,11 @@ AS $function$
   -- SOLAR-831: a yearly plan ended early by hand: the newest hand refund (not failed or given up) of the
   -- paid payment for the year running at the plan's end (its invoice's period ends with the plan's), made
   -- on the day of the end p_end or after it (DEPLOY.md: the refund, then the end, on the end day): an
-  -- earlier hand refund of the same payment is not this one
+  -- earlier hand refund of the same payment is not this one. A year bought or renewed, not an upgrade's
+  -- part-year charge, which ends with the plan too
   select r.id from billing.subscriptions sb
     join billing.invoices ri on ri.subscription = sb.id and ri.interval = 'year' and ri.period_end = sb.period_end
+                           and ri.kind in ('purchase', 'renewal')
     join billing.payment_attempts pa on pa.invoice = ri.id and pa.status = 'success'
     join billing.refunds r on r.attempt = pa.id and r.reason = 'manual' and r.status not in ('failed', 'closed')
    where sb.id = p_sub and sb.interval = 'year' and r.created_at >= p_end - interval '1 day'
@@ -52,9 +54,10 @@ begin
   -- a yearly plan ended early by hand (DEPLOY.md, SOLAR-831): the refund of the unused full months less
   -- one is recorded first, so both emails can say so; none owed (under two full months left): none needed
   if p_reason = 'ended_early' then
-    select * into s from billing.subscriptions where id = p_sub and status in ('active', 'past_due');
+    -- locked: a payment settling now can't change the plan between this check and the end
+    select * into s from billing.subscriptions where id = p_sub and status in ('active', 'past_due') for update;
     if found and s.interval = 'year'
-       and (select extract(year from x) * 12 + extract(month from x) from age(s.period_end, p_ended_at) x) >= 2
+       and p_ended_at + interval '2 months' <= s.period_end   -- 31 Dec to 28 Feb is two months
        and billing.final_year_refund(p_sub, p_ended_at) is null then
       raise exception 'end_sub: record the refund for the unused months first (record_refund_event), then end the plan';
     end if;
