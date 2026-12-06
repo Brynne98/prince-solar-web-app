@@ -133,9 +133,11 @@ language, timezone and IP address. It sends no name, email address or account ID
 <p>When the app or our server hits an error, it sends the error text,
 its technical trace, the app version, your account ID and, where the error
 concerns them, your plant ID and payment reference. An email address
-in the error text is hidden before it is sent. We use them only to fix the app.</p>
-<p>Both go to PostHog. The app stores nothing on your device for this:
+in the error text is hidden before it is sent. We use them only to fix the app.
+Server errors are also counted in our own database for 8 days and emailed to us.</p>
+<p>Usage and error reports go to PostHog. The app stores nothing on your device for this:
 no cookies.</p>
+<p>The app keeps your sign-in, settings and last reading in your browser so it opens fast and works offline.</p>
 
 <h2>Feedback you send</h2>
 <p>When you use <strong>Send feedback</strong>, we keep your message, the page you were on

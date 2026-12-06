@@ -46,7 +46,14 @@ begin
                        coalesce(r.currency, pa.currency), 'reference', r.reference, 'reason', r.reason,
                        'paid_at', pa.settled_at, 'paid_minor', pa.amount_minor,
                        -- the card the refunded payment came from, not the one saved now
-                       'card_type', rpm.card_type, 'last4', rpm.last4)
+                       'card_type', rpm.card_type, 'last4', rpm.last4,
+                       -- a yearly plan ended early by hand (SOLAR-831): its name and end, only for its final-year
+                       -- hand refund (billing.final_year_refund)
+                       'ended_early', (select jsonb_build_object('plan_name', p.name, 'interval', sb.interval, 'ended_at', sb.ended_at)
+                                         from billing.invoices ri join billing.subscriptions sb on sb.id = ri.subscription
+                                         join billing.plans p on p.code = sb.plan
+                                        where r.reason = 'manual' and ri.id = pa.invoice and sb.status = 'ended'
+                                          and billing.ended_early(sb.id) and r.id = billing.final_year_refund(sb.id, sb.ended_at)))
                  from billing.refunds r left join billing.payment_attempts pa on pa.id = r.attempt
                  left join billing.payment_methods rpm on rpm.id = pa.payment_method
                 where o.key = 'refund' and r.id = o.ref::uuid),

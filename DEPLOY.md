@@ -518,14 +518,16 @@ terms.html promises these; nothing in the code does them, so they are done by ha
 
 1. **Yearly plan ended early** (an owner emails to end it sooner): the plan ends 20 business days after
    the email (South African public holidays don't count). Refund the unused full months less one month's
-   price; part months are kept. Nothing to refund: say so in the reply. On the end day, not before
-   (`end_sub` ends the plan at once, whatever date it is given):
-   `select billing.end_sub('<subscription>', now(), 'ended_early', now(), 'hand')`. Then a partial refund
-   in Paystack's dashboard, recorded with `billing.record_refund_event` as in the table under 3b.
-   Reply to the owner with the end date and the amount. The owner also gets two automatic emails: "plan has
-   ended" ("Readings have stopped.") and the refund email, whose hand-refund wording says "Your plan stays as
-   it is" (text.ts, reason `manual`). That line is wrong here; say so in the reply until the code has an
-   early-end refund.
+   price; part months are kept. Nothing to refund: say so in the reply. On the end day, not before, in
+   this order (SOLAR-831): first the partial refund in Paystack's dashboard, recorded with
+   `billing.record_refund_event` as in the table under 3b; then straight after, within 15 minutes,
+   `select billing.end_sub('<subscription>', now(), 'ended_early', now(), 'hand')` (`end_sub` ends the plan
+   at once, whatever date it is given). A hand refund's email waits 15 minutes, so it is read after the end. `end_sub` refuses an early end while two or more full months are
+   left and no hand refund of the final year's payment is recorded in the 24 hours before the end. Reply to the owner with the
+   end date and the amount. The refund email then says "Your Home yearly plan ended on 6 Dec 2026. We
+   refunded the unused months, less one month." (plan and date from the data); the "plan has ended" email,
+   whose title names the end, says "We refunded the unused months, less one month. Readings have
+   stopped." Nothing refunded: neither has the refund line.
 2. **Price change**: email every owner on a paid plan at least 30 days before a new price applies.
    No code sends this mail; send it from hello@ before the price row changes.
 3. **7-day cooling-off**: the terms say it ends when the plan starts, at the buyer's request. An owner
