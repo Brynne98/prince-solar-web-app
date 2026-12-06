@@ -327,6 +327,10 @@ begin
   -- the finished days are; the minutes' plant sum nets two inverters charging and discharging at once
   select * into ic from plants.inverter_counters(p_plant, lo);
   if t.k > 0 and ic.chg is not null then t.chg := ic.chg; t.dischg := ic.dischg; end if;
+  -- SOLAR-715: a kWh below 0 reads 0 (SOLAR-714), here, so every figure and trend worked out from today
+  -- has it (was the app's periodFigs)
+  t.pv := greatest(t.pv, 0); t.load := greatest(t.load, 0); t.imp := greatest(t.imp, 0);
+  t.exp := greatest(t.exp, 0); t.chg := greatest(t.chg, 0); t.dischg := greatest(t.dischg, 0);
   -- D4: every 5 min, and at once on a new day, whoever builds it, so no minute shows today's figures
   -- with yesterday's trends; a reader's save leaves the 5-minute ones to the job (p_trends)
   tick := newday or o.trends_at is null or (p_trends and extract(epoch from o.trends_at) < slot);
@@ -389,10 +393,8 @@ begin
              else coalesce((coalesce(live, o.answer->'live')->>'soc')::float8 > 0, false) end;
   -- SOLAR-800: today's Where it went as every card shows it, from today as shown (plants.day_shares)
   if jsonb_typeof(fig->'today'->'flows') = 'object' then
-    -- today's totals as the cards show them: a kWh below 0 reads 0 (SOLAR-714)
-    fig := jsonb_set(fig, '{today,split}', plants.day_shares(fig->'today'->'flows',
-      (select jsonb_object_agg(x.key, case when jsonb_typeof(x.value) = 'number' then to_jsonb(greatest(x.value::text::numeric, 0)) else x.value end)
-         from jsonb_each((fig->'today') - 'flows'::text - 'trend'::text) x),
+    -- today's totals as the cards show them (none below 0, above)
+    fig := jsonb_set(fig, '{today,split}', plants.day_shares(fig->'today'->'flows', (fig->'today') - 'flows'::text - 'trend'::text,
       coalesce(hb, true), coalesce(kind, '') <> 'off_grid'));
   end if;
   n.trends_at := case when tick then p_at else o.trends_at end;

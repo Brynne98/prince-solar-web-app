@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.inverter_counters(p_plant bigint, p_from bigint)
+CREATE OR REPLACE FUNCTION plants.inverter_counters(p_plant bigint, p_from bigint, p_to bigint DEFAULT NULL::bigint)
  RETURNS TABLE(chg double precision, dischg double precision, life double precision[])
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -14,7 +14,8 @@ begin
   -- (parallel inverters can charge and discharge at once; a sum of plant minutes nets that away).
   --   chg, dischg  today's battery in and out: each inverter's newest row since p_from (the plant's
   --                midnight), as the brand's day rows sum them, so today matches the finished days;
-  --                null unless every inverter has a row today (a partial sum is worse than the minutes')
+  --                null unless every inverter has a row today (a partial sum is worse than the minutes');
+  --                p_to: a past day's end, for that day's (plants.day_figures, SOLAR-715)
   --   life         lifetime pv, load, imp, exp, chg, dischg: each inverter's newest row however old,
   --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
@@ -24,7 +25,7 @@ begin
       from inv
       left join lateral (
         select r.batt_chg_today_kwh as c, r.batt_dischg_today_kwh as d from public.readings r
-         where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from
+         where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from and r.ts < coalesce(p_to, 9223372036854775807)
            and r.batt_chg_today_kwh is not null and r.batt_dischg_today_kwh is not null
          order by r.ts desc limit 1) t on true
       -- the newest row: today's (the usual case opens today's rows only), else however old, asked
