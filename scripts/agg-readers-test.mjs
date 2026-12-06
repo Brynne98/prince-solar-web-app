@@ -2,16 +2,14 @@
 // SOLAR-790 plan 3a: each reader moved off public.agg_minute gives the same answer as before, on a
 // fixture written the way the poller writes both tables (readings per inverter, agg_minute per
 // plant: values summed, charge averaged over the inverters above 0, rounded). The old reader is
-// the function as origin/main had it before the move (git show), loaded as a pg_temp copy; the
+// the function as main had it before the move (scripts/sql/agg-readers-before), loaded as a pg_temp copy; the
 // alert steps' minute lists are their SELECTs, cut out of the old and the new function text.
 // Needs STATE_DB_URL (scripts/local-db.mjs). The rows it makes are removed at the end.
 // Exit 0: every answer matched. Exit 1: one did not.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO, psql } from './local-db.mjs';
 
-const BASE = process.env.AGG_READERS_BASE || '5b04a7fc';   // main before 3a
 const P = 790300001, Q = 790300002, E = 790300003;          // plants: two inverters, one, none
 const sql = (q) => psql(q, ['-At']);
 let failed = 0;
@@ -25,11 +23,8 @@ const clean = () => sql(`set session_replication_role = replica;
   delete from private.plant_alert_state where plant_id in (${P}, ${Q}, ${E});
   delete from private.inverters where plant_id in (${P}, ${Q}, ${E});`);
 const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
-const old = (file) => {
-  const r = spawnSync('git', ['show', `${BASE}:supabase/schemas/functions/${file}.sql`], { cwd: REPO, encoding: 'utf8' });
-  if (r.status !== 0) { console.error(`git show ${file}: ${r.stderr}`); process.exit(1); }
-  return r.stdout;
-};
+// the definitions as main had them before 3a (5b04a7fc), kept as files: CI's clone has no history
+const old = (file) => fs.readFileSync(path.join(REPO, 'scripts/sql/agg-readers-before', `${file.replace('/', '.')}.sql`), 'utf8');
 const now = Math.floor(Date.now() / 1000);
 const m0 = now - now % 60 - 1800;   // half an hour back, on the minute
 
