@@ -594,8 +594,6 @@ export function report(r: Report): Email {
 //  string_dead   a string dead for 12 samples while another string on the plant makes
 //                over 200 W; every used string on one inverter is one email, "Strings 1 and 2" (0231)
 //  string_back   voltage for 15 min with no dead sample, after a string_dead (0151)
-//  string_low    the day's string check at nightfall: every string that made nothing or under two
-//                thirds of its usual share, less one mailed as stopped that day (SOLAR-805)
 //  logger_stale  no new reading for the whole plant, or from one inverter while the others
 //                report (inverter set), for 60 min (SOLAR-772)
 //  logger_back   readings fresh again, after a logger_stale went out

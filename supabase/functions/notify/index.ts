@@ -266,7 +266,6 @@ export async function build(r: Row): Promise<Email | null> {
     case "bank_drift": return ev({ kind: "bank_drift", banks: d.banks }, null);
     case "string_back": return ev({ kind: "string_back", string: d.string, inverter: d.inverter, since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at) }, d.at);
     case "string_dead": return ev({ kind: "string_dead", string: d.string, inverter: d.inverter, since: hhmm(d.since, tz) }, d.since);
-    case "string_low": return ev({ kind: "string_low", strings: d.strings }, null);
     case "logger_stale": {
       // Every inverter by serial with its last reading, so the owner sees which one stopped
       // (SOLAR-415, 0162). The whole plant's alert shows each one's own last time.
@@ -695,8 +694,6 @@ async function renderAll(plantId: number, today?: string) {
     ["battery-hot", { kind: "batt_hot", at: hhmm(now, p.tz), tempC: 47, limitC: 45, hotDays: 3 }],
     ["batteries-uneven", { kind: "bank_drift", banks: [{ name: "Inverter 1", chargePct: 72 }, { name: "Inverter 2", chargePct: 60 }] }],
     ["panels-stopped", { kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 1200, p.tz) }],
-    ["panels-low", { kind: "string_low", strings: [{ string: "String 2", inverter: "Inverter 1", kind: "low", kwh: 0.4, usualKwh: 2.1 },
-      { string: "String 3", inverter: "Inverter 1", kind: "nothing", kwh: 0, usualKwh: 1.8 }] }],
     ["panels-back", { kind: "string_back", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 7800, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7800, now) }],
     ["no-readings", { kind: "logger_stale", since: hhmm(now - 1200, p.tz) }],
     ["readings-back", { kind: "logger_back", since: hhmm(now - 6420, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 6420, now) }],
