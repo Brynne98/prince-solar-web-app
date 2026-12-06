@@ -20,11 +20,9 @@ AS $function$
   -- SOLAR-831: a yearly plan ended early by hand: the newest hand refund (not failed or given up) of the
   -- paid payment for the year running at the plan's end (its invoice's period ends with the plan's), made
   -- on the day of the end p_end or after it (DEPLOY.md: the refund, then the end, on the end day): an
-  -- earlier hand refund of the same payment is not this one. A year bought or renewed, not an upgrade's
-  -- part-year charge, which ends with the plan too
+  -- earlier hand refund of the same payment is not this one
   select r.id from billing.subscriptions sb
     join billing.invoices ri on ri.subscription = sb.id and ri.interval = 'year' and ri.period_end = sb.period_end
-                           and ri.kind in ('purchase', 'renewal')
     join billing.payment_attempts pa on pa.invoice = ri.id and pa.status = 'success'
     join billing.refunds r on r.attempt = pa.id and r.reason = 'manual' and r.status not in ('failed', 'closed')
    where sb.id = p_sub and sb.interval = 'year' and r.created_at >= p_end - interval '1 day'
@@ -57,7 +55,10 @@ begin
     -- locked: a payment settling now can't change the plan between this check and the end
     select * into s from billing.subscriptions where id = p_sub and status in ('active', 'past_due') for update;
     if found and s.interval = 'year'
-       and p_ended_at + interval '2 months' <= s.period_end   -- 31 Dec to 28 Feb is two months
+       -- two calendar months in the account's time zone: 31 Dec to 28 Feb is two
+       and (select (p_ended_at at time zone x.z) + interval '2 months' <= (s.period_end at time zone x.z)
+              from (select coalesce(a.time_zone, m.default_time_zone) z from billing.accounts a
+                      join billing.markets m on m.code = a.market where a.id = s.account) x)
        and billing.final_year_refund(p_sub, p_ended_at) is null then
       raise exception 'end_sub: record the refund for the unused months first (record_refund_event), then end the plan';
     end if;

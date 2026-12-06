@@ -11,7 +11,10 @@ begin
     -- locked: a payment settling now can't change the plan between this check and the end
     select * into s from billing.subscriptions where id = p_sub and status in ('active', 'past_due') for update;
     if found and s.interval = 'year'
-       and p_ended_at + interval '2 months' <= s.period_end   -- 31 Dec to 28 Feb is two months
+       -- two calendar months in the account's time zone: 31 Dec to 28 Feb is two
+       and (select (p_ended_at at time zone x.z) + interval '2 months' <= (s.period_end at time zone x.z)
+              from (select coalesce(a.time_zone, m.default_time_zone) z from billing.accounts a
+                      join billing.markets m on m.code = a.market where a.id = s.account) x)
        and billing.final_year_refund(p_sub, p_ended_at) is null then
       raise exception 'end_sub: record the refund for the unused months first (record_refund_event), then end the plan';
     end if;

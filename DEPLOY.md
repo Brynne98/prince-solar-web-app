@@ -523,7 +523,7 @@ terms.html promises these; nothing in the code does them, so they are done by ha
    `billing.record_refund_event` as in the table under 3b; then straight after, within 15 minutes,
    `select billing.end_sub('<subscription>', now(), 'ended_early', now(), 'hand')` (`end_sub` ends the plan
    at once, whatever date it is given). A hand refund's email waits 15 minutes, so it is read after the end. `end_sub` refuses an early end while two or more full months are
-   left and no hand refund of the final year's payment is recorded in the day before the end. Reply to the owner with the
+   left and no hand refund of the final year's payment is recorded in the 24 hours before the end. Reply to the owner with the
    end date and the amount. The refund email then says "Your Home yearly plan ended on 6 Dec 2026. We
    refunded the unused months, less one month." (plan and date from the data); the "plan has ended" email,
    whose title names the end, says "We refunded the unused months, less one month. Readings have
