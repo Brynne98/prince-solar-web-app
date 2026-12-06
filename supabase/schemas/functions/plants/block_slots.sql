@@ -29,15 +29,19 @@ AS $function$
            case when x.u is null
                 then sum((coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) * 3600.0 / r.cs) filter (where r.chg_wh is not null or r.dis_wh is not null)
                 else sum(coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) filter (where r.chg_wh is not null or r.dis_wh is not null) * 3600.0 / x.u end as batt_w,
-           coalesce(avg(r.soc_last) filter (where not r.rest), avg(r.soc_last)) as soc, coalesce(sum(r.live_s), 0) = 0 as est
+           coalesce(avg(r.soc_last) filter (where not r.rest), avg(r.soc_last)) as soc, coalesce(sum(r.live_s), 0) = 0 as est,
+           x.u is not null as has_rest
       from r join x on x.ts = r.ts
      group by r.ts, x.u
   )
-  select b.ts, b.pv_w, b.load_w, b.batt_w,
-         (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0), b.soc, b.est,
-         coalesce(g.pv_max_w, b.pv_w::real), b.ts + case when g.pv_max_w is not null then g.pv_max_s else 0 end,
-         coalesce(g.load_max_w, b.load_w::real), b.ts + case when g.load_max_w is not null then g.load_max_s else 0 end,
-         coalesce(g.grid_max_w, ((g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0))::real),
-         b.ts + case when g.grid_max_w is not null then g.grid_max_s else 0 end
+  -- (a slot with a rest block: its peak is never below its average, which the feed's minutes raise)
+  select b.ts, b.pv_w, b.load_w, b.batt_w, y.grid_w, b.soc, b.est,
+         coalesce(case when b.has_rest then greatest(g.pv_max_w, b.pv_w::real) else g.pv_max_w end, b.pv_w::real),
+         b.ts + case when g.pv_max_w is not null and not (b.has_rest and b.pv_w > g.pv_max_w) then g.pv_max_s else 0 end,
+         coalesce(case when b.has_rest then greatest(g.load_max_w, b.load_w::real) else g.load_max_w end, b.load_w::real),
+         b.ts + case when g.load_max_w is not null and not (b.has_rest and b.load_w > g.load_max_w) then g.load_max_s else 0 end,
+         coalesce(case when b.has_rest then greatest(g.grid_max_w, y.grid_w::real) else g.grid_max_w end, y.grid_w::real),
+         b.ts + case when g.grid_max_w is not null and not (b.has_rest and y.grid_w > g.grid_max_w) then g.grid_max_s else 0 end
     from b left join plants.plant_5m g on g.plant_id = p_plant and g.ts = b.ts
+    cross join lateral (select (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0) as grid_w) y
 $function$;

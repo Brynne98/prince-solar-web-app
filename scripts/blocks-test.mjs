@@ -64,6 +64,9 @@
 //      does not count beside the rest block that already holds the plant
 //  54. A reads the whole block, B none of it: the rest has no seconds of its own but B's share counts, in
 //      the day's flows too
+//  55. an old block whose stored inverter row this build can't see again (raw readings gone), the other inverter
+//      silent, the feed's minutes coming in: stored as before, a summed block standing alone, its grid too
+//  56. a slot with a rest block: its peak is never below its average
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -71,7 +74,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 58 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 60 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -821,6 +824,29 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   const day = must(sql(`select round((plants.day_flows_raw(${Q}, '${DAY}'))[1]::numeric * 1000, 2) || ' ' || round((select pv from plants.block_sums(${Q}, ${T0}, ${T0 + 86400}))::numeric / 60, 2)`), 'flows');
   const [home, pv] = day.split(' ');
   check(r.rest && r.covered_s === 0 && near(r.pv_wh, 50, 0.01) && home === pv, '54. B\'s share counts with no seconds of its own, in the day\'s flows as in its totals', [r.covered_s, r.pv_wh, day]);
+}
+
+// 55. A's stored block at 10:00 covers all 300 s (its readings gone); B one of the plant's then, never read;
+// the feed's 10:00-10:04 at 1,200 W solar, 100 W grid
+{
+  const Q = P + 58;
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s58a', 300, 300, 50, 0, 0);
+    select plants.spans_seen(${Q}, 'b790s58b', ${H - 600}, ${H + 600})`), 'stored');
+  feed(Q, [0, 60, 120, 180, 240].map((d) => ({ ts: H + d, pv: 1200, grid: 100 })));
+  build(Q, H, H + 300);
+  const r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(r.length === 1 && !r[0].rest && r[0].covered_s === 300 && near(r[0].pv_wh, 100, 0.01) && g.covered_s === 300 && near(g.bought_wh, 100 / 12, 0.01)
+    && sums(Q, H, H + 300).startsWith('100.00 '), '55. a late feed over a block seen short: a summed block standing alone, its grid too', [r, g, sums(Q, H, H + 300)]);
+}
+
+// 56. one inverter read 100 W to 10:00 (held to 10:02), the feed's 10:02-10:04 at 1,000 W: 640 W average, peak not below it
+{
+  const Q = P + 59;
+  upTo(Q, 'b790s59', { pv_w: 100, grid_volt_v: 230 }, 61);
+  feed(Q, [120, 180, 240].map((d) => ({ ts: H + d, pv: 1000 })));
+  build(Q, H - 3600, H + 300);
+  const x = must(sql(`select round(pv_w::numeric) || ' ' || round(pv_max::numeric) || ' ' || (pv_max_ts - ts) from plants.block_slots(${Q}, ${H}, ${H + 300})`), 'peak');
+  check(x === '640 640 0', '56. a slot with a rest block: peak 640 W, not the inverter\'s 100 W under its 640 W average', x);
 }
 
 clean();

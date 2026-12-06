@@ -378,6 +378,34 @@ begin
       grid_pos_wh = excluded.grid_pos_wh, grid_neg_wh = excluded.grid_neg_wh, batt_pos_wh = excluded.batt_pos_wh,
       batt_neg_wh = excluded.batt_neg_wh, soc_last = excluded.soc_last, built_at = excluded.built_at
   ),
+  -- a block before the raw readings' days this build sees short, with no summed block yet: the feed's
+  -- minutes there are stored as before SOLAR-811, a summed block standing for them alone, where not
+  -- every inverter's stored block covers as much (the stored blocks can't be split by moment)
+  osum as (
+    select o.* from (
+      select f.blk, least(count(*), 5) * 60 as cov, least(count(f.grid_w), 5) * 60 as gcov,
+             sum(f.pv_w) / 60.0 as pv, sum(f.load_w) / 60.0 as load,
+             sum(greatest(f.grid_w, 0)) / 60.0 as gpos, sum(greatest(-f.grid_w, 0)) / 60.0 as gneg,
+             sum(greatest(f.batt_w, 0)) / 60.0 as bpos, sum(greatest(-f.batt_w, 0)) / 60.0 as bneg,
+             (array_agg(f.soc order by f.ts desc) filter (where f.soc is not null))[1] as soc
+        from fm f
+       where f.blk >= a and f.blk in (select short.blk from short)
+         and not exists (select 1 from plants.inverter_5m o where o.plant_id = p_plant and o.ts = f.blk and o.sn = '')
+       group by f.blk) o
+     where exists (select 1 from mem left join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
+                    where mem.blk = o.blk and coalesce(s.covered_s, 0) < o.cov)
+  ),
+  oins as (
+    insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
+                                    batt_pos_wh, batt_neg_wh, soc_last, voted_s, grid_off_s)
+    select p_plant, o.blk, '', o.cov, 0, o.pv, o.load, o.gpos, o.gneg, o.bpos, o.bneg, o.soc, 0, 0 from osum o order by 2
+  ),
+  opins as (
+    insert into plants.plant_5m as g (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s)
+    select p_plant, o.blk, o.gcov, o.gpos, o.gneg, 0, 0 from osum o where o.gcov > 0 order by 2
+    on conflict (plant_id, ts) do update set covered_s = excluded.covered_s, bought_wh = excluded.bought_wh, sold_wh = excluded.sold_wh
+     where excluded.covered_s >= g.covered_s
+  ),
   -- a rest block with nothing left (the inverters cover the feed's minutes now): gone, where this
   -- build sees the feed's minutes or the raw readings are complete
   rdel as (
@@ -404,7 +432,7 @@ begin
   held as (
     select o.ts from plants.inverter_5m o where o.plant_id = p_plant and o.sn = '' and not o.rest and o.ts >= a and o.ts < b
     except select ts from bdel except select c.blk from conv c
-    union select frozen.ts from frozen
+    union select frozen.ts from frozen union select osum.blk from osum
   ),
   -- the plant's grid per block: the moments every inverter knows it, and the feed's minutes for the rest
   mb as (
