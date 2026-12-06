@@ -18,7 +18,7 @@ begin
     'generatedAt', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     -- the poller's last minute for this plant, as api_health answers it
     -- (past the 8 days of minutes, the newest 5-minute row's: SOLAR-790 step 4)
-    'lastTs', coalesce((select max(ts) from public.agg_minute where plant_id = v_plant),
+    'lastTs', greatest((select max(ts) from public.agg_minute where plant_id = v_plant),
                        (select max(ts) from public.agg_5m where plant_id = v_plant)),
     'plant', jsonb_build_object('id', pu.id, 'name', coalesce(pu.name, 'My plant')),
     'config', jsonb_build_object(

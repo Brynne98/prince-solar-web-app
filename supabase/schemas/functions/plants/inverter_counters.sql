@@ -41,12 +41,15 @@ begin
           from public.readings r
          where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
-      -- past the 8 days of minutes, its newest 5-minute row (SOLAR-790 step 4)
+      -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4). The
+      -- rollup keeps a counter's newest non-zero value, so a counter missing beside one kept was 0
+      -- (a battery-only slave's pv, a slave's grid)
       left join lateral (
-        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
-               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+        select coalesce(r.pv_total_kwh, 0) as pv, coalesce(r.load_total_kwh, 0) as ld, coalesce(r.grid_import_total_kwh, 0) as imp,
+               coalesce(r.grid_export_total_kwh, 0) as ex, coalesce(r.batt_chg_total_kwh, 0) as lc, coalesce(r.batt_dischg_total_kwh, 0) as lx
           from public.readings_5m r
-         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
+         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn
+           and (r.pv_total_kwh is not null or r.load_total_kwh is not null or r.grid_import_total_kwh is not null or r.grid_export_total_kwh is not null or r.batt_chg_total_kwh is not null or r.batt_dischg_total_kwh is not null)
          order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows

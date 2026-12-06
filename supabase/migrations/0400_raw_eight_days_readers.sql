@@ -1,5 +1,11 @@
 -- SOLAR-790 step 4, part 1: readers that look past 8 days of raw minutes read the 5-minute rows there.
 -- The keep stays 31 days until part 2 switches the schedule; with 31 days every answer here is unchanged.
+-- q_missing_minutes_day had no caller but a test: dropped.
+
+-- an inverter's newest 5-minute row with a lifetime counter (inverter_counters, q_grid_feed_scale):
+-- an inverter without counters would otherwise be read back through all its rows every build
+create index if not exists readings_5m_counters on public.readings_5m (plant_id, sn, ts)
+ where (pv_total_kwh is not null or load_total_kwh is not null or grid_import_total_kwh is not null or grid_export_total_kwh is not null or batt_chg_total_kwh is not null or batt_dischg_total_kwh is not null);
 
 CREATE OR REPLACE FUNCTION private.grid_minutes(p_plant bigint, p_from bigint, p_to bigint)
  RETURNS TABLE(ts bigint, present boolean, at bigint, until bigint)
@@ -136,6 +142,48 @@ AS $function$
   select h.ts, h.present, h.at, h.at + 600 from h5 h
 $function$;
 
+CREATE OR REPLACE FUNCTION private.outage_start(p_plant bigint, p_seen bigint, p_after bigint DEFAULT NULL::bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  -- One outage's start (SOLAR-816), for the Live tile (plants.now_build), the alert and email
+  -- (email_plant_apply) and the bell (grid_notice_data). p_seen: a minute the grid was seen Off.
+  -- since: the first Off minute after the last On, at or before p_seen; from: that last On, when it
+  -- is over 3 min before since (the minutes between are not known: "went off between"). Null when
+  -- no grid minute is known. The last On is looked for from p_after (now_build's last On), else the
+  -- plant's last On before p_seen (plants.now), at most a day back; with none there, a day further
+  -- back each time (grid_minutes reads old 5-minute rows a day at a time), until a day with no minute.
+  hint bigint := coalesce(nullif(p_after, 0), (select n.grid_on_at from plants.now n
+                                                 where n.plant = p_plant and n.grid_on_at between 1 and p_seen));
+  lo bigint := greatest(coalesce(hint, 0), p_seen - 86400);   -- at most a day a read
+  hi bigint := p_seen + 1;
+  on_ts bigint; off_ts bigint; k bigint; any_k boolean := false;
+begin
+  loop
+    select max(g.ts) filter (where g.present), count(*) into on_ts, k
+      from private.grid_minutes(p_plant, lo, hi) g;
+    any_k := any_k or k > 0;
+    exit when on_ts is not null or k = 0;
+    hi := lo; lo := lo - 86400;
+  end loop;
+  if not any_k then return null; end if;
+  -- the first Off after it, a day a read too: grid_minutes reads old 5-minute rows only for a
+  -- window of about a day (raw minutes are kept 8 days, SOLAR-790 step 4)
+  lo := coalesce(on_ts + 1, hi);
+  while off_ts is null and lo <= p_seen loop
+    select min(g.ts) into off_ts
+      from private.grid_minutes(p_plant, lo, least(lo + 86400, p_seen + 1)) g where not g.present;
+    lo := lo + 86400;
+  end loop;
+  return jsonb_build_object('since', coalesce(off_ts, p_seen))
+      || case when on_ts is not null and coalesce(off_ts, p_seen) - on_ts > 180
+              then jsonb_build_object('from', on_ts) else '{}'::jsonb end;
+end
+$function$;
+
 CREATE OR REPLACE FUNCTION public.email_hot_days(p_plant bigint)
  RETURNS integer
  LANGUAGE sql
@@ -222,7 +270,7 @@ begin
     'generatedAt', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     -- the poller's last minute for this plant, as api_health answers it
     -- (past the 8 days of minutes, the newest 5-minute row's: SOLAR-790 step 4)
-    'lastTs', coalesce((select max(ts) from public.agg_minute where plant_id = v_plant),
+    'lastTs', greatest((select max(ts) from public.agg_minute where plant_id = v_plant),
                        (select max(ts) from public.agg_5m where plant_id = v_plant)),
     'plant', jsonb_build_object('id', pu.id, 'name', coalesce(pu.name, 'My plant')),
     'config', jsonb_build_object(
@@ -246,7 +294,7 @@ CREATE OR REPLACE FUNCTION public.api_health(p_plant bigint DEFAULT NULL::bigint
 AS $function$
   with s as (
     -- past the 8 days of minutes, the newest 5-minute row's (SOLAR-790 step 4)
-    select coalesce((select max(ts) from public.agg_minute where p_plant is null or plant_id = public.my_plant(p_plant)),
+    select greatest((select max(ts) from public.agg_minute where p_plant is null or plant_id = public.my_plant(p_plant)),
                     (select max(ts) from public.agg_5m where p_plant is null or plant_id = public.my_plant(p_plant))) as last_ts
   ),
   a as (
@@ -311,12 +359,15 @@ begin
           from public.readings r
          where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
-      -- past the 8 days of minutes, its newest 5-minute row (SOLAR-790 step 4)
+      -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4). The
+      -- rollup keeps a counter's newest non-zero value, so a counter missing beside one kept was 0
+      -- (a battery-only slave's pv, a slave's grid)
       left join lateral (
-        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
-               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+        select coalesce(r.pv_total_kwh, 0) as pv, coalesce(r.load_total_kwh, 0) as ld, coalesce(r.grid_import_total_kwh, 0) as imp,
+               coalesce(r.grid_export_total_kwh, 0) as ex, coalesce(r.batt_chg_total_kwh, 0) as lc, coalesce(r.batt_dischg_total_kwh, 0) as lx
           from public.readings_5m r
-         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
+         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn
+           and (r.pv_total_kwh is not null or r.load_total_kwh is not null or r.grid_import_total_kwh is not null or r.grid_export_total_kwh is not null or r.batt_chg_total_kwh is not null or r.batt_dischg_total_kwh is not null)
          order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
@@ -363,9 +414,11 @@ begin
              (select r.grid_import_total_kwh from public.readings r
                where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1),
-             -- past the 8 days of minutes, its newest 5-minute row (SOLAR-790 step 4)
-             (select r.grid_import_total_kwh from public.readings_5m r
-               where r.plant_id = p_plant and r.sn = inv.sn and r.grid_import_total_kwh is not null
+             -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4); the
+             -- rollup keeps a counter's newest non-zero value, so a slave's 0 import comes back as null
+             (select coalesce(r.grid_import_total_kwh, 0) from public.readings_5m r
+               where r.plant_id = p_plant and r.sn = inv.sn
+                 and (r.pv_total_kwh is not null or r.load_total_kwh is not null or r.grid_import_total_kwh is not null or r.grid_export_total_kwh is not null or r.batt_chg_total_kwh is not null or r.batt_dischg_total_kwh is not null)
                order by r.ts desc limit 1)) as imp
       from inv
   ),
@@ -378,10 +431,14 @@ begin
               when seen < inv and ct > 0
                    and (select r.ts from public.readings r where r.plant_id = p_plant
                          and r.ts < extract(epoch from now())::bigint - 2 * 86400
-                         order by r.plant_id, r.ts desc limit 1) is null then null
+                         order by r.plant_id, r.ts desc limit 1) is null
+                   -- a plant back after 8+ silent days has its old readings as 5-minute rows only
+                   and not exists (select 1 from public.readings_5m f where f.plant_id = p_plant) then null
               when ct > 0 then seen::double precision / ct
               when seen < inv then null   -- the unread one may hold the CT
               else 1 end
     from n);
 end
 $function$;
+
+drop function public.q_missing_minutes_day(bigint, date);

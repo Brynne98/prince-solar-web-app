@@ -2518,7 +2518,8 @@ begin
   perform pg_temp.ok('R3 new readings written', pg_temp.has_agg(pg_temp.pid(990030301)));
   perform pg_temp.eq('R3 the restart cleared the purge (phase 3 fix 20: not the readings)', (pg_temp.purged(pg_temp.pid(990030301))::text), null);
   perform pg_temp.eq('R3 a whole past day is missing for the history queue',
-    (select count(*)::text from public.q_missing_minutes_day(pg_temp.pid(990030301), (now() at time zone 'Africa/Johannesburg')::date - 3)), '1440');
+    (select count(*)::text from public.agg_minute a, (select public.day_start_epoch_tz((now() at time zone 'Africa/Johannesburg')::date - 3, 'Africa/Johannesburg') as lo) b
+      where a.plant_id = pg_temp.pid(990030301) and a.ts >= b.lo and a.ts < b.lo + 86400 and a.source <> 'poller_partial'), '0');
 end $$;
 
 -- ---------------------------------------------------------------------------

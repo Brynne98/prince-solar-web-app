@@ -792,11 +792,6 @@ export type Database = {
 "q_insert_recovered_v2":
 { Args: { "p_at"?: string,"p_plant": number,"p_rows": Json,"p_source"?: string,"p_version": number }; Returns: number
                            },
-"q_missing_minutes_day":
-{ Args: { "p_day": string,"p_plant": number }; Returns: {
-              "ts": number
-            }[]
-                           },
 "q_prune_inverter_history":
 { Args: { "p_days"?: number,"p_plant": number }; Returns: number
                            },
