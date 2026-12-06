@@ -48,8 +48,11 @@ begin
 end $$;
 
 -- An inverter uploading each minute for 90 min up to `quiet` minutes before t, then carried
-create function pg_temp.uploads(p bigint, sn text, t bigint, quiet int) returns void language sql as $$
+-- with_state: the alert step has seen it too (inverter_alert_state), as for every polled inverter;
+-- without: one just linked, by the readings alone
+create function pg_temp.uploads(p bigint, sn text, t bigint, quiet int, with_state boolean default false) returns void language sql as $$
   insert into private.inverters (sn, plant_id) values (sn, p) on conflict do nothing;
+  insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) select p, sn, t - quiet * 60, t - quiet * 60 where with_state;
   insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc)
   select p, sn, t - m * 60, m < quiet,
          to_char(to_timestamp(t - greatest(m, quiet) * 60) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
@@ -64,8 +67,9 @@ declare
   t bigint := (select t from fx); p bigint; a jsonb; k int; o int := 0;
   -- quiet minutes: [the one inverter, or the first of two], the second (null: one inverter),
   -- then status, detail, faded
-  c record;
+  c record; w boolean;
 begin
+  foreach w in array array[false, true] loop
   for c in select * from (values
       (14, null::int, 'live', null::jsonb, false),
       (16, null, 'delayed', '{"lastAt": 960}'::jsonb, true),
@@ -81,21 +85,53 @@ begin
     o := o + 1;
     p := plants.plant_for('sunsynk', '98060' || lpad(o::text, 2, '0'));
     perform pg_temp.owner(('00000000-0000-0000-0806-0000000000' || lpad(o::text, 2, '0'))::uuid, p, 'Quiet ' || o);
-    perform pg_temp.uploads(p, 'A' || o, t, c.q1);
-    if c.q2 is not null then perform pg_temp.uploads(p, 'B' || o, t, c.q2); end if;
+    perform pg_temp.uploads(p, 'A' || o, t, c.q1, w);
+    if c.q2 is not null then perform pg_temp.uploads(p, 'B' || o, t, c.q2, w); end if;
     perform plants.now_save(p, to_timestamp(t));
     a := (select n.answer from plants.now n where n.plant = p);
     -- lastAt is the newest reading's own time: here as minutes before t
     if a->'detail' ? 'lastAt' then a := jsonb_set(a, '{detail,lastAt}', to_jsonb(t - (a->'detail'->>'lastAt')::bigint)); end if;
-    perform pg_temp.eq(format('%s / %s min: status', c.q1, coalesce(c.q2::text, '-')), a->>'status', c.st);
-    perform pg_temp.eq(format('%s / %s min: detail', c.q1, coalesce(c.q2::text, '-')), nullif(a->'detail', 'null'), c.det);
-    perform pg_temp.eq(format('%s / %s min: faded', c.q1, coalesce(c.q2::text, '-')), (a->>'faded')::boolean, c.fad);
+    perform pg_temp.eq(format('%s / %s min, alert state %s: status', c.q1, coalesce(c.q2::text, '-'), w), a->>'status', c.st);
+    perform pg_temp.eq(format('%s / %s min, alert state %s: detail', c.q1, coalesce(c.q2::text, '-'), w), nullif(a->'detail', 'null'), c.det);
+    perform pg_temp.eq(format('%s / %s min, alert state %s: faded', c.q1, coalesce(c.q2::text, '-'), w), (a->>'faded')::boolean, c.fad);
+  end loop;
   end loop;
   -- the plant menu carries the same detail and fade
   perform set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-0000-0806-000000000004', 'role', 'authenticated')::text, true);
   a := (select e->'state' from jsonb_array_elements(public.api_plant_states()) e limit 1);
   perform set_config('request.jwt.claims', '', true);
   perform pg_temp.eq('plant menu: offline, detail and fade', a->>'status' || ' ' || (a->'detail' ? 'lastAt') || ' ' || (a->>'faded'), 'offline true true');
+end $$;
+
+-- One clock with the "No readings" alert (inverter_alert_state, the minute the newest upload reached
+-- us): an old upload read again after a poll outage is not new; an upload newer than the alert step
+-- has seen is; a clock set back is not new for either
+do $$
+declare
+  t bigint := (select t from fx); p bigint; a jsonb; o int := 40; c record;
+begin
+  for c in select * from (values
+      ('outage', 'offline'), ('newer', 'live'), ('set back', 'offline')) v(k, st)
+  loop
+    o := o + 1;
+    p := plants.plant_for('sunsynk', '98060' || o);
+    perform pg_temp.owner(('00000000-0000-0000-0806-0000000000' || o)::uuid, p, 'Quiet ' || o);
+    if c.k = 'outage' then
+      -- the poller back for 5 min, reading the same 2-hour-old upload each minute
+      insert into private.inverters (sn, plant_id) values ('A' || o, p);
+      insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc)
+      select p, 'A' || o, t - m * 60, m < 5, to_char(to_timestamp(t - 7200) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
+             '1', 1000, 500, 0, 0, 80 from generate_series(0, 5) m;
+      insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts) values (p, 'A' || o, t - 7200, t - 7200);
+    else
+      perform pg_temp.uploads(p, 'A' || o, t, 1);
+      insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts)
+      values (p, 'A' || o, case c.k when 'newer' then t - 7200 else t + 3600 end, t - 4000);
+    end if;
+    perform plants.now_save(p, to_timestamp(t));
+    a := (select n.answer from plants.now n where n.plant = p);
+    perform pg_temp.eq('one clock, ' || c.k || ': status', a->>'status', c.st);
+  end loop;
 end $$;
 
 do $$

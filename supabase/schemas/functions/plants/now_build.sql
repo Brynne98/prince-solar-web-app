@@ -72,7 +72,7 @@ begin
            first_value(case when y.soc > 0 and y.ts = y.top then y.soc end)
              over (order by (y.soc > 0 and y.ts = y.top) desc nulls last, y.ord, y.sn
                    rows between unbounded preceding and unbounded following) as l_first
-      from (select i.sn, x.dev, x.batt_w, x.ts, x.pv_w, x.load_w, x.grid_w, x.bw, x.soc, x.gv, u.seen, u.k, u.first,
+      from (select i.sn, x.dev, x.batt_w, x.ts, x.pv_w, x.load_w, x.grid_w, x.bw, x.soc, x.gv, u.seen, u.k, u.first, a.new_ts as a_new, a.last_dev as a_dev,
                    coalesce(mi.ord, 9999) as ord, max(x.ts) over () as top
               from plants.inverter_info i
               left join lateral (
@@ -83,10 +83,13 @@ begin
                  where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
                  order by r.ts desc limit 1) x on true
               left join plants.meta_info mi on mi.sn = i.sn
+              left join private.inverter_alert_state a on a.plant_id = p_plant and a.sn = i.sn
               cross join lateral (
                 select max(q.f) as seen, min(q.f) as first, count(*) as k
                   from (select min(r.ts) as f from public.readings r
-                         where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 3900 and r.ts <= now_s
+                         where r.sn = i.sn and r.plant_id = p_plant and r.ts <= now_s
+                           -- half an hour; 65 min for one the alert step has not seen yet (below)
+                           and r.ts > now_s - case when a.last_dev is null then 3900 else 1800 end
                            and private.device_ts(r.device_time) is not null   -- an impossible time is no upload
                          group by r.device_time) q) u
              where i.plant_id = p_plant and x.ts is not null) y
@@ -105,9 +108,15 @@ begin
       holds := coalesce((select jsonb_object_agg(h.sn, h.hold_s) from private.hold_s(p_plant, now_s, 'live') h), '{}');
     end if;
     rh := coalesce((holds->>inv.sn)::int, 360) + 60;
-    -- one device time across the whole window: that upload is older than the window (65 min, so
-    -- the rule's 60 min is seen)
-    if inv.k = 1 and inv.first <= now_s - 3840 then inv.seen := null; end if;
+    -- one device time across the whole window: that upload is older than the window
+    if inv.k = 1 and inv.first <= now_s - (case when inv.a_dev is null then 3840 else 1740 end) then inv.seen := null; end if;
+    -- SOLAR-806, one clock with the "No readings" alert: the alert step's minute the newest upload
+    -- reached us (inverter_alert_state, as email_sweep), so an old upload read again after a poll
+    -- outage, or a clock set back, is not new here either; an upload newer than the step has seen
+    -- yet (it runs ~2 min behind) by the readings' first sight above
+    if inv.a_dev is not null and (inv.dev is null or inv.dev <= inv.a_dev or inv.seen is null) then
+      inv.seen := coalesce(inv.a_new, inv.a_dev);
+    end if;
     age := now_s - inv.seen;
     q := plants.quiet(coalesce(inv.seen, 0), now_s, rh);
     -- an upload already over 15 min old by its own clock when first seen is old news (R1)
