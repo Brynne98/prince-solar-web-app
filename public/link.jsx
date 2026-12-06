@@ -760,12 +760,15 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
   const logins = from === 'link' ? acctLogins(acct, p => p.chosen || prefill.includes(p.plant)) : pickLogins(acct, mode);
   // a plant whose old history is still being deleted can't be picked until it's gone (SOLAR-659)
   const deleting = (id) => !chosen.includes(id) && !!acct.plants.find(x => x.plant === id)?.deleting;
+  // a plant that had its free week on another account can't be ticked in the choose pick: its
+  // "Plan needed" tag says why (the server's week_used_elsewhere; the save refuses it too, SOLAR-823)
+  const planNeeded = (id) => mode === 'choose' && !chosen.includes(id) && !!acct.plants.find(x => x.plant === id)?.week_used_elsewhere;
   // after a link the plants read now stay on: no history is deleted with no confirm (SOLAR-781)
   const held = (id) => from === 'link' && chosen.includes(id);
   const all = logins.flatMap(g => g.plants.map(x => x.plant_id)).filter(id => !deleting(id));
   // choose: as chosen now, plus a new login's plants; checkout: every plant that fits, chosen
   // ones first; keep: the chosen ones that fit
-  const start = mode === 'choose' ? [...new Set([...chosen, ...prefill.filter(id => !deleting(id))])].slice(0, room)
+  const start = mode === 'choose' ? [...new Set([...chosen, ...prefill.filter(id => !deleting(id) && !planNeeded(id))])].slice(0, room)
     : mode === 'checkout' ? [...new Set([...chosen, ...all])].slice(0, room) : chosen.slice(0, room);
   const [picked, setPicked] = useState(start);
   const [confirm, setConfirm] = useState(false);
@@ -805,7 +808,7 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
       {/* pick-steady: the line under the rows keeps two lines' height, so the pop-up does not jump (SOLAR-572) */}
       <div className="pick-steady">
         <KeepPicker logins={logins} room={room} value={picked} onChange={setPicked} min={mode === 'choose' ? 0 : 1}
-          verb={mode === 'keep' ? 'Keep' : 'Read'} tag={tag} lock={p => deleting(p.plant_id) || held(p.plant_id)} ask={t.note} full={t.tooMany} />
+          verb={mode === 'keep' ? 'Keep' : 'Read'} tag={tag} lock={p => deleting(p.plant_id) || held(p.plant_id) || planNeeded(p.plant_id)} ask={t.note} full={t.tooMany} />
       </div>
       <div className="conn-form-actions">
         <button type="button" className="ghost-btn" onClick={() => onDone(null)} disabled={busy}>{AT.pay.cancel}</button>

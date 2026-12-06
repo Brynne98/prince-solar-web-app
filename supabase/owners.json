@@ -556,6 +556,12 @@
     "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
+  "private.nightly_plants": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/plants/blocks_nightly.sql"
+   ]
+  },
   "private.notice_reads": {
    "part": "messages",
    "writers": []

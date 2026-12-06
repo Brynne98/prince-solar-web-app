@@ -43,8 +43,18 @@ async function snap(name, edit = () => {}) {
   const t = api.totals || {};
   api.state.live ??= { pv: t.pv, load: t.load, grid: t.grid, batt: t.batteryPower, soc: t.soc };
   answer = api;
-  // Equipment lays the inverter list (api_inverters) over the snapshot
-  return ctx.withInverters(await ctx.fetchSnapshot(), api.inverters);
+  // Equipment lays the inverter list (api_inverters) over the snapshot, with its battery figures.
+  // The hottest pack read now is the server's (SOLAR-802, scripts/sql/equipment-tests.sql); here it
+  // stands in for what the server answers for this recording, after the case's change
+  const tc = i => i.battery.temperature;
+  const top = api.inverters.filter(i => (api.state.inverters[i.sn] || {}).state !== 'not_reporting' && i.battery.soc != null && tc(i) != null)
+    .sort((x, y) => tc(y) - tc(x))[0];
+  const live = api.inverters.filter(i => (api.state.inverters[i.sn] || {}).state !== 'not_reporting' && ((i.battery.numberOfBatteries ?? 1) > 0 || i.battery.soc > 0));
+  const read = live.filter(i => i.battery.soc != null);
+  const sensorOff = read.length > 0 && ((api.config || {}).batteryBanks === 'shared'
+    ? read.length === live.length && !read.some(i => tc(i) != null) : read.some(i => tc(i) == null));
+  const battery = { temp: top ? tc(top) : null, tempWord: top ? top.battery.tempWord ?? null : null, sensorOff };
+  return ctx.withInverters(await ctx.fetchSnapshot(), { inverters: api.inverters, battery });
 }
 const at = s => new Date(s.updated).getTime(); // judge as of the recorded answer
 const issues = st => st.issues.map(i => i.title);
@@ -159,6 +169,11 @@ test('empty battery answer on a plant with one battery inverter shows no charge,
   eq([s.aggregate.battSoc, issues(ctx.equipmentState(s, null, at(s)))], [null, []]);
 });
 
+test('Equipment takes who is reporting from its own answer (SOLAR-802)', async () => {
+  const s = await snap('overview-three-shared-offgrid', (a, i) => { i.S2.state = 'not_reporting'; });
+  eq(issues(ctx.equipmentState(s, null, at(s))), ['Inverter S2 isn’t reporting']);
+});
+
 // ---- Panels -----------------------------------------------------------------------------
 // The judging and the final state are the server's (plants.string_check, scripts/string-check-test.mjs,
 // SOLAR-794, SOLAR-817): the page words the state, lists the strings flagged and the inverters not reporting.
@@ -182,6 +197,13 @@ test('panels: an inverter the server says is not reporting has no kWh on its lin
 test('panels: night is the server\'s', async () => {
   const s = await snap('overview-two-shared-grid');
   eq([ctx.panelsVerdict(health('dull', null, { night: true }), s, at(s)).night, ctx.equipmentState(s, null, at(s)).night], [true, false]);
+});
+
+// ---- Equipment list after a failed ask (SOLAR-827) ---------------------------------------
+test('a failed refresh keeps the plant\'s last list; with none yet, the tab says it couldn\'t load', async () => {
+  const last = { p: 7, l: { inverters: [{ sn: 'M1' }], battery: null } };
+  eq([ctx.listAfterFail(last, 7) === last, ctx.listAfterFail(last, 8), ctx.listAfterFail(null, 7), ctx.listAfterFail({ p: 7, l: false }, 7)],
+     [true, { p: 8, l: false }, { p: 7, l: false }, { p: 7, l: false }]);
 });
 
 let fail = 0, gaps = 0;

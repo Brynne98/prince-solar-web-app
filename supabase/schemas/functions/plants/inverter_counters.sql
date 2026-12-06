@@ -1,9 +1,15 @@
 CREATE OR REPLACE FUNCTION plants.inverter_counters(p_plant bigint, p_from bigint)
  RETURNS TABLE(chg double precision, dischg double precision, life double precision[])
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO ''
+ SET plan_cache_mode TO 'force_generic_plan'
 AS $function$
+#variable_conflict use_column
+begin
+  -- SOLAR-742: plpgsql with one generic plan, so a run of builds plans it once (as a SQL function
+  -- its three lookups were planned over the 39 day tables at every call, ~25 ms a build)
+  return query
   -- SOLAR-789: the inverters' own kWh counters, summed per inverter, never netted across them
   -- (parallel inverters can charge and discharge at once; a sum of plant minutes nets that away).
   --   chg, dischg  today's battery in and out: each inverter's newest row since p_from (the plant's
@@ -13,8 +19,8 @@ AS $function$
   --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
   x as (
-    select t.c, t.d, coalesce(l.pv, o.pv) as pv, coalesce(l.ld, o.ld) as ld, coalesce(l.imp, o.imp) as imp,
-           coalesce(l.ex, o.ex) as ex, coalesce(l.lc, o.lc) as lc, coalesce(l.lx, o.lx) as lx
+    select t.c, t.d, coalesce(l.pv, o.pv, f.pv) as pv, coalesce(l.ld, o.ld, f.ld) as ld, coalesce(l.imp, o.imp, f.imp) as imp,
+           coalesce(l.ex, o.ex, f.ex) as ex, coalesce(l.lc, o.lc, f.lc) as lc, coalesce(l.lx, o.lx, f.lx) as lx
       from inv
       left join lateral (
         select r.batt_chg_today_kwh as c, r.batt_dischg_today_kwh as d from public.readings r
@@ -35,6 +41,14 @@ AS $function$
           from public.readings r
          where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
+      -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
+      -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
+      left join lateral (
+        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
+               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+          from public.readings_5m r
+         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
+         order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
   s as (
@@ -49,5 +63,6 @@ AS $function$
            array[s.pv, s.ld, s.imp * coalesce(g.k, 1), s.ex * coalesce(g.k, 1), s.lc, s.lx] end
     from s
     -- grid x the CT scale (the one rule, q_grid_feed_scale), asked only when there is a lifetime grid to scale
-    left join lateral (select public.q_grid_feed_scale(p_plant) as k where s.imp is not null or s.ex is not null) g on true
+    left join lateral (select public.q_grid_feed_scale(p_plant) as k where s.imp is not null or s.ex is not null) g on true;
+end
 $function$;

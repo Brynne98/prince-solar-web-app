@@ -54,7 +54,7 @@ export const setCurrentPlant = (id, currency, tz) => {
 
 const ROUTES = {
   '/api/overview':         () => ['api_overview', {}],
-  '/api/inverters':        () => ['api_inverters', {}],
+  '/api/equipment':        () => ['api_equipment', {}],
   '/api/day':              (q) => ['api_day', { p_date: q.date || null }],
   '/api/history/earliest': () => ['api_history_earliest', {}],
   '/api/data/days':        () => ['api_data_days', {}],
@@ -223,17 +223,22 @@ function aggregate(st) {
     // the solar's share of the panels' size and the home's share from solar, in % (SOLAR-808)
     pvPct: live.pvPct ?? null,
     homeSolarPct: live.homeSolarPct ?? null,
+    // the kWh the battery holds at that charge (SOLAR-802)
+    battStoredKwh: live.battStoredKwh ?? null,
   };
 }
 
-// Equipment's inverter list (api_inverters, SOLAR-716): asked only there, laid over the snapshot
-// with the figures only Equipment shows
-function withInverters(snap, list) {
+// Equipment's inverter list (api_equipment, SOLAR-716, SOLAR-802): asked only there, laid over the snapshot
+// with the figures only Equipment shows; its battery figures (modules, packs, Ah, the hottest
+// pack) are the server's too (SOLAR-802)
+function withInverters(snap, got) {
+  const list = got && got.inverters;
   const st = snap.state || {};
   // past the plant's midnight, a reading from before it has no today counters (D2), as the
   // snapshot's own today turns at once (dayTurned) while this list waits for its next answer
   const from = st.nextMidnight && serverClock.now() >= st.nextMidnight * 1000 ? st.nextMidnight * 1000 : null;
-  const invs = (list || []).map(s => mapInverter(s, (st.inverters || {})[s.sn]))
+  // each inverter's state from this same answer, so its battery checks agree with who is reporting
+  const invs = (list || []).map(s => mapInverter(s, s.state ? { ...(st.inverters || {})[s.sn], state: s.state } : (st.inverters || {})[s.sn]))
     .map(i => from == null || (i.readAt != null && i.readAt >= from) ? i
       : { ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null,
           strings: i.strings.map(x => ({ ...x, today: null })) });
@@ -242,7 +247,7 @@ function withInverters(snap, list) {
   const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
   const gf = invs.find((x) => x.gridFreq > 0);
   const r1 = (v) => Math.round(v * 10) / 10; // 1-decimal (kills float-sum artifacts like 18.29999)
-  return { ...snap, inverters: invs, aggregate: { ...snap.aggregate,
+  return { ...snap, inverters: invs, eqBattery: (got && got.battery) || null, aggregate: { ...snap.aggregate,
     battVoltage: withVolts.length ? r1(withVolts.reduce((a, x) => a + Number(x.battVolt), 0) / withVolts.length) : 0,
     battCurrent: r1(sum((x) => x.battCurrent)),
     gridFreq: gf ? gf.gridFreq : (invs[0] ? invs[0].gridFreq : 0),
@@ -250,7 +255,7 @@ function withInverters(snap, list) {
   } };
 }
 async function fetchInverters() {
-  return getJSON('/api/inverters');
+  return getJSON('/api/equipment');
 }
 
 async function fetchSnapshot() {

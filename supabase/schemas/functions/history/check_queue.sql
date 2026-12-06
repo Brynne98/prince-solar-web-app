@@ -30,10 +30,11 @@ begin
   perform set_config('lock_timeout', '500ms', true);
   for dd in
     with pz as materialized (
-      select r.p, plants.tz(r.p) as tz, (p_at at time zone plants.tz(r.p))::date as today, history.floor_ts(r.p) as fl
+      select r.p, plants.tz(r.p) as tz, (p_at at time zone plants.tz(r.p))::date as today, history.floor_ts(r.p) as fl,
+             coalesce((select i.brand = 'mock' from plants.plant_info i where i.id = r.p), false) as mock
         from (select distinct x.plant as p from billing.reading_routes(p_at) x) r),
     pd as materialized (
-      select pz.p, pz.tz, g.d, pz.today,
+      select pz.p, pz.tz, pz.mock, g.d, pz.today,
              greatest(public.day_start_epoch_tz(g.d, pz.tz), (ceil(pz.fl / 60.0) * 60)::bigint) as lo,
              least(public.day_start_epoch_tz(g.d + 1, pz.tz), hi_all) as hi
         from pz cross join lateral (select pz.today - x as d from generate_series(0, 13) x) g
@@ -51,9 +52,10 @@ begin
            and todo.hi <= now_ts - 7 * 86400 as whole,
            todo.d = todo.today - 1 as yday
       from todo
-     -- plants in an order that changes every hour, so with many plants a cut run never leaves the same
-     -- ones out each time; newest day first per plant
-     order by md5(todo.p::text || ':' || (now_ts / 3600)::text), todo.p, todo.d desc
+     -- real plants before test (mock) plants (SOLAR-832: at 04:06 on 6 Dec the four test plants came first
+     -- and no real plant was reached); then plants in an order that changes every hour, so with many plants
+     -- a cut run never leaves the same ones out each time; newest day first per plant
+     order by todo.mock, md5(todo.p::text || ':' || (now_ts / 3600)::text), todo.p, todo.d desc
   loop
     -- at least one day a run, so a slow start never stops all progress
     if n_done > 0 and clock_timestamp() - t0 > p_budget then n_left := n_left + 1; continue; end if;

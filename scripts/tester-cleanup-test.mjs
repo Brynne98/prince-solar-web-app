@@ -99,6 +99,10 @@ if (others !== '0') { console.error('refusing to run: this database holds logins
 const letGo = q(`select value from public.app_config where key = 'LET_GO_ON'`);
 const setLetGo = (v) => letGo !== '' && q(`update public.app_config set value = ${v} where key = 'LET_GO_ON'`);
 setLetGo(1);
+// its rows go however it ends: a failed step (process.exit), Ctrl-C or a stop signal (a kill -9 can't be caught)
+let tidied = false;
+process.on('exit', () => { if (!tidied) { tidied = true; clean(); setLetGo(letGo); } });
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(1));
 
 function seed() {
   clean();
@@ -337,5 +341,6 @@ check(/DRY RUN/.test(odd.text) && !odd.text.includes('secretperson') && odd.text
 
 clean();
 setLetGo(letGo);
+tidied = true;
 console.log(failed ? `tester clean-up: ${failed} FAILED` : 'tester clean-up: all held');
 process.exit(failed ? 1 : 0);

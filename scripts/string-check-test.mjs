@@ -31,6 +31,14 @@ eq('under 2 kWh today is not judged', run(health(0.01, (h) => ({ ...h, todayKwh:
 eq('one string: single', run(health(7.83, (h) => ({ ...h, inverters: [h.inverters[0]] }))), ['single', []]);
 eq('no strings: none', run({ todayKwh: 0, historyDays: 0, inverters: [] }), ['none', []]);
 eq('a string usually under 2% is not judged', run(health(0.01, (h) => { h.inverters[0].strings[0].usualPlantShare = 0.019; return h; })), ['ok', []]);
+// SOLAR-802: "Usually X by now" is the server's: a one-string inverter's usual share of the plant's
+// today; a string of a 2-string inverter its usual share of that inverter's today
+const usual = (h) => JSON.parse(psql(`select plants.string_check($j$${JSON.stringify(h)}$j$::jsonb)`, ['-At']).stdout)
+  .inverters.flatMap((i) => i.strings.map((s) => s.usualKwh));
+eq('usual kWh by now, one string an inverter: its usual share of the plant', usual(health(2.5)), [7.549998, 6.820002]);
+eq('usual kWh by now, two strings: its usual share of the inverter', usual(health(2.5, (h) => {
+  h.inverters[0].strings = [{ ...h.inverters[0].strings[0], usualInvShare: 0.6 }, { no: 3, todayKwh: 5, todayInvShare: 0.67, usualInvShare: 0.4, todayPlantShare: 0.3, usualPlantShare: 0.3 }];
+  return h; })), [4.5, 3, 6.820002]);
 // the panels' final state (SOLAR-817): an inverter not reporting outranks the check; night turns
 // dim into dull and ok into resting
 const state = (h) => {

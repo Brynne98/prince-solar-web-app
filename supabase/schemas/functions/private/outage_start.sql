@@ -26,8 +26,14 @@ begin
     hi := lo; lo := lo - 86400;
   end loop;
   if not any_k then return null; end if;
-  select min(g.ts) into off_ts
-    from private.grid_minutes(p_plant, coalesce(on_ts + 1, hi), p_seen + 1) g where not g.present;
+  -- the first Off after it, a day a read too: grid_minutes reads old 5-minute rows only for a
+  -- window of about a day (raw minutes are kept 8 days, SOLAR-790 step 4)
+  lo := coalesce(on_ts + 1, hi);
+  while off_ts is null and lo <= p_seen loop
+    select min(g.ts) into off_ts
+      from private.grid_minutes(p_plant, lo, least(lo + 86400, p_seen + 1)) g where not g.present;
+    lo := lo + 86400;
+  end loop;
   return jsonb_build_object('since', coalesce(off_ts, p_seen))
       || case when on_ts is not null and coalesce(off_ts, p_seen) - on_ts > 180
               then jsonb_build_object('from', on_ts) else '{}'::jsonb end;

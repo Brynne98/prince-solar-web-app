@@ -359,7 +359,8 @@ export function quoteReview(s: AccountState, q: Quote) {
     };
     case "upgrade": return {
       title: q.plan === s.plan ? "Pay yearly" : `Move to ${q.plan_name}`, due: m(q.due_minor),
-      lines: [q.starts_now ? "A year from today, less the unused days of your plan."
+      // nothing off (the plan's last day): the whole year's price, so no "less" (SOLAR-826)
+      lines: [q.starts_now ? (q.due_minor < q.next_amount_minor ? "A year from today, less the unused days of your plan." : "A year from today.")
         : q.due_minor ? "For the days left until your next payment." : "Nothing to pay for the days left.",
         `Then ${m(q.next_amount_minor)} ${per(q.interval)} from ${day(s, q.next_at)}.`],
       button: q.due_minor ? "Pay" : q.plan === s.plan ? "Pay yearly" : `Move to ${q.plan_name}`,
@@ -592,7 +593,8 @@ export function removeLogin(s: AccountState, loginId: string, shared = false) {
  *  plan, never says the week ended or was used (SOLAR-775). */
 const yourPlants = (s: AccountState) => s.plants.length === 1 ? "your plant" : "your plants";
 const askPlan = (s: AccountState) => `Choose a plan to see ${yourPlants(s)}`;
-export function payScreen(s: AccountState) {
+/** owedApart: the owed note shows in its own box (Billing), so the body leaves it out (SOLAR-824). */
+export function payScreen(s: AccountState, owedApart = false) {
   const ended = s.state === "ended", over = s.grant_ended || s.had_plan;
   const title = !ended ? null
     : s.grant_ended ? "Your free plan has ended"
@@ -603,7 +605,7 @@ export function payScreen(s: AccountState) {
   const owed = owedNote(s);
   return {
     title,
-    body: [over ? "Readings have stopped." : null, owed?.text ?? keptLine(s)]
+    body: [over ? "Readings have stopped." : null, (!owedApart && owed?.text) || keptLine(s)]
       .filter(Boolean).join(" "),
     button: owed ? owed.button : "See plans",
     action: owed ? "pay" as const : "plans" as const,

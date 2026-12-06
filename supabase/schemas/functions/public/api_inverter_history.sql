@@ -64,8 +64,10 @@ AS $function$
         'last', (select public._hm(max(bkt)) from b x where x.sn = s.sn),
         -- hot: the limits; temp.hot: the reading over its limit (AC first), else null
         'hot', (select h from hot),
-        'temp', (select jsonb_build_object('ac', n.ac, 'dc', n.dc, 'at', n.bkt * 5,
-                          'hot', case when n.ac > (h.h->>'ac')::float8 then n.ac when n.dc > (h.h->>'dc')::float8 then n.dc end)
+        -- whole degrees, as shown (SOLAR-802); hot and the warmest inverter judged on the reading
+        'temp', (select jsonb_build_object('ac', round(n.ac::numeric), 'dc', round(n.dc::numeric), 'at', n.bkt * 5,
+                          'warmest', n.sn = (select w.sn from nowt w order by w.ac desc, w.bkt desc, w.sn limit 1),
+                          'hot', case when n.ac > (h.h->>'ac')::float8 then round(n.ac::numeric) when n.dc > (h.h->>'dc')::float8 then round(n.dc::numeric) end)
                    from nowt n, hot h where n.sn = s.sn),
         -- the inverter's output off (an off-grid plant's): 0 Hz or its terminal under 50 V in the bucket
         'points', (select jsonb_agg(jsonb_build_object('time', public._hm(g.i),

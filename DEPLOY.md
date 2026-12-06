@@ -512,6 +512,26 @@ disputes never arrive. Left for launch, in this order (SOLAR-756), each on Brynn
       Resend the rest. Same release as the switch; wording through control first.
    Back to Resend if Infobip fails: the SMTP settings of SOLAR-657 (`smtp.resend.com`, 465, user `resend`).
 
+### Promises in the terms that no code keeps (SOLAR-748)
+
+terms.html promises these; nothing in the code does them, so they are done by hand from launch on.
+
+1. **Yearly plan ended early** (an owner emails to end it sooner): the plan ends 20 business days after
+   the email (South African public holidays don't count). Refund the unused full months less one month's
+   price; part months are kept. Nothing to refund: say so in the reply. On the end day, not before
+   (`end_sub` ends the plan at once, whatever date it is given):
+   `select billing.end_sub('<subscription>', now(), 'ended_early', now(), 'hand')`. Then a partial refund
+   in Paystack's dashboard, recorded with `billing.record_refund_event` as in the table under 3b.
+   Reply to the owner with the end date and the amount. The owner also gets two automatic emails: "plan has
+   ended" ("Readings have stopped.") and the refund email, whose hand-refund wording says "Your plan stays as
+   it is" (text.ts, reason `manual`). That line is wrong here; say so in the reply until the code has an
+   early-end refund.
+2. **Price change**: email every owner on a paid plan at least 30 days before a new price applies.
+   No code sends this mail; send it from hello@ before the price row changes.
+3. **7-day cooling-off**: the terms say it ends when the plan starts, at the buyer's request. An owner
+   who asks for it inside 7 days of paying: refund in full by hand and end the plan as in 1, or answer
+   with the terms' line. Brynne decides each case.
+
 Fake SunSynk logins came back for testers on 2026-11-10 (SOLAR-477). Each function that
 calls SunSynk answers a `name@mock` login itself (`_shared/mock-fetch.mts`, SOLAR-637; the
 `mock-sunsynk` function was deleted in SOLAR-669), and only user ids in the `TESTER_USERS` secret may link `name@mock`

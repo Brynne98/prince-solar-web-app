@@ -159,6 +159,10 @@ test('the same plan yearly: the upgrade wording, never "Move to" the plan it has
     interval: 'year', starts_now: true, due_minor: 45681, next_amount_minor: 49000, next_at: '2027-12-11T08:00:00Z' });
   eq([r.title, r.due, r.button], ['Pay yearly', 'R456.81', 'Pay']);
   eq(r.lines, ['A year from today, less the unused days of your plan.', 'Then R490 a year from 11 Dec 2027.']);
+  // the plan's last day: nothing comes off, so no "less" (SOLAR-826)
+  eq(ctx.AccountText.quoteReview(s, { kind: 'upgrade', plan: 'home', plan_name: 'Home', places: 2, currency: 'ZAR', offer: 'launch',
+    interval: 'year', starts_now: true, due_minor: 49000, next_amount_minor: 49000, next_at: '2027-12-06T08:00:00Z' }).lines,
+    ['A year from today.', 'Then R490 a year from 6 Dec 2027.']);
   const bill = { kind: 'upgrade', plan: 'home', plan_name: 'Home', interval: 'year', amount_minor: 45681, currency: 'ZAR',
     paid_at: '2026-12-11T08:00:00Z', refunded_minor: 0 };
   eq(ctx.AccountText.billRow(s, { ...bill, starts_now: true }).what, 'Home, yearly');
@@ -541,6 +545,11 @@ test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, neve
   eq(back2.parts[0].lead, "The money your bank took back is paid first, so we sent this back. We'll charge it again after that.");
   const wall = T().payScreen({ ...ended, had_plan: true, last_plan_name: 'Family', access_ended_at: '2026-12-01T08:00:00Z', plants: [] });
   eq([wall.button, wall.action], ['Pay', 'pay']);
+  // Billing shows the owed note in its own box: the card body says it once, not twice (SOLAR-824)
+  const owedEnded = { ...ended, had_plan: true, last_plan_name: 'Family', access_ended_at: '2026-12-01T08:00:00Z', history_kept_until: '2026-12-31T08:00:00Z' };
+  eq(/took back/.test(T().payScreen(owedEnded).body), true);
+  eq(/took back/.test(T().payScreen(owedEnded, true).body), false);
+  eq(T().payScreen(owedEnded, true).body.startsWith('Readings have stopped.'), true);
   eq(T().notices(ended).map((n) => [n.kind, n.action]), [['owed', 'pay']]);
   eq(T().accountAlert(ended, false), 'Payment due');
   eq(T().notices(unpaid({ past_due_reason: 'no_card', due_bill: back }))[0].title, 'Payment due');
@@ -606,6 +615,23 @@ test('the pick reads choose_places and may_start as sent (SOLAR-820)', () => {
   eq(A().choosePlants(p).tooMany, 'That is more than 4 plants. Untick one.');
   eq(ctx.mayPick(acct({ places: 2, open: 2, free_places: 2, plants: [plant(1, { may_start: false })] }), true), false);
   eq(ctx.linkPick(acct({ state: 'trialing', trial_places: 5, free_places: 5, plants: [plant(1, { trial_used_elsewhere: true, may_start: true })] }), [1]), { on: [1], pick: [] });
+});
+
+// SOLAR-823: in the choose pick a "Plan needed" plant is shut and never ticked from a prefill;
+// in the checkout pick (a plan) it can be
+test('a Plan needed plant can\'t be ticked in the choose pick (SOLAR-823)', () => {
+  const a = acct({ state: 'trialing', trial_places: 5, places: 0, free_places: 5,
+    plants: [plant(1), plant(2, { trial_used_elsewhere: true })] });
+  const shut = (mode) => {
+    globalThis.reactStub = { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
+    try {
+      const find = (el, ok) => { if (Array.isArray(el)) { for (const x of el) { const r = find(x, ok); if (r) return r; } return null; } return !el?.props ? null : ok(el) ? el : find(el.props.children, ok); };
+      const pick = find(ctx.ChooseDialog({ acct: a, mode, plan: { name: 'Home', places: 2 }, prefill: [1, 2], onDone() {} }), e => e.props.lock && e.props.logins);
+      return [1, 2].map(id => pick.props.lock({ plant_id: id })).concat([pick.props.value]);
+    } finally { delete globalThis.reactStub; }
+  };
+  eq(shut('choose'), [false, true, [1]]);
+  eq(shut('checkout').slice(0, 2), [false, false]);
 });
 
 let failed = 0;
