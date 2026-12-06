@@ -144,6 +144,23 @@ select pg_temp.uid('share'), 'sunsynk', 'share', 'letgo749-share', 'ok'
  where not exists (select 1 from plants.logins where kind = 'share' and brand = 'sunsynk');
 
 select pg_temp.ok('A0 the migration leaves it off', public.cfg('LET_GO_ON') = 0);
+-- G every table with a plant column is emptied by the delete (its run, plants.purge or history.forget),
+-- or is one we keep on purpose: a new table holding a plant must be added to one or the other
+select pg_temp.ok('G every plant table is deleted from or kept on purpose', count(*) = 0, string_agg(t, ', '))
+  from (select c.table_schema || '.' || c.table_name as t
+          from information_schema.columns c join pg_class k on k.relname = c.table_name and k.relnamespace = to_regnamespace(c.table_schema)
+         where c.table_schema in ('billing', 'history', 'msg', 'plants', 'private', 'public') and c.data_type = 'bigint'
+           and c.column_name in ('plant', 'plant_id') and k.relkind in ('r', 'p') and not k.relispartition) x
+ where x.t not in ('public.readings', 'public.strings',   -- by day partition in the run
+                   -- cascade from public.plant_config, which plants.purge deletes (A1 shows them gone)
+                   'private.plant_alert_state', 'private.inverter_alert_state', 'private.string_alert_state',
+                   -- kept: the free-week record, the owner's own list, choice and claim (the account's rules
+                   -- remove them), the delete's queue and log, error reports (a year), job bookkeeping with ids only
+                   'billing.plant_facts', 'billing.seats', 'plants.claims', 'private.history_delete_queue', 'private.history_delete_log',
+                   'public.client_errors', 'public.email_queue', 'private.nightly_plants', 'private.plant_wipe')
+   and position(x.t in pg_get_functiondef('private.history_delete_run'::regproc)) = 0
+   and position('delete from ' || x.t || ' ' in pg_get_functiondef('plants.purge'::regproc)) = 0
+   and position('delete from ' || x.t || ' ' in pg_get_functiondef('history.forget'::regproc)) = 0;
 
 -- A0 not turned on yet (as the migration leaves it): the readings go as before, no settings, and the list shows it
 select pg_temp.mk('a0'), pg_temp.link('a0', '{a0x,a0y}'), pg_temp.choose('a0', '{a0x}');
@@ -183,6 +200,20 @@ select pg_temp.ok('A0 ... on again: settings gone', pg_temp.settings_gone('b0x')
 -- A1 account deleted: a chosen plant and a locked one, nobody else on them
 select pg_temp.mk('a1'), pg_temp.link('a1', '{a1x,a1y}'), pg_temp.choose('a1', '{a1x}');
 select pg_temp.fill('a1x'), pg_temp.fill('a1y', false);
+-- the account's own rows, one in each table that holds a person (SOLAR-749, 6 Dec)
+insert into public.profiles (user_id) values (pg_temp.uid('a1')) on conflict do nothing;
+insert into public.email_prefs (user_id) values (pg_temp.uid('a1')) on conflict do nothing;
+insert into public.push_prefs (user_id) values (pg_temp.uid('a1')) on conflict do nothing;
+insert into public.push_subs (user_id, endpoint, p256dh, auth) values (pg_temp.uid('a1'), 'https://fcm.googleapis.com/letgo749-a1', 'k', 'a');
+insert into private.feedback (user_id, message) values (pg_temp.uid('a1'), 'Zebra749 feedback');
+insert into private.notice_reads (user_id, key) values (pg_temp.uid('a1'), 'letgo749');
+insert into private.link_attempts (user_id) values (pg_temp.uid('a1'));
+insert into private.plan_link_misses (user_id) values (pg_temp.uid('a1'));
+insert into public.client_errors (user_id, message) values (pg_temp.uid('a1'), 'letgo749 error');
+insert into public.email_queue (user_id, to_email, kind, key) values (pg_temp.uid('a1'), 'a1@letgo749.test', 'welcome', 'letgo749-a1-welcome');
+select pg_temp.ok('A1 before: the account''s id is in 10 tables or more', (select count(*) >= 10 from jsonb_object_keys(pg_temp.scan(pg_temp.uid('a1')::text))),
+  pg_temp.scan(pg_temp.uid('a1')::text)::text);
+create temp table t_a1 as select pg_temp.uid('a1') as uid, pg_temp.acct('a1') as acct;
 select pg_temp.ok('A1 before: everything is there', pg_temp.settings_kept('a1x') and pg_temp.settings_kept('a1y') and pg_temp.readings_left('a1x') = 5);
 \if :scan
 select 'before ' || pg_temp.rows_of('a1x')::text;
@@ -210,7 +241,20 @@ select pg_temp.ok('A1 ... its time zone is the market''s again', (select time_zo
 select pg_temp.ok('A1 ... the free-week record stays', (select trial_used_at is not null and trial_used_by is null from billing.plant_facts where plant = pg_temp.pid('a1x')));
 select pg_temp.ok('A1 ... the name and place are left in the account''s log only', pg_temp.scan('Zebra749 a1x') - 'billing.account_events' = '{}' and pg_temp.scan('-33.749749') = '{}',
   pg_temp.scan('Zebra749 a1x')::text || pg_temp.scan('-33.749749')::text);
-select pg_temp.ok('A1 ... no token left', not exists (select 1 from vault.decrypted_secrets s where s.decrypted_secret = 'letgo749-refresh'));
+select pg_temp.ok('A1 ... the account''s id only in its log and its import record', pg_temp.scan((select acct::text from t_a1)) - 'billing.account_events' - 'history.import_accounts' = '{}',
+  pg_temp.scan((select acct::text from t_a1))::text);
+select pg_temp.ok('A1 ... the email address only in the "account deleted" mail, which deletes itself once sent',
+  pg_temp.scan('a1@letgo749.test') = '{"msg.outbox": 1, "public.email_queue": 1}'
+  and (select kind from public.email_queue where to_email = 'a1@letgo749.test') = 'account_deleted', pg_temp.scan('a1@letgo749.test')::text);
+-- the mail settles (sent, dropped or failed: msg.email_settled deletes it either way)
+update msg.outbox set status = 'dropped' where to_email = 'a1@letgo749.test' and status = 'queued';
+select pg_temp.ok('A1 ... once it settles, the person''s id and email are in no table',
+  pg_temp.scan((select uid::text from t_a1)) = '{}' and pg_temp.scan('a1@letgo749.test') = '{}',
+  pg_temp.scan((select uid::text from t_a1))::text || pg_temp.scan('a1@letgo749.test')::text);
+select pg_temp.ok('A1 ... its feedback and error text: feedback gone, the error kept without the person', pg_temp.scan('Zebra749 feedback') = '{}'
+  and (select user_id is null from public.client_errors where message = 'letgo749 error'));
+delete from public.client_errors where message = 'letgo749 error';
+select pg_temp.ok('A1 ... no token left',not exists (select 1 from vault.decrypted_secrets s where s.decrypted_secret = 'letgo749-refresh'));
 
 -- A2 the last login removed: a chosen plant and a locked one
 select pg_temp.mk('a2'), pg_temp.link('a2', '{a2x,a2y}'), pg_temp.choose('a2', '{a2x}');
