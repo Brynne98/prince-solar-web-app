@@ -45,7 +45,7 @@ begin
         end if;
       elsif s.grid_off_key is not null then
         -- SOLAR-835: since and from saved here, so the bell shows them as sent (it worked them out on every
-        -- read); Off minutes that landed late move its Grid off's too, so the two still agree
+        -- read); the bell shows its Grid off with these too, so Off minutes that landed late move both,
         -- from the minute the outage was seen (the number in its Grid off's key), as 0406 did for older ones
         off := private.outage_start(p_plant, coalesce(substring(s.grid_off_key from '^grid_down:[0-9]+:([0-9]+)$')::bigint, s.grid_since));  -- SOLAR-816
         -- with no grid minute known: the start its Grid off saved, else the one seen then
@@ -55,16 +55,6 @@ begin
                       from public.email_queue d where d.key = s.grid_off_key and d.kind = 'grid_down' and d.data ? 'since'
                      order by d.id limit 1),
                    jsonb_build_object('since', s.grid_since)) || jsonb_build_object('at', s.grid_run_start), s.grid_off_key);
-        -- the Grid off rows' users first, as an account delete locks them (user, then its rows); with no
-        -- grid minute known (off null) the Grid off keeps what it saved
-        if off is not null then
-          perform 1 from auth.users u
-           where u.id in (select q.user_id from public.email_queue q where q.key = s.grid_off_key and q.kind = 'grid_down')
-           order by u.id for key share of u;
-        end if;
-        update public.email_queue q set data = (q.data - 'from') || off
-         where off is not null and q.key = s.grid_off_key and q.kind = 'grid_down' and q.plant_id = p_plant
-           and (q.data->'since' is distinct from off->'since' or q.data->'from' is distinct from off->'from');
         s.grid_off_key := null;
       end if;
       s.grid_on := s.grid_run_on; s.grid_since := s.grid_run_start;

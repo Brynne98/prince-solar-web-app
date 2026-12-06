@@ -124,20 +124,25 @@ select pg_temp.eq('grid: each Grid back is paired to its Grid off',
 select pg_temp.eq('grid: the second Grid back says when it went (8, Off minutes landed late) and came back (15)',
   (select (data->>'since')::bigint = pg_temp.t(8) and (data->>'at')::bigint = pg_temp.t(15) from public.email_queue
     where plant_id = pg_temp.pid(9001) and kind = 'grid_back' order by id desc limit 1), true);
--- SOLAR-835: each Grid back saves its outage's since and from, the ones its Grid off saved, and
--- the bell (api_alerts) shows each notice's saved data as it is
-select pg_temp.eq('grid: the second Grid off moves to 8 with its Grid back',
-  (select (data->>'since')::bigint from public.email_queue where plant_id = pg_temp.pid(9001) and kind = 'grid_down' order by id desc limit 1), pg_temp.t(8));
-select pg_temp.eq('grid: each Grid back saves the since and from of its Grid off',
-  (select count(*)::int from public.email_queue b join public.email_queue d on d.key = b.pair_key and d.kind = 'grid_down'
-    where b.plant_id = pg_temp.pid(9001) and b.kind = 'grid_back'
-      and b.data->'since' = d.data->'since' and b.data->'from' is not distinct from d.data->'from'), 2);
+-- SOLAR-835: each Grid back saves its outage's since and from; the bell (api_alerts) shows a Grid back
+-- as saved and its Grid off with the Grid back's since and from; the Grid off row is never written again
+select pg_temp.eq('grid: the second Grid off row keeps what it was sent with (10)',
+  (select (data->>'since')::bigint from public.email_queue where plant_id = pg_temp.pid(9001) and kind = 'grid_down' order by id desc limit 1), pg_temp.t(10));
 select set_config('request.jwt.claims', jsonb_build_object('sub', '00000000-0000-0000-0000-000000009001', 'role', 'authenticated')::text, true);
-select pg_temp.eq('grid: the bell shows each grid notice''s saved data',
-  (select count(*)::int from jsonb_array_elements(public.api_alerts()->'items') i
-     join public.email_queue q on q.id = (i->>'id')::bigint
-    where i->>'kind' in ('grid_down', 'grid_back') and i->'data' = q.data), 4);
+create temp table bell835 on commit drop as
+select i.value item, q.* from jsonb_array_elements(public.api_alerts()->'items') i
+  join public.email_queue q on q.id = (i.value->>'id')::bigint
+ where i.value->>'kind' in ('grid_down', 'grid_back');
 select set_config('request.jwt.claims', '', true);
+select pg_temp.eq('grid: the bell shows each Grid back as saved',
+  (select count(*)::int from bell835 where kind = 'grid_back' and item->'data' = data), 2);
+select pg_temp.eq('grid: the bell shows each Grid off with its Grid back''s since and from, the rest as saved',
+  (select count(*)::int from bell835 d join public.email_queue b on b.pair_key = d.key and b.kind = 'grid_back' and b.user_id = d.user_id
+    where d.kind = 'grid_down' and d.item->'data'->'since' = b.data->'since'
+      and d.item->'data'->'from' is not distinct from b.data->'from'
+      and ((d.item->'data') - 'since' - 'from') = (d.data - 'since' - 'from')), 2);
+select pg_temp.eq('grid: the bell shows the second Grid off from 8 (Off minutes landed late)',
+  (select (item->'data'->>'since')::bigint from bell835 where kind = 'grid_down' order by id desc limit 1), pg_temp.t(8));
 
 -- Plant 9002: the 18 Sep lesson. The slave's logger froze at 240.1 V with an old
 -- device_time while the master, newest, read 0 V. Off for 4 minutes: Grid off.

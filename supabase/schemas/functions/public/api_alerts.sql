@@ -52,7 +52,14 @@ AS $function$
                                   and l.kind = s.kind and l.created_at > s.created_at))
         -- the facts; the app writes the words (text.ts alertLine, 0264). 0265: no old words
         || jsonb_build_object('switch', private.alert_group(s.kind),
-             'data', s.data,                                -- SOLAR-835: grid since/from saved when sent
+             -- SOLAR-835: grid since/from saved when sent; a Grid off with its Grid back's (late Off minutes
+             -- move the start, and the Grid off row is never written again, so no row locks there)
+             'data', case when s.kind = 'grid_down' then coalesce(
+                       (select (s.data - 'from') || jsonb_strip_nulls(jsonb_build_object('since', b.data->'since', 'from', b.data->'from'))
+                          from public.email_queue b
+                         where b.user_id = auth.uid() and b.pair_key = s.key and b.kind = 'grid_back' and b.data ? 'since'
+                         order by b.id limit 1), s.data)
+                     else s.data end,
              'created', extract(epoch from s.created_at), 'tz', public.plant_tz(s.plant_id))
         order by s.created_at desc, s.id desc) from shown s),
       '[]'::jsonb));

@@ -684,7 +684,6 @@
     "supabase/schemas/functions/plants/list_seen.sql",
     "supabase/schemas/functions/plants/plant_listed.sql",
     "supabase/schemas/functions/private/email_enqueue_plant.sql",
-    "supabase/schemas/functions/private/email_plant_apply.sql",
     "supabase/schemas/functions/private/email_on_confirm.sql",
     "supabase/schemas/functions/private/email_on_relink.sql",
     "supabase/schemas/functions/public/api_account_delete.sql",
