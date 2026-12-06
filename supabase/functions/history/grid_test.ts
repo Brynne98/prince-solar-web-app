@@ -67,3 +67,25 @@ Deno.test("one part (no change): its scale everywhere, as before; null now waits
   eq(f.atDay("2025-01-01"), 1, "x1");
   eq(f.gridErr, "q_grid_scales: timeout", "error");
 });
+
+Deno.test("a month the scale changes in takes its grid from its scaled days when all are there", () => {
+  const g = gridScales(res([{ from: "2024-01-05", scale: 1 }, { from: "2025-04-16", scale: 2 }]));
+  // April 2025: no import to the 15th, 100 kWh after; the brand's month row says 100
+  const days = Array.from({ length: 30 }, (_, i) => ({ bucket: "day", period: `2025-04-${String(i + 1).padStart(2, "0")}`,
+    imp_kwh: i < 15 ? 0 : (100 / 15) * g.atDay(`2025-04-${String(i + 1).padStart(2, "0")}`), exp_kwh: null }));
+  const month = { bucket: "month", period: "2025-04-01", imp_kwh: 100 * g.atMonth(2025, 4), exp_kwh: 0 };
+  const same = { bucket: "month", period: "2025-05-01", imp_kwh: 80, exp_kwh: 0 };
+  g.fixMonths([month, same, ...days]);
+  eq(month.imp_kwh, 200, "the days' sum, not 100 x 1.5");
+  eq(month.exp_kwh, null, "no export on any day");
+  eq(same.imp_kwh, 80, "a month with one scale: untouched");
+  const part = { bucket: "month", period: "2025-04-01", imp_kwh: 150, exp_kwh: 0 };
+  g.fixMonths([part, ...days.slice(1)]);
+  eq(part.imp_kwh, 150, "a day missing: the average stays");
+});
+
+Deno.test("no span yet: one part from no date, its scale everywhere", () => {
+  const g = gridScales(res([{ from: null, scale: 2 }]));
+  eq(g.atDay("2020-01-01"), 2, "any day");
+  eq(g.atMonth(2024, 2), 2, "leap February");
+});

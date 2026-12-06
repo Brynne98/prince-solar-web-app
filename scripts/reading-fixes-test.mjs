@@ -9,7 +9,8 @@
 //   4. day totals back to the first month: what the next full totals step starts from (history.day_months)
 //   5. grid scale by date: a slave added mid-history keeps the years before it at x1; a slave that
 //      stops but stays listed keeps its dated parts; a gap where nothing reads carries the part
-//      before; the day check takes its day's part
+//      before; inverters first reading or going quiet hours apart across midnight make no part;
+//      the day check takes its day's part, none while today's scale is not known
 //   3. strings: a 5-minute uploader also read every minute in between (the same upload again)
 //      counts the same kWh as without the repeats, so a repeat never counts twice
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
@@ -22,16 +23,16 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id between ${P0} and ${P0 + 16};
-    delete from public.strings where plant_id between ${P0} and ${P0 + 16};
-    delete from private.inverters where plant_id between ${P0} and ${P0 + 16};
-    delete from public.plant_config where plant_id between ${P0} and ${P0 + 16};
-    delete from public.plant_energy where plant_id between ${P0} and ${P0 + 16};
-    delete from history.month_fetches where plant_id between ${P0} and ${P0 + 16};
-    delete from plants.inverter_5m where plant_id between ${P0} and ${P0 + 16};
-    delete from plants.string_5m where plant_id between ${P0} and ${P0 + 16};
-    delete from plants.plant_5m where plant_id between ${P0} and ${P0 + 16};
-    delete from plants.inverter_spans where plant_id between ${P0} and ${P0 + 16};
+    delete from public.readings where plant_id between ${P0} and ${P0 + 20};
+    delete from public.strings where plant_id between ${P0} and ${P0 + 20};
+    delete from private.inverters where plant_id between ${P0} and ${P0 + 20};
+    delete from public.plant_config where plant_id between ${P0} and ${P0 + 20};
+    delete from public.plant_energy where plant_id between ${P0} and ${P0 + 20};
+    delete from history.month_fetches where plant_id between ${P0} and ${P0 + 20};
+    delete from plants.inverter_5m where plant_id between ${P0} and ${P0 + 20};
+    delete from plants.string_5m where plant_id between ${P0} and ${P0 + 20};
+    delete from plants.plant_5m where plant_id between ${P0} and ${P0 + 20};
+    delete from plants.inverter_spans where plant_id between ${P0} and ${P0 + 20};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -166,13 +167,44 @@ check(pc.now === 2 && JSON.stringify(pc.parts) === JSON.stringify([{ from: '2024
 const pd = parts(GD);
 check(JSON.stringify(pd) === JSON.stringify([{ from: '2024-01-05', scale: 2 }]),
   `nothing read 4 Jun-30 Jun 2024: ${JSON.stringify(pd)} (want x2 throughout: the gap carries the part before)`);
+// a fresh plant whose blocks hold no counter yet: the raw readings tell the CT, as q_grid_feed_scale
+const GE = P0 + 17;
+must(sql(`set session_replication_role = replica;
+  insert into private.inverters (sn, plant_id) values ('gem', ${GE}), ('ges', ${GE});
+  insert into public.readings (plant_id, sn, ts, carried, grid_import_total_kwh) values
+    (${GE}, 'gem', ${now - 120}, false, 900), (${GE}, 'ges', ${now - 120}, false, 0);
+  insert into plants.inverter_spans (plant_id, sn, from_ts, last_ts) values
+    (${GE}, 'gem', ${now - 3600}, ${now - 120}), (${GE}, 'ges', ${now - 3600}, ${now - 120});`), 'fresh plant setup');
+const pe = scales(GE);
+check(pe.now === 2 && pe.parts.length === 1 && pe.parts[0].scale === 2, `fresh plant, no block counters: ${JSON.stringify(pe)} (want x2, as now)`);
+// linked together, first read 4 minutes apart across midnight, all quiet 10 minutes apart across
+// midnight: one part, carried; and a fresh plant whose second inverter has not read (now unknown)
+const GLK = P0 + 18, GH = P0 + 19, GF = P0 + 20;
+const at = (d, t) => `extract(epoch from (date '${d}' + time '${t}') at time zone 'Africa/Johannesburg')::bigint`;
+must(sql(`set session_replication_role = replica;
+  insert into private.inverters (sn, plant_id) values ('gkm', ${GLK}), ('gks', ${GLK}), ('ghm', ${GH}), ('ghs', ${GH}), ('gfm', ${GF}), ('gfs', ${GF});
+  insert into public.readings (plant_id, sn, ts, carried, grid_import_total_kwh) values
+    (${GLK}, 'gkm', ${now - 120}, false, 900), (${GLK}, 'gks', ${now - 120}, false, 0),
+    (${GH}, 'ghm', ${now - 120}, false, 900), (${GH}, 'ghs', ${now - 120}, false, 0),
+    (${GF}, 'gfm', ${now - 120}, false, 900);
+  insert into plants.inverter_spans (plant_id, sn, from_ts, last_ts) values
+    (${GLK}, 'gkm', ${at('2025-05-01', '23:58')}, ${now - 120}), (${GLK}, 'gks', ${at('2025-05-02', '00:02')}, ${now - 120}),
+    (${GH}, 'ghm', ${at('2024-01-05', '12:00')}, ${at('2024-06-01', '23:55')}), (${GH}, 'ghs', ${at('2024-01-05', '12:00')}, ${at('2024-06-02', '00:05')}),
+    (${GH}, 'ghm', ${at('2024-07-01', '12:00')}, ${now - 120}), (${GH}, 'ghs', ${at('2024-07-01', '12:00')}, ${now - 120}),
+    (${GF}, 'gfm', ${now - 3600}, ${now - 120});`), 'stagger setup');
+check(JSON.stringify(parts(GLK)) === JSON.stringify([{ from: '2025-05-01', scale: 2 }]), `first reads 4 min apart across midnight: ${JSON.stringify(parts(GLK))} (want x2 from 2025-05-01)`);
+check(JSON.stringify(parts(GH)) === JSON.stringify([{ from: '2024-01-05', scale: 2 }]), `quiet 10 min apart across midnight, then a gap: ${JSON.stringify(parts(GH))} (want x2 throughout)`);
+check(scales(GF).now === null, `second inverter not read yet: now ${scales(GF).now} (want null)`);
 // the day check's scale: the line of plants.day_check, run for a day
 const dcLine = fs.readFileSync(path.join(REPO, 'supabase/schemas/functions/plants/day_check.sql'), 'utf8')
   .match(/scale double precision := (\(select[\s\S]*?limit 1\));/);
 if (!dcLine) { console.error('plants.day_check changed shape: fix this test'); clean(); process.exit(1); }
-const dcScale = (p, d) => Number(must(sql(`select ${dcLine[1].replaceAll('p_plant', String(p)).replaceAll('p_day', `date '${d}'`)}`), 'day check scale'));
+const dcRaw = (p, d) => must(sql(`select ${dcLine[1].replaceAll('p_plant', String(p)).replaceAll('p_day', `date '${d}'`)}`), 'day check scale');
+const dcScale = (p, d) => Number(dcRaw(p, d));
 check(dcScale(GA, '2023-06-01') === 1 && dcScale(GA, '2025-03-10') === 1 && dcScale(GA, '2025-03-11') === 2 && dcScale(GB, '2026-01-01') === 2,
   `day check scale by day: ${[dcScale(GA, '2023-06-01'), dcScale(GA, '2025-03-10'), dcScale(GA, '2025-03-11'), dcScale(GB, '2026-01-01')]} (want 1 1 2 2)`);
+check(dcScale(GC, stop) === 1 && dcScale(GC, '2026-01-01') === 2 && dcRaw(GF, '2026-01-01') === '',
+  `day check scale: stopped slave ${dcScale(GC, stop)} after, ${dcScale(GC, '2026-01-01')} before; now unknown '${dcRaw(GF, '2026-01-01')}' (want 1, 2, none)`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

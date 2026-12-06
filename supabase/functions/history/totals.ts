@@ -53,10 +53,11 @@ export function gridScale(res: { data: unknown; error: { message: string } | nul
  * first, from the inverters' spans; now: q_grid_feed_scale, read as gridScale reads it, only to wait
  * (SOLAR-788)}. A day takes the part it falls in (before the first: the first). A month row takes
  * its days' scales averaged, to `today` (plant-local) in the month under way: in the month an
- * inverter came, the brand's month total mixes both counts. A failed lookup gives 1 everywhere.
+ * inverter came, the brand's month total mixes both counts (fixMonths puts the sum of its scaled day
+ * rows in when the step has them all). A failed lookup gives 1 everywhere.
  */
 export function gridScales(res: { data: unknown; error: { message: string } | null }, today = "9999-12-31") {
-  if (res.error) return { atDay: (_: string) => 1, atMonth: (_y: number, _m: number) => 1, gridErr: `q_grid_scales: ${res.error.message}`, wait: false };
+  if (res.error) return { atDay: (_: string) => 1, atMonth: (_y: number, _m: number) => 1, fixMonths: (_: unknown[]) => {}, gridErr: `q_grid_scales: ${res.error.message}`, wait: false };
   const got = (res.data ?? {}) as { parts?: { from: string | null; scale: number | null }[]; now?: number | null };
   const wait = gridScale({ data: got.now ?? null, error: null }).wait;
   const scales = (got.parts ?? []).map((p) => ({ from: p.from ?? "", scale: Number(p.scale) || 1 }));
@@ -65,14 +66,29 @@ export function gridScales(res: { data: unknown; error: { message: string } | nu
     for (const p of scales) if (p.from <= day) s = p.scale;
     return s;
   };
-  const atMonth = (y: number, m: number) => {
-    const ym = `${y}-${String(m).padStart(2, "0")}`;
-    const n = ym === today.slice(0, 7) ? Number(today.slice(8, 10)) : new Date(Date.UTC(y, m, 0)).getUTCDate();
-    let sum = 0;
-    for (let d = 1; d <= n; d++) sum += atDay(`${ym}-${String(d).padStart(2, "0")}`);
-    return sum / n;
+  const daysOf = (ym: string) => {
+    const n = ym === today.slice(0, 7) ? Number(today.slice(8, 10)) : new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+    return Array.from({ length: n }, (_, i) => `${ym}-${String(i + 1).padStart(2, "0")}`);
   };
-  return { atDay, atMonth, gridErr: undefined, wait };
+  const atMonth = (y: number, m: number) => {
+    const days = daysOf(`${y}-${String(m).padStart(2, "0")}`);
+    return days.reduce((a, d) => a + atDay(d), 0) / days.length;
+  };
+  /** month rows ("YYYY-MM-01") of a month whose scale changes take their grid from its scaled day
+   *  rows when every day is there: the days' average scale is only a guess at where the grid fell */
+  const fixMonths = (rows: { bucket: string; period: string; imp_kwh: number | null; exp_kwh: number | null }[]) => {
+    for (const r of rows) {
+      if (r.bucket !== "month") continue;
+      const days = daysOf(r.period.slice(0, 7));
+      if (days.every((d) => atDay(d) === atDay(days[0]))) continue;
+      const got = rows.filter((x) => x.bucket === "day" && x.period.startsWith(r.period.slice(0, 8)));
+      if (new Set(got.map((x) => x.period)).size !== days.length) continue;
+      const sum = (k: "imp_kwh" | "exp_kwh") => got.some((x) => x[k] != null) ? Math.round(got.reduce((a, x) => a + (x[k] ?? 0), 0) * 10) / 10 : null;
+      r.imp_kwh = sum("imp_kwh");
+      r.exp_kwh = sum("exp_kwh");
+    }
+  };
+  return { atDay, atMonth, fixMonths, gridErr: undefined, wait };
 }
 
 function localParts(tz: string, d = new Date()) {
@@ -93,7 +109,7 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
   // these rows share the live grid tile's convention
   // by date: a plant that added an inverter keeps its older totals at the scale it had then
   const now = localParts(s.timezone);
-  const { atDay, atMonth, gridErr, wait } = gridScales(await db.rpc("q_grid_scales", { p_plant: s.plant }),
+  const { atDay, atMonth, fixMonths, gridErr, wait } = gridScales(await db.rpc("q_grid_scales", { p_plant: s.plant }),
     `${ymKey(now.y, now.m)}-${String(now.day).padStart(2, "0")}`);
   if (wait) return { result: "wait", note: "no reading yet: which inverter counts the grid is not known" };
   if (gridErr) noteError("grid_scale_failed", new Error(gridErr), { plant: s.plant, hourly: true });
@@ -172,6 +188,7 @@ export async function runTotals(s: Step & { refused?: boolean }): Promise<Result
       months[ym] = 0;
     }
   }
+  fixMonths(rows);
   // written only while the plant is read and the claim holds (H8)
   const banked = rows.length || Object.keys(months).length ? await write(s, "totals", { rows, months }) : 0;
   if (s.refused) return { result: "refused" };

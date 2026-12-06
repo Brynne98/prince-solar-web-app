@@ -10,18 +10,36 @@ AS $function$
   -- starts no part. No span at all: one part, now's scale (1 while now is null).
   with tz as (select plants.tz(p_plant) as z),
   f as (select public.q_grid_feed_scale(p_plant) as s),
+  -- a span that starts within 2 days of the plant's first counts from the first day: inverters
+  -- linked together often first read hours apart, and that is no change of set
   sp as (
-    select s.sn, (to_timestamp(s.from_ts) at time zone tz.z)::date as d0,
+    select s.sn, (to_timestamp(case when s.from_ts <= min(s.from_ts) over () + 2 * 86400
+                                    then min(s.from_ts) over () else s.from_ts end) at time zone tz.z)::date as d0,
            (to_timestamp(s.last_ts + 2 * 86400) at time zone tz.z)::date as d1
       from plants.inverter_spans s, tz where s.plant_id = p_plant
   ),
+  -- the counter as q_grid_feed_scale reads it (raw readings first: a fresh plant's blocks may not
+  -- hold one yet), then the blocks, then the old 5-minute rows
   ct as (
-    select x.sn, coalesce((select k.grid_in_total from plants.inverter_5m k
-                            where k.plant_id = p_plant and k.sn = x.sn and k.grid_in_total is not null
-                            order by k.ts desc limit 1), 0) > 0 as ct
+    select x.sn, coalesce(
+             (select r.grid_import_total_kwh from public.readings r
+               where r.plant_id = p_plant and r.sn = x.sn and r.grid_import_total_kwh is not null
+               order by r.ts desc limit 1),
+             (select k.grid_in_total from plants.inverter_5m k
+               where k.plant_id = p_plant and k.sn = x.sn and k.grid_in_total is not null
+               order by k.ts desc limit 1),
+             (select r.grid_import_total_kwh from public.readings_5m r
+               where r.plant_id = p_plant and r.sn = x.sn and r.grid_import_total_kwh is not null
+               order by r.ts desc limit 1), 0) > 0 as ct
       from (select distinct sp.sn from sp) x
   ),
-  edge as (select sp.d0 as d from sp union select sp.d1 + 1 from sp),
+  -- an inverter's end counts only when the plant still reads 2 days on: inverters going quiet
+  -- together (an outage) end hours apart, and that is a gap, no change of set
+  edge as (
+    select sp.d0 as d from sp
+    union
+    select e.d1 + 1 from sp e where exists (select 1 from sp o where o.d0 <= e.d1 + 3 and o.d1 >= e.d1 + 3)
+  ),
   part as (
     select e.d, coalesce(count(distinct sp.sn)::double precision / nullif(count(distinct sp.sn) filter (where ct.ct), 0), 1) as scale
       from edge e join sp on sp.d0 <= e.d and sp.d1 >= e.d join ct on ct.sn = sp.sn, tz
