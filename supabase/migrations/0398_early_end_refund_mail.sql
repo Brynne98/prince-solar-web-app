@@ -1,6 +1,7 @@
 -- SOLAR-831: a yearly plan ended early by hand (end_sub reason 'ended_early', DEPLOY.md) and its hand
 -- refund: the refund email's facts carry the plan's name, interval and end, so the email names the end
--- instead of "Your plan stays as it is". billing.mail_facts adds refund.ended_early; nothing else.
+-- instead of "Your plan stays as it is": only a yearly plan, a hand refund made after the end, of the
+-- paid payment for the year running then. billing.mail_facts adds refund.ended_early; nothing else.
 -- Going back: mail_facts as 0301.
 
 begin;
@@ -55,14 +56,18 @@ begin
                        'paid_at', pa.settled_at, 'paid_minor', pa.amount_minor,
                        -- the card the refunded payment came from, not the one saved now
                        'card_type', rpm.card_type, 'last4', rpm.last4,
-                       -- the plan this payment bought, ended early by hand (SOLAR-831): its name and end
+                       -- a yearly plan ended early by hand (SOLAR-831): its name and end, only for a hand refund
+                       -- made after that end, of the paid payment for the year that was running then
                        'ended_early', (select jsonb_build_object('plan_name', p.name, 'interval', sb.interval, 'ended_at', sb.ended_at)
                                          from billing.invoices ri join billing.subscriptions sb on sb.id = ri.subscription
                                          join billing.plans p on p.code = sb.plan
-                                        where ri.id = pa.invoice and sb.status = 'ended'
-                                          and (select e.reason from billing.account_events e
+                                         cross join lateral (select e.reason, e.at from billing.account_events e
                                                 where e.account = sb.account and e.kind = 'plan_ended' and e.after->>'sub' = sb.id::text
-                                                order by e.at desc, e.id desc limit 1) = 'ended_early'))
+                                                order by e.at desc, e.id desc limit 1) ev
+                                        where r.reason = 'manual' and pa.status = 'success' and ri.id = pa.invoice
+                                          and sb.status = 'ended' and sb.interval = 'year' and ri.interval = 'year'
+                                          and ri.period_end = sb.period_end
+                                          and ev.reason = 'ended_early' and r.created_at >= ev.at))
                  from billing.refunds r left join billing.payment_attempts pa on pa.id = r.attempt
                  left join billing.payment_methods rpm on rpm.id = pa.payment_method
                 where o.key = 'refund' and r.id = o.ref::uuid),
