@@ -6,6 +6,9 @@
 
 begin;
 set local lock_timeout = '5s';
+-- no alert step mid-way while the functions change and old notices are filled in: one that began
+-- before waits out (its plant row locked), the next runs the new email_plant_apply
+lock table private.plant_alert_state in exclusive mode;
 
 CREATE OR REPLACE FUNCTION private.email_plant_apply(p_plant bigint, p_ts bigint, f jsonb)
  RETURNS void
@@ -55,12 +58,14 @@ begin
       elsif s.grid_off_key is not null then
         -- SOLAR-835: since and from saved here, so the bell shows them as sent (it worked them out on every
         -- read); Off minutes that landed late move its Grid off's too, so the two still agree
-        off := coalesce(private.outage_start(p_plant, s.grid_since), jsonb_build_object('since', s.grid_since));  -- SOLAR-816
-        update public.email_queue q set data = (q.data - 'from') || off
-         where q.key = s.grid_off_key and q.kind = 'grid_down' and q.plant_id = p_plant
-           and (q.data->'since' is distinct from off->'since' or q.data->'from' is distinct from off->'from');
+        off := private.outage_start(p_plant, s.grid_since);  -- SOLAR-816
         perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || split_part(s.grid_off_key, ':', 3),  -- SOLAR-816: its own outage's
-          off || jsonb_build_object('at', s.grid_run_start), s.grid_off_key);
+          coalesce(off, jsonb_build_object('since', s.grid_since)) || jsonb_build_object('at', s.grid_run_start), s.grid_off_key);
+        -- after the insert (its user row locked first, as an account delete does); with no grid minute
+        -- known (off null) the Grid off keeps what it saved
+        update public.email_queue q set data = (q.data - 'from') || off
+         where off is not null and q.key = s.grid_off_key and q.kind = 'grid_down' and q.plant_id = p_plant
+           and (q.data->'since' is distinct from off->'since' or q.data->'from' is distinct from off->'from');
         s.grid_off_key := null;
       end if;
       s.grid_on := s.grid_run_on; s.grid_since := s.grid_run_start;
