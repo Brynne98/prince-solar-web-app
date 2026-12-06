@@ -17,7 +17,7 @@ declare
   last_ts bigint;
   inv record;
   invs jsonb := '{}'::jsonb;
-  n_inv int := 0; n_late int := 0; n_off int := 0; n_dead int := 0; last_dev bigint; q text; detail jsonb; faded boolean;
+  n_inv int := 0; n_late int := 0; n_off int := 0; n_dead int := 0; last_dev bigint; q text; detail jsonb; faded boolean; by_step boolean; turn_ok boolean := false;
   st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
@@ -72,7 +72,7 @@ begin
            first_value(case when y.soc > 0 and y.ts = y.top then y.soc end)
              over (order by (y.soc > 0 and y.ts = y.top) desc nulls last, y.ord, y.sn
                    rows between unbounded preceding and unbounded following) as l_first
-      from (select i.sn, x.dev, x.batt_w, x.ts, x.pv_w, x.load_w, x.grid_w, x.bw, x.soc, x.gv, u.seen, u.k, u.first,
+      from (select i.sn, coalesce(u.ndev, x.dev) as dev, x.batt_w, x.ts, x.pv_w, x.load_w, x.grid_w, x.bw, x.soc, x.gv, u.seen, u.k, u.first, a.new_ts as a_new, a.last_dev as a_dev,
                    coalesce(mi.ord, 9999) as ord, max(x.ts) over () as top
               from plants.inverter_info i
               left join lateral (
@@ -83,12 +83,19 @@ begin
                  where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
                  order by r.ts desc limit 1) x on true
               left join plants.meta_info mi on mi.sn = i.sn
+              left join private.inverter_alert_state a on a.plant_id = p_plant and a.sn = i.sn
               cross join lateral (
-                select max(q.f) as seen, min(q.f) as first, count(*) as k
-                  from (select min(r.ts) as f from public.readings r
-                         where r.sn = i.sn and r.plant_id = p_plant and r.ts > now_s - 3900 and r.ts <= now_s
+                -- the newest device time in the window and the minute it first reached us: a stale
+                -- sample polled after it (an older device time) is not the inverter's newest upload
+                select (array_agg(q.f order by q.dv desc))[1] as seen, max(q.dv) as ndev, min(q.f) as first, count(*) as k
+                  from (select min(r.ts) as f,
+                               extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint as dv
+                          from public.readings r
+                         where r.sn = i.sn and r.plant_id = p_plant and r.ts <= now_s
+                           -- half an hour; 65 min for one the alert step has not seen yet (below)
+                           and r.ts > now_s - case when a.last_dev is null then 3900 else 1800 end
                            and private.device_ts(r.device_time) is not null   -- an impossible time is no upload
-                         group by r.device_time) q) u
+                         group by 2) q) u
              where i.plant_id = p_plant and x.ts is not null) y
      order by y.sn
   loop
@@ -105,25 +112,42 @@ begin
       holds := coalesce((select jsonb_object_agg(h.sn, h.hold_s) from private.hold_s(p_plant, now_s, 'live') h), '{}');
     end if;
     rh := coalesce((holds->>inv.sn)::int, 360) + 60;
-    -- one device time across the whole window: that upload is older than the window (65 min, so
-    -- the rule's 60 min is seen)
-    if inv.k = 1 and inv.first <= now_s - 3840 then inv.seen := null; end if;
+    -- one device time across the whole window: that upload is older than the window
+    -- An upload newer than the alert step's, alone in the window (the step stalled, the poll maybe
+    -- gapped): its own first poll minute from the 2 days of readings, wherever in them it was, so it
+    -- is judged by neither the window's edge nor the step's older clock. Rare: the step runs ~2 min
+    -- behind, and a steady inverter has several uploads in the window.
+    if inv.k = 1 and inv.a_dev is not null and inv.dev > inv.a_dev then
+      select min(r.ts) into inv.seen from public.readings r
+       where r.sn = inv.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
+         and extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint = inv.dev;
+    elsif inv.k = 1 and inv.first <= now_s - (case when inv.a_dev is null then 3840 else 1740 end) then
+      inv.seen := null;
+    end if;
+    -- SOLAR-806, one clock with the "No readings" alert: the alert step's minute the newest upload
+    -- reached us (inverter_alert_state, as email_sweep), so an old upload read again after a poll
+    -- outage, or an older one (a clock set back, a stale sample) is not new here either; an upload
+    -- newer than the step has seen yet (it runs ~2 min behind) by the readings' first sight above
+    by_step := inv.a_dev is not null and (inv.dev is null or inv.dev <= inv.a_dev or inv.seen is null);
+    if by_step then inv.seen := coalesce(inv.a_new, inv.a_dev); end if;
     age := now_s - inv.seen;
     q := plants.quiet(coalesce(inv.seen, 0), now_s, rh);
-    -- an upload already over 15 min old by its own clock when first seen is old news (R1)
-    if q is null and inv.seen - inv.dev > 900 then q := 'delayed'; end if;
     st := case when q is not null then 'not_reporting' when age > rh then 'late' else 'on_time' end;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
     if q = 'offline' then n_dead := n_dead + 1; end if;
-    last_dev := greatest(last_dev, inv.dev);
+    -- the alert step's upload when its clock rules, not the raw sample it set aside
+    if by_step then inv.dev := inv.a_dev; end if;
+    last_dev := greatest(last_dev, least(inv.dev, inv.seen));   -- a clock ahead: never a time to come
+    -- some inverter not yet quiet at the plant's midnight: the app may show the new day's 0 then
+    turn_ok := turn_ok or plants.quiet(coalesce(inv.seen, 0), nxt, rh) is null;
     -- the grid's voltage (SOLAR-804): the first reporting inverter whose newest reading, in the last
     -- 15 min, has the grid on (public.grid_live); one not reporting may repeat an old upload
     if volt is null and st <> 'not_reporting' and inv.ts > now_s - 900 and public.grid_live(inv.gv) then
       volt := round(inv.gv);
     end if;
     if st = 'on_time' then due := least(due, inv.seen + rh + 1);
-    elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180) + 1);
-    elsif q = 'delayed' and inv.seen is not null then due := least(due, inv.seen + 3600 + 1); end if;
+    elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180));
+    elsif q = 'delayed' and inv.seen is not null then due := least(due, inv.seen + 3600); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
       -- B1 per inverter: the brand's sign, no threshold; none without a reading in 15 min
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
@@ -144,8 +168,8 @@ begin
   -- 15 min (a late one, under that, is still Live)
   elsif n_inv = 0 then
     status := coalesce(plants.quiet(coalesce(last_ts, 0), now_s), 'live');
-    if status = 'live' then due := least(due, last_ts + 901);
-    elsif status = 'delayed' then due := least(due, last_ts + 3601); end if;
+    if status = 'live' then due := least(due, last_ts + 900);
+    elsif status = 'delayed' then due := least(due, last_ts + 3600); end if;
   elsif n_dead = n_inv then status := 'offline';
   elsif n_off > 0 then status := 'delayed';
   else status := 'live';
@@ -179,6 +203,10 @@ begin
     -- reasons turn on the logins' clocks: look again each minute
     due := least(due, now_s + 60);
   end if;
+
+  -- SOLAR-806: the live watts fade once every reading is quiet (plants.quiet), or the sign-in stopped
+  faded := (n_inv > 0 and n_off = n_inv) or (n_inv = 0 and status in ('delayed', 'offline'))
+           or reason is not distinct from 'login_refused';
 
   -- G1, G3: one read of the grid minutes (SOLAR-716): the last 20 min, or back to the last
   -- build's newest minute when that is older (at most a day)
@@ -327,9 +355,9 @@ begin
   -- SOLAR-753: a sending plant's today before its first reading reads 0 (R0; Saved none with no
   -- rate), waiting: true, no reading behind it (SOLAR-799, was the app's). Sent as today then, and as
   -- figures.turn, what the app shows from the plant's midnight until the new day's answer, while the
-  -- newest reading is still under 15 min old at that midnight. The build that turns the plant offline
-  -- sends neither: a dash.
-  if status in ('live', 'delayed') and reason is distinct from 'login_refused' then
+  -- newest reading is not yet quiet at that midnight (faded, SOLAR-806). The build that fades the
+  -- plant sends neither: a dash.
+  if status in ('live', 'delayed') and not faded then
     select * into m from plants.day_ratios(0, 0, c.tariff_import);
     wait := jsonb_build_object('pv', 0, 'load', 0, 'imp', 0, 'exp', 0, 'chg', null, 'dischg', null,
       'saved', m.saved, 'independence', null, 'flows', null, 'trend', null, 'waiting', true);
@@ -398,13 +426,11 @@ begin
   if fetching then due := least(due, now_s + 60); end if;
 
   -- SOLAR-806: what the header adds: every inverter quiet, the newest reading's own time; some, how
-  -- many of how many. The live watts fade once every reading is quiet, or the sign-in stopped.
+  -- many of how many (faded: above).
   if status in ('delayed', 'offline') then
     detail := case when n_inv = 0 or n_off = n_inv then jsonb_build_object('lastAt', coalesce(last_dev, last_ts))
                    else jsonb_build_object('notReporting', n_off, 'total', n_inv) end;
   end if;
-  faded := (n_inv > 0 and n_off = n_inv) or (n_inv = 0 and status in ('delayed', 'offline'))
-           or reason is not distinct from 'login_refused';
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(
@@ -436,7 +462,7 @@ begin
     'night', extract(hour from to_timestamp(now_s) at time zone tz) not between 6 and 17
              and not coalesce((coalesce(live, o.answer->'live')->>'pv')::numeric > 20, false),
     -- every period's figures and trends in one set, read by every screen (SOLAR-795)
-    'figures', (fig - 'trends') || jsonb_build_object('turn', case when last_ts > nxt - 900 then wait end),
+    'figures', (fig - 'trends') || jsonb_build_object('turn', case when (n_inv > 0 and turn_ok) or (n_inv = 0 and last_ts > nxt - 900) then wait end),
     -- the past days' stamp: it changes when a day row is built again (a refill, a rebuild) or the
     -- battery's sign is turned on the stored minutes, so a day graph kept in the browser is asked
     -- for again (SOLAR-717)

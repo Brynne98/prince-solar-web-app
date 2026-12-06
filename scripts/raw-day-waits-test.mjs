@@ -27,8 +27,20 @@ const one = (q, what = q) => must(sql(q), what);
 if (one(`select (select count(*) from private.jobs_lease) + (select count(*) from private.rollup_progress)`) !== '0') {
   console.error('not a fresh database: a lease or a roll-up under way'); process.exit(1);
 }
-DAY = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - 40, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - 40)`);
-const lo = one(`select extract(epoch from ((now() at time zone 'UTC')::date - 40)::timestamp at time zone 'UTC')::bigint`);
+// two days back, the older first, with no minutes and no raw day of any plant: minutes another test
+// left would hold the raw day (a full test:state run failed once on that); nor a day with a drop record
+const BACK = one(`select min(b) from generate_series(40, 60) b
+  where not exists (select 1 from public.agg_minute m
+                     where m.ts >= extract(epoch from ((now() at time zone 'UTC')::date - b - 1)::timestamp at time zone 'UTC')
+                       and m.ts < extract(epoch from ((now() at time zone 'UTC')::date - b + 1)::timestamp at time zone 'UTC'))
+    and to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD')) is null
+    and to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b - 1, 'YYYYMMDD')) is null
+    and not exists (select 1 from private.partitions_dropped d
+                     where d.partition_name in ('readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD'),
+                                                'readings_d' || to_char((now() at time zone 'UTC')::date - b - 1, 'YYYYMMDD')))`);
+if (!BACK) { console.error('no free pair of days 40-61 back'); process.exit(1); }
+DAY = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - ${BACK}, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - ${BACK})`);
+const lo = one(`select extract(epoch from ((now() at time zone 'UTC')::date - ${BACK})::timestamp at time zone 'UTC')::bigint`);
 const rawDay = () => one(`select to_regclass('public.${DAY}') is not null`) === 't';
 
 id = one(`select plants.plant_for('sunsynk', '${P}')`);
@@ -46,7 +58,7 @@ check(one(`select count(*) from public.agg_minute where plant_id = ${id}`) === '
 one('call private.rollup_old_days(31)');
 check(!rawDay(), 'then rollup_old_days takes the raw day');
 // a raw day registered first, then a History refill banks a minute of it
-DAY2 = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - 41, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - 41)`);
+DAY2 = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - ${BACK} - 1, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - ${BACK} - 1)`);
 const raw2 = () => one(`select to_regclass('public.${DAY2}') is not null`) === 't';
 one(`call private.rollup_old_days(31, '0 seconds')`);
 check(raw2() && one(`select count(*) from private.rollup_progress where part_name = '${DAY2}'`) === '1', 'a second raw day: registered, not yet rolled up');
