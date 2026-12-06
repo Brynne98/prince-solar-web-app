@@ -12,14 +12,15 @@ set local lock_timeout = '5s';
 -- The notices too, so the fill below can't deadlock with Mark all as read (it waits these seconds).
 -- All without waiting, let go together and tried again: an alert step locks plant_alert_state then
 -- writes email_queue, the sweep writes email_queue then locks plant_alert_state rows, so waiting for
--- either while holding the other can deadlock. The tables the fill reads (outage_start, grid_minutes)
--- first, so a new day table or a dropped one can't make it wait while it holds the two.
+-- either while holding the other can deadlock. The tables the fill reads (outage_start, grid_minutes,
+-- hold_s, plants.tz) first, so a new day table or a dropped one can't make it wait while it holds the two.
 do $$
 begin
   for i in 1..300 loop
     begin
       lock table public.readings, public.readings_5m, public.inverter_history, public.inverter_history_5m,
-                 plants.now, plants.settings in access share mode nowait;
+                 plants.now, plants.settings, plants.plants, plants.inverter_holds, private.inverters,
+                 billing.markets in access share mode nowait;
       lock table private.plant_alert_state in exclusive mode nowait;
       lock table public.email_queue in share row exclusive mode nowait;
       return;
