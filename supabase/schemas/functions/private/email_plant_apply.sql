@@ -44,9 +44,10 @@ begin
           s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
         end if;
       elsif s.grid_off_key is not null then
+        -- SOLAR-835: since and from saved here, so the bell shows them as sent (it worked them out on every read)
         perform private.email_enqueue_plant(p_plant, 'grid_back', 'grid_back:' || p_plant || ':' || split_part(s.grid_off_key, ':', 3),  -- SOLAR-816: its own outage's
-          jsonb_build_object('since', coalesce((private.outage_start(p_plant, s.grid_since)->>'since')::bigint, s.grid_since),  -- SOLAR-816
-                             'at', s.grid_run_start), s.grid_off_key);
+          coalesce(private.outage_start(p_plant, s.grid_since), jsonb_build_object('since', s.grid_since))  -- SOLAR-816
+            || jsonb_build_object('at', s.grid_run_start), s.grid_off_key);
         s.grid_off_key := null;
       end if;
       s.grid_on := s.grid_run_on; s.grid_since := s.grid_run_start;

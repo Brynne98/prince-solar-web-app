@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // SOLAR-816: one outage start for the Live tile (plants.now_build), the alert and email
-// (private.outage_start, as email_plant_apply calls it) and the bell (private.grid_notice_data).
+// (private.outage_start, as email_plant_apply calls it). The bell shows what the alert saved (SOLAR-835,
+// warning-tests.sql checks it).
 // LOCAL database only, at the newest migration (STATE_DB_URL, local-db.mjs). Made-up plants, a
 // reading every minute, 2 days ago:
 //   1. On to 10:00, Off from 10:01: since 10:01, no from, from all three
 //   2. On to 10:00, no reading 10:01-10:10, Off from 10:11: since 10:11, from 10:00 (over 3 min)
 //   3. as 1, then Off readings land late for 09:57-10:00: the start moves to 09:57, everywhere, also
 //      read from Live's saved last On (10:00, now Off); and no Off minute after the one seen is taken
-//   4. no grid minute known: outage_start null; the bell keeps the notice as it was
+//   4. no grid minute known: outage_start null (the alert keeps the minute it saw)
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -40,16 +41,14 @@ const rows = (p, onTo, offFrom) => `insert into public.readings (plant_id, sn, t
 must(sql(`set session_replication_role = replica; -- made-up plants: past the guard that drops rows of a plant nobody has
   ${rows(P + 1, T0, T0 + 60)} ${rows(P + 2, T0, T0 + 660)} ${rows(P + 3, T0, T0 + 60)}`), 'setup');
 
-// the three readers of one outage, seen at SEEN
+// the two readers of one outage, seen at SEEN
 const three = (p) => {
   const out = must(sql(`select coalesce((plants.now_build(${p}, null::plants.now, to_timestamp(${SEEN}))).answer->'grid'->>'since', 'null'),
-      coalesce(private.outage_start(${p}, ${SEEN})::text, 'null'),
-      private.grid_notice_data(${p}, 'grid_down', jsonb_build_object('since', ${SEEN}))::text`), `readers ${p}`).split('|');
-  return { tile: out[0] === 'null' ? null : Number(out[0]), alert: out[1] === 'null' ? null : JSON.parse(out[1]), bell: JSON.parse(out[2]) };
+      coalesce(private.outage_start(${p}, ${SEEN})::text, 'null')`), `readers ${p}`).split('|');
+  return { tile: out[0] === 'null' ? null : Number(out[0]), alert: out[1] === 'null' ? null : JSON.parse(out[1]) };
 };
-const same = (r, since, from) => r.tile === since && r.alert?.since === since && r.bell.since === since
-  && r.alert?.from === from && r.bell.from === from;
-const show = (r) => `tile ${r.tile}, alert ${JSON.stringify(r.alert)}, bell ${JSON.stringify(r.bell)}`;
+const same = (r, since, from) => r.tile === since && r.alert?.since === since && r.alert?.from === from;
+const show = (r) => `tile ${r.tile}, alert ${JSON.stringify(r.alert)}`;
 
 const r1 = three(P + 1);
 check(same(r1, T0 + 60, undefined), `1. plain outage: since 10:01, no from everywhere (${show(r1)})`);
@@ -79,9 +78,8 @@ const r5 = three(P + 5);
 check(same(r5, LONG + 60, undefined), `3d. Off for over a day: since the minute after the last On a day and more back, everywhere (${show(r5)})`);
 
 const r4 = three(P + 4);
-const kept = JSON.stringify(r4.bell) === JSON.stringify({ since: SEEN });
-check(r4.alert === null && kept, `4. no grid minute: outage_start null, bell keeps the notice (${show(r4)})`);
+check(r4.alert === null, `4. no grid minute: outage_start null (${show(r4)})`);
 
 clean();
-console.log(failed ? `\n${failed} check(s) failed` : '\noutage start: one start from the tile, the alert and the bell');
+console.log(failed ? `\n${failed} check(s) failed` : '\noutage start: one start from the tile and the alert');
 process.exit(failed ? 1 : 0);

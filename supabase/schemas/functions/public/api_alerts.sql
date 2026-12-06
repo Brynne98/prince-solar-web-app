@@ -52,7 +52,7 @@ AS $function$
                                   and l.kind = s.kind and l.created_at > s.created_at))
         -- the facts; the app writes the words (text.ts alertLine, 0264). 0265: no old words
         || jsonb_build_object('switch', private.alert_group(s.kind),
-             'data', private.grid_notice_data(s.plant_id, s.kind, s.data),                                -- 0167
+             'data', s.data,                                -- SOLAR-835: grid since/from saved when sent
              'created', extract(epoch from s.created_at), 'tz', public.plant_tz(s.plant_id))
         order by s.created_at desc, s.id desc) from shown s),
       '[]'::jsonb));
