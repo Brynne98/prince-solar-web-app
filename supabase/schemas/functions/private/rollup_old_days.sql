@@ -10,7 +10,7 @@ declare
   c record; pr record;
   est double precision; w integer; t_to bigint; n_in bigint; n_out bigint;
   p bigint; live boolean; got boolean;
-  t_key timestamptz; slow_ms integer := 0; slow_part text; busy boolean; have boolean;
+  t_key timestamptz; slow_ms integer := 0; slow_part text; busy boolean; have boolean; waits boolean;
 begin
   if not private.jobs_on() then return; end if;   -- a restored copy keeps its raw days (0339)
   if p_days is null or p_days < 1 then
@@ -189,6 +189,7 @@ begin
       -- ── the drop: every lock without waiting, a few tries ──
       got := false;
       for i in 1..10 loop
+        waits := false;
         begin
           execute format('lock table only public.%I in access exclusive mode nowait', pr.parent);
           if not pg_try_advisory_xact_lock(8, 651) then
@@ -203,6 +204,10 @@ begin
             exception when undefined_table then
               null;
             end;
+            -- no History refill can bank a minute of this day between the check below and the drop
+            if pr.parent = 'readings' then
+              lock table public.agg_minute in share mode nowait;
+            end if;
           end if;
           if not have then
             null;   -- another run dropped it
@@ -212,6 +217,9 @@ begin
                 pr.part_name;
             end if;
             delete from private.rollup_progress where part_oid = pr.part_oid;
+          elsif pr.parent = 'readings' and exists (select 1 from public.agg_minute a
+                                                    where a.ts >= pr.lo and a.ts < pr.hi and a.plant_id is not null) then
+            waits := true;   -- a minute banked since the check above: wait for agg_minute_rollup
           elsif pr.next_ts >= pr.hi and cardinality(pr.redo) = 0 then
             execute format('drop table public.%I', pr.part_name);
             insert into private.partitions_dropped (partition_name, upper_bound, rows_dropped)
@@ -224,7 +232,11 @@ begin
         exception when lock_not_available then
           got := false;
         end;
-        if got then commit; exit; end if;
+        if got then
+          commit;
+          if waits then skip := skip || pr.part_oid; end if;
+          exit;
+        end if;
         rollback;
         perform pg_sleep(0.2);
       end loop;

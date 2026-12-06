@@ -28,7 +28,9 @@ begin
         dc_min = least(inverter_history_5m.dc_min, excluded.dc_min),
         vac_min = least(inverter_history_5m.vac_min, excluded.vac_min),
         vac_max = greatest(inverter_history_5m.vac_max, excluded.vac_max),
-        vac_last = coalesce(inverter_history_5m.vac_last, excluded.vac_last),
+        -- the retry with more samples holds the later volt reading
+        vac_last = coalesce(case when excluded.n >= inverter_history_5m.n then excluded.vac_last end,
+                            inverter_history_5m.vac_last, excluded.vac_last),
         fac_min = least(inverter_history_5m.fac_min, excluded.fac_min),
         fac_max = greatest(inverter_history_5m.fac_max, excluded.fac_max),
         gfac_min = least(inverter_history_5m.gfac_min, excluded.gfac_min),
