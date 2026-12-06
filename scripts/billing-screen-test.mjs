@@ -257,11 +257,11 @@ test('SOLAR-831 refund email: a yearly plan ended early says so, not "your plan 
   // the sender's own refunds keep theirs, even on an early-ended plan's payment
   eq(lead(ctx.AccountText.mail({ key: 'refund', state: s, refund: { ...r, reason: 'stale', ended_early: { plan_name: 'Home', interval: 'year', ended_at: '2026-12-06T10:00:00Z' } } })),
      'Your plan changed while you paid, so we sent it back.');
-  // the plan-ended email: the same line before "Readings have stopped." once the refund is recorded; none without it
+  // the plan-ended email: its title names the end, so only the refund, before "Readings have stopped.", once it is recorded
   const s2 = { ...s, state: 'ended', plan_name: null, last_plan_name: 'Home', history_kept_until: null, plants: [] };
   const ended = { ended_at: '2026-12-06T10:00:00Z', reason: 'ended_early', paid_unknown: false, owed_minor: 0 };
   eq(lead(ctx.AccountText.mail({ key: 'plan_ended', state: s2, ended: { ...ended, early_refund: { plan_name: 'Home', interval: 'year' } } })),
-     'Your Home yearly plan ended on 6 Dec 2026. We refunded the unused months, less one month. Readings have stopped.');
+     'We refunded the unused months, less one month. Readings have stopped.');
   eq(lead(ctx.AccountText.mail({ key: 'plan_ended', state: s2, ended: { ...ended, early_refund: null } })), 'Readings have stopped.');
 });
 

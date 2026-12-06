@@ -718,8 +718,9 @@ function keptLine(s: AccountState): string | null {
 
 /** The email for one outbox row, from the state read at send time (and the frozen bill for a receipt). */
 /** A yearly plan ended early by hand and its refund (SOLAR-831): the refund and the plan-ended emails. */
+const refundedRest = "We refunded the unused months, less one month.";
 const earlyEnd = (s: AccountState, plan: string, interval: string, at: Iso | null) =>
-  `Your ${plan} ${interval === "year" ? "yearly" : "monthly"} plan ended on ${day(s, at)}. We refunded the unused months, less one month.`;
+  `Your ${plan} ${interval === "year" ? "yearly" : "monthly"} plan ended on ${day(s, at)}. ${refundedRest}`;
 
 export function mail(m: MailInput): Mail | null {
   const s = m.state;
@@ -790,7 +791,8 @@ export function mail(m: MailInput): Mail | null {
         : unpaid ? "We didn't receive the renewal payment, so readings have stopped." : "Readings have stopped.";
       return { subject: `Your ${s.last_plan_name} plan has ended`,
         title: at ? `${s.last_plan_name} ended on ${day(s, at)}` : `Your ${s.last_plan_name} plan has ended`,
-        parts: [{ lead: [e?.early_refund ? earlyEnd(s, e.early_refund.plan_name, e.early_refund.interval, at) : null, why, kept].filter(Boolean).join(" ") },
+        // a yearly plan ended early with its refund (SOLAR-831): the title names the end, so the refund only
+        parts: [{ lead: [e?.early_refund ? refundedRest : null, why, kept].filter(Boolean).join(" ") },
           ...(owed ? [{ button: { label: billing.pay, page: "pay" as const, bill: owed.id } }, { note: "Or open Billing in the app." }]
             : [{ button: { label: billing.seePlans, page: "plans" as const } }])] };
     }

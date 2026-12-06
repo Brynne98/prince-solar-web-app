@@ -524,9 +524,10 @@ terms.html promises these; nothing in the code does them, so they are done by ha
    `select billing.end_sub('<subscription>', now(), 'ended_early', now(), 'hand')` (`end_sub` ends the plan
    at once, whatever date it is given). `end_sub` refuses an early end while two or more full months are
    left and no hand refund of the final year's payment is recorded that day. Reply to the owner with the
-   end date and the amount. Both automatic emails, "plan has ended" and the refund email, then say "Your
-   Home yearly plan ended on 6 Dec 2026. We refunded the unused months, less one month." (plan and date
-   from the data). Nothing refunded: neither has that line.
+   end date and the amount. The refund email then says "Your Home yearly plan ended on 6 Dec 2026. We
+   refunded the unused months, less one month." (plan and date from the data); the "plan has ended" email,
+   whose title names the end, says "We refunded the unused months, less one month. Readings have
+   stopped." Nothing refunded: neither has the refund line.
 2. **Price change**: email every owner on a paid plan at least 30 days before a new price applies.
    No code sends this mail; send it from hello@ before the price row changes.
 3. **7-day cooling-off**: the terms say it ends when the plan starts, at the buyer's request. An owner
