@@ -1,7 +1,7 @@
 -- SOLAR-425: an admin (private.admins) also sees, read-only, every plant another person can read
 -- now, so every kind of setup can be looked at in the app. Decided 8 Nov (Brynne), done without a
 -- stored row: no seat, so nothing counts toward the admin's plan or bill, the plant is polled once
--- as before, and it goes by itself when the owner removes it, stops paying or deletes the account.
+-- as before, and it goes by itself when the owner removes it, his plan ends or he deletes the account.
 -- Left out: test users (private.test_users), fake plants (brand mock) and plants the admin has
 -- linked himself (those stay his own).
 -- Only reads widen: public.my_plant(p) lets an admin read such a plant. Writes check
@@ -9,29 +9,32 @@
 -- as before. The bell, alerts, emails and push read my_plant_ids() or seats: nothing for these plants.
 -- api_me and api_plant_states list them after the admin's own, marked view: true.
 -- Going back: 0204's my_plant, 0283's my_plant_ids, 0397's api_me and api_plant_states bodies as live
--- before this, then drop private.seat_readable and private.admin_view_plants.
+-- before this, then drop private.readable_seats and private.admin_view_plants.
 
 begin;
 set local lock_timeout = '5s';
 
--- my_plant_ids' rule for one seat of one account, apart so the admin view uses the very same rule.
--- Plain SQL, no definer or search_path, so the planner inlines it in its callers as before.
-CREATE OR REPLACE FUNCTION private.seat_readable(p_account uuid, p_plant bigint)
- RETURNS boolean
+-- my_plant_ids' rule, for any one person, apart so the admin view uses the very same rule. A plain
+-- SQL table function (no definer, no search_path), so the planner inlines it in my_plant_ids as the
+-- query it was. Only the server's own functions may run it.
+CREATE OR REPLACE FUNCTION private.readable_seats(p_user uuid)
+ RETURNS TABLE(plant bigint, account uuid)
  LANGUAGE sql
  STABLE
 AS $function$
-  select (select f.history_purged_at from billing.plant_facts f where f.plant = p_plant) is null
-     and not private.history_deleting(p_plant)                                 -- 0277
+  select se.plant, a.id from billing.seats se join billing.accounts a on a.id = se.account
+    join plants.plant_info p on p.id = se.plant
+   where a.user_id = p_user and se.closed_at is null and (select f.history_purged_at from billing.plant_facts f where f.plant = p.id) is null
+     and not private.history_deleting(se.plant)                                -- 0277
      -- a share removed or a plant gone from the login: hidden; its history stays and shows again
-     and billing.has_route(p_account, p_plant, false)
+     and billing.has_route(a.id, se.plant, false)
      -- not paying (ended, or over its places): its own history only, never a plant another
      -- account keeps, whose seat here never closes (it would see that payer's readings for good)
      and ((select st.state in ('trialing', 'active', 'past_due') and not st.must_choose
-             from billing.account_status(p_account, now()) st)
-          or not billing.kept_elsewhere(p_account, p_plant, now()))
+             from billing.account_status(a.id, now()) st)
+          or not billing.kept_elsewhere(a.id, se.plant, now()))
 $function$;
-revoke all on function private.seat_readable(uuid, bigint) from public, anon, authenticated;
+revoke all on function private.readable_seats(uuid) from public, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.my_plant_ids()
  RETURNS SETOF bigint
@@ -39,13 +42,13 @@ CREATE OR REPLACE FUNCTION public.my_plant_ids()
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'private', 'pg_temp'
 AS $function$
-  select se.plant from billing.seats se join billing.accounts a on a.id = se.account
-    join plants.plant_info p on p.id = se.plant
-   where a.user_id = auth.uid() and se.closed_at is null and private.seat_readable(a.id, se.plant)
+  select r.plant from private.readable_seats(auth.uid()) r
 $function$;
 
 -- The plants an admin sees beside his own (p_plant: only that one), each with the person whose name
--- for it is shown (the first to link it). Empty for anyone not in private.admins.
+-- for it is shown (the first to choose it). Only while that person's plan reads it now (free week,
+-- paying, or payment late, and not asked to choose plants): an ended owner keeps his own history,
+-- the admin does not. Empty for anyone not in private.admins.
 CREATE OR REPLACE FUNCTION private.admin_view_plants(p_plant bigint DEFAULT NULL)
  RETURNS TABLE(plant bigint, user_id uuid)
  LANGUAGE sql
@@ -63,7 +66,9 @@ AS $function$
      and a.user_id <> auth.uid()
      and i.brand <> 'mock'
      and not exists (select 1 from private.test_users t where t.user_id = a.user_id)
-     and private.seat_readable(a.id, se.plant)
+     and (select st.state in ('trialing', 'active', 'past_due') and not st.must_choose
+            from billing.account_status(a.id, now()) st)
+     and exists (select 1 from private.readable_seats(a.user_id) r where r.plant = se.plant and r.account = a.id)
      and se.plant not in (select public.my_plant_ids())
    order by se.plant, se.chosen_at, a.user_id
 $function$;
@@ -140,10 +145,13 @@ CREATE OR REPLACE FUNCTION public.api_plant_states()
  SET search_path TO 'public', 'private', 'pg_temp'
 AS $function$
   with mine as (
-    select pu.plant_id, pu.linked_at, 0 as k from plants.user_plants pu
+    select pu.plant_id, pu.plant_name, pu.linked_at, false as view, 0 as k from plants.user_plants pu
      where pu.user_id = auth.uid() and pu.plant_id in (select public.my_plant_ids())
     union all
-    select v.plant, null, 1 from private.admin_view_plants() v                 -- SOLAR-425
+    -- an admin's view of other people's plants (SOLAR-425), as api_me lists them
+    select v.plant, pu.plant_name, pu.linked_at, true, 1
+      from private.admin_view_plants() v
+      join plants.user_plants pu on pu.plant_id = v.plant and pu.user_id = v.user_id
   )
   select coalesce(jsonb_agg(jsonb_build_object(
            'id', m.plant_id,
@@ -152,7 +160,8 @@ AS $function$
            'state', (select jsonb_object_agg(e.k, e.v) from jsonb_each(n.answer) e(k, v)
                       where e.k in ('at', 'day', 'tz', 'status', 'reason', 'login', 'brand', 'lastTs', 'inverters', 'total', 'late', 'notReporting', 'detail', 'faded')),
            'sync', history.progress(m.plant_id))                               -- SOLAR-686 H16
-         order by m.k, m.linked_at, m.plant_id), '[]'::jsonb)
+           || case when m.view then jsonb_build_object('view', true) else '{}'::jsonb end
+         order by m.k, case when m.view then lower(m.plant_name) end, m.linked_at, m.plant_id), '[]'::jsonb)
     from mine m
     left join plants.now n on n.plant = m.plant_id
 $function$;

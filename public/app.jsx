@@ -262,6 +262,9 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, deleti
     login: a.kind === 'share' ? 'Shared plants' : a.username,
     plants: (a.plants || []).filter(p => !seen.has(p.plant_id) && seen.add(p.plant_id)),
   })).filter(g => g.plants.length);
+  // an admin's view of other people's plants (SOLAR-425): api_me's, under their own heading
+  const viewed = plants.filter(p => p.view && !seen.has(p.id)).map(p => ({ plant_id: p.id }));
+  if (groups.length && viewed.length) groups.push({ login: AT.viewPlantsHeading, plants: viewed });
   const total = groups.reduce((n, g) => n + g.plants.length, 0);
   if (Math.max(total, plants.length) < 2 || !onPlant) return <div className="plant"><span className="plant-btn static"><span className="plant-name">{name}</span></span></div>;
   return (
@@ -1606,7 +1609,7 @@ function App({ links }) {
       const early = takeMe();
       const listed = new Set(links.accounts.flatMap(a => (a.plants || []).map(p => Number(p.plant_id))));
       let m = await (early || fetchMe());
-      if (early && (m.plants || []).some(p => !listed.has(p.id))) m = await fetchMe();
+      if (early && (m.plants || []).some(p => !p.view && !listed.has(p.id))) m = await fetchMe();
       const acct = reloadAccount().catch(() => null);
       const a = early ? null : await acct;
       if (early) acct.then(x => { if (mounted.current && x && x.state === 'ended') location.reload(); });
@@ -1749,7 +1752,7 @@ function App({ links }) {
   const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpen={loadNotifs} onSeen={readNotifs}
                          onSettings={() => openSettings('notifications')} />;
   const loginDead = links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
-  const account = { user, plantCount: me ? (me.plants || []).length : null, alert: AT.accountAlert(acct, loginDead), onSettings: () => go('prefs'), active: isSettings(tab) };
+  const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, loginDead), onSettings: () => go('prefs'), active: isSettings(tab) };
   const plantMenu = <PlantMenu me={me} plantId={plantId} onPlant={switchPlant} fallback={snap?.plant?.name}
                                accounts={links.accounts} onStopped={() => openSettings('connection')}
                                deleting={(acct?.plants || []).filter(p => p.deleting).map(p => p.plant)} />;
