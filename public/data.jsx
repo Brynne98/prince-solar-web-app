@@ -373,10 +373,11 @@ async function fetchEarliest() {
 // (min/max) per 5-minute bucket. History-only (SunSynk output/day + grid/day,
 // fetched by recover every 6 h), so it lags the live numbers; `last` on each
 // inverter is the latest bucket with data.
-// Equipment draws two charts from one answer, and Grid's outages read it too.
+// Equipment draws two charts from one answer, and Grid's outages read it too. outRuns: the slots
+// any inverter's output was off, as runs [first, last], the server's (SOLAR-818).
 async function fetchInverterHistory(date, rk) {
   const api = await sharedAsk('invhist:' + (date || ''), MIN5, rk, () => getJSON('/api/history/inverters' + (date ? '?date=' + date : '')));
-  return api.inverters || [];
+  return { inverters: api.inverters || [], outRuns: api.outRuns || [] };
 }
 
 // ---- /api/trends -> hour-of-day profile from the local log -----------------

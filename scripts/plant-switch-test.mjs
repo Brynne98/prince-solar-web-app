@@ -57,7 +57,7 @@ await test('a shared answer from before A, B, A is not handed to the second A', 
   const a2 = settle(ctx.fetchInverterHistory(null, 0));
   eq(pending.length, 2);
   await release(0); await release(1);
-  eq([(await a1).stale, (await a2).ok], [true, []]);
+  eq([(await a1).stale, (await a2).ok], [true, { inverters: [], outRuns: [] }]);
 });
 
 // SOLAR-710: while a picked day loads, the day on screen stays, and Where it went with it: its own

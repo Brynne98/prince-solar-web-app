@@ -49,6 +49,11 @@ AS $function$
              order by coalesce(v.b, o.b))
         from v full join o on o.b = v.b), '[]'::jsonb),
     'offMinutes', (select count(*) from m where not m.present),
+    -- the off 5-minute slots as runs [first, last], the server's (SOLAR-818): the page draws them as given
+    'offRuns', coalesce((select jsonb_agg(jsonb_build_array(q.a, q.z) order by q.a)
+                           from (select min(r.b) as a, max(r.b) as z
+                                   from (select o.b, o.b - row_number() over (order by o.b) as k from o where o.off) r
+                                  group by r.k) q), '[]'::jsonb),
     'asOf', extract(epoch from now())::bigint                                    -- 0167
   )
 $function$;

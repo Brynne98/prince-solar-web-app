@@ -7,7 +7,7 @@
 import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
@@ -1213,14 +1213,14 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   React.useEffect(() => {
     let alive = true;
     setGridDay(null);
-    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [], day: pick.date }); });
+    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [], offRuns: [], day: pick.date }); });
     return () => { alive = false; };
   }, [pick.date, pick.isToday, refreshKey]);
   // the band is the server's minutes only: unknown minutes are never drawn off (G2)
   const gb = gridDay && gridDay.buckets;
   // drawn once the answer is in, so a reload never shows part of the band first
   const offPending = !gb;
-  const outages = offPending ? [] : gridOffRuns(gb);
+  const outages = offPending ? [] : gridDay.offRuns || [];
   // the label counts minutes, as the notices do; the band keeps 5-minute steps (SOLAR-430)
   const outageMin = offPending ? 0 : gridOffMinutes(gridDay) || 0;
   // The chart on screen with its own band. While a newly picked day and its grid-off answers
@@ -1551,7 +1551,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   const volt = st.state?.grid?.volt ?? null;   // the server's: over 100 V, the first inverter by order (SOLAR-804)
   const gb = (gridDay && gridDay.buckets) || [];
   // the band is the server's minutes, as on the Grid tab (SOLAR-421, G2)
-  const outages = gridOffRuns(gb);
+  const outages = (gridDay && gridDay.offRuns) || [];
   const offMin = gridOffMinutes(gridDay) || 0;
   const gridState = st.allQuiet ? QUIET : a.gridPresent == null ? ['stale', 'Not known']
     : a.gridPresent ? ['ok', 'On'] : ['warn', 'Off'];
@@ -1847,7 +1847,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   React.useEffect(() => {
     let alive = true;
     const day = plantDayNow();
-    fetchInverterHistory(day, refreshKey).then(r => { if (alive) setHist({ day, rows: r }); }).catch(() => {});
+    fetchInverterHistory(day, refreshKey).then(r => { if (alive) setHist({ day, rows: r.inverters }); }).catch(() => {});
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
   }, [refreshKey, plantDayNow()]);
