@@ -411,6 +411,7 @@ for (const f of fs.readdirSync(PUB).filter(f => f.endsWith('.html')))
       '/plants/blocks_build.sql',   // the builder: makes the blocks from the raw readings
       '/plants/minute_blocks.sql',  // the builder for the plant feed's minutes: must read them raw
       '/plants/past_days.sql',      // a cross-check against the brand's day rows: its second source is the point
+      '/public/api_equipment.sql',  // a plant silent past the 8 days of raw: the newest volts and amps, which the blocks don't hold (SOLAR-790)
     ];  // any other reader of the blocks and plant_energy (or an old table) fails
     if (allowed.some(a => f.endsWith(a)) || ![...reads].some(t => /^plants\.\w+_5m$/.test(t))) continue;
     for (const t of OLD) if (reads.has(t)) problems.push(`${f} reads the 5-minute blocks and ${t} too: read the blocks only`);
