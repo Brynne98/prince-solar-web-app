@@ -128,6 +128,15 @@ const races = [
     // pgdb.ts). In one transaction poll(l1) then mark(l2) holds login l1 and asks for l2, against the
     // relink's sorted l2-then-l1: a deadlock no caller can make (SOLAR-837).
     second: `${tx(poll(l1))}\n${tx(`select public.account_mark('${l2}', 'needs_reconnect', 'lock test');`)}` },
+  // SOLAR-771: the job's build of the plant's answer (plants.now_save with trends) held its lock
+  // 12-22 s on production; the poll save waited for it to its statement timeout and lost the minute.
+  // The save now skips the answer and keeps its readings
+  { name: '7. poll save vs a slow build of the plant\'s answer',
+    gate: `select pg_advisory_xact_lock(hashtext('plants.now'), hashtext('${P2}'));`,
+    first: tx(`set local statement_timeout = '1s'; ${poll(l1)}
+      do $$ begin if not exists (select 1 from public.agg_minute where plant_id = ${P2} and ts = extract(epoch from date_trunc('minute', now()))::bigint)
+        then raise exception 'the minute was not saved'; end if; end $$;`),
+    second: tx(`select 1;`) },
 ];
 
 let failed = 0;
