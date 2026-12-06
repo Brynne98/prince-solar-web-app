@@ -12,8 +12,8 @@ AS $function$
 -- (history.minute_days, by its exact bounds, so a changed time zone counts again) and not checked again:
 -- its minutes are kept 31 days and only a history delete takes them (which clears it too); its blocks
 -- only gain once the raw readings' 7 days are past.
--- SOLAR-813 (2): the days are checked one at a time, newest first per plant, each queued or remembered as
--- it is found, and the check stops after p_budget: the caller's 8 s statement limit cancelled the whole
+-- SOLAR-813 (2): the days are checked one at a time, newest first per plant, each remembered as found
+-- (a day to queue is queued after the loop, SOLAR-815 below), and the check stops after p_budget: the caller's 8 s statement limit cancelled the whole
 -- pass (and so every remembered day with it) while the first run had all 14 days of every plant to
 -- check. What is left is checked by the next run. left: the days not reached (or whose row was locked).
 -- A day already queued is not checked: the day step fills it. Plants come in an order that changes every
@@ -23,6 +23,7 @@ declare
   now_ts bigint := extract(epoch from p_at)::bigint;
   hi_all bigint := ((extract(epoch from p_at)::bigint - 600) / 60) * 60;
   lt text := current_setting('lock_timeout'); queued int := 0; given_up int := 0; cur bigint; can_keep boolean; n_left int := 0; n_done int := 0; dd record; gap boolean; have bigint;
+  gp bigint[] := '{}'; gd date[] := '{}'; qr record; tried boolean := false;
 begin
   -- a lock held by a day step or history.start is waited on 0.5 s at most, then that day is left for
   -- the next run: a wait must not run the pass into the caller's 8 s limit (which loses all of it)
@@ -51,7 +52,7 @@ begin
            todo.d = todo.today - 1 as yday
       from todo
      -- plants in an order that changes every hour, so with many plants a cut run never leaves the same
-     -- ones out each time; newest day first per plant, as history.start queues (one lock order: no deadlock)
+     -- ones out each time; newest day first per plant
      order by md5(todo.p::text || ':' || (now_ts / 3600)::text), todo.p, todo.d desc
   loop
     -- at least one day a run, so a slow start never stops all progress
@@ -72,33 +73,54 @@ begin
     gap := have < (dd.hi - dd.lo) / 60 or history.block_gap(dd.p, dd.d, p_at)
            -- yesterday's temperatures: the same day step brings them (one call per inverter, SOLAR-790)
            or (dd.yday and not history.has_extras(dd.p, dd.d));
+    if gap then
+      -- queued after the loop, in the one lock order (below)
+      gp := gp || dd.p; gd := gd || dd.d;
+    elsif dd.whole and can_keep then
+      insert into history.minute_days (plant_id, day_start, day_end) values (dd.p, dd.lo, dd.hi) on conflict do nothing;
+    end if;
+  end loop;
+  -- SOLAR-815: the queue's rows are locked in one order by every writer: plant id up, then newest day
+  -- first (history.start, history.gap_queue, billing.request_history), so two writers never each hold
+  -- a row the other waits on. The days found above (in the hourly plant order) are queued here, and the
+  -- days that left the 14-day window are given up, in that order. A row still locked after 0.5 s
+  -- (queueing) or 0.1 s (giving up) is left for the next run, as is all of it past the budget + 2 s.
+  for qr in
+    select u.p, u.d, null::bigint as id from unnest(gp, gd) u(p, d)
+    union all
+    select x.plant, x.day, x.id from history.days x
+     where clock_timestamp() - t0 < p_budget + interval '1 s'
+       and x.status = 'queued' and x.why in ('gap', 'check')
+       and x.day < (p_at at time zone plants.tz(x.plant))::date - 13
+       and (x.claimed_until is null or x.claimed_until <= p_at)
+     order by 1, 2 desc
+  loop
+    -- the first day found is always tried, so a slow check never stops all progress
+    if clock_timestamp() - t0 > p_budget + interval '2 s' and not (qr.id is null and not tried) then
+      if qr.id is null then n_left := n_left + 1; end if;
+      continue;
+    end if;
     begin
-      if gap then
-        insert into history.days (plant, day, kind, why, due_at) values (dd.p, dd.d, 'minutes', 'check', p_at)
+      if qr.id is null then
+        tried := true;
+        perform set_config('lock_timeout', '500ms', true);
+        insert into history.days (plant, day, kind, why, due_at) values (qr.p, qr.d, 'minutes', 'check', p_at)
         on conflict (plant, day, kind) where status = 'queued' do nothing;
         queued := queued + 1;
-      elsif dd.whole and can_keep then
-        insert into history.minute_days (plant_id, day_start, day_end) values (dd.p, dd.lo, dd.hi) on conflict do nothing;
+      else
+        perform set_config('lock_timeout', '100ms', true);
+        update history.days x set status = 'given_up', note = 'left the 14-day window', closed_at = p_at,
+                                  claim = null, claimed_until = null
+         where x.id = qr.id and x.status = 'queued' and x.why in ('gap', 'check') and (x.claimed_until is null or x.claimed_until <= p_at);
+        if found then given_up := given_up + 1; end if;
       end if;
-    exception when lock_not_available then n_left := n_left + 1;
+    exception when lock_not_available then
+      if qr.id is null then n_left := n_left + 1; end if;
     end;
   end loop;
   -- house-keeping only while time is left (a run cut by its budget leaves it to the next), each lock
   -- waited on 0.1 s at most: past the 8 s limit the whole run is lost
   perform set_config('lock_timeout', '100ms', true);
-  if clock_timestamp() - t0 < p_budget + interval '1 s' then
-  -- after the queueing, so this pass takes its locks newest day first, as history.start does (an old
-  -- day locked first could deadlock with a start queueing yesterday)
-  begin
-    update history.days x set status = 'given_up', note = 'left the 14-day window', closed_at = p_at,
-                              claim = null, claimed_until = null
-     where x.status = 'queued' and x.why in ('gap', 'check')
-       and x.day < (p_at at time zone plants.tz(x.plant))::date - 13
-       and (x.claimed_until is null or x.claimed_until <= p_at);
-    get diagnostics given_up = row_count;
-  exception when lock_not_available then given_up := 0;
-  end;
-  end if;
   if clock_timestamp() - t0 < p_budget + interval '1 s' then
   begin
     -- out of the 14 days
