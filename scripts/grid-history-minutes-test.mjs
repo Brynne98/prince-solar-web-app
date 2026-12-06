@@ -38,6 +38,7 @@ const clean = () => {
     delete from plants.inverter_holds where plant_id between ${P} and ${P} + 30;
     delete from plants.inverter_5m where plant_id between ${P} and ${P} + 30; delete from plants.plant_5m where plant_id between ${P} and ${P} + 30;
     delete from plants.string_5m where plant_id between ${P} and ${P} + 30;
+    delete from plants.inverter_spans where plant_id between ${P} and ${P} + 30;
     delete from public.readings where plant_id in (${P} + 28, ${P} + 29);
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -89,6 +90,8 @@ must(sql(`
   insert into plants.plant_5m (plant_id, ts, covered_s, voted_s, grid_off_s)
   select ${P}, t, 300, 300, case when (t >= ${c} + 36000 and t < ${c} + 39600) or t >= ${c} + 43200 then 300 else 0 end
     from generate_series(${c}, ${c} + 43200 + 3600 - 300, 300) t;`), 'setup');
+// the rows went in past the triggers (replica): the inverters' spans from the same evidence the triggers use
+must(sql(`select count(plants.spans_seen(e.plant_id, e.sn, e.from_ts, e.last_ts)) from (select * from plants.spans_evidence(${P}) order by sn, from_ts) e`), 'spans');
 
 const off = (lo, hi) => Number(must(sql(`select count(*) from private.grid_minutes(${P}, ${lo}, ${hi}) where not present`), 'grid minutes'));
 
