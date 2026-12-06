@@ -32,7 +32,7 @@ window.CURRENT_PLANT = window.CURRENT_PLANT ?? null;
 // The plant on screen, for every module. tz: the plant's timezone: every clock time on screen
 // is the plant's, as alerts and emails are (SOLAR-445). lastReadDay: the newest reading's day.
 // sync: the 60-day fetch's progress, from the snapshot. days: the plant's days with data.
-export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [], lastReadDay: null, sync: null, days: null, gridKey: null };
+export const plantNow = { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [], lastReadDay: null, sync: null, days: null, gridState: null, gridKey: 0 };
 // The plant's today: the day on screen (the store's, SOLAR-769); before the plant's answer names
 // one, its date at the server's time. Never the viewer's clock.
 export const plantToday = (tz = plantNow.tz) => plantNow.day || plantDateStr(tz, new Date(serverClock.now()));
@@ -278,8 +278,10 @@ async function fetchSnapshot() {
   plantNow.dayStart = st.dayStart || null;
   plantNow.gapDay = st.day || null;
   plantNow.gaps = st.gaps || [];
-  // the grid's state now: a cut starting or ending asks today's grid again (fetchGridToday, SOLAR-770)
-  plantNow.gridKey = st.grid ? st.grid.now + '|' + st.grid.since : null;
+  // the grid's state now: each turn (a cut starting or ending) counts once, so today's grid is asked
+  // again (fetchGridToday, SOLAR-770), never served from an answer kept from before the cut
+  const gs = st.grid ? st.grid.now + '|' + st.grid.since : null;
+  if (gs !== plantNow.gridState) { plantNow.gridState = gs; plantNow.gridKey += 1; }
   // a reading's day joins the date bar's list of days (SOLAR-648)
   plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.figures?.today && !st.figures.today.waiting ? st.day : plantNow.lastReadDay;
   return {

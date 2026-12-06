@@ -364,7 +364,6 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const gridDay = gridGot && gridGot.day === date ? gridGot : null;
   React.useEffect(() => {
     let alive = true;
-    setGridDay(null);
     if (kind === 'ac') fetchGridToday(refreshKey, isToday ? null : date)
       .then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };

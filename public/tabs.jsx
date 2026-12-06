@@ -1211,8 +1211,9 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const gridDay = gridGot && gridGot.day === pick.date ? gridGot : null;
   React.useEffect(() => {
     let alive = true;
-    setGridDay(null);
-    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); }).catch(() => { if (alive) setGridDay({ buckets: [], offRuns: [], day: pick.date }); });
+    // the day's last answer stays drawn until the new one is in, and stays if the ask fails (SOLAR-770)
+    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); })
+      .catch(() => { if (alive) setGridDay(g => g && g.day === pick.date ? g : { buckets: [], offRuns: [], day: pick.date }); });
     return () => { alive = false; };
   }, [pick.date, pick.isToday, refreshKey, plantNow.gridKey]);
   // the band is the server's minutes only: unknown minutes are never drawn off (G2)
