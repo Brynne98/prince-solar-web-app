@@ -7,7 +7,7 @@
 --   plants.shown_parts    a total as shown shared out by weights, the parts adding up to it
 --   public.api_equipment  each inverter's solar and home use today: the page's figures shared out by its
 --                         own blocks (was its own day counter), so the rows add up to the page's figure
--- Going back: the six functions as 0408 left them (inverter_counters with two arguments), shown_parts dropped.
+-- Going back: the six functions as 0409 left them (inverter_counters with two arguments), shown_parts dropped.
 -- Past day rows built since keep their counters' battery until built again.
 
 begin;
