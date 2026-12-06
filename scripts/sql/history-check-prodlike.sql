@@ -75,7 +75,7 @@ begin
   if (r->>'left')::int > 0 then raise exception 'FAIL: % days left after a full run', r->>'left'; end if;
 end $$;
 
--- SOLAR-832: the check's per-day reads are index-only scans on the 0399 indexes (on production the
+-- SOLAR-832: the check's per-day reads are index-only scans on the 0398 indexes (on production the
 -- table reads, one page a row, took 1.6 s a day cold; the first-block search walked ~10,000 entries a day)
 insert into public.inverter_history (plant_id, sn, ts, pv_w)
 select iv.p, iv.sn, t, case when (t / 60) % 5 = 0 then 100 end
@@ -118,7 +118,7 @@ begin
      not similar to '%Limit%inverter_5m_first_block%' then
     raise exception 'FAIL: the first-block search does not take one row off inverter_5m_first_block';
   end if;
-  raise warning 'check_queue reads: index-only on the 0399 indexes';
+  raise warning 'check_queue reads: index-only on the 0398 indexes';
 end $$;
 
 rollback;
