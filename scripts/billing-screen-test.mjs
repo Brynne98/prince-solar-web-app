@@ -239,6 +239,22 @@ test('refund email: the refunded payment\'s card, not the saved one (fix 9)', ()
   eq(hero.sub, 'back to Mastercard •••• 1111');
 });
 
+// ---- SOLAR-831: a hand refund after a yearly plan ended early names the plan's end ---------
+test('SOLAR-831 refund email: a yearly plan ended early says so, not "your plan stays"', () => {
+  const s = { ...acct(), time_zone: 'Africa/Johannesburg', locale: 'en-ZA', currency: 'ZAR' };
+  const r = { amount_minor: 221250, currency: 'ZAR', reference: 'psh_y', reason: 'manual', paid_at: '2026-03-06T08:00:00Z',
+              paid_minor: 295000, card_type: 'visa', last4: '4242' };
+  const lead = (m) => m.parts.find(p => p.lead).lead;
+  const early = ctx.AccountText.mail({ key: 'refund', state: s, refund: { ...r, ended_early: { plan_name: 'Home', interval: 'year', ended_at: '2026-12-06T10:00:00Z' } } });
+  eq(lead(early), 'Your Home yearly plan ended on 6 Dec 2026. We refunded the unused months, less one month.');
+  eq(early.parts.find(p => p.hero).hero.value, ctx.AccountText.mail({ key: 'refund', state: s, refund: r }).parts.find(p => p.hero).hero.value);
+  // a hand refund with the plan still running keeps its line
+  eq(lead(ctx.AccountText.mail({ key: 'refund', state: s, refund: { ...r, ended_early: null } })), 'We refunded part of your payment. Your plan stays as it is.');
+  // the sender's own refunds keep theirs, even on an early-ended plan's payment
+  eq(lead(ctx.AccountText.mail({ key: 'refund', state: s, refund: { ...r, reason: 'stale', ended_early: { plan_name: 'Home', interval: 'year', ended_at: '2026-12-06T10:00:00Z' } } })),
+     'Your plan changed while you paid, so we sent it back.');
+});
+
 // ---- final review fixes -------------------------------------------------------------------
 const tz = { time_zone: 'Africa/Johannesburg', locale: 'en-ZA', currency: 'ZAR' };
 test('checkout confirm: nothing changes until the payment goes through (final fix 8)', () => {

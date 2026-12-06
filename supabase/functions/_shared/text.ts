@@ -678,7 +678,9 @@ export type MailInput = {
     /** an upgrade that bought a new period at the payment (monthly to yearly, SOLAR-675) */
     starts_now?: boolean } | null;
   refund?: { amount_minor: number; currency: string; reference: string; reason: string; paid_at: Iso | null; paid_minor: number;
-    card_type: string | null; last4: string | null } | null;
+    card_type: string | null; last4: string | null;
+    /** the plan this payment bought, ended early by hand (SOLAR-831) */
+    ended_early?: { plan_name: string; interval: string; ended_at: Iso } | null } | null;
   event?: { kind: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null } | null;
   plant?: { id: number; name: string | null } | null;
   /** plan_ended: that ending's date, why, whether a renewal card page never got a final answer,
@@ -757,9 +759,12 @@ export function mail(m: MailInput): Mail | null {
     case "refund": {
       const r = m.refund; if (!r) return null;
       const rows: [string, string][] = [["Paid on", day(s, r.paid_at)], ["Arrives in", "3 to 10 working days"], ["Reference", r.reference]];
+      // a yearly plan ended early by hand (SOLAR-831): the plan's end, not "your plan stays"
+      const early = r.ended_early;
       if (r.reason === "manual" && r.amount_minor < r.paid_minor) rows.unshift(["Payment", $(r.paid_minor, r.currency)]);
       return { subject: `${$(r.amount_minor, r.currency)} is on its way back to your card`, title: "Your refund is on its way",
-        parts: [{ lead: r.reason === "manual" ? `We refunded ${r.amount_minor < r.paid_minor ? "part of " : ""}your payment. Your plan stays as it is.`
+        parts: [{ lead: r.reason === "manual" && early ? `Your ${early.plan_name} ${early.interval === "year" ? "yearly" : "monthly"} plan ended on ${day(s, early.ended_at)}. We refunded the unused months, less one month.`
+            : r.reason === "manual" ? `We refunded ${r.amount_minor < r.paid_minor ? "part of " : ""}your payment. Your plan stays as it is.`
             : r.reason === "wrong_amount" ? "The amount didn't match your bill, so we sent it back."
             : r.reason === "owed_first" ? "The money your bank took back is paid first, so we sent this back. We'll charge it again after that."
             : "Your plan changed while you paid, so we sent it back." },

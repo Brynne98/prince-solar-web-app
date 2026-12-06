@@ -46,7 +46,15 @@ begin
                        coalesce(r.currency, pa.currency), 'reference', r.reference, 'reason', r.reason,
                        'paid_at', pa.settled_at, 'paid_minor', pa.amount_minor,
                        -- the card the refunded payment came from, not the one saved now
-                       'card_type', rpm.card_type, 'last4', rpm.last4)
+                       'card_type', rpm.card_type, 'last4', rpm.last4,
+                       -- the plan this payment bought, ended early by hand (SOLAR-831): its name and end
+                       'ended_early', (select jsonb_build_object('plan_name', p.name, 'interval', sb.interval, 'ended_at', sb.ended_at)
+                                         from billing.invoices ri join billing.subscriptions sb on sb.id = ri.subscription
+                                         join billing.plans p on p.code = sb.plan
+                                        where ri.id = pa.invoice and sb.status = 'ended'
+                                          and (select e.reason from billing.account_events e
+                                                where e.account = sb.account and e.kind = 'plan_ended' and e.after->>'sub' = sb.id::text
+                                                order by e.at desc, e.id desc limit 1) = 'ended_early'))
                  from billing.refunds r left join billing.payment_attempts pa on pa.id = r.attempt
                  left join billing.payment_methods rpm on rpm.id = pa.payment_method
                 where o.key = 'refund' and r.id = o.ref::uuid),
