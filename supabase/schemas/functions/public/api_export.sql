@@ -27,23 +27,28 @@ begin
 
   -- SOLAR-808: one row per 5-minute block, read as every figure reads them (plants.block_rows, the
   -- plant's grid from plants.plant_5m), so the kWh columns add up to the app's figures. Watts: the
-  -- block's average while read (each inverter over the seconds it covered, the inverters added; the
-  -- plant feed's rest, SOLAR-811, is time beside them: each by its seconds, as plants.block_slots).
+  -- block's average while read (each inverter over the seconds it covered, the inverters added; a
+  -- block with the plant feed's rest, SOLAR-811: its energy over the time it covers, as plants.block_slots).
   with r as (
-    select b.ts, b.sn, b.covered_s, b.pv_wh::numeric as pv_wh, b.load_wh::numeric as load_wh,
-           b.chg_wh::numeric as chg_wh, b.dis_wh::numeric as dis_wh, b.soc_last, b.rest,
-           (case when b.rest then b.covered_s else b.inv_s end::numeric / (coalesce(b.inv_s, 0) + coalesce(b.rest_s, 0))) as f
-      from (select b.*, max(b.covered_s) filter (where not b.rest) over (partition by b.ts) as inv_s,
-                   sum(b.covered_s) filter (where b.rest) over (partition by b.ts) as rest_s
-              from plants.block_rows(pid, lo, hi) b where b.covered_s > 0) b
+    select b.ts, b.sn, nullif(b.covered_s, 0) as cs, b.covered_s, b.pv_wh::numeric as pv_wh, b.load_wh::numeric as load_wh,
+           b.chg_wh::numeric as chg_wh, b.dis_wh::numeric as dis_wh, b.soc_last, b.rest
+      from plants.block_rows(pid, lo, hi) b where b.covered_s > 0 or b.rest
+  ),
+  u as (
+    select r.ts, case when bool_or(r.rest)
+                      then nullif(least(300, coalesce(max(r.covered_s) filter (where not r.rest), 0)
+                                             + coalesce(sum(r.covered_s) filter (where r.rest), 0)), 0) end as u
+      from r group by r.ts
   ),
   i as (
     select r.ts, sum(r.pv_wh) as pv, sum(r.load_wh) as home, sum(r.chg_wh) as chg, sum(r.dis_wh) as dis,
-           sum(r.pv_wh * 3600.0 / r.covered_s * r.f) as pv_w, sum(r.load_wh * 3600.0 / r.covered_s * r.f) as home_w,
-           sum(r.chg_wh * 3600.0 / r.covered_s * r.f) as chg_w, sum(r.dis_wh * 3600.0 / r.covered_s * r.f) as dis_w,
+           case when u.u is null then sum(r.pv_wh * 3600.0 / r.cs) else sum(r.pv_wh) * 3600.0 / u.u end as pv_w,
+           case when u.u is null then sum(r.load_wh * 3600.0 / r.cs) else sum(r.load_wh) * 3600.0 / u.u end as home_w,
+           case when u.u is null then sum(r.chg_wh * 3600.0 / r.cs) else sum(r.chg_wh) * 3600.0 / u.u end as chg_w,
+           case when u.u is null then sum(r.dis_wh * 3600.0 / r.cs) else sum(r.dis_wh) * 3600.0 / u.u end as dis_w,
            coalesce(avg(r.soc_last) filter (where not r.rest), avg(r.soc_last)) as soc
-      from r
-     group by r.ts
+      from r join u on u.ts = r.ts
+     group by r.ts, u.u
   ),
   g as (
     select g.ts, g.bought_wh::numeric as grid, g.bought_wh::numeric * 3600 / g.covered_s as grid_w

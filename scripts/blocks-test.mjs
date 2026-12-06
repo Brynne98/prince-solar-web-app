@@ -58,6 +58,8 @@
 //      inverters cover as much; one standing for more (converted history) stays, alone
 //  50. the battery: two inverters discharging 500 W each (+ is discharging), the feed's -1,000 W (+ = charging)
 //      where one or neither reads: discharged 1,000 W all 5 minutes, nothing charged
+//  51. the battery turning round inside a feed minute one inverter read: the other's share in and out kept apart
+//  52. a block stored summed with the plant's grid for 5 minutes: no rest block while the grid would be known shorter
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -65,7 +67,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 54 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 56 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -730,8 +732,9 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   feed(Q, [{ ts: H + 180, pv: 1200, grid: 100 }, { ts: H + 240, pv: 1200, grid: 100 }]);
   build(Q, H - 3600, H + 300);
   const r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
-  check(r.length === 1 && r[0].covered_s === 120 && near(r[0].pv_wh, 10 + 20, 0.01) && sums(P + 50, H, H + 300).startsWith('100.00 '),
+  check(r.length === 1 && r[0].covered_s === 60 && near(r[0].pv_wh, 10 + 20, 0.01) && sums(P + 50, H, H + 300).startsWith('100.00 '),
     '48. two inverters: 10:03 (A read) adds B\'s 600 W, 10:04 (neither) the feed\'s 1,200 W: 100 Wh, as 1,200 W all 5 minutes', [r, sums(P + 50, H, H + 300)]);
+  check(slotPv(Q, H) === 1200, '48. ... the slot\'s watts: 100 Wh over the 5 minutes, 1,200 W', slotPv(Q, H));
   check(g.covered_s === 300 && near(g.bought_wh, 180 * 100 / 3600 + 120 * 100 / 3600, 0.01), '48. ... the plant\'s grid: both known 180 s, the feed for the other 120 s', [g.covered_s, g.bought_wh]);
 }
 
@@ -759,6 +762,34 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   build(Q, H - 3600, H + 300);
   const x = must(sql(`select round(chg::numeric / 60, 2) || ' ' || round(dischg::numeric / 60, 2) from plants.block_sums(${Q}, ${H}, ${H + 300})`), 'batt');
   check(x === '0.00 83.33', '50. the battery: the feed adds B\'s 500 W where A reads, 1,000 W where neither: 83.33 Wh out, none in', x);
+}
+
+// 51. A every minute, then at 10:03 charging 600 W (raw -600) for 30 s and discharging 600 W for 30 s; B read to 10:00
+// (held to 10:02); the feed's 10:03 at 0 W: B's share then is 600 W out for 30 s and 600 W in for 30 s
+{
+  const Q = P + 54;
+  upTo(Q, 'b790s54a', { batt_power_w: 0, grid_volt_v: 230 });
+  putReadings([rd(Q, 'b790s54a', H + 180, { batt_power_w: -600 }), rd(Q, 'b790s54a', H + 210, { batt_power_w: 600 }),
+    rd(Q, 'b790s54a', H + 240, { batt_power_w: 0 }), rd(Q, 'b790s54a', H + 300, { batt_power_w: 0 })]);
+  upTo(Q, 'b790s54b', { batt_power_w: 0, grid_volt_v: 230 }, 61);
+  feed(Q, [{ ts: H + 180, batt: 0 }]);
+  build(Q, H - 3600, H + 300);
+  const r = restOf(Q);
+  check(r.length === 1 && near(r[0].batt_pos_wh, 5, 0.01) && near(r[0].batt_neg_wh, 5, 0.01), '51. the battery turning round in a minute: 5 Wh in and 5 Wh out, not netted to 0', r);
+}
+
+// 52. a summed block standing for 5 minutes with the plant's grid for all 5; the inverter read solar only to 10:02, one
+// feed minute of solar only at 10:04: the plant would be known 300 s, its grid 0 s: the summed block and its grid stay
+{
+  const Q = P + 55;
+  upTo(Q, 'b790s55', { pv_w: 1200 });
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, '', 300, 0, 100, 0, 0);
+    insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s) values (${Q}, ${H}, 300, 10, 0, 0, 0)`), 'summed');
+  feed(Q, [{ ts: H + 240, pv: 1200 }]);
+  build(Q, H - 3600, H + 300);
+  const r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(r.length === 1 && !r[0].rest && r[0].covered_s === 300 && g.covered_s === 300 && near(g.bought_wh, 10, 0.01),
+    '52. a summed block whose grid would be lost: it and its grid stay', [r, g]);
 }
 
 clean();

@@ -11,24 +11,27 @@ AS $function$
   -- moment with every inverter known, and when (plants.plant_5m); a slot without one (history summed
   -- into blocks) its average, at its start. A slot with nothing covered is not returned.
   -- No search_path and no security definer, so the callers' queries take it in
-  -- A rest block (the plant feed's seconds no inverter covered, SOLAR-811) is time beside the
-  -- inverters', not more power at once: the slot's watts are the inverters' (over the longest any of
-  -- them covers) and the rest's, each by its seconds. soc: the inverters' when there are any
+  -- A slot with a rest block (the plant feed's share where not every inverter read, SOLAR-811): its
+  -- energy over the time it covers, the longest inverter's and the seconds no inverter read (the rest's)
   with r as (
-    select b.*, case when b.rest then b.covered_s else b.inv_s end::double precision as w,
-           (coalesce(b.inv_s, 0) + coalesce(b.rest_s, 0))::double precision as d
-      from (select b.*, max(b.covered_s) filter (where not b.rest) over (partition by b.ts) as inv_s,
-                   sum(b.covered_s) filter (where b.rest) over (partition by b.ts) as rest_s
-              from plants.block_rows(p_plant, p_from, p_to) b
-             where b.covered_s > 0) b
+    select b.*, nullif(b.covered_s, 0) as cs from plants.block_rows(p_plant, p_from, p_to) b where b.covered_s > 0 or b.rest
+  ),
+  x as (
+    select r.ts, case when bool_or(r.rest)
+                      then nullif(least(300, coalesce(max(r.covered_s) filter (where not r.rest), 0)
+                                             + coalesce(sum(r.covered_s) filter (where r.rest), 0)), 0) end as u
+      from r group by r.ts
   ),
   b as (
-    select r.ts, sum(r.pv_wh * 3600.0 / r.covered_s * r.w / r.d) as pv_w, sum(r.load_wh * 3600.0 / r.covered_s * r.w / r.d) as load_w,
-           sum((coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) * 3600.0 / r.covered_s * r.w / r.d)
-             filter (where r.chg_wh is not null or r.dis_wh is not null) as batt_w,
+    select r.ts,
+           case when x.u is null then sum(r.pv_wh * 3600.0 / r.cs) else sum(r.pv_wh) * 3600.0 / x.u end as pv_w,
+           case when x.u is null then sum(r.load_wh * 3600.0 / r.cs) else sum(r.load_wh) * 3600.0 / x.u end as load_w,
+           case when x.u is null
+                then sum((coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) * 3600.0 / r.cs) filter (where r.chg_wh is not null or r.dis_wh is not null)
+                else sum(coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) filter (where r.chg_wh is not null or r.dis_wh is not null) * 3600.0 / x.u end as batt_w,
            coalesce(avg(r.soc_last) filter (where not r.rest), avg(r.soc_last)) as soc, coalesce(sum(r.live_s), 0) = 0 as est
-      from r
-     group by r.ts
+      from r join x on x.ts = r.ts
+     group by r.ts, x.u
   )
   select b.ts, b.pv_w, b.load_w, b.batt_w,
          (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0), b.soc, b.est,

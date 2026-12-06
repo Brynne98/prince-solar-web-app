@@ -224,6 +224,14 @@ begin
       from piece p
      group by p.sn, p.t - p.t % 300
   ),
+  -- a block whose inverters this build sees less of than is stored (raw readings gone): its rest, its
+  -- inverters' blocks there when it has a rest block (SOLAR-811) and its grid are left as they are
+  short as (
+    select mem.blk from mem
+      join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
+      left join k on k.blk = mem.blk and k.sn = mem.sn
+     where mem.blk < keep and coalesce(k.covered_s, 0) < s.covered_s
+  ),
   ins as (
     insert into plants.inverter_5m as o (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
       batt_pos_wh, batt_neg_wh, soc_last, batt_v_avg, batt_c_max,
@@ -248,6 +256,10 @@ begin
            and r.ts >= coalesce(k.blk, tp.blk) and r.ts < coalesce(k.blk, tp.blk) + 300
          order by r.ts desc limit 1) c on true
      where coalesce(k.blk, tp.blk) >= a
+       -- (SOLAR-811) a block this build sees less of, with a rest block holding the others' share then:
+       -- its inverters' blocks stay as they are, or one coming in later would count twice
+       and coalesce(k.blk, tp.blk) not in (select s.blk from short s join plants.inverter_5m o
+                                            on o.plant_id = p_plant and o.ts = s.blk and o.sn = '' and o.rest)
      order by 2, 3
     on conflict (plant_id, ts, sn) do update set
       covered_s = excluded.covered_s, live_s = excluded.live_s, pv_wh = excluded.pv_wh, load_wh = excluded.load_wh,
@@ -291,6 +303,7 @@ begin
            -- (SOLAR-811: every inverter of the plant read at the moment: the plant feed's minute adds nothing
            -- there; else it adds what the ones read do not: the feed less their sum)
            coalesce(count(*) filter (where p.member and p.powered) = max(c.cnt), false) as full_in,
+           coalesce(bool_or(p.member and p.powered), false) as any_in,
            sum(case when pos_out then -p.batt else p.batt end) filter (where p.member) as batt_chg,
            bool_or(p.present) filter (where p.present is not null and p.s >= p.newest - 60) as present
       from (select q.*, max(q.s) filter (where q.present is not null) over (partition by q.t) as newest,
@@ -302,61 +315,81 @@ begin
   -- SOLAR-811: the plant feed's minutes (the brand's plant sums, public.agg_minute 'plantfeed') count
   -- where not every inverter of the plant read (a reading's hold into the gap counts as read): a rest
   -- block (sn = '', rest) the readers add to the inverters' own. At a moment some inverters read, it
-  -- holds the feed less their sum (the others' share); where none read, the feed. Its grid: the feed's
-  -- where the plant's grid is not known from every inverter (plants.plant_5m counts only moments every
-  -- inverter knows it). Battery "+ = charging"
+  -- holds the feed less their sum (the others' share); where none read, the feed; each moment's in and
+  -- out apart. Its covered seconds: those no inverter read (time beside the inverters'). Its grid: the
+  -- feed's where the plant's grid is not known from every inverter (plants.plant_5m counts only moments
+  -- every inverter knows it). Battery "+ = charging"
   fm as (
     select x.ts, x.ts - x.ts % 300 as blk, x.pv_w, x.load_w, x.grid_w, x.batt_w, x.soc
       from public.agg_minute x
      where x.plant_id = p_plant and x.source = 'plantfeed' and x.ts >= a and x.ts < b
        and (x.pv_w is not null or x.load_w is not null or x.grid_w is not null or x.batt_w is not null)
   ),
+  -- the moments of the blocks with feed minutes only (a moment never crosses a block's start)
+  mf as materialized (
+    select x.* from m x where x.t - x.t % 300 in (select fm.blk from fm)
+  ),
+  fms as (
+    -- each feed minute against the moments in it: the seconds of each, and what the feed adds there
+    select f.ts, f.blk, f.pv_w, f.load_w, f.grid_w, f.batt_w, f.soc, x.full_in, x.any_in, x.all_in,
+           -- (greatest and least skip a null: a minute with no moment has none)
+           case when x.t is null then 0 else greatest(0, least(x.t + x.dur, f.ts + 60) - greatest(x.t, f.ts)) end as ov,
+           greatest(f.pv_w - coalesce(x.pv, 0), 0) as d_pv, greatest(f.load_w - coalesce(x.load, 0), 0) as d_load,
+           f.batt_w - coalesce(x.batt_chg, 0) as d_batt
+      from fm f left join mf x on x.t < f.ts + 60 and x.t + x.dur > f.ts
+  ),
   fmc as (
-    -- per feed minute: its seconds not every inverter read (free_s; gfree_s for the grid), and the
-    -- watt-seconds the inverters that did read gave then (their blocks hold them)
+    -- per feed minute: its seconds not every inverter read (free_s), none read (none_s), the grid not
+    -- known (gfree_s), and the watt-seconds the feed adds: at the moments not every inverter read, and
+    -- the feed's own for the seconds with no moment at all (60 - cov)
     select f.ts, f.blk, f.pv_w, f.load_w, f.grid_w, f.batt_w, f.soc,
-           60 - coalesce(sum(x.ov) filter (where x.full_in), 0) as free_s,
-           60 - coalesce(sum(x.ov) filter (where x.all_in), 0) as gfree_s,
-           coalesce(sum(x.ov * x.pv) filter (where not x.full_in), 0) as m_pv,
-           coalesce(sum(x.ov * x.load) filter (where not x.full_in), 0) as m_load,
-           coalesce(sum(x.ov * x.batt_chg) filter (where not x.full_in), 0) as m_batt
-      from fm f
-      left join lateral (select x.*, greatest(0, least(x.t + x.dur, f.ts + 60) - greatest(x.t, f.ts)) as ov
-                           from m x where x.t < f.ts + 60 and x.t + x.dur > f.ts) x on true
+           sum(f.ov) filter (where f.full_in) as full_s, sum(f.ov) as cov,
+           sum(f.ov) filter (where not f.any_in) as nobody_s,
+           sum(f.ov) filter (where f.all_in) as grid_s,
+           sum(f.ov * f.d_pv) filter (where not f.full_in) as a_pv, sum(f.ov * f.d_load) filter (where not f.full_in) as a_load,
+           sum(f.ov * greatest(f.d_batt, 0)) filter (where not f.full_in) as a_chg,
+           sum(f.ov * greatest(-f.d_batt, 0)) filter (where not f.full_in) as a_dis
+      from fms f
      group by f.ts, f.blk, f.pv_w, f.load_w, f.grid_w, f.batt_w, f.soc
   ),
-  -- a block whose inverters this build sees less of than is stored (raw readings gone): its rest and
-  -- its grid are left as they are
-  short as (
-    select mem.blk from mem
-      join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
-      left join k on k.blk = mem.blk and k.sn = mem.sn
-     where mem.blk < keep and coalesce(k.covered_s, 0) < s.covered_s
+  fmw as (
+    select f.ts, f.blk, f.pv_w, f.load_w, f.grid_w, f.batt_w, f.soc,
+           60 - coalesce(f.full_s, 0) as free_s,
+           (60 - coalesce(f.cov, 0)) + coalesce(f.nobody_s, 0) as none_s,
+           60 - coalesce(f.grid_s, 0) as gfree_s,
+           coalesce(f.a_pv, 0) + greatest(f.pv_w, 0) * (60 - coalesce(f.cov, 0)) as pv_ws,
+           coalesce(f.a_load, 0) + greatest(f.load_w, 0) * (60 - coalesce(f.cov, 0)) as load_ws,
+           coalesce(f.a_chg, 0) + greatest(f.batt_w, 0) * (60 - coalesce(f.cov, 0)) as chg_ws,
+           coalesce(f.a_dis, 0) + greatest(-f.batt_w, 0) * (60 - coalesce(f.cov, 0)) as dis_ws
+      from fmc f
   ),
   rest as (
-    select f.blk, sum(f.free_s)::smallint as covered_s,
-           (sum(greatest(f.pv_w * f.free_s - f.m_pv, 0)) filter (where f.pv_w is not null) / 3600)::real as pv_wh,
-           (sum(greatest(f.load_w * f.free_s - f.m_load, 0)) filter (where f.load_w is not null) / 3600)::real as load_wh,
-           (sum(greatest(f.grid_w * f.gfree_s, 0)) filter (where f.grid_w is not null) / 3600)::real as grid_pos_wh,
-           (sum(greatest(-f.grid_w * f.gfree_s, 0)) filter (where f.grid_w is not null) / 3600)::real as grid_neg_wh,
-           (sum(greatest(f.batt_w * f.free_s - f.m_batt, 0)) filter (where f.batt_w is not null) / 3600)::real as batt_pos_wh,
-           (sum(greatest(f.m_batt - f.batt_w * f.free_s, 0)) filter (where f.batt_w is not null) / 3600)::real as batt_neg_wh,
+    select f.blk, sum(f.none_s)::smallint as covered_s, sum(f.free_s) as free_s,
+           (sum(f.pv_ws) filter (where f.pv_w is not null) / 3600)::real as pv_wh,
+           (sum(f.load_ws) filter (where f.load_w is not null) / 3600)::real as load_wh,
+           (sum(greatest(f.grid_w, 0) * f.gfree_s) filter (where f.grid_w is not null) / 3600)::real as grid_pos_wh,
+           (sum(greatest(-f.grid_w, 0) * f.gfree_s) filter (where f.grid_w is not null) / 3600)::real as grid_neg_wh,
+           (sum(f.chg_ws) filter (where f.batt_w is not null) / 3600)::real as batt_pos_wh,
+           (sum(f.dis_ws) filter (where f.batt_w is not null) / 3600)::real as batt_neg_wh,
            (array_agg(f.soc order by f.ts desc) filter (where f.soc is not null and f.free_s > 0))[1]::real as soc_last,
            coalesce(sum(f.gfree_s) filter (where f.grid_w is not null), 0)::smallint as gcov,
-           (sum(greatest(f.grid_w * f.gfree_s, 0)) filter (where f.grid_w is not null and f.gfree_s > 0) / 3600)::real as gpos,
-           (sum(greatest(-f.grid_w * f.gfree_s, 0)) filter (where f.grid_w is not null and f.gfree_s > 0) / 3600)::real as gneg,
-           -- the block's seconds every inverter read
-           coalesce((select sum(x.dur) filter (where x.full_in) from m x where x.t - x.t % 300 = f.blk), 0) as inv_s
-      from fmc f
+           -- the block's seconds every inverter read, and those the plant's grid is known
+           coalesce((select sum(x.dur) filter (where x.full_in) from mf x where x.t - x.t % 300 = f.blk), 0) as inv_s,
+           coalesce((select sum(x.dur) filter (where x.all_in) from mf x where x.t - x.t % 300 = f.blk), 0) as grid_s
+      from fmw f
      where f.blk >= a and f.blk not in (select short.blk from short)
      group by f.blk
   ),
   -- the rest blocks written: a block stored summed before (converted, or the feed's minutes before
-  -- SOLAR-811) becomes one only when the plant is known as long: every inverter read, or the feed
+  -- SOLAR-811) becomes one only when the plant is known as long (every inverter read, or the feed), its
+  -- grid too
   conv as (
     select r.* from rest r
       left join plants.inverter_5m o on o.plant_id = p_plant and o.ts = r.blk and o.sn = ''
-     where r.covered_s > 0 and (o.ts is null or o.rest or r.covered_s + r.inv_s >= o.covered_s)
+      left join plants.plant_5m g on g.plant_id = p_plant and g.ts = r.blk
+     where r.free_s > 0
+       and (o.ts is null or o.rest
+            or (r.free_s + r.inv_s >= o.covered_s and r.gcov + r.grid_s >= coalesce(g.covered_s, 0)))
   ),
   rins as (
     insert into plants.inverter_5m as o (plant_id, ts, sn, rest, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
@@ -415,7 +448,7 @@ begin
       from m
      group by m.t - m.t % 300
   ),
-  rg as (select r.blk, r.gcov, r.gpos, r.gneg from rest r where r.gcov > 0),
+  rg as (select r.blk, r.gcov, r.grid_pos_wh as gpos, r.grid_neg_wh as gneg from rest r where r.gcov > 0),
   pins as (
   insert into plants.plant_5m as o (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, off_from, off_to,
                                     pv_max_w, pv_max_s, load_max_w, load_max_s, grid_max_w, grid_max_s)
@@ -543,24 +576,27 @@ AS $function$
   -- moment with every inverter known, and when (plants.plant_5m); a slot without one (history summed
   -- into blocks) its average, at its start. A slot with nothing covered is not returned.
   -- No search_path and no security definer, so the callers' queries take it in
-  -- A rest block (the plant feed's seconds no inverter covered, SOLAR-811) is time beside the
-  -- inverters', not more power at once: the slot's watts are the inverters' (over the longest any of
-  -- them covers) and the rest's, each by its seconds. soc: the inverters' when there are any
+  -- A slot with a rest block (the plant feed's share where not every inverter read, SOLAR-811): its
+  -- energy over the time it covers, the longest inverter's and the seconds no inverter read (the rest's)
   with r as (
-    select b.*, case when b.rest then b.covered_s else b.inv_s end::double precision as w,
-           (coalesce(b.inv_s, 0) + coalesce(b.rest_s, 0))::double precision as d
-      from (select b.*, max(b.covered_s) filter (where not b.rest) over (partition by b.ts) as inv_s,
-                   sum(b.covered_s) filter (where b.rest) over (partition by b.ts) as rest_s
-              from plants.block_rows(p_plant, p_from, p_to) b
-             where b.covered_s > 0) b
+    select b.*, nullif(b.covered_s, 0) as cs from plants.block_rows(p_plant, p_from, p_to) b where b.covered_s > 0 or b.rest
+  ),
+  x as (
+    select r.ts, case when bool_or(r.rest)
+                      then nullif(least(300, coalesce(max(r.covered_s) filter (where not r.rest), 0)
+                                             + coalesce(sum(r.covered_s) filter (where r.rest), 0)), 0) end as u
+      from r group by r.ts
   ),
   b as (
-    select r.ts, sum(r.pv_wh * 3600.0 / r.covered_s * r.w / r.d) as pv_w, sum(r.load_wh * 3600.0 / r.covered_s * r.w / r.d) as load_w,
-           sum((coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) * 3600.0 / r.covered_s * r.w / r.d)
-             filter (where r.chg_wh is not null or r.dis_wh is not null) as batt_w,
+    select r.ts,
+           case when x.u is null then sum(r.pv_wh * 3600.0 / r.cs) else sum(r.pv_wh) * 3600.0 / x.u end as pv_w,
+           case when x.u is null then sum(r.load_wh * 3600.0 / r.cs) else sum(r.load_wh) * 3600.0 / x.u end as load_w,
+           case when x.u is null
+                then sum((coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) * 3600.0 / r.cs) filter (where r.chg_wh is not null or r.dis_wh is not null)
+                else sum(coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) filter (where r.chg_wh is not null or r.dis_wh is not null) * 3600.0 / x.u end as batt_w,
            coalesce(avg(r.soc_last) filter (where not r.rest), avg(r.soc_last)) as soc, coalesce(sum(r.live_s), 0) = 0 as est
-      from r
-     group by r.ts
+      from r join x on x.ts = r.ts
+     group by r.ts, x.u
   )
   select b.ts, b.pv_w, b.load_w, b.batt_w,
          (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0), b.soc, b.est,
@@ -600,23 +636,28 @@ begin
 
   -- SOLAR-808: one row per 5-minute block, read as every figure reads them (plants.block_rows, the
   -- plant's grid from plants.plant_5m), so the kWh columns add up to the app's figures. Watts: the
-  -- block's average while read (each inverter over the seconds it covered, the inverters added; the
-  -- plant feed's rest, SOLAR-811, is time beside them: each by its seconds, as plants.block_slots).
+  -- block's average while read (each inverter over the seconds it covered, the inverters added; a
+  -- block with the plant feed's rest, SOLAR-811: its energy over the time it covers, as plants.block_slots).
   with r as (
-    select b.ts, b.sn, b.covered_s, b.pv_wh::numeric as pv_wh, b.load_wh::numeric as load_wh,
-           b.chg_wh::numeric as chg_wh, b.dis_wh::numeric as dis_wh, b.soc_last, b.rest,
-           (case when b.rest then b.covered_s else b.inv_s end::numeric / (coalesce(b.inv_s, 0) + coalesce(b.rest_s, 0))) as f
-      from (select b.*, max(b.covered_s) filter (where not b.rest) over (partition by b.ts) as inv_s,
-                   sum(b.covered_s) filter (where b.rest) over (partition by b.ts) as rest_s
-              from plants.block_rows(pid, lo, hi) b where b.covered_s > 0) b
+    select b.ts, b.sn, nullif(b.covered_s, 0) as cs, b.covered_s, b.pv_wh::numeric as pv_wh, b.load_wh::numeric as load_wh,
+           b.chg_wh::numeric as chg_wh, b.dis_wh::numeric as dis_wh, b.soc_last, b.rest
+      from plants.block_rows(pid, lo, hi) b where b.covered_s > 0 or b.rest
+  ),
+  u as (
+    select r.ts, case when bool_or(r.rest)
+                      then nullif(least(300, coalesce(max(r.covered_s) filter (where not r.rest), 0)
+                                             + coalesce(sum(r.covered_s) filter (where r.rest), 0)), 0) end as u
+      from r group by r.ts
   ),
   i as (
     select r.ts, sum(r.pv_wh) as pv, sum(r.load_wh) as home, sum(r.chg_wh) as chg, sum(r.dis_wh) as dis,
-           sum(r.pv_wh * 3600.0 / r.covered_s * r.f) as pv_w, sum(r.load_wh * 3600.0 / r.covered_s * r.f) as home_w,
-           sum(r.chg_wh * 3600.0 / r.covered_s * r.f) as chg_w, sum(r.dis_wh * 3600.0 / r.covered_s * r.f) as dis_w,
+           case when u.u is null then sum(r.pv_wh * 3600.0 / r.cs) else sum(r.pv_wh) * 3600.0 / u.u end as pv_w,
+           case when u.u is null then sum(r.load_wh * 3600.0 / r.cs) else sum(r.load_wh) * 3600.0 / u.u end as home_w,
+           case when u.u is null then sum(r.chg_wh * 3600.0 / r.cs) else sum(r.chg_wh) * 3600.0 / u.u end as chg_w,
+           case when u.u is null then sum(r.dis_wh * 3600.0 / r.cs) else sum(r.dis_wh) * 3600.0 / u.u end as dis_w,
            coalesce(avg(r.soc_last) filter (where not r.rest), avg(r.soc_last)) as soc
-      from r
-     group by r.ts
+      from r join u on u.ts = r.ts
+     group by r.ts, u.u
   ),
   g as (
     select g.ts, g.bought_wh::numeric as grid, g.bought_wh::numeric * 3600 / g.covered_s as grid_w
