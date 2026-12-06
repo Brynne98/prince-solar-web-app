@@ -1,7 +1,7 @@
 CREATE OR REPLACE FUNCTION public.api_history_earliest(p_plant bigint DEFAULT NULL::bigint)
  RETURNS jsonb
  LANGUAGE sql
- STABLE
+ STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
   select jsonb_build_object('earliest', (

@@ -329,7 +329,7 @@ select billing.set_chosen_plants(pg_temp.acct('ada'), array[plants.plant_for('su
 create temp table t425 as select plants.plant_for('sunsynk', 'v425-A') a, plants.plant_for('sunsynk', 'v425-B') o, plants.plant_for('sunsynk', 'v425-D') b,
   plants.plant_for('sunsynk', 'v425-T') t, plants.plant_for('mock', 'admin712-A') m,
   (select l.id from plants.logins l where l.username = 'owen425@x') owen_login;
-grant select on t425 to authenticated;
+grant select on t425 to authenticated, anon;
 create function pg_temp.ids(x text, q text) returns jsonb language plpgsql as $$
 declare r jsonb;
 begin
@@ -375,6 +375,15 @@ select pg_temp.ok('F8 a person who is no admin sees nothing new',
   pg_temp.me_ids('carl') = '[]' and pg_temp.ids('carl', $q$select to_jsonb(public.my_plant((select a from t425)))$q$) = '"42501"'
   and pg_temp.ids('carl', $q$select public.api_plant_states()$q$) = '[]',
   concat_ws(' | ', pg_temp.me_ids('carl'), pg_temp.ids('carl', $q$select to_jsonb(public.my_plant((select a from t425)))$q$), pg_temp.ids('carl', $q$select public.api_plant_states()$q$)));
+select pg_temp.ok('F8b no token through the API (anon, or authenticated with no claims) is not the server',
+  pg_temp.ids(null, $q$select to_jsonb(public.my_plant((select a from t425)))$q$) = '"42501"'
+  and pg_temp.try('anon', 'select public.api_health((select a from t425))') in ('42501', '42883'),
+  concat_ws(' | ', pg_temp.ids(null, $q$select to_jsonb(public.my_plant((select a from t425)))$q$), pg_temp.try('anon', 'select public.api_health((select a from t425))')));
+insert into public.plant_energy (plant_id, bucket, period, pv_kwh, synced_at) select a, 'day', '2026-01-02', 12, now() from t425;
+select pg_temp.ok('F8c the admin''s readers show the owner''s plant: earliest day, name',
+  pg_temp.ids('ada', $q$select public.api_history_earliest((select a from t425))$q$) = '{"earliest": "2026-01-02"}'
+  and pg_temp.ids('ada', $q$select public.api_overview((select a from t425))->'plant'->'name'$q$) = '"Owen home"',
+  concat_ws(' | ', pg_temp.ids('ada', $q$select public.api_history_earliest((select a from t425))$q$), pg_temp.ids('ada', $q$select public.api_overview((select a from t425))->'plant'$q$)));
 select pg_temp.ok('F9 the owner still sees only his own',
   pg_temp.me_ids('owen') = (select jsonb_build_array(jsonb_build_array(a, false)) from t425));
 -- the owner removes the plant: it goes for the admin at once

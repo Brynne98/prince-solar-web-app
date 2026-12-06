@@ -12,6 +12,11 @@ begin
   select * into c from public.plant_cfg(v_plant);
   select u.plant_id as id, u.plant_name as name into pu from plants.user_plants u
    where u.plant_id = v_plant and u.user_id = auth.uid() limit 1;
+  -- an admin's view of another person's plant: that person's name for it (SOLAR-425)
+  if pu.id is null then
+    select u.plant_id as id, u.plant_name as name into pu from plants.user_plants u
+      join private.admin_view_plants(v_plant) v on v.plant = u.plant_id and v.user_id = u.user_id limit 1;
+  end if;
   -- live watts, charge and every state word are the plant's answer (plants.now: SOLAR-705, the
   -- live sample SOLAR-716); the inverter list is Equipment's own (api_inverters)
   return jsonb_build_object(

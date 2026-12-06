@@ -8,8 +8,12 @@
 -- my_plant_ids() (api_plant_settings_set) or the caller's own seats and logins, so they are refused
 -- as before. The bell, alerts, emails and push read my_plant_ids() or seats: nothing for these plants.
 -- api_me and api_plant_states list them after the admin's own, marked view: true.
--- Going back: 0204's my_plant, 0283's my_plant_ids, 0397's api_me and api_plant_states bodies as live
--- before this, then drop private.readable_seats and private.admin_view_plants.
+-- Also: my_plant trusts a missing token only off the API (not for anon or authenticated), and the
+-- two readers that were not definers (api_history_earliest, api_trends_by_hour) now are, so an
+-- admin's view reads past the tables' row rules after my_plant has let it in.
+-- Going back: 0204's my_plant, the live my_plant_ids, 0384's api_me, 0404's api_plant_states, the
+-- live api_overview, api_history_earliest and api_trends_by_hour, then drop private.readable_seats
+-- and private.admin_view_plants.
 
 begin;
 set local lock_timeout = '5s';
@@ -45,33 +49,49 @@ AS $function$
   select r.plant from private.readable_seats(auth.uid()) r
 $function$;
 
--- The plants an admin sees beside his own (p_plant: only that one), each with the person whose name
--- for it is shown (the first to choose it). Only while that person's plan reads it now (free week,
--- paying, or payment late, and not asked to choose plants): an ended owner keeps his own history,
--- the admin does not. Empty for anyone not in private.admins.
+-- The plants an admin sees beside his own, each with the person whose name for it is shown (the
+-- first to choose it). Only while that person's plan reads it now (free week, paying, or payment
+-- late, and not asked to choose plants): an ended owner keeps his own history, the admin does not.
+-- p_plant: is that one plant seen (my_plant asks after its own check, so the admin's own plants
+-- are not looked up again). Empty for anyone not in private.admins.
 CREATE OR REPLACE FUNCTION private.admin_view_plants(p_plant bigint DEFAULT NULL)
  RETURNS TABLE(plant bigint, user_id uuid)
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  select distinct on (se.plant) se.plant, a.user_id
-    from billing.seats se
-    join billing.accounts a on a.id = se.account
-    join auth.users u on u.id = a.user_id
-    join plants.plant_info i on i.id = se.plant
-   where exists (select 1 from private.admins ad where ad.user_id = auth.uid())
-     and (p_plant is null or se.plant = p_plant)
-     and se.closed_at is null
-     and a.user_id <> auth.uid()
-     and i.brand <> 'mock'
-     and not exists (select 1 from private.test_users t where t.user_id = a.user_id)
-     and (select st.state in ('trialing', 'active', 'past_due') and not st.must_choose
-            from billing.account_status(a.id, now()) st)
-     and exists (select 1 from private.readable_seats(a.user_id) r where r.plant = se.plant and r.account = a.id)
-     and se.plant not in (select public.my_plant_ids())
-   order by se.plant, se.chosen_at, a.user_id
-$function$;
+begin
+  if not exists (select 1 from private.admins ad where ad.user_id = auth.uid()) then return; end if;
+  if p_plant is not null then
+    return query
+      select se.plant, a.user_id
+        from billing.seats se
+        join billing.accounts a on a.id = se.account
+        join auth.users u on u.id = a.user_id
+        join plants.plant_info i on i.id = se.plant
+       where se.plant = p_plant and se.closed_at is null and a.user_id <> auth.uid() and i.brand <> 'mock'
+         and not exists (select 1 from private.test_users t where t.user_id = a.user_id)
+         and (select st.state in ('trialing', 'active', 'past_due') and not st.must_choose
+                from billing.account_status(a.id, now()) st)
+         and exists (select 1 from private.readable_seats(a.user_id) r where r.plant = se.plant and r.account = a.id)
+       order by se.chosen_at, a.user_id
+       limit 1;
+    return;
+  end if;
+  return query
+    select distinct on (se.plant) se.plant, a.user_id
+      from billing.seats se
+      join billing.accounts a on a.id = se.account
+      join auth.users u on u.id = a.user_id
+      join plants.plant_info i on i.id = se.plant
+     where se.closed_at is null and a.user_id <> auth.uid() and i.brand <> 'mock'
+       and not exists (select 1 from private.test_users t where t.user_id = a.user_id)
+       and (select st.state in ('trialing', 'active', 'past_due') and not st.must_choose
+              from billing.account_status(a.id, now()) st)
+       and exists (select 1 from private.readable_seats(a.user_id) r where r.plant = se.plant and r.account = a.id)
+       and se.plant not in (select public.my_plant_ids())
+     order by se.plant, se.chosen_at, a.user_id;
+end $function$;
 revoke all on function private.admin_view_plants(bigint) from public, anon, authenticated;
 
 -- now a definer, to ask private.admin_view_plants (closed to browser roles); it reads only the
@@ -86,7 +106,10 @@ declare v bigint;
 begin
   -- The server (service_role, or no API request at all) has already decided
   -- which plant it is working on: trust it. auth.role() is null only off the API.
-  if p_plant is not null and coalesce(auth.role(), 'service_role') = 'service_role' then
+  -- SOLAR-425 review: a call through the API with no token runs as anon or authenticated and has
+  -- no auth.role(): only a session that is neither is the server's
+  if p_plant is not null and (auth.role() = 'service_role'
+       or auth.role() is null and coalesce(nullif(current_setting('role', true), 'none'), '') not in ('anon', 'authenticated')) then
     return p_plant;
   end if;
   if p_plant is null then
@@ -165,5 +188,74 @@ AS $function$
     from mine m
     left join plants.now n on n.plant = m.plant_id
 $function$;
+
+-- the two readers that ran as the caller: definers, so a plant my_plant lets in (an admin's view)
+-- is read past the tables' row rules, as every other reader does
+CREATE OR REPLACE FUNCTION public.api_history_earliest(p_plant bigint DEFAULT NULL::bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  select jsonb_build_object('earliest', (
+    select to_char(min(period), 'YYYY-MM-DD') from public.plant_energy
+     where plant_id = public.my_plant(p_plant)
+       and bucket = 'day'
+       and (coalesce(pv_kwh,0) > 0 or coalesce(load_kwh,0) > 0
+            or coalesce(imp_kwh,0) > 0 or coalesce(exp_kwh,0) > 0
+            or coalesce(chg_kwh,0) > 0 or coalesce(dischg_kwh,0) > 0)))
+$function$;
+
+CREATE OR REPLACE FUNCTION public.api_trends_by_hour(p_days integer DEFAULT 14, p_plant bigint DEFAULT NULL::bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  select jsonb_build_object('days', least(p_days, 7),   -- what q_by_hour reads (SOLAR-790 step 4)
+    'hours', coalesce((select jsonb_agg(to_jsonb(h) order by h.hour)
+                         from public.q_by_hour(public.my_plant(p_plant), p_days) h), '[]'::jsonb))
+$function$;
+
+CREATE OR REPLACE FUNCTION public.api_overview(p_plant bigint DEFAULT NULL::bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare
+  v_plant bigint := public.my_plant(p_plant);
+  c record;
+  pu record;
+begin
+  select * into c from public.plant_cfg(v_plant);
+  select u.plant_id as id, u.plant_name as name into pu from plants.user_plants u
+   where u.plant_id = v_plant and u.user_id = auth.uid() limit 1;
+  -- an admin's view of another person's plant: that person's name for it (SOLAR-425)
+  if pu.id is null then
+    select u.plant_id as id, u.plant_name as name into pu from plants.user_plants u
+      join private.admin_view_plants(v_plant) v on v.plant = u.plant_id and v.user_id = u.user_id limit 1;
+  end if;
+  -- live watts, charge and every state word are the plant's answer (plants.now: SOLAR-705, the
+  -- live sample SOLAR-716); the inverter list is Equipment's own (api_inverters)
+  return jsonb_build_object(
+    'generatedAt', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    -- the poller's last minute for this plant, as api_health answers it
+    -- (past the 8 days of minutes, the newest 5-minute row's: SOLAR-790 step 4)
+    'lastTs', greatest((select max(ts) from public.agg_minute where plant_id = v_plant),
+                       (select max(ts) from public.agg_5m where plant_id = v_plant)),
+    'plant', jsonb_build_object('id', pu.id, 'name', coalesce(pu.name, 'My plant')),
+    'config', jsonb_build_object(
+      'battCapacity', c.battery_kwh, 'reserve', c.battery_reserve_pct,
+      'currency', c.currency, 'timezone', plants.tz(v_plant), 'tariffImport', c.tariff_import, 'tariffExport', c.tariff_export,
+      'systemKwp', c.system_kwp, 'panelTilt', c.panel_tilt, 'panelAzimuth', c.panel_azimuth,
+      'geometrySource', c.geometry_source,
+      'batteryBanks', c.battery_banks, 'hasBattery', c.has_battery, 'hasGrid', c.has_grid, 'featuresSource', c.features_source,
+      'battPositiveMeans', c.batt_positive_means, 'battSignSource', c.batt_sign_source,
+      'forecastAvailable', v_plant = public.calibration_plant()),
+    -- History's progress (SOLAR-686 H16)
+    'sync', history.progress(v_plant),
+    'state', (select n.answer from plants.now n where n.plant = v_plant));
+end $function$;
 
 commit;
