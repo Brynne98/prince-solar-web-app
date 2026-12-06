@@ -124,7 +124,10 @@ const races = [
   { name: '6. relink vs poll save vs a broken mark', repeat: 20,
     gate: `select 1 from plants.plants where id = ${P2} for update;`,
     first: tx(reconnect),
-    second: tx(`${poll(l1)} select public.account_mark('${l2}', 'needs_reconnect', 'lock test');`) },
+    // two transactions in turn on one connection, as the poller sends them (one RPC each: poller.ts,
+    // pgdb.ts). In one transaction poll(l1) then mark(l2) holds login l1 and asks for l2, against the
+    // relink's sorted l2-then-l1: a deadlock no caller can make (SOLAR-837).
+    second: `${tx(poll(l1))}\n${tx(`select public.account_mark('${l2}', 'needs_reconnect', 'lock test');`)}` },
 ];
 
 let failed = 0;
