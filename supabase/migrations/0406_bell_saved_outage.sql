@@ -9,9 +9,23 @@ set local lock_timeout = '5s';
 -- no alert step mid-way while the functions change and the notices sent before are filled in: one
 -- that began before waits out (its plant row locked), the next runs the new email_plant_apply. About
 -- 13 notices on production (~0.5 s each): steps wait a few seconds and catch up.
-lock table private.plant_alert_state in exclusive mode;
--- the notices too, so the fill below can't deadlock with Mark all as read (it waits these seconds)
-lock table public.email_queue in share row exclusive mode;
+-- The notices too, so the fill below can't deadlock with Mark all as read (it waits these seconds).
+-- Both without waiting, let go together and tried again: an alert step locks plant_alert_state then
+-- writes email_queue, the sweep writes email_queue then locks plant_alert_state rows, so waiting for
+-- either while holding the other can deadlock.
+do $$
+begin
+  for i in 1..100 loop
+    begin
+      lock table private.plant_alert_state in exclusive mode nowait;
+      lock table public.email_queue in share row exclusive mode nowait;
+      return;
+    exception when lock_not_available then
+      perform pg_sleep(0.1);
+    end;
+  end loop;
+  raise exception '0406: plant_alert_state and email_queue busy for 10 s, run it again';
+end $$;
 
 CREATE OR REPLACE FUNCTION private.email_plant_apply(p_plant bigint, p_ts bigint, f jsonb)
  RETURNS void
