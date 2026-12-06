@@ -15,12 +15,12 @@ begin
   --   chg, dischg  today's battery in and out: each inverter's newest row since p_from (the plant's
   --                midnight), as the brand's day rows sum them, so today matches the finished days;
   --                null unless every inverter has a row today (a partial sum is worse than the minutes');
-  --                p_to: a past day's end, for that day's (plants.day_figures, SOLAR-715)
+  --                p_to: a past day's end, for that day's (plants.day_figures, SOLAR-715): then no life
   --   life         lifetime pv, load, imp, exp, chg, dischg: each inverter's newest row however old,
   --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
   x as (
-    select t.c, t.d, coalesce(l.pv, o.pv, f.pv) as pv, coalesce(l.ld, o.ld, f.ld) as ld, coalesce(l.imp, o.imp, f.imp) as imp,
+    select coalesce(t.c, t5.c) as c, coalesce(t.d, t5.d) as d, coalesce(l.pv, o.pv, f.pv) as pv, coalesce(l.ld, o.ld, f.ld) as ld, coalesce(l.imp, o.imp, f.imp) as imp,
            coalesce(l.ex, o.ex, f.ex) as ex, coalesce(l.lc, o.lc, f.lc) as lc, coalesce(l.lx, o.lx, f.lx) as lx
       from inv
       left join lateral (
@@ -28,19 +28,25 @@ begin
          where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from and r.ts < coalesce(p_to, 9223372036854775807)
            and r.batt_chg_today_kwh is not null and r.batt_dischg_today_kwh is not null
          order by r.ts desc limit 1) t on true
+      -- a past day (p_to) past the 8 days of minutes: its newest 5-minute row with both counters
+      left join lateral (
+        select f.batt_chg_today_kwh as c, f.batt_dischg_today_kwh as d from public.readings_5m f
+         where t.c is null and p_to is not null and f.plant_id = p_plant and f.sn = inv.sn and f.ts >= p_from and f.ts < p_to
+           and f.batt_chg_today_kwh is not null and f.batt_dischg_today_kwh is not null
+         order by f.ts desc limit 1) t5 on true
       -- the newest row: today's (the usual case opens today's rows only), else however old, asked
       -- only when today has none
       left join lateral (
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings r
-         where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
+         where p_to is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
          order by r.ts desc limit 1) l on true
       left join lateral (
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings r
-         where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
+         where p_to is null and l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
       -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
       -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
@@ -48,7 +54,7 @@ begin
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings_5m r
-         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
+         where p_to is null and l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
          order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows

@@ -32,12 +32,12 @@ begin
   --   chg, dischg  today's battery in and out: each inverter's newest row since p_from (the plant's
   --                midnight), as the brand's day rows sum them, so today matches the finished days;
   --                null unless every inverter has a row today (a partial sum is worse than the minutes');
-  --                p_to: a past day's end, for that day's (plants.day_figures, SOLAR-715)
+  --                p_to: a past day's end, for that day's (plants.day_figures, SOLAR-715): then no life
   --   life         lifetime pv, load, imp, exp, chg, dischg: each inverter's newest row however old,
   --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
   x as (
-    select t.c, t.d, coalesce(l.pv, o.pv, f.pv) as pv, coalesce(l.ld, o.ld, f.ld) as ld, coalesce(l.imp, o.imp, f.imp) as imp,
+    select coalesce(t.c, t5.c) as c, coalesce(t.d, t5.d) as d, coalesce(l.pv, o.pv, f.pv) as pv, coalesce(l.ld, o.ld, f.ld) as ld, coalesce(l.imp, o.imp, f.imp) as imp,
            coalesce(l.ex, o.ex, f.ex) as ex, coalesce(l.lc, o.lc, f.lc) as lc, coalesce(l.lx, o.lx, f.lx) as lx
       from inv
       left join lateral (
@@ -45,19 +45,25 @@ begin
          where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from and r.ts < coalesce(p_to, 9223372036854775807)
            and r.batt_chg_today_kwh is not null and r.batt_dischg_today_kwh is not null
          order by r.ts desc limit 1) t on true
+      -- a past day (p_to) past the 8 days of minutes: its newest 5-minute row with both counters
+      left join lateral (
+        select f.batt_chg_today_kwh as c, f.batt_dischg_today_kwh as d from public.readings_5m f
+         where t.c is null and p_to is not null and f.plant_id = p_plant and f.sn = inv.sn and f.ts >= p_from and f.ts < p_to
+           and f.batt_chg_today_kwh is not null and f.batt_dischg_today_kwh is not null
+         order by f.ts desc limit 1) t5 on true
       -- the newest row: today's (the usual case opens today's rows only), else however old, asked
       -- only when today has none
       left join lateral (
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings r
-         where r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
+         where p_to is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts >= p_from
          order by r.ts desc limit 1) l on true
       left join lateral (
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings r
-         where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
+         where p_to is null and l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
       -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
       -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
@@ -65,7 +71,7 @@ begin
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings_5m r
-         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
+         where p_to is null and l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
          order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
@@ -94,8 +100,8 @@ AS $function$
   -- SOLAR-715: p_total as shown (plants.shown_kwh) shared out by the weights p_w, in the steps it is
   -- shown in (0.1 kWh, 1 kWh from 1,000, 100 kWh from 10,000), each step left over going to the part
   -- that lost most to rounding (the earlier on a tie), so the parts as shown add up to the total as
-  -- shown. A weight null or below 0 counts 0. All 0: one part is the total; more: null (nothing to
-  -- share by). A total null: null.
+  -- shown. A weight null or below 0 counts 0. All 0: one part is the total, a total of 0 is 0 each,
+  -- else null (nothing to share by). A total null: null.
   with t as (select round((plants.shown_kwh(greatest(p_total, 0)) * 10)::numeric) as tt where p_total is not null),
   s as (select t.tt, case when t.tt >= 100000 then 1000 when t.tt >= 10000 then 10 else 1 end as st from t),
   w as (select i, greatest(coalesce(p_w[i], 0), 0)::numeric as w from generate_subscripts(p_w, 1) i),
@@ -104,6 +110,7 @@ AS $function$
   z as (select y.i, (y.b + case when row_number() over (order by y.fr desc, y.i) <= y.tt / y.st - sum(y.b) over () then 1 else 0 end) * y.st as v from y)
   select case when not exists (select 1 from t) then null
               when exists (select 1 from z) then array(select (z.v / 10)::float8 from z order by z.i)
+              when (select t.tt from t) = 0 and array_length(p_w, 1) > 0 then array_fill(0::float8, array[array_length(p_w, 1)])
               when array_length(p_w, 1) = 1 then array[(select (t.tt / 10)::float8 from t)] end
 $function$;
 
@@ -176,7 +183,10 @@ begin
     -- day counters, each one's newest row of the day, so the day reads after midnight what it read at
     -- 23:59; the blocks' when an inverter has no counter that day
     select c.chg, c.dischg into h from plants.inverter_counters(p_plant, public.day_start_epoch_tz(p_day, tz), public.day_start_epoch_tz(p_day + 1, tz)) c;
-    if h.chg is not null then r.chg := h.chg; r.dischg := h.dischg; end if;
+    if h.chg is not null and r.pv is not null then r.chg := h.chg; r.dischg := h.dischg; end if;
+    -- none below 0, as today's (plants.now_build); none stays none
+    if r.pv < 0 then r.pv := 0; end if; if r.load < 0 then r.load := 0; end if; if r.imp < 0 then r.imp := 0; end if;
+    if r.exp < 0 then r.exp := 0; end if; if r.chg < 0 then r.chg := 0; end if; if r.dischg < 0 then r.dischg := 0; end if;
   end if;
   select * into h from plants.day_has(p_plant);
   r.has_batt := h.batt; r.has_grid := h.grid;
@@ -782,16 +792,19 @@ begin
   ),
   -- SOLAR-715: each inverter's solar and home use today, the page's figures (the plant's answer,
   -- figures.today, plants.now_build) shared out by the inverter's own 5-minute blocks on the answer's
-  -- day (plants.shown_parts), so the rows as shown add up to them; one inverter's is the plant's
+  -- day (plants.shown_parts), so the rows as shown add up to them; one inverter's is the plant's. Its own
+  -- blocks, also where history stored summed stands for the plant (plants.block_rows hides them there).
+  -- Only the inverters with a row on the answer's day share it; the others have none (D1)
   a as (select x.answer->'figures'->'today' as t, (x.answer->>'dayStart')::bigint as lo, (x.answer->>'nextMidnight')::bigint as hi
           from plants.now x where x.plant = v_plant),
   td as (
     select array_agg(r.sn order by r.sn) as sns, array_agg(o.pv order by r.sn) as pv, array_agg(o.ld order by r.sn) as ld
-      from r left join (select b.sn, sum(b.pv_wh)::float8 as pv, sum(b.load_wh)::float8 as ld
-                          from a, plants.block_rows(v_plant, a.lo, a.hi) b where b.sn <> '' group by b.sn) o on o.sn = r.sn
+      from a, r left join (select b.sn, sum(b.pv_wh)::float8 as pv, sum(b.load_wh)::float8 as ld
+                             from a, plants.inverter_5m b where b.plant_id = v_plant and b.ts >= a.lo and b.ts < a.hi and b.sn <> '' group by b.sn) o on o.sn = r.sn
+     where r.ts >= a.lo
   ),
   tp as (
-    select u.sn, u.pv, u.ld
+    select u.sn, u.pv, u.ld, a.lo
       from td, a, unnest(td.sns, plants.shown_parts((a.t->>'pv')::float8, td.pv), plants.shown_parts((a.t->>'load')::float8, td.ld)) u(sn, pv, ld)
   ),
   inv as (
@@ -806,7 +819,7 @@ begin
              -- from a 5-minute row: its slot's start
              'readAt', case when r.from5 then r.ts
                             else extract(epoch from (private.device_ts(r.device_time) at time zone public.plant_tz(v_plant)))::bigint end,
-             'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.is_today then tp.pv end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, st5.strings, '[]'::jsonb),
+             'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.ts >= tp.lo then tp.pv end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, st5.strings, '[]'::jsonb),
                      -- inputs the inverter reports, wired or not (0061); the page shows the rest as unused
                      'stringSlots', m.string_slots),
              'battery', jsonb_build_object(
@@ -829,7 +842,7 @@ begin
                'voltage', r.grid_volt_v, 'relay', r.grid_relay_status,
                -- one entry per phase this inverter reports (L1 [, L2, L3])
                'voltages', (select jsonb_agg(v) from unnest(array[r.grid_volt_v, r.grid_volt_l2_v, r.grid_volt_l3_v]) v where v is not null)),
-             'load', jsonb_build_object('power', round(r.load_w), 'today', case when r.is_today then tp.ld end, 'total', r.load_total_kwh, 'frequency', r.load_freq_hz),
+             'load', jsonb_build_object('power', round(r.load_w), 'today', case when r.ts >= tp.lo then tp.ld end, 'total', r.load_total_kwh, 'frequency', r.load_freq_hz),
              'output', jsonb_build_object('power', round(r.output_w), 'voltage', r.output_volt_v, 'frequency', r.output_freq_hz,
                'voltages', (select jsonb_agg(v) from unnest(array[r.output_volt_v, r.output_volt_l2_v, r.output_volt_l3_v]) v where v is not null))) as snap,
            coalesce(m.ord, 9999) as ord

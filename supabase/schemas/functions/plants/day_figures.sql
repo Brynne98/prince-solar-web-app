@@ -32,7 +32,10 @@ begin
     -- day counters, each one's newest row of the day, so the day reads after midnight what it read at
     -- 23:59; the blocks' when an inverter has no counter that day
     select c.chg, c.dischg into h from plants.inverter_counters(p_plant, public.day_start_epoch_tz(p_day, tz), public.day_start_epoch_tz(p_day + 1, tz)) c;
-    if h.chg is not null then r.chg := h.chg; r.dischg := h.dischg; end if;
+    if h.chg is not null and r.pv is not null then r.chg := h.chg; r.dischg := h.dischg; end if;
+    -- none below 0, as today's (plants.now_build); none stays none
+    if r.pv < 0 then r.pv := 0; end if; if r.load < 0 then r.load := 0; end if; if r.imp < 0 then r.imp := 0; end if;
+    if r.exp < 0 then r.exp := 0; end if; if r.chg < 0 then r.chg := 0; end if; if r.dischg < 0 then r.dischg := 0; end if;
   end if;
   select * into h from plants.day_has(p_plant);
   r.has_batt := h.batt; r.has_grid := h.grid;

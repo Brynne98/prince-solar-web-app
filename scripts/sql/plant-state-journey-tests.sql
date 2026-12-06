@@ -706,6 +706,16 @@ begin
     and (s->'figures'->'today'->>'pv')::numeric = 1 and (s->'figures'->'today'->'split'->'total'->>'home')::numeric = 0, s->'figures'->>'today');
 end $$;
 
+-- SOLAR-715: a total as shown shared out (Equipment's inverter rows): the parts add up to it as shown
+do $$ begin
+  perform pg_temp.ok('SOLAR-715 shown_parts: 20.08 in two halves is 10.1 + 10.0', plants.shown_parts(20.08, array[1, 1]::float8[]) = array[10.1, 10]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: one part is the total, weight or none', plants.shown_parts(36.14, array[0]::float8[]) = array[36.1]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: before sunrise, 0 each', plants.shown_parts(0, array[0, null]::float8[]) = array[0, 0]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: nothing to share by: none', plants.shown_parts(5, array[0, 0]::float8[]) is null);
+  perform pg_temp.ok('SOLAR-715 shown_parts: from 10,000 kWh in 100 kWh steps', plants.shown_parts(12345, array[1, 1, 1]::float8[]) = array[4100, 4100, 4100]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: below 0 reads 0', plants.shown_parts(-3, array[1, 1]::float8[]) = array[0, 0]::float8[]);
+end $$;
+
 -- SOLAR-729: figures and trends from the values as shown. 538820 on 1 Dec: yesterday nothing
 -- imported, today 0.03 kWh, which prints 0.0 kWh: Independence 100% and both badges flat.
 do $$
