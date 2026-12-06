@@ -339,15 +339,15 @@ begin
   n.flows := case when again or tick then jsonb_build_object('f', coalesce(plants.day_flows_raw(p_plant, d), '{}')) else o.flows end;
   if t.k > 0 then
     fl := plants.day_split(array(select x::float8 from jsonb_array_elements_text(n.flows->'f') x),
-                           array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2),
-                                 round(t.exp::numeric, 2), round(t.chg::numeric, 2), round(t.dischg::numeric, 2)]::float8[],
+                           array[round(t.pv::numeric, 4), round(t.load::numeric, 4), round(t.imp::numeric, 4),
+                                 round(t.exp::numeric, 4), round(t.chg::numeric, 4), round(t.dischg::numeric, 4)]::float8[],
                            coalesce(c.has_battery, true), coalesce(kind, '') <> 'off_grid');
     -- from the kWh as sent below, so a figure printed from them agrees (SOLAR-729)
-    select * into m from plants.day_ratios(round(t.load::numeric, 2)::float8, round(t.imp::numeric, 2)::float8, c.tariff_import);
+    select * into m from plants.day_ratios(round(t.load::numeric, 4)::float8, round(t.imp::numeric, 4)::float8, c.tariff_import);
     today := jsonb_build_object(
-      'pv', round(coalesce(t.pv, 0)::numeric, 2), 'load', round(coalesce(t.load, 0)::numeric, 2),
-      'imp', round(coalesce(t.imp, 0)::numeric, 2), 'exp', round(coalesce(t.exp, 0)::numeric, 2),
-      'chg', round(coalesce(t.chg, 0)::numeric, 2), 'dischg', round(coalesce(t.dischg, 0)::numeric, 2),
+      'pv', round(coalesce(t.pv, 0)::numeric, 4), 'load', round(coalesce(t.load, 0)::numeric, 4),
+      'imp', round(coalesce(t.imp, 0)::numeric, 4), 'exp', round(coalesce(t.exp, 0)::numeric, 4),
+      'chg', round(coalesce(t.chg, 0)::numeric, 4), 'dischg', round(coalesce(t.dischg, 0)::numeric, 4),
       -- one formula (plants.day_ratios): what the house used that the grid did not supply, at the rate
       'saved', round(m.saved::numeric, 2),
       'independence', round(m.independence::numeric, 1),
@@ -374,14 +374,14 @@ begin
   -- brand's finished row or a battery or grid setting; a brand month row synced)
   n.base := case when not p_full and not newday and o.base->'v' = plants.base_version(p_plant)
                  then o.base else plants.now_base(p_plant, d) end;
-  -- today's trend from the kWh as sent in today (to 0.01), so its shown figure is the tile's (SOLAR-794)
+  -- today's trend from the kWh as sent in today (to 0.0001, as a day row; SOLAR-840), so its shown figure is the tile's (SOLAR-794)
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
-                            case when t.k > 0 then array[round(t.pv::numeric, 2), round(t.load::numeric, 2), round(t.imp::numeric, 2)]::float8[] end, ic.life);
+                            case when t.k > 0 then array[round(t.pv::numeric, 4), round(t.load::numeric, 4), round(t.imp::numeric, 4)]::float8[] end, ic.life);
   n.trends := fig->'trends';
   -- D3: a plant with no grid shows nothing imported or exported today, its independence and saved
   -- from that (SOLAR-799, was the app's); the periods keep what was read, as the finished day will
   if kind = 'off_grid' and t.k > 0 then
-    select * into m from plants.day_ratios(round(t.load::numeric, 2)::float8, 0, c.tariff_import);
+    select * into m from plants.day_ratios(round(t.load::numeric, 4)::float8, 0, c.tariff_import);
     fig := jsonb_set(fig, '{today}', fig->'today' || jsonb_build_object('imp', 0, 'exp', 0,
       'saved', round(m.saved::numeric, 2), 'independence', round(m.independence::numeric, 1)));
   end if;

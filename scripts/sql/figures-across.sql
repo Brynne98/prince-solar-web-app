@@ -6,7 +6,7 @@
 -- 5 kWh bought a day: over 1,000 kWh and R10,000 together). Also the brand's month rows two and
 -- three months back with no day rows under them (audit item 3, SOLAR-790). Each day: 1,000 W of solar for 261 minutes from 08:00 (4.35 kWh, a rounding
 -- tie), 500 W home all day; on D-1 the grid goes off at 23:50 (a late outage) and the battery
--- carries the home to midnight. Built at 23:59:59 on D-1 and again at 00:00:30 on D (midnight).
+-- carries the home to midnight, and the last solar minute is 760 W (4.346 kWh, SOLAR-840). Built at 23:59:59 on D-1 and again at 00:00:30 on D (midnight).
 -- The 2-inverter plant's readings carry the inverters' own lifetime counters, all but import
 -- (SOLAR-795: lifetime is the counters, each where every inverter has one, else the rows), and on D-1
 -- their battery day counters (SOLAR-715).
@@ -28,7 +28,9 @@ begin
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   select p, lo + m * 60, w.pv, 500, w.batt, 500 - w.pv - w.batt, 60, 'poller'
     from generate_series(0, 1439) m
-    cross join lateral (select case when m >= 480 and m < 741 then 1000 else 0 end as pv,
+    -- SOLAR-840: on D-1 the last solar minute is 760 W, so the day's solar is 4.346 kWh: to 0.01 it
+    -- was 4.35 and read 4.4 at 23:59:59, the day row 4.3 after midnight
+    cross join lateral (select case when outage and m = 740 then 760 when m >= 480 and m < 741 then 1000 else 0 end as pv,
                                case when outage and m >= 1430 then 500 else 0 end as batt) w
   on conflict do nothing;
   insert into public.readings (plant_id, sn, ts, device_time, status, grid_volt_v, pv_w, load_w, grid_w, batt_w, batt_soc, carried)

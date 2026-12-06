@@ -123,7 +123,7 @@ plants.forEach((pl, i) => {
     'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
     'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
   });
-  // the export's kWh columns add up to the day's figure, within 0.0001 kWh (the rows are steps in a rounded running total) and the 0.005 of the answer's two decimals:
+  // the export's kWh columns add up to the day's figure, within 0.0001 kWh (the rows are steps in a rounded running total) and 0.005 kWh more (the answer's two decimals before SOLAR-840):
   // rounded again to the app's tenth, a sum on a .x5 edge can land on either side
   n++;
   for (const k of ['pv', 'load', 'imp']) {
