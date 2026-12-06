@@ -6,14 +6,9 @@
 
 begin;
 set local lock_timeout = '5s';
--- the notices sent before this: since and from as the bell worked them out, worked out before the
--- lock below (a day of grid minutes each), written under it unless a notice changed since
-create temp table t_start on commit drop as
-  select x.id, x.data->'since' was, private.outage_start(x.plant_id, (x.data->>'since')::bigint) start
-    from public.email_queue x
-   where x.kind in ('grid_down', 'grid_back') and x.plant_id is not null and x.data ? 'since';
--- no alert step mid-way while the functions change: one that began before waits out (its plant row
--- locked), the next runs the new email_plant_apply
+-- no alert step mid-way while the functions change and the notices sent before are filled in: one
+-- that began before waits out (its plant row locked), the next runs the new email_plant_apply. About
+-- 13 notices on production (~0.5 s each): steps wait a few seconds and catch up.
 lock table private.plant_alert_state in exclusive mode;
 
 CREATE OR REPLACE FUNCTION private.email_plant_apply(p_plant bigint, p_ts bigint, f jsonb)
@@ -238,23 +233,15 @@ AS $function$
       '[]'::jsonb));
 $function$;;
 
--- notices written or changed since (an alert step that ran before the lock): worked out now, few or none
-insert into t_start
-  select x.id, x.data->'since', private.outage_start(x.plant_id, (x.data->>'since')::bigint)
-    from public.email_queue x
-   where x.kind in ('grid_down', 'grid_back') and x.plant_id is not null and x.data ? 'since'
-     and not exists (select 1 from t_start o where o.id = x.id and o.was = x.data->'since');
+-- the notices sent before this: since and from worked out from the minute the outage was seen (the
+-- number in the key, the same for a Grid off and its Grid back, so the pair agree), else its since
 update public.email_queue q
    set data = (q.data - 'from') || o.start
-  from t_start o
- where o.id = q.id and o.start is not null and q.data->'since' = o.was;
--- each Grid off takes its Grid back's start, worked out later, as email_plant_apply now does
-update public.email_queue d
-   set data = (d.data - 'from') || jsonb_strip_nulls(jsonb_build_object('since', b.data->'since', 'from', b.data->'from'))
-  from public.email_queue b
- where b.kind = 'grid_back' and b.pair_key = d.key and d.kind = 'grid_down' and d.plant_id = b.plant_id
-   and b.data ? 'since'
-   and (d.data->'since' is distinct from b.data->'since' or d.data->'from' is distinct from b.data->'from');
+  from (select x.id, private.outage_start(x.plant_id, coalesce(substring(x.key from '^grid_(?:down|back):[0-9]+:([0-9]+)$')::bigint,
+                                                                 (x.data->>'since')::bigint)) start
+          from public.email_queue x
+         where x.kind in ('grid_down', 'grid_back') and x.plant_id is not null and x.data ? 'since') o
+ where o.id = q.id and o.start is not null;
 
 drop function private.grid_notice_data(bigint, text, jsonb);
 
