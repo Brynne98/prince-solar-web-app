@@ -7,7 +7,7 @@
 --   plants.shown_parts    a total as shown shared out by weights, the parts adding up to it
 --   public.api_equipment  each inverter's solar and home use today: the page's figures shared out by its
 --                         own blocks (was its own day counter), so the rows add up to the page's figure
--- Going back: the six functions as 0407 left them (inverter_counters with two arguments), shown_parts dropped.
+-- Going back: the six functions as 0408 left them (inverter_counters with two arguments), shown_parts dropped.
 -- Past day rows built since keep their counters' battery until built again.
 
 begin;
@@ -806,7 +806,7 @@ begin
              -- from a 5-minute row: its slot's start
              'readAt', case when r.from5 then r.ts
                             else extract(epoch from (private.device_ts(r.device_time) at time zone public.plant_tz(v_plant)))::bigint end,
-             'pv', jsonb_build_object('power', round(r.pv_w), 'today', tp.pv, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, st5.strings, '[]'::jsonb),
+             'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.is_today then tp.pv end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, st5.strings, '[]'::jsonb),
                      -- inputs the inverter reports, wired or not (0061); the page shows the rest as unused
                      'stringSlots', m.string_slots),
              'battery', jsonb_build_object(
@@ -829,7 +829,7 @@ begin
                'voltage', r.grid_volt_v, 'relay', r.grid_relay_status,
                -- one entry per phase this inverter reports (L1 [, L2, L3])
                'voltages', (select jsonb_agg(v) from unnest(array[r.grid_volt_v, r.grid_volt_l2_v, r.grid_volt_l3_v]) v where v is not null)),
-             'load', jsonb_build_object('power', round(r.load_w), 'today', tp.ld, 'total', r.load_total_kwh, 'frequency', r.load_freq_hz),
+             'load', jsonb_build_object('power', round(r.load_w), 'today', case when r.is_today then tp.ld end, 'total', r.load_total_kwh, 'frequency', r.load_freq_hz),
              'output', jsonb_build_object('power', round(r.output_w), 'voltage', r.output_volt_v, 'frequency', r.output_freq_hz,
                'voltages', (select jsonb_agg(v) from unnest(array[r.output_volt_v, r.output_volt_l2_v, r.output_volt_l3_v]) v where v is not null))) as snap,
            coalesce(m.ord, 9999) as ord
