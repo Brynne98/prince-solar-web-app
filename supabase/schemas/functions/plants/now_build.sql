@@ -22,6 +22,8 @@ declare
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
   g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; ask_off boolean := false; since bigint;
+  -- G3: the grid on this many days while "Uses the grid" is off asks to turn it back on (the app says it, SOLAR-808)
+  back_days int := 7; lv jsonb;
   volt double precision;
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
@@ -229,7 +231,7 @@ begin
       since := (private.outage_start(p_plant, now_s, n.grid_on_at)->>'since')::bigint;
     end if;
   end if;
-  ask := uses is false and g_now = 'on' and n.grid_on_from is not null and now_s - n.grid_on_from >= 7 * 86400
+  ask := uses is false and g_now = 'on' and n.grid_on_from is not null and now_s - n.grid_on_from >= back_days * 86400
          and (c.grid_ask_at is null or c.grid_ask_at < to_timestamp(n.grid_on_from));
   -- SOLAR-796: off 24 h or more and not answered since the grid was last on: ask whether the owner
   -- switched it off or it is a power cut (once an outage; a later one asks again)
@@ -386,15 +388,20 @@ begin
   if fetching then due := least(due, now_s + 60); end if;
 
   n.due_at := to_timestamp(greatest(due, now_s + 1));
+  lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(
     'at', now_s, 'day', d, 'dayStart', lo, 'nextMidnight', nxt, 'tz', tz,
     'status', status, 'reason', reason, 'login', login,
     'brand', (select b2.display_name from plants.brands b2 where b2.code = plants.brand_of(p_plant)),
     'lastTs', last_ts,
-    -- L1: live watts and charge; nothing read in 2 days keeps the last sample
-    'live', coalesce(live, o.answer->'live'),
+    -- L1: live watts and charge; nothing read in 2 days keeps the last sample. SOLAR-808: with the
+    -- share of the panels' size the solar is giving (pvPct) and of the home from solar (homeSolarPct)
+    'live', case when jsonb_typeof(lv) = 'object' then lv || jsonb_build_object(
+      'pvPct', case when c.system_kwp > 0 and lv->>'pv' is not null then round((lv->>'pv')::numeric / 10 / c.system_kwp::numeric) end,
+      'homeSolarPct', case when (lv->>'load')::numeric > 50
+                           then round(least((lv->>'load')::numeric, greatest(0, coalesce((lv->>'pv')::numeric, 0))) / (lv->>'load')::numeric * 100) end) else lv end,
     'inverters', invs, 'late', n_late, 'notReporting', n_off, 'total', n_inv,
-    'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask,
+    'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask, 'askBackDays', back_days,
       -- SOLAR-804: the app reads these, not its own rules
       'askOff', ask_off, 'gridOff', kind = 'outage', 'usesGrid', uses is distinct from false,
       'volt', case when kind <> 'off_grid' then volt end,

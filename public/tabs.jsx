@@ -1027,7 +1027,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
     <div className="stack solar-tab">
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
-          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? <><b>{Math.round(a.pvNow / 10 / kwp)}%</b> of your {kwp} kW of panels</>
+          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? (a.pvPct != null ? <><b>{a.pvPct}%</b> of your {kwp} kW of panels</> : NBSP)
             : <button type="button" className="mini-link" onClick={() => onOpenSettings('plant')}>Add your panels to see this</button>} />
         {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
@@ -1085,7 +1085,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
   const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
-  const solarNow = a.loadNow > 50 ? Math.round(Math.min(a.loadNow, Math.max(0, a.pvNow || 0)) / a.loadNow * 100) : null;
+  const solarNow = a.homeSolarPct; // the server's (SOLAR-808)
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
   const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
 

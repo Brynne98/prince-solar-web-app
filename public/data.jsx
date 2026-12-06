@@ -218,6 +218,9 @@ function aggregate(st) {
     // the server's grid now (G1): true On, false Off, null not known
     gridPresent: st.grid ? { on: true, off: false }[st.grid.now] ?? null : null,
     loadNow: live.load ?? null,
+    // the solar's share of the panels' size and the home's share from solar, in % (SOLAR-808)
+    pvPct: live.pvPct ?? null,
+    homeSolarPct: live.homeSolarPct ?? null,
   };
 }
 
@@ -300,7 +303,9 @@ function mapDay(api) {
   const at = (k, i) => (api[k] ? api[k][i] ?? null : null);
   return {
     date: api.date || null, // the day the server answered for: today's turns at the plant's midnight
-    points: (api.pv || []).map((pv, i) => ({ t: i * 5, pv, load: at('load', i), batt: at('batt', i), grid: at('grid', i), soc: at('soc', i), est: est.has(i) })),
+    // SOLAR-821: the server sends the battery + = charging, as every figure; the graph draws (and its
+    // tip and chip say) + = the house is using it. The one place that turns the sign
+    points: (api.pv || []).map((pv, i) => ({ t: i * 5, pv, load: at('load', i), batt: at('batt', i) == null ? null : -at('batt', i), grid: at('grid', i), soc: at('soc', i), est: est.has(i) })),
     approx: !!api.approx,
     peak: api.peak || null,
     // a past day's Where it went as every card shows it (public.where_it_went, SOLAR-800); null today
@@ -576,4 +581,4 @@ function emptyText(days, fallback) {
   return fallback || 'No data for this range yet.';
 }
 
-export { aggregate, withInverters, fetchInverters, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, fetchPlanLink, sealPlanLink, claimPlanLink, planLinkTold, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };
+export { mapDay, aggregate, withInverters, fetchInverters, fetchSnapshot, fetchDay, dayFor, dayPeak, realPoints, fetchEarliest, fetchDataDays, fetchInverterHistory, fetchHourly, fetchPlantDays, fetchPlantStates, fetchStringHealth, fetchGridToday, fetchMe, fetchAccountState, saveChosenPlants, fetchPlanLink, sealPlanLink, claimPlanLink, planLinkTold, saveLinkRemove, fetchPlanQuote, savePrefs, sendFeedback, savePlantConfig, fetchEmailPrefs, saveEmailPref, deleteAccount, fetchNotifications, readNotifications, fetchPushPrefs, savePushPref, EMAIL_KINDS, PUSH_KINDS, pushSupport, pushState, pushTurnOn, pushTurnOff, pushResync, emptyText, syncProgress, BATT_MAX_KW, TYPICAL_DAYS };

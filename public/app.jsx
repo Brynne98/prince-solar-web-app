@@ -563,7 +563,7 @@ function GridAskCard({ snap, plantId, onDone }) {
   const g = snap?.state?.grid;
   // answered: hidden until the server asks again (a later outage, or 7 days on)
   useEffect(() => { if (!g?.askBack && !g?.askOff) setGone(false); }, [g?.askBack, g?.askOff]);
-  if (gone || !(g?.askBack || g?.askOff)) return null;
+  if (gone || !((g?.askBack && g.askBackDays != null) || g?.askOff)) return null;
   const answer = (patch, props) => {
     setGone(true);
     savePlantConfig(plantId, patch)
@@ -577,7 +577,7 @@ function GridAskCard({ snap, plantId, onDone }) {
         ? <NoticeCard tone="info" title="The grid has been off for a day" body="Did you switch it off, or is it a power cut?"
             button="I switched it off" onClick={() => answer({ has_grid: false }, { ask: 'off', on: false })}
             button2="Power cut" onClick2={() => later({ ask: 'off', on: true })} onClose={() => later({ ask: 'off', on: true })} />
-        : <NoticeCard tone="info" title="The grid has been on for 7 days" body="Turn Uses the grid back on? Grid emails start again."
+        : <NoticeCard tone="info" title={`The grid has been on for ${g.askBackDays} days`} body="Turn Uses the grid back on? Grid emails start again."
             button="Turn on" onClick={() => answer({ has_grid: true }, { ask: 'back', on: true })} onClose={() => later({ ask: 'back', on: false })} />}
     </div>
   );
