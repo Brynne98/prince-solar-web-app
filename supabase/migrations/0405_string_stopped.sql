@@ -26,10 +26,6 @@ AS $function$
        and b.ts >= (select d0 from days where k = 14)
        and b.max_w >= 50
      group by b.sn, b.no
-    -- a string still stopped is listed however long ago it last made power (SOLAR-805)
-    union
-    select da.sn, da.no from private.string_alert_state da
-     where da.plant_id = (select id from pl) and da.dead and da.clear_at is null
   ),
   s as (
     -- each day's kWh to the same time of day as now, from the 5-minute blocks (SOLAR-790): a past
@@ -91,7 +87,17 @@ AS $function$
       left join usual us on us.sn = u.sn and us.no = u.no
       left join private.string_alert_state da on da.plant_id = (select id from pl) and da.sn = u.sn and da.no = u.no and da.dead and da.clear_at is null
      group by u.sn
-  )
+  ),
+  -- a string still stopped with no power in the 15 days: shown, added after the check so it never
+  -- changes what the others are compared with (SOLAR-805)
+  gone as (
+    select da.sn, jsonb_agg(jsonb_build_object('no', da.no, 'todayKwh', 0, 'deadSince', da.dead_since) order by da.no) as strings
+      from private.string_alert_state da
+     where da.plant_id = (select id from pl) and da.dead and da.clear_at is null
+       and not exists (select 1 from used u where u.sn = da.sn and u.no = da.no)
+     group by da.sn
+  ),
+  chk as (
   -- the check itself: plants.string_check (SOLAR-794); the inverters not reporting and night are
   -- the plant's answer's, as the page shows them (SOLAR-817): of the inverters the page lists (a
   -- reading in 2 days, api_inverters), one the answer does not name yet is not reporting, as on the page
@@ -112,7 +118,17 @@ AS $function$
         'battFull', coalesce(b.full, false),
         'lastTs', l.ts,
         'strings', i.strings) order by i.sn)
-      from inv i left join batt b on b.sn = i.sn left join last l on l.sn = i.sn), '[]'::jsonb)))
+      from inv i left join batt b on b.sn = i.sn left join last l on l.sn = i.sn), '[]'::jsonb))) as r
+  )
+  select case when not exists (select 1 from gone) then c.r
+              else c.r || jsonb_build_object('inverters', (
+                select jsonb_agg(case when e.v is null then jsonb_build_object('sn', g.sn, 'strings', g.strings)
+                                      when g.sn is null then e.v
+                                      else e.v || jsonb_build_object('strings', (e.v->'strings') || g.strings) end
+                                 order by coalesce(e.v->>'sn', g.sn))
+                  from (select v from jsonb_array_elements(c.r->'inverters') v) e
+                  full join gone g on g.sn = e.v->>'sn')) end
+    from chk c
 $function$;
 
 CREATE OR REPLACE FUNCTION plants.string_check(p jsonb)

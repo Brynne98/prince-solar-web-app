@@ -86,9 +86,15 @@ must(sql(`set session_replication_role = replica; -- a made-up plant has no plan
 const dead = JSON.parse(must(sql(`select coalesce(jsonb_agg(jsonb_build_array(x->'no', x->'deadSince') order by x->'no'), '[]') from (${body}) h(j)
   cross join jsonb_array_elements(h.j->'inverters') i cross join jsonb_array_elements(i->'strings') x where i->>'sn' = 'sh4'`), 'deadSince'));
 check(JSON.stringify(dead) === JSON.stringify([[1, since], [2, null], [3, since]]), `a dead string carries its stopped time, one with no power in 15 days too, an alive one none (${JSON.stringify(dead)})`);
-const back = must(sql(`select coalesce(string_agg(x->>'deadSince', ','), 'none') from (${body.replace(`${P}::bigint`, `${P + 1}::bigint`)}) h(j)
+must(sql(`select plants.blocks_build(${P + 1}, (extract(epoch from now())::bigint / 86400 - ${DAYS}) * 86400, extract(epoch from now())::bigint)`), 'blocks sh5');
+const back = must(sql(`select coalesce(string_agg(x->>'no' || ':' || coalesce(x->>'deadSince', 'null'), ','), 'absent') from (${body.replace(`${P}::bigint`, `${P + 1}::bigint`)}) h(j)
   cross join jsonb_array_elements(h.j->'inverters') i cross join jsonb_array_elements(i->'strings') x where i->>'sn' = 'sh5' and x->>'no' = '1'`), 'back');
-check(back === 'none', `a string back while its group is still out is not stopped (${back})`);
+check(back === '1:null', `a string back while its group is still out is listed, not stopped (${back})`);
+// the long-dead string is added after the check: the other string keeps its comparison (two strings
+// of sh4 judged as before, string 3 only shown)
+const n4 = must(sql(`select jsonb_array_length(i->'strings') || ' ' || (i->'strings'->2->>'alert' is null) from (${body}) h(j)
+  cross join jsonb_array_elements(h.j->'inverters') i where i->>'sn' = 'sh4'`), 'sh4 strings');
+check(n4 === '3 true', `a long-dead string is shown after the check, with no verdict of its own (${n4})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
