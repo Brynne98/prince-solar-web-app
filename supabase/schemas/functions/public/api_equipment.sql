@@ -69,7 +69,10 @@ begin
                                   f.output_w_avg, f.output_volt_v_avg, f.output_volt_l2_v_avg, f.output_volt_l3_v_avg,
                                   (f.output_freq_hz_min + f.output_freq_hz_max) / 2, null::text, true
                              from public.readings_5m f
-                            where v_5m and f.sn = i.sn and f.plant_id = v_plant and f.ts >= v_from and f.ts <= v_ts
+                            -- any age, so an inverter silent a day before the rest is still listed; a row of
+                            -- carried minutes only is no new reading
+                            where v_5m and f.sn = i.sn and f.plant_id = v_plant and f.ts <= v_ts
+                              and f.n > coalesce(f.n_carried, 0)
                             order by f.ts desc limit 1)) x
      where i.plant_id = v_plant
   ),
@@ -91,11 +94,14 @@ begin
      where s.ts >= v_from and s.ts <= v_ts
      group by s.sn
   ),
-  -- a 5-minute row's strings: its slot's averages
+  -- a 5-minute row's strings: the inverter's newest strings slot at or before it, at most 15 min
+  -- older (the longest upload hold), their averages
   st5 as (
     select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w_avg, 'voltage', s.volt_v_avg,
              'current', s.current_a_avg, 'today', null) order by s.no) as strings
-      from r join public.strings_5m s on s.plant_id = v_plant and s.sn = r.sn and s.ts = r.ts
+      from r cross join lateral (select max(x.ts) as ts from public.strings_5m x
+                                  where x.plant_id = v_plant and x.sn = r.sn and x.ts <= r.ts and x.ts >= r.ts - 900) l
+      join public.strings_5m s on s.plant_id = v_plant and s.sn = r.sn and s.ts = l.ts
      where r.from5
      group by s.sn
   ),
