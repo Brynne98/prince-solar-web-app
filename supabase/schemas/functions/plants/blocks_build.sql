@@ -381,7 +381,7 @@ begin
   -- a block before the raw readings' days this build sees short, with no rest block: the feed's minutes
   -- there are stored as before SOLAR-811 (the stored blocks can't be split by moment). Their energy as a
   -- summed block standing alone, where not every inverter's stored block covers as many of the minutes
-  -- with power, or a summed block there covers fewer; their grid where the plant's stored grid is shorter
+  -- with power, or a summed block there covers no more; their grid where the plant's stored grid is shorter
   ofm as (
     select f.blk, least(count(*) filter (where f.pv_w is not null or f.load_w is not null or f.batt_w is not null), 5) * 60 as cov,
            least(count(f.grid_w), 5) * 60 as gcov,
@@ -399,12 +399,14 @@ begin
   osum as (
     select o.* from ofm o
      where o.cov > 0 and coalesce(o.sum_s, 0) <= o.cov
-       and (o.sum_s < o.cov
+       and (o.sum_s <= o.cov
             or exists (select 1 from mem left join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
                         where mem.blk = o.blk and coalesce(s.covered_s, 0) < o.cov))
   ),
   ogrid as (
+    -- (where this build's own grid there, every inverter known, is shorter too: else it writes it)
     select o.* from ofm o where o.gcov > o.grid_s
+       and o.gcov > coalesce((select sum(x.dur) filter (where x.all_in) from mf x where x.blk = o.blk), 0)
   ),
   oins as (
     insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
