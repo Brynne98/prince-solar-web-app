@@ -681,7 +681,7 @@ begin
                               and private.device_ts(x.device_time) is not null), false)
          and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
          and not private.readings_said_elsewhere(i.plant_id)
-         and not s.stale and plants.quiet(coalesce(s.new_ts, s.last_dev), s.stepped_ts) is null
+         and not s.stale and coalesce(s.new_ts, s.last_dev) is not null and plants.quiet(coalesce(s.new_ts, s.last_dev), s.stepped_ts) is null
          and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
          and exists (select 1 from plants.brand_state bs
                       where bs.brand = plants.brand_of(i.plant_id) and not bs.down
