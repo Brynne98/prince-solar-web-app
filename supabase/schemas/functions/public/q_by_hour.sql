@@ -5,7 +5,8 @@ CREATE OR REPLACE FUNCTION public.q_by_hour(p_plant bigint, p_days integer DEFAU
  SET search_path TO 'public', 'pg_temp'
 AS $function$
   with pz as (select public.plant_tz(p_plant) as tz),
-  since as (select (extract(epoch from now())::bigint - p_days * 86400) as t),
+  -- minutes are kept 8 days (SOLAR-790 step 4): at most the last 7 (the app asks 7)
+  since as (select (extract(epoch from now())::bigint - least(p_days, 7) * 86400) as t),
   day_stats as (
     select public.local_day_tz(ts, (select tz from pz)) as d, count(distinct public.local_hour_tz(ts, (select tz from pz))) as hours
       from public.agg_minute, since where plant_id = p_plant and ts >= since.t group by 1

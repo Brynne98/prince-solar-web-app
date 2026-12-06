@@ -24,6 +24,10 @@ begin
                  and r.ts > extract(epoch from now())::bigint - 2 * 86400 order by r.ts desc limit 1),
              (select r.grid_import_total_kwh from public.readings r
                where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
+               order by r.ts desc limit 1),
+             -- past the 8 days of minutes, its newest 5-minute row (SOLAR-790 step 4)
+             (select r.grid_import_total_kwh from public.readings_5m r
+               where r.plant_id = p_plant and r.sn = inv.sn and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1)) as imp
       from inv
   ),

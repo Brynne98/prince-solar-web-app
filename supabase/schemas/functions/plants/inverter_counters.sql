@@ -19,8 +19,8 @@ begin
   --                grid x the CT scale (q_grid_feed_scale); null unless every inverter has one
   with inv as (select i.sn from public.plant_inverters(p_plant) i),
   x as (
-    select t.c, t.d, coalesce(l.pv, o.pv) as pv, coalesce(l.ld, o.ld) as ld, coalesce(l.imp, o.imp) as imp,
-           coalesce(l.ex, o.ex) as ex, coalesce(l.lc, o.lc) as lc, coalesce(l.lx, o.lx) as lx
+    select t.c, t.d, coalesce(l.pv, o.pv, f.pv) as pv, coalesce(l.ld, o.ld, f.ld) as ld, coalesce(l.imp, o.imp, f.imp) as imp,
+           coalesce(l.ex, o.ex, f.ex) as ex, coalesce(l.lc, o.lc, f.lc) as lc, coalesce(l.lx, o.lx, f.lx) as lx
       from inv
       left join lateral (
         select r.batt_chg_today_kwh as c, r.batt_dischg_today_kwh as d from public.readings r
@@ -41,6 +41,13 @@ begin
           from public.readings r
          where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
+      -- past the 8 days of minutes, its newest 5-minute row (SOLAR-790 step 4)
+      left join lateral (
+        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
+               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
+          from public.readings_5m r
+         where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
+         order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
   s as (

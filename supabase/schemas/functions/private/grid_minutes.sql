@@ -85,7 +85,7 @@ AS $function$
      where m.ts >= p_from and m.ts < p_to
      group by m.ts
   ),
-  -- past 31 days the minutes are rolled up (SOLAR-783): a 5-minute slot with no minutes left takes
+  -- past 8 days the minutes are rolled up (SOLAR-783, SOLAR-790 step 4): a 5-minute slot with no minutes left takes
   -- its 5-minute rows. Readings: On for as many minutes as the inverter with the most On minutes
   -- had (one inverter with voltage is On, as above), the rest Off; brand
   -- history: the whole slot On at 40 Hz or more. Only for a window of about a day that reaches
@@ -100,7 +100,7 @@ AS $function$
               from public.readings_5m r
              where r.plant_id = p_plant
                and r.ts >= p_from - p_from % 300 and r.ts < p_to
-               and p_from < extract(epoch from now())::bigint - 30 * 86400 and p_to - p_from <= 90000
+               and p_from < extract(epoch from now())::bigint - 7 * 86400 and p_to - p_from <= 90000
                and (r.grid_volt_v_max > 0 or r.grid_off_min > 0)   -- an undated 0 V does not vote
                and not exists (select 1 from voters v where v.ts - v.ts % 300 = r.ts)
              group by r.ts) f
@@ -113,7 +113,7 @@ AS $function$
               from public.inverter_history_5m h
              where h.plant_id = p_plant
                and h.ts >= p_from - p_from % 300 and h.ts < p_to
-               and p_from < extract(epoch from now())::bigint - 30 * 86400 and p_to - p_from <= 90000
+               and p_from < extract(epoch from now())::bigint - 7 * 86400 and p_to - p_from <= 90000
                and h.gfac_max is not null
                and not (select yes from nogrid)
                and not exists (select 1 from voters v where v.ts - v.ts % 300 = h.ts)
