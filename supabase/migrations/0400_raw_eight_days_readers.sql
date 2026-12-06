@@ -1,6 +1,6 @@
 -- SOLAR-790 step 4, part 1: readers that look past 8 days of raw minutes read the 5-minute rows there.
 -- The keep stays 31 days until part 2 switches the schedule; with 31 days every answer here is unchanged.
--- The rollup keeps a lifetime counter that read only 0 as 0 (was null), so a 5-minute row says it.
+-- The rollup keeps a lifetime counter's newest value, 0 too (was its newest non-zero, else null), as raw reads it.
 -- q_missing_minutes_day had no caller but a test: dropped.
 
 -- an inverter's newest 5-minute row with a lifetime counter (inverter_counters, q_grid_feed_scale):
@@ -9,6 +9,8 @@ create index if not exists readings_5m_pv_total on public.readings_5m (plant_id,
  where pv_total_kwh is not null;
 create index if not exists readings_5m_import_total on public.readings_5m (plant_id, sn, ts)
  where grid_import_total_kwh is not null;
+-- the grid fallback (private.grid_minutes) reads a plant's 5-minute rows by time, every inverter at once
+create index if not exists readings_5m_plant_ts on public.readings_5m (plant_id, ts);
 
 CREATE OR REPLACE FUNCTION private.rollup_partition(p_parent text, p_child text, p_from bigint DEFAULT NULL::bigint, p_to bigint DEFAULT NULL::bigint, p_plant bigint DEFAULT NULL::bigint)
  RETURNS bigint
@@ -117,19 +119,19 @@ begin
            avg(greatest(batt_w, 0)),
            avg(greatest(-batt_w, 0)),
            (array_agg(pv_today_kwh order by ts desc) filter (where pv_today_kwh is not null))[1],
-           -- a lifetime counter: its newest non-zero value (a 0 between is a glitch), else 0 when it read only 0
-           -- (a slave's grid, a battery-only inverter's pv), null only when it never read (SOLAR-790 step 4)
-           coalesce((array_agg(pv_total_kwh order by ts desc) filter (where pv_total_kwh <> 0))[1], (array_agg(pv_total_kwh order by ts desc) filter (where pv_total_kwh is not null))[1]),
+           -- a lifetime counter: its newest value, as the raw lookups read it (a 0 too: a slave's grid, a
+           -- battery-only inverter's pv), null only when it never read (SOLAR-790 step 4)
+           (array_agg(pv_total_kwh order by ts desc) filter (where pv_total_kwh is not null))[1],
            (array_agg(batt_chg_today_kwh order by ts desc) filter (where batt_chg_today_kwh is not null))[1],
            (array_agg(batt_dischg_today_kwh order by ts desc) filter (where batt_dischg_today_kwh is not null))[1],
-           coalesce((array_agg(batt_chg_total_kwh order by ts desc) filter (where batt_chg_total_kwh <> 0))[1], (array_agg(batt_chg_total_kwh order by ts desc) filter (where batt_chg_total_kwh is not null))[1]),
-           coalesce((array_agg(batt_dischg_total_kwh order by ts desc) filter (where batt_dischg_total_kwh <> 0))[1], (array_agg(batt_dischg_total_kwh order by ts desc) filter (where batt_dischg_total_kwh is not null))[1]),
+           (array_agg(batt_chg_total_kwh order by ts desc) filter (where batt_chg_total_kwh is not null))[1],
+           (array_agg(batt_dischg_total_kwh order by ts desc) filter (where batt_dischg_total_kwh is not null))[1],
            (array_agg(grid_import_today_kwh order by ts desc) filter (where grid_import_today_kwh is not null))[1],
            (array_agg(grid_export_today_kwh order by ts desc) filter (where grid_export_today_kwh is not null))[1],
-           coalesce((array_agg(grid_import_total_kwh order by ts desc) filter (where grid_import_total_kwh <> 0))[1], (array_agg(grid_import_total_kwh order by ts desc) filter (where grid_import_total_kwh is not null))[1]),
-           coalesce((array_agg(grid_export_total_kwh order by ts desc) filter (where grid_export_total_kwh <> 0))[1], (array_agg(grid_export_total_kwh order by ts desc) filter (where grid_export_total_kwh is not null))[1]),
+           (array_agg(grid_import_total_kwh order by ts desc) filter (where grid_import_total_kwh is not null))[1],
+           (array_agg(grid_export_total_kwh order by ts desc) filter (where grid_export_total_kwh is not null))[1],
            (array_agg(load_today_kwh order by ts desc) filter (where load_today_kwh is not null))[1],
-           coalesce((array_agg(load_total_kwh order by ts desc) filter (where load_total_kwh <> 0))[1], (array_agg(load_total_kwh order by ts desc) filter (where load_total_kwh is not null))[1])
+           (array_agg(load_total_kwh order by ts desc) filter (where load_total_kwh is not null))[1]
         from public.%I
        where plant_id is not null%s
        group by plant_id, sn, (ts / 300) * 300
