@@ -469,10 +469,11 @@ test('delete account while the bank answers: nothing to pay, try again after (co
   eq(T().deleteBlocked(unpaid({ past_due_reason: 'refused' })).title, 'Pay the overdue payment first');
 });
 test('Live card and bell: built from state, none while the bank answers (SOLAR-644 §5)', () => {
-  const n = T().notices(unpaid({ past_due_reason: 'refused', card: { card_type: 'visa', last4: '4081' }, interval: 'year', amount_due_minor: 199000,
+  const n = T().notices(unpaid({ past_due_reason: 'retrying', next_try_on: '2026-11-27', card: { card_type: 'visa', last4: '4081' }, interval: 'year', amount_due_minor: 199000,
     due_bill: { id: 'x', plan: 'family', plan_name: 'Family', interval: 'year', amount_minor: 199000, currency: 'ZAR' } }))[0];
   eq([n.title, n.body, n.button], ['Family payment failed', `Pay ${T().money(199000, 'ZAR')} by 8 Dec 2026 to keep your readings.`, 'Pay with another card']);
   eq(T().notices(unpaid({ past_due_reason: 'no_card', card: null }))[0].button, 'Pay'); // SOLAR-825
+  eq(T().notices(unpaid({ past_due_reason: 'refused', card: null, refused_card: { card_type: 'visa', last4: '4081' } }))[0].button, 'Pay'); // a refused card is not saved (SOLAR-825)
   eq(T().notices(unpaid({ past_due_reason: 'checking' })).length, 0);
   eq(T().notices(unpaid())[0].title, 'Family payment overdue');
 });
@@ -503,6 +504,7 @@ test('emails: soft, refused, no card; the pay-by line under the title; the butto
     "We couldn't charge your Visa •••• 4081. We'll try again on 27 Nov 2026."]);
   eq(soft.parts[1].button, { label: 'Pay with another card', page: 'pay', bill: '11111111-2222-3333-4444-555555555555' });
   eq(soft.parts[2].note, 'Or open Billing in the app.');
+  eq(T().mail({ key: 'card_update', state: unpaid({ past_due_reason: 'refused', card: null, refused_card: { card_type: 'visa', last4: '4081' } }), bill }).parts[1].button.label, 'Pay'); // SOLAR-825
   eq(T().mail({ key: 'payment_failed', state: unpaid({ past_due_reason: 'last_try_failed' }), bill: { ...bill, last4: null } }).parts[0].lead,
     "We couldn't charge your saved card. We won't try again.");
   const hard = T().mail({ key: 'card_update', state: unpaid({ past_due_reason: 'refused' }), bill });
@@ -553,7 +555,7 @@ test('SOLAR-718 a refunded payment stays listed; a part refund says how much cam
 });
 test('reminder 3 days before an unpaid plan ends: title and button only (SOLAR-654)', () => {
   const bill = { kind: 'renewal', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081' };
-  const r = T().mail({ key: 'payment_reminder', state: unpaid({ past_due_reason: 'refused', card: { card_type: 'visa', last4: '4081' } }), bill });
+  const r = T().mail({ key: 'payment_reminder', state: unpaid({ past_due_reason: 'last_try_failed', card: { card_type: 'visa', last4: '4081' } }), bill });
   eq([r.subject, r.title, r.sub], ['Your Family payment is still due', 'Pay R99 by 8 Dec 2026 to keep your readings', undefined]);
   eq(r.parts.map((p) => Object.keys(p)[0]), ['button', 'note']);
   eq(r.parts[0].button, { label: 'Pay with another card', page: 'pay', bill: '11111111-2222-3333-4444-555555555555' });
