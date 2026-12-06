@@ -223,6 +223,8 @@ begin
   inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
   perform billing.begin_attempt(inv, 'card_page');
   perform pg_temp.eq('5 a payment in flight', pg_temp.claim('j', t), 'payment_open');
+  perform pg_temp.as_user(pg_temp.u('j'));
+  perform pg_temp.eq('5 a payment in flight: not their own link (SOLAR-777)', public.api_plan_link_claim(t, pg_temp.u('j'))->>'mine', 'false');
   -- more plants chosen than the plan has
   acc := pg_temp.acct(pg_temp.u('k'));
   perform pg_temp.linkup(pg_temp.u('k'), 'pl-k@mail.test', '{991000011,991000012,991000013}');
@@ -463,6 +465,32 @@ begin
   perform billing.apply_payment(x.reference, jsonb_build_object('status', 'success', 'reference', x.reference, 'currency', x.currency, 'amount', x.amount_minor))
     from billing.payment_attempts x where x.invoice = inv;
   perform pg_temp.eq('7f paid: spent at once', concat_ws(' ', pg_temp.row1(t)->>'status', pg_temp.row1(t)->>'cancel_reason'), 'cancelled paid');
+  -- SOLAR-777: opened again, it was used, not cancelled: its owner goes on to the app, anyone else is
+  -- told it was used; admin still reads cancelled, paid
+  perform pg_temp.as_user(pg_temp.u('lg'));
+  perform pg_temp.eq('7f paid: read by its owner', concat_ws(' ', public.api_plan_link(t)->>'status', public.api_plan_link(t)->>'mine'), 'used yours');
+  perform pg_temp.eq('7f paid: claimed again by its owner', pg_temp.claim('lg', t), 'yours');
+  perform pg_temp.as_user(null);
+  perform pg_temp.eq('7f paid: read signed out', public.api_plan_link(t)->>'status', 'used');
+  perform pg_temp.eq('7f paid: claimed by someone else', pg_temp.claim('lh', t), 'used');
+end $$;
+
+-- SOLAR-777: their own link, its time over, a payment going through: payment_open, marked as theirs
+do $$
+declare t text; acc uuid; inv uuid; r jsonb;
+begin
+  insert into who select n, pg_temp.person('pl-' || n) from unnest(array['lp']) n;
+  acc := pg_temp.acct(pg_temp.u('lp')); t := pg_temp.make();
+  perform pg_temp.eq('7f own: claimed', pg_temp.claim('lp', t), 'claimed');
+  update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 second' where id = pg_temp.lid(t);
+  inv := (billing.start_checkout(acc, 'home', 'month', null, '{}')->>'invoice')::uuid;
+  perform billing.begin_attempt(inv, 'card_page');
+  perform pg_temp.as_user(pg_temp.u('lp'));
+  r := public.api_plan_link_claim(t, pg_temp.u('lp'));
+  perform pg_temp.eq('7f own: a payment going through, theirs', concat_ws(' ', r->>'result', r->>'mine'), 'payment_open true');
+  -- read too: payment_open, not used (the app keeps the link for after the payment; Sol)
+  r := public.api_plan_link(t);
+  perform pg_temp.eq('7f own read: a payment going through', concat_ws(' ', r->>'status', r->>'mine'), 'expired payment_open');
 end $$;
 
 -- 7g. the last reviews
@@ -673,7 +701,8 @@ begin
   update billing.plan_links set claimed_at = now() - interval '31 days', link_by = now() - interval '1 minute' where id = pg_temp.lid(t);
   perform pg_temp.eq('7i3 a payment open: not told', pg_temp.state('i1')->>'plan_link_over', 'false');
   perform pg_temp.as_user(pg_temp.u('i1'));
-  perform pg_temp.eq('7j2 the link opened again: not expired', concat_ws(' ', public.api_plan_link(t)->>'status', public.api_plan_link(t)->>'mine'), 'used yours');
+  -- payment_open: the app opens with no card and keeps the link (SOLAR-777, Sol)
+  perform pg_temp.eq('7j2 the link opened again: a payment going through', concat_ws(' ', public.api_plan_link(t)->>'status', public.api_plan_link(t)->>'mine'), 'expired payment_open');
   perform pg_temp.eq('7j2 nor tried again', pg_temp.claim('i1', t), 'payment_open');
   perform public.api_plan_link_told();
   perform pg_temp.ok('7j2 nor told by the way', (select told_at is null from billing.plan_links where id = pg_temp.lid(t)));

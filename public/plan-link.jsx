@@ -13,7 +13,7 @@ import { SaveToast } from './app.jsx';
 import { AuthCard, SignOutButton } from './auth.jsx';
 import { BusyButton } from './components.jsx';
 import { claimPlanLink, fetchPlanLink, planLinkTold } from './data.jsx';
-import { AT } from './link.jsx';
+import { AT, withTimeout } from './link.jsx';
 import { sb } from './sb.js';
 
 const fromHash = () => new URLSearchParams(location.hash.slice(1)).get('plan');
@@ -27,6 +27,11 @@ export function dropPlanToken(t = token) {
   if (t !== token) return;          // another link opened meanwhile stays
   token = null;
   hidePlanToken();
+}
+/** A page's own #section leaves the address on a tab change; a #plan= link stays until it is handled
+ *  (SOLAR-777: "A payment is going through" asks to open the link again). */
+export function clearPageHash() {
+  if (location.hash && !fromHash()) history.replaceState(history.state, '', location.pathname + location.search);
 }
 // out of the address, kept in this page
 function hidePlanToken() {
@@ -116,6 +121,9 @@ export function PlanLinkGate({ user, fallback, children }) {
     else if (r.result !== 'yours') window.track('plan_link_refused_done', { result: r.result });
     if (r.result === 'claimed' && r.started) return setView({ at: 'started', r });
     if (r.result === 'claimed' || r.result === 'yours') return toApp();
+    // their own link, its time over, a payment going through: nothing to say, the payment decides
+    // (SOLAR-777). Kept, so the next open asks again once it is done
+    if (r.result === 'payment_open' && r.mine) return setView({ at: 'app' });
     refuse(r.result, r);
   };
   const claim = async (how) => {
@@ -127,7 +135,8 @@ export function PlanLinkGate({ user, fallback, children }) {
     if (r.result === 'other_account') return location.reload();
     // off this session too (the server took it off the account), before the answer shows: a reload then
     // does not try it again. Not answered for good: kept
-    if (carried(user) && !FOR_NOW.includes(r.result)) await sb.auth.refreshSession().catch(() => {});
+    // At most 5 s: a dropped connection would hold the loading screen ~30 s (SOLAR-777)
+    if (carried(user) && !FOR_NOW.includes(r.result)) await withTimeout(sb.auth.refreshSession(), 5000).catch(() => {});
     answer(r, how);
   };
   React.useEffect(() => {
@@ -142,6 +151,9 @@ export function PlanLinkGate({ user, fallback, children }) {
       if (!alive) return;
       window.track('plan_link_opened', { status: link.status, plan: link.plan, months: link.months, signed_in: true });
       if (link.mine === 'yours' && link.status === 'used') return toApp();
+      // a payment going through (their own link, its time over, or one they could still use): no card,
+      // the app; the link stays for the next open, once the payment is answered (SOLAR-777, Sol)
+      if (link.mine === 'payment_open') return setView({ at: 'app' });
       const no = link.status !== 'open' ? link.status : link.mine;
       if (link.mine === 'yours' && link.status === 'expired') planLinkTold().catch(() => {});   // said here: not again in the app
       if (no) refuse(no, link); else setView({ at: 'ask', link });

@@ -22,7 +22,7 @@ begin
   if l.id is null then
     insert into private.plan_link_misses (user_id) values (uid);
     r := 'unknown';
-  elsif l.cancelled_at is not null then r := 'cancelled';
+  elsif billing.plan_link_shown(l) = 'cancelled' then r := 'cancelled';
   elsif billing.plan_link_status(l) = 'expired' and l.claimed_by = acc and billing.try_open(acc) then r := 'payment_open';
   elsif billing.plan_link_status(l) = 'expired' then r := 'expired';    -- it may have waited for another claim
   elsif l.claimed_by = acc then r := 'yours';
@@ -54,5 +54,7 @@ begin
     'plan_name', (select pl.name from billing.plans pl where pl.code = l.plan), 'places', l.places, 'months', l.months)
     || case when r in ('claimed', 'yours') then jsonb_build_object('started', l.started_at is not null, 'by', l.link_by,
          'time_zone', (select coalesce(a.time_zone, m.default_time_zone) from billing.accounts a join billing.markets m on m.code = a.market where a.id = acc),
-         'ends_at', (select g.ends_at from billing.grants g where g.id = l.grant_id)) else '{}' end;
+         'ends_at', (select g.ends_at from billing.grants g where g.id = l.grant_id)) else '{}' end
+    -- mine: the account's own claim, its payment going through: no card for it (SOLAR-777)
+    || case when r = 'payment_open' then jsonb_build_object('mine', l.claimed_by is not distinct from acc) else '{}' end;
 end $function$;
