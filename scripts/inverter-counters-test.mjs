@@ -67,7 +67,8 @@ check(JSON.stringify(f.counted) === '["pv","load","exp","chg","dischg"]' && f.in
 const f0 = JSON.parse(must(sql(`select plants.now_figures(${P}, now(), ${base}, null, '{}'::jsonb, null)->'lifetime'`), 'now_figures without'));
 check(f0.pv === 1 && JSON.stringify(f0.counted) === '[]', `no counters: the rows, counted ${JSON.stringify(f0.counted)}`);
 
-// 5. now 00:08 at the plant (default zone); yesterday holds history from 00:04 (today's trend; week,
+// 5. now 00:08 at the plant (default zone); yesterday holds the plant feed's minutes from 00:04 (history.bank_minutes
+// builds blocks from those only, SOLAR-811) (today's trend; week,
 // month and year compare whole days since SOLAR-793)
 const tz = must(sql(`select plants.tz(${P2})`), 'tz');
 const at = must(sql(`select extract(epoch from (date_trunc('day', now() at time zone '${tz}') + interval '8 minutes') at time zone '${tz}')::bigint`), 'at');
@@ -75,7 +76,7 @@ const pa = must(sql(`select (now() at time zone '${tz}')::date - 1`), 'pa');
 const aLo = Number(must(sql(`select public.day_start_epoch_tz('${pa}'::date, '${tz}')`), 'a_lo'));
 must(sql(`set session_replication_role = replica;
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w, source)
-  select ${P2}, ${aLo} + m * 60, 0, 400, 0, -400, 'invhistory' from generate_series(4, 30) m;
+  select ${P2}, ${aLo} + m * 60, 0, 400, 0, -400, 'plantfeed' from generate_series(4, 30) m;
   select plants.minute_blocks(${P2}, ${aLo}, ${aLo} + 1860);
   delete from private.inverters where plant_id = ${P2} and sn = 'b789';`), 'yesterday rows');
 const trBase = `jsonb_build_object('day', (to_timestamp(${at}) at time zone '${tz}')::date, 'tot', '{}'::jsonb, 'days', '[]'::jsonb,
