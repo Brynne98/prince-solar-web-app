@@ -11,14 +11,24 @@ AS $function$
   -- moment with every inverter known, and when (plants.plant_5m); a slot without one (history summed
   -- into blocks) its average, at its start. A slot with nothing covered is not returned.
   -- No search_path and no security definer, so the callers' queries take it in
-  with b as (
-    select b.ts, sum(b.pv_wh * 3600.0 / b.covered_s) as pv_w, sum(b.load_wh * 3600.0 / b.covered_s) as load_w,
-           sum((coalesce(b.chg_wh, 0) - coalesce(b.dis_wh, 0)) * 3600.0 / b.covered_s)
-             filter (where b.chg_wh is not null or b.dis_wh is not null) as batt_w,
-           avg(b.soc_last) as soc, coalesce(sum(b.live_s), 0) = 0 as est
-      from plants.block_rows(p_plant, p_from, p_to) b
-     where b.covered_s > 0
-     group by b.ts
+  -- A rest block (the plant feed's seconds no inverter covered, SOLAR-811) is time beside the
+  -- inverters', not more power at once: the slot's watts are the inverters' (over the longest any of
+  -- them covers) and the rest's, each by its seconds. soc: the inverters' when there are any
+  with r as (
+    select b.*, case when b.rest then b.covered_s else b.inv_s end::double precision as w,
+           (coalesce(b.inv_s, 0) + coalesce(b.rest_s, 0))::double precision as d
+      from (select b.*, max(b.covered_s) filter (where not b.rest) over (partition by b.ts) as inv_s,
+                   sum(b.covered_s) filter (where b.rest) over (partition by b.ts) as rest_s
+              from plants.block_rows(p_plant, p_from, p_to) b
+             where b.covered_s > 0) b
+  ),
+  b as (
+    select r.ts, sum(r.pv_wh * 3600.0 / r.covered_s * r.w / r.d) as pv_w, sum(r.load_wh * 3600.0 / r.covered_s * r.w / r.d) as load_w,
+           sum((coalesce(r.chg_wh, 0) - coalesce(r.dis_wh, 0)) * 3600.0 / r.covered_s * r.w / r.d)
+             filter (where r.chg_wh is not null or r.dis_wh is not null) as batt_w,
+           coalesce(avg(r.soc_last) filter (where not r.rest), avg(r.soc_last)) as soc, coalesce(sum(r.live_s), 0) = 0 as est
+      from r
+     group by r.ts
   )
   select b.ts, b.pv_w, b.load_w, b.batt_w,
          (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0), b.soc, b.est,

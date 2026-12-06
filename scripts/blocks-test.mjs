@@ -49,6 +49,13 @@
 //  43. poll_commit with two plants, the first's build held by another: the second is still built
 //  44. the day check: two inverters with different boundary blocks: the plant's grid is not judged
 //  45. an inverter whose only read held out before the window is not one of the plant's inverters there
+//  47. SOLAR-811: one inverter read to 10:02 (held 120 s), the plant feed's minutes 10:03 and 10:04: the
+//      feed counts for the 60 s no reading covers, beside the inverter's block, in the figures, the
+//      slot's watts and the plant's grid; built again: the same; the inverter's history filling the gap: gone
+//  48. two inverters: a feed minute one of them covers adds nothing; only the seconds neither covers count;
+//      the plant's grid takes the feed's where not both are known
+//  49. a block stored summed before (not rest) with the feed's minutes: a rest block once the rest and the
+//      inverters cover as much; one standing for more (converted history) stays, alone
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -56,13 +63,14 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 49 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 53 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
   const r = sql(`set session_replication_role = replica;
     delete from public.readings where plant_id in (${ids}); delete from public.strings where plant_id in (${ids});
     delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
+    delete from public.agg_minute where plant_id in (${ids});
     delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
     delete from plants.day_checks where plant_id in (${ids}); delete from plants.inverter_holds where plant_id in (${ids}); delete from plants.inverter_spans where plant_id in (${ids});
     delete from private.nightly_plants where plant_id in (${ids});
@@ -677,6 +685,66 @@ const dayCheck = (plant) => {
     where name in ('nightly:${P + 46}', 'nightly:${P + 47}', 'nightly:${P + 48}')`), 'flags');
   check(/^46:true:[1-9]\d* 47:true:[1-9]\d* 48:false:0$/.test(first) && st() === first && flags === `nightly:${P + 47}=false nightly:${P + 48}=true`,
     '46. the nightly: each plant rebuilt and marked done, one cut off tonight left alone and failing, a second call does nothing', [first, st(), flags]);
+}
+
+// SOLAR-811: the plant feed's minutes beside the inverters' blocks
+const feed = (plant, rows) => must(sql(`set session_replication_role = replica; insert into public.agg_minute (plant_id, ts, source, pv_w, load_w, grid_w, batt_w)
+  values ${rows.map((r) => `(${plant}, ${r.ts}, 'plantfeed', ${r.pv ?? 'null'}, ${r.load ?? 'null'}, ${r.grid ?? 'null'}, ${r.batt ?? 'null'})`).join(',')}`), 'feed');
+const restOf = (plant) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.inverter_5m b where plant_id = ${plant} and sn = ''`), 'rest'));
+const sums = (plant, lo, hi) => must(sql(`select round(pv::numeric / 60, 2) || ' ' || round(load::numeric / 60, 2) || ' ' || round(imp::numeric / 60, 2) from plants.block_sums(${plant}, ${lo}, ${hi})`), 'sums');
+const slotPv = (plant, ts) => Number(must(sql(`select round(pv_w::numeric) from plants.block_slots(${plant}, ${ts}, ${ts + 300})`), 'slot'));
+const rows = (plant, ts) => must(sql(`select string_agg(sn || ':' || rest, ',' order by sn) from plants.block_rows(${plant}, ${ts}, ${ts + 300})`), 'rows');
+// one inverter, every minute for an hour up to H + 120 (n = 63; its hold is then 120 s)
+const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_, i) => rd(plant, sn, H - 3600 + i * 60, f)));
+
+// 47. one inverter at 1,200 W solar, 100 W from the grid; the feed's 10:03 and 10:04 at 600 W solar, 400 W home, 200 W grid
+{
+  const Q = P + 49;
+  upTo(Q, 'b790s49', { pv_w: 1200, load_w: 1100, grid_w: 100, grid_volt_v: 230 });
+  feed(Q, [{ ts: H + 180, pv: 600, load: 400, grid: 200 }, { ts: H + 240, pv: 600, load: 400, grid: 200 }]);
+  build(Q, H - 3600, H + 300);
+  const inv = blocks(Q, 'b790s49').find((x) => x.ts === H) || {}, r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(inv.covered_s === 240 && r.length === 1 && r[0].rest && r[0].ts === H && r[0].covered_s === 60 && near(r[0].pv_wh, 10, 0.01) && near(r[0].load_wh, 400 / 60, 0.01),
+    '47. the feed counts for the 60 s the inverter does not cover (10:03 is under its hold), as a rest block beside its own', [inv.covered_s, r]);
+  check(g.covered_s === 300 && near(g.bought_wh, 240 * 100 / 3600 + 200 / 60, 0.01), '47. ... the plant\'s grid: the inverter\'s 240 s and the feed\'s 60 s', [g.covered_s, g.bought_wh]);
+  check(sums(Q, H, H + 300) === '90.00 80.00 10.00' && rows(Q, H) === ':true,b790s49:false', '47. ... the figures add both: 80 + 10 Wh solar', [sums(Q, H, H + 300), rows(Q, H)]);
+  check(slotPv(Q, H) === 1080, '47. ... the slot\'s watts by time: (1,200 W x 240 s + 600 W x 60 s) / 300 s', slotPv(Q, H));
+  const before = JSON.stringify([restOf(Q), pblocks(Q)]);
+  build(Q, H - 3600, H + 300);
+  must(sql(`select plants.minute_blocks(${Q}, ${H + 180}, ${H + 241})`), 'minute_blocks');
+  check(JSON.stringify([restOf(Q), pblocks(Q)]).replace(/"built_at":"[^"]*"/g, '') === before.replace(/"built_at":"[^"]*"/g, ''), '47. ... built again (and by minute_blocks): the same');
+  must(sql(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, pv_w, load_w, grid_w)
+    values (${Q}, 'b790s49', ${H + 180}, 1200, 1100, 100), (${Q}, 'b790s49', ${H + 240}, 1200, 1100, 100)`), 'history');
+  build(Q, H - 3600, H + 300);
+  const inv2 = blocks(Q, 'b790s49').find((x) => x.ts === H) || {};
+  check(restOf(Q).length === 0 && inv2.covered_s === 300 && sums(Q, H, H + 300).startsWith('100.00 '), '47. ... the inverter\'s history fills the gap: the rest goes, no double count', [restOf(Q), inv2.covered_s, sums(Q, H, H + 300)]);
+}
+
+// 48. A at 600 W read to 10:02 (held to 10:04), B to 10:01 (held to 10:03); the feed's 10:03 and 10:04 at 1,200 W
+{
+  const Q = P + 50;
+  upTo(Q, 'b790s50a', { pv_w: 600, grid_w: 50, grid_volt_v: 230 });
+  upTo(Q, 'b790s50b', { pv_w: 600, grid_w: 50, grid_volt_v: 230 }, 62);
+  feed(Q, [{ ts: H + 180, pv: 1200, grid: 100 }, { ts: H + 240, pv: 1200, grid: 100 }]);
+  build(Q, H - 3600, H + 300);
+  const r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(r.length === 1 && r[0].covered_s === 60 && near(r[0].pv_wh, 20, 0.01), '48. two inverters: 10:03 (A still read) adds nothing, 10:04 (neither) counts', r);
+  check(g.covered_s === 300 && near(g.bought_wh, 180 * 100 / 3600 + 120 * 100 / 3600, 0.01), '48. ... the plant\'s grid: both known 180 s, the feed for the other 120 s', [g.covered_s, g.bought_wh]);
+}
+
+// 49. a block stored summed before SOLAR-811 (two feed minutes, 120 s), the inverter read to 10:02: a rest block
+// (60 + 240 s); one standing for the whole 5 minutes (converted history), the inverter read to 10:00 and one feed
+// minute (60 + 120 s): stays, alone
+{
+  for (const [Q, cov, mins, n] of [[P + 51, 120, [H + 180, H + 240], 63], [P + 52, 300, [H + 240], 61]]) {
+    upTo(Q, `b790s${Q - P}`, { pv_w: 1200, grid_w: 100, grid_volt_v: 230 }, n);
+    must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, '', ${cov}, 0, ${cov * 600 / 3600}, 0, 0)`), 'summed');
+    feed(Q, mins.map((ts) => ({ ts, pv: 600 })));
+    build(Q, H - 3600, H + 300);
+  }
+  const a = restOf(P + 51), b = restOf(P + 52);
+  check(a.length === 1 && a[0].rest && a[0].covered_s === 60 && rows(P + 51, H) === ':true,b790s51:false', '49. a summed block of the feed\'s minutes becomes a rest block beside the inverter\'s', [a, rows(P + 51, H)]);
+  check(b.length === 1 && !b[0].rest && b[0].covered_s === 300 && rows(P + 52, H) === ':false', '49. ... one standing for more stays, alone', [b, rows(P + 52, H)]);
 }
 
 clean();
