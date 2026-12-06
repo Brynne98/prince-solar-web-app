@@ -112,6 +112,8 @@ do $$ begin
     if k = 6 then perform pg_temp.eq('grid: a second off minute sends no second Grid off', pg_temp.sent(9001, 'grid_down'), 1); end if;
     if k = 7 then perform pg_temp.eq('grid: the first on minute sends Grid back', pg_temp.sent(9001, 'grid_back'), 1); end if;
     if k = 14 then perform pg_temp.eq('grid: off minutes round an unknown one send one Grid off', pg_temp.sent(9001, 'grid_down'), 2); end if;
+    -- SOLAR-835: during the second outage, Off readings land late for minutes 8-9: it went at 8
+    if k = 12 then update public.readings set grid_volt_v = 0.0 where plant_id = pg_temp.pid(9001) and ts in (pg_temp.t(8), pg_temp.t(9)); end if;
   end loop;
 end $$;
 select pg_temp.eq('grid: two outages send two Grid off', pg_temp.sent(9001, 'grid_down'), 2);
@@ -119,11 +121,13 @@ select pg_temp.eq('grid: two outages send two Grid back', pg_temp.sent(9001, 'gr
 select pg_temp.eq('grid: each Grid back is paired to its Grid off',
   (select count(*)::int from public.email_queue b join public.email_queue d on d.key = b.pair_key and d.kind = 'grid_down'
     where b.plant_id = pg_temp.pid(9001) and b.kind = 'grid_back'), 2);
-select pg_temp.eq('grid: the second Grid back says when it went (10) and came back (15)',
-  (select (data->>'since')::bigint = pg_temp.t(10) and (data->>'at')::bigint = pg_temp.t(15) from public.email_queue
+select pg_temp.eq('grid: the second Grid back says when it went (8, Off minutes landed late) and came back (15)',
+  (select (data->>'since')::bigint = pg_temp.t(8) and (data->>'at')::bigint = pg_temp.t(15) from public.email_queue
     where plant_id = pg_temp.pid(9001) and kind = 'grid_back' order by id desc limit 1), true);
 -- SOLAR-835: each Grid back saves its outage's since and from, the ones its Grid off saved, and
 -- the bell (api_alerts) shows each notice's saved data as it is
+select pg_temp.eq('grid: the second Grid off moves to 8 with its Grid back',
+  (select (data->>'since')::bigint from public.email_queue where plant_id = pg_temp.pid(9001) and kind = 'grid_down' order by id desc limit 1), pg_temp.t(8));
 select pg_temp.eq('grid: each Grid back saves the since and from of its Grid off',
   (select count(*)::int from public.email_queue b join public.email_queue d on d.key = b.pair_key and d.kind = 'grid_down'
     where b.plant_id = pg_temp.pid(9001) and b.kind = 'grid_back'
