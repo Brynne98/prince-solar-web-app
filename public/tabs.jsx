@@ -1650,7 +1650,7 @@ function EqPanelsCard({ st, snap, health, now }) {
     const usual = compared && hs && hs.usualKwh != null ? hs.usualKwh : null;
     return { v: fmtKwh(kwh), cls: 'bad', sub: alert.kind === 'nothing' ? 'Made nothing today' : usual != null ? 'Usually ' + fmtKwh(usual) + ' by now' : 'Less than usual' };
   };
-  const toGo = ((health && health.minDays) || 0) - ((health && health.historyDays) || 0);
+  const toGo = (health && health.daysToGo) || 0; // the server's (plants.string_check, SOLAR-805)
   const note = v && {
     learning: 'String checks start in ' + toGo + (toGo === 1 ? ' day.' : ' days.'),
     early: 'Strings are checked once the panels have made ' + (health && health.minKwh) + ' kWh today.',

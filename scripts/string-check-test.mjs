@@ -23,6 +23,8 @@ const eq = (name, got, want) => {
 };
 eq('3 days of history is still learning, no alert', run(health(7.83, (h) => ({ ...h, historyDays: 3 }))), ['learning', []]);
 eq('normal day, no alert', run(health(7.83)), ['ok', []]);
+const toGo = (days) => JSON.parse(psql(`select plants.string_check($j$${JSON.stringify(health(7.83, (h) => ({ ...h, historyDays: days })))}$j$::jsonb)->'daysToGo'`, ['-At']).stdout);
+eq('SOLAR-805 days to go: 3 of 7 days of history leaves 4, 14 leaves none', [toGo(3), toGo(14)], [4, 0]);
 eq('a string that made nothing while its sibling made 6.5 kWh alerts', run(health(0.01)), ['alert', ['nothing']]);
 eq('that dead string still alerts on a day the battery was full', run(full(health(0.01))), ['alert', ['nothing']]);
 eq('on a full-battery day a string at a third of usual is not called low', run(full(health(2.5))), ['unchecked', []]);

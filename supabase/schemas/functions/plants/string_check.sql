@@ -56,6 +56,8 @@ AS $function$
   )
   select p || jsonb_build_object(
     'minDays', l.min_days, 'minKwh', l.min_kwh,
+    -- days of history still to come before strings are checked (SOLAR-805: was the app's sum)
+    'daysToGo', greatest(0, l.min_days - l.hist),
     'check', c.v,
     'state', case when c.v = 'none' then 'none' when c.silent then 'silent'
                   when c.v = 'dim' then case when c.night then 'dull' else 'early' end
