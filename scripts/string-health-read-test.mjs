@@ -7,6 +7,8 @@
 //      index and vacuums early (a vacuumed page is what lets the index answer alone)
 //   2. the function's own statement reads the 15 days from the blocks by their key, and of the
 //      minutes opens only the day tables from the plant's midnight
+//   3. a string the alert step holds dead carries its stopped time (deadSince, SOLAR-805); the
+//      others none
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,6 +25,7 @@ const clean = () => {
     delete from plants.inverter_5m where plant_id between ${P0} and ${P0 + 9};
     delete from plants.string_5m where plant_id between ${P0} and ${P0 + 9};
     delete from plants.plant_5m where plant_id between ${P0} and ${P0 + 9};
+    delete from private.string_alert_state where plant_id between ${P0} and ${P0 + 9};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -73,6 +76,14 @@ const opened = new Set(), blockScans = [];
 const older = [...opened].filter((k) => k < today);
 check(older.length === 0, `no day table of the minutes before the plant's midnight is opened${older.length ? `: ${older.join(', ')}` : ''}`);
 check(blockScans.length > 0 && blockScans.every((t) => /Index|Bitmap/.test(t)), `the blocks can be read by their key (${blockScans.join(', ')})`);
+
+// 3. deadSince: string 1 of the plant dead since an hour ago (the alert step's row), string 2 alive
+const since = Math.floor(Date.now() / 1000) - 3600;
+must(sql(`set session_replication_role = replica; -- a made-up plant has no plant_config
+  insert into private.string_alert_state (plant_id, sn, no, dead, dead_since) values (${P}, 'sh4', 1, true, ${since}), (${P}, 'sh4', 2, false, null)`), 'dead string');
+const dead = JSON.parse(must(sql(`select coalesce(jsonb_agg(jsonb_build_array(x->'no', x->'deadSince') order by x->'no'), '[]') from (${body}) h(j)
+  cross join jsonb_array_elements(h.j->'inverters') i cross join jsonb_array_elements(i->'strings') x where i->>'sn' = 'sh4'`), 'deadSince'));
+check(JSON.stringify(dead) === JSON.stringify([[1, since], [2, null]]), `a dead string carries its stopped time, an alive one none (${JSON.stringify(dead)})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
