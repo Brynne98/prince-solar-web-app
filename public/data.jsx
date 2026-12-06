@@ -279,8 +279,10 @@ async function fetchSnapshot() {
   plantNow.gapDay = st.day || null;
   plantNow.gaps = st.gaps || [];
   // the grid's state now: each turn (a cut starting or ending) counts once, so today's grid is asked
-  // again (fetchGridToday, SOLAR-770), never served from an answer kept from before the cut
-  const gs = st.grid ? st.grid.now + '|' + st.grid.since : null;
+  // again (fetchGridToday, SOLAR-770), never served from an answer kept from before the cut. While the
+  // grid is off, each new 5-minute block counts too, so the band grows during a long cut
+  const off5 = st.grid && st.grid.now === 'off' && api.lastTs ? '|' + Math.floor(api.lastTs / 300) : '';
+  const gs = st.grid ? st.grid.now + '|' + st.grid.since + off5 : null;
   if (gs !== plantNow.gridState) { plantNow.gridState = gs; plantNow.gridKey += 1; }
   // a reading's day joins the date bar's list of days (SOLAR-648)
   plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.figures?.today && !st.figures.today.waiting ? st.day : plantNow.lastReadDay;
