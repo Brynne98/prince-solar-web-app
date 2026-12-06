@@ -17,13 +17,14 @@ const jobs = [{ plantId: PLANT, account: acc, timezone: "Africa/Johannesburg", v
 const stored = new Map<string, unknown>();
 let saves = 0;
 let failWith: { code: string; message: string } | null = null;
+let failTimes = 1;
 useDb({
   rpc: async (fn: string, a: any) => {
     if (fn === "inverters_cached") return [{ sn: "mock:F6005A", plant_id: PLANT, status: 1, upload_s: 60, last_reading: null }];
     if (fn === "poll_commit_v2") {
       saves++;
       // the first save fails whole, as a rolled-back transaction does: nothing kept
-      if (failWith) { const e = failWith; failWith = null; throw Object.assign(new Error(`poll_commit_v2: ${e.message}`), { code: e.code }); }
+      if (failWith) { const e = failWith; if (--failTimes <= 0) failWith = null; throw Object.assign(new Error(`poll_commit_v2: ${e.message}`), { code: e.code }); }
       for (const r of a.p_readings) stored.set(`${r.sn}|${a.p_ts}`, r);
       return { readings: a.p_readings.length, strings: a.p_strings.length, plants: [PLANT], gaps: [] };
     }
@@ -44,6 +45,22 @@ test("a statement timeout, then a good save: tried twice, the minute stored once
   assertEquals(r.error, undefined);
   assertEquals(r.readings, 1);
   assertEquals([...stored.keys()], [`mock:F6005A|${ts}`]);
+});
+
+test("two statement timeouts: tried twice, then the error", async () => {
+  stored.clear(); saves = 0; failTimes = 2;
+  failWith = { code: "57014", message: "canceling statement due to statement timeout" };
+  await assertRejects(() => pollAccount(acc, jobs, ts + 120), Error, "statement timeout");
+  assertEquals(saves, 2);
+  assertEquals(stored.size, 0);
+  failTimes = 1;
+});
+
+test("a timeout after the minute read is over: not tried again", async () => {
+  stored.clear(); saves = 0;
+  failWith = { code: "57014", message: "canceling statement due to statement timeout" };
+  await assertRejects(() => pollAccount(acc, jobs, ts - 120), Error, "statement timeout");
+  assertEquals(saves, 1);
 });
 
 test("any other save error is not tried again", async () => {

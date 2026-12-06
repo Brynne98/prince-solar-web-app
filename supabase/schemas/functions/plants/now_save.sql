@@ -4,11 +4,13 @@ CREATE OR REPLACE FUNCTION plants.now_save(p_plant bigint, p_at timestamp with t
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare o plants.now; n plants.now; d date;
+declare o plants.now; ox xid; n plants.now; d date;
 begin
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
   select * into o from plants.now where plant = p_plant;
+  -- the row's version as read: a reader's due mark after this changes it, even when due_at stays
+  select x.xmin into ox from plants.now x where x.plant = p_plant;
   -- a build stamped later is already saved (a job that took the lock first, though this save
   -- began before it): build again at that moment, never back in time. The lock orders the builds,
   -- and each reads what was saved before it took the lock, so this one sees all that one saw and
@@ -33,7 +35,7 @@ begin
     -- a reader's save that found this build running marked the plant due (SOLAR-771): kept, as this
     -- build may not have seen that save's readings
     answer = excluded.answer,
-    due_at = case when cur.due_at is distinct from o.due_at then least(cur.due_at, excluded.due_at) else excluded.due_at end, built_at = excluded.built_at, first_read = excluded.first_read,
+    due_at = case when ox is null or not (cur.xmin = ox) then least(cur.due_at, excluded.due_at) else excluded.due_at end, built_at = excluded.built_at, first_read = excluded.first_read,
     grid_on_at = excluded.grid_on_at, grid_on_from = excluded.grid_on_from, grid_off_n = excluded.grid_off_n,
     grid_seen_ts = excluded.grid_seen_ts, trends = excluded.trends, trends_at = excluded.trends_at, sums = excluded.sums,
     flows = excluded.flows, base = excluded.base;

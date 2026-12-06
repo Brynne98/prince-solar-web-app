@@ -154,6 +154,27 @@ const races = [
       do $$ begin if (select due_at >= built_at from plants.now where plant = ${P2}) then raise exception 'the due mark was lost'; end if; end $$;`,
     first: tx(`select 1;`),
     second: `begin; update plants.now set due_at = least(due_at, now()) where plant = ${P2}; select pg_sleep(1.5); commit;` },
+  // a plant already due: the mark leaves due_at as it was, yet the build still keeps it (the row's
+  // version changed, not its due time)
+  { name: '9. a slow build of a plant already due keeps the mark',
+    before: `select plants.now_save(${P2}); update plants.now set due_at = now() - interval '1 minute' where plant = ${P2};`,
+    gate: `select pg_advisory_xact_lock(hashtext('plants.now'), hashtext('${P2}')); select pg_sleep(1);
+      select plants.now_save(${P2}, clock_timestamp());
+      do $$ begin if (select due_at >= built_at from plants.now where plant = ${P2}) then raise exception 'the due mark was lost'; end if; end $$;`,
+    first: tx(`select 1;`),
+    second: `begin; update plants.now set due_at = least(due_at, now()) where plant = ${P2}; select pg_sleep(1.5); commit;` },
+  // the build has written the row and its transaction is still open (a login's save of its next
+  // plant): the save's mark skips the held row, never waits for it
+  { name: '10. poll save vs a build that wrote the row and holds it',
+    before: `select plants.now_save(${P2}); update plants.now set due_at = now() + interval '1 hour' where plant = ${P2};`,
+    gate: `select pg_advisory_xact_lock(hashtext('plants.now'), hashtext('${P2}'));
+      do $$ begin update plants.now set due_at = due_at where plant = ${P2}; if not found then raise exception 'no row to hold'; end if; end $$;`,
+    first: tx(`set local statement_timeout = '1s'; ${pollRead(l1)}
+      do $$ begin
+        if not exists (select 1 from public.readings where plant_id = ${P2} and sn = 'LOCK771' and ts = extract(epoch from date_trunc('minute', now()))::bigint)
+        then raise exception 'the minute was not saved'; end if;
+      end $$;`),
+    second: tx(`select 1;`) },
 ];
 
 let failed = 0;

@@ -51,7 +51,10 @@ begin
     if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(pl.id::text)) then
       perform plants.now_save(pl.id, now(), false, false);
     else
-      update plants.now set due_at = least(due_at, now()) where plant = pl.id;
+      -- the mark never waits either: a row held by a build's last write is skipped (that build
+      -- commits at once; the next minute's save builds it again)
+      update plants.now set due_at = least(due_at, now())
+       where plant = (select x.plant from plants.now x where x.plant = pl.id for update skip locked);
     end if;
   end loop;
   return out || jsonb_build_object('refused', to_jsonb(array(

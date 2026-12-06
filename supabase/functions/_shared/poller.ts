@@ -141,8 +141,10 @@ export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): P
   });
   // A save that hit the statement timeout (57014) rolled back whole: tried once more, so a slow
   // database does not cost the minute (SOLAR-771: 5 and 6 Dec). Safe to repeat: readings and
-  // strings are replaced per minute, agg_minute keeps the first write.
-  const committed = await commit().catch((e) => (e as { code?: string })?.code === "57014" ? commit() : Promise.reject(e));
+  // strings are replaced per minute, agg_minute keeps the first write. Only within the minute read:
+  // a late run's retry would push its run log past the next run's start.
+  const committed = await commit().catch((e) =>
+    (e as { code?: string })?.code === "57014" && Date.now() < (ts + 60) * 1000 ? commit() : Promise.reject(e));
   // SOLAR-727: the alert step for the plants just saved, at once, any minute it missed first
   // (alerts_now). private.alerts_minute is only the catch-up now. Its failure loses no readings.
   if (committed.plants?.length) {
