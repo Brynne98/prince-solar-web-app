@@ -207,7 +207,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `ChartShell` | A day chart's frame: date bar, legend, plot area; the chart brings `plot` (null while there is nothing to draw), `chips` and its hover cards (SOLAR-707). |
 | `rangeKwh`, `RangeTip` | A dragged range's kWh, [into, out of], and its card with the times and the shared duration words (SOLAR-801). |
 | `Legend` | A chart's legend from `chips` ({ key, color, label, value, active, onClick }); `hold` keeps its height while the series load. |
-| `gridOffRuns`, `liveOffFrom`, `lastSlot`, `gridOffMinutes` | A day's grid-off band and minutes from the server's minutes (api_grid_today), grown to now from the server's outage start while the grid is off (SOLAR-421, SOLAR-705 G2). |
+| `liveOffFrom`, `lastSlot`, `gridOffMinutes` | A day's grid-off minutes from the server's minutes (api_grid_today; its offRuns are the band, SOLAR-818), grown to now from the server's outage start while the grid is off (SOLAR-421, SOLAR-705 G2). |
 
 ## Tabs and Settings (`tabs.jsx`)
 

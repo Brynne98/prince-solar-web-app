@@ -8,7 +8,7 @@ AS $function$
   -- of the day's 5-minute blocks (plants.block_slots, SOLAR-790 step 3): each slot and its top
   -- moment, so a peak is the day's top moment, the earliest of equals. Definer: the blocks are not
   -- the caller's to read; my_plant is the check. One array per series, one value a slot from 00:00 (null:
-  -- nothing read); today's end at its newest slot. batt: + the house is using it. est: the slots
+  -- nothing read); today's end at its newest slot. batt: + = charging, as every battery figure (SOLAR-821). est: the slots
   -- only the brand's cloud filled. split: a past day's Where it went as every card shows it
   -- (public.where_it_went, SOLAR-800); none for today (the plant's answer has today's).
   with pl as (select public.my_plant(p_plant) as id),
@@ -48,7 +48,7 @@ AS $function$
               || (select jsonb_build_object(
                    'pv', jsonb_agg(case when s.k is not null then coalesce(s.pv_w, 0) end order by s.i),
                    'load', jsonb_agg(case when s.k is not null then coalesce(s.load_w, 0) end order by s.i),
-                   'batt', jsonb_agg(case when s.k is not null then -coalesce(s.batt_w, 0) end order by s.i),
+                   'batt', jsonb_agg(case when s.k is not null then coalesce(s.batt_w, 0) end order by s.i),
                    'grid', jsonb_agg(case when s.k is not null then coalesce(s.grid_w, 0) end order by s.i),
                    'soc', jsonb_agg(case when s.k is not null then s.soc end order by s.i),
                    'est', coalesce(jsonb_agg(s.i order by s.i) filter (where s.est), '[]'::jsonb))

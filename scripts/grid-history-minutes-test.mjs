@@ -109,6 +109,10 @@ const grid = (k) => {
 const g1 = grid(3);
 const offSlots = g1.buckets.filter((x) => x.off).map((x) => x.i);
 check(g1.offMinutes === n1 && offSlots.length === 288, `history day on the Grid screen: ${g1.offMinutes} min, ${offSlots.length} of 288 slots red`);
+// the band's runs are the server's (SOLAR-818): the off slots, grouped where they follow on
+const runsOf = (g) => g.buckets.filter((x) => x.off).map((x) => x.i)
+  .reduce((out, i) => { const r = out.at(-1); if (r && r[1] === i - 1) r[1] = i; else out.push([i, i]); return out; }, []);
+check(JSON.stringify(g1.offRuns) === '[[0,287]]', `history day: one run, ${JSON.stringify(g1.offRuns)}`);
 
 // 2. live minutes count as before
 must(sql(`set session_replication_role = replica;
@@ -130,6 +134,7 @@ check(held === '', `a held sample stops at a newer reading: minutes 10:03, 10:04
 const g3 = grid(40);
 check(g3.offMinutes === 120, `40 days back: ${g3.offMinutes} Off minutes, the summed blocks' 120`);
 check(g3.buckets.length === 156 && g3.buckets.every((x) => x.v == null), `40 days back: ${g3.buckets.length} slots, ${g3.buckets.filter((x) => x.v != null).length} with a voltage (summed blocks have none)`);
+check(g3.offRuns.length > 0 && JSON.stringify(g3.offRuns) === JSON.stringify(runsOf(g3)), `40 days back: runs ${JSON.stringify(g3.offRuns)} are the off slots grouped`);
 
 // 4. no minute taken ahead of its reading
 const nw = Math.floor(Date.now() / 1000);

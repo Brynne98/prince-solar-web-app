@@ -52,6 +52,11 @@ begin
 
   -- each plant: what letting it go would do, and a booked drop
   select coalesce(jsonb_agg(p || jsonb_build_object(
+           -- before and in the free week, a plant that had its free week on another account needs a
+           -- plan; may_start: not read now, not being deleted, nor that (SOLAR-820, was the app's)
+           'week_used_elsewhere', s->>'state' in ('none', 'trialing') and coalesce((p->>'trial_used_elsewhere')::boolean, false),
+           'may_start', not coalesce((p->>'chosen')::boolean, false) and not coalesce((p->>'deleting')::boolean, false)
+                        and not (s->>'state' in ('none', 'trialing') and coalesce((p->>'trial_used_elsewhere')::boolean, false)),
            'kept_elsewhere', billing.kept_elsewhere(p_account, (p->>'plant')::bigint, p_at),
            -- a payment on its way: letting it go now keeps its history until that payment is answered
            'payment_hold', billing.payment_hold((p->>'plant')::bigint, p_at),
@@ -100,6 +105,9 @@ begin
                     jsonb_build_object('until', case when cancel_end <> 'infinity' then cancel_end end) end,
     'retention_days', m.retention_days,
     'trial_places', m.trial_places,
+    -- the places a pick of the plants read now fills: the free week's (before it and in it), else
+    -- the plan's (SOLAR-820, was the app's)
+    'choose_places', case when s->>'state' in ('none', 'trialing') then m.trial_places else (s->>'places')::int end,
     -- SOLAR-794: places not yet taken: the free week's (before it and in it), else the plan's (was the app's)
     'free_places', case when s->>'state' in ('none', 'trialing') then greatest(m.trial_places - (s->>'chosen')::int, 0)
                         else (s->>'open')::int end,

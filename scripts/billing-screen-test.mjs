@@ -18,9 +18,17 @@ const prices = [
   { plan: 'family', name: 'Family', places: 5, interval: 'month', amount_minor: 9900, currency: 'ZAR' },
   { plan: 'family', name: 'Family', places: 5, interval: 'year', amount_minor: 99000, currency: 'ZAR' },
 ];
-// free_places: the server's (screen_state, SOLAR-794); a plan's open places unless a case says
-const acct = (o = {}) => ({ state: 'active', plan: 'home', interval: 'month', places: 2, open: 1, may_choose: true, prices,
-  logins: [{ id: 'L1', username: 'me@example.com' }], plants: [], ...o, free_places: o.free_places ?? o.open ?? 1 });
+// free_places, choose_places and each plant's may_start and week_used_elsewhere: the server's
+// (screen_state, SOLAR-794, SOLAR-820; scripts/sql/billing-state-tests.sql S10, O6), filled here as it sends them
+const acct = (o = {}) => {
+  const a = { state: 'active', plan: 'home', interval: 'month', places: 2, open: 1, may_choose: true, prices,
+    logins: [{ id: 'L1', username: 'me@example.com' }], plants: [], ...o, free_places: o.free_places ?? o.open ?? 1 };
+  const week = a.state === 'none' || a.state === 'trialing';
+  a.choose_places = o.choose_places ?? (week ? a.trial_places : a.places);
+  a.plants = a.plants.map(p => ({ week_used_elsewhere: week && !!p.trial_used_elsewhere,
+    may_start: !p.chosen && !p.deleting && !(week && p.trial_used_elsewhere), ...p }));
+  return a;
+};
 const ids = (groups) => groups.flatMap(g => g.plants.map(p => p.plant_id));
 
 const cases = [];
@@ -394,8 +402,10 @@ test('the week ends soon: choose a plan to keep your readings, notice and email 
   eq([m.subject, m.parts[0].lead], [n.title, n.body]);
 });
 test('a plant that had its week elsewhere: Plan needed, label, pick and refusal (SOLAR-775)', () => {
-  const p = plant(1, { trial_used_elsewhere: true });
-  eq(['none', 'trialing', 'active'].map(state => A().plantTag(weekOver({ state }), p)), ['Plan needed', 'Plan needed', 'Locked']);
+  // week_used_elsewhere is the server's (screen_state, SOLAR-820): true before and in the week
+  eq(['none', 'trialing', 'active'].map(state => A().plantTag(weekOver({ state }), plant(1, { trial_used_elsewhere: true, week_used_elsewhere: state !== 'active' }))),
+    ['Plan needed', 'Plan needed', 'Locked']);
+  eq(A().plantTag(weekOver({ state: 'trialing' }), plant(1, { trial_used_elsewhere: true, week_used_elsewhere: false })), 'Locked'); // the server's word, not the state's
   eq(A().choosePlants(weekOver({ state: 'trialing', trial_places: 5 })).usedElsewhere, 'Plan needed');
   eq(A().refused('plant 1 already had its free week'), 'A plant you ticked needs a plan. Untick it.');
   eq(readFileSync(new URL('public/tabs.jsx', root), 'utf8').includes("tag === AT.planNeeded ?"), true);
@@ -581,6 +591,16 @@ test('pay flow words: refusals, paid, closed (SOLAR-644 §6)', () => {
   eq(T().paidText({ kind: 'renewal', plan_name: 'Home', changed: true }), 'Payment received. Home is now your plan.');
   eq(T().paidText({ kind: 'purchase', plan_name: 'Home' }), 'Payment received.');
   eq(T().pay.void, 'Payment not completed.');
+});
+
+// SOLAR-820: the pick's places and which plants may start are the server's, whatever the state says
+test('the pick reads choose_places and may_start as sent (SOLAR-820)', () => {
+  const w = acct({ state: 'trialing', trial_places: 5, places: 0, choose_places: 3 });
+  eq([A().choosePlants(w).note, A().choosePlants(w).tooMany], ['The free week reads up to 3 plants.', 'That is more than 3 plants. Untick one.']);
+  const p = acct({ places: 2, choose_places: 4 });
+  eq(A().choosePlants(p).tooMany, 'That is more than 4 plants. Untick one.');
+  eq(ctx.mayPick(acct({ places: 2, open: 2, free_places: 2, plants: [plant(1, { may_start: false })] }), true), false);
+  eq(ctx.linkPick(acct({ state: 'trialing', trial_places: 5, free_places: 5, plants: [plant(1, { trial_used_elsewhere: true, may_start: true })] }), [1]), { on: [1], pick: [] });
 });
 
 let failed = 0;

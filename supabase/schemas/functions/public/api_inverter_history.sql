@@ -47,9 +47,17 @@ AS $function$
   nowt as (
     select distinct on (x.sn) x.sn, x.bkt, x.ac, case when not coalesce(s.dc_flat, false) then x.dc end as dc
       from b x join sns s on s.sn = x.sn where x.ac is not null order by x.sn, x.bkt desc
+  ),
+  -- the slots where any inverter's output was off, as runs [first, last] (SOLAR-818; was the app's)
+  outs as (
+    select distinct bkt from b where fmin < 10 or vmin < 50
   )
   select jsonb_build_object(
     'date', (select day from d)::text,
+    'outRuns', coalesce((select jsonb_agg(jsonb_build_array(q.a, q.z) order by q.a)
+                           from (select min(r.bkt) as a, max(r.bkt) as z
+                                   from (select bkt, bkt - row_number() over (order by bkt) as k from outs where bkt between 0 and 287) r
+                                  group by r.k) q), '[]'::jsonb),
     'inverters', coalesce((select jsonb_agg(jsonb_build_object(
         'sn', s.sn, 'alias', s.alias,
         'dcFlat', s.dc_flat,

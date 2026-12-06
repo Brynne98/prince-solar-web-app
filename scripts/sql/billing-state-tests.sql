@@ -553,6 +553,13 @@ begin
   perform pg_temp.eq('S10 no login, no week: none (not stuck)', r->>'state', 'none');
   perform pg_temp.link(a2, 's10c', '{990001001,990001002}', pg_temp.t(1));
   perform pg_temp.eq('S10 an unused plant: none', pg_temp.st(a2, pg_temp.t(1), 'state'), 'none');
+  -- SOLAR-820: what may start and the places a pick fills are the server's
+  r := billing.screen_state(a2, pg_temp.t(1));
+  perform pg_temp.eq('S10 screen: the used plant may not start', (select x->>'may_start' || ' ' || (x->>'week_used_elsewhere') from jsonb_array_elements(r->'plants') x
+    where (x->>'plant')::bigint = pg_temp.pid(990001001)), 'false true');
+  perform pg_temp.eq('S10 screen: the unused plant may start', (select x->>'may_start' || ' ' || (x->>'week_used_elsewhere') from jsonb_array_elements(r->'plants') x
+    where (x->>'plant')::bigint = pg_temp.pid(990001002)), 'true false');
+  perform pg_temp.eq('S10 screen: the free week''s places', r->>'choose_places', r->>'trial_places');
   perform pg_temp.fails('S10 used plant refused in the week',
     format('select billing.set_chosen_plants(%L, pg_temp.pids(''{990001001,990001002}''), %L)', a2, pg_temp.t(1)), 'already had its free week');
   r := pg_temp.choose(a2, pg_temp.pids('{990001002}'), pg_temp.t(1));
@@ -3011,6 +3018,10 @@ begin
   perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990040601,990040602}'), pg_temp.t(0), 'AUTH_o6a');
   s := billing.screen_state(a, pg_temp.t(1));
   perform pg_temp.eq('O6 plan name', s->>'plan_name', 'Home');
+  -- SOLAR-820: on a plan, the plan's places; a chosen plant does not start again, the third may
+  perform pg_temp.eq('O6 the plan''s places', s->>'choose_places', '2');
+  perform pg_temp.eq('O6 may start: chosen no, third yes', (select string_agg(x->>'may_start', ' ' order by (x->>'plant')::bigint) from jsonb_array_elements(s->'plants') x),
+    'false false true');
   perform pg_temp.eq('O6 fits all three: Family', s->>'fit_all_name', 'Family');
   perform pg_temp.eq('O6 four prices', jsonb_array_length(s->'prices')::text, '4');
   perform pg_temp.eq('O6 the launch price kept', (select x->>'amount_minor' from jsonb_array_elements(s->'prices') x

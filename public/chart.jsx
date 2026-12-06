@@ -265,29 +265,11 @@ const INV_COLORS = ['var(--text)', 'var(--muted)', 'rgba(var(--ink-rgb),0.42)', 
 // A temperature line shades with heat (SOLAR-396): its inverter's grey until 20 °C under the
 // hot limit, this warm orange halfway, the warning red at the limit and above.
 export const HEAT_WARM = '#f0884a'; // temperature only; reuse-check: allow
-// Output off (an off-grid plant's inverter output): runs of 5-minute buckets, [first, last],
-// where any inverter's output was off, the server's word (outOff: 0 Hz or its terminal under 50 V,
-// SOLAR-794). The grid's own runs are the server's minutes (gridOffRuns, SOLAR-705 G2).
-export function outageRuns(invs, lastIdx) {
-  const runs = [];
-  let run = null;
-  for (let i = 0; i <= lastIdx; i++) {
-    const out = invs.some(inv => inv.points && inv.points[i] && inv.points[i].outOff);
-    if (out) { if (!run) { run = [i, i]; runs.push(run); } else run[1] = i; } else run = null;
-  }
-  return runs;
-}
+// Off runs, [first, last] 5-minute slots, are the server's (SOLAR-818): the grid's from api_grid_today
+// (offRuns, its minutes, SOLAR-705 G2), an off-grid plant's output from api_inverter_history (outRuns).
 export const outageMinutes = runs => runs.reduce((n, r) => n + (r[1] - r[0] + 1) * 5, 0);
 // A day's off minutes from api_grid_today: the server's minutes (SOLAR-430, SOLAR-705 G2).
 export const gridOffMinutes = (gd) => (gd && gd.offMinutes != null ? Number(gd.offMinutes) : null);
-// A day's grid-off runs from the server's minutes (`buckets` from api_grid_today, {i, off}); a
-// minute the server does not know is never drawn off (SOLAR-421, SOLAR-705 G2).
-export function gridOffRuns(buckets) {
-  const out = [];
-  (buckets || []).filter(b => b.off).map(b => b.i).sort((x, y) => x - y)
-    .forEach(i => { const r = out[out.length - 1]; if (r && r[1] === i - 1) r[1] = i; else out.push([i, i]); });
-  return out;
-}
 // The last 5-minute slot of `points` with a value in `field`: where today's line ends.
 export const lastSlot = (points, field) => { for (let i = points.length - 1; i >= 0; i--) if (points[i][field] != null) return Math.round(points[i].t / 5); return null; };
 // The run holding bucket i as "10:25–19:30", for the hover card; null outside every run.
@@ -362,7 +344,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const [was, setWas] = React.useState(pick.todayStr);
   const [turned, setTurned] = React.useState(null);
   if (was !== pick.todayStr) { setWas(pick.todayStr); setTurned(pick.todayStr); }
-  const [got, setGot] = React.useState(null); // { date, rows }
+  const [got, setGot] = React.useState(null); // { date, rows, outRuns }
   const invs = got && got.date === date ? got.rows : turned === date ? [] : null; // null = loading
   const [hover, setHover] = React.useState(null);
   const [ref, width, height] = useChartSize([220, 300]);
@@ -373,8 +355,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
     let alive = true;
     setGot(null); setHover(null);
     fetchInverterHistory(date, refreshKey)
-      .then(r => { if (alive) setGot({ date, rows: r }); })
-      .catch(() => { if (alive) setGot({ date, rows: [] }); });
+      .then(r => { if (alive) setGot({ date, rows: r.inverters, outRuns: r.outRuns }); })
+      .catch(() => { if (alive) setGot({ date, rows: [], outRuns: [] }); });
     return () => { alive = false; };
   }, [date, refreshKey]);
   // the grid's off runs and minutes: the server's, as the Grid tab and the notices (SOLAR-430, G2)
@@ -437,7 +419,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
     });
     return segs.map(sg => 'M' + sg.map(q => q[0].toFixed(1) + ' ' + q[2].toFixed(1)).join(' L') + ' L' + [...sg].reverse().map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' L') + ' Z').join(' ');
   };
-  const outages = isTemp ? [] : kind === 'ac' ? gridOffRuns(gridDay && gridDay.buckets) : outageRuns(shown, lastIdx);
+  const outages = isTemp ? [] : kind === 'ac' ? (gridDay && gridDay.offRuns) || [] : (got && got.date === date && got.outRuns) || [];
   const outageMin = kind === 'ac' ? gridOffMinutes(gridDay) || 0 : outageMinutes(outages);
   const offWord = kind === 'output' ? 'Output' : 'Grid';
 
@@ -460,7 +442,13 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const fVal = fInv ? valAt(fInv, fKey[1]) : null;
   const fColor = kind === 'output' ? 'var(--muted)' : C.grid;
 
-  const onMove = e => setHover(idxFromPointer(e.clientX, e.currentTarget, m, innerW, lastIdx));
+  // the pointer reaches an off run past the last reading too (today's grid minutes run ahead of the
+  // inverters' history, which comes every 6 hours); elsewhere past it, the last reading (SOLAR-822)
+  const pointAt = (clientX, el) => {
+    const i = idxFromPointer(clientX, el, m, innerW, DAY_LAST);
+    return i <= lastIdx || outages.some(([a, b]) => i >= a && i <= b) ? i : lastIdx;
+  };
+  const onMove = e => setHover(pointAt(e.clientX, e.currentTarget));
   const hp = hover != null && nInv ? hover : null;
   const xticks = xTicksFor(mobile);
 
@@ -518,8 +506,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
       plot={nInv > 0 && (
           <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
             onMouseMove={onMove} onMouseLeave={() => setHover(null)}
-            onTouchStart={e => e.touches[0] && setHover(idxFromPointer(e.touches[0].clientX, e.currentTarget, m, innerW, lastIdx))}
-            onTouchMove={e => e.touches[0] && setHover(idxFromPointer(e.touches[0].clientX, e.currentTarget, m, innerW, lastIdx))}>
+            onTouchStart={e => e.touches[0] && setHover(pointAt(e.touches[0].clientX, e.currentTarget))}
+            onTouchMove={e => e.touches[0] && setHover(pointAt(e.touches[0].clientX, e.currentTarget))}>
             {isTemp && hasV && (
               <defs>
                 {/* red above the server's hot limits (api_inverter_history hot, SOLAR-794) */}
@@ -544,7 +532,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
             ))}
             {!isTemp && hasF && <text x={m.l + innerW + 10} y={m.t - 9} className="ax" fill={fColor} fillOpacity="0.55">Hz</text>}
             {outages.map(([a, b], i) => (
-              <rect key={'o' + i} x={x(Math.max(0, a - 0.5))} y={m.t} width={Math.max(2, x(Math.min(lastIdx, b + 0.5)) - x(Math.max(0, a - 0.5)))} height={innerH} fill="var(--bad)" fillOpacity="0.18" />
+              <rect key={'o' + i} x={x(Math.max(0, a - 0.5))} y={m.t} width={Math.max(2, x(Math.min(DAY_LAST, b + 0.5)) - x(Math.max(0, a - 0.5)))} height={innerH} fill="var(--bad)" fillOpacity="0.18" />
             ))}
             {shown.map((inv, k) => {
               const c = color(k);
