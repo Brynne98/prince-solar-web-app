@@ -13,19 +13,15 @@ declare
   v_lo    bigint := public.day_start_epoch_tz(v_today - 60, v_tz);
   v_days  bigint;
 begin
-  if exists (select 1 from public.agg_minute where plant_id = v_plant and ts < v_lo)
-     or exists (select 1 from public.agg_5m where plant_id = v_plant and ts < v_lo) then
+  -- the 5-minute blocks with something covered (SOLAR-790 step 3)
+  if exists (select 1 from plants.inverter_5m k where k.plant_id = v_plant and k.ts < v_lo and k.covered_s > 0) then
     return jsonb_build_object('days', 61);
   end if;
   select count(*) into v_days
     from generate_series(0, 60) g(i)
-   where exists (select 1 from public.agg_minute a
-                  where a.plant_id = v_plant
-                    and a.ts >= public.day_start_epoch_tz(v_today - g.i, v_tz)
-                    and a.ts <  public.day_start_epoch_tz(v_today - g.i + 1, v_tz))
-      or exists (select 1 from public.agg_5m f
-                  where f.plant_id = v_plant
-                    and f.ts >= public.day_start_epoch_tz(v_today - g.i, v_tz)
-                    and f.ts <  public.day_start_epoch_tz(v_today - g.i + 1, v_tz));
+   where exists (select 1 from plants.inverter_5m k
+                  where k.plant_id = v_plant and k.covered_s > 0
+                    and k.ts >= public.day_start_epoch_tz(v_today - g.i, v_tz)
+                    and k.ts <  public.day_start_epoch_tz(v_today - g.i + 1, v_tz));
   return jsonb_build_object('days', v_days);
 end $function$;

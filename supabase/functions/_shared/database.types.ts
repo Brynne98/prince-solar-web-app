@@ -375,9 +375,6 @@ export type Database = {
 "api_day":
 { Args: { "p_date"?: string,"p_plant"?: number }; Returns: Json
                            },
-"api_db_stats":
-{ Args: { "p_plant"?: number }; Returns: Json
-                           },
 "api_export":
 { Args: { "p_from": string,"p_plant"?: number,"p_to": string }; Returns: string
                            },
@@ -799,11 +796,6 @@ export type Database = {
                            },
 "q_prune_inverter_history":
 { Args: { "p_days"?: number,"p_plant": number }; Returns: number
-                           },
-"q_stats":
-{ Args: { "p_plant": number }; Returns: {
-              "agg_rows": number,"days": number,"first_ts": number,"last_ts": number,"per_inverter_rows": number
-            }[]
                            },
 "q_upsert_plant_energy_v2":
 { Args: { "p_at"?: string,"p_plant": number,"p_rows": Json,"p_version": number }; Returns: number

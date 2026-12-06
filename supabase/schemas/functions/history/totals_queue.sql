@@ -13,7 +13,8 @@ AS $function$
   ),
   mark as (
     insert into history.totals_days as d (plant_id, day)
-    select plant, day from due
+    -- plant id up, here and below: the one lock order on History's rows (SOLAR-815)
+    select plant, day from due order by plant
     on conflict (plant_id) do update set day = excluded.day where d.day < excluded.day
     returning d.plant_id as plant
   ),
@@ -22,7 +23,7 @@ AS $function$
     -- this year and the last 2 months; in full while a finished month lacks its day rows
     -- (SOLAR-790: finished months are not fetched again, so no weekly sweep)
     select m.plant, history.months_missing(m.plant, p_at), p_at
-      from mark m
+      from mark m order by m.plant
     on conflict (plant) do update set full_sweep = t.full_sweep or excluded.full_sweep, due_at = least(t.due_at, excluded.due_at)
     returning 1)
   select count(*)::integer from ins

@@ -100,17 +100,28 @@ begin
       cl := gen_random_uuid();
       if r.k = 'day' then
         -- the import first, then the day (one lock order with step_done and stop: import, then day)
+        -- a row another writer holds (history.start, the check) is skipped, never waited on: take
+        -- would wait holding the rows it claimed before, in its own order (SOLAR-815)
+        -- (both locked before either is changed, so a skipped day leaves its import untouched)
+        if r.import is not null then
+          perform 1 from history.imports where id = r.import for update skip locked;
+          continue when not found;
+        end if;
+        perform 1 from history.days y where y.id = r.id and y.status = 'queued'
+           and (y.claimed_until is null or y.claimed_until <= p_at) for update skip locked;
+        continue when not found;
         if r.import is not null then
           update history.imports set started_at = coalesce(started_at, p_at), next_at = coalesce(next_at, p_at), lane = ln
            where id = r.import and status = 'open';
         end if;
         update history.days d set claim = cl, claimed_until = p_at + interval '90 seconds', lane = ln, calls = c, shard = p_shard, taken_at = p_at,
                                   version = (select x.version from _ht_route x where x.plant = d.plant)
-         where d.id = r.id and d.status = 'queued' and (d.claimed_until is null or d.claimed_until <= p_at);
+         where d.id = r.id;
       else
         update history.totals t set claim = cl, claimed_until = p_at + interval '90 seconds', lane = ln, calls = c, shard = p_shard, taken_at = p_at,
                                     version = (select x.version from _ht_route x where x.plant = t.plant)
-         where t.plant = r.id and (t.claimed_until is null or t.claimed_until <= p_at);
+         where t.plant = (select y.plant from history.totals y where y.plant = r.id
+                             and (y.claimed_until is null or y.claimed_until <= p_at) for update skip locked);
       end if;
       continue when not found;   -- another run took or closed it in the meantime
       used := used + c;
