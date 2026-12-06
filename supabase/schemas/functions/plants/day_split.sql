@@ -16,8 +16,8 @@ begin
   end loop;
   for s in 1 .. 6 loop
     if p_tot[s] is not null and p_tot[s] >= 0 then
-      tt[s] := round(p_tot[s]::numeric, 1);
-      if tt[s] >= 1000 then tt[s] := round(tt[s]::numeric, -1); end if;
+      -- the total as shown (SOLAR-715: one rounding, plants.shown_kwh)
+      tt[s] := plants.shown_kwh(p_tot[s]);
     end if;
   end loop;
   for n in 1 .. 6 loop

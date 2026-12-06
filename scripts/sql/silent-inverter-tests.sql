@@ -92,6 +92,9 @@ declare
   p bigint := (select p from fx); t bigint := (select t from fx);
   ov jsonb; iv jsonb; ps jsonb; m jsonb; s jsonb;
 begin
+  -- the minutes' 5-minute blocks, as the poll builds them (Equipment shares today by them, SOLAR-715)
+  perform plants.spans_seen(p, sn, t - 1200, t) from unnest(array['M555', 'S555']) sn;
+  perform plants.blocks_build(p, t - 1500, t + 60);
   perform plants.now_save(p, to_timestamp(t));
   ov := public.api_overview(p);
   iv := public.api_inverters(p);   -- Equipment's list (SOLAR-716), as an older app asks for it
@@ -100,7 +103,11 @@ begin
   s := (select i from jsonb_array_elements(iv) i where i->>'sn' = 'S555');
   perform pg_temp.eq('overview: master readAt is its last row, 12 min old', (m->>'readAt')::bigint, t - 720);
   perform pg_temp.eq('overview: slave readAt is the newest minute', (s->>'readAt')::bigint, t);
-  perform pg_temp.eq('overview: master keeps its own load today', (m->'load'->>'today')::numeric, 10.0);
+  -- SOLAR-715: each inverter's home use today is its share of the plant's, by its own blocks: the
+  -- master keeps the share of its minutes before it went quiet, and the rows add up to the plant's
+  perform pg_temp.eq('overview: master keeps its share of today''s home use', (m->'load'->>'today')::numeric > 0, true);
+  perform pg_temp.eq('overview: the inverters'' home use adds up to the plant''s',
+    (m->'load'->>'today')::numeric + (s->'load'->>'today')::numeric, round((ov->'state'->'figures'->'today'->>'load')::numeric, 1));
   perform pg_temp.eq('overview: live solar is the slave alone', (ov->'state'->'live'->>'pv')::numeric, 3000::numeric);
   perform pg_temp.eq('overview: ghost not listed', (select count(*) from jsonb_array_elements(iv) i where i->>'sn' = 'G555')::int, 0);
 

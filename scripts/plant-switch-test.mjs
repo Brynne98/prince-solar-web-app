@@ -104,10 +104,11 @@ await test('a past day is asked once and kept until its rev changes', async () =
   } finally { globalThis.sbStub.rpc = rpc; }
 });
 
-// a negative counter reads 0 where Power flow and the cards both read it (SOLAR-714)
-await test('a negative counter reads 0', async () => {
-  const td = ctx.periodFigs({ state: { figures: { today: { load: -1, pv: 2, chg: -0.5, saved: -3 } } } }).today;
-  eq([td.load, td.pv, td.chg, td.saved], [0, 2, 0, -3]);
+// a negative counter reads 0 where Power flow and the cards both read it (SOLAR-714): the server's since
+// SOLAR-715 (plant-state-journey-tests.sql); the page shows today as sent
+await test('today as the server sent it', async () => {
+  const td = ctx.periodFigs({ state: { figures: { today: { load: 0, pv: 2, chg: 0.5, saved: -3 } } } }).today;
+  eq([td.load, td.pv, td.chg, td.saved], [0, 2, 0.5, -3]);
   // 1004.96 kWh reads the same in Power flow (raw) and on the card
   eq(ctx.fmtEnergySmart(1004.96), ctx.fmtEnergySmart(1005));
 });

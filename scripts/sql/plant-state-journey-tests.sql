@@ -680,8 +680,8 @@ begin
   perform pg_temp.ok('D4 sent with the figures, in the one answer', s->'figures'->'today' ? 'trend');
 end $$;
 
--- SOLAR-729: today's ratios from the kWh as sent: 0.049 kWh goes out as 0.05 and prints 0.1, so
--- Independence is 90% of 1.0 kWh, not 100%
+-- SOLAR-729: today's ratios from the kWh as sent. Sent to 0.0001 as a day row is (SOLAR-840; was 0.01,
+-- so 0.05, printed 0.1, 90%, and 0.0 and 100% after midnight): 0.049 prints 0.0, so Independence is 100%
 do $$
 declare p bigint := pg_temp.plant('990729002'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb;
 begin
@@ -689,8 +689,31 @@ begin
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 1000, 49 from generate_series(t - 3600, t - 60, 60) m;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('SOLAR-729 today''s independence from the kWh as sent', (s->'figures'->'today'->>'imp')::numeric = 0.05
-    and (s->'figures'->'today'->>'load')::numeric = 1 and (s->'figures'->'today'->>'independence')::numeric = 90, s->'figures'->>'today');
+  perform pg_temp.ok('SOLAR-729 today''s independence from the kWh as sent', (s->'figures'->'today'->>'imp')::numeric = 0.049
+    and (s->'figures'->'today'->>'load')::numeric = 1 and (s->'figures'->'today'->>'independence')::numeric = 100, s->'figures'->>'today');
+end $$;
+
+-- SOLAR-715: today's kWh never below 0, in the answer itself (was the app's periodFigs, SOLAR-714):
+-- a bad sample's negative home use reads 0 on every card, and what is worked out from it too
+do $$
+declare p bigint := pg_temp.plant('990715009'); t bigint := pg_temp.noon(); s jsonb;
+begin
+  perform pg_temp.inv(p, 'N1');
+  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  select p, m, 1000, -500, 0 from generate_series(t - 3600, t - 60, 60) m;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-715 a negative home use reads 0 in the answer', (s->'figures'->'today'->>'load')::numeric = 0
+    and (s->'figures'->'today'->>'pv')::numeric = 1 and (s->'figures'->'today'->'split'->'total'->>'home')::numeric = 0, s->'figures'->>'today');
+end $$;
+
+-- SOLAR-715: a total as shown shared out (Equipment's inverter rows): the parts add up to it as shown
+do $$ begin
+  perform pg_temp.ok('SOLAR-715 shown_parts: 20.08 in two halves is 10.1 + 10.0', plants.shown_parts(20.08, array[1, 1]::float8[]) = array[10.1, 10]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: one part is the total, weight or none', plants.shown_parts(36.14, array[0]::float8[]) = array[36.1]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: before sunrise, 0 each', plants.shown_parts(0, array[0, null]::float8[]) = array[0, 0]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: nothing to share by: none', plants.shown_parts(5, array[0, 0]::float8[]) is null);
+  perform pg_temp.ok('SOLAR-715 shown_parts: from 10,000 kWh in 100 kWh steps', plants.shown_parts(12345, array[1, 1, 1]::float8[]) = array[4100, 4100, 4100]::float8[]);
+  perform pg_temp.ok('SOLAR-715 shown_parts: below 0 reads 0', plants.shown_parts(-3, array[1, 1]::float8[]) = array[0, 0]::float8[]);
 end $$;
 
 -- SOLAR-729: figures and trends from the values as shown. 538820 on 1 Dec: yesterday nothing
@@ -1330,7 +1353,8 @@ begin
   f := plants.day_split(array[0.16, 0.24, 0, 0, 0, 0, 0]::float8[], array[0.36, null, null, null, null, null]::float8[], true, true);
   perform pg_temp.ok('SOLAR-715 a set within its shown total is not brought down', f[1] = 0.16 and f[2] = 0.24, f::text);
   f := plants.day_split(array[700, 400, 0, 0, 0, 0, 0]::float8[], array[1004, null, null, null, null, null]::float8[], true, true);
-  perform pg_temp.ok('SOLAR-715 from 1,000 kWh the shown total is 0.01 MWh', abs(f[1] + f[2] - 1000) < 1e-9, f::text);
+  -- from 1,000 kWh the total as shown is whole kWh (plants.shown_kwh, energyParts since SOLAR-794)
+  perform pg_temp.ok('SOLAR-715 from 1,000 kWh the shown total is whole kWh', abs(f[1] + f[2] - 1004) < 1e-9, f::text);
   -- today: the answer carries today's flows, within today's totals
   perform pg_temp.inv(q, 'FL2');
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)

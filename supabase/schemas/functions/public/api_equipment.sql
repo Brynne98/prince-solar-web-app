@@ -111,6 +111,23 @@ begin
      where y.ts = y.top
      group by y.sn
   ),
+  -- SOLAR-715: each inverter's solar and home use today, the page's figures (the plant's answer,
+  -- figures.today, plants.now_build) shared out by the inverter's own 5-minute blocks on the answer's
+  -- day (plants.shown_parts), so the rows as shown add up to them; one inverter's is the plant's. Its own
+  -- blocks, also where history stored summed stands for the plant (plants.block_rows hides them there).
+  -- Only the inverters with a row on the answer's day share it; the others have none (D1)
+  a as (select x.answer->'figures'->'today' as t, (x.answer->>'dayStart')::bigint as lo, (x.answer->>'nextMidnight')::bigint as hi
+          from plants.now x where x.plant = v_plant),
+  td as (
+    select array_agg(r.sn order by r.sn) as sns, array_agg(o.pv order by r.sn) as pv, array_agg(o.ld order by r.sn) as ld
+      from a, r left join (select b.sn, sum(b.pv_wh)::float8 as pv, sum(b.load_wh)::float8 as ld
+                             from a, plants.inverter_5m b where b.plant_id = v_plant and b.ts >= a.lo and b.ts < a.hi and b.sn <> '' group by b.sn) o on o.sn = r.sn
+     where r.ts >= a.lo
+  ),
+  tp as (
+    select u.sn, u.pv, u.ld, a.lo
+      from td, a, unnest(td.sns, plants.shown_parts((a.t->>'pv')::float8, td.pv), plants.shown_parts((a.t->>'load')::float8, td.ld)) u(sn, pv, ld)
+  ),
   inv as (
     select r.sn,
            jsonb_build_object(
@@ -123,7 +140,7 @@ begin
              -- from a 5-minute row: its slot's start
              'readAt', case when r.from5 then r.ts
                             else extract(epoch from (private.device_ts(r.device_time) at time zone public.plant_tz(v_plant)))::bigint end,
-             'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.is_today then r.pv_today_kwh end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, st5.strings, '[]'::jsonb),
+             'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.ts >= tp.lo then tp.pv end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, st5.strings, '[]'::jsonb),
                      -- inputs the inverter reports, wired or not (0061); the page shows the rest as unused
                      'stringSlots', m.string_slots),
              'battery', jsonb_build_object(
@@ -146,11 +163,11 @@ begin
                'voltage', r.grid_volt_v, 'relay', r.grid_relay_status,
                -- one entry per phase this inverter reports (L1 [, L2, L3])
                'voltages', (select jsonb_agg(v) from unnest(array[r.grid_volt_v, r.grid_volt_l2_v, r.grid_volt_l3_v]) v where v is not null)),
-             'load', jsonb_build_object('power', round(r.load_w), 'today', case when r.is_today then r.load_today_kwh end, 'total', r.load_total_kwh, 'frequency', r.load_freq_hz),
+             'load', jsonb_build_object('power', round(r.load_w), 'today', case when r.ts >= tp.lo then tp.ld end, 'total', r.load_total_kwh, 'frequency', r.load_freq_hz),
              'output', jsonb_build_object('power', round(r.output_w), 'voltage', r.output_volt_v, 'frequency', r.output_freq_hz,
                'voltages', (select jsonb_agg(v) from unnest(array[r.output_volt_v, r.output_volt_l2_v, r.output_volt_l3_v]) v where v is not null))) as snap,
            coalesce(m.ord, 9999) as ord
-      from r left join plants.meta_info m on m.sn = r.sn left join st on st.sn = r.sn left join st5 on st5.sn = r.sn
+      from r left join plants.meta_info m on m.sn = r.sn left join st on st.sn = r.sn left join st5 on st5.sn = r.sn left join tp on tp.sn = r.sn
   ),
   -- the inverters with a battery (a module count, else a charge read), in list order; reading: not
   -- "not reporting" by the plant's answer (plants.now, SOLAR-705 R1)

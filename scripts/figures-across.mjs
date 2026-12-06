@@ -6,6 +6,9 @@
 //   yesterday   the app's today at 23:59:59, the app's day row after midnight, the emails' day and
 //               span of one day; the export's kWh columns added up, to the app's day within their rounding
 //   week, month, year   the app's period after midnight against the emails' span to yesterday
+//   past day    (SOLAR-715) yesterday's Where it went totals the day row, its rows add up to them; its
+//               battery in and out after midnight are today's at 23:59:59 (the inverters' counters)
+//   Equipment   (SOLAR-715) each inverter's solar and home today add up to the page's; one inverter's is it
 //   lifetime    the app's after midnight against the inverters' own counters, each where every
 //               inverter has one, else the emails' span from the first day (the emails show no
 //               lifetime; SOLAR-795)
@@ -120,7 +123,7 @@ plants.forEach((pl, i) => {
     'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]) },
     'emails, day bars': eday && { pv: kwh(eday.pv_kwh), load: kwh(eday.load_kwh), imp: kwh(eday.imp_kwh) },
   });
-  // the export's kWh columns add up to the day's figure, within 0.0001 kWh (the rows are steps in a rounded running total) and the 0.005 of the answer's two decimals:
+  // the export's kWh columns add up to the day's figure, within 0.0001 kWh (the rows are steps in a rounded running total) and 0.005 kWh more (the answer's two decimals before SOLAR-840):
   // rounded again to the app's tenth, a sum on a .x5 edge can land on either side
   n++;
   for (const k of ['pv', 'load', 'imp']) {
@@ -142,8 +145,33 @@ plants.forEach((pl, i) => {
     'app after midnight': kwhOnly(app(mid.figures?.lifetime)),
     'counters, else the rows': { pv: c[0] != null ? kwh(c[0]) : rows.pv, load: c[1] != null ? kwh(c[1]) : rows.load, imp: c[2] != null ? kwh(c[2]) : rows.imp },
   });
+  // SOLAR-715: yesterday's Where it went (Solar, Home and Grid on a past day) totals the day row
+  const where = of('midnight where', i), eq = of('equipment', i)?.list, eqApp = of('equipment', i)?.app;
+  same(`${who}, yesterday's Where it went`, {
+    'app day row': row && { pv: kwh(row[1]), load: kwh(row[2]), imp: kwh(row[3]), exp: kwh(row[4]) },
+    'Where it went': where && { pv: kwh(where.total?.solar), load: kwh(where.total?.home), imp: kwh(where.total?.grid), exp: kwh(where.total?.out) },
+  });
+  // ... and its rows add up to its totals as shown
+  same(`${who}, yesterday's Where it went rows`, {
+    totals: where && ['solar', 'home', 'grid', 'out'].map((c) => kwh(where.total?.[c])),
+    rows: where && ['solar', 'home', 'grid', 'out'].map((c) => kwh((where[c] || []).reduce((t, r) => t + kwh(r[1]), 0))),
+  });
+  // battery in and out: today at 23:59:59 is the day row after midnight (the inverters' counters, both)
+  same(`${who}, yesterday's battery`, {
+    'app today at 23:59:59': { chg: kwh(late.figures?.today?.chg), dischg: kwh(late.figures?.today?.dischg) },
+    'app day row': row && { chg: kwh(row[5]), dischg: kwh(row[6]) },
+  });
+  if (pl.inverters === 2 && late.figures?.today?.dischg === 0.2) big.battCounters = true;
+  // Equipment's inverter rows add up to the page's figure; one inverter's is it
+  const invs = eq?.inverters ?? [];
+  if (eqApp?.day !== y || !(eqApp?.figures?.today?.pv > 0)) { bad++; console.error(`${who}: Equipment's answer is not D-1's with solar`); }
+  same(`${who}, Equipment's inverter rows`, {
+    'the page': { pv: kwh(eqApp?.figures?.today?.pv), load: kwh(eqApp?.figures?.today?.load), rows: pl.inverters },
+    'its rows': { pv: kwh(invs.reduce((t, x) => t + kwh(x.pv?.today), 0)), load: kwh(invs.reduce((t, x) => t + kwh(x.load?.today), 0)), rows: invs.length },
+  });
   for (const [when, ans] of [['23:59:59', late], ['midnight', mid]]) screens(`${who} at ${when}`, ans, email.rate);
 });
+if (!big.battCounters) { bad++; console.error('no plant with battery day counters: the fixture lost that case'); }
 if (!big.counters) { bad++; console.error('no plant with lifetime counters: the fixture lost that case'); }
 if (!big.mixed) { bad++; console.error('no lifetime with one total from the rows beside counters: the fixture lost that case'); }
 // the fixture's own cases, so a change to it can't quietly drop one

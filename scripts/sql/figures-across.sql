@@ -6,9 +6,10 @@
 -- 5 kWh bought a day: over 1,000 kWh and R10,000 together). Also the brand's month rows two and
 -- three months back with no day rows under them (audit item 3, SOLAR-790). Each day: 1,000 W of solar for 261 minutes from 08:00 (4.35 kWh, a rounding
 -- tie), 500 W home all day; on D-1 the grid goes off at 23:50 (a late outage) and the battery
--- carries the home to midnight. Built at 23:59:59 on D-1 and again at 00:00:30 on D (midnight).
+-- carries the home to midnight, and the last solar minute is 760 W (4.346 kWh, SOLAR-840). Built at 23:59:59 on D-1 and again at 00:00:30 on D (midnight).
 -- The 2-inverter plant's readings carry the inverters' own lifetime counters, all but import
--- (SOLAR-795: lifetime is the counters, each where every inverter has one, else the rows).
+-- (SOLAR-795: lifetime is the counters, each where every inverter has one, else the rows), and on D-1
+-- their battery day counters (SOLAR-715).
 create temp table t_across (n serial, label text, j jsonb);
 
 create function pg_temp.brand_days(p bigint, f date, g date) returns void language sql as $$
@@ -27,7 +28,9 @@ begin
   insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   select p, lo + m * 60, w.pv, 500, w.batt, 500 - w.pv - w.batt, 60, 'poller'
     from generate_series(0, 1439) m
-    cross join lateral (select case when m >= 480 and m < 741 then 1000 else 0 end as pv,
+    -- SOLAR-840: on D-1 the last solar minute is 760 W, so the day's solar is 4.346 kWh: to 0.01 it
+    -- was 4.35 and read 4.4 at 23:59:59, the day row 4.3 after midnight
+    cross join lateral (select case when outage and m = 740 then 760 when m >= 480 and m < 741 then 1000 else 0 end as pv,
                                case when outage and m >= 1430 then 500 else 0 end as batt) w
   on conflict do nothing;
   insert into public.readings (plant_id, sn, ts, device_time, status, grid_volt_v, pv_w, load_w, grid_w, batt_w, batt_soc, carried)
@@ -47,6 +50,13 @@ begin
   perform plants.now_save(p, to_timestamp(t));
   select n.answer into a from plants.now n where n.plant = p;
   insert into t_across (label, j) values (what || ' app', a);
+  -- SOLAR-715: Equipment's inverter rows for that answer
+  if what = 'equipment' then
+    select up.user_id into u from plants.user_plants up where up.plant_id = p limit 1;
+    perform set_config('request.jwt.claims', jsonb_build_object('sub', u, 'role', 'authenticated')::text, true);
+    insert into t_across (label, j) values ('equipment', jsonb_build_object('app', a, 'list', public.api_equipment(p)));
+    perform set_config('request.jwt.claims', '', true);
+  end if;
   if what = 'midnight' then
     insert into t_across (label, j)
     select what || ' email', jsonb_build_object(
@@ -61,6 +71,8 @@ begin
     select up.user_id into u from plants.user_plants up where up.plant_id = p limit 1;
     perform set_config('request.jwt.claims', jsonb_build_object('sub', u, 'role', 'authenticated')::text, true);
     insert into t_across (label, j) values (what || ' export', to_jsonb(public.api_export(d - 1, d - 1, p)));
+    -- SOLAR-715: yesterday's Where it went, as Solar, Home and Grid show a past day
+    insert into t_across (label, j) values (what || ' where', public.where_it_went(p, d - 1));
     perform set_config('request.jwt.claims', '', true);
   end if;
 end $$;
@@ -87,6 +99,13 @@ begin
     delete from plants.now where plant = p;
     insert into t_across (label, j) values ('plant', jsonb_build_object('plant', p, 'inverters', k, 'day', d));
   end loop;
+  -- SOLAR-715: the 2-inverter plant's own battery day counters on D-1 (each inverter in 0.05, out 0.1 kWh by
+  -- its last row; the minutes say 0 in, 0.08 out), so yesterday's battery after midnight is today's at 23:59:59
+  set local session_replication_role = replica;
+  update public.readings r set batt_chg_today_kwh = 0.05, batt_dischg_today_kwh = case when r.batt_w > 0 then 0.1 else 0 end
+   where r.plant_id = (select (j->>'plant')::bigint from t_across where label = 'plant' and (j->>'inverters')::int = 2)
+     and r.ts >= public.day_start_epoch_tz(d - 1, plants.tz(r.plant_id)) and r.ts < public.day_start_epoch_tz(d, plants.tz(r.plant_id));
+  set local session_replication_role = origin;
   perform plants.day_energy_run(100000);
   set local session_replication_role = replica;
   update public.readings r set pv_total_kwh = 4100.37, load_total_kwh = 9000.04, grid_export_total_kwh = 0,
@@ -96,6 +115,19 @@ begin
   for p in select (j->>'plant')::bigint from t_across where label = 'plant' order by n loop
     perform pg_temp.shown('late', p, public.day_start_epoch_tz(d, plants.tz(p)) - 1);
     perform pg_temp.shown('midnight', p, public.day_start_epoch_tz(d, plants.tz(p)) + 30);
+  end loop;
+end $$;
+
+-- SOLAR-715: Equipment's inverter rows, on D-1 at 23:59:59 once D-1 has the blocks per inverter the
+-- poller builds (Equipment shares the page's figures by them); last, so the figures above keep the
+-- fixture's summed blocks
+do $$ declare p bigint; k int; d date; lo bigint;
+begin
+  for p, k, d in select (j->>'plant')::bigint, (j->>'inverters')::int, (j->>'day')::date from t_across where label = 'plant' order by n loop
+    lo := public.day_start_epoch_tz(d - 1, plants.tz(p));
+    perform plants.spans_seen(p, 'A' || p || '-' || g, lo, lo + 86340) from generate_series(1, k) g;
+    perform plants.blocks_build(p, lo, lo + 86400);
+    perform pg_temp.shown('equipment', p, lo + 86399);
   end loop;
 end $$;
 

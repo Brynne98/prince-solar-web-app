@@ -6,7 +6,7 @@
 import { browser, drawTab, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayTurned, withInverters, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab } = await loadApp();
+const { dayTurned, withInverters, PowerFlow, EqPanelsCard, EqBatteryCard, equipmentState, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -91,6 +91,52 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       eq(word + ': the server\'s rows', els.find(e => e.props?.word === word)?.props.parts.map(r => [r[0], r[1]]), split[card]);
       eq(word + ': the server\'s best day', els.find(e => e.props?.field === field && 'best' in e.props)?.props.best, best);
     }
+  }
+  // SOLAR-715 card walk: today's figures as every card shows them, from the one answer. Made on Overview,
+  // Power flow, Solar's TODAY, Where it went and Equipment; Used, Imported, Exported, Charged and
+  // Discharged likewise. Each Where it went shows the server's total, not a sum of its rows (rows here
+  // that add up to less than it). A past day: scripts/figures-across.mjs (its Where it went, the day
+  // row, the emails and the export).
+  {
+    const render = (fn, props) => {
+      globalThis.reactStub = { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
+        useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
+      const out = [];
+      const walk = (el) => { if (Array.isArray(el)) el.forEach(walk); else if (el?.props) { out.push(el); walk(el.props.children); } };
+      try { walk(fn(props)); } finally { delete globalThis.reactStub; }
+      return out;
+    };
+    const flat = (el) => (el == null || el === false ? '' : Array.isArray(el) ? el.map(flat).join('') : typeof el === 'object' ? flat(el.props?.children) : String(el));
+    const today = { pv: 36.14, load: 29.06, imp: 1.24, exp: 1.55, chg: 14.73, dischg: 8.94, saved: 38, independence: 95.7,
+      split: { solar: [['Home', 20], ['Battery', 14], ['Grid', 1.5]], home: [['Solar', 20], ['Battery', 8]], grid: [['Home', 1.2]], out: [['Solar', 1.5]],
+               total: { solar: 36.1, home: 29.1, grid: 1.2, out: 1.6 } } };
+    const s = snapOf({ today });
+    Object.assign(s.aggregate, { pvNow: 1200, loadNow: 800, gridPower: 0, battPower: 400, battSoc: 60, battState: 'charging' });
+    s.inverters = [{ sn: 'A', pvToday: 36.1, loadToday: 29.1, strings: [], readAt: now / 1000 }];
+    s.state.inverters = { A: { state: 'on_time' } };
+    Object.assign(plantNow, { day: '2026-12-03', tz: 'Africa/Johannesburg' });
+    const kw = (v) => text(fmtEnergyParts(v));
+    const tab = (T) => draw((p) => T({ ...p, today: { date: '2026-12-03', approx: false, peak: null, points: [] } }), s);
+    const live = draw(LiveTab, s), mini = Object.fromEntries(live.filter(e => e.type === MiniStat).map(({ props: p }) => [p.label, text(p.value)]));
+    const flow = Object.fromEntries(render(PowerFlow, live.find(e => e.type === PowerFlow).props)
+      .filter(e => e.type === 'div' && e.props.className === 'fbox-today').flatMap(e => e.props.children[1].map(r => [flat(r.props.children[0]), flat(r.props.children[1])])));
+    const tile = (T, label) => { const p = tab(T).find(e => e.props.label === label).props; return p.value + p.unit; };
+    const pie = (T, word) => { const e = tab(T).find(x => x.props?.word === word && 'parts' in x.props); return flat(render(e.type, e.props).find(x => x.props.className === 'pie-num')); };
+    const st = equipmentState(s, null, now);
+    const eqEls = render(EqPanelsCard, { st, snap: s, health: null, now });
+    const eqRows = Object.fromEntries(eqEls.find(e => e.props.rows).props.rows.map(([l, cells]) => [l, cells.map(c => c && c.v)]));
+    const batt = render(EqBatteryCard, { st, snap: s, now });
+    const row = batt.find(e => Array.isArray(e.props.children) && flat(e.props.children[0]) === 'In · out today');
+    const inOut = row && flat(row.props.children.slice(1));
+    eq('Made, every card', { overview: mini.Made, flow: flow.Made, solarToday: tile(SolarTab, 'TODAY'), whereItWent: pie(SolarTab, 'Made'),
+      equipment: st.pvParts.join(''), equipmentRow: eqRows.Today[0] }, { overview: kw(36.14), flow: kw(36.14), solarToday: kw(36.14), whereItWent: kw(36.1),
+      equipment: kw(36.14), equipmentRow: fmtKwh(36.1) });
+    eq('Used, every card', { overview: mini.Home, flow: flow.Used, homeToday: tile(HomeTab, 'TODAY'), whereItCameFrom: pie(HomeTab, 'Used') },
+      { overview: kw(29.06), flow: kw(29.06), homeToday: kw(29.06), whereItCameFrom: kw(29.1) });
+    eq('Imported, every card', { overview: mini.Imported, flow: flow.Imported, gridToday: tile(GridTab, 'TODAY'), whereItWent: pie(GridTab, 'Imported') },
+      { overview: kw(1.24), flow: kw(1.24), gridToday: kw(1.24), whereItWent: kw(1.2) });
+    eq('Exported, Charged, Discharged', { flowExp: flow.Exported, flowChg: flow.Charged, flowDis: flow.Discharged, equipment: inOut },
+      { flowExp: kw(1.55), flowChg: kw(14.73), flowDis: kw(8.94), equipment: fmtEnergyParts(14.73)[0] + ' · ' + fmtEnergyParts(8.94).join(' ') });
   }
   // no grid: today's import is 0 and its independence the server's (SOLAR-799)
   const off = snapOf({ grid: false, today: { ...day, imp: 0, independence: 100 } });
