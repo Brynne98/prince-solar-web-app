@@ -238,10 +238,23 @@ AS $function$
       '[]'::jsonb));
 $function$;;
 
+-- notices written or changed since (an alert step that ran before the lock): worked out now, few or none
+insert into t_start
+  select x.id, x.data->'since', private.outage_start(x.plant_id, (x.data->>'since')::bigint)
+    from public.email_queue x
+   where x.kind in ('grid_down', 'grid_back') and x.plant_id is not null and x.data ? 'since'
+     and not exists (select 1 from t_start o where o.id = x.id and o.was = x.data->'since');
 update public.email_queue q
    set data = (q.data - 'from') || o.start
   from t_start o
  where o.id = q.id and o.start is not null and q.data->'since' = o.was;
+-- each Grid off takes its Grid back's start, worked out later, as email_plant_apply now does
+update public.email_queue d
+   set data = (d.data - 'from') || jsonb_strip_nulls(jsonb_build_object('since', b.data->'since', 'from', b.data->'from'))
+  from public.email_queue b
+ where b.kind = 'grid_back' and b.pair_key = d.key and d.kind = 'grid_down' and d.plant_id = b.plant_id
+   and b.data ? 'since'
+   and (d.data->'since' is distinct from b.data->'since' or d.data->'from' is distinct from b.data->'from');
 
 drop function private.grid_notice_data(bigint, text, jsonb);
 
