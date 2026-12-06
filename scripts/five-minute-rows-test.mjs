@@ -26,6 +26,7 @@ const clean = () => {
     delete from plants.inverter_holds where plant_id = ${P};
     delete from plants.inverter_5m where plant_id = ${P}; delete from plants.string_5m where plant_id = ${P};
     delete from plants.plant_5m where plant_id = ${P};
+    delete from public.readings_5m where plant_id = ${P}; delete from public.strings_5m where plant_id = ${P};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -122,6 +123,21 @@ check(listed().find((i) => i.sn === sn(10)).pv.strings.length === 1, 'every 10 m
 lastAt(1200);
 const ten = listed().find((i) => i.sn === sn(10));
 check(ten.pv.strings.length === 0, `every 10 min, last strings over 20 min old: none shown (${JSON.stringify(ten.pv.strings)})`);
+
+// 5. silent 10 days, its raw minutes gone (kept 8 days, SOLAR-790 step 4): Equipment still lists each
+//    inverter and its battery from the newest 5-minute rows, the slot's time as its reading time
+const ts5 = Math.floor((nowMin - 10 * 86400) / 300) * 300;
+must(sql(`set session_replication_role = replica;
+  delete from public.strings where plant_id = ${P}; delete from public.readings where plant_id = ${P};
+  insert into public.readings_5m (plant_id, sn, ts, n, batt_soc_avg, pv_total_kwh, batt_temp_c_avg)
+    select ${P}, s, t, 5, 55, 1234, 25 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s, unnest(array[${ts5} - 300, ${ts5}]) t;
+  insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg)
+    select ${P}, s, 1, ${ts5}, 5, 300, 3, 900 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s;`), 'silent 10 days');
+const eq = JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'equipment').split('\n').at(-1));
+check(eq.inverters.length === PACES.length && eq.inverters.every((i) => i.readAt === ts5 && i.battery.soc === 55 && i.pv.total === 1234
+  && i.pv.strings.length === 1 && i.pv.strings[0].power === 900),
+  `silent 10 days: every inverter listed from its newest 5-minute row (${JSON.stringify(eq.inverters.map((i) => [i.readAt - ts5, i.battery.soc, i.pv.strings.length]))})`);
+check(eq.battery.packs >= 1, `silent 10 days: its battery packs still counted (${eq.battery.packs})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

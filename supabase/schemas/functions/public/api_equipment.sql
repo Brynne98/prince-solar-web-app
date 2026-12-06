@@ -20,11 +20,17 @@ declare
   v_from  bigint;  -- the inverter list's window: the 2-day floor, or v_ts's day if older
   v_glo   bigint;  -- start of the plant's local today: a counter from before it is not today's (D1)
   v_out   jsonb;
+  v_5m    boolean := false;  -- no raw minute left (silent past 8 days): the newest 5-minute rows (SOLAR-790 step 4)
 begin
   select max(ts) into v_ts from public.readings where plant_id = v_plant and ts > v_floor;
   if v_ts is null then
     -- nothing in 2 days (outage, or a plant that stopped): look further back
     select max(ts) into v_ts from public.readings where plant_id = v_plant;
+  end if;
+  if v_ts is null then
+    -- past the 8 days of raw minutes: each inverter's newest 5-minute row and its strings, the slot's time
+    select max(f.ts) into v_ts from public.readings_5m f where f.plant_id = v_plant;
+    v_5m := v_ts is not null;
   end if;
   v_lo := public.day_start_epoch_tz((to_timestamp(v_ts) at time zone public.plant_tz(v_plant))::date, public.plant_tz(v_plant));
   v_from := least(v_floor, v_lo);
@@ -39,9 +45,32 @@ begin
   -- partitions (sn_ts index).
   with r as (
     select x.*, x.ts >= v_glo as is_today from plants.inverter_info i
-      cross join lateral (select rd.* from public.readings rd
-                           where rd.sn = i.sn and rd.plant_id = v_plant and rd.ts >= v_from and rd.ts <= v_ts
-                           order by rd.ts desc limit 1) x
+      cross join lateral ((select rd.sn, rd.ts, rd.status, rd.pv_w, rd.pv_today_kwh, rd.pv_total_kwh, rd.batt_w, rd.batt_soc, rd.batt_voltage_v, rd.batt_current_a, rd.batt_temp_c,
+                                  rd.batt_chg_today_kwh, rd.batt_dischg_today_kwh, rd.batt_chg_total_kwh, rd.batt_dischg_total_kwh,
+                                  rd.batt2_soc, rd.batt2_voltage_v, rd.batt2_current_a, rd.batt2_power_w, rd.batt2_temp_c,
+                                  rd.grid_w, rd.grid_import_today_kwh, rd.grid_export_today_kwh, rd.grid_import_total_kwh, rd.grid_export_total_kwh,
+                                  rd.grid_freq_hz, rd.grid_pf, rd.grid_volt_v, rd.grid_volt_l2_v, rd.grid_volt_l3_v, rd.grid_relay_status,
+                                  rd.load_w, rd.load_today_kwh, rd.load_total_kwh, rd.load_freq_hz,
+                                  rd.output_w, rd.output_volt_v, rd.output_volt_l2_v, rd.output_volt_l3_v, rd.output_freq_hz, rd.device_time, false as from5
+                             from public.readings rd
+                            where not v_5m and rd.sn = i.sn and rd.plant_id = v_plant and rd.ts >= v_from and rd.ts <= v_ts
+                            order by rd.ts desc limit 1)
+                          union all
+                          -- the same figures from the 5-minute row: averages, the last status and relay, the day and
+                          -- lifetime counters as rolled up (newest row wins)
+                          (select f.sn, f.ts, f.status_last, f.pv_w_avg, f.pv_today_kwh, f.pv_total_kwh, f.batt_w_avg, f.batt_soc_avg,
+                                  f.batt_voltage_v_avg, f.batt_current_a_avg, f.batt_temp_c_avg,
+                                  f.batt_chg_today_kwh, f.batt_dischg_today_kwh, f.batt_chg_total_kwh, f.batt_dischg_total_kwh,
+                                  f.batt2_soc_avg, f.batt2_voltage_v_avg, f.batt2_current_a_avg, f.batt2_power_w_avg, f.batt2_temp_c_avg,
+                                  f.grid_w_avg, f.grid_import_today_kwh, f.grid_export_today_kwh, f.grid_import_total_kwh, f.grid_export_total_kwh,
+                                  (f.grid_freq_hz_min + f.grid_freq_hz_max) / 2, f.grid_pf_avg, f.grid_volt_v_avg, f.grid_volt_l2_v_avg,
+                                  f.grid_volt_l3_v_avg, f.relay_last,
+                                  f.load_w_avg, f.load_today_kwh, f.load_total_kwh, (f.load_freq_hz_min + f.load_freq_hz_max) / 2,
+                                  f.output_w_avg, f.output_volt_v_avg, f.output_volt_l2_v_avg, f.output_volt_l3_v_avg,
+                                  (f.output_freq_hz_min + f.output_freq_hz_max) / 2, null::text, true
+                             from public.readings_5m f
+                            where v_5m and f.sn = i.sn and f.plant_id = v_plant and f.ts >= v_from and f.ts <= v_ts
+                            order by f.ts desc limit 1)) x
      where i.plant_id = v_plant
   ),
   -- the hold as stored (the pace it last had), even when the newest reading is old: a page view never
@@ -62,6 +91,14 @@ begin
      where s.ts >= v_from and s.ts <= v_ts
      group by s.sn
   ),
+  -- a 5-minute row's strings: its slot's averages
+  st5 as (
+    select s.sn, jsonb_agg(jsonb_build_object('id', null, 'no', s.no, 'power', s.power_w_avg, 'voltage', s.volt_v_avg,
+             'current', s.current_a_avg, 'today', null) order by s.no) as strings
+      from r join public.strings_5m s on s.plant_id = v_plant and s.sn = r.sn and s.ts = r.ts
+     where r.from5
+     group by s.sn
+  ),
   inv as (
     select r.sn,
            jsonb_build_object(
@@ -71,8 +108,10 @@ begin
              'soft', m.soft_ver, 'hmi', m.hmi_ver, 'commType', m.comm_type,
              -- when the inverter took this reading, epoch seconds; a 5-minute logger can be minutes behind (0075)
              -- guarded: one malformed device_time must not take the whole snapshot down with a cast error
-             'readAt', extract(epoch from (private.device_ts(r.device_time) at time zone public.plant_tz(v_plant)))::bigint,
-             'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.is_today then r.pv_today_kwh end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, '[]'::jsonb),
+             -- from a 5-minute row: its slot's start
+             'readAt', case when r.from5 then r.ts
+                            else extract(epoch from (private.device_ts(r.device_time) at time zone public.plant_tz(v_plant)))::bigint end,
+             'pv', jsonb_build_object('power', round(r.pv_w), 'today', case when r.is_today then r.pv_today_kwh end, 'total', r.pv_total_kwh, 'strings', coalesce(st.strings, st5.strings, '[]'::jsonb),
                      -- inputs the inverter reports, wired or not (0061); the page shows the rest as unused
                      'stringSlots', m.string_slots),
              'battery', jsonb_build_object(
@@ -99,7 +138,7 @@ begin
              'output', jsonb_build_object('power', round(r.output_w), 'voltage', r.output_volt_v, 'frequency', r.output_freq_hz,
                'voltages', (select jsonb_agg(v) from unnest(array[r.output_volt_v, r.output_volt_l2_v, r.output_volt_l3_v]) v where v is not null))) as snap,
            coalesce(m.ord, 9999) as ord
-      from r left join plants.meta_info m on m.sn = r.sn left join st on st.sn = r.sn
+      from r left join plants.meta_info m on m.sn = r.sn left join st on st.sn = r.sn left join st5 on st5.sn = r.sn
   ),
   -- the inverters with a battery (a module count, else a charge read), in list order; reading: not
   -- "not reporting" by the plant's answer (plants.now, SOLAR-705 R1)
