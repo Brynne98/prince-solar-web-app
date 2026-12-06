@@ -23,6 +23,10 @@ const clean = () => sql(`${id ? `delete from public.agg_minute where plant_id = 
   drop table if exists public.${DAY2};` : ''}`);
 const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
 const one = (q, what = q) => must(sql(q), what);
+// the drop takes its locks without waiting, so an autovacuum of agg_minute (left by the tests before)
+// holds it off and the drop is left for the next run, as in prod; a lock that waits makes autovacuum
+// step aside (it cancels itself for a waiter), so take one first and let go, then one call drops
+const calmDrop = () => one(`begin; set local lock_timeout = '60s'; lock table public.agg_minute in share mode; commit;`, 'agg_minute lock');
 
 if (one(`select (select count(*) from private.jobs_lease) + (select count(*) from private.rollup_progress)`) !== '0') {
   console.error('not a fresh database: a lease or a roll-up under way'); process.exit(1);
@@ -55,6 +59,7 @@ check(rawDay() && one(`select count(*) from private.rollup_progress where part_n
 // main's code registers and drops it here; agg_minute_rollup then rolls up the minutes
 one(`select private.agg_minute_rollup(31)`);
 check(one(`select count(*) from public.agg_minute where plant_id = ${id}`) === '0', 'agg_minute_rollup takes the minutes');
+calmDrop();
 one('call private.rollup_old_days(31)');
 check(!rawDay(), 'then rollup_old_days takes the raw day');
 // a raw day registered first, then a History refill banks a minute of it
@@ -66,6 +71,7 @@ one(`set session_replication_role = replica; insert into public.agg_minute (plan
 one('call private.rollup_old_days(31)');
 check(raw2(), 'a minute banked after it was registered: the raw day is kept');
 one(`select private.agg_minute_rollup(31)`);
+calmDrop();
 one('call private.rollup_old_days(31)');
 check(!raw2(), 'once the minute is rolled up, the raw day goes');
 // inverter history past 8 days: a slot rolled up from a partial fetch, then retries; values merge, none lost
