@@ -1137,9 +1137,10 @@ do $$
 declare lo bigint := (select d0 from tz) - 86400; p bigint := pg_temp.plant('990790024');
 begin
   perform pg_temp.inv(p, 'UA'); perform pg_temp.inv(p, 'UB');
-  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
-  values (p, 'UB', lo - 2 * 86400, pg_temp.dt(lo - 2 * 86400), 1, 500, 500, 600, 0, false),
-         (p, 'UB', lo + 10 * 3600, pg_temp.dt(lo - 2 * 86400), 1, 500, 500, 600, 0, false);
+  -- UB's cached upload has a dated 0 V (a vote for Off); UA has no grid volts, so only UB could vote
+  insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, grid_volt_v, carried)
+  values (p, 'UB', lo - 2 * 86400, pg_temp.dt(lo - 2 * 86400), 1, 500, 500, 600, 0, 0, false),
+         (p, 'UB', lo + 10 * 3600, pg_temp.dt(lo - 2 * 86400), 1, 500, 500, 600, 0, 0, false);
   insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, carried)
   select p, 'UA', m, pg_temp.dt(m), 1, 1000, 500, 600, 0, false from generate_series(lo + 10 * 3600, lo + 10 * 3600 + 600, 60) m;
   perform plants.blocks_build(p, lo + 10 * 3600, lo + 10 * 3600 + 601);
@@ -1147,6 +1148,9 @@ begin
     not exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.sn = 'UB' and k.covered_s > 0));
   perform pg_temp.ok('SOLAR-790 an inverter outside the plant''s adds nothing to its grid: 50 Wh bought',
     (select g.covered_s = 300 and abs(g.bought_wh - 50) < 0.01 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600),
+    (select row_to_json(g)::text from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600));
+  perform pg_temp.ok('SOLAR-812 an inverter outside the plant''s casts no grid vote: no seconds voted or Off',
+    (select g.voted_s = 0 and g.grid_off_s = 0 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600),
     (select row_to_json(g)::text from plants.plant_5m g where g.plant_id = p and g.ts = lo + 10 * 3600));
 end $$;
 
