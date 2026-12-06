@@ -67,6 +67,8 @@
 //  55. an old block whose stored inverter row this build can't see again (raw readings gone), the other inverter
 //      silent, the feed's minutes coming in: stored as before, a summed block standing alone, its grid too
 //  56. a slot with a rest block: its peak is never below its average
+//  57. ... a refill of one minute, then the other four: the summed block takes all five
+//  58. ... every inverter's stored block covers 300 s but the plant's grid is not stored: the feed's grid is kept
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -74,7 +76,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 60 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 62 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -847,6 +849,30 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   build(Q, H - 3600, H + 300);
   const x = must(sql(`select round(pv_w::numeric) || ' ' || round(pv_max::numeric) || ' ' || (pv_max_ts - ts) from plants.block_slots(${Q}, ${H}, ${H + 300})`), 'peak');
   check(x === '640 640 0', '56. a slot with a rest block: peak 640 W, not the inverter\'s 100 W under its 640 W average', x);
+}
+
+// 57. as 55, the feed's 10:00 first, then 10:01-10:04
+{
+  const Q = P + 60;
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s60a', 300, 300, 50, 0, 0);
+    select plants.spans_seen(${Q}, 'b790s60b', ${H - 600}, ${H + 600})`), 'stored');
+  feed(Q, [{ ts: H, pv: 1200, grid: 100 }]);
+  build(Q, H, H + 300);
+  const first = restOf(Q).map((x) => x.covered_s).join();
+  feed(Q, [60, 120, 180, 240].map((d) => ({ ts: H + d, pv: 1200, grid: 100 })));
+  build(Q, H, H + 300);
+  const r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(first === '60' && r.length === 1 && !r[0].rest && r[0].covered_s === 300 && g.covered_s === 300, '57. a part refill, then the rest: the summed block takes all five minutes, its grid too', [first, r, g]);
+}
+
+// 58. one inverter whose stored block covers 300 s, no plant grid stored; the feed's five minutes with grid
+{
+  const Q = P + 61;
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s61', 300, 300, 100, 0, 0)`), 'stored');
+  feed(Q, [0, 60, 120, 180, 240].map((d) => ({ ts: H + d, pv: 1200, grid: 100 })));
+  build(Q, H, H + 300);
+  const g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(g.covered_s === 300 && near(g.bought_wh, 100 / 12, 0.01) && sums(Q, H, H + 300).startsWith('100.00 '), '58. the plant\'s grid not stored: the feed\'s is kept, solar not counted twice', [g, sums(Q, H, H + 300)]);
 }
 
 clean();

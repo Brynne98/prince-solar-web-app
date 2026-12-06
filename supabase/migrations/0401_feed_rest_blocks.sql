@@ -410,9 +410,10 @@ begin
       grid_pos_wh = excluded.grid_pos_wh, grid_neg_wh = excluded.grid_neg_wh, batt_pos_wh = excluded.batt_pos_wh,
       batt_neg_wh = excluded.batt_neg_wh, soc_last = excluded.soc_last, built_at = excluded.built_at
   ),
-  -- a block before the raw readings' days this build sees short, with no summed block yet: the feed's
-  -- minutes there are stored as before SOLAR-811, a summed block standing for them alone, where not
-  -- every inverter's stored block covers as much (the stored blocks can't be split by moment)
+  -- a block before the raw readings' days this build sees short, with no rest block: the feed's minutes
+  -- there are stored as before SOLAR-811, a summed block standing for them alone (one there before
+  -- takes more minutes), where not every inverter's stored block covers as much or the plant's grid is
+  -- known shorter (the stored blocks can't be split by moment)
   osum as (
     select o.* from (
       select f.blk, least(count(*), 5) * 60 as cov, least(count(f.grid_w), 5) * 60 as gcov,
@@ -422,15 +423,21 @@ begin
              (array_agg(f.soc order by f.ts desc) filter (where f.soc is not null))[1] as soc
         from fm f
        where f.blk >= a and f.blk in (select short.blk from short)
-         and not exists (select 1 from plants.inverter_5m o where o.plant_id = p_plant and o.ts = f.blk and o.sn = '')
+         and not exists (select 1 from plants.inverter_5m o where o.plant_id = p_plant and o.ts = f.blk and o.sn = '' and o.rest)
        group by f.blk) o
-     where exists (select 1 from mem left join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
-                    where mem.blk = o.blk and coalesce(s.covered_s, 0) < o.cov)
+     where (exists (select 1 from mem left join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
+                     where mem.blk = o.blk and coalesce(s.covered_s, 0) < o.cov)
+            or (o.gcov > 0 and coalesce((select g.covered_s from plants.plant_5m g where g.plant_id = p_plant and g.ts = o.blk), 0) < o.gcov))
+       and coalesce((select x.covered_s from plants.inverter_5m x where x.plant_id = p_plant and x.ts = o.blk and x.sn = ''), 0) <= o.cov
   ),
   oins as (
     insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
                                     batt_pos_wh, batt_neg_wh, soc_last, voted_s, grid_off_s)
     select p_plant, o.blk, '', o.cov, 0, o.pv, o.load, o.gpos, o.gneg, o.bpos, o.bneg, o.soc, 0, 0 from osum o order by 2
+    on conflict (plant_id, ts, sn) do update set
+      covered_s = excluded.covered_s, pv_wh = excluded.pv_wh, load_wh = excluded.load_wh, grid_pos_wh = excluded.grid_pos_wh,
+      grid_neg_wh = excluded.grid_neg_wh, batt_pos_wh = excluded.batt_pos_wh, batt_neg_wh = excluded.batt_neg_wh,
+      soc_last = excluded.soc_last, built_at = now()
   ),
   opins as (
     insert into plants.plant_5m as g (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s)
@@ -453,7 +460,7 @@ begin
   bdel as (
     delete from plants.inverter_5m o
      where o.plant_id = p_plant and o.sn = '' and not o.rest and o.ts >= a and o.ts < b
-       and o.ts not in (select c.blk from conv c)
+       and o.ts not in (select c.blk from conv c) and o.ts not in (select osum.blk from osum)
        and (select count(*) from k join mem on mem.blk = k.blk and mem.sn = k.sn where k.blk = o.ts and k.covered_s >= o.covered_s)
            >= greatest((select c.cnt from n_inv c where c.blk = o.ts), 1)
        -- the grid as long as the summed block's own (its row in plants.plant_5m; none, an off-grid plant: 0)
@@ -638,11 +645,11 @@ AS $function$
   -- (a slot with a rest block: its peak is never below its average, which the feed's minutes raise)
   select b.ts, b.pv_w, b.load_w, b.batt_w, y.grid_w, b.soc, b.est,
          coalesce(case when b.has_rest then greatest(g.pv_max_w, b.pv_w::real) else g.pv_max_w end, b.pv_w::real),
-         b.ts + case when g.pv_max_w is not null and not (b.has_rest and b.pv_w > g.pv_max_w) then g.pv_max_s else 0 end,
+         b.ts + case when g.pv_max_w is not null and not (b.has_rest and coalesce(b.pv_w > g.pv_max_w, false)) then g.pv_max_s else 0 end,
          coalesce(case when b.has_rest then greatest(g.load_max_w, b.load_w::real) else g.load_max_w end, b.load_w::real),
-         b.ts + case when g.load_max_w is not null and not (b.has_rest and b.load_w > g.load_max_w) then g.load_max_s else 0 end,
+         b.ts + case when g.load_max_w is not null and not (b.has_rest and coalesce(b.load_w > g.load_max_w, false)) then g.load_max_s else 0 end,
          coalesce(case when b.has_rest then greatest(g.grid_max_w, y.grid_w::real) else g.grid_max_w end, y.grid_w::real),
-         b.ts + case when g.grid_max_w is not null and not (b.has_rest and y.grid_w > g.grid_max_w) then g.grid_max_s else 0 end
+         b.ts + case when g.grid_max_w is not null and not (b.has_rest and coalesce(y.grid_w > g.grid_max_w, false)) then g.grid_max_s else 0 end
     from b left join plants.plant_5m g on g.plant_id = p_plant and g.ts = b.ts
     cross join lateral (select (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0) as grid_w) y
 $function$;
