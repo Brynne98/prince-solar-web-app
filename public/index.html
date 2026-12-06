@@ -1045,9 +1045,10 @@
     .eq-big { font-size: var(--fs-3xl); }
     .eq-big .u { font-size: var(--fs-xl); }
     /* two inverter columns fit at 375 px: row labels wrap, cells sit closer (SOLAR-407) */
-    .eq-table thead th { min-width: 0; padding-left: var(--sp-md); }
+    /* three columns headed "Inverter 2306120001" fit at 390 px with the serial whole: smaller heads, closer cells (SOLAR-833) */
+    .eq-table thead th { min-width: 0; padding-left: var(--sp-xs); font-size: var(--fs-2xs); }
     .eq-table tbody th { white-space: normal; }
-    .eq-table td { padding-left: var(--sp-md); }
+    .eq-table td { padding-left: var(--sp-xs); }
     /* a sub line such as "DC side 59 °C, at 20:00" wraps in its column, not past the card (SOLAR-411) */
     .eq-table td .eq-sub { white-space: normal; }
     /* three inverters' model names break inside a word rather than push the table past the card (SOLAR-833) */

@@ -1617,7 +1617,8 @@ function EqMore({ rows }) {
   );
 }
 
-const eqVolts = v => v != null && v > 0 ? Math.round(v) + ' V' : null;
+// number and unit stay on one line when a narrow cell wraps (SOLAR-833)
+const eqVolts = v => v != null && v > 0 ? Math.round(v) + NBSP + 'V' : null;
 const eqReadAt = (inv, now) => inv.readAt ? readAgo(inv.readAt, now) : '—';
 
 // Solar panels: today's total, then each inverter's solar now, each string's yield with its
@@ -1644,7 +1645,7 @@ function EqPanelsCard({ st, snap, health, now }) {
     // "0.3 kWh · Made nothing today"
     const alert = v && v.state === 'alert' && v.alerts.find(x => x.inv.sn === inv.sn && x.no === no);
     const kwh = alert && hs ? hs.todayKwh : live ? live.today : hs.todayKwh;
-    const sub = live && live.v > 0 ? Math.round(live.v) + ' V · ' + (live.i || 0).toFixed(1) + ' A' : null;
+    const sub = live && live.v > 0 ? eqVolts(live.v) + ' · ' + (live.i || 0).toFixed(1) + NBSP + 'A' : null;
     if (!alert) return { v: fmtKwh(kwh), sub };
     const usual = compared && hs && hs.usualKwh != null ? hs.usualKwh : null;
     return { v: fmtKwh(kwh), cls: 'bad', sub: alert.kind === 'nothing' ? 'Made nothing today' : usual != null ? 'Usually ' + fmtKwh(usual) + ' by now' : 'Less than usual' };
