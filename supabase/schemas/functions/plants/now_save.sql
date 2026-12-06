@@ -8,9 +8,10 @@ declare o plants.now; ox xid; n plants.now; d date;
 begin
   -- one build at a time per plant: the G3 counters count each minute once
   perform pg_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text));
-  select * into o from plants.now where plant = p_plant;
-  -- the row's version as read: a reader's due mark after this changes it, even when due_at stays
+  -- the row's version, read before the row: a reader's due mark after this changes it, even when
+  -- due_at stays. A mark landing between the two reads counts as after (kept, never lost)
   select x.xmin into ox from plants.now x where x.plant = p_plant;
+  select * into o from plants.now where plant = p_plant;
   -- a build stamped later is already saved (a job that took the lock first, though this save
   -- began before it): build again at that moment, never back in time. The lock orders the builds,
   -- and each reads what was saved before it took the lock, so this one sees all that one saw and

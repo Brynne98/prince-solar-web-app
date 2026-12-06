@@ -35,7 +35,8 @@ useDb({
 
 // the adapter's call timers outlive a case; they are not this test's to check
 const test = (name: string, fn: () => Promise<void>) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
-const ts = Math.floor(Date.now() / 60000) * 60;
+// the minute read is the one ahead, so a case never crosses out of it before the retry
+const ts = Math.floor(Date.now() / 60000) * 60 + 60;
 
 test("a statement timeout, then a good save: tried twice, the minute stored once", async () => {
   stored.clear(); saves = 0;
