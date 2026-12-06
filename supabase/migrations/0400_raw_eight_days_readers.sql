@@ -3,10 +3,12 @@
 -- The rollup keeps a lifetime counter that read only 0 as 0 (was null), so a 5-minute row says it.
 -- q_missing_minutes_day had no caller but a test: dropped.
 
--- an inverter's newest 5-minute row with a lifetime counter (inverter_counters, q_grid_feed_scale):
--- an inverter without counters would otherwise be read back through all its rows every build
-create index if not exists readings_5m_counters on public.readings_5m (plant_id, sn, ts)
- where (pv_total_kwh is not null or load_total_kwh is not null or grid_import_total_kwh is not null or grid_export_total_kwh is not null or batt_chg_total_kwh is not null or batt_dischg_total_kwh is not null);
+-- an inverter's newest 5-minute row with a lifetime counter, a non-zero one first (inverter_counters,
+-- q_grid_feed_scale): one probe, however long the inverter's rows
+create index if not exists readings_5m_pv_total on public.readings_5m (plant_id, sn, (pv_total_kwh <> 0), ts)
+ where pv_total_kwh is not null;
+create index if not exists readings_5m_import_total on public.readings_5m (plant_id, sn, (grid_import_total_kwh <> 0), ts)
+ where grid_import_total_kwh is not null;
 
 CREATE OR REPLACE FUNCTION private.rollup_partition(p_parent text, p_child text, p_from bigint DEFAULT NULL::bigint, p_to bigint DEFAULT NULL::bigint, p_plant bigint DEFAULT NULL::bigint)
  RETURNS bigint
@@ -353,54 +355,6 @@ AS $function$
              and plants.batt_temp_word(f.batt_temp_c_max) = 'hot') h
 $function$;
 
-CREATE OR REPLACE FUNCTION public.q_by_hour(p_plant bigint, p_days integer DEFAULT 14)
- RETURNS TABLE(hour integer, pv_w numeric, load_w numeric, baseline_load_w numeric, grid_w numeric, soc numeric, samples bigint, surplus_w numeric, spare_w numeric, solar_w numeric, batt_load_w numeric, grid_load_w numeric)
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  with pz as (select public.plant_tz(p_plant) as tz),
-  -- minutes are kept 8 days (SOLAR-790 step 4): at most the last 7 (the app asks 7)
-  since as (select (extract(epoch from now())::bigint - least(p_days, 7) * 86400) as t),
-  day_stats as (
-    select public.local_day_tz(ts, (select tz from pz)) as d, count(distinct public.local_hour_tz(ts, (select tz from pz))) as hours
-      from public.agg_minute, since where plant_id = p_plant and ts >= since.t group by 1
-  ),
-  d as (
-    select public.local_hour_tz(ts, (select tz from pz)) as hour,
-           coalesce(pv_w, 0) as pv, coalesce(load_w, 0) as load, coalesce(batt_w, 0) as batt, coalesce(grid_w, 0) as grid, soc,
-           least(coalesce(pv_w, 0), coalesce(load_w, 0)) as s2l
-      from public.agg_minute, since
-     where plant_id = p_plant and ts >= since.t
-       and public.local_day_tz(ts, (select tz from pz)) in (select d from day_stats where hours >= 24)
-  ),
-  e as (select hour, pv, load, batt, grid, soc, s2l, (load - s2l) as rem,
-               case when batt < 0 then least(-batt, load - s2l) else 0 end as b2l from d),
-  base as (
-    select hour, round(avg(pv)::numeric) as pv_w, round(avg(load)::numeric) as load_w,
-           round(avg(case when load < 1500 then load end)::numeric) as baseline_load_w,
-           round(avg(grid)::numeric) as grid_w, round(avg(soc)::numeric) as soc, count(*) as samples,
-           round(avg(s2l)::numeric) as solar_w, round(avg(b2l)::numeric) as batt_load_w, round(avg(rem - b2l)::numeric) as grid_load_w
-      from e group by 1
-  )
-  select hour, pv_w, load_w, coalesce(baseline_load_w, load_w) as baseline_load_w, grid_w, soc, samples,
-         round(coalesce(pv_w,0) - coalesce(load_w,0)) as surplus_w,
-         round(coalesce(pv_w,0) - coalesce(coalesce(baseline_load_w, load_w),0)) as spare_w,
-         solar_w, batt_load_w, grid_load_w
-    from base order by hour
-$function$;
-
-CREATE OR REPLACE FUNCTION public.api_trends_by_hour(p_days integer DEFAULT 14, p_plant bigint DEFAULT NULL::bigint)
- RETURNS jsonb
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  select jsonb_build_object('days', least(p_days, 7),   -- q_by_hour reads at most 7 (SOLAR-790 step 4)
-    'hours', coalesce((select jsonb_agg(to_jsonb(h) order by h.hour)
-                         from public.q_by_hour(public.my_plant(p_plant), p_days) h), '[]'::jsonb))
-$function$;
-
 CREATE OR REPLACE FUNCTION public.api_overview(p_plant bigint DEFAULT NULL::bigint)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -511,13 +465,14 @@ begin
           from public.readings r
          where l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
-      -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4)
+      -- past the 8 days of minutes, its newest 5-minute row with a counter, a non-zero one first: a
+      -- 5-minute row keeps a 0 only when its counter read nothing else there (SOLAR-790 step 4)
       left join lateral (
         select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
                r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
           from public.readings_5m r
          where l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
-         order by r.ts desc limit 1) f on true
+         order by (r.pv_total_kwh <> 0) desc, r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows
   s as (
@@ -563,10 +518,11 @@ begin
              (select r.grid_import_total_kwh from public.readings r
                where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1),
-             -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4)
+             -- past the 8 days of minutes, its newest 5-minute row with a counter, a non-zero one first:
+             -- a 5-minute row keeps a 0 only when its counter read nothing else there (SOLAR-790 step 4)
              (select r.grid_import_total_kwh from public.readings_5m r
                where r.plant_id = p_plant and r.sn = inv.sn and r.grid_import_total_kwh is not null
-               order by r.ts desc limit 1)) as imp
+               order by (r.grid_import_total_kwh <> 0) desc, r.ts desc limit 1)) as imp
       from inv
   ),
   n as (select count(*) as inv, count(x.imp) filter (where x.imp > 0) as ct, count(x.imp) as seen from x)

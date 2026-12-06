@@ -25,10 +25,11 @@ begin
              (select r.grid_import_total_kwh from public.readings r
                where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1),
-             -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4)
+             -- past the 8 days of minutes, its newest 5-minute row with a counter, a non-zero one first:
+             -- a 5-minute row keeps a 0 only when its counter read nothing else there (SOLAR-790 step 4)
              (select r.grid_import_total_kwh from public.readings_5m r
                where r.plant_id = p_plant and r.sn = inv.sn and r.grid_import_total_kwh is not null
-               order by r.ts desc limit 1)) as imp
+               order by (r.grid_import_total_kwh <> 0) desc, r.ts desc limit 1)) as imp
       from inv
   ),
   n as (select count(*) as inv, count(x.imp) filter (where x.imp > 0) as ct, count(x.imp) as seen from x)
