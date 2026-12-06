@@ -413,7 +413,8 @@ begin
   -- a block before the raw readings' days this build sees short, with no rest block: the feed's minutes
   -- there are stored as before SOLAR-811 (the stored blocks can't be split by moment). Their energy as a
   -- summed block standing alone, where not every inverter's stored block covers as many of the minutes
-  -- with power, or a summed block there covers no more; their grid where the plant's stored grid is shorter
+  -- with power, or a summed block there would not give way (bdel) and covers no more; their grid where the
+  -- plant's stored grid and this build's own are shorter (this build's own, longer than both, is written)
   ofm as (
     select f.blk, least(count(*) filter (where f.pv_w is not null or f.load_w is not null or f.batt_w is not null), 5) * 60 as cov,
            least(count(f.grid_w), 5) * 60 as gcov,
@@ -422,23 +423,34 @@ begin
            sum(greatest(f.batt_w, 0)) / 60.0 as bpos, sum(greatest(-f.batt_w, 0)) / 60.0 as bneg,
            (array_agg(f.soc order by f.ts desc) filter (where f.soc is not null))[1] as soc,
            (select x.covered_s from plants.inverter_5m x where x.plant_id = p_plant and x.ts = f.blk and x.sn = '') as sum_s,
-           coalesce((select g.covered_s from plants.plant_5m g where g.plant_id = p_plant and g.ts = f.blk), 0) as grid_s
+           coalesce((select g.covered_s from plants.plant_5m g where g.plant_id = p_plant and g.ts = f.blk), 0) as grid_s,
+           coalesce((select sum(x.dur) filter (where x.all_in) from mf x where x.blk = f.blk), 0) as own_g
       from fm f
      where f.blk >= a and f.blk in (select short.blk from short)
        and not exists (select 1 from plants.inverter_5m o where o.plant_id = p_plant and o.ts = f.blk and o.sn = '' and o.rest)
      group by f.blk
   ),
+  -- a summed block (sn = '', not rest) that gives way to the inverters' own: every inverter covers as
+  -- much of it, and the plant's grid is known as long as its grid (SOLAR-790)
+  gives as (
+    select o.ts from plants.inverter_5m o
+     where o.plant_id = p_plant and o.sn = '' and not o.rest and o.ts >= a and o.ts < b
+       and (select count(*) from k join mem on mem.blk = k.blk and mem.sn = k.sn where k.blk = o.ts and k.covered_s >= o.covered_s)
+           >= greatest((select c.cnt from n_inv c where c.blk = o.ts), 1)
+       -- the grid as long as the summed block's own (its row in plants.plant_5m; none, an off-grid plant: 0)
+       and coalesce((select sum(m.dur) filter (where m.all_in) from m where m.t - m.t % 300 = o.ts), 0)
+           >= coalesce((select g.covered_s from plants.plant_5m g where g.plant_id = p_plant and g.ts = o.ts), 0)
+  ),
   osum as (
     select o.* from ofm o
      where o.cov > 0 and coalesce(o.sum_s, 0) <= o.cov
-       and (o.sum_s <= o.cov
+       and ((o.sum_s is not null and o.blk not in (select gives.ts from gives))
             or exists (select 1 from mem left join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
                         where mem.blk = o.blk and coalesce(s.covered_s, 0) < o.cov))
   ),
   ogrid as (
     -- (where this build's own grid there, every inverter known, is shorter too: else it writes it)
-    select o.* from ofm o where o.gcov > o.grid_s
-       and o.gcov > coalesce((select sum(x.dur) filter (where x.all_in) from mf x where x.blk = o.blk), 0)
+    select o.* from ofm o where o.gcov > o.grid_s and o.gcov > o.own_g
   ),
   oins as (
     insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
@@ -470,17 +482,15 @@ begin
     delete from plants.inverter_5m o
      where o.plant_id = p_plant and o.sn = '' and not o.rest and o.ts >= a and o.ts < b
        and o.ts not in (select c.blk from conv c) and o.ts not in (select osum.blk from osum)
-       and (select count(*) from k join mem on mem.blk = k.blk and mem.sn = k.sn where k.blk = o.ts and k.covered_s >= o.covered_s)
-           >= greatest((select c.cnt from n_inv c where c.blk = o.ts), 1)
-       -- the grid as long as the summed block's own (its row in plants.plant_5m; none, an off-grid plant: 0)
-       and coalesce((select sum(m.dur) filter (where m.all_in) from m where m.t - m.t % 300 = o.ts), 0)
-           >= coalesce((select g.covered_s from plants.plant_5m g where g.plant_id = p_plant and g.ts = o.ts), 0)
+       and o.ts in (select gives.ts from gives)
     returning o.ts
   ),
   held as (
     select o.ts from plants.inverter_5m o where o.plant_id = p_plant and o.sn = '' and not o.rest and o.ts >= a and o.ts < b
     except select ts from bdel except select c.blk from conv c
     union select frozen.ts from frozen union select osum.blk from osum union select ogrid.blk from ogrid
+    -- (a block before the raw readings' days whose own grid this build knows longer than the stored and the feed's)
+    except select o.blk from ofm o where o.own_g > o.grid_s and o.own_g >= o.gcov
   ),
   -- the plant's grid per block: the moments every inverter knows it, and the feed's minutes for the rest
   mb as (

@@ -71,6 +71,10 @@
 //  58. ... every inverter's stored block covers 300 s, no plant grid stored, one feed minute of grid only: its grid is
 //      kept and the inverter's block still counts
 //  59. ... a summed block of one minute there before, inverter and grid stored for 300 s: a refill of five takes it to five
+//  60. ... off grid, the inverter's stored block 300 s, a summed block of two minutes, this build sees the inverter 240 s and
+//      the same two feed minutes: the summed block gives way, the inverter's 300 Wh counts
+//  61. ... a summed block of 300 s, the plant's grid stored 60 s, this build knows the grid 180 s from the inverter and the
+//      feed's two minutes of grid only: the plant's grid is the inverter's 180 s
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -78,7 +82,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 63 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 65 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -887,6 +891,32 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   build(Q, H, H + 300);
   const r = restOf(Q);
   check(r.length === 1 && !r[0].rest && r[0].covered_s === 300 && near(r[0].pv_wh, 50, 0.01), '59. a one-minute summed block takes a later refill of all five', r);
+}
+
+// 60. off grid: the inverter's stored block covers 300 s at 3,600 W, a summed block of 120 s; this build reads the
+// inverter 240 s, and the feed's 10:03 and 10:04 at 3,600 W solar
+{
+  const Q = P + 63;
+  upTo(Q, 'b790s63', { pv_w: 3600 });
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s63', 300, 300, 300, 0, 0), (${Q}, ${H}, '', 120, 0, 120, 0, 0)`), 'stored');
+  feed(Q, [180, 240].map((d) => ({ ts: H + d, pv: 3600 })));
+  build(Q, H - 3600, H + 300);
+  check(restOf(Q).filter((x) => x.ts === H).length === 0 && sums(Q, H, H + 300).startsWith('300.00 '),
+    '60. a summed block every inverter covers: it gives way, the inverter\'s 300 Wh counts', [restOf(Q), sums(Q, H, H + 300)]);
+}
+
+// 61. a summed block of 300 s, the plant's grid stored 60 s; the inverter's stored block 300 s, this build reads it 180 s
+// at 100 W grid; the feed's 10:03 and 10:04 with grid only
+{
+  const Q = P + 64;
+  upTo(Q, 'b790s64', { pv_w: 1200, grid_w: 100, grid_volt_v: 230 }, 62);
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s64', 300, 300, 100, 0, 0), (${Q}, ${H}, '', 300, 0, 100, 0, 0);
+    insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s) values (${Q}, ${H}, 60, 2, 0, 0, 0)`), 'stored');
+  feed(Q, [180, 240].map((d) => ({ ts: H + d, grid: 100 })));
+  build(Q, H - 3600, H + 300);
+  const r = restOf(Q).filter((x) => x.ts === H), g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(r.length === 1 && r[0].covered_s === 300 && g.covered_s === 180 && near(g.bought_wh, 5, 0.01),
+    '61. the plant\'s grid: this build\'s own 180 s, longer than the stored 60 s and the feed\'s 120 s', [r, g]);
 }
 
 clean();
