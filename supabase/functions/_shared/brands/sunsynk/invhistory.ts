@@ -1,14 +1,13 @@
 // Per-inverter minute history from SunSynk's cloud (API.md, "Endpoint survey —
 // 5 Sep 2026"). The official host keeps 2+ months of it, at the datalogger's own
-// cadence (master ~67 s, slave 5 min). Used by `recover` to rebuild the plant spine
-// for minutes our logger slept through — per inverter, then summed, which is what
-// the plant feed cannot do reliably (its scaling has changed under us before).
+// cadence (master ~67 s, slave 5 min). The History day step banks it per inverter in
+// inverter_history, and the inverters' 5-minute blocks are built from it (SOLAR-790).
 //
-// What the `…/day` endpoints give, and how the spine is built from them:
-//   battery  soc              -> soc   (average over inverters with soc > 0)
-//   grid     pac, fac         -> grid  (sum; + import); F-grid banked per inverter (0046)
-//   load     pac              -> load  (sum)
-//   output   ppv  (P-pv)      -> pv    (total PV per inverter, one series; sum)
+// What the `…/day` endpoints give:
+//   battery  soc              -> soc
+//   grid     pac, fac         -> grid  (+ import); F-grid banked per inverter (0046)
+//   load     pac              -> load
+//   output   ppv  (P-pv)      -> pv    (total PV per inverter, one series)
 //            igbt_temp, dc_temp, vac1, fac -> AC TEMP / DC TEMP (°C), V-ac-1, F-ac:
 //                                 banked per inverter in inverter_history (0045/0046);
 //                                 nothing live reports the temperatures
@@ -17,10 +16,7 @@
 //                                        inverter uploading every ~67 s times out
 //                                        SunSynk's backend here (sticky 504, 2026-09-13).
 //   battery power is NOT in the official history. The web host's P-bat (SOLAR-612, id 20) is,
-//   in the firmware's sign: the plant's stored sign (plant_config.batt_positive_means, the one
-//   battery sign decision, batt_sign_detect) turns it to + charging. Without it the balance
-//   stands in: batt = pv + grid − load (+ charging), which counts the inverter's own losses as
-//   charging (SOLAR-787), so those minutes are marked batt_calc.
+//   in the firmware's sign, banked as sent (the blocks read it by the plant's stored sign).
 //
 // Four calls per inverter per day, six when P-pv is empty (date/edate do not span days).
 //
@@ -29,15 +25,13 @@
 // series falls back to the four official calls above.
 import { type DayClock, SECOND_PASS } from "../../localtime.ts";
 import { type Account, apiGet, webGet } from "./api.ts";
-import { battStored, num } from "./extract.ts";
+import { num } from "./extract.ts";
 
 /** A sample at `t` seconds after local midnight. */
 export type Sample = { t: number; v: number };
 export type SeriesMap = Map<string, Sample[]>;
 
-/** Spine values for one minute; null where any inverter is missing that series. */
-export type { SpineRow } from "../types.ts";
-import { type SpineRow, stopsStep } from "../types.ts";
+import { stopsStep } from "../types.ts";
 
 export const historyPaths = (sn: string, day: string) => {
   const q = `lan=en&date=${day}&edate=${day}`;
@@ -298,75 +292,4 @@ export function historyRows(t: Extras & Power, clock: DayClock) {
   put(t.impKwh ?? null, "imp"); put(t.expKwh ?? null, "exp");
   put(t.pv ?? null, "pv"); put(t.load ?? null, "load"); put(t.grid ?? null, "grid"); put(t.batt ?? null, "batt"); put(t.soc ?? null, "soc");
   return [...byT.values()];
-}
-
-/** How long a sample holds when the database has no hold stored for its inverter (private.hold_s's 360 s). */
-export const HOLD_S = 360;
-
-/**
- * Samples (seconds since the day's start) -> per-minute values, `minutes` of them (1440, or
- * 1380 / 1500 on a day the clocks change). Minute m takes the last sample at or before its end
- * (m*60+59) that is no older than the inverter's hold (private.hold_s, as stored), else null. Minutes before the
- * day's first sample take it when it lands within the hold of the day's start: a 5-minute logger's first upload lands at ~00:04,
- * and the day before's last one is in that day's answer (SOLAR-789).
- */
-export function toMinutes(samples: Sample[] | null, holdS = HOLD_S, minutes = 1440): (number | null)[] {
-  const out: (number | null)[] = new Array(minutes).fill(null);
-  if (!samples || !samples.length) return out;
-  let j = 0;
-  for (let m = 0; m < minutes; m++) {
-    const end = m * 60 + 59;
-    while (j + 1 < samples.length && samples[j + 1].t <= end) j++;
-    const s = samples[j];
-    if (s.t <= end ? s.t > end - holdS : j === 0 && s.t <= holdS) out[m] = s.v;
-  }
-  return out;
-}
-
-/**
- * The plant spine for a day: per minute, sums across inverters (null when any
- * inverter lacks that series that minute — a partial sum is worse than a hole),
- * SoC averaged over inverters reporting > 0. Battery: the sum of each inverter's own
- * P-bat when every inverter has it that minute, turned to + charging by the plant's stored
- * sign (`positiveMeans`, as the poller's extractReading does), else the balance, marked batt_calc.
- * Keyed by epoch ts = dayStart + minute*60. `holds`: each day's inverter hold, in the same order (the
- * database's stored one, history.holds); HOLD_S where missing.
- */
-export function plantSpine(days: InverterDay[], clock: DayClock, positiveMeans: string | null = null, holds: (number | undefined)[] = []): Map<number, SpineRow> {
-  // no inverter's day (history failed): no spine; an empty sum would read as 0 W all day
-  if (!days.length) return new Map();
-  const minutes = (clock.end - clock.start) / 60;
-  // wall-clock sample times -> seconds since the day's start, right across a clock change (SOLAR-686 H20)
-  const el = (xs: Sample[] | null) => xs && xs.map((s) => ({ t: clock.at(s.t) - clock.start, v: s.v })).sort((a, b) => a.t - b.t);
-  const per = days.map((d, i) => {
-    const h = holds[i] ?? HOLD_S;
-    return {
-      pv: toMinutes(el(d.pv), h, minutes), grid: toMinutes(el(d.grid), h, minutes),
-      load: toMinutes(el(d.load), h, minutes), soc: toMinutes(el(d.soc), h, minutes),
-      // + = charging, as stored
-      batt: toMinutes(el(d.batt ?? null), h, minutes).map((v) => (v == null ? null : battStored(v, positiveMeans))),
-    };
-  });
-  const rows = new Map<number, SpineRow>();
-  for (let m = 0; m < minutes; m++) {
-    const sum = (k: "pv" | "grid" | "load" | "batt") => {
-      let s = 0;
-      for (const p of per) { const v = p[k][m]; if (v == null) return null; s += v; }
-      return s;
-    };
-    const pv = sum("pv"), grid = sum("grid"), load = sum("load"), batt = sum("batt");
-    const socs = per.map((p) => p.soc[m]).filter((v): v is number => v != null && v > 0);
-    const soc = socs.length ? socs.reduce((a, b) => a + b, 0) / socs.length : null;
-    if (pv == null && grid == null && load == null && soc == null) continue;
-    const bal = pv == null || grid == null || load == null ? null : pv + grid - load;
-    rows.set(clock.start + m * 60, {
-      pv_w: pv == null ? null : Math.round(pv),
-      grid_w: grid == null ? null : Math.round(grid),
-      load_w: load == null ? null : Math.round(load),
-      batt_w: batt != null ? Math.round(batt) : bal == null ? null : Math.round(bal),
-      batt_calc: batt == null && bal != null,
-      soc: soc == null ? null : Math.round(soc),
-    });
-  }
-  return rows;
 }

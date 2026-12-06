@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// SOLAR-790 step 4: rollup_old_days leaves a raw day while agg_minute still holds minutes of it
-// (agg_minute_rollup reads those raw rows to tell which inverter read a refilled minute); once the
-// minutes are rolled up, the day is rolled up and dropped. LOCAL database only, at the newest
+// SOLAR-790 plan 3b: rollup_old_days no longer waits for agg_minute (no longer written): a raw day is
+// rolled up and dropped with a minute left there, and the plant feed's minutes of it go too.
+// (Step 4 had it wait for agg_minute_rollup, gone in 3b.) LOCAL database only, at the newest
 // migration (STATE_DB_URL, local-db.mjs). Refuses a database with a lease or a roll-up under way.
 // Its rows are removed. Exit 0: all held.
 import { psql } from './local-db.mjs';
@@ -12,21 +12,14 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed++; };
 let id = null;
 let DAY = null;
-let DAY2 = null;
-const clean = () => sql(`${id ? `delete from public.agg_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
+const clean = () => sql(`${id ? `delete from public.agg_minute where plant_id = ${id}; delete from plants.feed_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
   delete from public.config_changes where plant_id = ${id}; delete from plants.now where plant = ${id};
   delete from public.inverter_history where plant_id = ${id}; delete from public.inverter_history_5m where plant_id = ${id};
   delete from plants.plants where id = ${id};` : ''}
   ${DAY ? `delete from private.rollup_progress where part_name = '${DAY}'; delete from private.partitions_dropped where partition_name = '${DAY}';
-  drop table if exists public.${DAY};` : ''}
-  ${DAY2 ? `delete from private.rollup_progress where part_name = '${DAY2}'; delete from private.partitions_dropped where partition_name = '${DAY2}';
-  drop table if exists public.${DAY2};` : ''}`);
+  drop table if exists public.${DAY};` : ''}`);
 const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
 const one = (q, what = q) => must(sql(q), what);
-// the drop takes its locks without waiting, so an autovacuum of agg_minute (left by the tests before)
-// holds it off and the drop is left for the next run, as in prod; a lock that waits makes autovacuum
-// step aside (it cancels itself for a waiter), so take one first and let go, then one call drops
-const calmDrop = () => one(`begin; set local lock_timeout = '60s'; lock table public.agg_minute in share mode; commit;`, 'agg_minute lock');
 
 if (one(`select (select count(*) from private.jobs_lease) + (select count(*) from private.rollup_progress)`) !== '0') {
   console.error('not a fresh database: a lease or a roll-up under way'); process.exit(1);
@@ -53,27 +46,12 @@ one(`select public.plant_config_seed('[{"plant_id": ${id}, "timezone": "Africa/J
   insert into public.agg_minute (plant_id, ts, pv_w) values (${id}, ${lo} + 3600, 1);
   set session_replication_role = origin;`, 'setup');
 
+// SOLAR-790 plan 3b: agg_minute is no longer written: a minute left in it no longer holds the raw
+// day, and the plant feed's minutes go with the raw days
+one(`insert into plants.feed_minute (plant_id, ts, pv_w) values (${id}, ${lo} + 3600, 1)`);
 one('call private.rollup_old_days(31)');
-check(rawDay() && one(`select count(*) from private.rollup_progress where part_name = '${DAY}'`) === '0',
-  'a raw day with minutes not yet rolled up: kept, not registered');
-// main's code registers and drops it here; agg_minute_rollup then rolls up the minutes
-one(`select private.agg_minute_rollup(31)`);
-check(one(`select count(*) from public.agg_minute where plant_id = ${id}`) === '0', 'agg_minute_rollup takes the minutes');
-calmDrop();
-one('call private.rollup_old_days(31)');
-check(!rawDay(), 'then rollup_old_days takes the raw day');
-// a raw day registered first, then a History refill banks a minute of it
-DAY2 = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - ${BACK} - 1, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - ${BACK} - 1)`);
-const raw2 = () => one(`select to_regclass('public.${DAY2}') is not null`) === 't';
-one(`call private.rollup_old_days(31, '0 seconds')`);
-check(raw2() && one(`select count(*) from private.rollup_progress where part_name = '${DAY2}'`) === '1', 'a second raw day: registered, not yet rolled up');
-one(`set session_replication_role = replica; insert into public.agg_minute (plant_id, ts, pv_w) values (${id}, ${lo} - 86400 + 3600, 1)`);
-one('call private.rollup_old_days(31)');
-check(raw2(), 'a minute banked after it was registered: the raw day is kept');
-one(`select private.agg_minute_rollup(31)`);
-calmDrop();
-one('call private.rollup_old_days(31)');
-check(!raw2(), 'once the minute is rolled up, the raw day goes');
+check(!rawDay() && one(`select count(*) from plants.feed_minute where plant_id = ${id}`) === '0',
+  'a raw day with an agg_minute minute: rolled up and dropped; the feed\'s minutes of it go');
 // inverter history past 8 days: a slot rolled up from a partial fetch, then retries; values merge, none lost
 const old5 = one(`select ((extract(epoch from now())::bigint - 10 * 86400) / 300) * 300`);
 const ins = (rows) => one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c, vac_v) values ${rows}`);

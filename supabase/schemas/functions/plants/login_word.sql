@@ -12,15 +12,14 @@ AS $function$
     when l.last_try = 'vendor' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '10 minutes' then 'not_answering'
     when l.last_try = 'ours' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '3 minutes' then 'couldnt_refresh'
     when l.reconnected_at is not null
-     and not exists (select 1 from plants.login_plants lp join public.agg_minute a
-                        on a.plant_id = lp.plant and a.ts >= extract(epoch from l.reconnected_at)::bigint
-                       and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
+     -- a minute read since (the raw readings, SOLAR-790 plan 3b)
+     and not exists (select 1 from plants.login_plants lp join public.readings r
+                        on r.plant_id = lp.plant and r.ts >= extract(epoch from l.reconnected_at)::bigint
                       where lp.login = l.id)
-     -- past the 8 days of minutes: a 5-minute row with a poller minute, wholly after the reconnect
-     -- (SOLAR-790 step 4)
-     and not exists (select 1 from plants.login_plants lp join public.agg_5m f
-                        on f.plant_id = lp.plant and f.ts >= (extract(epoch from l.reconnected_at)::bigint + 299) / 300 * 300
-                       and f.n_poller > 0
+     -- past the raw readings' 8 days: an inverter's block read live, wholly after the reconnect
+     and not exists (select 1 from plants.login_plants lp join plants.inverter_5m k
+                        on k.plant_id = lp.plant and k.ts >= (extract(epoch from l.reconnected_at)::bigint + 299) / 300 * 300
+                       and k.sn <> '' and k.live_s > 0
                       where lp.login = l.id) then 'reconnected'
     else 'ok' end
     from plants.logins l where l.id = p_login

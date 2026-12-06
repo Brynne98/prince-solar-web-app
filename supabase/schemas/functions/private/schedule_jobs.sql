@@ -13,9 +13,6 @@ begin
   -- minute starts there. Every-minute jobs stay; jobs every 5 or 15 minutes, hourly or daily, don't
   -- start on a multiple of 5.
   for j in select * from (values
-    -- SOLAR-790 step 4: minutes and raw readings kept 8 days, then only their 5-minute rows (the same
-    -- number keeps the readings a day past the minutes: the minute rollup joins them)
-    ('agg-minute-rollup',    '40 4 * * *',         $c$select private.agg_minute_rollup(8)$c$),
     ('alerts',               '* * * * *',          $c$select private.alerts_minute()$c$),
     ('plant-check',          '* * * * *',          $c$select private.plant_checks()$c$),
     ('plant-now',            '* * * * *',          $c$call plants.now_due_run()$c$),
@@ -65,5 +62,7 @@ begin
   -- the names before SOLAR-681 R16: gone, so no job runs twice
   perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy',
     -- SOLAR-794: its tables went in SOLAR-790
-    'grid-off');
+    'grid-off',
+    -- SOLAR-790 plan 3b: public.agg_minute is no longer written
+    'agg-minute-rollup');
 end $function$;

@@ -643,19 +643,11 @@
   },
   "public.agg_5m": {
    "part": "history",
-   "writers": [
-    "supabase/schemas/functions/private/agg_minute_rollup.sql",
-    "supabase/schemas/functions/public/batt_sign_detect.sql"
-   ]
+   "writers": []
   },
   "public.agg_minute": {
    "part": "reading",
-   "writers": [
-    "supabase/schemas/functions/private/agg_minute_rollup.sql",
-    "supabase/schemas/functions/public/batt_sign_detect.sql",
-    "supabase/schemas/functions/public/poll_commit.sql",
-    "supabase/schemas/functions/public/q_insert_recovered.sql"
-   ]
+   "writers": []
   },
   "public.app_config": {
    "part": "system",

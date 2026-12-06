@@ -41,7 +41,7 @@ end $$;
 create function private.t659_rows(p bigint) returns void language plpgsql as $$
 declare t text;
 begin
-  foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'public.inverter_history', 'public.readings_5m',
+  foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'plants.inverter_5m', 'public.inverter_history', 'public.readings_5m',
                            'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy',
                            'private.gaps', 'plants.day_energy'] loop
     execute format('delete from %s where plant_id = $1', t) using p;
@@ -65,6 +65,12 @@ $$;
 create function pg_temp.t(p_days numeric) returns timestamptz language sql stable as $$
   select make_timestamptz(pg_temp.y(), 12, 1, 10, 0, 0, '+02') + p_days * interval '1 day'
 $$;
+-- the moved clock's raw readings (no day table reaches that far ahead): one table for the test,
+-- rolled back with it (SOLAR-790 plan 3b: a plant's history is its readings and blocks)
+do $$ begin
+  execute format('create table public.readings_billing_test partition of public.readings for values from (%s) to (%s)',
+                 extract(epoch from pg_temp.t(-400))::bigint, extract(epoch from pg_temp.t(800))::bigint);
+end $$;
 -- an unpaid plan's end (0248): the last millisecond of the local day p_days days after p
 create function pg_temp.cut(p timestamptz, p_days int default 15) returns timestamptz language sql immutable as $$
   select (((p at time zone 'Africa/Johannesburg')::date + p_days + 1)::timestamp at time zone 'Africa/Johannesburg') - interval '1 millisecond'
@@ -2191,16 +2197,21 @@ $$;
 create function pg_temp.ver(p_plant bigint) returns bigint language sql as $$
   select version from plants.plants where id = p_plant
 $$;
--- stored history for a plant, as a guarded write would leave it (the clock here is not now())
+-- stored history for a plant, as a guarded write would leave it (the clock here is not now()):
+-- an inverter's sample (SOLAR-790 plan 3b: public.agg_minute is no longer written; no day table of
+-- raw readings reaches every date asked here)
 create function pg_temp.agg(p_plant bigint, p_at timestamptz, p_guarded boolean default true) returns void language sql as $$
   select set_config('billing.guarded', case when p_guarded then 'on' else 'off' end, true);
-  insert into public.agg_minute (plant_id, ts, pv_w, source)
-  values (p_plant, extract(epoch from date_trunc('minute', p_at))::bigint, 100, 'poller')
+  insert into public.inverter_history (plant_id, sn, ts, pv_w)
+  values (p_plant, 'BT' || p_plant, extract(epoch from date_trunc('minute', p_at))::bigint, 100)
   on conflict do nothing;
   select set_config('billing.guarded', 'off', true);
 $$;
+-- the plant has history: a reading, a block or an inverter's sample
 create function pg_temp.has_agg(p_plant bigint) returns boolean language sql as $$
-  select exists (select 1 from public.agg_minute where plant_id = p_plant)
+  select exists (select 1 from public.readings where plant_id = p_plant)
+      or exists (select 1 from plants.inverter_5m where plant_id = p_plant)
+      or exists (select 1 from public.inverter_history where plant_id = p_plant)
 $$;
 -- an account's place on a plant's history import (SOLAR-686), in the old fetch's words: queued
 -- (not started), running, done, dropped (stopped, or the account left); the step it holds now
@@ -2442,19 +2453,21 @@ begin
   perform pg_temp.eq('R2 first plant queued for history', (pg_temp.fetch_row(b, pg_temp.pid(990030201))).status, 'queued');
   perform pg_temp.choose(b, pg_temp.pids('{990030202}'), pg_temp.t(0.5));      -- switched while the minute was read
   r := public.poll_commit_v2(jsonb_build_object(pg_temp.pid(990030201)::text, v), l, extract(epoch from pg_temp.t(0.5))::bigint,
-         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', pg_temp.pid(990030201), 'pv_w', 5)), '[]', '[]', null, null, pg_temp.t(0.5));
+         jsonb_build_array(jsonb_build_object('plant_id', pg_temp.pid(990030201), 'ts', extract(epoch from pg_temp.t(0.5))::bigint, 'sn', 'R2A', 'carried', false, 'pv_w', 5)),
+         '[]', '[]', '[]', '[]', null, null, pg_temp.t(0.5));
   perform pg_temp.eq('R2 poll write refused', r->>'refused', ('[' || pg_temp.pid(990030201) || ']'));
   perform pg_temp.ok('R2 nothing written', not pg_temp.has_agg(pg_temp.pid(990030201)));
-  perform pg_temp.fails('R2 recover write refused',
-    format('select public.q_insert_recovered_v2(pg_temp.pid(990030201), %s, %L, %L, %L)', v,
-           jsonb_build_array(jsonb_build_object('ts', extract(epoch from pg_temp.t(-3))::bigint, 'pv_w', 1)), 'invhistory', pg_temp.t(0.5)),
+  perform pg_temp.fails('R2 history write refused',
+    format('select public.q_insert_inverter_history_v2(pg_temp.pid(990030201), %s, %L, %L, %L)', v, 'SN1',
+           jsonb_build_array(jsonb_build_object('ts', extract(epoch from pg_temp.t(-3))::bigint, 'pv', 1)), pg_temp.t(0.5)),
     'is not read now');
   perform pg_temp.fails('R2 a write with no version is refused',
     format('select public.q_insert_inverter_history_v2(pg_temp.pid(990030202), null, %L, %L, %L)', 'SN1', '[]', pg_temp.t(0.5)), 'is not read now');
   perform pg_temp.eq('R2 switched-out request dropped', (pg_temp.fetch_row(b, pg_temp.pid(990030201))).drop_reason, 'switched_out');
   perform pg_temp.eq('R2 new plant queued', (pg_temp.fetch_row(b, pg_temp.pid(990030202))).status, 'queued');
   r := public.poll_commit_v2(jsonb_build_object(pg_temp.pid(990030202)::text, pg_temp.ver(pg_temp.pid(990030202))), l, extract(epoch from pg_temp.t(0.6))::bigint,
-         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', pg_temp.pid(990030202), 'pv_w', 5)), '[]', '[]', 'tok', 1, pg_temp.t(0.6));
+         jsonb_build_array(jsonb_build_object('plant_id', pg_temp.pid(990030202), 'ts', extract(epoch from pg_temp.t(0.6))::bigint, 'sn', 'R2B', 'carried', false, 'pv_w', 5)),
+         '[]', '[]', '[]', '[]', 'tok', 1, pg_temp.t(0.6));
   perform pg_temp.ok('R2 the plant read now is written', r->'refused' = '[]'::jsonb and pg_temp.has_agg(pg_temp.pid(990030202)));
   perform pg_temp.eq('R2 token saved', (select access_token from plants.logins where id = l), 'tok');
 end $$;
@@ -2512,14 +2525,14 @@ begin
   perform pg_temp.ok('R3 the old public.winback_return reads the new tables', (select w.user_id = uid and w.days = 3
     from public.winback_return(ref) w));
 
-  perform public.q_insert_recovered_v2(pg_temp.pid(990030301), pg_temp.ver(pg_temp.pid(990030301)),
-    jsonb_build_array(jsonb_build_object('ts', extract(epoch from date_trunc('minute', pg_temp.t(39.5)))::bigint, 'pv_w', 7)),
-    'invhistory', pg_temp.t(40));
+  perform public.q_insert_inverter_history_v2(pg_temp.pid(990030301), pg_temp.ver(pg_temp.pid(990030301)), 'SN1',
+    jsonb_build_array(jsonb_build_object('ts', extract(epoch from date_trunc('minute', pg_temp.t(39.5)))::bigint, 'pv', 7)),
+    pg_temp.t(40));
   perform pg_temp.ok('R3 new readings written', pg_temp.has_agg(pg_temp.pid(990030301)));
   perform pg_temp.eq('R3 the restart cleared the purge (phase 3 fix 20: not the readings)', (pg_temp.purged(pg_temp.pid(990030301))::text), null);
   perform pg_temp.eq('R3 a whole past day is missing for the history queue',
-    (select count(*)::text from public.agg_minute a, (select public.day_start_epoch_tz((now() at time zone 'Africa/Johannesburg')::date - 3, 'Africa/Johannesburg') as lo) b
-      where a.plant_id = pg_temp.pid(990030301) and a.ts >= b.lo and a.ts < b.lo + 86400 and a.source <> 'poller_partial'), '0');
+    (select count(*)::text from plants.inverter_5m a, (select public.day_start_epoch_tz((now() at time zone 'Africa/Johannesburg')::date - 3, 'Africa/Johannesburg') as lo) b
+      where a.plant_id = pg_temp.pid(990030301) and a.ts >= b.lo and a.ts < b.lo + 86400 and a.covered_s > 0), '0');
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -3996,7 +4009,8 @@ begin
   perform pg_temp.buy(a, 'home', 'month', pg_temp.pids('{990111201}'), pg_temp.t(0), 'AUTH_w12');
   insert into billing.plant_facts (plant, history_purged_at) values (pg_temp.pid(990111201), pg_temp.t(1)) on conflict (plant) do update set history_purged_at = excluded.history_purged_at;
   r := public.poll_commit_v2(jsonb_build_object(pg_temp.pid(990111201)::text, pg_temp.ver(pg_temp.pid(990111201))), l, extract(epoch from pg_temp.t(2))::bigint,
-         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', pg_temp.pid(990111201), 'pv_w', 5)), '[]', '[]', null, null, pg_temp.t(2));
+         jsonb_build_array(jsonb_build_object('plant_id', pg_temp.pid(990111201), 'ts', extract(epoch from pg_temp.t(2))::bigint, 'sn', 'W12', 'carried', false, 'pv_w', 5)),
+         '[]', '[]', '[]', '[]', null, null, pg_temp.t(2));
   perform pg_temp.ok('W12 written', r->>'refused' = '[]' and pg_temp.has_agg(pg_temp.pid(990111201)), r::text);
   perform pg_temp.ok('W12 no longer marked deleted', (pg_temp.purged(pg_temp.pid(990111201)) is null));
 exception when others then perform pg_temp.ok('W12 runs', false, sqlerrm);
@@ -4774,18 +4788,18 @@ begin
   perform pg_temp.eq('H20 clocks back (London, 27 Oct 2030): 1500 minutes', m::text, '1500');
   select count(*) into m from history.missing((select id from history.days where plant = p and day = '2030-03-31'), '2031-01-01');
   perform pg_temp.eq('H20 clocks forward (London, 31 Mar 2030): 1380 minutes', m::text, '1380');
-  -- H11: a complete row is never asked for; a partial one is; the last 10 minutes are the reader's
-  perform set_config('billing.guarded', 'on', true);
-  insert into public.agg_minute (plant_id, ts, pv_w, source) values
-    (p, extract(epoch from ('2030-10-27 08:00'::timestamp at time zone 'Europe/London'))::bigint, 5, 'poller'),
-    (p, extract(epoch from ('2030-10-27 08:01'::timestamp at time zone 'Europe/London'))::bigint, 5, 'poller_partial');
-  perform set_config('billing.guarded', 'off', true);
+  -- H11: a 5-minute slot with a block of any inverter (or the plant's own) is never asked for, one
+  -- with an empty block is; the last 10 minutes are the reader's (SOLAR-790 plan 3b)
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s) values
+    (p, extract(epoch from ('2030-10-27 08:00'::timestamp at time zone 'Europe/London'))::bigint, 'H11', 60, 60, 0, 0),
+    (p, extract(epoch from ('2030-10-27 08:05'::timestamp at time zone 'Europe/London'))::bigint, '', 300, 0, 0, 0),
+    (p, extract(epoch from ('2030-10-27 08:10'::timestamp at time zone 'Europe/London'))::bigint, 'H11', 0, 0, 0, 0);
   select count(*) into m from history.missing((select id from history.days where plant = p and day = '2030-10-27'), '2031-01-01');
-  perform pg_temp.eq('H11 a complete row is not asked for, a partial one is', m::text, '1499');
+  perform pg_temp.eq('H11 a slot with a block is not asked for, one with an empty block is', m::text, '1490');
   select count(*) into m from history.missing((select id from history.days where plant = p and day = '2030-10-27'),
     '2030-10-27 12:00'::timestamp at time zone 'Europe/London');
-  perform pg_temp.eq('H11 the last 10 minutes are the reader''s (noon: 13 h less 10 min, one row held)',
-    m::text, (13 * 60 - 10 - 1)::text);
+  perform pg_temp.eq('H11 the last 10 minutes are the reader''s (noon: 13 h less 10 min, two slots held)',
+    m::text, (13 * 60 - 10 - 10)::text);
 exception when others then perform pg_temp.ok('H11-H20 runs', false, sqlerrm);
 end $$;
 

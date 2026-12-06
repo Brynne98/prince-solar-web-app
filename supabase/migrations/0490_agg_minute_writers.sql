@@ -3,10 +3,28 @@
 --     plants.feed_minute, kept as long as the raw readings (private.rollup_old_days drops them):
 --     plants.blocks_build reads them there to make the feed's rest blocks, as it read agg_minute's
 --     'plantfeed' rows. The last 8 days' are copied over.
--- Going back: the functions as in the migrations before this one; plants.feed_minute can stay.
+--   the writers stop: public.poll_commit (its minute row; the gap check now reads the raw readings,
+--     past their 8 days the newest live block), the day step's minutes from the inverters' history
+--     (history.bank_minutes takes the feed's only; public.q_insert_recovered(_v2) go),
+--     private.agg_minute_rollup (and its job) and rollup_old_days' waits on it, batt_sign_detect's
+--     agg flips. poll_commit_v2 takes its plants from the readings, not p_agg (kept, not read).
+--   history coverage on blocks: a 5-minute slot is there when any inverter has a block in it, or the
+--     plant's own (sn ''): history.missing, check_queue, floor_ts, ready, progress, start;
+--     billing.has_history. An inverter's own holes stay history.block_gap's (5%).
+--   public.q_day_agg (the feed's scale) from the blocks (plants.block_slots), definer, service_role only.
+--   the readers of agg_minute owned by SOLAR-839 move to the raw readings: plants.login_word,
+--     public.email_sweep, api_health, api_overview.
+--   history_delete_run still deletes agg_minute and agg_5m: their old rows stay until plan 2 drops them.
+-- Going back: the functions as in the migrations before this one (q_day_agg's old signature,
+-- q_insert_recovered(_v2), agg_minute_rollup and its job included); plants.feed_minute can stay.
 
 begin;
 set local lock_timeout = '5s';
+
+drop function if exists public.q_day_agg(bigint, date, text, boolean);
+drop function if exists public.q_insert_recovered_v2(bigint, bigint, jsonb, text, timestamp with time zone);
+drop function if exists public.q_insert_recovered(bigint, jsonb, text);
+drop function if exists private.agg_minute_rollup(integer);
 
 create table if not exists plants.feed_minute (
   plant_id bigint not null,
@@ -637,34 +655,31 @@ CREATE OR REPLACE FUNCTION history.bank_minutes(p_id bigint, p_claim uuid, p_row
 AS $function$
 declare pl bigint := history.held('day', p_id, p_claim, p_at); n int;
 begin
-  if p_source = 'plantfeed' then
-    -- the plant feed's minutes (plant sums, + = charging): kept as long as the raw readings (SOLAR-790
-    -- plan 3b; private.rollup_old_days drops them), the input of their blocks
-    with ins as (
-      insert into plants.feed_minute as f (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc)
-      select pl, (r->>'ts')::bigint,
-             nullif(r->>'pv_w','')::integer,   nullif(r->>'load_w','')::integer,
-             nullif(r->>'batt_w','')::integer, nullif(r->>'grid_w','')::integer,
-             nullif(r->>'soc','')::integer
-        from jsonb_array_elements(p_rows) r
-      on conflict (plant_id, ts) do update
-        set pv_w = excluded.pv_w, load_w = excluded.load_w, batt_w = excluded.batt_w,
-            grid_w = excluded.grid_w, soc = excluded.soc
-      returning 1)
-    select count(*) into n from ins;
-  else
-    perform set_config('billing.guarded', 'on', true);
-    n := public.q_insert_recovered(pl, p_rows, p_source);
-    perform set_config('billing.guarded', 'off', true);
+  -- SOLAR-790 plan 3b: only the plant feed's minutes are banked (the inverters' own history goes to
+  -- their blocks, history.bank_extras and build_day); public.agg_minute is no longer written
+  if p_source is distinct from 'plantfeed' then
+    raise exception 'history.bank_minutes: unknown source %', p_source;
   end if;
-  -- a build holds the plant's locks for well under a second; the 5 s only spares a slow one a refill's retry
-  if n > 0 then perform set_config('lock_timeout', '5s', true); end if;
-  -- the plant feed's minutes are plant sums: their blocks, where no inverter's own covers them (SOLAR-790)
-  if n > 0 and p_source = 'plantfeed' then
+  -- the plant feed's minutes (plant sums, + = charging): kept as long as the raw readings
+  -- (private.rollup_old_days drops them), the input of their blocks
+  with ins as (
+    insert into plants.feed_minute as f (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc)
+    select pl, (r->>'ts')::bigint,
+           nullif(r->>'pv_w','')::integer,   nullif(r->>'load_w','')::integer,
+           nullif(r->>'batt_w','')::integer, nullif(r->>'grid_w','')::integer,
+           nullif(r->>'soc','')::integer
+      from jsonb_array_elements(p_rows) r
+    on conflict (plant_id, ts) do update
+      set pv_w = excluded.pv_w, load_w = excluded.load_w, batt_w = excluded.batt_w,
+          grid_w = excluded.grid_w, soc = excluded.soc
+    returning 1)
+  select count(*) into n from ins;
+  if n > 0 then
+    -- a build holds the plant's locks for well under a second; the 5 s only spares a slow one a refill's retry
+    perform set_config('lock_timeout', '5s', true);
+    -- the plant feed's minutes are plant sums: their blocks, where no inverter's own covers them (SOLAR-790)
     perform plants.minute_blocks(pl, (select min((r->>'ts')::bigint) from jsonb_array_elements(p_rows) r),
                                      (select max((r->>'ts')::bigint) from jsonb_array_elements(p_rows) r) + 1);
-  end if;
-  if n > 0 then
     perform plants.now_banked(pl, p_rows, p_at);
   end if;
   return n;
@@ -683,7 +698,7 @@ declare
   c record; pr record;
   est double precision; w integer; t_to bigint; n_in bigint; n_out bigint;
   p bigint; live boolean; got boolean;
-  t_key timestamptz; slow_ms integer := 0; slow_part text; busy boolean; have boolean; waits boolean;
+  t_key timestamptz; slow_ms integer := 0; slow_part text; busy boolean; have boolean;
 begin
   if not private.jobs_on() then return; end if;   -- a restored copy keeps its raw days (0339)
   if p_days is null or p_days < 1 then
@@ -725,11 +740,6 @@ begin
       continue;
     end if;
     continue when exists (select 1 from private.rollup_progress where part_oid = c.oid);
-    -- a raw day whose minutes agg_minute_rollup has not rolled up yet: it reads these raw rows to
-    -- know which inverter read a refilled minute, so leave the day until it has (SOLAR-790 step 4)
-    continue when c.parent = 'readings'
-              and exists (select 1 from public.agg_minute a
-                           where a.ts >= c.lo and a.ts < c.hi and a.plant_id is not null);
     -- rows a day: the planner's count, or the size on disk when it has none yet
     -- (pg_relation_size locks the table, so only for one not registered yet)
     est := greatest(c.reltuples, pg_relation_size(c.oid) / case when c.parent = 'readings' then 200 else 80 end, 1);
@@ -746,12 +756,6 @@ begin
     select * into pr from private.rollup_progress
      where hi <= cutoff and part_oid <> all (skip) order by lo, parent limit 1;
     exit when not found;
-    -- minutes banked into a registered raw day since (a History refill): wait for agg_minute_rollup
-    if pr.parent = 'readings' and exists (select 1 from public.agg_minute a
-                                           where a.ts >= pr.lo and a.ts < pr.hi and a.plant_id is not null) then
-      skip := skip || pr.part_oid;
-      continue;
-    end if;
 
     if pr.next_ts < pr.hi or cardinality(pr.redo) > 0 then
       -- ── a slice or a redo: the key, then the partition as registered ──
@@ -865,7 +869,6 @@ begin
       -- ── the drop: every lock without waiting, a few tries ──
       got := false;
       for i in 1..10 loop
-        waits := false;
         begin
           execute format('lock table only public.%I in access exclusive mode nowait', pr.parent);
           if not pg_try_advisory_xact_lock(8, 651) then
@@ -880,10 +883,6 @@ begin
             exception when undefined_table then
               null;
             end;
-            -- no History refill can bank a minute of this day between the check below and the drop
-            if pr.parent = 'readings' then
-              lock table public.agg_minute in share mode nowait;
-            end if;
           end if;
           if not have then
             null;   -- another run dropped it
@@ -893,9 +892,6 @@ begin
                 pr.part_name;
             end if;
             delete from private.rollup_progress where part_oid = pr.part_oid;
-          elsif pr.parent = 'readings' and exists (select 1 from public.agg_minute a
-                                                    where a.ts >= pr.lo and a.ts < pr.hi and a.plant_id is not null) then
-            waits := true;   -- a minute banked since the check above: wait for agg_minute_rollup
           elsif pr.next_ts >= pr.hi and cardinality(pr.redo) = 0 then
             execute format('drop table public.%I', pr.part_name);
             insert into private.partitions_dropped (partition_name, upper_bound, rows_dropped)
@@ -910,7 +906,6 @@ begin
         end;
         if got then
           commit;
-          if waits then skip := skip || pr.part_oid; end if;
           exit;
         end if;
         rollback;
@@ -930,15 +925,10 @@ begin
   delete from private.rollup_slow where at < now() - interval '30 days';
   commit;
 
-  -- a raw day waiting for agg_minute_rollup is not stuck: that job has its own check
-  if exists (select 1 from private.rollup_progress g where g.created_at < now() - interval '24 hours'
-              and not (g.parent = 'readings' and exists (select 1 from public.agg_minute a
-                        where a.ts >= g.lo and a.ts < g.hi and a.plant_id is not null))) then
+  if exists (select 1 from private.rollup_progress g where g.created_at < now() - interval '24 hours') then
     raise exception 'rollup_old_days: % waiting over 24 h, not yet rolled up and dropped',
       (select string_agg(g.part_name, ', ' order by g.lo, g.parent) from private.rollup_progress g
-        where g.created_at < now() - interval '24 hours'
-          and not (g.parent = 'readings' and exists (select 1 from public.agg_minute a
-                    where a.ts >= g.lo and a.ts < g.hi and a.plant_id is not null)));
+        where g.created_at < now() - interval '24 hours');
   end if;
   select part_name, ms into slow_part, slow_ms from private.rollup_slow
    where at > now() - interval '24 hours' order by ms desc limit 1;
@@ -1081,5 +1071,1077 @@ begin
   perform pg_advisory_unlock(8, 6590);
 end $procedure$;
 
+
+CREATE OR REPLACE FUNCTION public.poll_commit(p_account uuid, p_ts bigint, p_readings jsonb, p_strings jsonb, p_agg jsonb, p_meta jsonb, p_inverters jsonb, p_access text, p_expires bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_temp'
+AS $function$
+declare
+  n_readings int := 0;
+  n_strings  int := 0;
+  gaps       bigint[] := '{}';
+  plant_list     bigint[] := '{}';
+  a          record;
+  prev_ts    bigint;
+begin
+  if to_regclass('pg_temp._rd') is not null then drop table _rd; end if;
+  if to_regclass('pg_temp._st') is not null then drop table _st; end if;
+
+  create temp table _rd on commit drop as
+    select * from jsonb_populate_recordset(null::public.readings, coalesce(p_readings, '[]'::jsonb))
+     where plant_id is not null;
+  delete from public.readings r using _rd where r.ts = p_ts and r.ts = _rd.ts and r.sn = _rd.sn;
+  insert into public.readings select * from _rd on conflict do nothing;
+  select count(*) into n_readings from _rd;
+
+  create temp table _st on commit drop as
+    select * from jsonb_populate_recordset(null::public.strings, coalesce(p_strings, '[]'::jsonb))
+     where plant_id is not null;
+  -- Remember every input that has ever produced, and how many inputs each inverter
+  -- reports (0061). An input that has never produced is not wired to anything: its
+  -- all-zero row is dropped rather than stored every minute. An input that has
+  -- produced keeps every row, zeros included, so a string that dies still shows.
+  update private.meta m
+     set used_strings = (select array_agg(distinct x order by x)
+                           from unnest(m.used_strings || array(
+                             select t.no from _st t
+                              where t.sn = m.sn and private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh))) x)
+   where exists (select 1 from _st t
+                  where t.sn = m.sn and not (t.no = any(m.used_strings))
+                    and private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh));
+  update private.meta m set string_slots = c.n
+    from (select sn, count(*)::int as n from _st group by sn) c
+   where m.sn = c.sn and m.string_slots is distinct from c.n;
+  delete from _st t
+   where not private.string_live(t.volt_v, t.current_a, t.power_w, t.today_kwh)
+     and not exists (select 1 from plants.meta_info m where m.sn = t.sn and t.no = any(m.used_strings));
+  delete from public.strings s using _st where s.ts = p_ts and s.ts = _st.ts and s.sn = _st.sn and s.no = _st.no;
+  insert into public.strings select * from _st on conflict do nothing;
+  select count(*) into n_strings from _st;
+
+
+  -- SOLAR-790 plan 3b: p_agg is not read (public.agg_minute is no longer written); the plants are
+  -- those with a reading saved
+  for a in
+    select distinct r.plant_id from _rd r
+     -- plant id up: History's queue's one lock order (SOLAR-815, history.gap_queue below)
+     order by r.plant_id
+  loop
+    plant_list := plant_list || a.plant_id;
+
+    -- the plant's last minute read before this one (raw readings, 8 days); past them its newest
+    -- block's last minute, as far back as 31 days
+    select max(r.ts) into prev_ts from public.readings r
+     where r.plant_id = a.plant_id and r.ts < p_ts and r.ts >= p_ts - 8 * 86400;
+    if prev_ts is null then
+      select max(b.ts) + 240 into prev_ts from plants.inverter_5m b
+       where b.plant_id = a.plant_id and b.sn <> '' and b.covered_s > 0 and b.ts >= p_ts - 31 * 86400 and b.ts < p_ts;
+    end if;
+    if prev_ts is not null and p_ts - prev_ts > 90 then
+      insert into private.gaps (plant_id, from_ts, to_ts) values (a.plant_id, prev_ts, p_ts)
+      on conflict (plant_id, from_ts) do nothing;
+      gaps := gaps || a.plant_id;
+      -- SOLAR-378: a hole over 10 minutes is refilled by History (SOLAR-686 H11).
+      if p_ts - prev_ts > 600 then
+        perform history.gap_queue(a.plant_id, prev_ts, p_ts);
+      end if;
+    end if;
+  end loop;
+
+  perform public.meta_upsert(coalesce(p_meta, '[]'::jsonb));
+  perform public.inverters_seed(coalesce(p_inverters, '[]'::jsonb));
+  -- the newer token wins: a shard that started on an older token (it slept up to 20 s)
+  -- must not overwrite one renewed since (SOLAR-649)
+  perform plants.tokens_saved(jsonb_build_array(jsonb_build_object('account', p_account, 'access', p_access, 'expires', p_expires)));
+  -- The other logins that can see these plant_list were served this minute too.
+  perform plants.logins_served(plant_list, array[p_account]);
+
+  -- SOLAR-790: the 5-minute blocks these readings touch, from each inverter's reading before; after
+  -- the inverter list is saved, so a new plant's first minute counts all its inverters. A failed
+  -- build must not lose the minute: the nightly rebuild (plants.blocks_nightly) redoes it.
+  begin
+    -- an inverter whose hold is not learned yet (no row, or under 50 gaps and 10 minutes old), or
+    -- whose row is over 2 hours old (back after a silence the hourly job skipped), has it worked out
+    -- again first (SOLAR-790; the rest by the hourly job)
+    perform private.holds_refresh(x.plant_id)
+       from (select distinct r.plant_id from _rd r order by 1) x
+      -- the inverters in this save only: a replaced one that never reports again refreshes nothing
+      where exists (select 1 from _rd i
+                     where i.plant_id = x.plant_id
+                       and not exists (select 1 from plants.inverter_holds h
+                                        where h.plant_id = x.plant_id and h.sn = i.sn
+                                          and h.at > now() - case when h.live_n >= 50 then interval '2 hours' else interval '10 minutes' end));
+  exception when others then
+    raise warning 'holds_refresh failed: %', sqlerrm;
+  end;
+  -- each plant's blocks on their own. A plant another build holds is skipped, not waited for (the
+  -- next minute's save builds from 30 min back), so the save never runs out of time on it
+  for a in select r.plant_id, min(r.ts - 1800) as lo, max(r.ts) + 1 as hi
+             -- from 30 min back: an upload is timed by its device time up to 30 min before the read
+             -- (blocks_build), so a late one lands in a block that far back
+             from _rd r group by r.plant_id order by r.plant_id loop
+    if not pg_try_advisory_xact_lock(hashtext('plants.blocks'), hashtext(a.plant_id::text)) then
+      raise warning 'blocks_build % skipped: another build holds it', a.plant_id;
+      continue;
+    end if;
+    begin
+      perform plants.blocks_build(a.plant_id, a.lo, a.hi);
+    exception when others then
+      raise warning 'blocks_build % failed: %', a.plant_id, sqlerrm;
+    end;
+  end loop;
+
+  return jsonb_build_object(
+    'readings', n_readings,
+    'strings',  n_strings,
+    'plants',   to_jsonb(plant_list),
+    'gaps',     to_jsonb(gaps));
+end;
+$function$;
+
+
+CREATE OR REPLACE FUNCTION public.poll_commit_v2(p_versions jsonb, p_account uuid, p_ts bigint, p_readings jsonb, p_strings jsonb, p_agg jsonb, p_meta jsonb, p_inverters jsonb, p_access text, p_expires bigint, p_at timestamp with time zone DEFAULT now())
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_temp'
+AS $function$
+declare
+  ok bigint[];
+  out jsonb;
+  pl record;
+begin
+  if not billing.is_live() then
+    return public.poll_commit(p_account, p_ts, p_readings, p_strings, p_agg, p_meta, p_inverters, p_access, p_expires);
+  end if;
+  -- SOLAR-688: every save names the login it read through
+  if p_account is null then raise exception 'poll_commit_v2: no login' using errcode = '22023'; end if;
+  perform pg_advisory_xact_lock(1, hashtext(p_account::text));
+  for pl in select bp.id, (select f.history_purged_at from billing.plant_facts f where f.plant = bp.id) is not null as purged from plants.plant_info bp
+             where bp.id in (select k::bigint from jsonb_object_keys(coalesce(p_versions, '{}')) k)
+             order by bp.id loop
+    if pl.purged then
+      perform 1 from plants.plant_info where id = pl.id for no key update;
+    else
+      perform 1 from plants.plant_info where id = pl.id for share;
+    end if;
+  end loop;
+  -- R20: the database's clock, after the locks; SOLAR-688: and this login still a route to each plant
+  ok := billing.write_allowed(p_versions, greatest(p_at, clock_timestamp()), p_account);
+  -- the token is saved whatever happens to the readings: the fetch may have refreshed it
+  perform set_config('billing.guarded', 'on', true);
+  out := public.poll_commit(p_account, p_ts, billing.only_plants(p_readings, ok), billing.only_plants(p_strings, ok),
+                            billing.only_plants(p_agg, ok), billing.only_plants(p_meta, ok),
+                            -- a refused plant's inverters keep their login (SOLAR-688)
+                            (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(coalesce(p_inverters, '[]'::jsonb)) e
+                              where nullif(e->>'plant_id', '') is null or not (coalesce(p_versions, '{}') ? (e->>'plant_id'))
+                                 or (e->>'plant_id')::bigint = any (ok)),
+                            p_access, p_expires);
+  perform set_config('billing.guarded', 'off', true);
+  -- new readings on a deleted plant: it has history again, so the delete date and "History
+  -- deleted" go
+  update billing.plant_facts set history_purged_at = null
+   where history_purged_at is not null and plant = any (ok)
+     and plant in (select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_readings, '[]'::jsonb)) e);
+  -- each plant's answer, built from what was just saved (SOLAR-705), the trends left to the job.
+  -- SOLAR-771: never waits for another build of it (the job's with trends took 12-22 s at times):
+  -- the save timed out and the minute's readings were lost. Busy, the plant is due now instead: the
+  -- job's next minute builds it from all saved readings (plants.now_save keeps this due time).
+  -- The plants with a reading saved (p_agg is not read since SOLAR-790 plan 3b)
+  for pl in select distinct (e->>'plant_id')::bigint as id
+              from jsonb_array_elements(coalesce(billing.only_plants(p_readings, ok), '[]'::jsonb)) e order by 1 loop
+    if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(pl.id::text)) then
+      perform plants.now_save(pl.id, now(), false, false);
+    else
+      -- the mark never waits either: a row held by a build's last write is skipped (that build
+      -- commits at once; the next minute's save builds it again)
+      update plants.now set due_at = least(due_at, now())
+       where plant = (select x.plant from plants.now x where x.plant = pl.id for update skip locked);
+    end if;
+  end loop;
+  return out || jsonb_build_object('refused', to_jsonb(array(
+    select k::bigint from jsonb_object_keys(coalesce(p_versions, '{}')) k where k::bigint <> all (ok) order by 1)));
+end $function$;
+
+
+CREATE OR REPLACE FUNCTION history.missing(p_id bigint, p_at timestamp with time zone DEFAULT now())
+ RETURNS TABLE(ts bigint)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  with d as (select x.plant, x.day, x.import, plants.tz(x.plant) tz from history.days x where x.id = p_id),
+  b as (
+    select d.plant,
+           case when d.import is null then greatest(public.day_start_epoch_tz(d.day, d.tz), (ceil(history.floor_ts(d.plant) / 60.0) * 60)::bigint)
+                else public.day_start_epoch_tz(d.day, d.tz) end as lo,
+           least(public.day_start_epoch_tz(d.day + 1, d.tz), extract(epoch from p_at)::bigint - 600) as hi
+      from d)
+  select g from b, generate_series(b.lo, b.hi - 60, 60) g
+   where b.hi > b.lo and b.lo is not null
+     -- SOLAR-790 plan 3b: a minute is held when its 5-minute slot has a block of any inverter, or the
+     -- plant's own (sn ''): the day step fills the rest. An inverter's holes in a slot others cover are
+     -- history.block_gap's (history.check_queue)
+     and not exists (select 1 from plants.inverter_5m k where k.plant_id = b.plant and k.ts = g - g % 300 and k.covered_s > 0)
+   order by g
+$function$;
+
+
+CREATE OR REPLACE FUNCTION history.check_queue(p_at timestamp with time zone DEFAULT now(), p_budget interval DEFAULT '00:00:04'::interval)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+-- Every read plant's last 14 days: a day with a 5-minute slot no block covers, or a hole in an
+-- inverter's blocks (SOLAR-790, history.block_gap), is queued for the day step, which fills both; so is
+-- yesterday when its temperatures are missing (one call per inverter). Up to 10 minutes ago, from the
+-- plant's first block (history.floor_ts), which bounds the window: no block is older, so a quarter hour cut by it counts whole.
+-- A whole past day over 7 days old found with every slot and no block gap is remembered
+-- (history.minute_days, by its exact bounds, so a changed time zone counts again) and not checked again:
+-- its blocks go only by a history delete (which clears it too), and only gain once the raw readings'
+-- 7 days are past.
+-- SOLAR-813 (2): the days are checked one at a time, newest first per plant, each remembered as found
+-- (a day to queue is queued after the loop, SOLAR-815 below), and the check stops after p_budget: the caller's 8 s statement limit cancelled the whole
+-- pass (and so every remembered day with it) while the first run had all 14 days of every plant to
+-- check. What is left is checked by the next run. left: the days not reached (or whose row was locked).
+-- A day already queued is not checked: the day step fills it. Plants come in an order that changes every
+-- hour, so with many plants a cut run doesn't leave the same ones out every time.
+declare
+  t0 timestamptz := clock_timestamp();
+  now_ts bigint := extract(epoch from p_at)::bigint;
+  hi_all bigint := ((extract(epoch from p_at)::bigint - 600) / 60) * 60;
+  lt text := current_setting('lock_timeout'); queued int := 0; given_up int := 0; cur bigint; can_keep boolean; n_left int := 0; n_done int := 0; dd record; gap boolean; have bigint;
+  gp bigint[] := '{}'; gd date[] := '{}'; qr record; tried boolean := false;
+begin
+  -- a lock held by a day step or history.start is waited on 0.5 s at most, then that day is left for
+  -- the next run: a wait must not run the pass into the caller's 8 s limit (which loses all of it)
+  perform set_config('lock_timeout', '500ms', true);
+  for dd in
+    with pz as materialized (
+      select r.p, plants.tz(r.p) as tz, (p_at at time zone plants.tz(r.p))::date as today, history.floor_ts(r.p) as fl,
+             coalesce((select i.brand = 'mock' from plants.plant_info i where i.id = r.p), false) as mock
+        from (select distinct x.plant as p from billing.reading_routes(p_at) x) r),
+    pd as materialized (
+      select pz.p, pz.tz, pz.mock, g.d, pz.today,
+             greatest(public.day_start_epoch_tz(g.d, pz.tz), (ceil(pz.fl / 60.0) * 60)::bigint) as lo,
+             least(public.day_start_epoch_tz(g.d + 1, pz.tz), hi_all) as hi
+        from pz cross join lateral (select pz.today - x as d from generate_series(0, 13) x) g
+       where pz.fl is not null),
+    todo as materialized (
+      select pd.* from pd
+       where pd.hi > pd.lo and not exists (select 1 from history.minute_days m where m.plant_id = pd.p and m.day_start = pd.lo and m.day_end = pd.hi)
+         -- a day already queued is not checked again: the day step fills it
+         and not exists (select 1 from history.days q where q.plant = pd.p and q.day = pd.d and q.kind = 'minutes' and q.status = 'queued'))
+    select todo.p, todo.d, todo.lo, todo.hi,
+           -- a whole past day (not cut by the first minute or by now)
+           todo.lo = public.day_start_epoch_tz(todo.d, todo.tz) and todo.hi = public.day_start_epoch_tz(todo.d + 1, todo.tz)
+           -- and out of the raw readings' 7 days, where a rebuild may only add to its blocks (plants.blocks_build):
+           -- inside them a rebuild can shorten them (a changed hold), so the day is checked again each run
+           and todo.hi <= now_ts - 7 * 86400 as whole,
+           todo.d = todo.today - 1 as yday
+      from todo
+     -- real plants before test (mock) plants (SOLAR-832: at 04:06 on 6 Dec the four test plants came first
+     -- and no real plant was reached); then plants in an order that changes every hour, so with many plants
+     -- a cut run never leaves the same ones out each time; newest day first per plant
+     order by todo.mock, md5(todo.p::text || ':' || (now_ts / 3600)::text), todo.p, todo.d desc
+  loop
+    -- at least one day a run, so a slow start never stops all progress
+    if n_done > 0 and clock_timestamp() - t0 > p_budget then n_left := n_left + 1; continue; end if;
+    n_done := n_done + 1;
+    -- a day step building this plant's blocks (history.build_day) clears its marks when done: a mark
+    -- judged on the old blocks must not land after that, so a plant being built is not marked this run
+    if cur is distinct from dd.p then
+      cur := dd.p;
+      can_keep := pg_try_advisory_xact_lock(hashtext('history.minute_days'), hashtext(dd.p::text));
+    end if;
+    -- the day's 5-minute slots with a block of any inverter, or the plant's own (SOLAR-790 plan 3b;
+    -- an inverter's holes in a slot others cover are history.block_gap's). Every zone's day starts
+    -- on a quarter hour; a quarter hour cut by the first block or by 10 minutes ago counts whole. One
+    -- index range a day, inside the budget
+    select count(distinct k.ts) into have from plants.inverter_5m k
+     where k.plant_id = dd.p and k.ts >= dd.lo - dd.lo % 900 and k.ts < (dd.hi + 899) / 900 * 900 and k.covered_s > 0;
+    gap := have < (dd.hi - dd.lo) / 300 or history.block_gap(dd.p, dd.d, p_at)
+           -- yesterday's temperatures: the same day step brings them (one call per inverter, SOLAR-790)
+           or (dd.yday and not history.has_extras(dd.p, dd.d));
+    if gap then
+      -- queued after the loop, in the one lock order (below)
+      gp := gp || dd.p; gd := gd || dd.d;
+    elsif dd.whole and can_keep then
+      insert into history.minute_days (plant_id, day_start, day_end) values (dd.p, dd.lo, dd.hi) on conflict do nothing;
+    end if;
+  end loop;
+  -- SOLAR-815: the queue's rows are locked in one order by every writer: plant id up, then newest day
+  -- first (history.start, history.gap_queue, billing.request_history), so two writers never each hold
+  -- a row the other waits on. The days found above (in the hourly plant order) are queued here, and the
+  -- days that left the 14-day window are given up, in that order. A row still locked after 0.5 s
+  -- (queueing) or 0.1 s (giving up) is left for the next run, as is all of it past the budget + 2 s.
+  for qr in
+    select u.p, u.d, null::bigint as id from unnest(gp, gd) u(p, d)
+    union all
+    select x.plant, x.day, x.id from history.days x
+     where clock_timestamp() - t0 < p_budget + interval '1 s'
+       and x.status = 'queued' and x.why in ('gap', 'check')
+       and x.day < (p_at at time zone plants.tz(x.plant))::date - 13
+       and (x.claimed_until is null or x.claimed_until <= p_at)
+     order by 1, 2 desc
+  loop
+    -- the first day found is always tried, so a slow check never stops all progress
+    if clock_timestamp() - t0 > p_budget + interval '2 s' and not (qr.id is null and not tried) then
+      if qr.id is null then n_left := n_left + 1; end if;
+      continue;
+    end if;
+    begin
+      if qr.id is null then
+        tried := true;
+        perform set_config('lock_timeout', '500ms', true);
+        insert into history.days (plant, day, kind, why, due_at) values (qr.p, qr.d, 'minutes', 'check', p_at)
+        on conflict (plant, day, kind) where status = 'queued' do nothing;
+        queued := queued + 1;
+      else
+        perform set_config('lock_timeout', '100ms', true);
+        update history.days x set status = 'given_up', note = 'left the 14-day window', closed_at = p_at,
+                                  claim = null, claimed_until = null
+         where x.id = qr.id and x.status = 'queued' and x.why in ('gap', 'check') and (x.claimed_until is null or x.claimed_until <= p_at);
+        if found then given_up := given_up + 1; end if;
+      end if;
+    exception when lock_not_available then
+      if qr.id is null then n_left := n_left + 1; end if;
+    end;
+  end loop;
+  -- house-keeping only while time is left (a run cut by its budget leaves it to the next), each lock
+  -- waited on 0.1 s at most: past the 8 s limit the whole run is lost
+  perform set_config('lock_timeout', '100ms', true);
+  if clock_timestamp() - t0 < p_budget + interval '1 s' then
+  begin
+    -- out of the 14 days
+    delete from history.minute_days m where m.day_end < now_ts - 15 * 86400;
+    perform history.clean(p_at);
+  exception when lock_not_available then null;
+  end;
+  end if;
+  perform set_config('lock_timeout', lt, true);
+  return jsonb_build_object('minute_days', queued, 'given_up', given_up, 'left', n_left);
+end $function$;
+
+
+CREATE OR REPLACE FUNCTION history.floor_ts(p_plant bigint)
+ RETURNS bigint
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- the plant's first block with time in it, any inverter's or the plant's own (SOLAR-790 plan 3b)
+  select least((select min(k.ts) from plants.inverter_5m k where k.plant_id = p_plant and k.covered_s > 0),
+               (select public.day_start_epoch_tz(min(i.floor_day), plants.tz(p_plant))
+                  from history.imports i where i.plant = p_plant and i.status <> 'stopped'))
+$function$;
+
+
+CREATE OR REPLACE FUNCTION history.ready(p_plant bigint)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- a plant read before: a block with time in it (SOLAR-790 plan 3b)
+  select exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'done')
+      or (not exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
+          and exists (select 1 from plants.inverter_5m k where k.plant_id = p_plant and k.covered_s > 0))
+$function$;
+
+
+CREATE OR REPLACE FUNCTION history.progress(p_plant bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  with i as (select x.* from history.imports x where x.plant = p_plant and x.status = 'open'),
+  q as (select d.kind, count(*) as total, count(*) filter (where d.status = 'queued') as todo,
+               max(d.day) filter (where d.status = 'queued') as top
+          from history.days d join i on d.import = i.id group by d.kind),
+  s as (select public.today_tz(plants.tz(p_plant)) as today, plants.tz(p_plant) as tz)
+  select jsonb_build_object(
+    'fetching', exists (select 1 from i),
+    'percent', case when exists (select 1 from i)
+                    then floor(100.0 * coalesce(sum(q.total - q.todo), 0) / greatest(coalesce(sum(q.total), 0), 1))::int end,
+    'floor', (select i.floor_day from i),
+    'minutesTo', (select q.top from q where q.kind = 'minutes'),
+    -- the day step brings a day's temperatures with its minutes (SOLAR-790)
+    'extrasTo', (select q.top from q where q.kind = 'minutes'),
+    'days', case when exists (select 1 from i) then
+              (select count(*) from s, generate_series(0, history.days_back() - 1) g(n)
+                -- a day with a block with time in it (SOLAR-790 plan 3b)
+                where exists (select 1 from plants.inverter_5m k
+                               where k.plant_id = p_plant and k.covered_s > 0
+                                 and k.ts >= public.day_start_epoch_tz(s.today - g.n, s.tz)
+                                 and k.ts <  public.day_start_epoch_tz(s.today - g.n + 1, s.tz)))
+            else history.days_back() end,
+    'window', history.days_back())
+  from q
+$function$;
+
+
+CREATE OR REPLACE FUNCTION history.start(p_plant bigint, p_account uuid, p_reason text, p_pace_s integer DEFAULT 0, p_fetch_no integer DEFAULT 0, p_at timestamp with time zone DEFAULT now())
+ RETURNS bigint
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  accs uuid[];
+  imp bigint;
+  tz text := plants.tz(p_plant);
+  top date;
+  n int := history.days_back();
+  gone timestamptz;
+  want text[];
+begin
+  if p_reason not in ('link', 'restart', 'switch') then
+    raise exception 'history.start: unknown reason %', p_reason;
+  end if;
+  if private.history_deleting(p_plant) then return null; end if;
+  if p_account is null then
+    accs := array(select distinct r.account from billing.reading_routes(p_at) r where r.plant = p_plant order by 1);
+  elsif billing.holds_plant(p_account, p_plant, p_at) then
+    accs := array[p_account];
+  end if;
+  if coalesce(cardinality(accs), 0) = 0 then return null; end if;
+  top := (p_at at time zone tz)::date - 1;
+
+  select i.id into imp from history.imports i where i.plant = p_plant and i.status = 'open' for update;
+  if imp is null then
+    -- the kWh totals back to the first year (H2), queued whether or not a day is left below
+    insert into history.totals as t (plant, full_sweep, due_at) values (p_plant, true, p_at)
+    on conflict (plant) do update set full_sweep = true, due_at = least(t.due_at, excluded.due_at);
+    -- a day already fetched in full is not asked for again (SOLAR-780): a second account turning
+    -- the plant on found every day there and fetched all 60 anew. Only an import's done row
+    -- counts: it asked for the whole day (history.missing); a gap or check row may have asked for
+    -- part of it. Done rows live 7 days (history.clean); one closed before the plant's history
+    -- was last deleted does not count, nor a day that holds no reading (the cloud may have had
+    -- none then and send it later). Nothing left to fetch: no import, so no "Loading history".
+    gone := (select max(l.at) from private.history_delete_log l where l.plant_id = p_plant);
+    want := array(select (top - g)::text || ':' || x.k
+                    from generate_series(0, n - 1) g cross join (values ('minutes')) x(k)
+                   where not exists (select 1 from history.days d
+                                      where d.plant = p_plant and d.day = top - g and d.kind = x.k
+                                        and d.status = 'done' and not d.grid_only and d.import is not null
+                                        and d.closed_at > coalesce(gone, '-infinity'))
+                     -- (or with no block with time in it: SOLAR-790 plan 3b)
+                     or not exists (select 1 from plants.inverter_5m k
+                                     where k.plant_id = p_plant and k.covered_s > 0
+                                       and k.ts >= public.day_start_epoch_tz(top - g, tz)
+                                       and k.ts <  public.day_start_epoch_tz(top - g + 1, tz)));
+    if cardinality(want) = 0 then return null; end if;
+    insert into history.imports (plant, reason, requested_at, floor_day, top_day)
+    values (p_plant, p_reason, p_at, top - (n - 1), top) returning id into imp;
+    -- newest first (H5): the walk orders by day; a gap or check row already open joins the import
+    insert into history.days as d (plant, import, day, kind, why, due_at)
+    select p_plant, imp, split_part(w, ':', 1)::date, split_part(w, ':', 2), 'import', p_at
+      from unnest(want) w
+     -- newest day first, the queue's one lock order (SOLAR-815, history.check_queue)
+     order by split_part(w, ':', 1)::date desc
+    on conflict (plant, day, kind) where status = 'queued'
+    do update set import = excluded.import, why = 'import', grid_only = false;
+  end if;
+  insert into history.import_accounts as a (import, account, reason, pace_s, fetch_no, requested_at)
+  select imp, x, p_reason, greatest(coalesce(p_pace_s, 0), 0), coalesce(p_fetch_no, 0), p_at from unnest(accs) x
+  on conflict (import, account) do update
+     set reason = excluded.reason, pace_s = excluded.pace_s, fetch_no = excluded.fetch_no,
+         requested_at = excluded.requested_at, left_at = null;
+  -- the fastest account on it sets the pace (H3): one at full speed brings the next step in now
+  if coalesce(p_pace_s, 0) = 0 then
+    update history.imports set next_at = least(next_at, p_at) where id = imp and started_at is not null;
+  end if;
+  return imp;
+end $function$;
+
+
+CREATE OR REPLACE FUNCTION billing.has_history(p_plant bigint)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+begin
+  if p_plant is null then return false; end if;
+  -- the tables keyed on the plant first; readings last, a probe of each day table (SOLAR-745)
+  -- (the blocks: SOLAR-790 plan 3b; the plant's old minutes became blocks)
+  if exists (select 1 from plants.inverter_5m where plant_id = p_plant)
+     or exists (select 1 from public.plant_energy where plant_id = p_plant)
+     or exists (select 1 from public.inverter_history where plant_id = p_plant) then
+    return true;
+  end if;
+  return plants.has_reading(p_plant);
+end $function$;
+
+
+CREATE OR REPLACE FUNCTION public.q_day_agg(p_plant bigint, p_day date, p_source text DEFAULT NULL::text)
+ RETURNS TABLE(hm text, pv_w numeric, load_w numeric, batt_w numeric, grid_w numeric, soc numeric)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- a day's 5-minute slots from the blocks (plants.block_slots; SOLAR-790 plan 3b), battery + = charging:
+  -- the history day step scales the plant feed against them. p_source 'poller': only the slots read
+  -- live (in part), not those of the brand's history alone.
+  -- The plant's day: 23 h at a clock change; a 25 h day keeps its first 24 (SOLAR-794)
+  with z as (select plants.tz(p_plant) as tz),
+  b as (select z.tz, x.lo, least(public.day_start_epoch_tz(p_day + 1, z.tz), x.lo + 86400) as hi
+          from z, lateral (select public.day_start_epoch_tz(p_day, z.tz) as lo) x)
+  select to_char(public.local_ts_tz(s.ts, b.tz), 'HH24:MI'),
+         round(s.pv_w::numeric), round(s.load_w::numeric), round(s.batt_w::numeric),
+         round(s.grid_w::numeric), round(s.soc::numeric)
+    from b, plants.block_slots(p_plant, b.lo, b.hi) s
+   where p_source is distinct from 'poller' or not s.est
+   order by s.ts
+$function$;
+
+
+CREATE OR REPLACE FUNCTION public.batt_sign_detect(p_plant bigint, p_default text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare
+  cur      record;
+  votes_c  int;
+  votes_d  int;
+  detected text;
+  used     text;
+  since    bigint;
+  n_read   int := 0;
+  n_r5     int := 0;
+begin
+  -- the nightly rollup is working: decide on a later poll (SOLAR-651). First, before
+  -- the vote reads readings, so this never waits for the key holding a table lock.
+  if not pg_try_advisory_xact_lock_shared(8, 651) then
+    return jsonb_build_object('plant', p_plant, 'skipped', 'rollup busy');
+  end if;
+  select batt_positive_means, batt_sign_source, batt_sign_updated_at into cur
+    from public.plant_config where plant_id = p_plant;
+  if cur.batt_sign_source = 'user' then
+    return jsonb_build_object('plant', p_plant, 'skipped', 'user override');
+  end if;
+
+  -- Half an hour apart, same inverter, real (not carried) rows, battery working
+  -- hard enough that SoC must move a whole percent, and power keeping one sign
+  -- for the whole window. (A 26 kWh pack at 900 W moves ~0.6 %/10 min, which an
+  -- integer SoC cannot show; 30 min is the shortest window that always can.)
+  -- By time, not by row: a 5-minute uploader has a real row every ~5 min, so the row 30 back
+  -- was ~150 min back and never voted (SOLAR-786). The earlier row: the newest 28-35 min back;
+  -- the power's sign must not change from that row on (k counts each inverter's sign changes),
+  -- and the span needs 3 real rows with no gap over the inverter's hold after that row (hold_s;
+  -- loggers upload every 1, 2, 5, 10 minutes or other; g counts each inverter's gaps over its hold,
+  -- so a gap before the earlier row doesn't count), so samples with an unseen stretch between them
+  -- don't vote.
+  with r0 as (
+    select sn, ts, batt_soc, batt_power_w,
+           sign(batt_power_w) is distinct from lag(sign(batt_power_w)) over (partition by sn order by ts) as ch,
+           ts - lag(ts) over (partition by sn order by ts) as gap
+      from public.readings
+     where plant_id = p_plant
+       and ts > extract(epoch from now())::bigint - 86400
+       and not carried
+       and batt_soc between 1 and 100
+       and batt_power_w is not null
+  ),
+  pace as (select u.sn, u.hold_s as hold from private.hold_s(p_plant, extract(epoch from now())::bigint, 'live') u),
+  r1 as (
+    select r0.sn, r0.ts, r0.batt_soc, r0.batt_power_w,
+           count(*) filter (where r0.ch) over (partition by r0.sn order by r0.ts rows unbounded preceding) as k,
+           count(*) filter (where r0.gap > coalesce(p.hold, 360)) over (partition by r0.sn order by r0.ts rows unbounded preceding) as g
+      from r0 left join pace p on p.sn = r0.sn
+  ),
+  r as (
+    select sn, ts, batt_soc, batt_power_w, k, g,
+           last_value(batt_soc) over b as soc0,
+           last_value(ts)       over b as ts0,
+           last_value(k)        over b as k0,
+           last_value(g)        over b as g0,
+           count(*)             over w as n_span
+      from r1
+    window b as (partition by sn order by ts range between 2100 preceding and 1700 preceding),
+           w as (partition by sn order by ts range between 2100 preceding and current row)
+  ),
+  v as (
+    select case when batt_power_w > 0 and batt_soc > soc0 then 'charging'
+                when batt_power_w < 0 and batt_soc < soc0 then 'charging'
+                when batt_power_w > 0 and batt_soc < soc0 then 'discharging'
+                when batt_power_w < 0 and batt_soc > soc0 then 'discharging' end as vote
+      from r
+     where ts0 is not null and ts - ts0 between 1700 and 2100
+       and abs(batt_power_w) >= 200 and k = k0 and n_span >= 3 and g = g0
+       and abs(batt_soc - soc0) >= 1
+  )
+  select count(*) filter (where vote = 'charging'), count(*) filter (where vote = 'discharging')
+    into votes_c, votes_d from v where vote is not null;
+
+  if votes_c + votes_d < 6 then
+    return jsonb_build_object('plant', p_plant, 'votes', jsonb_build_object('charging', votes_c, 'discharging', votes_d), 'decided', false);
+  end if;
+  if votes_c >= 9 * votes_d then detected := 'charging';
+  elsif votes_d >= 9 * votes_c then detected := 'discharging';
+  else
+    return jsonb_build_object('plant', p_plant, 'votes', jsonb_build_object('charging', votes_c, 'discharging', votes_d), 'decided', false, 'reason', 'split');
+  end if;
+
+  -- What the poller has been assuming for rows since the last decision.
+  used := coalesce(cur.batt_positive_means, p_default);
+  since := coalesce(extract(epoch from cur.batt_sign_updated_at)::bigint, 0);
+
+  if detected is distinct from used then
+    update public.readings set batt_w = -batt_w
+     where plant_id = p_plant and ts >= since and batt_w is not null;
+    get diagnostics n_read = row_count;
+    -- raw days the rollup already started hold 5-minute rows of the old sign: redo this plant
+    update private.rollup_progress
+       set redo = array(select distinct unnest(redo || p_plant))
+     where parent = 'readings' and next_ts > lo and since < hi;
+    -- (public.agg_minute and agg_5m are no longer written or read: SOLAR-790 plan 3b)
+    -- days already rolled up, raw rows gone, hold the old sign too (SOLAR-786): their 5-minute
+    -- rows turn round. Only a slot with no raw row left: a day still raw is redone above.
+    update public.readings_5m f
+       set batt_w_avg = -f.batt_w_avg, batt_w_min = -f.batt_w_max, batt_w_max = -f.batt_w_min,
+           batt_pos_w_avg = f.batt_neg_w_avg, batt_neg_w_avg = f.batt_pos_w_avg
+     where f.plant_id = p_plant and f.ts >= since
+       and not exists (select 1 from public.readings x
+                        where x.plant_id = p_plant and x.sn = f.sn and x.ts >= f.ts and x.ts < f.ts + 300);
+    get diagnostics n_r5 = row_count;
+  end if;
+
+  update public.plant_config
+     set batt_positive_means = detected, batt_sign_source = 'detected', batt_sign_updated_at = now()
+   where plant_id = p_plant;
+
+  return jsonb_build_object('plant', p_plant, 'detected', detected, 'was', used,
+                            'votes', jsonb_build_object('charging', votes_c, 'discharging', votes_d),
+                            'flipped', jsonb_build_object('readings', n_read, 'readings_5m', n_r5),
+                            'decided', true);
+end $function$;
+
+
+CREATE OR REPLACE FUNCTION private.schedule_jobs()
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_temp'
+AS $function$
+declare j record;
+begin
+  -- pg_cron keys a job by name and user: run as anyone else, every job would be made twice
+  if current_user <> 'postgres' then
+    raise exception 'run private.schedule_jobs() as postgres, not %', current_user using errcode = '42501';
+  end if;
+  -- Off :00 and :30 (SOLAR-711): the edge platform is crowded at round minutes, and the reader's
+  -- minute starts there. Every-minute jobs stay; jobs every 5 or 15 minutes, hourly or daily, don't
+  -- start on a multiple of 5.
+  for j in select * from (values
+    ('alerts',               '* * * * *',          $c$select private.alerts_minute()$c$),
+    ('plant-check',          '* * * * *',          $c$select private.plant_checks()$c$),
+    ('plant-now',            '* * * * *',          $c$call plants.now_due_run()$c$),
+    ('plant-sync',           '* * * * *',          $c$select private.call_fn('plant-jobs', '{"task":"sync"}', 55000)$c$),
+    ('temps',                '* * * * *',          $c$select private.call_fn('history', '{"task":"temps"}', 55000)$c$),
+    ('billing-delete',       '4-59/5 * * * *',     $c$select billing.delete_due()$c$),
+    -- every 3 minutes, 04:01-05:58 UTC (40 calls; was 24 every 5): at 5-10 s a charge one call starts
+    -- about 175, so 5,000 due renewals fit one window. 3 minutes, not 2: a call ends inside 150 s, so
+    -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
+    ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
+    -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
+    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000)$c$),
+    ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
+    ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
+    ('history-check',        '6 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
+    -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)
+    ('day-energy',           '2-27/5,32-57/5 * * * *', $c$select plants.day_energy_run(300)$c$),
+    -- hourly; each plant queued once a local day after 00:10 (history.totals_queue)
+    ('history-totals',       '11 * * * *',         $c$select history.totals_queue()$c$),
+    ('history-trim',         '20 3 * * *',         $c$select private.call_fn('history', '{"task":"trim"}', 150000)$c$),
+    ('history-delete',       '* * * * *',          $c$call private.history_delete_run()$c$),
+    ('history-delete-slow',  '7-59/15 * * * *',    $c$call private.history_delete_check()$c$),
+    -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
+    ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
+    ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
+    ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
+    ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000)$c$),
+    ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 7)$c$),
+    -- SOLAR-757: error reports over 364 days
+    ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),
+    -- SOLAR-794: old rows past their keep
+    ('retention-trim',       '53 4 * * *',         $c$call private.retention_trim()$c$),
+    -- SOLAR-712: the admin page's numbers; off the other five-minute jobs' minutes
+    ('admin-snapshot',       '3-58/5 * * * *',     $c$select private.admin_snapshot_take()$c$),
+    -- SOLAR-768: names on links never used, 90 days after their end
+    ('plan-link-names',     '51 4 * * *',         $c$select billing.plan_link_names_trim()$c$),
+    -- SOLAR-790: each plant's inverter caps and its last two days of blocks, rebuilt from raw
+    ('blocks-nightly',       '23-59 3 * * *',      $c$call plants.blocks_nightly(true)$c$),
+    -- each inverter's hold, worked out once an hour for every reader (SOLAR-790)
+    ('holds-hourly',         '47 * * * *',         $c$call private.holds_refresh_all()$c$),
+    ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(8)$c$),
+    -- the next minute's calls at 50 s, ahead of the round-minute crowd (SOLAR-711)
+    ('reader',               '* * * * *',          $c$call private.reader_call_minute()$c$)
+  ) t(name, sched, cmd) loop
+    perform cron.schedule(j.name, j.sched, j.cmd);   -- by name: an existing job is updated in place
+  end loop;
+  -- the names before SOLAR-681 R16: gone, so no job runs twice
+  perform cron.unschedule(jobname) from cron.job where jobname in ('sunsynk-poll', 'sunsynk-recover', 'sunsynk-plant-energy',
+    -- SOLAR-794: its tables went in SOLAR-790
+    'grid-off',
+    -- SOLAR-790 plan 3b: public.agg_minute is no longer written
+    'agg-minute-rollup');
+end $function$;
+
+
+CREATE OR REPLACE FUNCTION plants.login_word(p_login uuid, p_at timestamp with time zone DEFAULT now())
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- R4: ok | needs_reconnect | not_answering (10 min, as the brand-down alert) | couldnt_refresh
+  -- (our side) | reconnected (until the first good reading); null for a removed login
+  select case
+    when l.status = 'disabled' then null
+    when l.status = 'needs_reconnect' then 'needs_reconnect'
+    when l.last_try = 'vendor' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '10 minutes' then 'not_answering'
+    when l.last_try = 'ours' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '3 minutes' then 'couldnt_refresh'
+    when l.reconnected_at is not null
+     -- a minute read since (the raw readings, SOLAR-790 plan 3b)
+     and not exists (select 1 from plants.login_plants lp join public.readings r
+                        on r.plant_id = lp.plant and r.ts >= extract(epoch from l.reconnected_at)::bigint
+                      where lp.login = l.id)
+     -- past the raw readings' 8 days: an inverter's block read live, wholly after the reconnect
+     and not exists (select 1 from plants.login_plants lp join plants.inverter_5m k
+                        on k.plant_id = lp.plant and k.ts >= (extract(epoch from l.reconnected_at)::bigint + 299) / 300 * 300
+                       and k.sn <> '' and k.live_s > 0
+                      where lp.login = l.id) then 'reconnected'
+    else 'ok' end
+    from plants.logins l where l.id = p_login
+$function$;
+
+
+CREATE OR REPLACE FUNCTION public.email_sweep()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare
+  now_s bigint := extract(epoch from now())::bigint;
+  b plants.brand_state;
+  tried int;
+  failing int;
+  t_all int := 0;
+  f_all int := 0;
+  down boolean;
+  r record;
+  n_stale int := 0;
+  n_rep int := 0;
+  rd_plant bigint[]; rd_at bigint[];
+begin
+  -- Each brand's cloud on its own (R17): one brand's outage never mutes another's alerts. A
+  -- login counts when poll tried it in the last 10 minutes; it is failing when its last try
+  -- was the brand's fault two rounds in a row (vendor_n; SOLAR-727, was nothing good for 10 min).
+  -- Down: over half failing, and at least 3 of them, or all of them when fewer than 3 were
+  -- tried (0119). Back on the first run it is not down (SOLAR-727, was 15 min). Outage ids come from one sequence, so mail keys never meet across brands.
+  for b in select * from plants.brand_state order by brand for update loop
+    select count(*) filter (where a.last_try_at > now() - interval '10 minutes'),
+           count(*) filter (where a.last_try_at > now() - interval '3 minutes' and a.last_try = 'vendor'
+                              and a.vendor_n >= 2)
+      into tried, failing
+      from plants.login_info a where a.status = 'ok' and a.brand = b.brand;
+    t_all := t_all + tried; f_all := f_all + failing;
+    down := failing >= least(3, tried) and failing > 0 and failing * 2 > tried;
+
+    if down and not b.down then
+      b.down := true; b.outage_id := nextval('plants.outage_id_seq'); b.clear_since := null;
+      b.down_since := (select extract(epoch from min(coalesce(a.last_ok_at, a.linked_at)))::bigint
+                         from plants.login_info a
+                        where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor'
+                          and a.last_try_at > now() - interval '3 minutes'
+                          and a.vendor_n >= 2);
+    elsif down then
+      b.clear_since := null;
+    elsif b.down then
+      b.clear_since := coalesce(b.clear_since, now());
+      if b.clear_since <= now() then                -- SOLAR-727: back at once (was 15 min)
+        -- Back: everyone told it was down hears it is back.
+        insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority)
+        select q.user_id, q.plant_id, 'brand_back', 'brand_back:' || b.outage_id, q.key,
+               jsonb_build_object('since', b.down_since, 'at', extract(epoch from b.clear_since)::bigint, 'brand', b.brand), 0
+          from public.email_queue q
+         where q.key = 'brand_down:' || b.outage_id
+        on conflict do nothing;
+        b.down := false; b.up_at := now(); b.clear_since := null;
+      end if;
+    end if;
+    if b.down then
+      -- Users on a failing login; one email each, about their first plant on it.
+      -- Run every minute of the outage, so a login that fails later is told too.
+      insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+      select distinct on (pu.user_id) pu.user_id, pu.plant_id, 'brand_down', 'brand_down:' || b.outage_id,
+             jsonb_build_object('since', b.down_since, 'brand', b.brand), 0
+        from plants.login_info a join plants.user_plants pu on pu.account_id = a.id
+       where a.status = 'ok' and a.brand = b.brand and a.last_try = 'vendor' and a.last_try_at > now() - interval '3 minutes'
+         and a.vendor_n >= 2
+         and private.plant_live(pu.user_id, pu.plant_id)                          -- 0256
+       order by pu.user_id, pu.linked_at
+      on conflict do nothing;
+    end if;
+    update plants.brand_state set down = b.down, outage_id = b.outage_id, down_since = b.down_since,
+           up_at = b.up_at, clear_since = b.clear_since
+     where brand = b.brand;
+  end loop;
+
+  -- 1A (SOLAR-682): "reconnected" once the first plant on the login reads again: its first
+  -- reader minute at or after the reconnect, when the app's "Reconnected" ends (plants.login_word).
+  -- It names the login and that plant; a login with no plant sends it at once. Everyone told
+  -- "stopped" hears it once: it pairs with each plant's newest "stopped" not yet answered, however
+  -- many deaths came between (a quick fail again, a copy's own death), and is one per login as that
+  -- was ('one email per login'). "since": the login's last reader minute before the reconnect, else
+  -- that "stopped"'s death's last good reading (R28). Run only when a login came back: plpgsql plans
+  -- a statement on its first run, so a sweep with none plans (and locks) no readings part.
+  if exists (select 1 from plants.logins_back(now() - interval '7 days')) then
+  insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, status, last_error)
+  select l.user_id, d.plant_id, 'relinked',
+         'relinked:' || l.login || ':' || coalesce(d.plant_id::text, '-') || ':' || extract(epoch from l.reconnected_at)::bigint, d.key,
+         jsonb_build_object('account', l.login, 'login', l.username, 'plant', rd.name,
+                            'since', coalesce(lr.ts, extract(epoch from (plants.last_death(l.login, d.created_at)).last_ok_at)::bigint,
+                                              (d.data->>'since')::bigint),
+                            'at', coalesce(rd.ts, extract(epoch from l.reconnected_at)::bigint), 'plants', d.data->'plants'), 0,
+         case when d.status = 'skipped' then 'skipped' else 'queued' end,
+         case when d.status = 'skipped' then 'one email per login' end
+    from plants.logins_back(now() - interval '7 days') l
+    cross join lateral (
+      select z.* from (
+        select distinct on (q.plant_id) q.* from public.email_queue q
+         where q.user_id = l.user_id and q.kind = 'needs_relink' and q.data->>'account' = l.login::text
+           -- a plant still on the login; the no-plant "stopped" only while the login has none
+           and case when q.plant_id is null
+                    then not exists (select 1 from plants.user_plants pu where pu.user_id = l.user_id and pu.account_id = l.login)
+                    else exists (select 1 from plants.user_plants pu
+                                  where pu.user_id = l.user_id and pu.plant_id = q.plant_id and pu.account_id = l.login) end
+           -- one the owner got or still may get: never one dropped at send
+           and not exists (select 1 from msg.outbox o where o.event_id = q.id and o.channel = 'email' and o.status in ('dropped', 'failed'))
+         order by q.plant_id, q.id desc) z
+       where not exists (select 1 from public.email_queue x where x.user_id = l.user_id and x.pair_key = z.key)) d
+    -- the first minute read after the reconnect, and the last before it: the raw readings (SOLAR-790
+    -- plan 3b) of the last day only, so a sweep never plans over (and locks) older day tables
+    -- (SOLAR-774). The sweep runs every minute: a reconnect's first reading is found the minute it
+    -- lands; a login dead over a day takes its death's last good reading as "since"
+    left join lateral (select x.ts, coalesce(pu.plant_name, 'Plant ' || pu.plant_id) name
+                         from plants.user_plants pu
+                         join public.readings x on x.plant_id = pu.plant_id and x.ts >= extract(epoch from l.reconnected_at)::bigint
+                                                 and x.ts > now_s - 86400
+                        where pu.account_id = l.login and pu.user_id = l.user_id
+                        order by x.ts limit 1) rd on true
+    left join lateral (select max(m.ts) ts
+                         from plants.user_plants pu
+                         cross join lateral (select x.ts from public.readings x
+                                              where x.plant_id = pu.plant_id and x.ts < extract(epoch from l.reconnected_at)::bigint
+                                                and x.ts > now_s - 86400
+                                              order by x.ts desc limit 1) m
+                        where pu.account_id = l.login and pu.user_id = l.user_id) lr on true
+   where (rd.ts is not null or d.plant_id is null)
+  on conflict do nothing;
+  end if;
+
+  -- No readings (SOLAR-772): 60 minutes with no newer upload saved (plants.quiet, SOLAR-806), for the plant or one inverter,
+  -- the same for every upload pace. The 60 end at the last finished minute, never this run's clock:
+  -- the plant's last alert step (stepped_ts), or the last good try of the login that reads it, one
+  -- minute back as the mark can land in the next (a plant whose loggers answer without an upload
+  -- time saves no row, so its step stops). The saved readings themselves are asked, so one whose step
+  -- has not run counts. Only while the brand answers that login (poll_jobs_v2's pick), not during
+  -- an outage of the brand (that has its own message), nor for 60 minutes after one or after the
+  -- plant started again (0174).
+  begin
+    -- The reading logins are looked up only when a plant or inverter quiet 59 minutes by the clock
+    -- (a step can be a minute ahead of it) could be told: an open seat and a login that may read it, answering now (SOLAR-774)
+    if exists (
+      select 1 from (
+        select x.plant_id from private.plant_alert_state x
+         where not x.stale and plants.quiet(coalesce(x.new_ts, x.last_dev), now_s + 60) = 'offline'
+        union
+        select i.plant_id from private.inverter_alert_state i join private.plant_alert_state x on x.plant_id = i.plant_id
+         where not i.stale and plants.quiet(coalesce(i.new_ts, i.last_dev), now_s + 60) = 'offline'
+           and not x.stale and x.stepped_ts > now_s - 180
+           and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)) q
+       where exists (select 1 from billing.seats se
+                      where se.plant = q.plant_id and se.chosen_at <= now() and (se.closed_at is null or se.closed_at > now()))
+         and exists (select 1 from plants.login_info a
+                      where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes'
+                        and (exists (select 1 from plants.list_info l where l.login = a.id and l.plant = q.plant_id and l.gone_at is null)
+                             or a.kind = 'share' and exists (select 1 from plants.claim_info c where c.plant = q.plant_id)))) then
+      select array_agg(k.plant), array_agg(extract(epoch from date_trunc('minute', a.last_try_at))::bigint - 60) into rd_plant, rd_at
+        from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes_set(now()) x
+               order by x.plant, x.via_share, x.since, x.lane) k
+        join plants.login_info a on a.id = k.lane
+       where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes';
+    end if;
+    -- planned only then: the checks read the day parts of readings, and planning them costs (SOLAR-774).
+    -- w.since is never over 3,900 s back: the fixed bound only keeps the older days out of the plan
+    if rd_plant is not null then
+    for r in
+      select s.plant_id, s.last_dev from private.plant_alert_state s
+        join unnest(rd_plant, rd_at) as t(plant, at) on t.plant = s.plant_id
+       cross join lateral (select greatest(t.at, s.stepped_ts) - 3600 as since) w   -- plants.quiet's 60 min
+       where not s.stale and plants.quiet(coalesce(s.new_ts, s.last_dev), w.since + 3600) = 'offline'
+         and not coalesce((select extract(epoch from max(private.device_ts(x.device_time)) at time zone plants.tz(s.plant_id)) > s.last_dev
+                             from public.readings x where x.plant_id = s.plant_id and x.ts > w.since and x.ts > now_s - 4000
+                              and private.device_ts(x.device_time) is not null), false)
+         and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
+         -- A6 (SOLAR-682): the stored reason has its own message, or the fault is ours
+         and not private.readings_said_elsewhere(s.plant_id)
+         and exists (select 1 from plants.brand_state bs
+                      where bs.brand = plants.brand_of(s.plant_id) and not bs.down
+                        and (bs.up_at is null or bs.up_at <= to_timestamp(w.since)))
+       for update of s skip locked
+    loop
+      update private.plant_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.last_dev,
+             stale_clear_at = null
+       where plant_id = r.plant_id;
+      perform private.email_enqueue_plant(r.plant_id, 'logger_stale', 'logger_stale:' || r.plant_id || ':' || r.last_dev,
+        jsonb_build_object('since', r.last_dev));
+      n_stale := n_stale + 1;
+    end loop;
+    -- One inverter quiet while another on the plant still reports (0119), so the plant's steps go on
+    -- and stepped_ts is the clock. An inverter no longer on the plant is left alone.
+    for r in
+      select i.plant_id, i.sn, i.last_dev, coalesce(nullif(m.alias, ''), 'Inverter ' || i.sn) as inverter
+        from private.inverter_alert_state i
+        join private.plant_alert_state s on s.plant_id = i.plant_id
+        join unnest(rd_plant) as t(plant) on t.plant = i.plant_id
+        left join plants.meta_info m on m.sn = i.sn
+       cross join lateral (select s.stepped_ts - 3600 as since) w   -- plants.quiet's 60 min
+       where not i.stale and plants.quiet(coalesce(i.new_ts, i.last_dev), s.stepped_ts) = 'offline'
+         and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's
+         and not coalesce((select extract(epoch from max(private.device_ts(x.device_time)) at time zone plants.tz(i.plant_id)) > i.last_dev
+                             from public.readings x where x.sn = i.sn and x.plant_id = i.plant_id and x.ts > w.since and x.ts > now_s - 4000
+                              and private.device_ts(x.device_time) is not null), false)
+         and not coalesce(s.started_at > w.since and s.started_at <= now_s, false)   -- 0174
+         and not private.readings_said_elsewhere(i.plant_id)
+         and not s.stale and coalesce(s.new_ts, s.last_dev) is not null and plants.quiet(coalesce(s.new_ts, s.last_dev), s.stepped_ts) is null
+         and exists (select 1 from plants.inverter_info v where v.sn = i.sn and v.plant_id = i.plant_id)
+         and exists (select 1 from plants.brand_state bs
+                      where bs.brand = plants.brand_of(i.plant_id) and not bs.down
+                        and (bs.up_at is null or bs.up_at <= to_timestamp(w.since)))
+       for update of i skip locked
+    loop
+      update private.inverter_alert_state set stale = true, stale_key = 'logger_stale:' || r.plant_id || ':' || r.sn || ':' || r.last_dev,
+             clear_at = null
+       where plant_id = r.plant_id and sn = r.sn;
+      perform private.email_enqueue_plant(r.plant_id, 'logger_stale', 'logger_stale:' || r.plant_id || ':' || r.sn || ':' || r.last_dev,
+        jsonb_build_object('since', r.last_dev, 'inverter', r.inverter));
+      n_stale := n_stale + 1;
+    end loop;
+    end if;
+  end;
+
+  -- No once-a-day repeat while battery hot, uneven charge or panels stopped last: each
+  -- has its "back" note now (0151).
+
+  -- Reports from 07:00 local: weekly on Monday, monthly on the 1st, yearly on 1 January,
+  -- for plants linked by the first day of the period they cover (private.reports_due).
+  with ins as (
+    insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+    select user_id, plant_id, 'report_' || period, 'report_' || period || ':' || plant_id || ':' || d,
+           jsonb_build_object('today', d), 2
+      from private.reports_due(now())
+    on conflict do nothing
+    returning 1
+  )
+  select count(*) into n_rep from ins;
+
+  return jsonb_build_object('down', (select coalesce(jsonb_agg(x.brand order by x.brand), '[]') from plants.brand_state x where x.down),
+                            'tried', t_all, 'failing', f_all,
+                            'stale', n_stale, 'reports', n_rep);
+end $function$;
+
+
+CREATE OR REPLACE FUNCTION public.api_health(p_plant bigint DEFAULT NULL::bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  with s as (
+    -- the last minute read (the raw readings, SOLAR-790 plan 3b); one plant's past their 8 days, its
+    -- newest block read live's last minute. All plants' (stale or not) needs only the readings
+    select coalesce((select max(r.ts) from public.readings r where p_plant is null or r.plant_id = public.my_plant(p_plant)),
+                    (select max(k.ts) + 240 from plants.inverter_5m k
+                      where p_plant is not null and k.plant_id = public.my_plant(p_plant) and k.sn <> '' and k.live_s > 0)) as last_ts
+  ),
+  a as (
+    select s.last_ts,
+           s.last_ts is null
+           or (extract(epoch from now())::bigint - s.last_ts) > 900 as stale
+      from s
+  )
+  select case when p_plant is null
+    then jsonb_build_object('stale', a.stale)
+    else jsonb_build_object(
+      'lastTs', a.last_ts,
+      'ageSeconds', case when a.last_ts is null then null
+                         else extract(epoch from now())::bigint - a.last_ts end,
+      'stale', a.stale,
+      'expectedIntervalSeconds', 60,
+      'scope', 'plant')
+  end
+  from a
+$function$;
+
+
+CREATE OR REPLACE FUNCTION public.api_overview(p_plant bigint DEFAULT NULL::bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare
+  v_plant bigint := public.my_plant(p_plant);
+  c record;
+  pu record;
+begin
+  select * into c from public.plant_cfg(v_plant);
+  select u.plant_id as id, u.plant_name as name into pu from plants.user_plants u
+   where u.plant_id = v_plant and u.user_id = auth.uid() limit 1;
+  -- an admin's view of another person's plant: that person's name for it (SOLAR-425)
+  if pu.id is null then
+    select u.plant_id as id, u.plant_name as name into pu from plants.user_plants u
+      join private.admin_view_plants(v_plant) v on v.plant = u.plant_id and v.user_id = u.user_id limit 1;
+  end if;
+  -- live watts, charge and every state word are the plant's answer (plants.now: SOLAR-705, the
+  -- live sample SOLAR-716); the inverter list is Equipment's own (api_inverters)
+  return jsonb_build_object(
+    'generatedAt', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    -- the poller's last minute for this plant: api_health's answer (SOLAR-790 plan 3b)
+    'lastTs', (public.api_health(v_plant)->>'lastTs')::bigint,
+    'plant', jsonb_build_object('id', pu.id, 'name', coalesce(pu.name, 'My plant')),
+    'config', jsonb_build_object(
+      'battCapacity', c.battery_kwh, 'reserve', c.battery_reserve_pct,
+      'currency', c.currency, 'timezone', plants.tz(v_plant), 'tariffImport', c.tariff_import, 'tariffExport', c.tariff_export,
+      'systemKwp', c.system_kwp, 'panelTilt', c.panel_tilt, 'panelAzimuth', c.panel_azimuth,
+      'geometrySource', c.geometry_source,
+      'batteryBanks', c.battery_banks, 'hasBattery', c.has_battery, 'hasGrid', c.has_grid, 'featuresSource', c.features_source,
+      'battPositiveMeans', c.batt_positive_means, 'battSignSource', c.batt_sign_source,
+      'forecastAvailable', v_plant = public.calibration_plant()),
+    -- History's progress (SOLAR-686 H16)
+    'sync', history.progress(v_plant),
+    'state', (select n.answer from plants.now n where n.plant = v_plant));
+end $function$;
+
+
+revoke all on function public.q_day_agg(bigint, date, text) from public, anon, authenticated;
+grant execute on function public.q_day_agg(bigint, date, text) to service_role;
+
+-- the jobs (agg-minute-rollup goes): run as postgres, where pg_cron is
+do $$ begin
+  if current_user = 'postgres' and exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform private.schedule_jobs();
+  end if;
+end $$;
 
 commit;

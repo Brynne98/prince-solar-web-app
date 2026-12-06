@@ -4,14 +4,14 @@ CREATE OR REPLACE FUNCTION history.check_queue(p_at timestamp with time zone DEF
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
--- Every read plant's last 14 days: a day with a hole in its minutes or in its blocks (SOLAR-790,
--- history.block_gap) is queued for the day step, which fills both; so is yesterday when its
--- temperatures are missing (one call per inverter). Up to 10 minutes ago, from the plant's first
--- minute (history.floor_ts), which bounds the window: no minute is older, so a quarter hour cut by it counts whole.
--- A whole past day over 7 days old found with every minute and no block gap is remembered
+-- Every read plant's last 14 days: a day with a 5-minute slot no block covers, or a hole in an
+-- inverter's blocks (SOLAR-790, history.block_gap), is queued for the day step, which fills both; so is
+-- yesterday when its temperatures are missing (one call per inverter). Up to 10 minutes ago, from the
+-- plant's first block (history.floor_ts), which bounds the window: no block is older, so a quarter hour cut by it counts whole.
+-- A whole past day over 7 days old found with every slot and no block gap is remembered
 -- (history.minute_days, by its exact bounds, so a changed time zone counts again) and not checked again:
--- its minutes (8 days, then their 5-minute rows) go only by a history delete (which clears it too); its blocks
--- only gain once the raw readings' 7 days are past.
+-- its blocks go only by a history delete (which clears it too), and only gain once the raw readings'
+-- 7 days are past.
 -- SOLAR-813 (2): the days are checked one at a time, newest first per plant, each remembered as found
 -- (a day to queue is queued after the loop, SOLAR-815 below), and the check stops after p_budget: the caller's 8 s statement limit cancelled the whole
 -- pass (and so every remembered day with it) while the first run had all 14 days of every plant to
@@ -66,26 +66,13 @@ begin
       cur := dd.p;
       can_keep := pg_try_advisory_xact_lock(hashtext('history.minute_days'), hashtext(dd.p::text));
     end if;
-    -- the day's minutes (every zone's day starts on a quarter hour; a quarter hour cut by the first
-    -- minute or by 10 minutes ago counts whole): one index range a day, inside the budget (a plant's
-    -- 14 days read at once took ~0.5 s a plant on production, before any day was kept)
-    if dd.lo >= now_ts - 7 * 86400 then
-      select count(*) into have from public.agg_minute a
-       where a.plant_id = dd.p and a.ts >= dd.lo - dd.lo % 900 and a.ts < (dd.hi + 899) / 900 * 900
-         and a.source <> 'poller_partial' and a.ts % 60 = 0;
-    else
-      -- past the 8 days of minutes (SOLAR-790 step 4) a 5-minute row holds its five minutes, as
-      -- history.missing counts them; a minute the day step brought since counts where no row holds it
-      select count(*) into have from (
-        select a.ts from public.agg_minute a
-         where a.plant_id = dd.p and a.ts >= dd.lo - dd.lo % 900 and a.ts < (dd.hi + 899) / 900 * 900
-           and a.source <> 'poller_partial' and a.ts % 60 = 0
-           and not exists (select 1 from public.agg_5m f where f.plant_id = dd.p and f.ts = a.ts - a.ts % 300)
-        union all
-        select f.ts from public.agg_5m f cross join generate_series(1, 5)
-         where f.plant_id = dd.p and f.ts >= dd.lo - dd.lo % 900 and f.ts < (dd.hi + 899) / 900 * 900) x;
-    end if;
-    gap := have < (dd.hi - dd.lo) / 60 or history.block_gap(dd.p, dd.d, p_at)
+    -- the day's 5-minute slots with a block of any inverter, or the plant's own (SOLAR-790 plan 3b;
+    -- an inverter's holes in a slot others cover are history.block_gap's). Every zone's day starts
+    -- on a quarter hour; a quarter hour cut by the first block or by 10 minutes ago counts whole. One
+    -- index range a day, inside the budget
+    select count(distinct k.ts) into have from plants.inverter_5m k
+     where k.plant_id = dd.p and k.ts >= dd.lo - dd.lo % 900 and k.ts < (dd.hi + 899) / 900 * 900 and k.covered_s > 0;
+    gap := have < (dd.hi - dd.lo) / 300 or history.block_gap(dd.p, dd.d, p_at)
            -- yesterday's temperatures: the same day step brings them (one call per inverter, SOLAR-790)
            or (dd.yday and not history.has_extras(dd.p, dd.d));
     if gap then

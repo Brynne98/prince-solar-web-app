@@ -13,7 +13,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); i
 let id = null;
 const clean = () => sql(`delete from private.jobs_lease; update public.app_config set value = 0 where key = 'LET_GO_ON';
   ${id ? `delete from private.history_delete_queue where plant_id = ${id}; delete from private.history_delete_log where plant_id = ${id};
-  delete from public.agg_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
+  delete from public.agg_minute where plant_id = ${id}; delete from plants.feed_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
   delete from public.config_changes where plant_id = ${id}; delete from plants.now where plant = ${id};
   delete from billing.plant_facts where plant = ${id}; delete from plants.plants where id = ${id};` : ''}
   delete from public.client_errors where app_version = 't760'; drop table if exists public.${DAY};`);
@@ -33,11 +33,11 @@ one(`insert into billing.plant_facts (plant, history_purged_at) values (${id}, n
   select public.plant_config_seed('[{"plant_id": ${id}, "timezone": "Africa/Johannesburg"}]') \\g /dev/null
   update public.app_config set value = 1 where key = 'LET_GO_ON';
   set session_replication_role = replica;   -- plant_row_guard drops a minute of a plant nobody links
-  insert into public.agg_minute (plant_id, ts, pv_w) values (${id}, extract(epoch from now())::bigint - 100 * 86400, 1);
+  insert into plants.feed_minute (plant_id, ts, pv_w) values (${id}, extract(epoch from now())::bigint - 100 * 86400, 1);
   set session_replication_role = origin;
   insert into public.client_errors (at, app_version, page, message) values (now() - interval '2 years', 't760', 'x', 'x');`, 'setup');
 const listed = () => one(`select count(*) from private.history_delete_queue where plant_id = ${id}`) === '1';
-const kept = () => one(`select (select count(*) from public.plant_config where plant_id = ${id}), (select count(*) from public.agg_minute where plant_id = ${id}),
+const kept = () => one(`select (select count(*) from public.plant_config where plant_id = ${id}), (select count(*) from plants.feed_minute where plant_id = ${id}),
   (select count(*) from public.client_errors where app_version = 't760')`);
 
 one(`insert into private.jobs_lease (until) values (now() - interval '1 hour') on conflict (id) do update set until = excluded.until`);
@@ -46,7 +46,6 @@ check(one('select billing.delete_due()') === '{"off": true}' && !listed(), 'off:
 one(`insert into private.history_delete_queue (plant_id, queued_at) values (${id}, now())`);
 one('call private.history_delete_run()');
 check(listed(), 'off: history_delete_run leaves its queue');
-check(one('select private.agg_minute_rollup(31)') === '{"off": true}', 'off: agg_minute_rollup');
 one('call private.rollup_old_days(31)');
 check(rawDay() && one('select count(*) from private.rollup_progress') === '0', 'off: rollup_old_days leaves a raw day of 40 days ago');
 one('call private.client_errors_trim()');

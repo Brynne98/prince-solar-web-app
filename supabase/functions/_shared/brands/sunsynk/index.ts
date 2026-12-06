@@ -5,9 +5,9 @@ import {
   apiCallCounts, expiresAt, getInverters, getPlantInverters, getPlantDetail, getPlants, isShareAccount, saveCallTally,
   SHARE_USERNAME, throttledCounts, tokenLogin,
 } from "./api.ts";
-import { aggregate, DEFAULT_BATT_POSITIVE_MEANS, extractMeta, extractStrings } from "./extract.ts";
+import { DEFAULT_BATT_POSITIVE_MEANS, extractMeta, extractStrings } from "./extract.ts";
 import { anchored, fetchInverter, heldPower, missingParts, outageSignal, readingRow, todayTemps, type Fetched } from "./realtime.ts";
-import { fetchInverterDay, fetchInverterExtras, historyRows, plantSpine } from "./invhistory.ts";
+import { fetchInverterDay, fetchInverterExtras, historyRows } from "./invhistory.ts";
 import { bucketizeAgg, calibrateFeedScale, fetchMonthRows, fetchYearRows, plantFeedForDay } from "./plantfeed.ts";
 
 const f = (x: unknown) => x as Fetched;
@@ -44,7 +44,6 @@ export const sunsynk: Brand = {
   readingRow: (x, ts, tz) => readingRow(f(x), ts, tz),
   stringRows: (x) => extractStrings(x.inv, f(x).raw),
   metaRow: (x, ts, ord) => (x.carried ? null : extractMeta(x.inv, f(x).raw, ts, ord)),
-  aggregate: (rows) => aggregate(rows as any),
   defaultBatterySign: DEFAULT_BATT_POSITIVE_MEANS,
   todayTemps,
 
@@ -52,7 +51,6 @@ export const sunsynk: Brand = {
     inverterDay: fetchInverterDay,
     inverterExtras: fetchInverterExtras,
     historyRows,
-    plantSpine,
     plantDay: (acc, id, day) => plantFeedForDay(acc, id, day),
     feedScale: calibrateFeedScale,
     bucketsOf: bucketizeAgg,

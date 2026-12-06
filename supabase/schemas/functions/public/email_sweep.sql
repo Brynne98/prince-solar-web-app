@@ -77,7 +77,9 @@ begin
   -- "stopped" hears it once: it pairs with each plant's newest "stopped" not yet answered, however
   -- many deaths came between (a quick fail again, a copy's own death), and is one per login as that
   -- was ('one email per login'). "since": the login's last reader minute before the reconnect, else
-  -- that "stopped"'s death's last good reading (R28).
+  -- that "stopped"'s death's last good reading (R28). Run only when a login came back: plpgsql plans
+  -- a statement on its first run, so a sweep with none plans (and locks) no readings part.
+  if exists (select 1 from plants.logins_back(now() - interval '7 days')) then
   insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, status, last_error)
   select l.user_id, d.plant_id, 'relinked',
          'relinked:' || l.login || ':' || coalesce(d.plant_id::text, '-') || ':' || extract(epoch from l.reconnected_at)::bigint, d.key,
@@ -101,21 +103,26 @@ begin
            and not exists (select 1 from msg.outbox o where o.event_id = q.id and o.channel = 'email' and o.status in ('dropped', 'failed'))
          order by q.plant_id, q.id desc) z
        where not exists (select 1 from public.email_queue x where x.user_id = l.user_id and x.pair_key = z.key)) d
-    left join lateral (select a.ts, coalesce(pu.plant_name, 'Plant ' || pu.plant_id) name
+    -- the first minute read after the reconnect, and the last before it: the raw readings (SOLAR-790
+    -- plan 3b) of the last day only, so a sweep never plans over (and locks) older day tables
+    -- (SOLAR-774). The sweep runs every minute: a reconnect's first reading is found the minute it
+    -- lands; a login dead over a day takes its death's last good reading as "since"
+    left join lateral (select x.ts, coalesce(pu.plant_name, 'Plant ' || pu.plant_id) name
                          from plants.user_plants pu
-                         join public.agg_minute a on a.plant_id = pu.plant_id and a.ts >= extract(epoch from l.reconnected_at)::bigint
-                                                 and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
+                         join public.readings x on x.plant_id = pu.plant_id and x.ts >= extract(epoch from l.reconnected_at)::bigint
+                                                 and x.ts > now_s - 86400
                         where pu.account_id = l.login and pu.user_id = l.user_id
-                        order by a.ts limit 1) rd on true
+                        order by x.ts limit 1) rd on true
     left join lateral (select max(m.ts) ts
                          from plants.user_plants pu
-                         cross join lateral (select a.ts from public.agg_minute a
-                                              where a.plant_id = pu.plant_id and a.ts < extract(epoch from l.reconnected_at)::bigint
-                                                and coalesce(a.source, 'poller') in ('poller', 'poller_partial')
-                                              order by a.ts desc limit 1) m
+                         cross join lateral (select x.ts from public.readings x
+                                              where x.plant_id = pu.plant_id and x.ts < extract(epoch from l.reconnected_at)::bigint
+                                                and x.ts > now_s - 86400
+                                              order by x.ts desc limit 1) m
                         where pu.account_id = l.login and pu.user_id = l.user_id) lr on true
    where (rd.ts is not null or d.plant_id is null)
   on conflict do nothing;
+  end if;
 
   -- No readings (SOLAR-772): 60 minutes with no newer upload saved (plants.quiet, SOLAR-806), for the plant or one inverter,
   -- the same for every upload pace. The 60 end at the last finished minute, never this run's clock:

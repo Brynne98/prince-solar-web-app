@@ -104,7 +104,6 @@ export type CommitRow = {
   versions: Record<string, number | null>;
   readings: Record<string, unknown>[];
   strings: Record<string, unknown>[];
-  agg: Record<string, unknown>[];
   meta: unknown[];
   inverters: { sn: string; plant_id: number | null; account_id: string }[];
   access: string | null;
@@ -133,15 +132,15 @@ export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): P
   if (!read.row) return read.result;
   const r = read.row;
   // The whole minute in one transaction (migration 0030): readings and strings
-  // last-write-wins, agg_minute first-write-wins with gap detection, meta, the
-  // inverter mirror and the account's token.
+  // last-write-wins, the gap check, meta, the inverter mirror and the account's token.
   const commit = () => rpc<Committed>("poll_commit_v2", {
     p_versions: r.versions, p_account: r.account, p_ts: ts, p_readings: r.readings, p_strings: r.strings,
-    p_agg: r.agg, p_meta: r.meta, p_inverters: r.inverters, p_access: r.access, p_expires: r.expires,
+    // p_agg: no plant rows since SOLAR-790 plan 3b (public.agg_minute is no longer written)
+    p_agg: [], p_meta: r.meta, p_inverters: r.inverters, p_access: r.access, p_expires: r.expires,
   });
   // A save that hit the statement timeout (57014) rolled back whole: tried once more, so a slow
   // database does not cost the minute (SOLAR-771: 5 and 6 Dec). Safe to repeat: readings and
-  // strings are replaced per minute, agg_minute keeps the first write. Only within the minute read:
+  // strings are replaced per minute. Only within the minute read:
   // a late run's retry would push its run log past the next run's start.
   const committed = await commit().catch((e) =>
     (e as { code?: string })?.code === "57014" && Date.now() < (ts + 60) * 1000 ? commit() : Promise.reject(e));
@@ -267,24 +266,12 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
     .map((f, i) => brand.metaRow(f, ts, i))
     .filter((m) => m !== null);
 
-  // One aggregate row per plant on this account. A plant with an inverter left out
-  // above sums only the rest, so its row is marked partial: recover replaces it
-  // from the inverters' own uploads, where it would skip a whole row (SOLAR-296).
-  const plantIds = [...new Set(readings.map((r) => r.plant_id as number))];
-  // An inverter whose battery, grid or load call failed holds old watts: partial too (SOLAR-788)
-  const short = new Set(perInv.filter((f) => noAnchor(f) || brand.heldPower(f)).map((f) => Number(f.inv.plantId)));
-  const agg = plantIds.map((plantId) => ({
-    plant_id: plantId,
-    ...brand.aggregate(readings.filter((r) => r.plant_id === plantId)),
-    partial: short.has(Number(plantId)),
-  }));
-
   // fetchInverter may have refreshed the token, so read it off `acc` here rather than from
   // the row we started with.
   const row: CommitRow = {
     account: acc.id,
     versions: Object.fromEntries(jobs.map((j) => [String(j.plantId), j.version])),
-    readings, strings, agg, meta,
+    readings, strings, meta,
     inverters: inverters.map((i) => ({ sn: i.sn, plant_id: i.plantId ?? null, account_id: acc.id })),
     access: acc.access_token,
     expires: acc.access_expires_at,

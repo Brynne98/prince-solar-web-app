@@ -497,7 +497,8 @@ begin
   -- reconnected: until the first good reading
   update plants.logins set status = 'ok', last_try = 'ok', last_ok_at = now() where id = l;
   perform pg_temp.ok('R4 just reconnected: Reconnected', plants.login_word(l) = 'reconnected');
-  perform pg_temp.am(p, extract(epoch from now())::bigint + 60, 100, 100, 0);
+  -- (a raw reading: SOLAR-790 plan 3b)
+  insert into public.readings (plant_id, sn, ts, carried, pv_w) values (p, 'R4' || p, extract(epoch from now())::bigint / 60 * 60 + 60, false, 100);
   perform pg_temp.ok('R4 the first good reading ends Reconnected', plants.login_word(l) = 'ok');
   -- the plant gone from SunSynk
   update plants.login_plants set gone_at = now() where login = l and plant = p;
@@ -1596,7 +1597,7 @@ begin
             (select i.version from plants.plant_info i where i.id = p),
             (select rr.lane from billing.reading_routes(now()) rr where rr.plant = p limit 1)) returning id into did;
     perform history.bank_minutes(did, c, (select jsonb_agg(jsonb_build_object('ts', m, 'pv_w', 6000, 'load_w', 3000, 'grid_w', 1000, 'batt_w', 0))
-      from (select d0 + 7 * 3600 as m union all select generate_series(d0 + 8 * 3600, d0 + 8 * 3600 + 1740, 60)) x), 'invhistory', pg_temp.at(t + 30));
+      from (select d0 + 7 * 3600 as m union all select generate_series(d0 + 8 * 3600, d0 + 8 * 3600 + 1740, 60)) x), 'plantfeed', pg_temp.at(t + 30));
     perform pg_temp.ok(format('SOLAR-735 %s: the answer counts them as they are banked', w),
       (select (o.answer->'figures'->'today'->>'pv')::numeric from plants.now o where o.plant = p) = 9.1,
       (select o.answer->'figures'->>'today' from plants.now o where o.plant = p));
@@ -1609,33 +1610,44 @@ end $$;
 
 -- SOLAR-737: a battery sign decision that turns the stored watts round: the next build sums today
 -- again and the day job builds the day rows again. Today's charge and discharge, and the past
--- days', kept the old sign until midnight (today) or for good (the day rows)
+-- days', kept the old sign until midnight (today) or for good (the day rows). 55 one-minute rows, the
+-- last held 5 minutes: an hour, 2 kWh. SOLAR-790 plan 3b: the
+-- battery is the inverter's own readings and blocks (the raw watts; plants.block_rows reads them
+-- under the plant's sign), not plant minutes
 do $$
 declare p bigint := pg_temp.plant('990737001'); d0 bigint := (select d0 from tz); y bigint := d0 - 86400; t bigint := pg_temp.noon();
         d date := public.today_tz('Africa/Johannesburg'); r jsonb; s jsonb; i int;
 begin
-  -- stored as charging (+): 2 kWh today 00:00-00:59, 1 kWh yesterday 00:00-00:59
-  perform pg_temp.am(p, m, 0, 500, 0, 2000, 50, 'poller') from generate_series(d0, d0 + 3540, 60) m;
-  perform pg_temp.am(p, m, 0, 500, 0, 1000, 50, 'poller') from generate_series(y, y + 3540, 60) m;
+  perform pg_temp.inv(p, 'B1');
+  update public.plant_config set batt_positive_means = 'charging' where plant_id = p;
+  -- yesterday 00:00-00:59: +2000 W raw, the charge steady (no vote): 2 kWh charged as the plant is set
+  for i in 0 .. 54 loop
+    insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
+    values (p, 'B1', y + i * 60, 1, 50, 2000, 2000, false);
+  end loop;
+  -- today 01:00-01:59: -2000 W raw while the charge climbs, so + is discharging: 2 kWh discharged as set
+  for i in 0 .. 54 loop
+    insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
+    values (p, 'B1', d0 + 3600 + i * 60, 1, 20 + i / 5, -2000, -2000, false);
+  end loop;
+  perform plants.blocks_build(p, y, d0 + 7200);
   insert into plants.day_energy select f.* from plants.day_figures(p, d - 1) f;
   perform pg_temp.st(p, t);
-  perform pg_temp.ok('SOLAR-737 before the decision: 2 kWh charged today',
-    (select (o.answer->'figures'->'today'->>'chg')::numeric = 2 and (o.answer->'figures'->'today'->>'dischg')::numeric = 0 from plants.now o where o.plant = p),
+  perform pg_temp.ok('SOLAR-737 before the decision: 2 kWh discharged today',
+    (select (o.answer->'figures'->'today'->>'chg')::numeric = 0 and (o.answer->'figures'->'today'->>'dischg')::numeric = 2 from plants.now o where o.plant = p),
     (select o.answer->'figures'->>'today' from plants.now o where o.plant = p));
-  -- the poller took + as charging; the raw watts say + is discharging: negative while the charge climbs
-  for i in 0 .. 89 loop
-    insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
-    values (p, 'B1', d0 + 3600 + i * 60, 1, 20 + i / 5, -2000, 2000, false);
-  end loop;
+  perform pg_temp.ok('SOLAR-737 before the decision: yesterday 2 kWh charged',
+    (select abs(e.chg - 2) < 1e-4 and e.dischg = 0 from plants.day_energy e where e.plant_id = p and e.day = d - 1),
+    (select row_to_json(e)::text from plants.day_energy e where e.plant_id = p and e.day = d - 1));
   r := public.batt_sign_detect(p, 'charging');
-  perform pg_temp.ok('SOLAR-737 the decision turns the sign', (r->>'detected') = 'discharging' and (r->'flipped'->>'agg')::int > 0, r::text);
+  perform pg_temp.ok('SOLAR-737 the decision turns the sign', (r->>'detected') = 'discharging' and (r->'flipped'->>'readings')::int > 0, r::text);
   -- the next build, a minute on: its kept sums are of the old sign
   s := pg_temp.st(p, t + 60);
-  perform pg_temp.ok('SOLAR-737 the next build sums today again: 2 kWh discharged, none charged',
-    (s->'figures'->'today'->>'chg')::numeric = 0 and (s->'figures'->'today'->>'dischg')::numeric = 2, s->'figures'->>'today');
+  perform pg_temp.ok('SOLAR-737 the next build sums today again: 2 kWh charged, none discharged',
+    (s->'figures'->'today'->>'chg')::numeric = 2 and (s->'figures'->'today'->>'dischg')::numeric = 0, s->'figures'->>'today');
   perform plants.day_energy_run();
   perform pg_temp.ok('SOLAR-737 yesterday''s day row is built again with the new sign',
-    (select e.chg = 0 and abs(e.dischg - 1) < 1e-4 from plants.day_energy e where e.plant_id = p and e.day = d - 1),
+    (select e.chg = 0 and abs(e.dischg - 2) < 1e-4 from plants.day_energy e where e.plant_id = p and e.day = d - 1),
     (select row_to_json(e)::text from plants.day_energy e where e.plant_id = p and e.day = d - 1));
 end $$;
 

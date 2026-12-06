@@ -34,8 +34,8 @@ const done = (where, closed = 'now()', gridOnly = false, imp = '(select id from 
   select (select id from p), ${imp}, (select d from top) - g, k, 'import', 'done', ${gridOnly}, now(), ${closed}
     from generate_series(0, history.days_back() - 1) g cross join (values ('minutes'), ('extras')) x(k)
    where ${where};${readings ? `
-  insert into public.agg_minute (plant_id, ts, pv_w)
-  select (select id from p), public.day_start_epoch_tz((select d from top) - g, plants.tz((select id from p))) + 43200, 1000
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s, pv_wh)
+  select (select id from p), public.day_start_epoch_tz((select d from top) - g, plants.tz((select id from p))) + 43200, 'SD1', 300, 300, 0, 0, 80
     from generate_series(0, history.days_back() - 1) g;` : ''}`;
 // two statements: one statement's reads would not see the rows its own history.start wrote
 const result = `

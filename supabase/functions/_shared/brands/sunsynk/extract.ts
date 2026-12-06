@@ -185,21 +185,3 @@ export function extractMeta(inv: InverterInfo, raw: RawBundle, ts: number, ord?:
   };
 }
 
-/**
- * Plant-aggregate spine row: summed across inverters, SOC averaged over VALID
- * readings only. A dropped BMS link reports soc 0 — including those would halve the
- * logged SOC, since 0 means "no reading", not a real 0%.
- */
-export function aggregate(readings: Record<string, any>[]) {
-  const sum = (f: string) => readings.reduce((a, r) => a + (Number(r[f]) || 0), 0);
-  const socV = readings.filter((r) => Number(r.batt_soc) > 0);
-  return {
-    pv_w: Math.round(sum("pv_w")),
-    load_w: Math.round(sum("load_w")),
-    batt_w: Math.round(sum("batt_w")),
-    grid_w: Math.round(sum("grid_w")),
-    soc: socV.length
-      ? Math.round(socV.reduce((a, r) => a + Number(r.batt_soc), 0) / socV.length)
-      : null,
-  };
-}

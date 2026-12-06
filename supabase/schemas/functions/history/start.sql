@@ -43,14 +43,11 @@ begin
                                       where d.plant = p_plant and d.day = top - g and d.kind = x.k
                                         and d.status = 'done' and not d.grid_only and d.import is not null
                                         and d.closed_at > coalesce(gone, '-infinity'))
-                     or not exists (select 1 from public.agg_minute a
-                                     where a.plant_id = p_plant
-                                       and a.ts >= public.day_start_epoch_tz(top - g, tz)
-                                       and a.ts <  public.day_start_epoch_tz(top - g + 1, tz))
-                        and not exists (select 1 from public.agg_5m f
-                                         where f.plant_id = p_plant
-                                           and f.ts >= public.day_start_epoch_tz(top - g, tz)
-                                           and f.ts <  public.day_start_epoch_tz(top - g + 1, tz)));
+                     -- (or with no block with time in it: SOLAR-790 plan 3b)
+                     or not exists (select 1 from plants.inverter_5m k
+                                     where k.plant_id = p_plant and k.covered_s > 0
+                                       and k.ts >= public.day_start_epoch_tz(top - g, tz)
+                                       and k.ts <  public.day_start_epoch_tz(top - g + 1, tz)));
     if cardinality(want) = 0 then return null; end if;
     insert into history.imports (plant, reason, requested_at, floor_day, top_day)
     values (p_plant, p_reason, p_at, top - (n - 1), top) returning id into imp;

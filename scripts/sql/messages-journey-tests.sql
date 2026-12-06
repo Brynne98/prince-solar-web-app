@@ -226,9 +226,16 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- 1A "reconnected" once the first plant on the login reads again
 -- ---------------------------------------------------------------------------
-create function pg_temp.read(p_plant bigint, p_ts bigint, p_source text default 'poller') returns void language sql as $$
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p_plant, p_ts, 100, 100, 0, 0, 50, p_source)
-$$;
+-- a reader minute is a raw reading; any other source an inverter's history sample (SOLAR-790 plan 3b)
+create function pg_temp.read(p_plant bigint, p_ts bigint, p_source text default 'poller') returns void language plpgsql as $$
+begin
+  if p_source = 'poller' then
+    insert into public.readings (plant_id, sn, ts, carried, pv_w, load_w, batt_w, grid_w, batt_soc)
+    values (p_plant, 'JR' || p_plant, p_ts, false, 100, 100, 0, 0, 50);
+  else
+    insert into public.inverter_history (plant_id, sn, ts, pv_w) values (p_plant, 'JR' || p_plant, p_ts, 100);
+  end if;
+end $$;
 create function pg_temp.relinked(p_user uuid) returns setof public.email_queue language sql as $$
   select * from public.email_queue where user_id = p_user and kind = 'relinked' order by id
 $$;

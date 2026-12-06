@@ -3,13 +3,14 @@
 //   * each inverter's samples (power in the brand's own sign, SOC, temperatures, volts, Hz, relay,
 //     import/export) banked in inverter_history, then the plant-day's 5-minute blocks rebuilt from
 //     them (history.build_day, plants.blocks_build);
-//   * the summed minutes for agg_minute (until the readers move to the blocks): per-inverter
-//     history first, then, for a day the plant feed still holds, the feed for what is left,
-//     calibrated against that day's own reader rows (thin days borrow a recent day's scale). A complete
-//     row is never overwritten; the last 10 minutes are the reader's (history.missing).
-// It runs when the day has a hole in its minutes or its blocks, or lacks its temperatures.
-import { db, rpc } from "../_shared/db.ts";
-import { brandOf, type FeedScale, type SpineRow, stopsStep } from "../_shared/brands/index.ts";
+//   * for a day the plant feed still holds, the feed's minutes for the 5-minute slots no block covers
+//     (history.missing), calibrated against that day's own slots read live (thin days borrow a recent
+//     day's scale), banked in plants.feed_minute and made into blocks (SOLAR-790 plan 3b). The last 10
+//     minutes are the reader's.
+// It runs when the day has a slot no block covers, a hole in an inverter's blocks, or lacks its
+// temperatures.
+import { rpc } from "../_shared/db.ts";
+import { brandOf, type FeedScale, stopsStep } from "../_shared/brands/index.ts";
 import { dayClock, localDate } from "../_shared/localtime.ts";
 import { noteError } from "../_shared/errors.ts";
 import { jobs, type Result, type Step, write } from "./step.ts";
@@ -19,15 +20,6 @@ const H = (s: Step) => brandOf(s.login.brand).history;
 /** Inverter serials stored for a plant (the first poll or the link stores them). */
 const plantSns = async (plant: number) =>
   (((await rpc("plant_inverters", { p_plant: plant })) ?? []) as any[]).map((r) => String(r.sn ?? r));
-
-/** The plant's one battery sign (0041, batt_sign_detect): what a brand battery series' + means. */
-async function plantSign(plant: number): Promise<string | null> {
-  const rows = await rpc<any[]>("plant_cfg", { p_plant: plant });
-  return rows?.[0]?.batt_positive_means ?? null;
-}
-
-/** A spine row is usable only when every series the chart needs is present. */
-const complete = (r: SpineRow | undefined): r is SpineRow => !!r && r.pv_w != null && r.grid_w != null && r.load_w != null;
 
 /**
  * A recent feed scale for a plant, for days with too little of our own data to calibrate against.
@@ -108,18 +100,14 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
   // every queued day is fetched: the queue already found it short (history.check_queue, gap_queue,
   // an import), and what an earlier try banked (temperatures, the feed's minutes) can make it look
   // whole here
-  let gaps = await missingMinutes(s);
-  const wanted = gaps.length;
   const clock = dayClock(s.timezone, s.day!);
 
   // 1. per-inverter history, one inverter at a time (4 calls in flight, not 4 x inverters)
-  let banked = 0, failed = 0;
-  let days: any[] = [];
+  let failed = 0;
   const fetched: { sn: string; d: any }[] = [];
   try {
     for (const sn of sns) {
       const d = await H(s).inverterDay(s.login, sn, s.day!, true);
-      days.push(d);
       fetched.push({ sn, d });
       failed += d.failed ?? 0;
     }
@@ -130,46 +118,27 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
     if (stopsStep(e)) throw e;
     failed++;
     noteError("invhistory_failed", e, { plant: s.plant, hourly: true });
-    // some inverters only: their sum is not the plant's, so no spine; the feed fills the day
-    days = [];
   }
   // each inverter's own samples stand on their own (the blocks are per inverter): banked whatever
   // the others did. A write that fails (a lock held over 1 s, H21) fails the step, so it is tried again
   if (await bankSamples(s, fetched, clock) === "refused") return { result: "refused" };
-  // a day where an endpoint failed banks no minutes from history: a partial sum (no SoC, half the
-  // inverters) would stand for good. Past the days the feed keeps it is tried again whole (as the
-  // old walk did); a recent day goes to the feed and is tried again for what that leaves.
+  // past the days the feed keeps, a day where an endpoint failed is tried again whole (SOLAR-525)
   if (!s.feed && failed > 0) return { result: "failed", note: `${failed} history endpoint(s) did not answer` };
-  if (failed > 0) days = [];
   // a recent day whose history failed still takes the feed's minutes below, but ends failed: the feed
-  // fills neither inverter_history nor the blocks, so the day is tried again (3 tries, H7)
+  // fills neither inverter_history nor the inverters' blocks, so the day is tried again (3 tries, H7)
   const unbanked = `${failed} history endpoint(s) did not answer; blocks not built`;
-  if (!gaps.length) return failed > 0 ? { result: "failed", note: unbanked, banked } : { result: "ok", banked };
-  const holds = days.length ? await jobs<Record<string, number>>("holds", { plant: s.plant, day: s.day }) : {};
-  const spine = H(s).plantSpine(days, clock, days.length ? await plantSign(s.plant) : null, sns.map((sn) => holds?.[sn]));
-  const spineRows = gaps.map((ts) => ({ ts, row: spine.get(ts) }))
-    .filter((x): x is { ts: number; row: SpineRow } => complete(x.row))
-    .map(({ ts, row }) => ({ ts, ...row }));
-  if (spineRows.length) {
-    banked += await write(s, "minutes", { rows: spineRows, source: "invhistory" });
-    if (s.refused) return { result: "refused" };
-    const filled = new Set(spineRows.map((r) => r.ts));
-    gaps = gaps.filter((ts) => !filled.has(ts));
-  }
-  // every endpoint answered and none had minutes (before the plant ran, a dead logger): nothing
-  // to try again
-  const historyFailed = failed > 0;
-  if (historyFailed && !gaps.length) return { result: "failed", note: unbanked, banked };
-  if (!gaps.length || (!historyFailed && !spine.size && !s.feed)) return { result: "ok", banked, note: spine.size ? undefined : "no history for this day" };
-  // past the days the feed keeps: a day whose history did not answer is retried (SOLAR-525)
-  if (!s.feed) return historyFailed ? { result: "failed", note: `${failed} history endpoint(s) did not answer`, banked } : { result: "ok", banked };
+  // what the blocks leave now: the minutes of the 5-minute slots no block covers
+  const gaps = await missingMinutes(s);
+  if (!gaps.length) return failed > 0 ? { result: "failed", note: unbanked } : { result: "ok" };
+  if (!s.feed) return { result: "ok", note: `${gaps.length} minutes not in the brand's history` };
 
   // 2. the plant feed for what is left
   const feed = await H(s).plantDay(s.login, s.vendor_plant_id, s.day!);
-  if (!feed) return historyFailed ? { result: "failed", note: "cloud no longer has this day", banked } : { result: "ok", banked };
-  const pollerAgg = await rpc("q_day_agg", { p_plant: s.plant, p_day: s.day, p_source: "poller" });
-  const scale = (pollerAgg?.length ?? 0) >= 36 ? H(s).feedScale(feed, H(s).bucketsOf(pollerAgg)) : await currentFeedScale(s);
-  if (!scale) return { result: "failed", note: "today's feed could not be read to scale this day's", banked };
+  if (!feed) return failed > 0 ? { result: "failed", note: "cloud no longer has this day" } : { result: "ok" };
+  const ours = await rpc("q_day_agg", { p_plant: s.plant, p_day: s.day, p_source: "poller" });
+  // (36 slots read live: 3 hours of the day)
+  const scale = (ours?.length ?? 0) >= 36 ? H(s).feedScale(feed, H(s).bucketsOf(ours)) : await currentFeedScale(s);
+  if (!scale) return { result: "failed", note: "today's feed could not be read to scale this day's" };
   const rows: Record<string, number | null>[] = [];
   for (const ts of gaps) {
     // the feed's buckets are wall-clock five minutes (H20)
@@ -186,49 +155,10 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
       soc: e.soc == null ? null : Math.round(e.soc),
     });
   }
-  if (rows.length) banked += await write(s, "minutes", { rows, source: "plantfeed" });
+  const banked = rows.length ? await write(s, "minutes", { rows, source: "plantfeed" }) : 0;
   if (s.refused) return { result: "refused" };
-  const left = wanted - banked;
-  return historyFailed
-    ? { result: "failed", note: left > 0 ? `${left} of ${wanted} minutes unfilled; history did not answer` : unbanked, banked }
+  const left = gaps.length - banked;
+  return failed > 0
+    ? { result: "failed", note: left > 0 ? `${left} of ${gaps.length} minutes unfilled; history did not answer` : unbanked, banked }
     : { result: "ok", banked };
-}
-
-/** ?dry=1: a whole day's spine against that day's reader rows, writing nothing (H22). */
-export async function dryRun(s: Pick<Step, "plant" | "timezone" | "login" | "day">, web = true) {
-  const sns = await plantSns(s.plant);
-  const clock = dayClock(s.timezone, s.day!);
-  const h = brandOf(s.login.brand).history;
-  const days = [];
-  for (const sn of sns) days.push(await h.inverterDay(s.login, sn, s.day!, web));
-  const spine = h.plantSpine(days, clock, await plantSign(s.plant));
-  const { data, error } = await db.from("agg_minute").select("ts, pv_w, load_w, batt_w, grid_w, soc")
-    .eq("plant_id", s.plant).eq("source", "poller").gte("ts", clock.start).lt("ts", clock.end);
-  if (error) throw new Error(`agg_minute: ${error.message}`);
-  return compare(spine, data ?? []);
-}
-
-/** Median and p90 of |history - reader| per series, and the minutes both have. */
-export function compare(spine: Map<number, SpineRow>, reader: Record<string, any>[]) {
-  const series = ["pv_w", "load_w", "batt_w", "grid_w", "soc"] as const;
-  const errs: Record<string, number[]> = Object.fromEntries(series.map((k) => [k, []]));
-  let overlap = 0;
-  for (const a of reader) {
-    const r = spine.get(Number(a.ts));
-    if (!r) continue;
-    overlap++;
-    for (const k of series) {
-      const x = (r as any)[k], y = a[k];
-      if (x != null && y != null) errs[k].push(Math.abs(Number(x) - Number(y)));
-    }
-  }
-  const q = (xs: number[], p: number) => {
-    if (!xs.length) return null;
-    const v = [...xs].sort((a, b) => a - b);
-    return v[Math.min(v.length - 1, Math.floor(p * v.length))];
-  };
-  return {
-    spineMinutes: spine.size, readerMinutes: reader.length, overlap,
-    error: Object.fromEntries(series.map((k) => [k, { n: errs[k].length, median: q(errs[k], 0.5), p90: q(errs[k], 0.9) }])),
-  };
 }

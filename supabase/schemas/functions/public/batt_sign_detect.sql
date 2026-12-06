@@ -12,9 +12,7 @@ declare
   used     text;
   since    bigint;
   n_read   int := 0;
-  n_agg    int := 0;
   n_r5     int := 0;
-  n_a5     int := 0;
 begin
   -- the nightly rollup is working: decide on a later poll (SOLAR-651). First, before
   -- the vote reads readings, so this never waits for the key holding a table lock.
@@ -101,13 +99,7 @@ begin
     update private.rollup_progress
        set redo = array(select distinct unnest(redo || p_plant))
      where parent = 'readings' and next_ts > lo and since < hi;
-    update public.agg_minute set batt_w = -batt_w
-     where plant_id = p_plant and ts >= since and source in ('poller', 'poller_partial') and batt_w is not null;
-    get diagnostics n_agg = row_count;
-    -- minutes of the brand's battery reading (P-bat), banked from history in the sign then stored
-    -- (SOLAR-787), whenever they were banked: the import of a new plant runs before any decision
-    update public.agg_minute set batt_w = -batt_w
-     where plant_id = p_plant and source = 'invhistory' and batt_calc = false and batt_w is not null;
+    -- (public.agg_minute and agg_5m are no longer written or read: SOLAR-790 plan 3b)
     -- days already rolled up, raw rows gone, hold the old sign too (SOLAR-786): their 5-minute
     -- rows turn round. Only a slot with no raw row left: a day still raw is redone above.
     update public.readings_5m f
@@ -117,16 +109,6 @@ begin
        and not exists (select 1 from public.readings x
                         where x.plant_id = p_plant and x.sn = f.sn and x.ts >= f.ts and x.ts < f.ts + 300);
     get diagnostics n_r5 = row_count;
-    -- the plant's 5-minute rows with no minutes left, only those known to hold none of the brand's
-    -- refill minutes (theirs come from the balance, not the poller): n_refill 0, or unknown with
-    -- every minute the poller's
-    update public.agg_5m f
-       set batt_w_avg = -f.batt_w_avg, batt_w_min = -f.batt_w_max, batt_w_max = -f.batt_w_min,
-           batt_pos_w_avg = f.batt_neg_w_avg, batt_neg_w_avg = f.batt_pos_w_avg
-     where f.plant_id = p_plant and f.ts >= since and (f.n_refill = 0 or (f.n_refill is null and f.n_poller = f.n))
-       and not exists (select 1 from public.agg_minute x
-                        where x.plant_id = p_plant and x.ts >= f.ts and x.ts < f.ts + 300);
-    get diagnostics n_a5 = row_count;
   end if;
 
   update public.plant_config
@@ -135,6 +117,6 @@ begin
 
   return jsonb_build_object('plant', p_plant, 'detected', detected, 'was', used,
                             'votes', jsonb_build_object('charging', votes_c, 'discharging', votes_d),
-                            'flipped', jsonb_build_object('readings', n_read, 'agg', n_agg, 'readings_5m', n_r5, 'agg_5m', n_a5),
+                            'flipped', jsonb_build_object('readings', n_read, 'readings_5m', n_r5),
                             'decided', true);
 end $function$;

@@ -48,27 +48,22 @@ begin
   select count(*) into n_strings from _st;
 
 
+  -- SOLAR-790 plan 3b: p_agg is not read (public.agg_minute is no longer written); the plants are
+  -- those with a reading saved
   for a in
-    select (r->>'plant_id')::bigint as plant_id,
-           nullif(r->>'pv_w',   '')::int as pv_w,
-           nullif(r->>'load_w', '')::int as load_w,
-           nullif(r->>'batt_w', '')::int as batt_w,
-           nullif(r->>'grid_w', '')::int as grid_w,
-           nullif(r->>'soc',    '')::int as soc,
-           coalesce((r->>'partial')::boolean, false) as partial
-      from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) r
-     where r->>'plant_id' is not null
+    select distinct r.plant_id from _rd r
      -- plant id up: History's queue's one lock order (SOLAR-815, history.gap_queue below)
-     order by (r->>'plant_id')::bigint
+     order by r.plant_id
   loop
     plant_list := plant_list || a.plant_id;
 
-    select max(ts) into prev_ts from public.agg_minute where plant_id = a.plant_id;
-    if prev_ts is null or prev_ts < p_ts - 7 * 86400 then
-      -- past the 8 days of minutes (or only an old import's): the last minute of its newest
-      -- 5-minute row if newer, as far back as the minutes were once kept (31 days) (SOLAR-790 step 4)
-      select greatest(prev_ts, max(ts) + 240) into prev_ts from public.agg_5m
-       where plant_id = a.plant_id and ts >= p_ts - 31 * 86400;
+    -- the plant's last minute read before this one (raw readings, 8 days); past them its newest
+    -- block's last minute, as far back as 31 days
+    select max(r.ts) into prev_ts from public.readings r
+     where r.plant_id = a.plant_id and r.ts < p_ts and r.ts >= p_ts - 8 * 86400;
+    if prev_ts is null then
+      select max(b.ts) + 240 into prev_ts from plants.inverter_5m b
+       where b.plant_id = a.plant_id and b.sn <> '' and b.covered_s > 0 and b.ts >= p_ts - 31 * 86400 and b.ts < p_ts;
     end if;
     if prev_ts is not null and p_ts - prev_ts > 90 then
       insert into private.gaps (plant_id, from_ts, to_ts) values (a.plant_id, prev_ts, p_ts)
@@ -79,11 +74,6 @@ begin
         perform history.gap_queue(a.plant_id, prev_ts, p_ts);
       end if;
     end if;
-
-    insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
-    values (a.plant_id, p_ts, a.pv_w, a.load_w, a.batt_w, a.grid_w, a.soc,
-            case when a.partial then 'poller_partial' else 'poller' end)
-    on conflict (plant_id, ts) do nothing;
   end loop;
 
   perform public.meta_upsert(coalesce(p_meta, '[]'::jsonb));

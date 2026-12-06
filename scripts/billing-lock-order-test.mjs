@@ -139,9 +139,11 @@ const races = [
     gate: `select pg_advisory_xact_lock(hashtext('plants.now'), hashtext('${P2}'));`,
     first: tx(`set local statement_timeout = '1s'; ${pollRead(l1)}
       do $$ begin
-        if not exists (select 1 from public.agg_minute where plant_id = ${P2} and ts = extract(epoch from date_trunc('minute', now()))::bigint)
-          or not exists (select 1 from public.readings where plant_id = ${P2} and sn = 'LOCK771' and ts = extract(epoch from date_trunc('minute', now()))::bigint)
+        if not exists (select 1 from public.readings where plant_id = ${P2} and sn = 'LOCK771' and ts = extract(epoch from date_trunc('minute', now()))::bigint)
         then raise exception 'the minute was not saved'; end if;
+        -- SOLAR-790 plan 3b: no plant minute row any more
+        if exists (select 1 from public.agg_minute where plant_id = ${P2} and ts = extract(epoch from date_trunc('minute', now()))::bigint)
+        then raise exception 'agg_minute was written'; end if;
         if (select due_at > now() from plants.now where plant = ${P2}) then raise exception 'the plant was not marked due'; end if;
       end $$;`),
     second: tx(`select 1;`) },

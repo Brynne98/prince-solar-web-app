@@ -21,10 +21,8 @@ begin
   -- live sample SOLAR-716); the inverter list is Equipment's own (api_inverters)
   return jsonb_build_object(
     'generatedAt', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    -- the poller's last minute for this plant, as api_health answers it
-    -- (past the 8 days of minutes, the newest 5-minute row's: SOLAR-790 step 4)
-    'lastTs', greatest((select max(ts) from public.agg_minute where plant_id = v_plant),
-                       (select max(ts) from public.agg_5m where plant_id = v_plant)),
+    -- the poller's last minute for this plant: api_health's answer (SOLAR-790 plan 3b)
+    'lastTs', (public.api_health(v_plant)->>'lastTs')::bigint,
     'plant', jsonb_build_object('id', pu.id, 'name', coalesce(pu.name, 'My plant')),
     'config', jsonb_build_object(
       'battCapacity', c.battery_kwh, 'reserve', c.battery_reserve_pct,

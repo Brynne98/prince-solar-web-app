@@ -19,14 +19,11 @@ AS $function$
     'extrasTo', (select q.top from q where q.kind = 'minutes'),
     'days', case when exists (select 1 from i) then
               (select count(*) from s, generate_series(0, history.days_back() - 1) g(n)
-                where exists (select 1 from public.agg_minute a
-                               where a.plant_id = p_plant
-                                 and a.ts >= public.day_start_epoch_tz(s.today - g.n, s.tz)
-                                 and a.ts <  public.day_start_epoch_tz(s.today - g.n + 1, s.tz))
-                   or exists (select 1 from public.agg_5m f
-                               where f.plant_id = p_plant
-                                 and f.ts >= public.day_start_epoch_tz(s.today - g.n, s.tz)
-                                 and f.ts <  public.day_start_epoch_tz(s.today - g.n + 1, s.tz)))
+                -- a day with a block with time in it (SOLAR-790 plan 3b)
+                where exists (select 1 from plants.inverter_5m k
+                               where k.plant_id = p_plant and k.covered_s > 0
+                                 and k.ts >= public.day_start_epoch_tz(s.today - g.n, s.tz)
+                                 and k.ts <  public.day_start_epoch_tz(s.today - g.n + 1, s.tz)))
             else history.days_back() end,
     'window', history.days_back())
   from q

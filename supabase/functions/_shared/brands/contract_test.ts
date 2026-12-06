@@ -44,16 +44,15 @@ for (const b of allBrands()) {
     for (const s of b.stringRows(f)) assertEquals(s.sn, inv.sn);
   });
   // SOLAR-686 H18: the history half of the interface, as the History engine uses it
-  Deno.test(`${b.code}: an inverter's past day gives a minute spine and inverter rows on the day's clock`, async () => {
+  Deno.test(`${b.code}: an inverter's past day gives inverter rows on the day's clock`, async () => {
     const acc = await signedIn(b.code);
     const [inv] = await b.listInverters(acc);
     const day = new Date(Date.now() - 3 * 86400e3).toISOString().slice(0, 10);
     const clock = dayClock("Africa/Johannesburg", day);
     const d = await b.history.inverterDay(acc, inv.sn, day, false);
-    const spine = b.history.plantSpine([d], clock);
-    assert(spine.size > 0, "minutes came back");
-    for (const ts of spine.keys()) assert(ts >= clock.start && ts < clock.end && ts % 60 === 0, `${ts} is a minute of the day`);
-    for (const r of b.history.historyRows(d, clock)) assert(Number(r.ts) >= clock.start && Number(r.ts) < clock.end);
+    const rows = b.history.historyRows(d, clock);
+    assert(rows.length > 0, "samples came back");
+    for (const r of rows) assert(Number(r.ts) >= clock.start && Number(r.ts) < clock.end);
   });
   Deno.test(`${b.code}: a past day's extras and the plant's kWh totals`, async () => {
     const acc = await signedIn(b.code);

@@ -124,9 +124,10 @@ begin
   update billing.seats set closed_at = now() - interval '1 second', close_reason = 'switched' where plant = p and closed_at is null;
   -- the read started a minute ago, when the seat was open; it arrives now, after it closed
   r := public.poll_commit_v2(jsonb_build_object(p::text, v), l, (extract(epoch from now())::bigint / 60) * 60 - 60,
-         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', p, 'pv_w', 5)), '[]', '[]', null, null, now() - interval '1 minute');
+         jsonb_build_array(jsonb_build_object('plant_id', p, 'sn', 'r20-inv', 'ts', (extract(epoch from now())::bigint / 60) * 60 - 60, 'carried', false, 'pv_w', 5)),
+         '[]', '[]', '[]', '[]', null, null, now() - interval '1 minute');
   perform pg_temp.ok('R20 a save after the route ended, with an old time, is refused', r->'refused' = jsonb_build_array(p), r::text);
-  perform pg_temp.ok('R20 ... and writes nothing', not exists (select 1 from public.agg_minute where plant_id = p));
+  perform pg_temp.ok('R20 ... and writes nothing', not exists (select 1 from public.readings where plant_id = p));
 end $$;
 
 -- SOLAR-688: a save checks this login is still a route to each plant, not only that the plant is
@@ -151,16 +152,16 @@ begin
   update plants.login_plants set gone_at = now() - interval '1 second' where login = la and plant = p;
   v := (select version from plants.plants where id = p);
   r := public.poll_commit_v2(jsonb_build_object(p::text, v), la, ts,
-         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', p, 'ts', ts, 'pv_w', 5)), '[]',
+         jsonb_build_array(jsonb_build_object('plant_id', p, 'sn', 'r688-inv', 'ts', ts, 'carried', false, 'pv_w', 5)), '[]', '[]', '[]',
          jsonb_build_array(jsonb_build_object('sn', 'r688-inv', 'plant_id', p, 'account_id', la)), null, null);
   perform pg_temp.ok('SOLAR-688 a save through a login whose route ended is refused while another is live',
-    r->'refused' = jsonb_build_array(p) and not exists (select 1 from public.agg_minute where plant_id = p), r::text);
+    r->'refused' = jsonb_build_array(p) and not exists (select 1 from public.readings where plant_id = p), r::text);
   perform pg_temp.ok('SOLAR-688 ... and its inverter is not given to that login',
     not exists (select 1 from private.inverters where sn = 'r688-inv'));
   r := public.poll_commit_v2(jsonb_build_object(p::text, v), lb, ts,
-         '[]', '[]', jsonb_build_array(jsonb_build_object('plant_id', p, 'ts', ts, 'pv_w', 5)), '[]', '[]', null, null);
+         jsonb_build_array(jsonb_build_object('plant_id', p, 'sn', 'r688-inv', 'ts', ts, 'carried', false, 'pv_w', 5)), '[]', '[]', '[]', '[]', null, null);
   perform pg_temp.ok('SOLAR-688 ... the live login''s save is kept', r->'refused' = '[]'::jsonb
-    and exists (select 1 from public.agg_minute where plant_id = p), r::text);
+    and exists (select 1 from public.readings where plant_id = p), r::text);
 end $$;
 
 -- R13, R14: the fake plants' logins are brand mock; the grid rule is one function

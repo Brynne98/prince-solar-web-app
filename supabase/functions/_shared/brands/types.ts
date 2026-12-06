@@ -144,7 +144,6 @@ export interface Brand {
   readingRow(f: Fetched, ts: number, tz: string): Record<string, unknown>;
   stringRows(f: Fetched): Record<string, unknown>[];
   metaRow(f: Fetched, ts: number, ord: number): Record<string, unknown> | null;
-  aggregate(rows: Record<string, unknown>[]): Record<string, unknown>;
   defaultBatterySign: string;
   /** today's inverter temperature rows so far (inverter_history rows) */
   todayTemps(inv: InverterInfo, acc: Account, tz: string): Promise<Record<string, unknown>[]>;
@@ -159,12 +158,6 @@ export interface Brand {
   saveCalls(run?: { shard: number; ms: number; plants: number }): Promise<void>;
 }
 
-/** One minute of the plant from its inverters' history (all of them summed). */
-export type SpineRow = {
-  pv_w: number | null; load_w: number | null; batt_w: number | null; grid_w: number | null; soc: number | null;
-  /** batt_w is worked out from the balance (pv + grid - load), not the brand's own reading (SOLAR-787) */
-  batt_calc: boolean;
-};
 /** How the brand's plant feed scales against our own sums. */
 export type FeedScale = { pv: number; batt: number; grid: number; load: number };
 
@@ -179,15 +172,11 @@ export interface BrandHistory {
   inverterExtras(acc: Account, sn: string, day: string, gridOnly?: boolean): Promise<any>;
   /** inverter_history rows from either day shape, at the local day's clock (SOLAR-686 H20); power in the brand's own sign */
   historyRows(day: any, clock: DayClock): Record<string, unknown>[];
-  /** the plant's minute spine from its inverters' days: 1380, 1440 or 1500 minutes */
-  /** positiveMeans: the plant's stored battery sign (plant_config.batt_positive_means), for a brand battery series;
-   *  holds: each day's inverter hold in seconds, in the same order (the database's stored one) */
-  plantSpine(days: any[], clock: DayClock, positiveMeans?: string | null, holds?: (number | undefined)[]): Map<number, SpineRow>;
   /** the plant's own day feed (5-minute buckets), null when the brand has none */
   plantDay(acc: Account, id: VendorPlantId, day: string): Promise<any | null>;
   /** scale of the plant feed against our own buckets */
   feedScale(feed: any, ours: any[]): FeedScale;
-  /** our agg_minute rows in the plant feed's buckets */
+  /** our 5-minute slots (public.q_day_agg) in the plant feed's buckets */
   bucketsOf(aggRows: any[]): any[];
   /** plant_energy rows for a month (daily) or a year (monthly) */
   monthRows(acc: Account, id: VendorPlantId, year: number, month1: number, gridMul?: number | ((time: string) => number)): Promise<any[]>;

@@ -40,14 +40,14 @@ begin
   -- deleted" go
   update billing.plant_facts set history_purged_at = null
    where history_purged_at is not null and plant = any (ok)
-     and plant in (select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_readings, '[]'::jsonb)) e
-                union select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_agg, '[]'::jsonb)) e);
+     and plant in (select (e->>'plant_id')::bigint from jsonb_array_elements(coalesce(p_readings, '[]'::jsonb)) e);
   -- each plant's answer, built from what was just saved (SOLAR-705), the trends left to the job.
   -- SOLAR-771: never waits for another build of it (the job's with trends took 12-22 s at times):
   -- the save timed out and the minute's readings were lost. Busy, the plant is due now instead: the
-  -- job's next minute builds it from all saved readings (plants.now_save keeps this due time)
+  -- job's next minute builds it from all saved readings (plants.now_save keeps this due time).
+  -- The plants with a reading saved (p_agg is not read since SOLAR-790 plan 3b)
   for pl in select distinct (e->>'plant_id')::bigint as id
-              from jsonb_array_elements(coalesce(billing.only_plants(p_agg, ok), '[]'::jsonb)) e order by 1 loop
+              from jsonb_array_elements(coalesce(billing.only_plants(p_readings, ok), '[]'::jsonb)) e order by 1 loop
     if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(pl.id::text)) then
       perform plants.now_save(pl.id, now(), false, false);
     else

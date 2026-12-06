@@ -41,7 +41,7 @@ const reset = `
   delete from billing.account_events where account = '${a}' and kind = 'history_fetch';`;
 clean = () => sql(`begin;
   select set_config('billing.guarded', 'on', true);
-  delete from public.agg_minute where plant_id in ${PS};
+  delete from public.agg_minute where plant_id in ${PS}; delete from plants.inverter_5m where plant_id in ${PS};
   ${reset}
   delete from billing.seats where account = '${a}';
   delete from plants.login_plants where login = '${l}'; delete from plants.logins where id = '${l}';
@@ -59,9 +59,10 @@ must(sql(`begin;
   insert into plants.logins (id, account, user_id, brand, username, status, kind) values ('${l}', '${a}', '${u}', 'sunsynk', 'order-${u}', 'ok', 'login');
   insert into plants.login_plants (login, plant, plant_name, last_seen_at) select '${l}', p, 'Order', now() from unnest(array[${P1}, ${P2}]) p;
   insert into billing.seats (account, plant, chosen_at) select '${a}', p, now() from unnest(array[${P1}, ${P2}]) p;
-  insert into public.agg_minute (plant_id, ts, pv_w, source)
-  select p, public.day_start_epoch_tz((now() at time zone plants.tz(p))::date - 13, plants.tz(p)) + 36000 + k * 60, 1, 'poller'
-    from unnest(array[${P1}, ${P2}]) p, generate_series(0, 4) k;
+  -- (a block: the check reads the blocks, SOLAR-790 plan 3b)
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s, pv_wh)
+  select p, public.day_start_epoch_tz((now() at time zone plants.tz(p))::date - 13, plants.tz(p)) + 36000, '', 300, 0, 0, 0, 1
+    from unnest(array[${P1}, ${P2}]) p;
   commit;`), 'setup');
 
 let failed = 0;

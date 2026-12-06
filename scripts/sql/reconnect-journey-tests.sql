@@ -91,7 +91,7 @@ begin
   old_ev := pg_temp.ev(u, p, 'needs_relink', 'needs_relink:' || l || ':' || p || ':1', null, now() - interval '20 days');
   update public.email_queue set data = data || jsonb_build_object('account', l) where id = old_ev;
   update plants.logins set last_ok_at = last_good where id = l;
-  insert into public.agg_minute (plant_id, ts) values (p, pg_temp.ep(last_good) / 60 * 60);
+  insert into public.readings (plant_id, sn, ts, carried) values (p, 'RJ' || p, pg_temp.ep(last_good) / 60 * 60, false);
   perform pg_temp.ok('J0 the plant is read before the login dies', private.plant_live(u, p));
 
   -- R27: the reader's accountFailed for a refused refresh
@@ -125,14 +125,15 @@ begin
     'at-journey1', (extract(epoch from now()) * 1000)::bigint + 3600000);
   perform pg_temp.ok('J9 the login is ok again', (select status from plants.logins where id = l) = 'ok');
   -- 1A (SOLAR-682): the "back" goes once the plant reads again (a reader minute, taken away after)
-  insert into public.agg_minute (plant_id, ts, source) values (p, pg_temp.ep(now()) + 60, 'poller');
+  insert into public.readings (plant_id, sn, ts, carried) values (p, 'RJ' || p, pg_temp.ep(now()) + 60, false);
   perform public.email_sweep();
-  delete from public.agg_minute where plant_id = p and ts = pg_temp.ep(now()) + 60;
+  delete from public.readings where plant_id = p and ts = pg_temp.ep(now()) + 60;
   select * into rl from public.email_queue where user_id = u and kind = 'relinked';
   perform pg_temp.ok('J10 one relinked, paired with this outage''s stopped', rl.pair_key = nr.key, coalesce(rl::text, 'none'));
   perform pg_temp.ok('J11 its since is the last good reading, not the older outage''s',
-    -- 1A (SOLAR-682): its reader minute, the last before the reconnect
-    (rl.data->>'since')::bigint = pg_temp.ep(last_good) / 60 * 60, rl.data::text);
+    -- 1A (SOLAR-682): a login dead over a day: its death's last good reading (the sweep reads the
+    -- last day of raw readings only, SOLAR-790 plan 3b)
+    (rl.data->>'since')::bigint = pg_temp.ep(last_good), rl.data::text);
 
   -- R29: the first save after the reconnect queues the gap, at once. From here every call is the
   -- server's own, as service_role (a refill that worked as postgres and failed as the server is
@@ -140,8 +141,8 @@ begin
   v := (select version from plants.plants where id = p);
   n := extract(epoch from now())::bigint / 60 * 60;
   set local role service_role;
-  perform public.poll_commit_v2(jsonb_build_object(p::text, v), l, n, '[]', '[]',
-    jsonb_build_array(jsonb_build_object('plant_id', p, 'pv_w', 0, 'load_w', 100)), '[]', '[]', null, null);
+  perform public.poll_commit_v2(jsonb_build_object(p::text, v), l, n,
+    jsonb_build_array(jsonb_build_object('plant_id', p, 'sn', 'RJ' || p, 'ts', n, 'carried', false, 'pv_w', 0, 'load_w', 100)), '[]', '[]', '[]', '[]', null, null);
   reset role;
   n := (select count(*) from history.days d where d.plant = p and d.kind = 'minutes' and d.status = 'queued' and d.due_at <= now());
   perform pg_temp.ok('J12 the gap is queued, due now, one row per local day', n >= 2, n::text);
@@ -225,7 +226,7 @@ begin
   perform public.account_mark(la, 'needs_reconnect', 'refused');
   perform pg_temp.ok('J19 the copy dies with the login', (select status from plants.logins where id = lb) = 'needs_reconnect');
   perform public.account_access_set(la, 'at-new', (extract(epoch from now()) * 1000)::bigint + 3600000);
-  insert into public.agg_minute (plant_id, ts, source) values (pg_temp.pid(990070032), pg_temp.ep(now()) + 60, 'poller');
+  insert into public.readings (plant_id, sn, ts, carried) values (pg_temp.pid(990070032), 'RJ32', pg_temp.ep(now()) + 60, false);
   perform public.email_sweep();
   select * into rl from public.email_queue where user_id = ub and kind = 'relinked';
   perform pg_temp.ok('J20 the copy''s "back" runs from the death''s last good reading',

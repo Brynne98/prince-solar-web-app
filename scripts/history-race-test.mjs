@@ -28,7 +28,10 @@ const u = randomUUID(), a = randomUUID(), l = randomUUID();
 const P = Number(must(sql(`select plants.plant_for('sunsynk', 'race-${u}')`), 'plant'));
 const clean = () => sql(`begin;
   select set_config('billing.guarded', 'on', true);
-  delete from public.agg_minute where plant_id = ${P};
+  delete from public.agg_minute where plant_id = ${P}; delete from public.readings where plant_id = ${P};
+  delete from plants.feed_minute where plant_id = ${P}; delete from plants.inverter_5m where plant_id = ${P};
+  delete from plants.plant_5m where plant_id = ${P}; delete from plants.inverter_spans where plant_id = ${P};
+  delete from private.gaps where plant_id = ${P};
   delete from history.days where plant = ${P}; delete from history.imports where plant = ${P}; delete from history.totals where plant = ${P};
   delete from billing.seats where account = '${a}';
   delete from plants.login_plants where login = '${l}'; delete from plants.logins where id = '${l}';
@@ -61,10 +64,11 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); i
 const saves = [], deadlocks = [];
 for (let i = 0; i < 100; i++) {
   const ts = now - 3600 * 24 * 2 + i * 60;
-  const save = `select public.poll_commit_v2('{"${P}": ${v}}'::jsonb, '${l}', ${ts}, '[]', '[]',
-      '[{"plant_id": ${P}, "pv_w": 5}]'::jsonb, '[]', '[]', null, null);`;
+  // (a reading: the save takes its plants from them, SOLAR-790 plan 3b)
+  const save = `select public.poll_commit_v2('{"${P}": ${v}}'::jsonb, '${l}', ${ts},
+      '[{"plant_id": ${P}, "sn": "RACE1", "ts": ${ts}, "carried": false, "pv_w": 5}]'::jsonb, '[]', '[]', '[]', '[]', null, null);`;
   const rows = JSON.stringify(Array.from({ length: 60 }, (_, k) => ({ ts: dayStart + (i * 60 + k) * 60, pv_w: 1, grid_w: 1, load_w: 1 })));
-  const imp = `select history.bank_minutes(${step.id}, '${step.claim}', '${rows}'::jsonb, 'invhistory');`;
+  const imp = `select history.bank_minutes(${step.id}, '${step.claim}', '${rows}'::jsonb, 'plantfeed');`;
   if (i % 30 === 0) sql(`select history.renew('day', ${step.id}, '${step.claim}')`);
   const [s, h] = await Promise.all([run(save), run(imp)]);
   saves.push(s.ms);
@@ -80,7 +84,7 @@ check(saves.at(-1) < 1000, `slowest reader save ${saves.at(-1)} ms (p50 ${saves[
 // 2. a lock held 3 s: the import write gives up after 1 s
 const gate = run(`begin; select 1 from plants.plants where id = ${P} for update; select pg_sleep(3); rollback;`);
 await new Promise((r) => setTimeout(r, 300));
-const blocked = await run(`select history.bank_minutes(${step.id}, '${step.claim}', '[]'::jsonb, 'invhistory');`);
+const blocked = await run(`select history.bank_minutes(${step.id}, '${step.claim}', '[]'::jsonb, 'plantfeed');`);
 await gate;
 check(blocked.code !== 0 && /lock timeout/i.test(blocked.err) && blocked.ms < 2000,
   `an import write under a held lock gives up in ${blocked.ms} ms: ${blocked.err.trim().split('\n')[0]}`);

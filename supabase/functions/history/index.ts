@@ -9,15 +9,13 @@
 //   { task: "check" }   6-hourly: queues the last 14 days' holes and yesterday's temperatures.
 //   { task: "trim" }    daily: rolls inverter history past 31 days into 5-minute rows (H13).
 //   { task: "temps" }   every minute: today's temperatures (each inverter once in 30 min) and grid Hz (H12).
-//   ?dry=1&plant=ID&day=YYYY-MM-DD  a day's spine against its reader rows, writing nothing (H22).
 //
 // The server key only.
 import { denyUnlessServer } from "../_shared/server.ts";
 import { brandOf, saveAllCalls } from "../_shared/brands/index.ts";
-import { plantsToPoll } from "../_shared/plants.ts";
 import { noteError, reportError, serve } from "../_shared/errors.ts";
 import { rpc } from "../_shared/db.ts";
-import { dryRun, runMinutes } from "./day.ts";
+import { runMinutes } from "./day.ts";
 import { runTotals } from "./totals.ts";
 import { runTemps } from "./temps.ts";
 import { isRefused, jobs, type Result, type Step } from "./step.ts";
@@ -115,15 +113,6 @@ if (import.meta.main) serve("history", async (req) => {
   if (denied) return denied;
   const started = Date.now();
   try {
-    const url = new URL(req.url);
-    if (url.searchParams.get("dry") === "1") {
-      const plant = Number(url.searchParams.get("plant"));
-      const day = url.searchParams.get("day") ?? "";
-      const job = (await plantsToPoll()).find((j) => j.plantId === plant);
-      if (!job || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return json({ error: "dry run needs plant=<read plant id>&day=YYYY-MM-DD" }, 400);
-      const web = url.searchParams.get("source") !== "official";
-      return json({ ok: true, dry: true, plant, day, ...(await dryRun({ plant, day, timezone: job.timezone, login: job.account }, web)) });
-    }
     const body = await req.json().catch(() => ({})) as Record<string, unknown>;
     switch (body.task) {
       case "queue": return json({ ok: true, task: "queue", ...(await runQueue(Number(body.shard) || 0, Number(body.shards) || 1, started)) });

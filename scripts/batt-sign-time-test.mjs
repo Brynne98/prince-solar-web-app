@@ -7,8 +7,8 @@
 // the brand's refill minutes).
 //   1. the check decides "discharging" (it never voted before: the row 30 back was 150 min back)
 //   2. the raw rows turn round
-//   3. the rolled-up rows turn round too: readings_5m, and agg_5m with no refill; the refill slot
-//      is left as it is
+//   3. the rolled-up rows turn round too: readings_5m; agg_5m and agg_minute are left as they are
+//      (no longer written or read, SOLAR-790 plan 3b)
 //   4. a second plant with one real row every 30 min only: no vote (too few rows to see the sign hold)
 //   5. inverters uploading every 1, 2, 5 and 10 minutes (one plant each), reversed sign: each decides
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
@@ -58,9 +58,9 @@ check(Number(must(sql(`select count(*) from public.readings where plant_id = ${P
 const r5 = must(sql(`select batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max || ' ' || batt_pos_w_avg || ' ' || batt_neg_w_avg from public.readings_5m where plant_id = ${P}`), 'readings_5m');
 check(r5 === '-1000 -1500 -500 0 1000', `readings_5m 40 days back turns round: ${r5}`);
 const a5 = must(sql(`select string_agg(n_refill || ':' || batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max || ' ' || batt_pos_w_avg || ' ' || batt_neg_w_avg, ', ' order by ts) from public.agg_5m where plant_id = ${P}`), 'agg_5m');
-check(a5 === '0:-1000 -1500 -500 0 1000, 3:1000 500 1500 1000 0', `agg_5m 70 days back: the poller's slot turns round, the refill slot stays: ${a5}`);
+check(a5 === '0:1000 500 1500 1000 0, 3:1000 500 1500 1000 0', `agg_5m 70 days back stays as it is: ${a5}`);
 const hist = must(sql(`select string_agg(batt_calc || ':' || batt_w, ' ' order by ts) from public.agg_minute where plant_id = ${P} and source = 'invhistory'`), 'history minutes');
-check(hist === 'false:-1500 true:1500', `history minutes: the P-bat one turns round, the worked-out one stays: ${hist}`);
+check(hist === 'false:1500 true:1500', `agg_minute's history minutes stay as they are: ${hist}`);
 const r2 = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${P2}, 'charging');`), 'sparse check'));
 check(r2.decided === false, `one row every 30 min: no decision (${JSON.stringify(r2.votes)})`);
 

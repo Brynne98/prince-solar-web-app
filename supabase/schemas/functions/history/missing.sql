@@ -13,8 +13,9 @@ AS $function$
       from d)
   select g from b, generate_series(b.lo, b.hi - 60, 60) g
    where b.hi > b.lo and b.lo is not null
-     and not exists (select 1 from public.agg_minute a where a.plant_id = b.plant and a.ts = g and a.source <> 'poller_partial')
-     -- past 8 days a minute lives in its five-minute row (agg_minute_rollup): held, not missing
-     and not exists (select 1 from public.agg_5m f where f.plant_id = b.plant and f.ts = g - g % 300)
+     -- SOLAR-790 plan 3b: a minute is held when its 5-minute slot has a block of any inverter, or the
+     -- plant's own (sn ''): the day step fills the rest. An inverter's holes in a slot others cover are
+     -- history.block_gap's (history.check_queue)
+     and not exists (select 1 from plants.inverter_5m k where k.plant_id = b.plant and k.ts = g - g % 300 and k.covered_s > 0)
    order by g
 $function$;
