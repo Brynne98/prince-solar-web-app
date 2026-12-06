@@ -1,11 +1,12 @@
 -- SOLAR-831: a yearly plan ended early by hand (end_sub reason 'ended_early', DEPLOY.md "Promises in the
 -- terms" 1). The hand refund of the unused full months less one is recorded first, then the plan ends:
 -- end_sub refuses an early end with no refund recorded where one is owed (two full months or more
--- left). Both emails then say "Your <plan> yearly plan ended on <date>. We refunded the unused months,
--- less one month.": the plan-ended email when that final-year refund is recorded (plan_ended_facts
--- early_refund), the refund email for that refund (mail_facts refund.ended_early). No refund: neither.
--- New: billing.final_year_refund, billing.ended_early. Going back: end_sub, mail_facts, plan_ended_facts
--- as before 0402; drop the two new functions.
+-- left). The refund email for that refund says "Your <plan> yearly plan ended on <date>. We refunded the
+-- unused months, less one month." (mail_facts refund.ended_early); the plan-ended email, whose title names
+-- the end, says "We refunded the unused months, less one month." (plan_ended_facts early_refund). No
+-- refund: neither. A hand refund's email waits 15 minutes (outbox_on_refund), so it is read after the end.
+-- New: billing.final_year_refund, billing.ended_early. Going back: end_sub, mail_facts, plan_ended_facts,
+-- outbox_on_refund as before 0402; drop the two new functions.
 
 begin;
 set local lock_timeout = '5s';
@@ -165,6 +166,23 @@ begin
                        join plants.login_info l on l.id = lp.login where l.account = o.account and lp.plant = p.id limit 1),
                        (select pu.plant_name from plants.user_plants pu where pu.plant_id = p.id and pu.user_id = q.user_id limit 1)))
                 from plants.plant_info p where o.key = 'history_deleted' and p.id = o.ref::bigint));
+end $function$;
+
+CREATE OR REPLACE FUNCTION billing.outbox_on_refund()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+begin
+  if new.status = 'processed' and (tg_op = 'INSERT' or old.status is distinct from 'processed')
+     and new.reason not in ('card_check', 'reversed', 'unknown_account') then
+    -- a hand refund's email waits 15 minutes: a yearly plan ended early is refunded first, then ended, and
+    -- the email names the end only once end_sub has run (SOLAR-831)
+    perform billing.outbox_put(new.account, 'refund', null, new.id::text, 'refund:' || new.id,
+                               new.updated_at + case when new.reason = 'manual' then interval '15 minutes' else interval '0' end,
+                               null, new.updated_at);
+  end if;
+  return null;
 end $function$;
 
 revoke all on function billing.final_year_refund(uuid, timestamptz) from public, anon, authenticated;

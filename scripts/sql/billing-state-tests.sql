@@ -3475,7 +3475,7 @@ begin
   values (att, 'RREF_p409', a, 1000, 'ZAR', 'manual', 'processed', pg_temp.t(3), pg_temp.t(3)) returning id into rid;
   o := pg_temp.ob(a, 'refund');
   perform pg_temp.eq('P4-9 a refund written processed: emailed', o.ref, rid::text);
-  select x into b from jsonb_array_elements(pg_temp.take(500, pg_temp.t(3.01))) x where (x->>'id')::bigint = o.id;
+  select x into b from jsonb_array_elements(pg_temp.take(500, pg_temp.t(3.02))) x where (x->>'id')::bigint = o.id;  -- a hand refund's email waits 15 minutes (SOLAR-831)
   perform pg_temp.eq('P4-9 ... naming the paid card, not the new one', b->'refund'->>'last4', 'p409');
 exception when others then perform pg_temp.ok('P4-9 runs', false, sqlerrm);
 end $$;
@@ -6576,7 +6576,7 @@ create function pg_temp.f831e(p_acc uuid, p_at timestamptz) returns jsonb langua
   select billing.mail_facts(q, p_at)->'ended' from public.email_queue q join billing.accounts ac on ac.user_id = q.user_id
    where ac.id = p_acc and q.kind = 'plan_ended' order by q.created_at desc, q.id desc limit 1 $$;
 do $$
-declare a uuid; ids bigint[]; ref text; sid uuid; f jsonb; refused boolean;
+declare a uuid; ids bigint[]; ref text; sid uuid; f jsonb; refused boolean; mq public.email_queue;
 begin
   a := pg_temp.acct('s831'); perform pg_temp.link(a, 's831', '{990831001}', pg_temp.t(0)); ids := pg_temp.pids('{990831001}');
   perform pg_temp.buy(a, 'home', 'year', ids, pg_temp.t(0), 'AUTH_s831');
@@ -6592,12 +6592,18 @@ begin
   perform pg_temp.ok('S831 ended early with the refund not recorded: refused, the plan runs on',
     refused and (pg_temp.sub(a)).status = 'active', (pg_temp.sub(a)).status::text);
   perform billing.record_refund_event(ref, 'processed', 'RF_831b', 50000, null, pg_temp.t(100));
-  perform billing.end_sub(sid, pg_temp.t(100), 'ended_early', pg_temp.t(100), 'hand');
-  f := pg_temp.f831('RF_831b', pg_temp.t(100));
-  perform pg_temp.ok('S831 the refund email: the plan, yearly and the end date', f->'ended_early'->>'plan_name' = 'Home'
-    and f->'ended_early'->>'interval' = 'year' and (f->'ended_early'->>'ended_at')::timestamptz = pg_temp.t(100)
+  -- the end 5 minutes after the refund; the refund email, held 15 minutes, is worded when it is sent
+  perform billing.end_sub(sid, pg_temp.t(100) + interval '5 minutes', 'ended_early', pg_temp.t(100) + interval '5 minutes', 'hand');
+  select e.* into mq from public.email_queue e join billing.refunds r on r.id::text = e.data->>'ref'
+   where e.kind = 'refund' and r.provider_refund_id = 'RF_831b';
+  perform pg_temp.ok('S831 a hand refund''s email waits 15 minutes',
+    (select o.not_before from msg.outbox o where o.event_id = mq.id and o.channel = 'email') = pg_temp.t(100) + interval '15 minutes');
+  perform pg_temp.ok('S831 ... and goes at 15 minutes', billing.mail_check(mq, pg_temp.t(100) + interval '15 minutes') is null);
+  f := pg_temp.f831('RF_831b', pg_temp.t(100) + interval '15 minutes');
+  perform pg_temp.ok('S831 the refund email at 15 minutes: the plan, yearly and the end date', f->'ended_early'->>'plan_name' = 'Home'
+    and f->'ended_early'->>'interval' = 'year' and (f->'ended_early'->>'ended_at')::timestamptz = pg_temp.t(100) + interval '5 minutes'
     and f->>'reason' = 'manual' and (f->>'amount_minor')::int = 50000, f::text);
-  f := pg_temp.f831e(a, pg_temp.t(100));
+  f := pg_temp.f831e(a, pg_temp.t(100) + interval '15 minutes');
   perform pg_temp.ok('S831 the plan-ended email: the plan and yearly', f->'early_refund'->>'plan_name' = 'Home'
     and f->'early_refund'->>'interval' = 'year' and f->>'reason' = 'ended_early', f::text);
   f := pg_temp.f831('RF_831a', pg_temp.t(101));

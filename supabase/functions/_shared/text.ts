@@ -716,12 +716,12 @@ function keptLine(s: AccountState): string | null {
   return g.length > 1 || someOnly(s, g) ? keptEach(g) : g.length ? `History is kept until ${g[0].day}.` : s.history_purged ? "History has been deleted." : null;
 }
 
-/** The email for one outbox row, from the state read at send time (and the frozen bill for a receipt). */
 /** A yearly plan ended early by hand and its refund (SOLAR-831): the refund and the plan-ended emails. */
 const refundedRest = "We refunded the unused months, less one month.";
 const earlyEnd = (s: AccountState, plan: string, interval: string, at: Iso | null) =>
   `Your ${plan} ${interval === "year" ? "yearly" : "monthly"} plan ended on ${day(s, at)}. ${refundedRest}`;
 
+/** The email for one outbox row, from the state read at send time (and the frozen bill for a receipt). */
 export function mail(m: MailInput): Mail | null {
   const s = m.state;
   const $ = (n: number | null | undefined, cur = s.currency) => money(n, cur, s.locale);
