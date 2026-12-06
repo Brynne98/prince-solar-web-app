@@ -32,7 +32,7 @@ const complete = (r: SpineRow | undefined): r is SpineRow => !!r && r.pv_w != nu
 /**
  * A recent feed scale for a plant, for days with too little of our own data to calibrate against.
  * Today's, or yesterday's while today is still thin (under 6 rows: just after midnight, when the
- * 22:06 UTC check runs; SOLAR-845). Cached only when worked out. Null when it cannot be: both days
+ * 22:06 UTC check runs; SOLAR-845). Cached only when it is today's. Null when it cannot be: both days
  * thin, a failed call or sign-in, an empty feed. No feed minutes are banked unscaled; the step fails
  * and is tried again (the 6-hourly check queues the day again later).
  */
@@ -41,15 +41,17 @@ async function currentFeedScale(s: Step): Promise<FeedScale | null> {
   const hit = scaleCache.get(s.plant);
   if (hit) return hit;
   try {
-    const now = Date.now();
-    const scale = await recentScale(
-      [localDate(s.timezone, new Date(now)), localDate(s.timezone, new Date(now - 86400_000))],
-      (day) => rpc("q_day_agg", { p_plant: s.plant, p_day: day, p_source: null }),
+    const today = localDate(s.timezone);
+    // calibrated on the poller's own rows only: never on earlier feed estimates (plantfeed)
+    const got = await recentScale(
+      [today, dayBefore(today)],
+      (day) => rpc("q_day_agg", { p_plant: s.plant, p_day: day, p_source: "poller" }),
       (day) => H(s).plantDay(s.login, s.vendor_plant_id, day),
       (feed, agg) => H(s).feedScale(feed, H(s).bucketsOf(agg)),
     );
-    if (scale) scaleCache.set(s.plant, scale);
-    return scale;
+    // only today's is kept: once today has rows, a later step in this process uses today's
+    if (got?.day === today) scaleCache.set(s.plant, got.scale);
+    return got?.scale ?? null;
   } catch (e) {
     // a 429 is the login's: the step ends throttled
     if (stopsStep(e)) throw e;
@@ -58,18 +60,21 @@ async function currentFeedScale(s: Step): Promise<FeedScale | null> {
   }
 }
 
+/** The calendar day before a YYYY-MM-DD (no clock arithmetic, so a clock change cannot skip it). */
+export const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+
 /** The first of `days` with over 5 of our rows and a feed gives the scale; null when none does. */
 export async function recentScale<F, A>(
   days: string[],
   agg: (day: string) => Promise<A[] | null>,
   feed: (day: string) => Promise<F | null>,
   scaleOf: (feed: F, agg: A[]) => FeedScale,
-): Promise<FeedScale | null> {
+): Promise<{ scale: FeedScale; day: string } | null> {
   for (const day of days) {
     const a = await agg(day);
     if (!a || a.length <= 5) continue;
     const f = await feed(day);
-    if (f) return scaleOf(f, a);
+    if (f) return { scale: scaleOf(f, a), day };
   }
   return null;
 }
