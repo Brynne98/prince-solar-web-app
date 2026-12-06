@@ -156,10 +156,12 @@ const duePayment = (d: ReturnType<typeof due>) => `${d.amount} payment${d.plan !
 const nothingToDo = "You don't need to do anything.";
 /** Money taken back by the owner's bank (a lost dispute): owed until paid (B19). */
 const takenBack = (amount: string) => `Your bank took back ${amount} you paid us in a dispute.`;
+/** "Pay with another card" only when a card is saved; none saved: "Pay" (SOLAR-825). */
+const payButton = (s: AccountState) => s.card ? billing.payOther : billing.pay;
 export function pastDueNote(s: AccountState): { text: string; button: string | null } {
   // what is lost, framed as what is kept; only the plan being paid is named (a booked downgrade: Home)
   const d = due(s), yours = `Your ${duePayment(d)}`, end = `Pay by ${d.by} to keep your readings.`;
-  const text = (t: string) => ({ text: t, button: billing.payOther });
+  const text = (t: string) => ({ text: t, button: payButton(s) });
   if (s.due_bill?.kind === "owed" && s.past_due_reason !== "checking") {
     const tries = s.past_due_reason === "refused" ? " We won't try your saved card again."
       : s.past_due_reason === "retrying" ? ` We'll try your card again on ${dateOnly(s.next_try_on)}.`
@@ -635,7 +637,7 @@ export function notices(s: AccountState): Notice[] {
     const body = `${owed ? `${takenBack(d.amount)} ` : ""}Pay ${d.amount} by ${d.by} to keep your readings.`;
     const title = owed ? `Payment ${word}` : `${d.plan} payment ${word}`;
     out.push({ kind: "past_due", tone: "bad", title, short: title,
-      body, bodyShort: body, button: billing.payOther, action: "pay" });
+      body, bodyShort: body, button: payButton(s), action: "pay" });
   }
   const on = owedNote(s);
   if (on) out.push({ kind: "owed", tone: "bad", title: "Payment due", short: "Payment due", body: on.text, bodyShort: on.text, button: on.button, action: "pay" });
@@ -680,12 +682,16 @@ export type MailInput = {
     /** an upgrade that bought a new period at the payment (monthly to yearly, SOLAR-675) */
     starts_now?: boolean } | null;
   refund?: { amount_minor: number; currency: string; reference: string; reason: string; paid_at: Iso | null; paid_minor: number;
-    card_type: string | null; last4: string | null } | null;
+    card_type: string | null; last4: string | null;
+    /** the plan this payment bought, ended early by hand (SOLAR-831) */
+    ended_early?: { plan_name: string; interval: string; ended_at: Iso } | null } | null;
   event?: { kind: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null } | null;
   plant?: { id: number; name: string | null } | null;
   /** plan_ended: that ending's date, why, whether a renewal card page never got a final answer,
    *  and the money taken back still owed at the end (SOLAR-720). */
-  ended?: { ended_at: Iso | null; reason: string | null; paid_unknown: boolean; owed_minor?: number } | null;
+  ended?: { ended_at: Iso | null; reason: string | null; paid_unknown: boolean; owed_minor?: number;
+    /** a yearly plan ended early by hand, its final-year refund recorded (SOLAR-831) */
+    early_refund?: { plan_name: string; interval: string } | null } | null;
 };
 
 /** The chosen plants waiting to be deleted, grouped by their delete date, earliest first. A date
@@ -711,6 +717,11 @@ function keptLine(s: AccountState): string | null {
   const g = keptGroups(s);
   return g.length > 1 || someOnly(s, g) ? keptEach(g) : g.length ? `History is kept until ${g[0].day}.` : s.history_purged ? "History has been deleted." : null;
 }
+
+/** A yearly plan ended early by hand and its refund (SOLAR-831): the refund and the plan-ended emails. */
+const refundedRest = "We refunded the unused months, less one month.";
+const earlyEnd = (s: AccountState, plan: string, interval: string, at: Iso | null) =>
+  `Your ${plan} ${interval === "year" ? "yearly" : "monthly"} plan ended on ${day(s, at)}. ${refundedRest}`;
 
 /** The email for one outbox row, from the state read at send time (and the frozen bill for a receipt). */
 export function mail(m: MailInput): Mail | null {
@@ -746,7 +757,7 @@ export function mail(m: MailInput): Mail | null {
       const what = owed ? `Your ${amount}` : `Your ${plan}`, back = owed ? `${takenBack(amount)} ` : "";
       const saved = card(b?.card_type, b?.last4) ?? "saved card";
       // the button, and a way to pay without trusting an email link
-      const pay: MailPart[] = [{ button: { label: billing.payOther, page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }];
+      const pay: MailPart[] = [{ button: { label: payButton(s), page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }];
       if (m.key === "payment_failed") return { subject: `${what} payment didn't go through`, title,
         parts: [{ lead: `${back}We couldn't charge your ${saved}. ${s.next_try_on ? `We'll try again on ${dateOnly(s.next_try_on)}.` : "We won't try again."}` }, ...pay] };
       if (m.key === "card_update") return { subject: `${what} payment didn't go through`, title,
@@ -759,9 +770,12 @@ export function mail(m: MailInput): Mail | null {
     case "refund": {
       const r = m.refund; if (!r) return null;
       const rows: [string, string][] = [["Paid on", day(s, r.paid_at)], ["Arrives in", "3 to 10 working days"], ["Reference", r.reference]];
+      // a yearly plan ended early by hand (SOLAR-831): the plan's end, not "your plan stays"
+      const early = r.ended_early;
       if (r.reason === "manual" && r.amount_minor < r.paid_minor) rows.unshift(["Payment", $(r.paid_minor, r.currency)]);
       return { subject: `${$(r.amount_minor, r.currency)} is on its way back to your card`, title: "Your refund is on its way",
-        parts: [{ lead: r.reason === "manual" ? `We refunded ${r.amount_minor < r.paid_minor ? "part of " : ""}your payment. Your plan stays as it is.`
+        parts: [{ lead: r.reason === "manual" && early ? earlyEnd(s, early.plan_name, early.interval, early.ended_at)
+            : r.reason === "manual" ? `We refunded ${r.amount_minor < r.paid_minor ? "part of " : ""}your payment. Your plan stays as it is.`
             : r.reason === "wrong_amount" ? "The amount didn't match your bill, so we sent it back."
             : r.reason === "owed_first" ? "The money your bank took back is paid first, so we sent this back. We'll charge it again after that."
             : "Your plan changed while you paid, so we sent it back." },
@@ -779,7 +793,8 @@ export function mail(m: MailInput): Mail | null {
         : unpaid ? "We didn't receive the renewal payment, so readings have stopped." : "Readings have stopped.";
       return { subject: `Your ${s.last_plan_name} plan has ended`,
         title: at ? `${s.last_plan_name} ended on ${day(s, at)}` : `Your ${s.last_plan_name} plan has ended`,
-        parts: [{ lead: [why, kept].filter(Boolean).join(" ") },
+        // a yearly plan ended early with its refund (SOLAR-831): the title names the end, so the refund only
+        parts: [{ lead: [e?.early_refund ? refundedRest : null, why, kept].filter(Boolean).join(" ") },
           ...(owed ? [{ button: { label: billing.pay, page: "pay" as const, bill: owed.id } }, { note: "Or open Billing in the app." }]
             : [{ button: { label: billing.seePlans, page: "plans" as const } }])] };
     }

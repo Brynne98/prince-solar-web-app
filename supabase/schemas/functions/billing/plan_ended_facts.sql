@@ -21,6 +21,9 @@ AS $function$
     'owed_minor', (select coalesce(sum(i.amount_minor), 0) from billing.invoices i
                     where i.account = o.account and i.kind = 'owed' and i.status <> 'void'
                       and i.created_at < coalesce(o.ended_at, s.ended_at)
-                      and (i.paid_at is null or i.paid_at >= coalesce(o.ended_at, s.ended_at))))
+                      and (i.paid_at is null or i.paid_at >= coalesce(o.ended_at, s.ended_at))),
+    -- a yearly plan ended early by hand whose final-year refund is recorded (SOLAR-831): the email says so
+    'early_refund', case when billing.ended_early(s.id) and billing.final_year_refund(s.id, s.ended_at) is not null
+                         then jsonb_build_object('plan_name', (select p.name from billing.plans p where p.code = s.plan), 'interval', s.interval) end)
     from billing.subscriptions s where s.id::text = o.ref
 $function$;
