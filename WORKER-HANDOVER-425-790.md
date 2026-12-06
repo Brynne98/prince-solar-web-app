@@ -56,3 +56,5 @@ No release in :25-:35, :55-:05 UTC, nor 21:55-22:20 UTC. Push/release only on co
 - SOLAR-677, 772: moved to worker 23.
 - Next: 3a (agg_minute readers only, equality test each, 24 h prod compare). Leave plants.now_build / now_due_run readers to worker 22/23 (SOLAR-839). Then 3b, then plan 2.
 - Background runs die when this session restarts: run long tests with nohup + a .done file, watch with Monitor.
+- 3a (~18:50 UTC): branch t3/solar-790-agg-readers in THIS worktree (off main 918ecb7f = v0.78.62), head 40b5a516. Migration 0413_agg_minute_readers.sql (number to confirm). Done: soc_at, email_plant_apply chargePct (calls soc_at), alerts_now, alerts_minute -> raw readings; has_history drops agg_minute. Test scripts/agg-readers-test.mjs (in test:state, old def from git BASE 5b04a7fc). Prod read-only checks matched.
+  Found: agg_minute holds 'invhistory' refilled minutes (not in readings) -> past readers need blocks (5-min grain, no exact equality). Asked control: tolerance for q_by_hour; A (plantfeed minutes, q_day_agg, batt_sign_detect -> 3b); B (history coverage -> blocks); worker 23 owns login_word, api_overview/api_health, email_sweep?
