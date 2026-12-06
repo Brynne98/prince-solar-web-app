@@ -943,9 +943,11 @@
   .pie { width: 150px; height: 150px; flex: none; }
   .pie circle { fill: none; stroke-width: 18; }
   .pie-track { stroke: rgba(var(--ink-rgb),0.06); }
-  /* a day with nothing to share: the bare ring and the note, so the card is not a blank box (SOLAR-345) */
-  .pie-wrap.empty .pie-num { fill: var(--dim); }
-  .pie-wrap:is(.empty, .whole) .solar-note { flex: 1 1 160px; margin: 0; }
+  /* a day with nothing to share: the bare ring with the note in its middle, and the rows at 0.0, so the
+     card is not a blank box (SOLAR-345) and keeps its height across midnight (SOLAR-844) */
+  .pie-note { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center;
+    font-size: var(--fs-xs); line-height: 1.2; color: var(--muted); }
+  .pie-wrap.whole .solar-note { flex: 1 1 160px; margin: 0; }
   .pie-num { text-anchor: middle; font: 700 var(--fs-2xl) var(--display); fill: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pie-u { font-size: var(--fs-xs); opacity: 0.85; }
   .pie-word { text-anchor: middle; font: 500 var(--fs-2xs) var(--display); letter-spacing: 0.12em; text-transform: uppercase; fill: var(--muted); }
@@ -1525,7 +1527,6 @@
   @media (max-width: 980px) {
     .solar-stats { grid-template-columns: 1fr 1fr; }
     .solar-row { grid-template-columns: minmax(0, 1fr); }
-    .pie-wrap.empty .pie { display: none; }   /* stacked, no chart beside it: the note alone */
     .trio, .field-row { grid-template-columns: 1fr 1fr; }
   }
 

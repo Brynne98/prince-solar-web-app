@@ -214,7 +214,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | Name | Use it for |
 |---|---|
 | `MiniStat` | A small stat with trend, info and `loading`. |
-| `SharePie` | A hollow pie of a day's parts with their sum in the middle and each part's kWh beside it. `dayFlows` gives the parts. `empty`: a note for a day with nothing to share; the bare ring keeps the card's shape (SOLAR-345). |
+| `SharePie` | A hollow pie of a day's parts with their sum in the middle and each part's kWh beside it. `splitRows` gives the parts: the card's usual rows always, 0.0 when the day has none (SOLAR-844). `empty`: a note for a day with nothing to share, in the bare ring's middle; the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844). |
 | `DaysPanel` | The per-day bars with retry and the free-week lock. |
 | `LoadFailed` | "Couldn’t load. Try again" for a part of a page whose answer failed (DaysPanel, Equipment). |
 | `TabSkeleton` | A whole tab while it loads. |

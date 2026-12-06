@@ -88,7 +88,9 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     for (const [T, word, card, field, best] of [[SolarTab, 'Made', 'solar', 'pv', '2026-12-03'], [HomeTab, 'Used', 'home', 'load', '2026-12-02'], [GridTab, 'Imported', 'grid', 'imp', '2026-12-02']]) {
       Object.assign(plantNow, { day: '2026-12-03', tz: 'Africa/Johannesburg' });
       const els = draw((p) => T({ ...p, today: { date: '2026-12-03', approx: false, peak: null, points: [] } }), s);
-      eq(word + ': the server\'s rows', els.find(e => e.props?.word === word)?.props.parts.map(r => [r[0], r[1]]), split[card]);
+      // the card's usual rows first, 0.0 where the server sent none (SOLAR-844)
+      const want = { solar: split.solar, home: [...split.home, ['Grid', 0]], grid: [...split.grid, ['Battery', 0]] }[card];
+      eq(word + ': the server\'s rows', els.find(e => e.props?.word === word)?.props.parts.map(r => [r[0], r[1]]), want);
       eq(word + ': the server\'s best day', els.find(e => e.props?.field === field && 'best' in e.props)?.props.best, best);
     }
   }
@@ -135,6 +137,24 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       { overview: kw(29.06), flow: kw(29.06), homeToday: kw(29.06), whereItCameFrom: kw(29.1) });
     eq('Imported, every card', { overview: mini.Imported, flow: flow.Imported, gridToday: tile(GridTab, 'TODAY'), whereItWent: pie(GridTab, 'Imported') },
       { overview: kw(1.24), flow: kw(1.24), gridToday: kw(1.24), whereItWent: kw(1.2) });
+    // SOLAR-844: Where it went keeps its rows across midnight, so the card keeps its height: an empty
+    // day shows the card's usual rows at 0.0 with the note in the ring; Home's battery-only night the
+    // same three rows as its day.
+    {
+      const at = (T, word, sn) => {
+        const e = draw((p) => T({ ...p, today: { date: '2026-12-03', approx: false, peak: null, points: [] } }), sn).find(x => x.props?.word === word && 'parts' in x.props);
+        const els = render(e.type, e.props);
+        return { rows: (els.find(x => x.props.className === 'pie-figs')?.props.children || []).map(r => r.props.children[0].props.children), note: flat(els.find(x => x.props.className === 'pie-note')) };
+      };
+      const eve = snapOf({ today: { ...day, split: { solar: [['Home', 4.8], ['Battery', 8.1]], home: [['Solar', 4.8], ['Battery', 11.6], ['Grid', 4.5]], grid: [['Home', 4.5]],
+        out: [], total: { solar: 12.9, home: 20.9, grid: 4.5, out: 0 } } } });
+      const night = snapOf({ today: { pv: 0, load: 0.1, imp: 0, exp: 0, saved: 0, independence: 100, split: { solar: [], home: [['Battery', 0.1]], grid: [], out: [], total: { solar: 0, home: 0.1, grid: 0, out: 0 } } } });
+      for (const [T, word, rows, note] of [[SolarTab, 'Made', ['Home', 'Battery'], true], [HomeTab, 'Used', ['Solar', 'Battery', 'Grid'], false], [GridTab, 'Imported', ['Home', 'Battery'], true]]) {
+        const before = at(T, word, eve), after = at(T, word, night);
+        eq(word + ': the same rows at 23:59 and 00:00', [before.rows, after.rows], [rows, rows]);
+        eq(word + ': the note in the ring only on an empty day', [!!before.note, !!after.note], [false, note]);
+      }
+    }
     eq('Exported, Charged, Discharged', { flowExp: flow.Exported, flowChg: flow.Charged, flowDis: flow.Discharged, equipment: inOut },
       { flowExp: kw(1.55), flowChg: kw(14.73), flowDis: kw(8.94), equipment: fmtEnergyParts(14.73)[0] + ' · ' + fmtEnergyParts(8.94).join(' ') });
   }

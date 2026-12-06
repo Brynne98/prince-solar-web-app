@@ -539,32 +539,34 @@ const WIW_INFO = {
 };
 // Where a day's energy went or came from (SOLAR-332): a hollow pie of its parts
 // ([name, kWh, colour]) with their sum in the middle, and each part's kWh beside it.
-// empty: the note for a day with nothing to share out; the ring stays, bare, so the card
-// keeps its shape beside the 30 days instead of leaving a blank box (SOLAR-345).
+// empty: the note for a day with nothing to share out. The ring stays, bare, with the note in its
+// middle, and the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844).
 function SharePie({ parts, word, empty, whole }) {
   // whole: [the day total the bar shows, the page's colour]. A day with that total but no
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
   const only = empty && whole && whole[0] >= 0.05 ? whole : null;
-  if (empty) parts = only ? [['', only[0], only[1]]] : [];
+  if (empty) parts = only ? [['', only[0], only[1]]] : parts.map(([l, , c]) => [l, 0, c]);
   // the server's total (day_shares' total; its rows add up to it), never a sum here (SOLAR-715)
   const total = whole[0];
-  const R = 61, C = 2 * Math.PI * R, gap = parts.length > 1 ? 3 : 0;
+  const R = 61, C = 2 * Math.PI * R, gap = parts.filter(d => d[1] > 0).length > 1 ? 3 : 0;
+  const bare = empty && !only;
   const [n, u] = fmtEnergyParts(total);
   let at = 0;
   return (
-    <div className={'pie-wrap' + (only ? ' whole' : empty ? ' empty' : '')}>
-      <svg className="pie" viewBox="0 0 150 150" role="img" aria-hidden={empty && !only ? 'true' : undefined} aria-label={word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '))}>
+    <div className={'pie-wrap' + (only ? ' whole' : '')}>
+      <svg className="pie" viewBox="0 0 150 150" role="img" aria-label={bare ? empty : word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '))}>
         <circle className="pie-track" cx="75" cy="75" r={R} />
         {parts.map(([l, v, c]) => {
-          const len = v / total * C;
+          const len = total > 0 ? v / total * C : 0;
           const arc = <circle key={l} cx="75" cy="75" r={R} stroke={c} strokeDasharray={Math.max(0, len - gap) + ' ' + C} strokeDashoffset={-at} transform="rotate(-90 75 75)" />;
           at += len;
           return arc;
         })}
-        <text x="75" y="74" className="pie-num">{n}<tspan className="pie-u" dx="3">{u}</tspan></text>
-        <text x="75" y="94" className="pie-word">{word}</text>
+        {bare ? <foreignObject x="31" y="47" width="88" height="56"><div className="pie-note">{empty}</div></foreignObject>
+          : <><text x="75" y="74" className="pie-num">{n}<tspan className="pie-u" dx="3">{u}</tspan></text>
+            <text x="75" y="94" className="pie-word">{word}</text></>}
       </svg>
-      {empty ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
+      {only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
         {parts.map(([l, v, c]) => {
           const [a, b] = fmtEnergyParts(v);
           return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
@@ -908,7 +910,16 @@ function dayProblem(view, day, points, silent) {
 // every card, never past the card's total, Not measured for the rest; SOLAR-714, SOLAR-800), each
 // with its colour. Rows: [name, kWh, colour].
 const SPLIT_COLOR = { Home: CC.load, Solar: CC.pv, Battery: CC.batt, Grid: CC.grid, 'Not measured': 'var(--muted)' };
-const splitRows = (split, card) => (split?.[card] || []).map(([name, kwh]) => [name, kwh, SPLIT_COLOR[name]]);
+// The card's usual rows always show, 0.0 on a day with none of it, so the card keeps its height
+// across midnight and from day to day (SOLAR-844); the server's other rows (Not measured, an
+// export) follow. Battery and Grid only where the plant has them (feat: snap.features).
+const USUAL_ROWS = { solar: ['Home', 'Battery'], home: ['Solar', 'Battery', 'Grid'], grid: ['Home', 'Battery'] };
+const splitRows = (split, card, feat) => {
+  const got = split?.[card] || [];
+  const usual = USUAL_ROWS[card].filter(n => !(n === 'Battery' && feat?.hasBattery === false) && !(n === 'Grid' && feat?.hasGrid === false));
+  return [...usual.map(n => got.find(r => r[0] === n) || [n, 0]), ...got.filter(r => !usual.includes(r[0]))]
+    .map(([name, kwh]) => [name, kwh, SPLIT_COLOR[name]]);
+};
 const NOT_MEASURED = 'Not measured';
 
 // Scroll a tab's day card into view after a bar picked its day.
@@ -1003,11 +1014,8 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   // the Today tile always shows today's peak, whichever day the chart is on, so the tiles
   // keep their height and a scroll to the chart lands where it aimed
   const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
-  // A destination is shown only once it holds something (the server leaves out a 0.0 row): a 0.0 kWh
-  // column would be a zero-width segment under a full-width label, and "the battery got none of it"
-  // is said better by its absence than by a zero.
   const shownTotal = split?.total.solar ?? 0;
-  const dests = splitRows(split, 'solar');
+  const dests = splitRows(split, 'solar', snap.features);
   // The percentages were a permanent column until 2026-09-19; the bar says the same thing,
   // so they moved to the bar's hover title rather than being printed twice.
   // No money on this card. It answers one question — where the day's sun went — and the parts
@@ -1097,7 +1105,7 @@ function HomeTab({ snap, today, refreshKey }) {
 
   // ---- where it came from: the same flows Solar and Grid show (SOLAR-332) ----
   const shownTotal = split?.total.home ?? 0;
-  const srcs = splitRows(split, 'home');
+  const srcs = splitRows(split, 'home', snap.features);
 
   // ---- last 30 days ----
   const bars = daily || []; // today's bar is the server's, sent with today's figures (SOLAR-799)
@@ -1233,7 +1241,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
   const daily = useFigDays(pf);
   const shownTotal = split?.total.grid ?? 0;
-  const dests = splitRows(split, 'grid');
+  const dests = splitRows(split, 'grid', snap.features);
   // What was sent out, and from where (SOLAR-629): the same flows Solar's card shows, the
   // battery's measured too, and Not measured for the rest. The total is Live's Exported.
   const sentOut = split?.total.out ?? 0;
