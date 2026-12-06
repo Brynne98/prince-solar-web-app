@@ -55,6 +55,26 @@ select count(*) as inverters from iv \gset
 set local session_replication_role = origin;
 analyze plants.inverter_5m; analyze public.agg_minute; analyze plants.inverter_spans;
 
+-- SOLAR-832: the check's per-day reads come from the 0399 indexes (on production the table reads,
+-- one page a row, took 1.6 s a day cold)
+create function pg_temp.plan(q text) returns text language plpgsql as $$
+declare r record; o text := '';
+begin
+  for r in execute 'explain ' || q loop o := o || r."QUERY PLAN" || chr(10); end loop;
+  return o;
+end $$;
+do $$
+declare p bigint := (select min(pl.p) from pl); lo bigint := (select d0 from tz) - 3 * 86400; sn text := (select min(iv.sn) from iv where iv.p = (select min(pl.p) from pl)); x text;
+begin
+  x := pg_temp.plan(format('select count(*) from public.agg_minute a where a.plant_id = %s and a.ts >= %s and a.ts < %s and a.source <> ''poller_partial'' and a.ts %% 60 = 0', p, lo, lo + 86400));
+  if x not like '%agg_minute_whole%' then raise exception 'FAIL: a day''s minutes not read from agg_minute_whole: %', x; end if;
+  x := pg_temp.plan(format('select sum(k.covered_s) from plants.inverter_5m k where k.plant_id = %s and k.sn = %L and k.ts >= %s and k.ts < %s', p, sn, lo, lo + 86400));
+  if x not like '%inverter_5m_plant_sn_ts%' then raise exception 'FAIL: an inverter''s day of blocks not read from inverter_5m_plant_sn_ts: %', x; end if;
+  x := pg_temp.plan(format('select min(h.ts) from public.inverter_history h where h.plant_id = %s and h.pv_w is not null and h.ts >= %s and h.ts < %s', p, lo, lo + 86400));
+  if x not like '%inverter_history_pv%' then raise exception 'FAIL: a day''s first sample not read from inverter_history_pv: %', x; end if;
+  raise warning 'check_queue reads: the 0399 indexes';
+end $$;
+
 -- SOLAR-813 (2): six runs cut at 1 s each keep what they checked (production's 8 s limit cancelled a
 -- whole pass and every remembered day with it): days remembered grow run on run until none is left;
 -- then a run given the time leaves none.
