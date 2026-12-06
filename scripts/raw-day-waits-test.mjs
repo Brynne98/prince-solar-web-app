@@ -28,13 +28,16 @@ if (one(`select (select count(*) from private.jobs_lease) + (select count(*) fro
   console.error('not a fresh database: a lease or a roll-up under way'); process.exit(1);
 }
 // two days back, the older first, with no minutes and no raw day of any plant: minutes another test
-// left would hold the raw day (a full test:state run failed once on that); nothing else is touched
+// left would hold the raw day (a full test:state run failed once on that); nor a day with a drop record
 const BACK = one(`select min(b) from generate_series(40, 60) b
   where not exists (select 1 from public.agg_minute m
                      where m.ts >= extract(epoch from ((now() at time zone 'UTC')::date - b - 1)::timestamp at time zone 'UTC')
                        and m.ts < extract(epoch from ((now() at time zone 'UTC')::date - b + 1)::timestamp at time zone 'UTC'))
     and to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD')) is null
-    and to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b - 1, 'YYYYMMDD')) is null`);
+    and to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b - 1, 'YYYYMMDD')) is null
+    and not exists (select 1 from private.partitions_dropped d
+                     where d.partition_name in ('readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD'),
+                                                'readings_d' || to_char((now() at time zone 'UTC')::date - b - 1, 'YYYYMMDD')))`);
 if (!BACK) { console.error('no free pair of days 40-61 back'); process.exit(1); }
 DAY = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - ${BACK}, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - ${BACK})`);
 const lo = one(`select extract(epoch from ((now() at time zone 'UTC')::date - ${BACK})::timestamp at time zone 'UTC')::bigint`);

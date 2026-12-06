@@ -95,7 +95,7 @@ begin
                            -- half an hour; 65 min for one the alert step has not seen yet (below)
                            and r.ts > now_s - case when a.last_dev is null then 3900 else 1800 end
                            and private.device_ts(r.device_time) is not null   -- an impossible time is no upload
-                         group by r.device_time) q) u
+                         group by 2) q) u
              where i.plant_id = p_plant and x.ts is not null) y
      order by y.sn
   loop
@@ -113,7 +113,17 @@ begin
     end if;
     rh := coalesce((holds->>inv.sn)::int, 360) + 60;
     -- one device time across the whole window: that upload is older than the window
-    if inv.k = 1 and inv.first <= now_s - (case when inv.a_dev is null then 3840 else 1740 end) then inv.seen := null; end if;
+    -- (an upload newer than the alert step's, with the step stalled: its own first poll minute, from
+    -- the 2 days of readings, so it is not judged by the step's older clock)
+    if inv.k = 1 and inv.first <= now_s - (case when inv.a_dev is null then 3840 else 1740 end) then
+      if inv.a_dev is not null and inv.dev > inv.a_dev then
+        select min(r.ts) into inv.seen from public.readings r
+         where r.sn = inv.sn and r.plant_id = p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
+           and extract(epoch from (private.device_ts(r.device_time) at time zone tz))::bigint = inv.dev;
+      else
+        inv.seen := null;
+      end if;
+    end if;
     -- SOLAR-806, one clock with the "No readings" alert: the alert step's minute the newest upload
     -- reached us (inverter_alert_state, as email_sweep), so an old upload read again after a poll
     -- outage, or an older one (a clock set back, a stale sample) is not new here either; an upload
@@ -137,7 +147,7 @@ begin
     end if;
     if st = 'on_time' then due := least(due, inv.seen + rh + 1);
     elsif st = 'late' then due := least(due, inv.seen + greatest(900, rh + 180));
-    elsif q = 'delayed' and inv.seen is not null then due := least(due, inv.seen + 3600 + 1); end if;
+    elsif q = 'delayed' and inv.seen is not null then due := least(due, inv.seen + 3600); end if;
     invs := invs || jsonb_build_object(inv.sn, jsonb_build_object('state', st, 'readAt', inv.dev, 'seenAt', inv.seen, 'rhythm', rh,
       -- B1 per inverter: the brand's sign, no threshold; none without a reading in 15 min
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
@@ -159,7 +169,7 @@ begin
   elsif n_inv = 0 then
     status := coalesce(plants.quiet(coalesce(last_ts, 0), now_s), 'live');
     if status = 'live' then due := least(due, last_ts + 900);
-    elsif status = 'delayed' then due := least(due, last_ts + 3601); end if;
+    elsif status = 'delayed' then due := least(due, last_ts + 3600); end if;
   elsif n_dead = n_inv then status := 'offline';
   elsif n_off > 0 then status := 'delayed';
   else status := 'live';
