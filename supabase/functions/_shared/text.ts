@@ -155,7 +155,8 @@ const takenBack = (amount: string) => `Your bank took back ${amount} you paid us
 export function pastDueNote(s: AccountState): { text: string; button: string | null } {
   // what is lost, framed as what is kept; only the plan being paid is named (a booked downgrade: Home)
   const d = due(s), yours = `Your ${duePayment(d)}`, end = `Pay by ${d.by} to keep your readings.`;
-  const text = (t: string) => ({ text: t, button: billing.payOther });
+  // "another card" only when a card is saved (SOLAR-825)
+  const text = (t: string) => ({ text: t, button: s.card ? billing.payOther : billing.pay });
   if (s.due_bill?.kind === "owed" && s.past_due_reason !== "checking") {
     const tries = s.past_due_reason === "refused" ? " We won't try your saved card again."
       : s.past_due_reason === "retrying" ? ` We'll try your card again on ${dateOnly(s.next_try_on)}.`
