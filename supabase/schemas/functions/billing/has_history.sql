@@ -7,8 +7,9 @@ AS $function$
 begin
   if p_plant is null then return false; end if;
   -- the tables keyed on the plant first; readings last, a probe of each day table (SOLAR-745)
-  if exists (select 1 from plants.plant_5m where plant_id = p_plant)
-     or exists (select 1 from public.agg_5m where plant_id = p_plant)
+  -- (agg_minute left out, SOLAR-790 plan 3a: its minutes are readings or a history import's, which
+  -- the tables below hold too)
+  if exists (select 1 from public.agg_5m where plant_id = p_plant)
      or exists (select 1 from public.plant_energy where plant_id = p_plant)
      or exists (select 1 from public.inverter_history where plant_id = p_plant) then
     return true;

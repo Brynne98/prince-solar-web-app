@@ -6,7 +6,8 @@
 --     same plant-minutes as agg_minute's poller rows, 6 Dec 2026)
 --   the plant's charge: its inverters' charge averaged over those above 0, rounded, as the poller's
 --     plant row (agg_minute.soc) had it; email_plant_apply now asks public.soc_at
---   billing.has_history: the plant's blocks (kept forever)
+--   billing.has_history: agg_minute left out (on prod no plant has minutes without a reading,
+--     a 5-minute row, a brand total or inverter history, 6 Dec 2026)
 -- Going back: the functions as in the migrations before this one.
 
 begin;
@@ -238,8 +239,9 @@ AS $function$
 begin
   if p_plant is null then return false; end if;
   -- the tables keyed on the plant first; readings last, a probe of each day table (SOLAR-745)
-  if exists (select 1 from plants.plant_5m where plant_id = p_plant)
-     or exists (select 1 from public.agg_5m where plant_id = p_plant)
+  -- (agg_minute left out, SOLAR-790 plan 3a: its minutes are readings or a history import's, which
+  -- the tables below hold too)
+  if exists (select 1 from public.agg_5m where plant_id = p_plant)
      or exists (select 1 from public.plant_energy where plant_id = p_plant)
      or exists (select 1 from public.inverter_history where plant_id = p_plant) then
     return true;
