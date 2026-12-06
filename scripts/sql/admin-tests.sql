@@ -239,6 +239,17 @@ select pg_temp.ok('D4g fifty at a time, each once, all of them', (select count(d
          where jsonb_array_length(x->'people') <= 50) x));
 select pg_temp.ok('D4h the plants list: one row a plant, sending or not', (select x->'plants' @> '[{"name": "Anna home", "plant": "admin712-A", "email": "anna@admin712.test", "read": true}]'
    and (x->>'total')::int = (select (data->'plants'->>'n')::int from private.admin_snapshot order by at desc limit 1) from public.admin_plants() x), public.admin_plants()::text);
+-- SOLAR-809: the last reading is the plant's answer's (plants.now lastTs), not the newest raw minute
+set session_replication_role = replica;
+insert into public.agg_minute (plant_id, ts, pv_w) values (plants.plant_for('mock', 'admin712-A'), extract(epoch from now())::bigint - 60, 1);
+set session_replication_role = origin;
+select pg_temp.ok('D7b last reading from the plant''s answer, on Plants and on the person',
+  (select (e->>'last')::timestamptz from public.admin_plants() x, jsonb_array_elements(x->'plants') e
+    where (e->>'id')::bigint = plants.plant_for('mock', 'admin712-A'))
+    = to_timestamp((select (n.answer->>'lastTs')::bigint from plants.now n where n.plant = plants.plant_for('mock', 'admin712-A')))
+  and (select bool_and((e->>'last')::timestamptz = to_timestamp((select (n.answer->>'lastTs')::bigint from plants.now n where n.plant = plants.plant_for('mock', 'admin712-A'))))
+         from jsonb_array_elements(public.admin_person(pg_temp.uid('anna'))->'plants') e where e->>'plant' = 'admin712-A'),
+  public.admin_plants()::text);
 select pg_temp.ok('D5 sign-up to paying', (select (data->'funnel'->>'signed_up')::int - (select (data->'funnel'->>'signed_up')::int from t_base) = 5
   and (data->'funnel'->>'linked')::int - (select (data->'funnel'->>'linked')::int from t_base) = 2
   and (data->'funnel'->>'on_plan')::int - (select (data->'funnel'->>'on_plan')::int from t_base) = 3

@@ -21,7 +21,7 @@ const eq = (name, got, want) => {
 
 // One device: the true (server's) time t, the device clock's lead, its zone, the plant's zone.
 // mono: the timers' clock, which stands still while the device sleeps.
-async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = -5 * MIN, standalone = false, zone = null, firstRead = 20000, buildLag = 3000, slowDay = false, onAuth = null, quiet = false }) {
+async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = -5 * MIN, standalone = false, zone = null, firstRead = 20000, buildLag = 3000, slowDay = false, onAuth = null, quiet = false, histTo = 288, gridRuns = [[100, 100]] }) {
   let t = midnight + start, mono = 0, id = 0, hidden = false, net = { wait: 40, fail: false };
   const timers = new Map(), listeners = {};
   const env = { asks: [], net };
@@ -54,8 +54,8 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
   globalThis.sbStub = { auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
     rpc: (fn, p) => new Promise((res) => {
       env.asks.push(fn); (env.calls ||= []).push([fn, p]);
-      const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array(288).fill({ ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 }) }] : [] }
-          : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offMinutes: 25, asOf: t / 1000 } : { buckets: [], offMinutes: 0, asOf: t / 1000 })
+      const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
+          : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offRuns: gridRuns, offMinutes: 25, asOf: t / 1000 } : { buckets: [], offRuns: [], offMinutes: 0, asOf: t / 1000 })
           : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };
       if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, env.net.wait);
@@ -262,6 +262,26 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   await f.to(-60000); t2.draw(); await f.advance(300); t2.draw(); await f.advance(300);
   f.net.fail = true; await f.to(60); t2.draw(); await f.advance(5000);
   eq('Equipment, replies fail at midnight: nothing of yesterday\'s', eq1(t2.draw()), [0, null]);
+  globalThis.setInterval = si;
+}
+// SOLAR-822: today's grid chart draws an outage after the inverters' last history slot in full,
+// and the pointer reaches it; between and after the runs it stays on the last reading (history to
+// 08:15, the grid off 10:00-11:45 and 12:30-12:35, the last slot 23:55-24:00)
+{
+  const d = await device({ midnight: JHB, histTo: 100, gridRuns: [[120, 140], [150, 150], [287, 287]] }), si = globalThis.setInterval;
+  globalThis.setInterval = () => 0;
+  await d.to(-60000);
+  const c = mount(d.app.InverterHistoryChart, () => ({ kind: 'ac', refreshKey: 0 }));
+  c.draw(); await d.advance(300); c.draw(); await d.advance(300);
+  const el = c.draw(), bands = [0, 1, 2].map(k => find(el.props.plot, e => e.key === 'o' + k)?.props), svg = find(el.props.plot, e => e.props.onTouchMove);
+  const u = (bands[1].x - bands[0].x) / 30, x0 = bands[0].x - 119.5 * u;   // one slot's width; slot 0's centre (a band is at least 2 px wide)
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  eq('grid chart: an outage after the last history slot is drawn whole, to its slot\'s end',
+    [near(bands[0].width, 21 * u), near(bands[1].width, Math.max(2, u)), near(bands[2].x, x0 + 286.5 * u)], [true, true, true]);
+  const span = (i) => { svg.props.onTouchMove({ touches: [{ clientX: x0 + i * u }], currentTarget: { getBoundingClientRect: () => ({ left: 0 }) } });
+    const t = find(c.draw(), e => e.props.what === 'Grid' && 'span' in e.props); return t && t.props.span; };
+  eq('... the pointer reaches each run; between and after them, the last reading', [span(130), span(145), span(150), span(200), span(90)],
+    ['10:00–11:45', null, '12:30–12:35', null, null]);
   globalThis.setInterval = si;
 }
 // loading, before the plant's zone or the server's time: a blank date, never the device's

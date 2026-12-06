@@ -245,7 +245,7 @@ begin
   perform pg_temp.st(p, t);
   update plants.now set grid_on_from = t - 7 * 86400 where plant = p;
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('G3 on 7 days with the setting off: asked', (s->'grid'->>'askBack')::boolean, s->>'grid');
+  perform pg_temp.ok('G3 on 7 days with the setting off: asked, and the days said', (s->'grid'->>'askBack')::boolean and (s->'grid'->>'askBackDays')::int = 7, s->>'grid');
   update public.plant_config set grid_ask_at = pg_temp.at(t) where plant_id = p;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('G3 asked once: not again after the answer', not (s->'grid'->>'askBack')::boolean, s->>'grid');
@@ -1602,6 +1602,12 @@ begin
     (s->'live'->>'pv')::int = 3000 and (s->'live'->>'load')::int = 900 and (s->'live'->>'grid')::int = 100
     and (s->'live'->>'batt')::int = -1300 and (s->'live'->>'ts')::bigint = t, s->>'live');
   perform pg_temp.ok('SOLAR-716 live: a shared pack''s charge is the first inverter''s', (s->'live'->>'soc')::int = 70, s->>'live');
+  -- SOLAR-808: the shares the app shows, the server's: no panel size, none; home 900 W all from 3 kW of solar
+  perform pg_temp.ok('SOLAR-808 live: home from solar 100 %, no panel share without a size',
+    (s->'live'->>'homeSolarPct')::int = 100 and s->'live'->'pvPct' = 'null'::jsonb, s->>'live');
+  update public.plant_config set system_kwp = 12 where plant_id = p;
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-808 live: 3 kW of 12 kW panels is 25 %', (s->'live'->>'pvPct')::int = 25, s->>'live');
   perform pg_temp.ok('SOLAR-716 battery from the same sample', s->'battery'->>'dir' = 'discharging'
     and (s->'battery'->>'w')::int = -1300 and (s->'battery'->>'soc')::int = 70
     and (s->'battery'->>'toEmpty')::int = round((70 - 20) / 100.0 * 10 / 1.3 * 60)::int, s->>'battery');

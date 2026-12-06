@@ -11,7 +11,9 @@ AS $function$
   -- low, except on a one-string inverter whose battery was full (it turns the panels down).
   -- Adds each string's alert (nothing, low or null), minDays, minKwh and check: none, single (one
   -- string), learning, dim (under minKwh today), alert, unchecked (no string judged: full
-  -- batteries), ok. The app adds what it knows now: an inverter not reporting, and night.
+  -- batteries), ok. And the panels' state (SOLAR-817), from check, silent (the inverters not
+  -- reporting, plants.now's) and night (plants.now's): none, silent, early or dull (dim by day or
+  -- night), normal or resting (ok by day or night), else check.
   with lim as (select 7 as min_days, 2 as min_kwh,
                       coalesce((p->>'historyDays')::int, 0) as hist, coalesce((p->>'todayKwh')::numeric, 0) as today),
   st as (
@@ -36,16 +38,29 @@ AS $function$
            j.judged and j.usual >= 0.02 and not j.skip as compared
       from j
   )
+  ,
+  c as (
+    select case when a.n = 0 then 'none' when a.n = 1 then 'single'
+                when l.hist < l.min_days then 'learning'
+                when l.today < l.min_kwh then 'dim'
+                when a.alerts > 0 then 'alert'
+                when a.compared = 0 and a.skipped > 0 then 'unchecked'
+                else 'ok' end as v,
+           jsonb_array_length(coalesce(p->'silent', '[]')) > 0 as silent,
+           coalesce((p->>'night')::boolean, false) as night
+      from (select count(*) as n, count(v.alert) as alerts, count(*) filter (where v.compared) as compared,
+                   count(*) filter (where v.skip) as skipped from v) a, lim l
+  )
   select p || jsonb_build_object(
     'minDays', l.min_days, 'minKwh', l.min_kwh,
-    'check', (select case when count(*) = 0 then 'none' when count(*) = 1 then 'single'
-                          when l.hist < l.min_days then 'learning'
-                          when l.today < l.min_kwh then 'dim'
-                          when count(v.alert) > 0 then 'alert'
-                          when count(*) filter (where v.compared) = 0 and count(*) filter (where v.skip) > 0 then 'unchecked'
-                          else 'ok' end from v),
+    'check', c.v,
+    'state', case when c.v = 'none' then 'none' when c.silent then 'silent'
+                  when c.v = 'dim' then case when c.night then 'dull' else 'early' end
+                  when c.v = 'ok' then case when c.night then 'resting' else 'normal' end
+                  else c.v end,
+    'silent', coalesce(p->'silent', '[]'), 'night', c.night,
     'inverters', coalesce((select jsonb_agg(x.inv || jsonb_build_object('strings', x.strings) order by x.ord)
         from (select v.ord, v.inv, jsonb_agg(v.str || jsonb_build_object('alert', v.alert) order by v.sord) as strings
                 from v group by v.ord, v.inv) x), p->'inverters', '[]'))
-    from lim l
+    from lim l, c
 $function$;

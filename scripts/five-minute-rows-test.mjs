@@ -95,6 +95,11 @@ const yday = must(sql(`select public.today_tz('${TZ}') - 1`), 'yesterday');
 const f = JSON.parse(must(sql(`select to_json(plants.day_flows_raw(${P}, '${yday}'))`), 'flows'));
 check(f && Math.abs(f[0] - 7 / 60) < 0.001, `solar to home ${f && f[0].toFixed(3)} kWh, 7 minutes at 1 kW say ${(7 / 60).toFixed(3)}`);
 
+// 2b. the day graph's and the CSV's slots (SOLAR-790 step 3): a block covering 2 minutes at 1,000 W
+//     reads 1,000 W, not 400 (its watts over the seconds it covers); read live, so not the brand's estimate
+const sl = must(sql(`select round(pv_w) || ' ' || round(load_w) || ' ' || est from plants.block_slots(${P}, ${t0} - 14 * 3600, ${t0} - 14 * 3600 + 300)`), 'slots');
+check(sl === '1000 1000 false', `day graph slot: a 2-minute block at 1 kW reads 1000 W (${sl})`);
+
 // 3. Equipment's list, as a function of the session with the plant put in
 const inv = body('public/api_inverters.sql').replace(/CREATE OR REPLACE FUNCTION public\.api_inverters\([^)]*\)/, 'CREATE FUNCTION pg_temp.inv785()')
   .replace('public.my_plant(p_plant)', `${P}::bigint`);
