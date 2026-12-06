@@ -20,14 +20,14 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   ["logger_stale", {"since": 1764000000}, "No readings", null, "18:00", ["Prince Home", "No readings"]],
   ["logger_stale", {"since": 1764000000, "inverter": "2504193036"}, "Inverter quiet", "Inverter 2504193036 stopped sending.", "18:00", ["Prince Home", "Inverter quiet. Inverter 2504193036 stopped sending."]],
   ["logger_back", {"at": 1764000000, "since": 1763993580, "inverter": "2504193036"}, "Inverter back", "Inverter 2504193036 sending again after 1h 47m.", "18:00", ["Prince Home", "Inverter back. Inverter 2504193036 sending again after 1h 47m."]],
-  ["sunsynk_down", {"since": 1764000000}, "SunSynk down", null, "18:00", ["SunSynk", "SunSynk down"]],
-  ["sunsynk_back", {"at": 1764000000, "since": 1763998500}, "SunSynk back", "Down for 25 min.", "18:00", ["SunSynk", "SunSynk back. Down for 25 min."]],
-  ["needs_relink", {"since": 1764000000, "plants": ["Home"]}, "SunSynk sign-in stopped", "Sign in again in Settings.", "18:00", ["SunSynk", "SunSynk sign-in stopped. Sign in again in Settings."]],
-  ["needs_relink", {"since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "SunSynk sign-in stopped", "Covers Home, Gran and Shop. Sign in again in Settings.", "18:00", ["SunSynk", "SunSynk sign-in stopped. Covers Home, Gran and Shop. Sign in again in Settings."]],
-  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "SunSynk signed in", "Home and Gran were signed out for 2h.", "18:00", ["SunSynk", "SunSynk signed in. Home and Gran were signed out for 2h."]],
+  ["brand_down", {"brandName": "Deye", "since": 1764000000}, "Deye down", null, "18:00", ["Deye", "Deye down"]],
+  ["brand_back", {"brandName": "Deye", "at": 1764000000, "since": 1763998500}, "Deye back", "Down for 25 min.", "18:00", ["Deye", "Deye back. Down for 25 min."]],
+  ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home"]}, "Deye sign-in stopped", "Sign in again in Settings.", "18:00", ["Deye", "Deye sign-in stopped. Sign in again in Settings."]],
+  ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "Deye sign-in stopped", "Covers Home, Gran and Shop. Sign in again in Settings.", "18:00", ["Deye", "Deye sign-in stopped. Covers Home, Gran and Shop. Sign in again in Settings."]],
+  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "Deye signed in", "Home and Gran were signed out for 2h.", "18:00", ["Deye", "Deye signed in. Home and Gran were signed out for 2h."]],
   // 1A (SOLAR-682): sent once a plant reads again, naming it when the login has more than one
-  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "SunSynk signed in", "Readings are back.", "18:00", ["SunSynk", "SunSynk signed in. Readings are back."]],
-  ["relinked", {"at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "SunSynk signed in", "Readings from Gran are back.", "18:00", ["SunSynk", "SunSynk signed in. Readings from Gran are back."]],
+  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "Deye signed in", "Readings are back.", "18:00", ["Deye", "Deye signed in. Readings are back."]],
+  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "Deye signed in", "Readings from Gran are back.", "18:00", ["Deye", "Deye signed in. Readings from Gran are back."]],
   // 3A (SOLAR-682): the shared plant's pop-up
   ["share_down", {"since": 1764000000, "plants": ["Home"]}, "No readings", null, "18:00", ["Prince Home", "No readings"]],
   ["share_back", {"at": 1764000000, "since": 1763993580, "plants": ["Home"]}, "Readings back", "Nothing came in for 1h 47m.", "18:00", ["Prince Home", "Readings back. Nothing came in for 1h 47m."]],
@@ -37,11 +37,20 @@ Deno.test("alert list and pop-up: the words SQL wrote, per kind", () => {
   for (const [kind, data, title, body, time, push] of ROWS) {
     const t = alertLine({ kind, data, created: CREATED, tz: TZ })!;
     assertEquals([t.title, t.body, t.time, t.day], [title, body, time, "2025-11-24"], kind);
-    assertEquals(alertPush(kind, t, "Prince Home", 1), { title, body }, kind);
-    assertEquals(alertPush(kind, t, "Prince Home", 2), { title: push[0], body: push[1] }, kind);
+    assertEquals(alertPush(kind, t, "Prince Home", 1, "Deye"), { title, body }, kind);
+    assertEquals(alertPush(kind, t, "Prince Home", 2, "Deye"), { title: push[0], body: push[1] }, kind);
   }
   // every alert kind is covered
   assertEquals(new Set(ROWS.map((r) => r[0])).size, 16);
+});
+
+// SOLAR-731: the brand is the row's (data.brandName); a row without one reads "Inverter cloud"
+Deno.test("alert list and email: the brand's name, never a fixed one", () => {
+  assertEquals(alertLine({ kind: "brand_down", data: { since: CREATED }, created: CREATED, tz: TZ })!.title, "Inverter cloud down");
+  assertEquals(alertLine({ kind: "brand_down", data: { since: CREATED, brandName: "Test plants" }, created: CREATED, tz: TZ })!.title, "Test plants down");
+  const words = JSON.stringify([alertMail({ kind: "logger_stale", since: "08:15" }, "Home", "Deye"),
+    alertMail({ kind: "plant_off_login", plants: ["Home"] }, "", "Deye"), alertMail({ kind: "share_down", plants: ["Home"] }, "", "Deye")]);
+  assertEquals([/sunsynk/i.test(words), (words.match(/Deye/g) ?? []).length], [false, 7]);
 });
 
 Deno.test("alert list: a time over 12 hours before the row reads as the row's time", () => {
@@ -51,7 +60,7 @@ Deno.test("alert list: a time over 12 hours before the row reads as the row's ti
 
 Deno.test("alert list: a missing fact leaves the line out, as SQL did", () => {
   assertEquals(alertLine({ kind: "batt_hot", data: { at: CREATED }, created: CREATED, tz: TZ })!.body, null);
-  assertEquals(alertPush("batt_hot", alertLine({ kind: "batt_hot", data: { at: CREATED }, created: CREATED, tz: TZ })!, null, 3),
+  assertEquals(alertPush("batt_hot", alertLine({ kind: "batt_hot", data: { at: CREATED }, created: CREATED, tz: TZ })!, null, 3, "Deye"),
     { title: "Your plant", body: "Battery hot" });
   assertEquals(alertLine({ kind: "welcome", data: {}, created: CREATED, tz: TZ }), null);
 });
@@ -67,20 +76,20 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
     [{ kind: "string_back", string: "String 3", inverter: "Inverter 1", since: "11:40", at: "12:00", lasted: "20 min" }, "Panels producing again at Prince Home", "panel"],
     [{ kind: "logger_stale", since: "08:15" }, "No readings from Prince Home", "reading"],
     [{ kind: "logger_back", since: "08:15", at: "09:00", lasted: "45 min", inverter: "Inverter 9" }, "Readings back from Inverter 9", "reading"],
-    [{ kind: "sunsynk_down", since: "09:10" }, "SunSynk is down", "SunSynk"],
-    [{ kind: "sunsynk_back", since: "09:10", at: "10:00", lasted: "50 min" }, "SunSynk is back", "SunSynk"],
-    [{ kind: "needs_relink", plants: ["A", "B", "C", "D"] }, "Sign in to SunSynk again for A, B, C and 1 more", null],
-    [{ kind: "relinked", plants: ["A"], at: "09:00", lasted: "2h" }, "SunSynk reconnected for A", null],
+    [{ kind: "brand_down", since: "09:10" }, "Deye is down", "Deye"],
+    [{ kind: "brand_back", since: "09:10", at: "10:00", lasted: "50 min" }, "Deye is back", "Deye"],
+    [{ kind: "needs_relink", plants: ["A", "B", "C", "D"] }, "Sign in to Deye again for A, B, C and 1 more", null],
+    [{ kind: "relinked", plants: ["A"], at: "09:00", lasted: "2h" }, "Deye reconnected for A", null],
   ];
   for (const [e, subject, what] of cases) {
-    const m = alertMail(e, p);
+    const m = alertMail(e, p, "Deye");
     assertEquals([m.subject, m.footer], [subject, what && `You get ${what} alerts for Prince Home. Turn them off in notification settings.`], e.kind);
   }
 });
 
 Deno.test("reconnected email: names the login, and the plant reading again when there are more (1A)", () => {
   const rows = (e: Parameters<typeof alertMail>[0]) =>
-    alertMail(e, "").parts.flatMap((x) => "box" in x ? x.box.rows ?? [] : []);
+    alertMail(e, "", "Deye").parts.flatMap((x) => "box" in x ? x.box.rows ?? [] : []);
   assertEquals(rows({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "A" }),
     [["Login", "me@x.co"], ["Plants", "A"]]);
   assertEquals(rows({ kind: "relinked", plants: ["A", "B"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "B" }),

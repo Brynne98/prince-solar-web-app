@@ -174,9 +174,24 @@ begin
   update plants.logins set last_try = 'vendor', vendor_n = 2, last_try_at = now(), last_ok_at = pg_temp.ago('1 hour')
    where id = pg_temp.login(a);
   perform public.email_sweep();
-  select * into r from public.email_queue where user_id = u and kind = 'sunsynk_down';
+  select * into r from public.email_queue where user_id = u and kind = 'brand_down';
   perform pg_temp.ok('F2 "SunSynk is down" queued, not dropped', r.id is not null);
   perform pg_temp.ok('F2 ... on the chosen plant', r.plant_id = pg_temp.pid(990064702), coalesce(r.plant_id::text, 'none'));
+  -- SOLAR-731: the alert names the plant's brand, read from plants.brands; its switch is brand
+  perform pg_temp.ok('731 brand_name is the plant''s brand', plants.brand_name(r.plant_id) = 'SunSynk', plants.brand_name(r.plant_id));
+  perform pg_temp.ok('731 brand_name with no plant is the default brand''s',
+    plants.brand_name(null) = (select display_name from plants.brands where is_default));
+  perform pg_temp.ok('731 brand_down and brand_back are alerts on the brand switch',
+    private.is_alert('brand_down') and private.is_alert('brand_back') and private.alert_back_kind('brand_down') = 'brand_back'
+    and private.email_switch('brand_down') = 'brand' and private.alert_group('needs_relink') = 'brand');
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', u, 'role', 'authenticated')::text, true);
+  perform pg_temp.ok('731 the bell''s row carries the brand''s name',
+    (select bool_and(i->'data'->>'brandName' = 'SunSynk' and i->>'switch' = 'brand') from jsonb_array_elements(public.api_alerts()->'items') i
+      where i->>'kind' = 'brand_down'), public.api_alerts()::text);
+  perform set_config('request.jwt.claims', '', true);
+  -- an Unsubscribe link from before (k=sunsynk) still turns the brand switch off
+  perform pg_temp.ok('731 old unsubscribe link (k=sunsynk) is taken', public.email_unsubscribe(public.email_unsub_token(u), 'sunsynk'));
+  perform pg_temp.ok('731 ... and turns the brand switch off', not public.email_wanted(u, 'brand'));
 end $$;
 
 -- ---------------------------------------------------------------------------

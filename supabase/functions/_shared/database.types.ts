@@ -78,14 +78,14 @@ export type Database = {
                   ]
                 },"email_prefs": {
                   Row: {
-                    "battery": boolean,"grid": boolean,"monthly": boolean,"panels": boolean,"readings": boolean,"reminders": boolean,"sunsynk": boolean,"unsub_token": string,"updated_at": string,"user_id": string,"weekly": boolean,"yearly": boolean
+                    "battery": boolean,"brand": boolean,"grid": boolean,"monthly": boolean,"panels": boolean,"readings": boolean,"reminders": boolean,"unsub_token": string,"updated_at": string,"user_id": string,"weekly": boolean,"yearly": boolean
                   }
                   ComputedFields: never
                   Insert: {
-                    "battery"?: boolean,"grid"?: boolean,"monthly"?: boolean,"panels"?: boolean,"readings"?: boolean,"reminders"?: boolean,"sunsynk"?: boolean,"unsub_token"?: string,"updated_at"?: string,"user_id": string,"weekly"?: boolean,"yearly"?: boolean
+                    "battery"?: boolean,"brand"?: boolean,"grid"?: boolean,"monthly"?: boolean,"panels"?: boolean,"readings"?: boolean,"reminders"?: boolean,"unsub_token"?: string,"updated_at"?: string,"user_id": string,"weekly"?: boolean,"yearly"?: boolean
                   }
                   Update: {
-                    "battery"?: boolean,"grid"?: boolean,"monthly"?: boolean,"panels"?: boolean,"readings"?: boolean,"reminders"?: boolean,"sunsynk"?: boolean,"unsub_token"?: string,"updated_at"?: string,"user_id"?: string,"weekly"?: boolean,"yearly"?: boolean
+                    "battery"?: boolean,"brand"?: boolean,"grid"?: boolean,"monthly"?: boolean,"panels"?: boolean,"readings"?: boolean,"reminders"?: boolean,"unsub_token"?: string,"updated_at"?: string,"user_id"?: string,"weekly"?: boolean,"yearly"?: boolean
                   }
                   Relationships: [
                     
@@ -176,14 +176,14 @@ export type Database = {
                   ]
                 },"push_prefs": {
                   Row: {
-                    "battery": boolean,"grid": boolean,"panels": boolean,"readings": boolean,"sunsynk": boolean,"updated_at": string,"user_id": string
+                    "battery": boolean,"brand": boolean,"grid": boolean,"panels": boolean,"readings": boolean,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "battery"?: boolean,"grid"?: boolean,"panels"?: boolean,"readings"?: boolean,"sunsynk"?: boolean,"updated_at"?: string,"user_id": string
+                    "battery"?: boolean,"brand"?: boolean,"grid"?: boolean,"panels"?: boolean,"readings"?: boolean,"updated_at"?: string,"user_id": string
                   }
                   Update: {
-                    "battery"?: boolean,"grid"?: boolean,"panels"?: boolean,"readings"?: boolean,"sunsynk"?: boolean,"updated_at"?: string,"user_id"?: string
+                    "battery"?: boolean,"brand"?: boolean,"grid"?: boolean,"panels"?: boolean,"readings"?: boolean,"updated_at"?: string,"user_id"?: string
                   }
                   Relationships: [
                     

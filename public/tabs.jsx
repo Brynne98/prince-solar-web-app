@@ -3021,13 +3021,14 @@ const NOTIF_CHANNELS = [
   // push_prefs are the account's: they apply on every device with pop-ups on
   { id: 'push', label: 'Pop-up', noun: 'pop-up', kinds: PUSH_KINDS, fetch: fetchPushPrefs, save: savePushPref },
 ];
-const NOTIF_GROUPS = [
+// brand: the brands of the user's plants, as their answers name them (SOLAR-731)
+const notifGroups = (brand) => [
   { label: 'Alerts', rows: [
     ['grid', 'Grid'],
     ['battery', 'Battery', 'Hot or uneven'],
     ['panels', 'Panels', 'A string stops'],
     ['readings', 'Readings', 'No data for 60 min'],
-    ['sunsynk', 'SunSynk', 'SunSynk is down']] },
+    ['brand', brand, brand + ' is down']] },
   { label: 'Reports', rows: [
     ['weekly', 'Weekly'],
     ['monthly', 'Monthly'],
@@ -3038,6 +3039,10 @@ const NOTIF_GROUPS = [
 const NOTIF_SINGLE = [['reminders', 'Offers and reminders', 'About your plan']];
 function NotificationsSection({ userId, head }) {
   const { useState, useEffect } = React;
+  // "<brand> is down": each brand of the user's plants once, from their answers; none read yet: the header's word
+  const ds = usePlantStore();
+  const brands = [...new Set([ds.snap?.state?.brand, ...Object.values(ds.states || {}).map(x => x?.state?.brand)].filter(Boolean))];
+  const NOTIF_GROUPS = notifGroups(brands.length ? brands.join(' and ') : 'Inverter cloud');
   // each channel's switches, by channel id; null while on its way
   const [prefs, setPrefs] = useState({});
   const [failed, setFailed] = useState(false);

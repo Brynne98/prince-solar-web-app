@@ -480,7 +480,7 @@ async function saveFlag(table, event, userId, kind, on) {
 }
 // Which report and alert emails the user wants (0091, SOLAR-158), and the emails that offer
 // a plan (reminders, 0213, SOLAR-569).
-const EMAIL_KINDS = ['weekly', 'monthly', 'yearly', 'grid', 'battery', 'panels', 'readings', 'sunsynk', 'reminders'];
+const EMAIL_KINDS = ['weekly', 'monthly', 'yearly', 'grid', 'battery', 'panels', 'readings', 'brand', 'reminders'];
 const fetchEmailPrefs = (userId) => fetchFlags('email_prefs', EMAIL_KINDS, userId);
 const saveEmailPref = (userId, kind, on) => saveFlag('email_prefs', 'email_pref_change_done', userId, kind, on);
 // The alerts of the last 30 days, {pinned, items, unread} (0124, SOLAR-244).
@@ -508,7 +508,7 @@ async function readNotifications(ids) {
   ]);
 }
 // Which alerts pop up (push_prefs, 0124).
-const PUSH_KINDS = ['grid', 'battery', 'panels', 'readings', 'sunsynk'];
+const PUSH_KINDS = ['grid', 'battery', 'panels', 'readings', 'brand'];
 const fetchPushPrefs = (userId) => fetchFlags('push_prefs', PUSH_KINDS, userId);
 const savePushPref = (userId, kind, on) => saveFlag('push_prefs', 'push_pref_change_done', userId, kind, on);
 

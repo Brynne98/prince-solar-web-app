@@ -17,13 +17,13 @@ import { denyUnlessServer } from "../_shared/server.ts";
 import { noteError, reportError, serve, track } from "../_shared/errors.ts";
 import {
   accountDeleted, type Email, type History, historySynced, type Period, plantEvent, type PlantEvent, loginEvent,
-  REPLY_TO, report, type Report, type Change, senderFor, sunsynkBack, sunsynkDown, welcome, needAHand, addPlantReminder, feedback, APP,
+  REPLY_TO, report, type Report, type Change, senderFor, brandBack, brandDown, welcome, needAHand, addPlantReminder, feedback, APP,
 } from "../_shared/email.ts";
 import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
 import { energyParts } from "../_shared/figures.ts";
 import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
 export { EMAIL_READY };
-import { alertLine, alertPush, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
+import { alertLine, alertPush, brandOf, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
@@ -87,7 +87,7 @@ type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independen
 const spanFigures = (plant: number, from: string, to: string) =>
   rpc<Span>("period_figures", { p_plant: plant, p_from: from, p_to: to });
 
-/** One value per day (month) from `from` to `to`; null where SunSynk had nothing. */
+/** One value per day (month) from `from` to `to`; null where the brand had nothing. */
 function perDay(rows: DayRow[], from: string, to: string, k: keyof DayRow): (number | null)[] {
   const by = new Map(rows.map((r) => [r.period, r[k] as number | null]));
   const out: (number | null)[] = [];
@@ -107,7 +107,7 @@ async function hasGrid(plant: number) {
   return (now as any)?.grid?.kind !== "off_grid";
 }
 
-/** Up to the 60 days SunSynk lets us backfill, ending yesterday, from the first day
+/** Up to the 60 days the brand lets us backfill, ending yesterday, from the first day
  *  that has readings. Null when there is no solar in them. */
 async function buildHistory(p: Plant): Promise<History | null> {
   const today = local(p.tz).date;
@@ -249,7 +249,9 @@ export type Row = {
 export async function build(r: Row): Promise<Email | null> {
   const d = r.data, tz = r.tz;
   const p: Plant = { id: r.plant_id ?? 0, name: r.plant_name || "your plant", tz };
-  const ev = (e: PlantEvent, at: number | null) => plantEvent(p.name, p.id, e, at == null ? "today" : dayOf(at, tz));
+  // the plant's brand, or the default brand's with no plant (msg_email_take, SOLAR-731)
+  const brand = brandOf(d);
+  const ev = (e: PlantEvent, at: number | null) => plantEvent(p.name, p.id, brand, e, at == null ? "today" : dayOf(at, tz));
   if (d.billing) {
     const m = accountMail({ ...d, key: r.kind } as MailInput);
     return m && outboxMail(m, unsubUrl(r));
@@ -284,25 +286,25 @@ export async function build(r: Row): Promise<Email | null> {
     }
     // one email per login, naming it and every plant on it (0158); old rows have neither
     case "needs_relink": return loginEvent({ kind: "needs_relink", plants: d.plants ?? (r.plant_name ? [r.plant_name] : []),
-      at: d.since == null ? undefined : hhmm(d.since, tz) }, p.id, d.since == null ? "today" : dayOf(d.since, tz));
+      at: d.since == null ? undefined : hhmm(d.since, tz) }, p.id, brand, d.since == null ? "today" : dayOf(d.since, tz));
     case "relinked": return loginEvent({ kind: "relinked", plants: d.plants ?? [], since: d.since == null ? undefined : hhmm(d.since, tz), at: hhmm(d.at, tz),
-      lasted: lasted(d.since, d.at), login: d.login ?? undefined, plant: d.plant ?? undefined }, p.id, dayOf(d.at, tz));
-    case "share_removed": return loginEvent({ kind: "share_removed", plants: d.plants ?? [] }, p.id);
-    case "plant_off_login": return loginEvent({ kind: "plant_off_login", plants: d.plants ?? [], login: d.login ?? undefined }, p.id);
-    case "share_down": return loginEvent({ kind: "share_down", plants: d.plants ?? [], at: hhmm(d.since, tz) }, p.id, dayOf(d.since, tz));
+      lasted: lasted(d.since, d.at), login: d.login ?? undefined, plant: d.plant ?? undefined }, p.id, brand, dayOf(d.at, tz));
+    case "share_removed": return loginEvent({ kind: "share_removed", plants: d.plants ?? [] }, p.id, brand);
+    case "plant_off_login": return loginEvent({ kind: "plant_off_login", plants: d.plants ?? [], login: d.login ?? undefined }, p.id, brand);
+    case "share_down": return loginEvent({ kind: "share_down", plants: d.plants ?? [], at: hhmm(d.since, tz) }, p.id, brand, dayOf(d.since, tz));
     case "share_back": return loginEvent({ kind: "share_back", plants: d.plants ?? [], since: hhmm(d.since, tz), at: hhmm(d.at, tz),
-      lasted: lasted(d.since, d.at) }, p.id, dayOf(d.at, tz));
-    case "sunsynk_down": return sunsynkDown(p.name, p.id, hhmm(d.since, tz), dayOf(d.since, tz));
-    case "sunsynk_back": return sunsynkBack(p.name, p.id, hhmm(d.since, tz), hhmm(d.at, tz), lasted(d.since, d.at), dayOf(d.at, tz));
-    case "welcome": return welcome();
+      lasted: lasted(d.since, d.at) }, p.id, brand, dayOf(d.at, tz));
+    case "brand_down": return brandDown(p.name, p.id, brand, hhmm(d.since, tz), dayOf(d.since, tz));
+    case "brand_back": return brandBack(p.name, p.id, brand, hhmm(d.since, tz), hhmm(d.at, tz), lasted(d.since, d.at), dayOf(d.at, tz));
+    case "welcome": return welcome(brand);
     case "history": { const h = await buildHistory(p); return h && historySynced(h); }
     case "report_week": case "report_month": case "report_year": {
       const rep = await buildReport(p, r.kind.slice(7) as Period, d.today);
       return rep && report(rep);
     }
     case "account_deleted": return accountDeleted(r.to_email);
-    case "need_a_hand": return needAHand(d.choose === true);
-    case "add_plant_reminder": return addPlantReminder();
+    case "need_a_hand": return needAHand(brand, d.choose === true);
+    case "add_plant_reminder": return addPlantReminder(brand);
     case "feedback":
       return feedback({ email: String(d.email ?? ""), message: String(d.message ?? ""), page: String(d.page ?? ""),
         version: String(d.version ?? ""), user: String(d.user ?? ""), image: !!d.image });
@@ -355,7 +357,7 @@ export type PopupFacts = {
 export function popup(r: PopupFacts): { title: string | null; body: string | null } {
   const t = alertLine({ kind: r.kind, data: r.data, created: Number(r.created), tz: r.tz });
   if (!t) return { title: null, body: null };
-  return alertPush(r.kind, t, r.plant_name ?? null, Number(r.plants ?? 1));
+  return alertPush(r.kind, t, r.plant_name ?? null, Number(r.plants ?? 1), brandOf(r.data));
 }
 
 let pushServer: Promise<webpush.ApplicationServer> | null = null;
@@ -636,7 +638,7 @@ export async function trackSent(row: Row, send = track) {
   if (row.kind === "add_plant_reminder") await send("add_plant_reminder_email_sent_done", row.user_id, id, at, {});
 }
 
-/** What only the clock can tell: no readings, SunSynk, reports. */
+/** What only the clock can tell: no readings, the brand down, reports. */
 export const sweep = async () => {
   const billing = await rpc("billing_jobs", { p_cmd: "outbox_sweep" }).catch((e) => {
     noteError("outbox_sweep_failed", e, { hourly: true });
@@ -676,8 +678,10 @@ async function renderAll(plantId: number, today?: string) {
   const { data: pu } = await db.rpc("plant_link", { p_user: null, p_plant: plantId });
   if (!pu) throw new Error(`no users on plant ${plantId}`);
   const p: Plant = { id: plantId, name: pu.plant_name || "your plant", tz: await rpc<string>("plant_tz", { p_plant: plantId }) };
+  // the plant's brand as its answer names it (plants.now)
+  const brand = brandOf({ brandName: (await rpc<any>("plant_now_get", { p_plant: plantId }))?.brand });
   const now = Math.floor(Date.now() / 1000);
-  const out: Record<string, Email> = { welcome: welcome(), "need-a-hand-choose": needAHand(true), "add-plant-reminder": addPlantReminder(), "account-deleted": accountDeleted("you@example.com") };
+  const out: Record<string, Email> = { welcome: welcome(brand), "need-a-hand-choose": needAHand(brand, true), "add-plant-reminder": addPlantReminder(brand), "account-deleted": accountDeleted("you@example.com") };
   const h = await buildHistory(p);
   if (h) out["history-synced"] = historySynced(h);
   today ??= local(p.tz).date;
@@ -685,8 +689,8 @@ async function renderAll(plantId: number, today?: string) {
     const r = await buildReport(p, period, today);
     if (r) out[`report-${period}`] = report(r);
   }
-  out["sunsynk-down"] = sunsynkDown(p.name, p.id, hhmm(now - 1500, p.tz));
-  out["sunsynk-back"] = sunsynkBack(p.name, p.id, hhmm(now - 1500, p.tz), hhmm(now, p.tz), lasted(now - 1500, now));
+  out["brand-down"] = brandDown(p.name, p.id, brand, hhmm(now - 1500, p.tz));
+  out["brand-back"] = brandBack(p.name, p.id, brand, hhmm(now - 1500, p.tz), hhmm(now, p.tz), lasted(now - 1500, now));
   const ev: [string, PlantEvent][] = [
     ["grid-down", { kind: "grid_down", at: hhmm(now - 240, p.tz), chargePct: 62 }],
     ["grid-down-in-gap", { kind: "grid_down", from: hhmm(now - 3720, p.tz), at: hhmm(now - 240, p.tz), chargePct: 62 }],
@@ -700,13 +704,13 @@ async function renderAll(plantId: number, today?: string) {
     ["inverter-no-readings", { kind: "logger_stale", since: hhmm(now - 1200, p.tz), inverter: "Inverter 2",
       inverters: [{ name: "Inverter 1", last: null }, { name: "Inverter 2", last: hhmm(now - 1200, p.tz) }] }],
   ];
-  for (const [name, e] of ev) out[name] = plantEvent(p.name, p.id, e);
-  out["reconnect"] = loginEvent({ kind: "needs_relink", plants: [p.name, "Second plant"], at: hhmm(now - 1500, p.tz) }, p.id);
-  out["reconnected"] = loginEvent({ kind: "relinked", plants: [p.name, "Second plant"], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now), login: "you@example.com", plant: p.name }, p.id);
-  out["sharing-stopped"] = loginEvent({ kind: "share_removed", plants: [p.name] }, p.id);
-  out["plant-off-login"] = loginEvent({ kind: "plant_off_login", plants: [p.name], login: "you@example.com" }, p.id);
-  out["share-no-readings"] = loginEvent({ kind: "share_down", plants: [p.name], at: hhmm(now - 1500, p.tz) }, p.id);
-  out["share-readings-back"] = loginEvent({ kind: "share_back", plants: [p.name], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now) }, p.id);
+  for (const [name, e] of ev) out[name] = plantEvent(p.name, p.id, brand, e);
+  out["reconnect"] = loginEvent({ kind: "needs_relink", plants: [p.name, "Second plant"], at: hhmm(now - 1500, p.tz) }, p.id, brand);
+  out["reconnected"] = loginEvent({ kind: "relinked", plants: [p.name, "Second plant"], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now), login: "you@example.com", plant: p.name }, p.id, brand);
+  out["sharing-stopped"] = loginEvent({ kind: "share_removed", plants: [p.name] }, p.id, brand);
+  out["plant-off-login"] = loginEvent({ kind: "plant_off_login", plants: [p.name], login: "you@example.com" }, p.id, brand);
+  out["share-no-readings"] = loginEvent({ kind: "share_down", plants: [p.name], at: hhmm(now - 1500, p.tz) }, p.id, brand);
+  out["share-readings-back"] = loginEvent({ kind: "share_back", plants: [p.name], since: hhmm(now - 7500, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7500, now) }, p.id, brand);
   return out;
 }
 

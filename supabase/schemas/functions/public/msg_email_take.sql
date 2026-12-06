@@ -80,11 +80,13 @@ begin
          q.kind, q.key,
          -- email_claim's per-kind data (0247): need a hand with a login names choosing plants;
          -- a report has no free-week wording since billing went live
-         case when q.kind = 'need_a_hand' and exists (select 1 from plants.login_info a where a.user_id = q.user_id)
+         coalesce(case when q.kind = 'need_a_hand' and exists (select 1 from plants.login_info a where a.user_id = q.user_id)
                 then coalesce(q.data, '{}'::jsonb) || '{"choose": true}'::jsonb
               when q.kind like 'report\_%' then q.data - 'freeWeekEnds'
               when bk.key is not null then q.data || billing.mail_facts(q, now())
-              else q.data end,
+              else q.data end, '{}'::jsonb)
+         -- SOLAR-731: the plant's brand for the words, the default brand's with no plant
+         || jsonb_build_object('brandName', plants.brand_name(q.plant_id)),
          -- a kind with a switch gets the user's unsubscribe token, as email_claim
          case when q.user_id is not null and (private.email_switch_of(q.kind, q.data) is not null or bk.reminder)
               then public.email_unsub_token(q.user_id) end

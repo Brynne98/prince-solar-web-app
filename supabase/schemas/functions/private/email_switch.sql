@@ -8,7 +8,7 @@ AS $function$
     when p_kind in ('batt_hot', 'batt_hot_back', 'bank_drift', 'bank_drift_back') then 'battery'
     when p_kind in ('string_dead', 'string_back') then 'panels'
     when p_kind in ('logger_stale', 'logger_back') then 'readings'
-    when p_kind in ('sunsynk_down', 'sunsynk_back') then 'sunsynk'
+    when p_kind in ('brand_down', 'brand_back') then 'brand'
     when p_kind = 'report_week' then 'weekly'
     when p_kind = 'report_month' then 'monthly'
     when p_kind = 'report_year' then 'yearly'

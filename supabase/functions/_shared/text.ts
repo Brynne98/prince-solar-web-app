@@ -887,7 +887,10 @@ export function mail(m: MailInput): Mail | null {
 
 /** An alert as the database keeps it. data's since, at and from are epoch seconds.
  *  created: the row's created_at in epoch seconds; tz: the plant's time zone. */
+// data.brandName: the plant's brand as owners read it (plants.brand_name, SOLAR-731)
 export type AlertRow = { kind: string; data: Record<string, any> | null; created: number; tz: string };
+/** The brand's name from an alert's facts; a row without one (none since SOLAR-731) reads "Inverter cloud", as the app's header. */
+export const brandOf = (d: Record<string, any> | null | undefined): string => jtext(d?.brandName) || "Inverter cloud";
 /** One alert in the list. at: when it happened (epoch s); day ("2026-11-24") and time
  *  ("08:15") are local. No page to open since SOLAR-727. */
 export type AlertLine = { title: string | null; body: string | null; at: number; day: string; time: string };
@@ -967,14 +970,14 @@ export function alertLine(r: AlertRow): AlertLine | null {
       title = inv == null ? "Readings back" : "Inverter back";
       body = inv == null ? cat("Nothing came in for ", took, ".") : cat(invName, " sending again after ", took, ".");
       break;
-    case "sunsynk_down": title = "SunSynk down"; body = null; break;
-    case "sunsynk_back": title = "SunSynk back"; body = cat("Down for ", took, "."); break;
+    case "brand_down": title = `${brandOf(d)} down`; body = null; break;
+    case "brand_back": title = `${brandOf(d)} back`; body = cat("Down for ", took, "."); break;
     case "needs_relink":
-      title = "SunSynk sign-in stopped";
+      title = `${brandOf(d)} sign-in stopped`;
       body = plants.length >= 2 ? cat("Covers ", names(plants), ". Sign in again in Settings.") : "Sign in again in Settings.";
       break;
     case "relinked":
-      title = "SunSynk signed in";
+      title = `${brandOf(d)} signed in`;
       // 1A (SOLAR-682): sent once a plant reads again, named when the login has more than one
       body = d.plant != null && num("at") != null
         ? (plants.length >= 2 || plants[0] !== jtext(d.plant) ? `Readings from ${jtext(d.plant)} are back.` : "Readings are back.")
@@ -989,10 +992,10 @@ export function alertLine(r: AlertRow): AlertLine | null {
 }
 
 /** A pop-up's title and body. One plant: the list's words. More: the plant's name on top
- *  ("SunSynk" for login and SunSynk alerts), the list's title and body under it. */
-export function alertPush(kind: string, t: AlertLine, plantName: string | null, plants: number): { title: string | null; body: string | null } {
+ *  (the brand's for login and brand alerts), the list's title and body under it. */
+export function alertPush(kind: string, t: AlertLine, plantName: string | null, plants: number, brand: string): { title: string | null; body: string | null } {
   if (plants < 2) return { title: t.title, body: t.body };
-  const title = kind.startsWith("sunsynk") || kind === "needs_relink" || kind === "relinked" ? "SunSynk" : plantName ?? "Your plant";
+  const title = kind.startsWith("brand_") || kind === "needs_relink" || kind === "relinked" ? brand : plantName ?? "Your plant";
   const body = t.body == null ? t.title : cat(t.title, ". ", t.body);
   return { title, body };
 }
@@ -1002,7 +1005,7 @@ export function alertPush(kind: string, t: AlertLine, plantName: string | null, 
 //  grid_down     from: set when the grid went off inside a gap in readings and the refill can't
 //                say when (SOLAR-416): it went off between from and at
 //  batt_hot      limitC: the hot limit (plants.batt_hot_c); hotDays: days over it in the last 30, today included, counted at send time
-//  bank_drift    name: the inverter's name in SunSynk
+//  bank_drift    name: the inverter's name in the brand's app
 //  logger_stale  inverters: every inverter with its last reading time, or null while it
 //                still sends, so the owner sees which one stopped (SOLAR-415)
 //  batt_hot_back and bank_drift_back stay in the list but send no email (SOLAR-415).
@@ -1015,7 +1018,7 @@ export type PlantEvent =
   | { kind: "string_back"; string: string; inverter: string; since: string; at: string; lasted: string }
   | { kind: "logger_stale"; since: string; inverter?: string; inverters?: { name: string; last: string | null }[] }
   | { kind: "logger_back"; since: string; at: string; lasted: string; inverter?: string };
-// A SunSynk login stopped working (needs_relink) or works again (relinked), SOLAR-380: one
+// A brand login stopped working (needs_relink) or works again (relinked), SOLAR-380: one
 // email per login, naming every plant on it (0158). at: when it stopped / came back; since:
 // when it stopped (relinked).
 export type LoginEvent =
@@ -1023,22 +1026,22 @@ export type LoginEvent =
   | { kind: "relinked"; plants: string[]; since?: string; at: string; lasted: string; login?: string; plant?: string }
   // the owner removed the plant's share to our login (SOLAR-310, 0172)
   | { kind: "share_removed"; plants: string[] }
-  // SunSynk no longer lists the plant on its password login (SOLAR-537, 0197): shown, not read
+  // the brand no longer lists the plant on its password login (SOLAR-537, 0197): shown, not read
   | { kind: "plant_off_login"; plants: string[]; login?: string }
   // the share login stopped / works again (SOLAR-451, 0177): owners can't act, so no sign-in
   | { kind: "share_down"; plants: string[]; at?: string }
   | { kind: "share_back"; plants: string[]; since?: string; at: string; lasted: string };
-// SunSynk's own service is down: every plant is affected, not one inverter.
-export type SunsynkEvent =
-  | { kind: "sunsynk_down"; since: string }
-  | { kind: "sunsynk_back"; since: string; at: string; lasted: string };
-export type AlertEvent = PlantEvent | LoginEvent | SunsynkEvent;
+// The brand's own service is down: every plant is affected, not one inverter.
+export type BrandEvent =
+  | { kind: "brand_down"; since: string }
+  | { kind: "brand_back"; since: string; at: string; lasted: string };
+export type AlertEvent = PlantEvent | LoginEvent | BrandEvent;
 
 /** The app's page names, as buttons say them: "Open Grid". */
 export const pageNames = { live: "Live", solar: "Solar", grid: "Grid", inverters: "Equipment" } as const;
 /** An alert email's parts, in plain text: email.ts lays them out. A row's third field "batt"
  *  paints its value in the battery colour. A button opens a page for the alert's plant, or
- *  the SunSynk logins. footer: the line about the alert's switch; null: none. */
+ *  the brand logins. footer: the line about the alert's switch; null: none. */
 export type AlertPart =
   | { lead: string } | { note: string } | { heading: string }
   | { box: { hero?: { label: string; value: string; tone?: "bad" | "warn"; sub?: string };
@@ -1055,8 +1058,8 @@ const andList = (a: string[]) => names(a.length > 3 ? [...a.slice(0, 3), `${a.le
 // (red or amber), or how long it lasted (white) once it's back. Rows only for other numbers.
 // A sentence only where the box can't say it. Never a guessed cause, and never a promise to
 // fill missed readings: we get what we can.
-/** The email for one alert or login event. plant: the plant's name. */
-export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail {
+/** The email for one alert or login event. plant: the plant's name; brand: its brand's (plants.brand_name). */
+export function alertMail(e: AlertEvent, plant: string, brand: string, on = "today"): AlertMail {
   const span = (from: string, to: string) => `${from} to ${to} ${on}`;
   const footer = (what: string) => `You get ${what} alerts for ${plant}. Turn them off in notification settings.`;
   const alert = (title: string, page: "live" | "grid" | "inverters", what: string, parts: AlertPart[]): AlertMail =>
@@ -1095,8 +1098,8 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
       const one = !!e.inverter;
       const list = e.inverters ?? [];
       return alert(one ? `No readings from ${e.inverter}` : `No readings from ${plant}`, "live", "reading", [
-        { lead: one ? "This inverter stopped sending readings to SunSynk. We can't see if it's still running. The rest of your plant still updates."
-                    : "Your plant stopped sending readings to SunSynk, so Prince Solar Hub isn't updating. We can't see if it's still running." },
+        { lead: one ? `This inverter stopped sending readings to ${brand}. We can't see if it's still running. The rest of your plant still updates.`
+                    : `Your plant stopped sending readings to ${brand}, so Prince Solar Hub isn't updating. We can't see if it's still running.` },
         { box: { hero: { label: "Last reading", value: e.since, tone: "warn", sub: on },
           rows: one ? (list.length > 1 ? [["Other inverters", "Sending"]] : [])
                     : list.length > 1 ? list.map((i) => [i.name, i.last ?? e.since] as [string, string]) : [] } },
@@ -1106,15 +1109,15 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
     case "logger_back":
       return alert(e.inverter ? `Readings back from ${e.inverter}` : `Readings back at ${plant}`, "live", "reading", [
         { box: { hero: { label: "No readings for", value: e.lasted, sub: span(e.since, e.at) } } },
-        { note: "Gaps in your charts fill in where SunSynk has the readings." }]);
-    case "sunsynk_down":
-      return { subject: "SunSynk is down", title: "SunSynk is down", footer: footer("SunSynk"), parts: [
-        { lead: "SunSynk isn't answering for anyone, so no readings come in." },
+        { note: `Gaps in your charts fill in where ${brand} has the readings.` }]);
+    case "brand_down":
+      return { subject: `${brand} is down`, title: `${brand} is down`, footer: footer(brand), parts: [
+        { lead: `${brand} isn't answering for anyone, so no readings come in.` },
         { box: { hero: { label: "Down since", value: e.since, tone: "bad", sub: on } } },
         openPage("live")] };
-    case "sunsynk_back":
-      return { subject: "SunSynk is back", title: "SunSynk is back", footer: footer("SunSynk"), parts: [
-        { box: { hero: { label: "SunSynk was down for", value: e.lasted, sub: `${e.since} to ${e.at} ${on}` } } },
+    case "brand_back":
+      return { subject: `${brand} is back`, title: `${brand} is back`, footer: footer(brand), parts: [
+        { box: { hero: { label: `${brand} was down for`, value: e.lasted, sub: `${e.since} to ${e.at} ${on}` } } },
         openPage("live")] };
   }
   // Login emails: a calm note, no red (SOLAR-383). No switch for these, so no "turn them off" line.
@@ -1122,41 +1125,41 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
   const note = (subject: string, title: string, parts: AlertPart[]): AlertMail => ({ subject, title, parts, footer: null });
   switch (e.kind) {
     case "needs_relink":
-      return note(`Sign in to SunSynk again for ${plants}`, "Sign in to SunSynk again", [
-        { lead: "SunSynk asked for your login again." },
+      return note(`Sign in to ${brand} again for ${plants}`, `Sign in to ${brand} again`, [
+        { lead: `${brand} asked for your login again.` },
         { box: { hero: e.at ? { label: "No readings since", value: e.at, sub: on } : undefined, rows: [["Plants", plants]] } },
         { lead: "After you sign in, we get what we can of the missed readings." },
-        { button: { label: "Sign in to SunSynk", page: "logins" } }]);
+        { button: { label: `Sign in to ${brand}`, page: "logins" } }]);
     case "share_removed":
       return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
-        { lead: "Your plant is no longer shared with admin@princesolarhub.co.za in SunSynk, so we stopped reading it. Your history is safe." },
+        { lead: `Your plant is no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading it. Your history is safe.` },
         { box: { rows: [["Plants", plants]] } },
         { lead: "To start again, share it as Visitor, then add it in the app with Share plant." },
         { button: { label: "Open Prince Solar Hub", page: "logins" } }]);
     // The error, what it means, then what the owner can do (Brynne 2026-11-13). We can't
-    // tell why SunSynk's list dropped the plant, so each fix names the case it is for.
+    // tell why the brand's list dropped the plant, so each fix names the case it is for.
     case "plant_off_login":
-      return note(`We can't find ${plants} on your SunSynk login`, "Plant not found on your login", [
-        { lead: `We can't find ${plants} on your SunSynk login.` },
+      return note(`We can't find ${plants} on your ${brand} login`, "Plant not found on your login", [
+        { lead: `We can't find ${plants} on your ${brand} login.` },
         { box: { rows: [["Plant", plants], ...(e.login ? [["Login", e.login] as [string, string]] : [])] } },
         { heading: "What it means" },
         { lead: "We can't read this plant. You still see its history, with no new readings." },
         { heading: "How to fix it" },
         { box: { steps: [
-          ["If someone shared it with you", "Ask them to share it with this login again in SunSynk."],
-          ["If it is on another SunSynk login", "Add that login in Plants with Add plant."],
-          ["If you deleted it in SunSynk", "There is nothing to do."],
+          ["If someone shared it with you", `Ask them to share it with this login again in ${brand}.`],
+          [`If it is on another ${brand} login`, "Add that login in Plants with Add plant."],
+          [`If you deleted it in ${brand}`, "There is nothing to do."],
         ] } },
         { note: "Once it is back on this login, readings start again on their own." },
         { button: { label: "Open Plants", page: "logins" } }]);
     case "share_down":
       return note(`No readings from ${plants}`, "No readings", [
-        { lead: "We can't read your plants from SunSynk right now. Your power isn't affected. Readings start again on their own." },
+        { lead: `We can't read your plants from ${brand} right now. Your power isn't affected. Readings start again on their own.` },
         { box: { hero: e.at ? { label: "Last reading", value: e.at, tone: "warn", sub: on } : undefined, rows: [["Plants", plants]] } },
         { note: "We'll email you when readings come back, and get what we can of the gap." },
         openPage("live")]);
   }
-  const back = e.kind === "share_back" ? ["Readings back at", "Readings back"] : ["SunSynk reconnected for", "SunSynk reconnected"];
+  const back = e.kind === "share_back" ? ["Readings back at", "Readings back"] : [`${brand} reconnected for`, `${brand} reconnected`];
   return note(`${back[0]} ${plants}`, back[1], [
     { box: { hero: { label: "No readings for", value: e.lasted, sub: e.since ? `${e.since} to ${e.at} ${on}` : `until ${e.at} ${on}` },
       // 1A (SOLAR-682): the login, and which plant reads again when it has more than one

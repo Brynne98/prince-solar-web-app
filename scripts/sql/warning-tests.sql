@@ -135,12 +135,12 @@ select i.value item, q.* from jsonb_array_elements(public.api_alerts()->'items')
  where i.value->>'kind' in ('grid_down', 'grid_back');
 select set_config('request.jwt.claims', '', true);
 select pg_temp.eq('grid: the bell shows each Grid back as saved',
-  (select count(*)::int from bell835 where kind = 'grid_back' and item->'data' = data), 2);
+  (select count(*)::int from bell835 where kind = 'grid_back' and (item->'data') - 'brandName' = data), 2);
 select pg_temp.eq('grid: the bell shows each Grid off with its Grid back''s since and from, the rest as saved',
   (select count(*)::int from bell835 d join public.email_queue b on b.pair_key = d.key and b.kind = 'grid_back' and b.user_id = d.user_id
     where d.kind = 'grid_down' and d.item->'data'->'since' = b.data->'since'
       and d.item->'data'->'from' is not distinct from b.data->'from'
-      and ((d.item->'data') - 'since' - 'from') = (d.data - 'since' - 'from')), 2);
+      and ((d.item->'data') - 'since' - 'from' - 'brandName') = (d.data - 'since' - 'from')), 2);
 select pg_temp.eq('grid: the bell shows the second Grid off from 8 (Off minutes landed late)',
   (select (item->'data'->>'since')::bigint from bell835 where kind = 'grid_down' order by id desc limit 1), pg_temp.t(8));
 
@@ -434,7 +434,7 @@ select pg_temp.eq('SunSynk down: a second failed round in a row counts two', (se
 select public.email_sweep();
 select pg_temp.eq('SunSynk down: the only login failing two rounds is reported', (select down from plants.brand_state where brand = 'sunsynk'), true);
 select pg_temp.eq('SunSynk down: one SunSynk is down to its owner',
-  (select count(*)::int from public.email_queue where kind = 'sunsynk_down' and user_id = '00000000-0000-0000-0000-000000009001'), 1);
+  (select count(*)::int from public.email_queue where kind = 'brand_down' and user_id = '00000000-0000-0000-0000-000000009001'), 1);
 -- Two logins tried, one failing: that login's trouble, not SunSynk's. Back at once.
 select pg_temp.logins('ok', now(), now(), 'w9002');
 select public.login_outcomes(jsonb_build_array(jsonb_build_object('account', id, 'outcome', 'ok'))) from plants.logins where username = 'w9002';
@@ -442,7 +442,7 @@ select pg_temp.eq('SunSynk down: a good round ends the run', (select vendor_n fr
 select public.email_sweep();
 select pg_temp.eq('SunSynk down: one of two logins failing is not SunSynk down', (select down from plants.brand_state where brand = 'sunsynk'), false);
 select pg_temp.eq('SunSynk down: one SunSynk is back to the owner told it was down, on the first run not down',
-  (select count(*)::int from public.email_queue where kind = 'sunsynk_back' and user_id = '00000000-0000-0000-0000-000000009001'), 1);
+  (select count(*)::int from public.email_queue where kind = 'brand_back' and user_id = '00000000-0000-0000-0000-000000009001'), 1);
 
 do $$ begin raise notice 'all % checks passed', (select count(*) from pg_temp.t_passed); end $$;
 rollback;

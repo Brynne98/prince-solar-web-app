@@ -33,7 +33,7 @@ Deno.test("facts in, the pop-up's words out", async () => {
 // SOLAR-727: an alert with no line sends no body, so the phone shows no "null" under the title
 Deno.test("no line: no body in the pop-up", async () => {
   let sent = "";
-  await pushSend(row(10, { kind: "sunsynk_down", data: { since: 1764000000 }, plants: 1 }), (_s, msg) => { sent = msg; return Promise.resolve(); });
+  await pushSend(row(10, { kind: "brand_down", data: { since: 1764000000, brandName: "SunSynk" }, plants: 1 }), (_s, msg) => { sent = msg; return Promise.resolve(); });
   const m = JSON.parse(sent);
   assertEquals([m.title, "body" in m], ["SunSynk down", false]);
 });

@@ -18,12 +18,12 @@ begin
   if l.kind = 'share' then
     -- the share login is not the owner's to remove: their claims on it go
     shared := array(select c.plant from plants.claims c where c.account = acc order by c.plant);
-    delete from public.email_queue e where e.user_id = uid and e.plant_id = any (shared) and e.kind not like 'sunsynk_%';
+    delete from public.email_queue e where e.user_id = uid and e.plant_id = any (shared) and e.kind not like 'brand_%';
     if cardinality(shared) > 0 then perform plants.unclaim(acc, shared); end if;
   else
     delete from public.email_queue e
      where e.user_id = uid
-       and (e.plant_id in (select lp.plant from plants.login_plants lp where lp.login = p_account) and e.kind not like 'sunsynk_%'
+       and (e.plant_id in (select lp.plant from plants.login_plants lp where lp.login = p_account) and e.kind not like 'brand_%'
             or e.key like 'needs_relink:' || p_account || ':%');
     perform plants.remove_login(acc, p_account);   -- private.inverters.account_id clears by its key
   end if;

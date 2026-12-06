@@ -44,7 +44,7 @@ $$;
 -- ---------------------------------------------------------------------------
 do $$
 declare
-  alerts text[] := '{grid_down,grid_back,logger_stale,logger_back,sunsynk_down,sunsynk_back,needs_relink,relinked,string_dead,string_back,batt_hot,batt_hot_back,bank_drift,bank_drift_back,share_down,share_back}';
+  alerts text[] := '{grid_down,grid_back,logger_stale,logger_back,brand_down,brand_back,needs_relink,relinked,string_dead,string_back,batt_hot,batt_hot_back,bank_drift,bank_drift_back,share_down,share_back}';
   email_only text[] := '{welcome,need_a_hand,add_plant_reminder,history,report_week,report_month,report_year,share_removed,plant_off_login,account_deleted,feedback}';
   billing text[] := '{receipt,payment_failed,payment_due,payment_reminder,card_update,card_expiring,card_changed,refund,change_booked,change_undone,renewal_soon,plan_ended,trial_ends_soon,trial_ended,free_ends_soon,free_ended,history_delete_soon,history_deleted}';
 begin
@@ -203,7 +203,7 @@ begin
   -- another brand's "back" says nothing about this plant
   update msg.outbox set status = 'dropped', done_at = now() where event_id = rel;
   insert into public.email_queue (user_id, plant_id, kind, key, pair_key, data, priority, created_at)
-  values (u, p, 'sunsynk_back', 'ja4:brand', 'ja4:brand-down', jsonb_build_object('since', since, 'at', pg_temp.ep(now()), 'brand', 'mock'), 0, now());
+  values (u, p, 'brand_back', 'ja4:brand', 'ja4:brand-down', jsonb_build_object('since', since, 'at', pg_temp.ep(now()), 'brand', 'mock'), 0, now());
   update msg.outbox x set status = 'sent', done_at = now() from public.email_queue q where q.id = x.event_id and q.key = 'ja4:brand';
   perform pg_temp.ok('A6-8 another brand''s back: the readings back goes',
     msg.email_guard(pg_temp.out('ja4:back2', 'email')) is null, msg.email_guard(pg_temp.out('ja4:back2', 'email')));
@@ -377,8 +377,8 @@ begin
   perform pg_temp.ok('3A-1 shared plant stopped: email and pop-up',
     (pg_temp.out('js1:down', 'email')).id is not null and (pg_temp.out('js1:down', 'push')).id is not null);
   -- the "reconnect your login" switch: none; readings and brand switches off change nothing
-  insert into public.push_prefs (user_id, readings, sunsynk) values (u, false, false)
-  on conflict (user_id) do update set readings = false, sunsynk = false;
+  insert into public.push_prefs (user_id, readings, brand) values (u, false, false)
+  on conflict (user_id) do update set readings = false, brand = false;
   perform pg_temp.ok('3A-2 on the "reconnect your login" switch: the pop-up passes its send check',
     private.email_switch('share_down') is null and private.email_switch('needs_relink') is null
     and msg.push_guard(pg_temp.out('js1:down', 'push')) is null, msg.push_guard(pg_temp.out('js1:down', 'push')));

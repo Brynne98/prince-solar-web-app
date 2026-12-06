@@ -4245,7 +4245,7 @@ begin
   returning id into q;
   perform pg_temp.ok('Z2 the stored report has its free-week line', (select data ? 'freeWeekEnds' from public.email_queue where id = q));
   select t.data into d from public.msg_email_take(100000, 'bulk') t where t.event_id = q;
-  perform pg_temp.eq('Z2 ... sent without it, the rest as stored', d::text, '{"month": "z2"}');
+  perform pg_temp.eq('Z2 ... sent without it, the rest as stored', (d - 'brandName')::text, '{"month": "z2"}');
 exception when others then perform pg_temp.ok('Z2 runs', false, sqlerrm);
 end $$;
 

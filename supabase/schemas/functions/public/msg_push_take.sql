@@ -78,7 +78,8 @@ begin
                      for update of s2 skip locked)
     returning s.id, s.outbox_id, s.sub_id)
   select l.id, v_claim, q.id, q.kind, q.plant_id,
-         q.data, extract(epoch from q.created_at), public.plant_tz(q.plant_id), pu.plant_name,     -- 0264
+         coalesce(q.data, '{}'::jsonb) || jsonb_build_object('brandName', plants.brand_name(q.plant_id)), extract(epoch from q.created_at),   -- SOLAR-731
+         public.plant_tz(q.plant_id), pu.plant_name,     -- 0264
          (select count(*)::int from plants.user_plants n where n.user_id = q.user_id),
          ps.endpoint, ps.p256dh, ps.auth
     from leased l

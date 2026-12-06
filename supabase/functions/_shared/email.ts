@@ -22,7 +22,7 @@ export const APP = "https://app.princesolarhub.co.za";
 // than Settings (plant, tariff, battery). Relink is on Account too.
 // The footer's "notification settings" link opens Account's Notifications section (SOLAR-158).
 const PREFS = `${APP}/?tab=account&section=notifications`;
-// Reconnect lands on Account's SunSynk logins section and flashes it, like the app's own
+// Reconnect lands on Account's brand logins section and flashes it, like the app's own
 // Reconnect (openSettings('connection')). ?section= needs SOLAR-156.
 const LOGINS = `${APP}/?tab=account&section=logins`;
 const ADD_PLANT = `${APP}/?add=plant`;
@@ -414,31 +414,32 @@ const SETTINGS_FOOTER = (line: string) => [line.replace("notification settings",
 
 // Sent once the email is confirmed, before any plant is added. ?add=plant opens the
 // Add plant form, kept through sign-in (link.jsx, SOLAR-473).
-// Wording matches link.jsx ("Add your plant", Share plant or SunSynk login, SOLAR-455).
-const ADD_STEPS = {
+// Wording matches link.jsx ("Add your plant", Share plant or brand login, SOLAR-455).
+// brand: the default brand's name with no plant yet (plants.brand_name, SOLAR-731).
+const addSteps = (brand: string) => ({
   box: { checks: [
     { n: 1, name: "Tap Add your plant" },
-    { n: 2, name: "Share it or sign in", text: "Share your plant with admin@princesolarhub.co.za in the SunSynk app, no password needed. Or use your SunSynk login." },
+    { n: 2, name: "Share it or sign in", text: `Share your plant with admin@princesolarhub.co.za in the ${brand} app, no password needed. Or use your ${brand} login.` },
     { n: 3, name: "Watch it fill in", text: "Readings start within a minute. Your last 60 days follow." },
   ] },
-};
-export const welcome = () =>
+});
+export const welcome = (brand: string) =>
   make("Welcome to Prince Solar Hub", {
     title: "Welcome to Prince Solar Hub",
-    parts: [{ lead: "Three steps, about a minute." }, ADD_STEPS, { button: { label: "Add your plant", href: ADD_PLANT } }],
+    parts: [{ lead: "Three steps, about a minute." }, addSteps(brand), { button: { label: "Add your plant", href: ADD_PLANT } }],
     footer: [HELP],
   });
 
-// 24 hours after sign-up, only if no SunSynk login was ever added (SOLAR-319). The
+// 24 hours after sign-up, only if no brand login was ever added (SOLAR-319). The
 // welcome email's steps again; from hello@, so a reply reaches us.
 // choose (SOLAR-567, 0210): a login is added but its plants all wait to be chosen,
 // and no week has started. Laid out as the free week's emails: facts as pairs, one
 // button. Every page then shows the locked card with Choose plants.
-export const needAHand = (choose = false) => choose
+export const needAHand = (brand: string, choose = false) => choose
   ? make("Your free week hasn't started", {
     title: "Your free week hasn't started",
     parts: [
-      { pair: ["Your plants are locked", "Your SunSynk login is added, but we read none of its plants yet."] },
+      { pair: ["Your plants are locked", `Your ${brand} login is added, but we read none of its plants yet.`] },
       { pair: ["Choose up to 5", "Your free week starts then: 7 days, no card."] },
       { button: { label: "Choose plants", href: `${APP}/?tab=live` } },
     ],
@@ -446,17 +447,17 @@ export const needAHand = (choose = false) => choose
   })
   : make("Need a hand adding your plant?", {
     title: "Need a hand adding your plant?",
-    parts: [{ lead: "Your plant isn't added yet. It takes about a minute." }, ADD_STEPS,
+    parts: [{ lead: "Your plant isn't added yet. It takes about a minute." }, addSteps(brand),
       { button: { label: "Add your plant", href: ADD_PLANT } }],
     footer: [HELP],
   });
 
-// 7 days after sign-up, only if the account still has no SunSynk login and no plant
+// 7 days after sign-up, only if the account still has no brand login and no plant
 // (SOLAR-474). Informs, no pressure; the welcome email's steps again.
-export const addPlantReminder = () =>
+export const addPlantReminder = (brand: string) =>
   make("Add your plant when you're ready", {
     title: "Add your plant when you're ready",
-    parts: [{ lead: "Your account is set up. Your plant isn't added yet." }, ADD_STEPS,
+    parts: [{ lead: "Your account is set up. Your plant isn't added yet." }, addSteps(brand),
       { button: { label: "Add your plant", href: ADD_PLANT } }],
     footer: [HELP],
   });
@@ -468,7 +469,7 @@ export type History = {
   days: number;
   from: string; // "19 Aug"
   to: string; // "17 Oct"
-  daily: (number | null)[]; // solar kWh per day, oldest first; null = SunSynk had nothing
+  daily: (number | null)[]; // solar kWh per day, oldest first; null = the brand had nothing
   best?: number; // bestDay's bar in daily (-1: none), SOLAR-800
   madeKwh: number;
   homeKwh: number;
@@ -503,11 +504,11 @@ export const historySynced = (h: History) => {
   });
 };
 
-// SunSynk's own service is down (words: text.ts alertMail).
-export const sunsynkDown = (plant: string, plantId: number, since: string, day = "today") =>
-  alertEmail(alertMail({ kind: "sunsynk_down", since }, plant, day), plantId);
-export const sunsynkBack = (plant: string, plantId: number, since: string, at: string, lasted: string, day = "today") =>
-  alertEmail(alertMail({ kind: "sunsynk_back", since, at, lasted }, plant, day), plantId);
+// The brand's own service is down (words: text.ts alertMail).
+export const brandDown = (plant: string, plantId: number, brand: string, since: string, day = "today") =>
+  alertEmail(alertMail({ kind: "brand_down", since }, plant, brand, day), plantId);
+export const brandBack = (plant: string, plantId: number, brand: string, since: string, at: string, lasted: string, day = "today") =>
+  alertEmail(alertMail({ kind: "brand_back", since, at, lasted }, plant, brand, day), plantId);
 
 // --------------------------------------------------------------------- reports
 
@@ -615,9 +616,9 @@ export function alertEmail(m: AlertMail, plantId: number): Email {
   });
   return make(m.subject, { title: m.title, parts, footer: m.footer ? SETTINGS_FOOTER(esc(m.footer)) : [HELP] });
 }
-export const plantEvent = (plant: string, plantId: number, e: PlantEvent, day = "today") => alertEmail(alertMail(e, plant, day), plantId);
+export const plantEvent = (plant: string, plantId: number, brand: string, e: PlantEvent, day = "today") => alertEmail(alertMail(e, plant, brand, day), plantId);
 // One email per login: it names every plant on it (0158).
-export const loginEvent = (e: LoginEvent, plantId: number, day = "today") => alertEmail(alertMail(e, "", day), plantId);
+export const loginEvent = (e: LoginEvent, plantId: number, brand: string, day = "today") => alertEmail(alertMail(e, "", brand, day), plantId);
 
 // To admin@ (SOLAR-682, rules E1-E6): errors that need a look, or the daily summary. Each line:
 // where, what, how many times, first and last time, and one sample message.

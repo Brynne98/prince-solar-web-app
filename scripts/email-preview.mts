@@ -19,11 +19,12 @@ const copy = join(mkdtempSync(join(tmpdir(), "email-")), "email.mts");
 copyFileSync(new URL("../supabase/functions/_shared/email.ts", import.meta.url), copy);
 const {
   accountDeleted, confirmSignup, FROM_ACCOUNT, FROM_ALERTS, FROM_HELLO, FROM_REPORTS, REPLY_TO, historySynced, needAHand, addPlantReminder,
-  passwordChanged, plantEvent, loginEvent, renderAuthTemplates, report, resetPassword, APP, sunsynkBack, sunsynkDown, welcome,
+  passwordChanged, plantEvent, loginEvent, renderAuthTemplates, report, resetPassword, APP, brandBack, brandDown, welcome,
 }: typeof import("../supabase/functions/_shared/email.ts") = await import(copy);
 
 const PLANT = "Home";
 const PLANT_ID = 538820;
+const BRAND = "SunSynk"; // the sample plant's brand (plants.brand_name)
 const LINK = `${APP}/#sample-link`;
 
 const base = {
@@ -36,7 +37,7 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "reset-password": [FROM_ACCOUNT, resetPassword(LINK, "you@example.com")],
   "password-changed": [FROM_ACCOUNT, passwordChanged("you@example.com")],
   "account-deleted": [FROM_ACCOUNT, accountDeleted("you@example.com")],
-  "welcome": [FROM_HELLO, welcome()],
+  "welcome": [FROM_HELLO, welcome(BRAND)],
   "history-synced": [FROM_HELLO, historySynced({
     plant: PLANT, plantId: PLANT_ID, days: 60, from: "19 Aug", to: "17 Oct", madeKwh: 1484, homeKwh: 1702, importKwh: 431, independencePct: 75, avgKwh: 25.6,
     // A plausible spring: rising with the season, cloudy dips, three days SunSynk lost.
@@ -48,8 +49,8 @@ const mails: Record<string, [from: string, mail: Email]> = {
       return { daily, highestUse: { label: "4 Sep", kwh: 44.7 }, bestDay: { label: `${d.getUTCDate()} ${d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" })}`, kwh: top } };
     })(),
   })],
-  "event-sunsynk-down": [FROM_ALERTS, sunsynkDown(PLANT, PLANT_ID, "09:10")],
-  "event-sunsynk-back": [FROM_ALERTS, sunsynkBack(PLANT, PLANT_ID, "09:10", "11:42", "2h 32m")],
+  "event-brand-down": [FROM_ALERTS, brandDown(PLANT, PLANT_ID, BRAND, "09:10")],
+  "event-brand-back": [FROM_ALERTS, brandBack(PLANT, PLANT_ID, BRAND, "09:10", "11:42", "2h 32m")],
   "report-month": [FROM_REPORTS, report({
     ...base, period: "month", label: "October 2026", prevLabel: "September",
     change: { made: { as: "pct", pct: 12 }, home: { as: "pct", pct: -3 }, import: { as: "pct", pct: -21 }, independence: { as: "pct", pct: 6 }, saved: { as: "pct", pct: 9 } },
@@ -92,24 +93,24 @@ const mails: Record<string, [from: string, mail: Email]> = {
     change: { made: { as: "pct", pct: 6 }, home: { as: "pct", pct: 2 }, import: { as: "pct", pct: -9 }, independence: { as: "pct", pct: 3 }, saved: { as: "pct", pct: 11 } }, bestDay: { label: "3 Jan", kwh: 41.2 }, highestUse: { label: "21 Jun", kwh: 52.3 },
     daily: { from: "Jan", to: "Dec", values: [1040, 930, 890, 720, 610, 520, 560, 680, 790, 880, 920, 880], labels: ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"] },
   })],
-  "need-a-hand": [FROM_HELLO, needAHand()],
-  "add-plant-reminder": [FROM_HELLO, addPlantReminder()],
-  "event-grid-down": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "grid_down", at: "14:32", chargePct: 62 })],
-  "event-grid-down-in-gap": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "grid_down", from: "13:53", at: "14:55", chargePct: 95 })],
-  "event-grid-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m", chargePct: 41 })],
-  "event-battery-hot": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 3 })],
-  "event-battery-hot-first": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 1 })],
-  "event-banks-drift": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "bank_drift", banks: [{ name: "Inverter 2508290475", chargePct: 72 }, { name: "Inverter 2508290476", chargePct: 60 }] })],
-  "event-string-dead": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "string_dead", string: "String 3", inverter: "Inverter 2508290476", since: "11:40" })],
-  "event-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 2508290475", last: "08:15" }] })],
-  "event-inverter-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "logger_back", since: "08:15", at: "10:02", lasted: "1h 47m" })],
-  "event-relink": [FROM_ALERTS, loginEvent({ kind: "needs_relink", plants: [PLANT, "Cabin"], at: "17:40" }, PLANT_ID)],
-  "event-share-down": [FROM_ALERTS, loginEvent({ kind: "share_down", plants: [PLANT, "Cabin"], at: "17:40" }, PLANT_ID)],
-  "event-plant-off-login": [FROM_ALERTS, loginEvent({ kind: "plant_off_login", plants: ["Beach house"], login: "you@example.com" }, PLANT_ID)],
-  "event-share-back": [FROM_ALERTS, loginEvent({ kind: "share_back", plants: [PLANT, "Cabin"], since: "17:40", at: "18:05", lasted: "25 min" }, PLANT_ID)],
-  "event-relinked": [FROM_ALERTS, loginEvent({ kind: "relinked", plants: [PLANT, "Cabin"], since: "17:40", at: "19:45", lasted: "2h 5m" }, PLANT_ID)],
-  "event-string-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "string_back", string: "String 3", inverter: "Inverter 2508290476", since: "11:40", at: "14:05", lasted: "2h 25m" })],
-  "event-one-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, { kind: "logger_stale", since: "08:15", inverter: "Inverter 2508290476", inverters: [{ name: "Inverter 2508290475", last: null }, { name: "Inverter 2508290476", last: "08:15" }] })],
+  "need-a-hand": [FROM_HELLO, needAHand(BRAND)],
+  "add-plant-reminder": [FROM_HELLO, addPlantReminder(BRAND)],
+  "event-grid-down": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "grid_down", at: "14:32", chargePct: 62 })],
+  "event-grid-down-in-gap": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "grid_down", from: "13:53", at: "14:55", chargePct: 95 })],
+  "event-grid-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m", chargePct: 41 })],
+  "event-battery-hot": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 3 })],
+  "event-battery-hot-first": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 1 })],
+  "event-banks-drift": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "bank_drift", banks: [{ name: "Inverter 2508290475", chargePct: 72 }, { name: "Inverter 2508290476", chargePct: 60 }] })],
+  "event-string-dead": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_dead", string: "String 3", inverter: "Inverter 2508290476", since: "11:40" })],
+  "event-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 2508290475", last: "08:15" }] })],
+  "event-inverter-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_back", since: "08:15", at: "10:02", lasted: "1h 47m" })],
+  "event-relink": [FROM_ALERTS, loginEvent({ kind: "needs_relink", plants: [PLANT, "Cabin"], at: "17:40" }, PLANT_ID, BRAND)],
+  "event-share-down": [FROM_ALERTS, loginEvent({ kind: "share_down", plants: [PLANT, "Cabin"], at: "17:40" }, PLANT_ID, BRAND)],
+  "event-plant-off-login": [FROM_ALERTS, loginEvent({ kind: "plant_off_login", plants: ["Beach house"], login: "you@example.com" }, PLANT_ID, BRAND)],
+  "event-share-back": [FROM_ALERTS, loginEvent({ kind: "share_back", plants: [PLANT, "Cabin"], since: "17:40", at: "18:05", lasted: "25 min" }, PLANT_ID, BRAND)],
+  "event-relinked": [FROM_ALERTS, loginEvent({ kind: "relinked", plants: [PLANT, "Cabin"], since: "17:40", at: "19:45", lasted: "2h 5m" }, PLANT_ID, BRAND)],
+  "event-string-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_back", string: "String 3", inverter: "Inverter 2508290476", since: "11:40", at: "14:05", lasted: "2h 25m" })],
+  "event-one-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverter: "Inverter 2508290476", inverters: [{ name: "Inverter 2508290475", last: null }, { name: "Inverter 2508290476", last: "08:15" }] })],
 };
 
 const args = process.argv.slice(2);

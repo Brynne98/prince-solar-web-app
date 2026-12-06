@@ -651,15 +651,15 @@ function NoticeRows({ pinned, onAct }) {
 
 // The bell's alerts under day headings, one row per event (SOLAR-727): the part's icon in a round
 // tile, with a tick when something came back or ended and a cross when it stopped or started; the
-// plant on a small line of its own above the title (two or more plants, not on SunSynk and
+// plant on a small line of its own above the title (two or more plants, not on brand-down and
 // sign-in alerts, which are not one plant), the time right; the title, then what happened.
 // Unread: the row shaded and the title bold. A row opens nothing.
 // from: the day whose heading is already above (the bell's Today over its notices).
-const ACCOUNT_ALERT = /^(sunsynk_|needs_relink|relinked)/;
+const ACCOUNT_ALERT = /^(brand_|needs_relink|relinked)/;
 const ALERT_ICON = (it) => it.kind.startsWith('grid_') ? 'grid'
   : it.kind.startsWith('string_') ? 'panel'
   : /^(batt_|bank_)/.test(it.kind) ? 'battery'
-  : it.kind.startsWith('sunsynk_') ? 'plug'
+  : it.kind.startsWith('brand_') ? 'plug'
   : it.kind === 'needs_relink' || it.kind === 'relinked' ? 'account'
   : it.data?.inverter ? 'inverters' : 'live';
 const alertEnded = (kind) => kind === 'relinked' || kind.endsWith('_back');

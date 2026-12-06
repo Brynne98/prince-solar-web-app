@@ -5,7 +5,9 @@ CREATE OR REPLACE FUNCTION public.email_unsubscribe(p_token uuid, p_kind text)
  SET search_path TO ''
 AS $function$
 begin
-  if p_kind not in ('weekly','monthly','yearly','grid','battery','panels','readings','sunsynk','reminders') then
+  -- SOLAR-731: the brand switch was 'sunsynk'; links in emails sent before keep working
+  if p_kind = 'sunsynk' then p_kind := 'brand'; end if; -- reuse-check: allow
+  if p_kind not in ('weekly','monthly','yearly','grid','battery','panels','readings','brand','reminders') then
     return false;
   end if;
   update public.email_prefs set
@@ -16,7 +18,7 @@ begin
     battery   = battery   and p_kind <> 'battery',
     panels    = panels    and p_kind <> 'panels',
     readings  = readings  and p_kind <> 'readings',
-    sunsynk   = sunsynk   and p_kind <> 'sunsynk',
+    brand     = brand     and p_kind <> 'brand',
     reminders = reminders and p_kind <> 'reminders'
   where unsub_token = p_token;
   return found;
