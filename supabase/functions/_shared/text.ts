@@ -356,7 +356,8 @@ export function quoteReview(s: AccountState, q: Quote) {
     };
     case "upgrade": return {
       title: q.plan === s.plan ? "Pay yearly" : `Move to ${q.plan_name}`, due: m(q.due_minor),
-      lines: [q.starts_now ? "A year from today, less the unused days of your plan."
+      // nothing off (the plan's last day): the whole year's price, so no "less" (SOLAR-826)
+      lines: [q.starts_now ? (q.due_minor < q.next_amount_minor ? "A year from today, less the unused days of your plan." : "A year from today.")
         : q.due_minor ? "For the days left until your next payment." : "Nothing to pay for the days left.",
         `Then ${m(q.next_amount_minor)} ${per(q.interval)} from ${day(s, q.next_at)}.`],
       button: q.due_minor ? "Pay" : q.plan === s.plan ? "Pay yearly" : `Move to ${q.plan_name}`,

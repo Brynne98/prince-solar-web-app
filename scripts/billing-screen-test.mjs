@@ -151,6 +151,10 @@ test('the same plan yearly: the upgrade wording, never "Move to" the plan it has
     interval: 'year', starts_now: true, due_minor: 45681, next_amount_minor: 49000, next_at: '2027-12-11T08:00:00Z' });
   eq([r.title, r.due, r.button], ['Pay yearly', 'R456.81', 'Pay']);
   eq(r.lines, ['A year from today, less the unused days of your plan.', 'Then R490 a year from 11 Dec 2027.']);
+  // the plan's last day: nothing comes off, so no "less" (SOLAR-826)
+  eq(ctx.AccountText.quoteReview(s, { kind: 'upgrade', plan: 'home', plan_name: 'Home', places: 2, currency: 'ZAR', offer: 'launch',
+    interval: 'year', starts_now: true, due_minor: 49000, next_amount_minor: 49000, next_at: '2027-12-06T08:00:00Z' }).lines,
+    ['A year from today.', 'Then R490 a year from 6 Dec 2027.']);
   const bill = { kind: 'upgrade', plan: 'home', plan_name: 'Home', interval: 'year', amount_minor: 45681, currency: 'ZAR',
     paid_at: '2026-12-11T08:00:00Z', refunded_minor: 0 };
   eq(ctx.AccountText.billRow(s, { ...bill, starts_now: true }).what, 'Home, yearly');
