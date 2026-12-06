@@ -10,13 +10,14 @@ declare
 begin
   -- the day's flows, split per 5-minute block (SOLAR-790: the blocks; each inverter's battery in and
   -- out kept apart, the plant's net grid). kWh. null: no blocks that day (plpgsql: the plan is kept
-  -- between calls)
+  -- between calls). A rest block (SOLAR-811) counts with no seconds of its own: its energy is the share
+  -- of inverters that did not read while others did
   return (select case when count(*) > 0 then array[coalesce(sum(f.pv_home), 0), coalesce(sum(f.pv_batt), 0), coalesce(sum(f.pv_grid), 0),
                coalesce(sum(f.batt_home), 0), coalesce(sum(f.batt_grid), 0), coalesce(sum(f.grid_home), 0),
                coalesce(sum(f.grid_batt), 0)]::double precision[] end
     from (select q.ts, sum(q.pv) as pv, sum(q.load) as load, sum(q.chg) as chg, sum(q.dis) as dis, sum(q.imp) as imp, sum(q.exp) as exp
             from (select b.ts, b.pv_wh as pv, b.load_wh as load, b.chg_wh as chg, b.dis_wh as dis, null::real as imp, null::real as exp
-                    from plants.block_rows(p_plant, lo, hi) b where b.covered_s > 0
+                    from plants.block_rows(p_plant, lo, hi) b where b.covered_s > 0 or b.rest
                   union all
                   select g.ts, null, null, null, null, g.bought_wh, g.sold_wh
                     from plants.plant_5m g where g.plant_id = p_plant and g.ts >= lo and g.ts < hi and g.covered_s > 0) q

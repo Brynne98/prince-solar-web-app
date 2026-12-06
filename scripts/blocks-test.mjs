@@ -60,6 +60,10 @@
 //      where one or neither reads: discharged 1,000 W all 5 minutes, nothing charged
 //  51. the battery turning round inside a feed minute one inverter read: the other's share in and out kept apart
 //  52. a block stored summed with the plant's grid for 5 minutes: no rest block while the grid would be known shorter
+//  53. an old block of the feed's minutes only, the minutes then gone: an inverter's history coming in later
+//      does not count beside the rest block that already holds the plant
+//  54. A reads the whole block, B none of it: the rest has no seconds of its own but B's share counts, in
+//      the day's flows too
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -67,7 +71,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 56 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 58 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -790,6 +794,33 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   const r = restOf(Q), g = pblocks(Q).find((x) => x.ts === H) || {};
   check(r.length === 1 && !r[0].rest && r[0].covered_s === 300 && g.covered_s === 300 && near(g.bought_wh, 10, 0.01),
     '52. a summed block whose grid would be lost: it and its grid stay', [r, g]);
+}
+
+// 53. 10:00-10:04 the feed's minutes only, 600 W solar: a rest block; the minutes go (rolled up), then the inverter's
+// history for the same minutes comes in
+{
+  const Q = P + 56;
+  feed(Q, [0, 60, 120, 180, 240].map((d) => ({ ts: H + d, pv: 600 })));
+  build(Q, H, H + 300);
+  const before = sums(Q, H, H + 300);
+  must(sql(`set session_replication_role = replica; delete from public.agg_minute where plant_id = ${Q};
+    insert into public.inverter_history (plant_id, sn, ts, pv_w) select ${Q}, 'b790s56', ${H} + i * 60, 600 from generate_series(0, 4) i`), 'roll up');
+  build(Q, H, H + 300);
+  check(before === '50.00 - -' && sums(Q, H, H + 300) === before && blocks(Q, 'b790s56').filter((x) => x.ts === H).length === 0,
+    '53. the feed\'s old rest block stays the plant\'s; the history coming in later is not counted beside it', [before, sums(Q, H, H + 300), blocks(Q, 'b790s56')]);
+}
+
+// 54. A 600 W solar into 600 W home all block; B read to 9:57 only; the feed's 10:00-10:04 at 1,200 W solar, 1,200 W home
+{
+  const Q = P + 57;
+  putReadings(Array.from({ length: 67 }, (_, i) => rd(Q, 'b790s57a', H - 3600 + i * 60, { pv_w: 600, load_w: 600 })));
+  putReadings(Array.from({ length: 58 }, (_, i) => rd(Q, 'b790s57b', H - 3600 + i * 60, { pv_w: 600, load_w: 600 })));
+  feed(Q, [0, 60, 120, 180, 240].map((d) => ({ ts: H + d, pv: 1200, load: 1200 })));
+  build(Q, H - 3600, H + 300);
+  const r = restOf(Q).find((x) => x.ts === H) || {};
+  const day = must(sql(`select round((plants.day_flows_raw(${Q}, '${DAY}'))[1]::numeric * 1000, 2) || ' ' || round((select pv from plants.block_sums(${Q}, ${T0}, ${T0 + 86400}))::numeric / 60, 2)`), 'flows');
+  const [home, pv] = day.split(' ');
+  check(r.rest && r.covered_s === 0 && near(r.pv_wh, 50, 0.01) && home === pv, '54. B\'s share counts with no seconds of its own, in the day\'s flows as in its totals', [r.covered_s, r.pv_wh, day]);
 }
 
 clean();

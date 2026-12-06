@@ -192,13 +192,28 @@ begin
       from piece p
      group by p.sn, p.t - p.t % 300
   ),
-  -- a block whose inverters this build sees less of than is stored (raw readings gone): its rest, its
-  -- inverters' blocks there when it has a rest block (SOLAR-811) and its grid are left as they are
+  fm as (
+    select x.ts, x.ts - x.ts % 300 as blk, x.pv_w, x.load_w, x.grid_w, x.batt_w, x.soc
+      from public.agg_minute x
+     where x.plant_id = p_plant and x.source = 'plantfeed' and x.ts >= a and x.ts < b
+       and (x.pv_w is not null or x.load_w is not null or x.grid_w is not null or x.batt_w is not null)
+  ),
+  -- a block before the raw readings' days whose inverters this build would not write again (it sees
+  -- less of one, or as much with fewer seconds live: plants.inverter_5m's upsert below keeps the stored)
   short as (
     select mem.blk from mem
       join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
       left join k on k.blk = mem.blk and k.sn = mem.sn
-     where mem.blk < keep and coalesce(k.covered_s, 0) < s.covered_s
+     where mem.blk < keep
+       and not (coalesce(k.covered_s, 0) > s.covered_s or (coalesce(k.covered_s, 0) = s.covered_s and coalesce(k.live_s, 0) >= s.live_s))
+  ),
+  -- (SOLAR-811) a rest block before the raw readings' days this build cannot make again (a block seen
+  -- short, or its feed minutes gone): it, its inverters' blocks and its grid stay as they are, or an
+  -- inverter's history coming in later would count with the share the rest already holds
+  frozen as (
+    select o.ts from plants.inverter_5m o
+     where o.plant_id = p_plant and o.sn = '' and o.rest and o.ts >= a and o.ts < b and o.ts < keep
+       and (o.ts in (select short.blk from short) or o.ts not in (select fm.blk from fm))
   ),
   ins as (
     insert into plants.inverter_5m as o (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh,
@@ -224,10 +239,7 @@ begin
            and r.ts >= coalesce(k.blk, tp.blk) and r.ts < coalesce(k.blk, tp.blk) + 300
          order by r.ts desc limit 1) c on true
      where coalesce(k.blk, tp.blk) >= a
-       -- (SOLAR-811) a block this build sees less of, with a rest block holding the others' share then:
-       -- its inverters' blocks stay as they are, or one coming in later would count twice
-       and coalesce(k.blk, tp.blk) not in (select s.blk from short s join plants.inverter_5m o
-                                            on o.plant_id = p_plant and o.ts = s.blk and o.sn = '' and o.rest)
+       and coalesce(k.blk, tp.blk) not in (select frozen.ts from frozen)
      order by 2, 3
     on conflict (plant_id, ts, sn) do update set
       covered_s = excluded.covered_s, live_s = excluded.live_s, pv_wh = excluded.pv_wh, load_wh = excluded.load_wh,
@@ -287,15 +299,9 @@ begin
   -- out apart. Its covered seconds: those no inverter read (time beside the inverters'). Its grid: the
   -- feed's where the plant's grid is not known from every inverter (plants.plant_5m counts only moments
   -- every inverter knows it). Battery "+ = charging"
-  fm as (
-    select x.ts, x.ts - x.ts % 300 as blk, x.pv_w, x.load_w, x.grid_w, x.batt_w, x.soc
-      from public.agg_minute x
-     where x.plant_id = p_plant and x.source = 'plantfeed' and x.ts >= a and x.ts < b
-       and (x.pv_w is not null or x.load_w is not null or x.grid_w is not null or x.batt_w is not null)
-  ),
   -- the moments of the blocks with feed minutes only (a moment never crosses a block's start)
   mf as materialized (
-    select x.* from m x where x.t - x.t % 300 in (select fm.blk from fm)
+    select x.*, x.t - x.t % 300 as blk from m x where x.t - x.t % 300 in (select fm.blk from fm)
   ),
   fms as (
     -- each feed minute against the moments in it: the seconds of each, and what the feed adds there
@@ -304,7 +310,7 @@ begin
            case when x.t is null then 0 else greatest(0, least(x.t + x.dur, f.ts + 60) - greatest(x.t, f.ts)) end as ov,
            greatest(f.pv_w - coalesce(x.pv, 0), 0) as d_pv, greatest(f.load_w - coalesce(x.load, 0), 0) as d_load,
            f.batt_w - coalesce(x.batt_chg, 0) as d_batt
-      from fm f left join mf x on x.t < f.ts + 60 and x.t + x.dur > f.ts
+      from fm f left join mf x on x.blk = f.blk and x.t < f.ts + 60 and x.t + x.dur > f.ts
   ),
   fmc as (
     -- per feed minute: its seconds not every inverter read (free_s), none read (none_s), the grid not
@@ -333,19 +339,20 @@ begin
   ),
   rest as (
     select f.blk, sum(f.none_s)::smallint as covered_s, sum(f.free_s) as free_s,
-           (sum(f.pv_ws) filter (where f.pv_w is not null) / 3600)::real as pv_wh,
-           (sum(f.load_ws) filter (where f.load_w is not null) / 3600)::real as load_wh,
+           -- (a minute every inverter read adds no figure, not a 0: unknown stays unknown)
+           (sum(f.pv_ws) filter (where f.pv_w is not null and f.free_s > 0) / 3600)::real as pv_wh,
+           (sum(f.load_ws) filter (where f.load_w is not null and f.free_s > 0) / 3600)::real as load_wh,
            (sum(greatest(f.grid_w, 0) * f.gfree_s) filter (where f.grid_w is not null) / 3600)::real as grid_pos_wh,
            (sum(greatest(-f.grid_w, 0) * f.gfree_s) filter (where f.grid_w is not null) / 3600)::real as grid_neg_wh,
-           (sum(f.chg_ws) filter (where f.batt_w is not null) / 3600)::real as batt_pos_wh,
-           (sum(f.dis_ws) filter (where f.batt_w is not null) / 3600)::real as batt_neg_wh,
+           (sum(f.chg_ws) filter (where f.batt_w is not null and f.free_s > 0) / 3600)::real as batt_pos_wh,
+           (sum(f.dis_ws) filter (where f.batt_w is not null and f.free_s > 0) / 3600)::real as batt_neg_wh,
            (array_agg(f.soc order by f.ts desc) filter (where f.soc is not null and f.free_s > 0))[1]::real as soc_last,
            coalesce(sum(f.gfree_s) filter (where f.grid_w is not null), 0)::smallint as gcov,
            -- the block's seconds every inverter read, and those the plant's grid is known
            coalesce((select sum(x.dur) filter (where x.full_in) from mf x where x.t - x.t % 300 = f.blk), 0) as inv_s,
            coalesce((select sum(x.dur) filter (where x.all_in) from mf x where x.t - x.t % 300 = f.blk), 0) as grid_s
       from fmw f
-     where f.blk >= a and f.blk not in (select short.blk from short)
+     where f.blk >= a and f.blk not in (select short.blk from short) and f.blk not in (select frozen.ts from frozen)
      group by f.blk
   ),
   -- the rest blocks written: a block stored summed before (converted, or the feed's minutes before
@@ -397,6 +404,7 @@ begin
   held as (
     select o.ts from plants.inverter_5m o where o.plant_id = p_plant and o.sn = '' and not o.rest and o.ts >= a and o.ts < b
     except select ts from bdel except select c.blk from conv c
+    union select frozen.ts from frozen
   ),
   -- the plant's grid per block: the moments every inverter knows it, and the feed's minutes for the rest
   mb as (
