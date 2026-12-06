@@ -5,9 +5,10 @@ CREATE OR REPLACE FUNCTION public.api_health(p_plant bigint DEFAULT NULL::bigint
  SET search_path TO 'public', 'pg_temp'
 AS $function$
   with s as (
-    -- past the 8 days of minutes, the newest 5-minute row's (SOLAR-790 step 4)
+    -- one plant's: past the 8 days of minutes, the newest 5-minute row's (SOLAR-790 step 4); all
+    -- plants' (stale or not) needs only the minutes
     select greatest((select max(ts) from public.agg_minute where p_plant is null or plant_id = public.my_plant(p_plant)),
-                    (select max(ts) from public.agg_5m where p_plant is null or plant_id = public.my_plant(p_plant))) as last_ts
+                    (select max(ts) from public.agg_5m where p_plant is not null and plant_id = public.my_plant(p_plant))) as last_ts
   ),
   a as (
     select s.last_ts,

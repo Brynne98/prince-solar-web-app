@@ -25,11 +25,9 @@ begin
              (select r.grid_import_total_kwh from public.readings r
                where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1),
-             -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4); the
-             -- rollup keeps a counter's newest non-zero value, so a slave's 0 import comes back as null
-             (select coalesce(r.grid_import_total_kwh, 0) from public.readings_5m r
-               where r.plant_id = p_plant and r.sn = inv.sn
-                 and (r.pv_total_kwh is not null or r.load_total_kwh is not null or r.grid_import_total_kwh is not null or r.grid_export_total_kwh is not null or r.batt_chg_total_kwh is not null or r.batt_dischg_total_kwh is not null)
+             -- past the 8 days of minutes, its newest 5-minute row with a counter (SOLAR-790 step 4)
+             (select r.grid_import_total_kwh from public.readings_5m r
+               where r.plant_id = p_plant and r.sn = inv.sn and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1)) as imp
       from inv
   ),
