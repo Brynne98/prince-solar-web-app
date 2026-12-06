@@ -656,7 +656,10 @@ AS $function$
 declare pl bigint := history.held('day', p_id, p_claim, p_at); n int;
 begin
   -- SOLAR-790 plan 3b: only the plant feed's minutes are banked (the inverters' own history goes to
-  -- their blocks, history.bank_extras and build_day); public.agg_minute is no longer written
+  -- their blocks, history.bank_extras and build_day); public.agg_minute is no longer written. A day
+  -- step of the edge function from before (deployed after the database) still sends its spine as
+  -- 'invhistory': taken as nothing, so its step goes on
+  if p_source = 'invhistory' then return 0; end if;
   if p_source is distinct from 'plantfeed' then
     raise exception 'history.bank_minutes: unknown source %', p_source;
   end if;
@@ -1132,12 +1135,12 @@ begin
     plant_list := plant_list || a.plant_id;
 
     -- the plant's last minute read before this one (raw readings, 8 days); past them its newest
-    -- block's last minute, as far back as 31 days
+    -- block read live's last minute (not history refills), as far back as 31 days
     select max(r.ts) into prev_ts from public.readings r
      where r.plant_id = a.plant_id and r.ts < p_ts and r.ts >= p_ts - 8 * 86400;
     if prev_ts is null then
       select max(b.ts) + 240 into prev_ts from plants.inverter_5m b
-       where b.plant_id = a.plant_id and b.sn <> '' and b.covered_s > 0 and b.ts >= p_ts - 31 * 86400 and b.ts < p_ts;
+       where b.plant_id = a.plant_id and b.sn <> '' and b.live_s > 0 and b.ts >= p_ts - 31 * 86400 and b.ts < p_ts;
     end if;
     if prev_ts is not null and p_ts - prev_ts > 90 then
       insert into private.gaps (plant_id, from_ts, to_ts) values (a.plant_id, prev_ts, p_ts)
@@ -1587,7 +1590,8 @@ CREATE OR REPLACE FUNCTION public.q_day_agg(p_plant bigint, p_day date, p_source
 AS $function$
   -- a day's 5-minute slots from the blocks (plants.block_slots; SOLAR-790 plan 3b), battery + = charging:
   -- the history day step scales the plant feed against them. p_source 'poller': only the slots read
-  -- live (in part), not those of the brand's history alone.
+  -- live (in part), not those of the brand's history alone, and only those where every inverter the
+  -- plant has (plants.block_inverters) has a block: one inverter alone would scale the feed down.
   -- The plant's day: 23 h at a clock change; a 25 h day keeps its first 24 (SOLAR-794)
   with z as (select plants.tz(p_plant) as tz),
   b as (select z.tz, x.lo, least(public.day_start_epoch_tz(p_day + 1, z.tz), x.lo + 86400) as hi
@@ -1596,7 +1600,11 @@ AS $function$
          round(s.pv_w::numeric), round(s.load_w::numeric), round(s.batt_w::numeric),
          round(s.grid_w::numeric), round(s.soc::numeric)
     from b, plants.block_slots(p_plant, b.lo, b.hi) s
-   where p_source is distinct from 'poller' or not s.est
+   where p_source is distinct from 'poller'
+      or (not s.est
+          and not exists (select 1 from plants.block_inverters(p_plant, s.ts, s.ts + 300) i
+                           where not exists (select 1 from plants.inverter_5m k
+                                              where k.plant_id = p_plant and k.ts = s.ts and k.sn = i.sn and k.covered_s > 0)))
    order by s.ts
 $function$;
 
@@ -1809,9 +1817,10 @@ AS $function$
     when l.last_try = 'vendor' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '10 minutes' then 'not_answering'
     when l.last_try = 'ours' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '3 minutes' then 'couldnt_refresh'
     when l.reconnected_at is not null
-     -- a minute read since (the raw readings, SOLAR-790 plan 3b)
+     -- a minute read since (the raw readings of their 8 days, SOLAR-790 plan 3b)
      and not exists (select 1 from plants.login_plants lp join public.readings r
                         on r.plant_id = lp.plant and r.ts >= extract(epoch from l.reconnected_at)::bigint
+                       and r.ts >= extract(epoch from p_at)::bigint - 8 * 86400
                       where lp.login = l.id)
      -- past the raw readings' 8 days: an inverter's block read live, wholly after the reconnect
      and not exists (select 1 from plants.login_plants lp join plants.inverter_5m k
@@ -2067,12 +2076,14 @@ CREATE OR REPLACE FUNCTION public.api_health(p_plant bigint DEFAULT NULL::bigint
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  with s as (
+  -- the caller's right to the plant, checked once whatever rows there are (public.my_plant raises)
+  with p as materialized (select public.my_plant(p_plant) as id where p_plant is not null),
+  s as (
     -- the last minute read (the raw readings, SOLAR-790 plan 3b); one plant's past their 8 days, its
     -- newest block read live's last minute. All plants' (stale or not) needs only the readings
-    select coalesce((select max(r.ts) from public.readings r where p_plant is null or r.plant_id = public.my_plant(p_plant)),
+    select coalesce((select max(r.ts) from public.readings r where p_plant is null or r.plant_id = (select id from p)),
                     (select max(k.ts) + 240 from plants.inverter_5m k
-                      where p_plant is not null and k.plant_id = public.my_plant(p_plant) and k.sn <> '' and k.live_s > 0)) as last_ts
+                      where k.plant_id = (select id from p) and k.sn <> '' and k.live_s > 0)) as last_ts
   ),
   a as (
     select s.last_ts,
@@ -2090,7 +2101,7 @@ AS $function$
       'expectedIntervalSeconds', 60,
       'scope', 'plant')
   end
-  from a
+  from a left join p on true
 $function$;
 
 

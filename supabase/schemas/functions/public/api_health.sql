@@ -4,12 +4,14 @@ CREATE OR REPLACE FUNCTION public.api_health(p_plant bigint DEFAULT NULL::bigint
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  with s as (
+  -- the caller's right to the plant, checked once whatever rows there are (public.my_plant raises)
+  with p as materialized (select public.my_plant(p_plant) as id where p_plant is not null),
+  s as (
     -- the last minute read (the raw readings, SOLAR-790 plan 3b); one plant's past their 8 days, its
     -- newest block read live's last minute. All plants' (stale or not) needs only the readings
-    select coalesce((select max(r.ts) from public.readings r where p_plant is null or r.plant_id = public.my_plant(p_plant)),
+    select coalesce((select max(r.ts) from public.readings r where p_plant is null or r.plant_id = (select id from p)),
                     (select max(k.ts) + 240 from plants.inverter_5m k
-                      where p_plant is not null and k.plant_id = public.my_plant(p_plant) and k.sn <> '' and k.live_s > 0)) as last_ts
+                      where k.plant_id = (select id from p) and k.sn <> '' and k.live_s > 0)) as last_ts
   ),
   a as (
     select s.last_ts,
@@ -27,5 +29,5 @@ AS $function$
       'expectedIntervalSeconds', 60,
       'scope', 'plant')
   end
-  from a
+  from a left join p on true
 $function$;

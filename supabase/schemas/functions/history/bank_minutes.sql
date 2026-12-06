@@ -9,7 +9,10 @@ AS $function$
 declare pl bigint := history.held('day', p_id, p_claim, p_at); n int;
 begin
   -- SOLAR-790 plan 3b: only the plant feed's minutes are banked (the inverters' own history goes to
-  -- their blocks, history.bank_extras and build_day); public.agg_minute is no longer written
+  -- their blocks, history.bank_extras and build_day); public.agg_minute is no longer written. A day
+  -- step of the edge function from before (deployed after the database) still sends its spine as
+  -- 'invhistory': taken as nothing, so its step goes on
+  if p_source = 'invhistory' then return 0; end if;
   if p_source is distinct from 'plantfeed' then
     raise exception 'history.bank_minutes: unknown source %', p_source;
   end if;

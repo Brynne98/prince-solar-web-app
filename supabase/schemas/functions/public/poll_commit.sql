@@ -58,12 +58,12 @@ begin
     plant_list := plant_list || a.plant_id;
 
     -- the plant's last minute read before this one (raw readings, 8 days); past them its newest
-    -- block's last minute, as far back as 31 days
+    -- block read live's last minute (not history refills), as far back as 31 days
     select max(r.ts) into prev_ts from public.readings r
      where r.plant_id = a.plant_id and r.ts < p_ts and r.ts >= p_ts - 8 * 86400;
     if prev_ts is null then
       select max(b.ts) + 240 into prev_ts from plants.inverter_5m b
-       where b.plant_id = a.plant_id and b.sn <> '' and b.covered_s > 0 and b.ts >= p_ts - 31 * 86400 and b.ts < p_ts;
+       where b.plant_id = a.plant_id and b.sn <> '' and b.live_s > 0 and b.ts >= p_ts - 31 * 86400 and b.ts < p_ts;
     end if;
     if prev_ts is not null and p_ts - prev_ts > 90 then
       insert into private.gaps (plant_id, from_ts, to_ts) values (a.plant_id, prev_ts, p_ts)

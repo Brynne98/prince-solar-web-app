@@ -12,9 +12,10 @@ AS $function$
     when l.last_try = 'vendor' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '10 minutes' then 'not_answering'
     when l.last_try = 'ours' and coalesce(l.last_ok_at, l.linked_at) < p_at - interval '3 minutes' then 'couldnt_refresh'
     when l.reconnected_at is not null
-     -- a minute read since (the raw readings, SOLAR-790 plan 3b)
+     -- a minute read since (the raw readings of their 8 days, SOLAR-790 plan 3b)
      and not exists (select 1 from plants.login_plants lp join public.readings r
                         on r.plant_id = lp.plant and r.ts >= extract(epoch from l.reconnected_at)::bigint
+                       and r.ts >= extract(epoch from p_at)::bigint - 8 * 86400
                       where lp.login = l.id)
      -- past the raw readings' 8 days: an inverter's block read live, wholly after the reconnect
      and not exists (select 1 from plants.login_plants lp join plants.inverter_5m k

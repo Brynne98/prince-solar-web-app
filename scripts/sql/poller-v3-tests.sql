@@ -299,8 +299,9 @@ select l.account, cp.plant, now() - interval '1 hour' from cp join plants.logins
  where cp.login <> 9;
 insert into billing.plant_facts (plant, history_purged_at) values (973000003, now() - interval '2 days');
 update plants.plants set version = 5 where id = 973000007;
-insert into public.agg_minute (plant_id, ts, pv_w, source)
-values (973000003, extract(epoch from date_trunc('minute', now()))::bigint - 1200, 10, 'poller');
+-- plant 3's last reading 20 minutes back (the gap check reads raw readings, SOLAR-790 plan 3b)
+insert into public.readings (ts, sn, plant_id, pv_w)
+values (extract(epoch from date_trunc('minute', now()))::bigint - 1200, 'S3', 973000003, 10);
 insert into private.meta (sn, plant_id, used_strings, string_slots, ord) values ('S1', 973000001, '{3}', 5, 7);
 -- a reading of the minute before, already stored: it stays
 insert into public.readings (ts, sn, plant_id, pv_w)
@@ -417,8 +418,8 @@ select pg_temp.run_v2() as res_b \gset
 select pg_temp.eq('S1 this minute: the later login''s row', (select pv_w from public.readings where sn = 'S1' and ts = (select ts from k)), 150::float8);
 select pg_temp.eq('S1 a minute back: the stored row stays', (select pv_w from public.readings where sn = 'S1' and ts = (select ts - 60 from k)), 111::float8);
 select pg_temp.eq('S1 two minutes back: the first login''s row', (select pv_w from public.readings where sn = 'S1' and ts = (select ts - 120 from k)), 2::float8);
-select pg_temp.eq('plant 1 minute: the first login''s', (select pv_w from public.agg_minute where plant_id = 973000001 and ts = (select ts from k)), 100);
-select pg_temp.eq('plant 2 minute partial', (select source from public.agg_minute where plant_id = 973000002 and ts = (select ts from k)), 'poller_partial');
+-- SOLAR-790 plan 3b: the plant minutes sent (p_agg) are not written
+select pg_temp.ok('no plant minutes written', not exists (select 1 from public.agg_minute where ts = (select ts from k)));
 select pg_temp.eq('strings kept: S1 inputs 1, 3, 4, 5 (2 never used)',
   (select array_agg(no order by no) from public.strings where sn = 'S1' and ts = (select ts from k)), '{1,3,4,5}'::int[]);
 select pg_temp.eq('S1 input 6 two minutes back: the live row', (select volt_v from public.strings where sn = 'S1' and no = 6 and ts = (select ts - 120 from k)), 9::float8);
