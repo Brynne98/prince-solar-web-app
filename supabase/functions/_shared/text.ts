@@ -889,6 +889,9 @@ export const minutesText = (m: number): string =>
 export function lasted(from: number, to: number): string {
   return minutesText(Math.max(1, Math.round((to - from) / 60)));
 }
+/** One string the day's check flagged (SOLAR-805): its kWh today and its usual day, one decimal. */
+export type LowString = { string: string; inverter: string; kind: "nothing" | "low"; kwh: number; usualKwh: number };
+const kwhText = (v: number) => `${Number(v).toFixed(1)} kWh`;
 /** A data value as text, as SQL's ->> read it. */
 const jtext = (v: unknown): string | null => v == null ? null : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
 /** A stored whole number, or null. */
@@ -941,6 +944,15 @@ export function alertLine(r: AlertRow): AlertLine | null {
       body = cat(onInv(strs), " stopped.");
       break;
     case "string_back": title = "Panels back"; body = cat(onInv(strs), " back after ", took, "."); break;
+    // SOLAR-805: the day's string check, at nightfall; the whole day's kWh against its usual day
+    case "string_low": {
+      const low: LowString[] = Array.isArray(d.strings) ? d.strings : [];
+      title = "Panels low";
+      body = low.length === 1
+        ? `${low[0].string} on ${low[0].inverter}: ${low[0].kind === "nothing" ? "nothing" : kwhText(low[0].kwh)}, usually ${kwhText(low[0].usualKwh)} a day.`
+        : low.length > 1 ? `${low.map((s) => `${s.string} on ${s.inverter}`).join(", ")} made less than usual.` : null;
+      break;
+    }
     case "logger_stale":
       title = inv == null ? "No readings" : "Inverter quiet";
       body = inv == null ? null : `${invName} stopped sending.`;
@@ -995,6 +1007,7 @@ export type PlantEvent =
   | { kind: "bank_drift"; banks: { name: string; chargePct: number }[] }
   | { kind: "string_dead"; string: string; inverter: string; since: string }
   | { kind: "string_back"; string: string; inverter: string; since: string; at: string; lasted: string }
+  | { kind: "string_low"; strings: LowString[] }
   | { kind: "logger_stale"; since: string; inverter?: string; inverters?: { name: string; last: string | null }[] }
   | { kind: "logger_back"; since: string; at: string; lasted: string; inverter?: string };
 // A SunSynk login stopped working (needs_relink) or works again (relinked), SOLAR-380: one
@@ -1067,6 +1080,10 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
       return alert(`Panels stopped producing at ${plant}`, "inverters", "panel", [{ box: {
         hero: { label: e.string, value: "No power", tone: "bad", sub: `since ${e.since} ${on}` },
         rows: [["Inverter", e.inverter.replace(/^Inverter /, "")], ["Other strings", "Producing"]] } }]);
+    case "string_low":
+      return alert(`Panels making less at ${plant}`, "inverters", "panel", e.strings.map((s) => ({ box: {
+        hero: { label: `${s.string} · ${s.inverter}`, value: s.kind === "nothing" ? "Nothing" : kwhText(s.kwh), tone: "warn" as const,
+                ...(s.kind === "nothing" ? {} : { sub: `usually ${kwhText(s.usualKwh)} a day` }) } } })));
     case "string_back":
       return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ box: {
         hero: { label: `${e.string} off for`, value: e.lasted, sub: span(e.since, e.at) },

@@ -211,6 +211,9 @@ begin
   -- No once-a-day repeat while battery hot, uneven charge or panels stopped last: each
   -- has its "back" note now (0151).
 
+  -- The daily string check, mailed at each plant's nightfall (SOLAR-805)
+  perform private.string_daily_sweep();
+
   -- Reports from 07:00 local: weekly on Monday, monthly on the 1st, yearly on 1 January,
   -- for plants linked by the first day of the period they cover (private.reports_due).
   with ins as (
