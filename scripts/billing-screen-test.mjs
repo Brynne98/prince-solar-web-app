@@ -18,9 +18,17 @@ const prices = [
   { plan: 'family', name: 'Family', places: 5, interval: 'month', amount_minor: 9900, currency: 'ZAR' },
   { plan: 'family', name: 'Family', places: 5, interval: 'year', amount_minor: 99000, currency: 'ZAR' },
 ];
-// free_places: the server's (screen_state, SOLAR-794); a plan's open places unless a case says
-const acct = (o = {}) => ({ state: 'active', plan: 'home', interval: 'month', places: 2, open: 1, may_choose: true, prices,
-  logins: [{ id: 'L1', username: 'me@example.com' }], plants: [], ...o, free_places: o.free_places ?? o.open ?? 1 });
+// free_places, choose_places and each plant's may_start and week_used_elsewhere: the server's
+// (screen_state, SOLAR-794, SOLAR-820; scripts/sql/billing-state-tests.sql S10, O6), filled here as it sends them
+const acct = (o = {}) => {
+  const a = { state: 'active', plan: 'home', interval: 'month', places: 2, open: 1, may_choose: true, prices,
+    logins: [{ id: 'L1', username: 'me@example.com' }], plants: [], ...o, free_places: o.free_places ?? o.open ?? 1 };
+  const week = a.state === 'none' || a.state === 'trialing';
+  a.choose_places = o.choose_places ?? (week ? a.trial_places : a.places);
+  a.plants = a.plants.map(p => ({ week_used_elsewhere: week && !!p.trial_used_elsewhere,
+    may_start: !p.chosen && !p.deleting && !(week && p.trial_used_elsewhere), ...p }));
+  return a;
+};
 const ids = (groups) => groups.flatMap(g => g.plants.map(p => p.plant_id));
 
 const cases = [];

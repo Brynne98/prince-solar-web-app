@@ -706,8 +706,8 @@ export { pickWaiting };
 const placesFree = (a) => a.free_places ?? 0;
 export { placesFree };
 // A plant not read now that can be turned on: not one still being deleted, nor in the free
-// week one that had its free week elsewhere.
-const mayStart = (a, p) => !p.chosen && !p.deleting && !((a.state === 'none' || a.state === 'trialing') && p.trial_used_elsewhere);
+// week one that had its free week elsewhere; the server's (screen_state may_start, SOLAR-820).
+const mayStart = (a, p) => !!p.may_start;
 // Choose plants has something to do: a plant to turn off, or one to turn on with a place free.
 // starting: only turning one on counts (the locked-plants screen).
 const mayPick = (a, starting = false) => !!a && a.may_choose && a.plants.some(p => (!starting && p.chosen) || (placesFree(a) > 0 && mayStart(a, p)));
@@ -749,13 +749,13 @@ function SwitchConfirm({ acct, going, coming, atPayment = false, busy, onConfirm
 // onDone(ids | null): null when closed with nothing done.
 function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', prefill = [], onDone }) {
   const { useState } = React;
-  const trial = acct.state === 'trialing' || acct.state === 'none';
   const chosen = acct.plants.filter(p => p.chosen).map(p => p.plant);
   /** @type {any} */
   const t = mode === 'checkout' ? AT.checkoutPick(acct, plan.name, plan.places)
     : mode === 'keep' ? AT.keepPick(acct, plan.name, plan.places)
     : acct.state === 'none' ? { ...AT.choosePlants(acct), ...AT.weekPick(acct) } : AT.choosePlants(acct);
-  const room = mode === 'choose' ? (trial ? acct.trial_places : acct.places) : plan.places;
+  // the free week's places or the plan's: the server's (screen_state choose_places, SOLAR-820)
+  const room = mode === 'choose' ? acct.choose_places : plan.places;
   // after a link: the plants read now (held on) and the new ones, nothing else (SOLAR-781)
   const logins = from === 'link' ? acctLogins(acct, p => p.chosen || prefill.includes(p.plant)) : pickLogins(acct, mode);
   // a plant whose old history is still being deleted can't be picked until it's gone (SOLAR-659)
@@ -774,7 +774,7 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
   const tag = (p) => {
     const s = acct.plants.find(x => x.plant === p.plant_id);
     if (deleting(p.plant_id)) return AT.deletingWord;
-    return s && trial && mode === 'choose' && s.trial_used_elsewhere ? t.usedElsewhere : null;
+    return s && mode === 'choose' && s.week_used_elsewhere ? t.usedElsewhere : null;
   };
   const save = async () => {
     setBusy(true);
