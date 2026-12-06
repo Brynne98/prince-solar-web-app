@@ -105,17 +105,19 @@ begin
            avg(greatest(batt_w, 0)),
            avg(greatest(-batt_w, 0)),
            (array_agg(pv_today_kwh order by ts desc) filter (where pv_today_kwh is not null))[1],
-           (array_agg(pv_total_kwh order by ts desc) filter (where pv_total_kwh <> 0))[1],
+           -- a lifetime counter: its newest value, as the raw lookups read it (a 0 too: a slave's grid, a
+           -- battery-only inverter's pv), null only when it never read (SOLAR-790 step 4)
+           (array_agg(pv_total_kwh order by ts desc) filter (where pv_total_kwh is not null))[1],
            (array_agg(batt_chg_today_kwh order by ts desc) filter (where batt_chg_today_kwh is not null))[1],
            (array_agg(batt_dischg_today_kwh order by ts desc) filter (where batt_dischg_today_kwh is not null))[1],
-           (array_agg(batt_chg_total_kwh order by ts desc) filter (where batt_chg_total_kwh <> 0))[1],
-           (array_agg(batt_dischg_total_kwh order by ts desc) filter (where batt_dischg_total_kwh <> 0))[1],
+           (array_agg(batt_chg_total_kwh order by ts desc) filter (where batt_chg_total_kwh is not null))[1],
+           (array_agg(batt_dischg_total_kwh order by ts desc) filter (where batt_dischg_total_kwh is not null))[1],
            (array_agg(grid_import_today_kwh order by ts desc) filter (where grid_import_today_kwh is not null))[1],
            (array_agg(grid_export_today_kwh order by ts desc) filter (where grid_export_today_kwh is not null))[1],
-           (array_agg(grid_import_total_kwh order by ts desc) filter (where grid_import_total_kwh <> 0))[1],
-           (array_agg(grid_export_total_kwh order by ts desc) filter (where grid_export_total_kwh <> 0))[1],
+           (array_agg(grid_import_total_kwh order by ts desc) filter (where grid_import_total_kwh is not null))[1],
+           (array_agg(grid_export_total_kwh order by ts desc) filter (where grid_export_total_kwh is not null))[1],
            (array_agg(load_today_kwh order by ts desc) filter (where load_today_kwh is not null))[1],
-           (array_agg(load_total_kwh order by ts desc) filter (where load_total_kwh <> 0))[1]
+           (array_agg(load_total_kwh order by ts desc) filter (where load_total_kwh is not null))[1]
         from public.%I
        where plant_id is not null%s
        group by plant_id, sn, (ts / 300) * 300
