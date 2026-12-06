@@ -311,6 +311,101 @@ select private.admin_snapshot_take();
 select pg_temp.ok('E2c taken again', exists (select 1 from private.admin_snapshot));
 select pg_temp.ok('E3 the job is on the list pg_cron is given', pg_get_functiondef('private.schedule_jobs'::regproc) ~ $r$\('admin-snapshot', +'3-58/5 \* \* \* \*', +\$c\$select private.admin_snapshot_take\(\)\$c\$\)$r$);
 
+-- F (SOLAR-425): an admin sees every other person's plant read-only, with no seat; nobody else does
+reset role;
+select pg_temp.mk('ada'), pg_temp.mk('owen'), pg_temp.mk('olga'), pg_temp.mk('tess');
+insert into private.admins (user_id) values (pg_temp.uid('ada'));
+insert into private.test_users (user_id) values (pg_temp.uid('tess'));
+select plants.link_login(pg_temp.acct('owen'), 'sunsynk', 'owen425@x', '[{"vendor_id": "v425-A", "name": "Owen home"}]');
+select billing.set_chosen_plants(pg_temp.acct('owen'), array[plants.plant_for('sunsynk', 'v425-A')], now());
+select plants.link_login(pg_temp.acct('olga'), 'sunsynk', 'olga425@x', '[{"vendor_id": "v425-B", "name": "Olga flat"}]');
+select billing.set_chosen_plants(pg_temp.acct('olga'), array[plants.plant_for('sunsynk', 'v425-B')], now());
+select plants.link_login(pg_temp.acct('tess'), 'sunsynk', 'tess425@x', '[{"vendor_id": "v425-T", "name": "Test plant"}]');
+select billing.set_chosen_plants(pg_temp.acct('tess'), array[plants.plant_for('sunsynk', 'v425-T')], now());
+-- the admin's own plant (one another person also reads can't be shown here: a second free week
+-- on a plant ends; my_plant_ids leaves it out of the admin's view)
+select plants.link_login(pg_temp.acct('ada'), 'sunsynk', 'ada425@x', '[{"vendor_id": "v425-D", "name": "Ada home"}]');
+select billing.set_chosen_plants(pg_temp.acct('ada'), array[plants.plant_for('sunsynk', 'v425-D')], now());
+create temp table t425 as select plants.plant_for('sunsynk', 'v425-A') a, plants.plant_for('sunsynk', 'v425-B') o, plants.plant_for('sunsynk', 'v425-D') b,
+  plants.plant_for('sunsynk', 'v425-T') t, plants.plant_for('mock', 'admin712-A') m,
+  (select l.id from plants.logins l where l.username = 'owen425@x') owen_login;
+grant select on t425 to authenticated, anon;
+create function pg_temp.ids(x text, q text) returns jsonb language plpgsql as $$
+declare r jsonb;
+begin
+  perform pg_temp.be(x);
+  set local role authenticated;
+  execute q into r;
+  reset role;
+  return r;
+exception when others then
+  reset role;
+  return to_jsonb(sqlstate);
+end $$;
+create function pg_temp.me_ids(x text) returns jsonb language sql as $$
+  select pg_temp.ids(x, $q$select coalesce(jsonb_agg(jsonb_build_array(p->'id', coalesce(p->'view', 'false'))), '[]') from jsonb_array_elements(public.api_me()->'plants') p$q$) $$;
+
+select pg_temp.ok('F1 the admin sees his own plant, then the others'', by name, marked view',
+  pg_temp.me_ids('ada') = (select jsonb_build_array(jsonb_build_array(b, false), jsonb_build_array(o, true), jsonb_build_array(a, true)) from t425), pg_temp.me_ids('ada')::text);
+select pg_temp.ok('F2 the plant menu lists the same plants, in the same order, marked view',
+  pg_temp.ids('ada', $q$select jsonb_agg(jsonb_build_array(s->'id', coalesce(s->'view', 'false'))) from jsonb_array_elements(public.api_plant_states()) s$q$) = pg_temp.me_ids('ada'),
+  pg_temp.ids('ada', $q$select jsonb_agg(jsonb_build_array(s->'id', coalesce(s->'view', 'false'))) from jsonb_array_elements(public.api_plant_states()) s$q$)::text);
+select pg_temp.ok('F3 the admin reads the owner''s plant (my_plant), with no seat of his',
+  pg_temp.ids('ada', $q$select to_jsonb(public.my_plant((select a from t425)))$q$) = (select to_jsonb(a) from t425)
+  and not exists (select 1 from billing.seats se, t425 where se.account = pg_temp.acct('ada') and se.plant = t425.a),
+  pg_temp.ids('ada', $q$select to_jsonb(public.my_plant((select a from t425)))$q$)::text);
+select pg_temp.ok('F4 his own ids (alerts, bell, settings) do not grow',
+  pg_temp.ids('ada', $q$select jsonb_agg(x) from public.my_plant_ids() x$q$) = (select jsonb_build_array(b) from t425));
+select pg_temp.ok('F5 a setting on the owner''s plant is refused for the admin',
+  pg_temp.ids('ada', $q$select public.api_plant_settings_set((select a from t425), '{"system_kwp": 9}')$q$) = '"42501"',
+  pg_temp.ids('ada', $q$select public.api_plant_settings_set((select a from t425), '{"system_kwp": 9}')$q$)::text);
+-- an alert on the owner's plant: in his bell, not the admin's
+insert into public.email_queue (user_id, plant_id, kind, key, data, priority)
+select pg_temp.uid('owen'), a, 'grid_down', 'grid_down:v425', '{}', 1 from t425;
+select pg_temp.ok('F6 an alert on the owner''s plant shows in his bell only',
+  pg_temp.ids('owen', $q$select jsonb_array_length(public.api_alerts()->'items')$q$) = '1'
+  and pg_temp.ids('ada', $q$select jsonb_array_length(public.api_alerts()->'items')$q$) = '0',
+  concat_ws(' | ', pg_temp.ids('owen', $q$select public.api_alerts()$q$), pg_temp.ids('ada', $q$select public.api_alerts()$q$)));
+select pg_temp.ok('F7 a test user''s plant and a fake plant are not shown',
+  not pg_temp.me_ids('ada') @> (select jsonb_build_array(jsonb_build_array(t, true)) from t425)
+  and not pg_temp.me_ids('ada') @> (select jsonb_build_array(jsonb_build_array(m, true)) from t425)
+  and pg_temp.ids('ada', $q$select to_jsonb(public.my_plant((select t from t425)))$q$) = '"42501"'
+  and pg_temp.ids('ada', $q$select to_jsonb(public.my_plant((select m from t425)))$q$) = '"42501"');
+select pg_temp.ok('F8 a person who is no admin sees nothing new',
+  pg_temp.me_ids('carl') = '[]' and pg_temp.ids('carl', $q$select to_jsonb(public.my_plant((select a from t425)))$q$) = '"42501"'
+  and pg_temp.ids('carl', $q$select public.api_plant_states()$q$) = '[]',
+  concat_ws(' | ', pg_temp.me_ids('carl'), pg_temp.ids('carl', $q$select to_jsonb(public.my_plant((select a from t425)))$q$), pg_temp.ids('carl', $q$select public.api_plant_states()$q$)));
+select pg_temp.ok('F8b no token through the API (anon, or authenticated with no claims) is not the server',
+  pg_temp.ids(null, $q$select to_jsonb(public.my_plant((select a from t425)))$q$) = '"42501"'
+  and pg_temp.try('anon', 'select public.api_health((select a from t425))') in ('42501', '42883'),
+  concat_ws(' | ', pg_temp.ids(null, $q$select to_jsonb(public.my_plant((select a from t425)))$q$), pg_temp.try('anon', 'select public.api_health((select a from t425))')));
+insert into public.plant_energy (plant_id, bucket, period, pv_kwh, synced_at) select a, 'day', '2026-01-02', 12, now() from t425;
+select pg_temp.ok('F8c the admin''s readers show the owner''s plant: earliest day, name',
+  pg_temp.ids('ada', $q$select public.api_history_earliest((select a from t425))$q$) = '{"earliest": "2026-01-02"}'
+  and pg_temp.ids('ada', $q$select public.api_overview((select a from t425))->'plant'->'name'$q$) = '"Owen home"',
+  concat_ws(' | ', pg_temp.ids('ada', $q$select public.api_history_earliest((select a from t425))$q$), pg_temp.ids('ada', $q$select public.api_overview((select a from t425))->'plant'$q$)));
+select pg_temp.ok('F9 the owner still sees only his own',
+  pg_temp.me_ids('owen') = (select jsonb_build_array(jsonb_build_array(a, false)) from t425));
+-- the owner removes the plant: it goes for the admin at once
+select pg_temp.ids('owen', $q$select to_jsonb(public.api_link_remove((select owen_login from t425)))$q$);
+select pg_temp.ok('F10 gone for the admin once the owner removes it',
+  pg_temp.me_ids('ada') = (select jsonb_build_array(jsonb_build_array(b, false), jsonb_build_array(o, true)) from t425)
+  and pg_temp.ids('ada', $q$select to_jsonb(public.my_plant((select a from t425)))$q$) = '"42501"', pg_temp.me_ids('ada')::text);
+-- an owner whose plan ended keeps his own history; the admin no longer sees it
+update billing.accounts set trial_started_at = now() - interval '8 days', trial_ends_at = now() - interval '1 day' where id = pg_temp.acct('olga');
+select pg_temp.ok('F10b an ended owner still reads his plant; the admin does not',
+  pg_temp.ids('olga', $q$select to_jsonb(public.my_plant((select o from t425)))$q$) = (select to_jsonb(o) from t425)
+  and pg_temp.me_ids('ada') = (select jsonb_build_array(jsonb_build_array(b, false)) from t425)
+  and pg_temp.ids('ada', $q$select to_jsonb(public.my_plant((select o from t425)))$q$) = '"42501"',
+  concat_ws(' | ', pg_temp.ids('olga', $q$select to_jsonb(public.my_plant((select o from t425)))$q$), pg_temp.me_ids('ada')));
+-- the owner deletes the account: gone too
+select plants.link_login(pg_temp.acct('owen'), 'sunsynk', 'owen425b@x', '[{"vendor_id": "v425-C", "name": "Owen cottage"}]');
+select billing.set_chosen_plants(pg_temp.acct('owen'), array[plants.plant_for('sunsynk', 'v425-C')], now());
+select pg_temp.ok('F11 a new plant shows for the admin', pg_temp.me_ids('ada') @> jsonb_build_array(jsonb_build_array(plants.plant_for('sunsynk', 'v425-C'), true)));
+select pg_temp.ids('owen', $q$select public.api_account_delete()$q$);
+select pg_temp.ok('F12 gone for the admin once the owner deletes the account',
+  not pg_temp.me_ids('ada') @> jsonb_build_array(jsonb_build_array(plants.plant_for('sunsynk', 'v425-C'), true)), pg_temp.me_ids('ada')::text);
+
 do $$
 declare r record; bad int := 0; n int := 0;
 begin

@@ -450,6 +450,9 @@ export const weekPick = (s: AccountState) => ({
 /** A plant whose old history is still being deleted (SOLAR-659): Choose plants, Plants, the header menu. */
 export const deletingWord = "Deleting history";
 
+/** The plant menu's heading over other people's plants, shown to an admin only (SOLAR-425). */
+export const viewPlantsHeading = "Other people's plants";
+
 /** A plant that had its free week on another account: Choose plants, Plants (SOLAR-775). */
 export const planNeeded = "Plan needed";
 
@@ -1167,6 +1170,6 @@ export function alertMail(e: AlertEvent, plant: string, on = "today"): AlertMail
 export const AccountText = {
   money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, mustChoose, bookedChange,
   cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
-  choosePlants, deletingWord, planNeeded, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
+  choosePlants, deletingWord, viewPlantsHeading, planNeeded, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,
 };
