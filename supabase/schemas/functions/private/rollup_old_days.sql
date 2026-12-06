@@ -16,6 +16,9 @@ begin
   if p_days is null or p_days < 1 then
     raise exception 'rollup_old_days: p_days must be 1 or more, got %', p_days;
   end if;
+  -- the plant feed's minutes go with the raw days (SOLAR-790 plan 3b): their blocks hold them after
+  delete from plants.feed_minute where ts < cutoff;
+  commit;
   select query_start into my_qs from pg_stat_activity where pid = my_pid;
 
   -- register partitions past the line; forget rows whose partition is gone or changed

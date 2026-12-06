@@ -91,7 +91,7 @@ const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.readings where plant_id in (${ids}); delete from public.strings where plant_id in (${ids});
     delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
-    delete from public.agg_minute where plant_id in (${ids});
+    delete from public.agg_minute where plant_id in (${ids}); delete from plants.feed_minute where plant_id in (${ids});
     delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
     delete from plants.day_checks where plant_id in (${ids}); delete from plants.inverter_holds where plant_id in (${ids}); delete from plants.inverter_spans where plant_id in (${ids});
     delete from private.nightly_plants where plant_id in (${ids});
@@ -709,8 +709,8 @@ const dayCheck = (plant) => {
 }
 
 // SOLAR-811: the plant feed's minutes beside the inverters' blocks
-const feed = (plant, rows) => must(sql(`set session_replication_role = replica; insert into public.agg_minute (plant_id, ts, source, pv_w, load_w, grid_w, batt_w)
-  values ${rows.map((r) => `(${plant}, ${r.ts}, 'plantfeed', ${r.pv ?? 'null'}, ${r.load ?? 'null'}, ${r.grid ?? 'null'}, ${r.batt ?? 'null'})`).join(',')}`), 'feed');
+const feed = (plant, rows) => must(sql(`insert into plants.feed_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w)
+  values ${rows.map((r) => `(${plant}, ${r.ts}, ${r.pv ?? 'null'}, ${r.load ?? 'null'}, ${r.grid ?? 'null'}, ${r.batt ?? 'null'})`).join(',')}`), 'feed');
 const restOf = (plant) => JSON.parse(must(sql(`select coalesce(json_agg(b order by ts), '[]') from plants.inverter_5m b where plant_id = ${plant} and sn = ''`), 'rest'));
 const sums = (plant, lo, hi) => must(sql(`select concat_ws(' ', coalesce(round(pv::numeric / 60, 2)::text, '-'), coalesce(round(load::numeric / 60, 2)::text, '-'), coalesce(round(imp::numeric / 60, 2)::text, '-')) from plants.block_sums(${plant}, ${lo}, ${hi})`), 'sums');
 const slotPv = (plant, ts) => Number(must(sql(`select round(pv_w::numeric) from plants.block_slots(${plant}, ${ts}, ${ts + 300})`), 'slot'));
@@ -816,7 +816,7 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   feed(Q, [0, 60, 120, 180, 240].map((d) => ({ ts: H + d, pv: 600 })));
   build(Q, H, H + 300);
   const before = sums(Q, H, H + 300);
-  must(sql(`set session_replication_role = replica; delete from public.agg_minute where plant_id = ${Q};
+  must(sql(`set session_replication_role = replica; delete from plants.feed_minute where plant_id = ${Q};
     insert into public.inverter_history (plant_id, sn, ts, pv_w) select ${Q}, 'b790s56', ${H} + i * 60, 600 from generate_series(0, 4) i`), 'roll up');
   build(Q, H, H + 300);
   check(before === '50.00 - -' && sums(Q, H, H + 300) === before && blocks(Q, 'b790s56').filter((x) => x.ts === H).length === 0,

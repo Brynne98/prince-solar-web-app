@@ -156,11 +156,19 @@ create function pg_temp.minute_blocks() returns trigger language plpgsql as $$
 begin
   -- the plant feed's own minutes as the app makes them; any other fixture minute stored summed
   if tg_op <> 'INSERT' and old.plant_id is not null then
-    if old.source = 'plantfeed' then perform plants.minute_blocks(old.plant_id, old.ts, old.ts + 1);
+    if old.source = 'plantfeed' then
+      -- the feed's minutes live in plants.feed_minute (SOLAR-790 plan 3b)
+      delete from plants.feed_minute f where f.plant_id = old.plant_id and f.ts = old.ts;
+      perform plants.minute_blocks(old.plant_id, old.ts, old.ts + 1);
     else perform pg_temp.summed_blocks(old.plant_id, old.ts, old.ts + 1); end if;
   end if;
   if tg_op <> 'DELETE' and new.plant_id is not null then
-    if new.source = 'plantfeed' then perform plants.minute_blocks(new.plant_id, new.ts, new.ts + 1);
+    if new.source = 'plantfeed' then
+      insert into plants.feed_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc)
+      values (new.plant_id, new.ts, new.pv_w, new.load_w, new.batt_w, new.grid_w, new.soc)
+      on conflict (plant_id, ts) do update set pv_w = excluded.pv_w, load_w = excluded.load_w, batt_w = excluded.batt_w,
+        grid_w = excluded.grid_w, soc = excluded.soc;
+      perform plants.minute_blocks(new.plant_id, new.ts, new.ts + 1);
     else perform pg_temp.summed_blocks(new.plant_id, new.ts, new.ts + 1); end if;
   end if;
   return null;

@@ -331,6 +331,14 @@
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
+  "plants.feed_minute": {
+   "part": "history",
+   "writers": [
+    "supabase/schemas/functions/history/bank_minutes.sql",
+    "supabase/schemas/functions/private/history_delete_run.sql",
+    "supabase/schemas/functions/private/rollup_old_days.sql"
+   ]
+  },
   "plants.inverter_5m": {
    "part": "history",
    "writers": [

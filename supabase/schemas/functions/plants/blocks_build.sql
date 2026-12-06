@@ -194,8 +194,8 @@ begin
   ),
   fm as (
     select x.ts, x.ts - x.ts % 300 as blk, x.pv_w, x.load_w, x.grid_w, x.batt_w, x.soc
-      from public.agg_minute x
-     where x.plant_id = p_plant and x.source = 'plantfeed' and x.ts >= a and x.ts < b
+      from plants.feed_minute x
+     where x.plant_id = p_plant and x.ts >= a and x.ts < b
        and (x.pv_w is not null or x.load_w is not null or x.grid_w is not null or x.batt_w is not null)
   ),
   -- a block before the raw readings' days whose inverters this build would not write again (it sees
@@ -292,7 +292,7 @@ begin
       left join n_inv c on c.blk = p.t - p.t % 300
      group by p.t
   ),
-  -- SOLAR-811: the plant feed's minutes (the brand's plant sums, public.agg_minute 'plantfeed') count
+  -- SOLAR-811: the plant feed's minutes (the brand's plant sums, plants.feed_minute) count
   -- where not every inverter of the plant read (a reading's hold into the gap counts as read): a rest
   -- block (sn = '', rest) the readers add to the inverters' own. At a moment some inverters read, it
   -- holds the feed less their sum (the others' share); where none read, the feed; each moment's in and
