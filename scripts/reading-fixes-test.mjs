@@ -132,9 +132,9 @@ must(sql(`set session_replication_role = replica;
   insert into plants.inverter_spans (plant_id, sn, from_ts, last_ts) values
     (${GA}, 'gam', ${ep('2024-01-05')}, ${now - 120}), (${GA}, 'gas', ${ep('2025-03-11')}, ${now - 120}),
     (${GB}, 'gbm', ${ep('2024-01-05')}, ${now - 120}), (${GB}, 'gbs', ${ep('2024-01-05')}, ${now - 120});
-  insert into plants.inverter_5m (plant_id, sn, ts, grid_in_total) values
-    (${GA}, 'gam', ${now - now % 300}, 900), (${GA}, 'gas', ${now - now % 300}, 0),
-    (${GB}, 'gbm', ${now - now % 300}, 900), (${GB}, 'gbs', ${now - now % 300}, 0);`), 'scale by date setup');
+  insert into plants.inverter_5m (plant_id, sn, ts, covered_s, live_s, grid_in_total) values
+    (${GA}, 'gam', ${now - now % 300}, 300, 300, 900), (${GA}, 'gas', ${now - now % 300}, 300, 300, 0),
+    (${GB}, 'gbm', ${now - now % 300}, 300, 300, 900), (${GB}, 'gbs', ${now - now % 300}, 300, 300, 0);`), 'scale by date setup');
 const parts = (p) => JSON.parse(must(sql(`select public.q_grid_scales(${p})`), `scales ${p}`));
 const pa = parts(GA), pb = parts(GB);
 check(JSON.stringify(pa) === JSON.stringify([{ from: '2024-01-05', scale: 1 }, { from: '2025-03-11', scale: 2 }]),

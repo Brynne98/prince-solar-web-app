@@ -780,6 +780,9 @@ export type Database = {
 "q_grid_feed_scale":
 { Args: { "p_plant": number }; Returns: number
                            },
+"q_grid_scales":
+{ Args: { "p_plant": number }; Returns: Json
+                           },
 "q_insert_inverter_history":
 { Args: { "p_plant": number,"p_rows": Json,"p_sn": string }; Returns: number
                            },
