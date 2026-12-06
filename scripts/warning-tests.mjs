@@ -199,6 +199,15 @@ test('panels: night is the server\'s', async () => {
   const s = await snap('overview-two-shared-grid');
   eq([ctx.panelsVerdict(health('dull', null, { night: true }), s, at(s)).night, ctx.equipmentState(s, null, at(s)).night], [true, false]);
 });
+test('panels: a string the alert step says stopped is named with its time; not on a quiet inverter (SOLAR-805)', async () => {
+  const s = await snap('overview-two-shared-grid');
+  const dead = (h, sn) => { h.inverters.find(i => i.sn === sn).strings[0].deadSince = Math.floor(at(s) / 1000) - 3600; return h; };
+  const st = ctx.equipmentState(s, dead(health('normal'), 'M1'), at(s));
+  const q = await snap('overview-two-shared-grid', (a, i, x) => quiet(x, 'S1'));
+  eq([st.stopped.map(x => x.inv.sn + ' ' + x.no), /string 2 stopped at \d\d:\d\d$/.test(st.stoppedLine),
+      ctx.equipmentState(q, dead(health('silent', null, { silent: ['S1'] }), 'S1'), at(q)).stopped.length],
+     [['M1 2'], true, 0]);
+});
 
 // ---- Equipment list after a failed ask (SOLAR-827) ---------------------------------------
 test('a failed refresh keeps the plant\'s last list; with none yet, the tab says it couldn\'t load', async () => {

@@ -1445,8 +1445,15 @@ export function equipmentState(snap, health, now, invT = {}) {
   const pvParts = oldDay ? ['—', ''] : fmtEnergyParts(td?.pv ?? null);
   const pvSub = oldDay ? 'No readings today' : allQuiet ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
 
+  // strings stopped right now, of the inverters still reporting: the alert step's (deadSince, SOLAR-805)
+  const stopped = !health ? [] : (health.inverters || []).flatMap(hi => {
+    const inv = invs.find(x => x.sn === hi.sn);
+    return !inv || quiet.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
+  });
+  // SOLAR-805 placeholder wording ("{String 2} stopped at {HH:MM}"), the owner's words to come
+  const stoppedLine = stopped.map(x => (invs.length > 1 ? invName(x.inv) + ', string ' : 'String ') + x.no + ' stopped at ' + x.at).join(' · ');
   return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
-    withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub };
+    withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
 }
 
 // Simple names no strings: every string problem folds into one card about the panels.
@@ -1514,7 +1521,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   const NONE = ['stale', 'No reading yet'];
   const pvState = st.ps.none ? NONE : st.allQuiet ? QUIET
     : st.quiet.length ? ['stale', 'Not all reporting']
-    : alerts.length ? ['warn', 'Needs a look']
+    : alerts.length || st.stopped.length ? ['warn', 'Needs a look']
     : st.night ? ['ok', 'Resting for the night']
     : ['ok', 'Working'];
   const pvVals = pts.map(p => [p.t, p.pv == null ? null : Math.max(0, p.pv)]);
@@ -1555,7 +1562,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   return (
     <div className="eq-tiles">
       <EqTile label="Solar panels" state={pvState} value={st.pvParts[0]} unit={st.pvParts[1]} color={CC.pv} stale={st.allQuiet}
-        sub={st.allQuiet ? st.pvSub : st.pvSub + (a.pvNow > 0 ? ' · now ' + fmtPower(a.pvNow) : '')}
+        sub={st.allQuiet ? st.pvSub : st.stoppedLine || st.pvSub + (a.pvNow > 0 ? ' · now ' + fmtPower(a.pvNow) : '')}
         spark={pvVals.length > 1 && <EqSpark vals={pvVals} lo={0} hi={pvMax} stroke={CC.pv} fill={CC.pv} />} />
       {st.hasBatt && <EqTile label="Battery" state={battState} value={a.battSoc ?? '—'} unit={a.battSoc != null ? '%' : null} color={CC.batt} stale={st.battStale || st.allQuiet}
         sub={battSub} spark={pts.some(p => p.soc != null) && <EqSpark vals={pts.map(p => [p.t, p.soc])} lo={0} hi={100} stroke={CC.batt} />} />}
@@ -1641,11 +1648,14 @@ function EqPanelsCard({ st, snap, health, now }) {
     // list's, or the string check's (today's only) when the newest upload left the string out
     if (!hs && !live) return null;
     if (down(inv)) return { v: '—' };
+    const stop = st.stopped.find(x => x.inv.sn === inv.sn && x.no === no);
     // a flagged string shows the check's own kWh, so a string that started since never reads
     // "0.3 kWh · Made nothing today"
     const alert = v && v.state === 'alert' && v.alerts.find(x => x.inv.sn === inv.sn && x.no === no);
     const kwh = alert && hs ? hs.todayKwh : live ? live.today : hs.todayKwh;
     const sub = live && live.v > 0 ? eqVolts(live.v) + ' · ' + (live.i || 0).toFixed(1) + NBSP + 'A' : null;
+    // stopped now: since when, red (SOLAR-805 placeholder wording)
+    if (stop) return { v: fmtKwh(kwh), cls: 'bad', sub: 'Stopped since ' + stop.at };
     if (!alert) return { v: fmtKwh(kwh), sub };
     const usual = compared && hs && hs.usualKwh != null ? hs.usualKwh : null;
     return { v: fmtKwh(kwh), cls: 'bad', sub: alert.kind === 'nothing' ? 'Made nothing today' : usual != null ? 'Usually ' + fmtKwh(usual) + ' by now' : 'Less than usual' };
