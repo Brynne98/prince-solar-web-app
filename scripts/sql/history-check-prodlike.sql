@@ -55,24 +55,40 @@ select count(*) as inverters from iv \gset
 set local session_replication_role = origin;
 analyze plants.inverter_5m; analyze public.agg_minute; analyze plants.inverter_spans;
 
--- SOLAR-832: the check's per-day reads come from the 0399 indexes (on production the table reads,
--- one page a row, took 1.6 s a day cold)
+-- SOLAR-832: the check's per-day reads are index-only scans on the 0399 indexes (on production the
+-- table reads, one page a row, took 1.6 s a day cold; the first-block search walked ~10,000 entries a day)
+insert into public.inverter_history (plant_id, sn, ts, pv_w)
+select iv.p, iv.sn, t, case when (t / 60) % 5 = 0 then 100 end
+  from iv cross join generate_series((select d0 from tz) - 3 * 86400, (select d0 from tz) - 2 * 86400, 60) t
+ on conflict do nothing;
+analyze public.inverter_history;
 create function pg_temp.plan(q text) returns text language plpgsql as $$
 declare r record; o text := '';
 begin
   for r in execute 'explain ' || q loop o := o || r."QUERY PLAN" || chr(10); end loop;
   return o;
 end $$;
-do $$
-declare p bigint := (select min(pl.p) from pl); lo bigint := (select d0 from tz) - 3 * 86400; sn text := (select min(iv.sn) from iv where iv.p = (select min(pl.p) from pl)); x text;
+-- the index covers the read (an index-only scan is possible on it); which plan wins depends on how much of
+-- the table is all-visible, which a test's own transaction can't set (production's is, autovacuumed)
+create function pg_temp.uses(what text, idx text, q text) returns void language plpgsql as $$
+declare x text;
 begin
-  x := pg_temp.plan(format('select count(*) from public.agg_minute a where a.plant_id = %s and a.ts >= %s and a.ts < %s and a.source <> ''poller_partial'' and a.ts %% 60 = 0', p, lo, lo + 86400));
-  if x not like '%agg_minute_whole%' then raise exception 'FAIL: a day''s minutes not read from agg_minute_whole: %', x; end if;
-  x := pg_temp.plan(format('select sum(k.covered_s) from plants.inverter_5m k where k.plant_id = %s and k.sn = %L and k.ts >= %s and k.ts < %s', p, sn, lo, lo + 86400));
-  if x not like '%inverter_5m_plant_sn_ts%' then raise exception 'FAIL: an inverter''s day of blocks not read from inverter_5m_plant_sn_ts: %', x; end if;
-  x := pg_temp.plan(format('select min(h.ts) from public.inverter_history h where h.plant_id = %s and h.pv_w is not null and h.ts >= %s and h.ts < %s', p, lo, lo + 86400));
-  if x not like '%inverter_history_pv%' then raise exception 'FAIL: a day''s first sample not read from inverter_history_pv: %', x; end if;
-  raise warning 'check_queue reads: the 0399 indexes';
+  perform set_config('enable_bitmapscan', 'off', true); perform set_config('enable_seqscan', 'off', true);
+  x := pg_temp.plan(q);
+  perform set_config('enable_bitmapscan', 'on', true); perform set_config('enable_seqscan', 'on', true);
+  if x not like '%Index Only Scan using ' || idx || ' %' then raise exception 'FAIL: % is not an index-only scan on %: %', what, idx, x; end if;
+end $$;
+do $$
+declare p bigint := (select min(pl.p) from pl); lo bigint := (select d0 from tz) - 3 * 86400; hi bigint := (select d0 from tz) - 2 * 86400;
+        sn text := (select min(iv.sn) from iv where iv.p = (select min(pl.p) from pl));
+begin
+  perform pg_temp.uses('a day''s minutes', 'agg_minute_whole', format('select count(*) from public.agg_minute a where a.plant_id = %s and a.ts >= %s and a.ts < %s and a.source <> ''poller_partial'' and a.ts %% 60 = 0', p, lo, hi));
+  perform pg_temp.uses('an inverter''s day of blocks', 'inverter_5m_plant_sn_ts', format('select sum(k.covered_s) from plants.inverter_5m k where k.plant_id = %s and k.sn = %L and k.ts >= %s and k.ts < %s', p, sn, lo, hi));
+  perform pg_temp.uses('an inverter''s blocks within 2 days', 'inverter_5m_plant_sn_ts', format('select exists (select 1 from plants.inverter_5m k where k.plant_id = %s and k.sn = %L and k.ts >= %s and k.ts < %s and k.covered_s > 0)', p, sn, lo - 172800, hi + 172800));
+  perform pg_temp.uses('the first inverter block', 'inverter_5m_first_block', format('select min(k.ts) from plants.inverter_5m k where k.plant_id = %s and k.sn <> %L and k.covered_s > 0 and k.ts >= %s', p, '', lo - 30 * 86400));
+  perform pg_temp.uses('a day''s first sample', 'inverter_history_pv', format('select min(h.ts) from public.inverter_history h where h.plant_id = %s and h.pv_w is not null and h.ts >= %s and h.ts < %s', p, lo, hi));
+  perform pg_temp.uses('an inverter''s samples in a day', 'inverter_history_pv', format('select exists (select 1 from public.inverter_history h where h.plant_id = %s and h.sn = %L and h.ts >= %s and h.ts < %s and h.pv_w is not null)', p, sn, lo, hi));
+  raise warning 'check_queue reads: index-only on the 0399 indexes';
 end $$;
 
 -- SOLAR-813 (2): six runs cut at 1 s each keep what they checked (production's 8 s limit cancelled a
