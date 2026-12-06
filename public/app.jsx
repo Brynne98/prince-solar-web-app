@@ -8,7 +8,7 @@ import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useField
 import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
 import { READ_FRESH_MS, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
-import { PlanLinkCard } from './plan-link.jsx';
+import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
@@ -1322,7 +1322,7 @@ function Setup({ links, acct }) {
   // Billing's Plan says when the free week ends; it runs from the first plant added.
   const [me, setMe] = useState(null);
   useEffect(() => { (takeMe() || fetchMe()).then(setMe).catch(() => {}); }, []);
-  const go = (id) => { setTab(id); setConnecting(false); toTop(); if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
+  const go = (id) => { setTab(id); setConnecting(false); toTop(); clearPageHash(); };
   // No plant is on screen here: a ?plant= left from App (its login removed, its plant
   // stopped) leaves the address. linked() sets it again for the plant a login brings.
   useEffect(() => {
@@ -1734,7 +1734,7 @@ function App({ links }) {
 
   const refresh = () => { if (!busy) store.request('manual'); };
 
-  const go = (id) => { setTab(id); toTop(); if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
+  const go = (id) => { setTab(id); toTop(); clearPageHash(); };
   // Alerts seen in a list (the bell's as it closes): read, then
   // the count again. null: every one.
   const readNotifs = (ids) => {

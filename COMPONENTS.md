@@ -45,6 +45,7 @@ Formatting and dates (also `components.jsx`). The plant's today is `plantToday()
 |---|---|
 | `fmtPower`, `fmtPowerParts` | W/kW text, or `[number, unit]`. |
 | `fmtGridPower`, `fmtGridPowerParts`, `gridWord` | Grid watts with no sign (SOLAR-791): `Importing`/`Exporting` by the sign, none at zero; `fmtGridPower` puts the word first (tooltips). |
+| `battWord` | The battery's state in words, from the server's direction: Charging, Powering the house, Resting, Not known. The power flow and Equipment (SOLAR-803). |
 | `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`: "123.4 kWh", from 1,000 "9,950 kWh", from 10,000 "12.3 MWh"; one function with the emails: `energyParts` in `supabase/functions/_shared/figures.ts`. The server rounds the same way (`plants.shown_kwh`) before it works out saved, independence and trends. |
 | `fmtMoneySmart`, `moneySymbol` | Money in the plant's currency: "R123.40", from 1,000 "R9,950", from 10,000 "R12.3k"; one function with the emails: `moneyText` in `figures.ts`; the server rounds the same way (`plants.shown_money`). A trend's words (`TrendBadge`, the emails' trend line): `changeWords` there (SOLAR-794). |
 | `pctParts` (`figures.ts`) | Independence as shown, one decimal, `["70.4", "%"]`; the app and the emails (SOLAR-794). |

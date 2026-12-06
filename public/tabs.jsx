@@ -8,7 +8,7 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, gridOffRuns, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, READ_FRESH_MS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
@@ -1380,8 +1380,6 @@ export const LOGIN_REASON = {
   couldnt_refresh: ['our_side', 'warn'], reconnected: ['reconnected', 'warn'],
 };
 export const loginWord = (word, brand) => LOGIN_REASON[word] && [REASON_WORD({ reason: LOGIN_REASON[word][0], brand }), LOGIN_REASON[word][1]];
-// The battery's direction in words: the server's, by the brand's sign, no threshold (B1)
-const BATT_WORD = { discharging: 'Powering the house', charging: 'Charging', idle: 'Resting' };
 
 export function equipmentState(snap, health, now, invT = {}) {
   const feat = snap.features || {};
@@ -1529,7 +1527,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // ---- battery ----
   const battState = st.ps.none ? NONE : st.allQuiet ? QUIET : st.battStale ? ['stale', last(st.battAt)]
     : st.hot || st.badSensor ? ['warn', 'Needs a look']
-    : ['ok', BATT_WORD[a.battState] || 'Not known'];
+    : ['ok', battWord(a.battState)];
   const battSub = st.battStale ? null : [a.battState === 'discharging' ? fmtPower(a.battPower) + ' out' : a.battState === 'charging' ? fmtPower(a.battPower) + ' in' : null,
     st.battTemp != null ? Math.round(st.battTemp) + ' °C' : null].filter(Boolean).join(' · ');
   // ---- inverters: the warmest one now, and the warmest of them through the day ----
@@ -1687,7 +1685,7 @@ function EqBatteryCard({ st, snap, now }) {
   const rows = [];
   if (st.battStale) rows.push(['Last reading', st.battAt ? readAgo(st.battAt, now) : '—']);
   else {
-    rows.push(['Now', a.battState === 'discharging' ? 'Powering the house at ' + fmtPower(a.battPower) : a.battState === 'charging' ? 'Charging at ' + fmtPower(a.battPower) : BATT_WORD[a.battState] || 'Not known']);
+    rows.push(['Now', a.battState === 'discharging' || a.battState === 'charging' ? battWord(a.battState) + ' at ' + fmtPower(a.battPower) : battWord(a.battState)]);
     if (cap > 0 && a.battSoc != null) rows.push(['Stored', kwhPair(a.battSoc * cap / 100, cap, ' of ')]);
     if (a.battVoltage > 0) rows.push(['Voltage · current', a.battVoltage.toFixed(1) + ' V · ' + Math.abs(a.battCurrent || 0).toFixed(1) + ' A']);
     if (st.badSensor) rows.push(['Temperature', 'Sensor not reading', true]);
