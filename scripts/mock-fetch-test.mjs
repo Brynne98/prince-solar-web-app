@@ -58,7 +58,11 @@ assert.equal(call('/inverter/F6005A/realtime/input', 'flat@mock', 20).status, 20
 // SOLAR-772: away@mock's logger is silent from minute 15 of an even hour to minute 25 of the next
 // (Johannesburg = UTC + 2: 10:mm UTC is 12:mm there, an even hour)
 const atH = (h, mm) => new Date(Date.UTC(2026, 11, 1, h, mm, 30));
-const away = (h, mm) => timeOf(handle({ method: 'GET', path: '/inverter/A6028A/realtime/input', query: new URLSearchParams(), auth: 'Bearer at:away@mock', idOffset: MOCK_PLANT_OFFSET, now: atH(h, mm) }));
+const away = (h, mm) => {
+  const res = handle({ method: 'GET', path: '/inverter/A6028A/realtime/input', query: new URLSearchParams(), auth: 'Bearer at:away@mock', idOffset: MOCK_PLANT_OFFSET, now: atH(h, mm) });
+  assert.equal(res.status, 200, 'SunSynk still answers');
+  return timeOf(res);
+};
 assert.ok(away(10, 14), 'away@mock uploads before minute 15 of an even hour');
 assert.equal(away(10, 15), null, 'then stops');
 assert.equal(away(11, 24), null, 'and stays silent to minute 24 of the next hour (70 min)');
