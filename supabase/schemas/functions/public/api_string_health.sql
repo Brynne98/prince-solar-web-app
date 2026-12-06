@@ -70,7 +70,7 @@ AS $function$
     select u.sn,
            jsonb_agg(jsonb_build_object(
              'no', u.no,
-             'todayKwh', round(coalesce(td.kwh, 0)::numeric, 2),
+             'todayKwh', coalesce(td.kwh, 0)::numeric,   -- whole, rounded once where shown (SOLAR-802)
              'todayInvShare', round(td.inv_share::numeric, 4),
              'todayPlantShare', round(td.plant_share::numeric, 4),
              'usualInvShare', round(us.inv_share::numeric, 4),
@@ -84,6 +84,8 @@ AS $function$
   -- the plant's answer's, as the page shows them (SOLAR-817): of the inverters the page lists (a
   -- reading in 2 days, api_inverters), one the answer does not name yet is not reporting, as on the page
   select plants.string_check(jsonb_build_object(
+    -- the plant's day the figures are for: a page past midnight does not show yesterday's (SOLAR-802)
+    'day', public.today_tz((select tz from z))::text,
     'silent', coalesce((select jsonb_agg(i.sn order by i.sn) from plants.inverter_info i
                          left join plants.now n on n.plant = i.plant_id
                         where i.plant_id = (select id from pl)
@@ -92,7 +94,7 @@ AS $function$
                                          and r.ts > (select nw from t) - 2 * 86400)), '[]'::jsonb),
     'night', (select (n.answer->>'night')::boolean from plants.now n where n.plant = (select id from pl)),
     'historyDays', (select n from hist),
-    'todayKwh', round(coalesce((select max(plant_kwh) from shares where k = 0), 0)::numeric, 2),
+    'todayKwh', coalesce((select max(plant_kwh) from shares where k = 0), 0)::numeric,   -- unrounded: usualKwh is a share of it (SOLAR-802)
     'inverters', coalesce((select jsonb_agg(jsonb_build_object(
         'sn', i.sn,
         'battFull', coalesce(b.full, false),

@@ -395,8 +395,12 @@ begin
     'brand', (select b2.display_name from plants.brands b2 where b2.code = plants.brand_of(p_plant)),
     'lastTs', last_ts,
     -- L1: live watts and charge; nothing read in 2 days keeps the last sample. SOLAR-808: with the
-    -- share of the panels' size the solar is giving (pvPct) and of the home from solar (homeSolarPct)
+    -- share of the panels' size the solar is giving (pvPct) and of the home from solar (homeSolarPct).
+    -- SOLAR-802: the kWh the battery holds at that charge, of the pack size the screens use
+    -- (public.plant_cfg, as api_overview's battCapacity: the calibration plant's comes from config)
     'live', case when jsonb_typeof(lv) = 'object' then lv || jsonb_build_object(
+      'battStoredKwh', (select (lv->>'soc')::numeric * k.battery_kwh::numeric / 100
+                          from public.plant_cfg(p_plant) k where k.battery_kwh > 0 and lv->>'soc' is not null),
       'pvPct', case when c.system_kwp > 0 and lv->>'pv' is not null then round((lv->>'pv')::numeric / 10 / c.system_kwp::numeric) end,
       'homeSolarPct', case when (lv->>'load')::numeric > 50
                            then round(least((lv->>'load')::numeric, greatest(0, coalesce((lv->>'pv')::numeric, 0))) / (lv->>'load')::numeric * 100) end) else lv end,

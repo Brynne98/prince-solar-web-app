@@ -101,10 +101,10 @@ const sl = must(sql(`select round(pv_w) || ' ' || round(load_w) || ' ' || est fr
 check(sl === '1000 1000 false', `day graph slot: a 2-minute block at 1 kW reads 1000 W (${sl})`);
 
 // 3. Equipment's list, as a function of the session with the plant put in
-const inv = body('public/api_inverters.sql').replace(/CREATE OR REPLACE FUNCTION public\.api_inverters\([^)]*\)/, 'CREATE FUNCTION pg_temp.inv785()')
+const inv = body('public/api_equipment.sql').replace(/CREATE OR REPLACE FUNCTION public\.api_equipment\([^)]*\)/, 'CREATE FUNCTION pg_temp.inv785()')
   .replace('public.my_plant(p_plant)', `${P}::bigint`);
-if (!inv.includes('pg_temp.inv785()') || !inv.includes(`${P}::bigint`)) { console.error('api_inverters changed shape: fix this test'); clean(); process.exit(1); }
-const listed = () => JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'inverter list').split('\n').at(-1));
+if (!inv.includes('pg_temp.inv785()') || !inv.includes(`${P}::bigint`)) { console.error('api_equipment changed shape: fix this test'); clean(); process.exit(1); }
+const listed = () => JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'inverter list').split('\n').at(-1)).inverters;
 const two = listed().find((i) => i.sn === sn(2));
 check(two && two.readAt === null, `an impossible upload time on the newest reading: no readAt, nothing throws (${two && two.readAt})`);
 for (const i of listed()) {

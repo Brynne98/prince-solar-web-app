@@ -94,7 +94,7 @@ declare
 begin
   perform plants.now_save(p, to_timestamp(t));
   ov := public.api_overview(p);
-  iv := public.api_inverters(p);   -- Equipment's list (SOLAR-716)
+  iv := public.api_inverters(p);   -- Equipment's list (SOLAR-716), as an older app asks for it
   perform pg_temp.eq('overview: 2 inverters listed', jsonb_array_length(iv), 2);
   m := (select i from jsonb_array_elements(iv) i where i->>'sn' = 'M555');
   s := (select i from jsonb_array_elements(iv) i where i->>'sn' = 'S555');
@@ -115,7 +115,7 @@ begin
   p := (select fy.p from fy);
   perform plants.now_save(p, to_timestamp(t));
   ov := public.api_overview(p);
-  iv := public.api_inverters(p);
+  iv := public.api_equipment(p)->'inverters';
   m := (select i from jsonb_array_elements(iv) i where i->>'sn' = 'Y555');
   perform pg_temp.eq('since yesterday: 2 inverters listed', jsonb_array_length(iv), 2);
   perform pg_temp.eq('since yesterday: readAt is yesterday 23:00', (m->>'readAt')::bigint, (select y from fy));
@@ -129,6 +129,67 @@ begin
   perform set_config('request.jwt.claims', '', true);
   perform pg_temp.eq('since yesterday: plant states 2 inverters', (ps->'state'->>'total')::int, 2::int);
   perform pg_temp.eq('since yesterday: one not reporting', (ps->'state'->>'notReporting')::int, 1);
+end $$;
+
+-- SOLAR-802: Equipment's figures are the server's. Plant 9555001: a battery on each inverter (no
+-- module count: one each), the master 31.6 C, the slave 28.4 C at their newest rows; a 10 kWh pack;
+-- the slave's string 1 made 1.5 + 1.25 kWh in today's blocks while its counter says 9.9
+do $$
+declare
+  p bigint := (select p from fx); t bigint := (select t from fx);
+  b jsonb; iv jsonb; ov jsonb;
+begin
+  update public.readings r set batt_temp_c = case r.sn when 'M555' then 31.6 else 28.4 end
+   where r.plant_id = p and r.ts = (select max(x.ts) from public.readings x where x.plant_id = p and x.sn = r.sn);
+  insert into public.strings (ts, sn, no, volt_v, current_a, power_w, today_kwh, plant_id) values (t, 'S555', 1, 300, 4, 1200, 9.9, p);
+  insert into plants.string_5m (plant_id, ts, sn, no, covered_s, wh)
+  values (p, t - t % 300 - 600, 'S555', 1, 300, 1500), (p, t - t % 300 - 300, 'S555', 1, 300, 1250),
+         (p, public.day_start_epoch_tz(public.today_tz('Africa/Johannesburg'), 'Africa/Johannesburg') - 300, 'S555', 1, 300, 4000);
+  update public.plant_config set battery_kwh = 10 where plant_id = p;
+  perform plants.now_save(p, to_timestamp(t));
+  b := public.api_equipment(p)->'battery';
+  iv := public.api_equipment(p)->'inverters';
+  perform pg_temp.eq('SOLAR-802 an older app''s list is the same inverters', public.api_inverters(p), iv);
+  perform pg_temp.eq('SOLAR-802 both sensors read', (b->>'sensorOff')::boolean, false);
+  perform pg_temp.eq('SOLAR-802 per-inverter packs: modules', (b->>'modules')::int, 2);
+  perform pg_temp.eq('SOLAR-802 per-inverter packs: packs', (b->>'packs')::int, 2);
+  perform pg_temp.eq('SOLAR-802 per-inverter packs: both rows', b->'packSns', '["M555", "S555"]'::jsonb);
+  perform pg_temp.eq('SOLAR-802 hottest pack read now, whole degrees', (b->>'temp')::numeric, 32::numeric);
+  perform pg_temp.eq('SOLAR-802 pack temperature whole degrees', ((select i from jsonb_array_elements(iv) i where i->>'sn' = 'S555')->'battery'->>'temperature')::numeric, 28::numeric);
+  perform pg_temp.eq('SOLAR-802 a string''s today is its blocks since midnight, not the counter',
+    ((select i from jsonb_array_elements(iv) i where i->>'sn' = 'S555')->'pv'->'strings'->0->>'today')::numeric, 2.75);
+  ov := public.api_overview(p);
+  perform pg_temp.eq('SOLAR-802 stored kWh at 80% of 10 kWh', (ov->'state'->'live'->>'battStoredKwh')::numeric, 8.00);
+  -- the warmest inverter now, picked on the reading: 40.4 and 40.2 C both show 40, the master is it
+  insert into public.inverter_history (plant_id, sn, ts, ac_c)
+  values (p, 'M555', t - 600, 40.4), (p, 'S555', t - 300, 40.2);
+  perform pg_temp.eq('SOLAR-802 warmest inverter picked before rounding',
+    (select string_agg(i->>'sn' || ':' || (i->'temp'->>'ac') || ':' || (i->'temp'->>'warmest'), ' ' order by i->>'sn')
+       from jsonb_array_elements(public.api_inverter_history(null, p)->'inverters') i), 'M555:40:true S555:40:false');
+  -- the master not reporting: the hottest is the slave's
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"not_reporting"') where plant = p;
+  perform pg_temp.eq('SOLAR-802 a pack not reporting is not the hottest', (public.api_equipment(p)->'battery'->>'temp')::numeric, 28::numeric);
+  -- the slave's second bank at 50 C: the hottest, with its own word
+  update public.readings set batt2_soc = 80, batt2_temp_c = 50 where plant_id = p and sn = 'S555';
+  b := public.api_equipment(p)->'battery';
+  perform pg_temp.eq('SOLAR-802 a second bank can be the hottest', (b->>'temp')::numeric || ' ' || (b->>'tempWord'), '50 hot');
+  update public.readings set batt2_soc = null, batt2_temp_c = null where plant_id = p and sn = 'S555';
+  -- one shared pack: counted once, its rows under the inverter that reads the sensor
+  update public.readings set batt_temp_c = -100 where plant_id = p and sn = 'M555';
+  update public.plant_config set battery_banks = 'shared' where plant_id = p;
+  b := public.api_equipment(p)->'battery';
+  perform pg_temp.eq('SOLAR-802 shared pack: modules', (b->>'modules')::int, 1);
+  perform pg_temp.eq('SOLAR-802 shared pack: one pack', (b->>'packs')::int, 1);
+  perform pg_temp.eq('SOLAR-802 shared pack: under the sensor''s reader', b->'packSns', '["S555"]'::jsonb);
+  perform pg_temp.eq('SOLAR-802 shared pack, its reader reads: sensor fine', (b->>'sensorOff')::boolean, false);
+  update public.readings set batt_temp_c = -100 where plant_id = p and sn = 'S555';
+  perform pg_temp.eq('SOLAR-802 shared pack, no inverter reads a temperature: sensor not reading',
+    (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, true);
+  update public.plant_config set battery_banks = 'per-inverter' where plant_id = p;
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"on_time"') where plant = p;
+  update public.readings set batt_temp_c = 30 where plant_id = p and sn = 'M555';
+  perform pg_temp.eq('SOLAR-802 separate packs, one reads none: sensor not reading',
+    (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, true);
 end $$;
 
 -- the window lookup for an inverter silent since yesterday, timed: under 5 ms is the aim,

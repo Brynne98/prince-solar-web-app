@@ -375,6 +375,9 @@ export type Database = {
 "api_day":
 { Args: { "p_date"?: string,"p_plant"?: number }; Returns: Json
                            },
+"api_equipment":
+{ Args: { "p_plant"?: number }; Returns: Json
+                           },
 "api_export":
 { Args: { "p_from": string,"p_plant"?: number,"p_to": string }; Returns: string
                            },

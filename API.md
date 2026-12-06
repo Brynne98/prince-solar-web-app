@@ -58,7 +58,8 @@ needed its transport swapped.
 | RPC | Params | Returns |
 |-----|--------|---------|
 | `api_overview` | — | The plant's answer (`plants.now`: state words, live watts and charge in `state.live`, today's figures), config, History's progress. No per-inverter rows since SOLAR-716 |
-| `api_inverters` | — | Equipment's list: each inverter's newest row with its strings (SOLAR-716) |
+| `api_equipment` | — | Equipment's list `{ inverters, battery }`: each inverter's newest row with its strings (SOLAR-716); battery modules, packs, Ah, the hottest pack, a sensor not reading (SOLAR-802) |
+| `api_inverters` | — | api_equipment's inverters, for an app opened before SOLAR-802 |
 | `api_day` | `p_date` | One day's graph (defaults to today), SOLAR-717: `pv`, `load`, `batt` (+ = the house is using it), `grid`, `soc`, one value a 5-minute slot from 00:00 (288 for a past day, today's up to its newest slot), `null` where nothing was read; `est` the slots only the cloud filled (`source='plantfeed'`); `peak` the top minute per series (`{w, time}`, earliest of equals); `figures` a past day's row (`plants.day_energy`), null today; `approx: true` and no arrays when the day has no readings. The browser keeps a past day until the answer's `dayRev` changes |
 | `api_history_earliest` | — | `{ earliest }` — first day with data (≈ commission date); lower bound for the day picker |
 | `api_energy` | `p_period` | `week` / `month` / `year` / `lifetime` kWh rows from the cached plant totals |

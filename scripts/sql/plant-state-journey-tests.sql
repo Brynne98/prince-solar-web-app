@@ -1667,7 +1667,7 @@ begin
   u := (select user_id from plants.logins where id = pg_temp.login(p));
   perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  l := public.api_inverters(p);
+  l := public.api_equipment(p)->'inverters';
   reset role;
   perform set_config('request.jwt.claims', '', true);
   perform pg_temp.ok('SOLAR-716 api_inverters lists each inverter by order', l->0->>'sn' = 'LM1' and l->1->>'sn' = 'LS1', l::text);

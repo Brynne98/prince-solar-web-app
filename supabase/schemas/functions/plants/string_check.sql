@@ -14,6 +14,8 @@ AS $function$
   -- batteries), ok. And the panels' state (SOLAR-817), from check, silent (the inverters not
   -- reporting, plants.now's) and night (plants.now's): none, silent, early or dull (dim by day or
   -- night), normal or resting (ok by day or night), else check.
+  -- SOLAR-802: each string's usual kWh by now (usualKwh): its usual share of today's kWh of what it
+  -- is compared with (its inverter, or the plant), the "Usually X by now" the app shows.
   with lim as (select 7 as min_days, 2 as min_kwh,
                       coalesce((p->>'historyDays')::int, 0) as hist, coalesce((p->>'todayKwh')::numeric, 0) as today),
   st as (
@@ -25,6 +27,7 @@ AS $function$
   ),
   j as (
     select st.*, (st.str->>'todayKwh')::numeric as kwh,
+           sum((st.str->>'todayKwh')::numeric) over (partition by st.ord) as inv_kwh,
            (st.str->>case when st.multi then 'usualInvShare' else 'usualPlantShare' end)::numeric as usual,
            (st.str->>case when st.multi then 'todayInvShare' else 'todayPlantShare' end)::numeric as tod,
            not st.multi and st.full as skip,
@@ -60,7 +63,8 @@ AS $function$
                   else c.v end,
     'silent', coalesce(p->'silent', '[]'), 'night', c.night,
     'inverters', coalesce((select jsonb_agg(x.inv || jsonb_build_object('strings', x.strings) order by x.ord)
-        from (select v.ord, v.inv, jsonb_agg(v.str || jsonb_build_object('alert', v.alert) order by v.sord) as strings
+        from (select v.ord, v.inv, jsonb_agg(v.str || jsonb_build_object('alert', v.alert,
+                                     'usualKwh', v.usual * case when v.multi then v.inv_kwh else l.today end) order by v.sord) as strings
                 from v group by v.ord, v.inv) x), p->'inverters', '[]'))
     from lim l, c
 $function$;

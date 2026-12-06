@@ -155,7 +155,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
 // that reads none
 {
   const inv = (sn, voltage) => ({ sn, pv: { strings: [] }, output: {}, grid: {}, load: {}, battery: { voltage, current: 10 } });
-  const volts = (list) => withInverters({ state: {}, aggregate: {} }, list).aggregate.battVoltage;
+  const volts = (list) => withInverters({ state: {}, aggregate: {} }, { inverters: list }).aggregate.battVoltage;
   eq('battery volts, both inverters read', volts([inv('A', 52.4), inv('B', 52.0)]), 52.2);
   eq('battery volts, one inverter reads none', volts([inv('A', 52.4), inv('B', null)]), 52.4);
   eq('battery volts, one inverter reads 0', volts([inv('A', 52.4), inv('B', 0)]), 52.4);
