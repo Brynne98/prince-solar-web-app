@@ -1450,7 +1450,7 @@ export function equipmentState(snap, health, now, invT = {}) {
     const inv = invs.find(x => x.sn === hi.sn);
     return !inv || quiet.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
   });
-  // SOLAR-805 placeholder wording ("{String 2} stopped at {HH:MM}"), the owner's words to come
+  // one line for every stopped string (SOLAR-805)
   const stoppedLine = stopped.map(x => (invs.length > 1 ? invName(x.inv) + ', string ' : 'String ') + x.no + ' stopped at ' + x.at).join(' · ');
   return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
@@ -1654,7 +1654,7 @@ function EqPanelsCard({ st, snap, health, now }) {
     const alert = v && v.state === 'alert' && v.alerts.find(x => x.inv.sn === inv.sn && x.no === no);
     const kwh = alert && hs ? hs.todayKwh : live ? live.today : hs.todayKwh;
     const sub = live && live.v > 0 ? eqVolts(live.v) + ' · ' + (live.i || 0).toFixed(1) + NBSP + 'A' : null;
-    // stopped now: since when, red (SOLAR-805 placeholder wording)
+    // stopped now: since when, red (SOLAR-805)
     if (stop) return { v: fmtKwh(kwh), cls: 'bad', sub: 'Stopped since ' + stop.at };
     if (!alert) return { v: fmtKwh(kwh), sub };
     const usual = compared && hs && hs.usualKwh != null ? hs.usualKwh : null;
