@@ -13,7 +13,9 @@ begin
   -- minute starts there. Every-minute jobs stay; jobs every 5 or 15 minutes, hourly or daily, don't
   -- start on a multiple of 5.
   for j in select * from (values
-    ('agg-minute-rollup',    '40 4 * * *',         $c$select private.agg_minute_rollup(31)$c$),
+    -- SOLAR-790 step 4: minutes and raw readings kept 8 days, then only their 5-minute rows (the same
+    -- number keeps the readings a day past the minutes: the minute rollup joins them)
+    ('agg-minute-rollup',    '40 4 * * *',         $c$select private.agg_minute_rollup(8)$c$),
     ('alerts',               '* * * * *',          $c$select private.alerts_minute()$c$),
     ('plant-check',          '* * * * *',          $c$select private.plant_checks()$c$),
     ('plant-now',            '* * * * *',          $c$call plants.now_due_run()$c$),
@@ -54,7 +56,7 @@ begin
     ('blocks-nightly',       '23-59 3 * * *',      $c$call plants.blocks_nightly(true)$c$),
     -- each inverter's hold, worked out once an hour for every reader (SOLAR-790)
     ('holds-hourly',         '47 * * * *',         $c$call private.holds_refresh_all()$c$),
-    ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(31)$c$),
+    ('rollup-old-days',      '1-59/5 5-7 * * *',   $c$call private.rollup_old_days(8)$c$),
     -- the next minute's calls at 50 s, ahead of the round-minute crowd (SOLAR-711)
     ('reader',               '* * * * *',          $c$call private.reader_call_minute()$c$)
   ) t(name, sched, cmd) loop

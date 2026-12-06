@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.q_prune_inverter_history(p_plant bigint, p_days integer DEFAULT 31)
+CREATE OR REPLACE FUNCTION public.q_prune_inverter_history(p_plant bigint, p_days integer DEFAULT 8)
  RETURNS integer
  LANGUAGE plpgsql
  SECURITY DEFINER

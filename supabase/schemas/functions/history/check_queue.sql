@@ -10,7 +10,7 @@ AS $function$
 -- minute (history.floor_ts), which bounds the window: no minute is older, so a quarter hour cut by it counts whole.
 -- A whole past day over 7 days old found with every minute and no block gap is remembered
 -- (history.minute_days, by its exact bounds, so a changed time zone counts again) and not checked again:
--- its minutes are kept 31 days and only a history delete takes them (which clears it too); its blocks
+-- its minutes (8 days, then their 5-minute rows) go only by a history delete (which clears it too); its blocks
 -- only gain once the raw readings' 7 days are past.
 -- SOLAR-813 (2): the days are checked one at a time, newest first per plant, each remembered as found
 -- (a day to queue is queued after the loop, SOLAR-815 below), and the check stops after p_budget: the caller's 8 s statement limit cancelled the whole
@@ -69,9 +69,22 @@ begin
     -- the day's minutes (every zone's day starts on a quarter hour; a quarter hour cut by the first
     -- minute or by 10 minutes ago counts whole): one index range a day, inside the budget (a plant's
     -- 14 days read at once took ~0.5 s a plant on production, before any day was kept)
-    select count(*) into have from public.agg_minute a
-     where a.plant_id = dd.p and a.ts >= dd.lo - dd.lo % 900 and a.ts < (dd.hi + 899) / 900 * 900
-       and a.source <> 'poller_partial' and a.ts % 60 = 0;
+    if dd.lo >= now_ts - 7 * 86400 then
+      select count(*) into have from public.agg_minute a
+       where a.plant_id = dd.p and a.ts >= dd.lo - dd.lo % 900 and a.ts < (dd.hi + 899) / 900 * 900
+         and a.source <> 'poller_partial' and a.ts % 60 = 0;
+    else
+      -- past the 8 days of minutes (SOLAR-790 step 4) a 5-minute row holds its five minutes, as
+      -- history.missing counts them; a minute the day step brought since counts where no row holds it
+      select count(*) into have from (
+        select a.ts from public.agg_minute a
+         where a.plant_id = dd.p and a.ts >= dd.lo - dd.lo % 900 and a.ts < (dd.hi + 899) / 900 * 900
+           and a.source <> 'poller_partial' and a.ts % 60 = 0
+           and not exists (select 1 from public.agg_5m f where f.plant_id = dd.p and f.ts = a.ts - a.ts % 300)
+        union all
+        select f.ts from public.agg_5m f cross join generate_series(1, 5)
+         where f.plant_id = dd.p and f.ts >= dd.lo - dd.lo % 900 and f.ts < (dd.hi + 899) / 900 * 900) x;
+    end if;
     gap := have < (dd.hi - dd.lo) / 60 or history.block_gap(dd.p, dd.d, p_at)
            -- yesterday's temperatures: the same day step brings them (one call per inverter, SOLAR-790)
            or (dd.yday and not history.has_extras(dd.p, dd.d));
