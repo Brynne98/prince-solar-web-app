@@ -412,7 +412,11 @@ begin
   osum as (
     select o.* from ofm o
      where o.cov > 0 and coalesce(o.sum_s, 0) <= o.cov
-       and ((o.sum_s is not null and o.blk not in (select gives.ts from gives))
+       -- (a summed row there that would not give way at the refill's length: every inverter covering as much)
+       and ((o.sum_s is not null
+             and (o.blk not in (select gives.ts from gives)
+                  or (select count(*) from k join mem on mem.blk = k.blk and mem.sn = k.sn where k.blk = o.blk and k.covered_s >= o.cov)
+                     < greatest((select c.cnt from n_inv c where c.blk = o.blk), 1)))
             or exists (select 1 from mem left join plants.inverter_5m s on s.plant_id = p_plant and s.ts = mem.blk and s.sn = mem.sn
                         where mem.blk = o.blk and coalesce(s.covered_s, 0) < o.cov))
   ),
