@@ -1493,8 +1493,8 @@ begin
   perform pg_temp.st(p, t);
   due1 := (select due_at from plants.now where plant = p); due2 := (select due_at from plants.now where plant = q);
   perform pg_temp.ok('SOLAR-715 the 5-minute work falls on each plant''s own second',
-    extract(epoch from due1)::bigint % 300 = p % 300 or extract(epoch from due2)::bigint % 300 = q % 300,
-    format('%s %s / %s %s', p % 300, extract(epoch from due1)::bigint % 300, q % 300, extract(epoch from due2)::bigint % 300));
+    extract(epoch from due1)::bigint % 300 = plants.trend_offset(p) or extract(epoch from due2)::bigint % 300 = plants.trend_offset(q),
+    format('%s %s / %s %s', plants.trend_offset(p), extract(epoch from due1)::bigint % 300, plants.trend_offset(q), extract(epoch from due2)::bigint % 300));
   -- a brand month row synced again (a correction) reaches year and lifetime at the next build
   want := (select (s2->'figures'->'lifetime'->>'pv')::numeric from (select pg_temp.st(p, t) as s2) z);
   update public.plant_energy set pv_kwh = 330, synced_at = clock_timestamp() where plant_id = p and bucket = 'month';
@@ -1518,11 +1518,12 @@ begin
   -- SOLAR-742: 49 plant ids made one after the other tick their trends in all 5 minutes (plant % 300
   -- put them in two), each at the same second every time, and the build ticks at that second
   perform pg_temp.ok('SOLAR-742 49 consecutive ids spread over all 5 minutes, each always the same second',
-    (select count(distinct plants.trend_offset(g) / 60) = 5 and bool_and(plants.trend_offset(g) = plants.trend_offset(g))
-            and bool_and(plants.trend_offset(g) between 0 and 299) and max(n) <= 20
-       from generate_series(1000000000000::bigint, 1000000000048) g
-       cross join lateral (select count(*) n from generate_series(1000000000000::bigint, 1000000000048) h
-                            where plants.trend_offset(h) / 60 = plants.trend_offset(g) / 60) c));
+    (select count(distinct plants.trend_offset(sp742a.id742) / 60) = 5
+            and bool_and(plants.trend_offset(sp742a.id742) = plants.trend_offset(sp742a.id742))
+            and bool_and(plants.trend_offset(sp742a.id742) between 0 and 299) and max(sp742c.cnt742) <= 20
+       from generate_series(1000000000000::bigint, 1000000000048) sp742a(id742)
+       cross join lateral (select count(*) cnt742 from generate_series(1000000000000::bigint, 1000000000048) sp742b(id742)
+                            where plants.trend_offset(sp742b.id742) / 60 = plants.trend_offset(sp742a.id742) / 60) sp742c));
   update plants.now set trends_at = to_timestamp(((extract(epoch from pg_temp.at(t + 600))::bigint - plants.trend_offset(p)) / 300) * 300 + plants.trend_offset(p) - 1) where plant = p;
   perform plants.now_save(p, pg_temp.at(t + 600), false, true);
   perform pg_temp.ok('SOLAR-742 the job ticks a plant one second past its trend second',
