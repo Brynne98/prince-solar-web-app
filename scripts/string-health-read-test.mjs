@@ -67,20 +67,21 @@ must(sql('analyze plants.string_5m'), 'analyze');
 const out = must(sql(`set enable_seqscan = off; explain (analyze, format json) ${body}`), 'explain');
 // the day table holding the plant's midnight (a UTC day table; midnight in Johannesburg is 22:00 UTC the day before)
 const today = must(sql(`select 'strings_d' || to_char(to_timestamp(public.day_start_epoch_tz(public.today_tz('Africa/Johannesburg'), 'Africa/Johannesburg')) at time zone 'UTC', 'YYYYMMDD')`), 'today');
-const opened = new Set(), blockScans = [], held = [];
-let perDay = 0;
-(function walk(n, inMat) {
+const opened = new Set(), blockScans = [], conds = [];
+(function walk(n) {
   const on = n['Relation Name'];
   if (on && /^strings_/.test(on) && n['Actual Loops'] > 0) opened.add(on);
-  if (on === 'string_5m') { blockScans.push(n['Node Type']); if (inMat) held.push(n['Node Type']); if (n['Actual Loops'] === 15) perDay++; }
-  (n.Plans || []).forEach((c) => walk(c, inMat || n['Node Type'] === 'Materialize'));
-})(JSON.parse(out.slice(out.indexOf('[')))[0].Plan, false);
+  if (on === 'string_5m') blockScans.push(n['Node Type']);
+  if (on === 'string_5m' || n['Index Name'] === 'string_5m_pkey') conds.push(n['Index Cond'] || '');
+  (n.Plans || []).forEach(walk);
+})(JSON.parse(out.slice(out.indexOf('[')))[0].Plan);
 const older = [...opened].filter((k) => k < today);
 check(older.length === 0, `no day table of the minutes before the plant's midnight is opened${older.length ? `: ${older.join(', ')}` : ''}`);
 check(blockScans.length > 0 && blockScans.every((t) => /Index|Bitmap/.test(t)), `the blocks can be read by their key (${blockScans.join(', ')})`);
-// SOLAR-852: each of the 15 days reads its own blocks by the key; no one read of all 15 days held
-// (Materialize) and gone through once a day: on a big plant that spilled to disk, 2.2 s cold
-check(perDay === 1 && held.length === 0, `each day reads its own blocks, none held for every day (per-day reads ${perDay}, held ${held.length})`);
+// SOLAR-852: each day reads its own blocks by the key: both of the day's bounds sit in the key
+// lookup. One read of all 15 days held and gone through once a day spilled to disk on a big plant, 2.2 s cold
+const dayRead = conds.some((c) => /\(ts >= [^)]*d0/.test(c) && /\(ts < \(?[^)]*d0/.test(c));
+check(dayRead, `each day reads its own blocks by the key, both day bounds in the lookup (${conds.join(' | ')})`);
 
 // 3. deadSince: string 1 of the plant dead since an hour ago (the alert step's row), string 2 alive
 const since = Math.floor(Date.now() / 1000) - 3600;
