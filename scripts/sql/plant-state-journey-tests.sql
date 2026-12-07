@@ -1519,7 +1519,8 @@ begin
   -- put them in two), each at the same second every time, and the build ticks at that second
   perform pg_temp.ok('SOLAR-742 49 consecutive ids spread over all 5 minutes, each always the same second',
     (select count(distinct plants.trend_offset(sp742a.id742) / 60) = 5
-            and bool_and(plants.trend_offset(sp742a.id742) = plants.trend_offset(sp742a.id742))
+            -- the same second on every server: pinned values, so a change of hash moves no plant unseen
+            and plants.trend_offset(495944) = 168 and plants.trend_offset(538820) = 243 and plants.trend_offset(1000000000047) = 183
             and bool_and(plants.trend_offset(sp742a.id742) between 0 and 299) and max(sp742c.cnt742) <= 20
        from generate_series(1000000000000::bigint, 1000000000048) sp742a(id742)
        cross join lateral (select count(*) cnt742 from generate_series(1000000000000::bigint, 1000000000048) sp742b(id742)
