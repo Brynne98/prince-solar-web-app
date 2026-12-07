@@ -26,7 +26,7 @@ declare
   back_days int := 7; lv jsonb;
   volt double precision;
   batt jsonb; to_empty int; to_full int; fresh bigint;
-  live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int;
+  live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int; below boolean;
   g_lo bigint; g3_lo bigint;
   t record; ic record; today jsonb; wait jsonb; hb boolean; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
@@ -286,17 +286,22 @@ begin
     -- fresh: a reading read this time, not carried from an older upload, in the last 3 min
     select max(r.ts) into fresh from public.readings r
      where r.plant_id = p_plant and r.ts > now_s - 180 and r.ts <= now_s and not r.carried;
+    -- SOLAR-848: discharging at or below the reserve: below it, with no time to empty (never 0 min)
+    below := l_sign is not null and l_sign < 0 and l_soc is not null and c.battery_reserve_pct is not null
+             and l_soc <= c.battery_reserve_pct;
     if l_ts is not null and l_w is not null and fresh is not null
        and abs(l_w) >= 200 and c.battery_kwh > 0 and c.battery_reserve_pct is not null and l_soc is not null then
       if l_w < 0 then
-        to_empty := round(greatest(l_soc - c.battery_reserve_pct, 0) / 100.0 * c.battery_kwh / (abs(l_w) / 1000.0) * 60);
+        -- at or below the reserve there is nothing left to the reserve: no time (SOLAR-848)
+        if l_soc > c.battery_reserve_pct then to_empty := round(greatest(l_soc - c.battery_reserve_pct, 0) / 100.0 * c.battery_kwh / (abs(l_w) / 1000.0) * 60); end if;
       else
         to_full := round(greatest(100 - l_soc, 0) / 100.0 * c.battery_kwh / (l_w / 1000.0) * 60);
       end if;
     end if;
     batt := jsonb_build_object(
       'dir', case when l_sign is null then 'unknown' when l_sign > 0 then 'charging' when l_sign < 0 then 'discharging' else 'idle' end,
-      'w', l_w, 'soc', l_soc, 'toEmpty', to_empty, 'toFull', to_full);
+      'w', l_w, 'soc', l_soc, 'toEmpty', to_empty, 'toFull', to_full,
+      'belowReserve', below);
     if l_ts is not null then due := least(due, l_ts + 901); end if;
     if to_empty is not null or to_full is not null then due := least(due, fresh + 181); end if;
   end if;

@@ -577,6 +577,20 @@ begin
   s := pg_temp.st(p, t);
   perform pg_temp.ok('B1 -2000 W is discharging', s->'battery'->>'dir' = 'discharging', s->>'battery');
   perform pg_temp.ok('B2 time to empty from charge, reserve and size', (s->'battery'->>'toEmpty')::int = 120, s->>'battery');
+  perform pg_temp.ok('SOLAR-848 above the reserve: not below it', s->'battery'->'belowReserve' = 'false', s->>'battery');
+  -- SOLAR-848: discharging at or below the reserve: below reserve, no time to empty (never "0 min")
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, -2000, 20);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-848 at the reserve, discharging: below reserve, no time to empty',
+    s->'battery'->'belowReserve' = 'true' and s->'battery'->'toEmpty' = 'null', s->>'battery');
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, -150, 15);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-848 under 200 W below the reserve: still below reserve',
+    s->'battery'->'belowReserve' = 'true' and s->'battery'->'toEmpty' = 'null', s->>'battery');
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, 1500, 15);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-848 charging below the reserve: not below reserve', s->'battery'->'belowReserve' = 'false', s->>'battery');
+  perform pg_temp.rl(p, 'B1', t, t - 5, 0, 500, 0, -2000, 60);
   update public.plant_config set battery_kwh = null where plant_id = p;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('B2 no size: no time to empty', s->'battery'->'toEmpty' = 'null', s->>'battery');
