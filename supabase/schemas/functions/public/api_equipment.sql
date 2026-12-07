@@ -21,6 +21,8 @@ declare
   v_glo   bigint;  -- start of the plant's local today: a counter from before it is not today's (D1)
   v_out   jsonb;
   v_5m    boolean := false;  -- no raw minute left (silent past 8 days): the newest blocks (SOLAR-790 step 4, plan 2)
+  -- a block keeps the inverter's own battery sign; the raw readings' batt_w is + = charging (plants.block_rows)
+  v_pos_out boolean := coalesce((select s.batt_positive_means from plants.settings s where s.plant_id = v_plant), 'discharging') = 'discharging';
 begin
   select max(ts) into v_ts from public.readings where plant_id = v_plant and ts > v_floor;
   if v_ts is null then
@@ -62,7 +64,7 @@ begin
                           -- last live reading; what a block does not keep (status, relay, phases L2/L3, day
                           -- counters, the second bank) is none
                           (select f.sn, f.ts, null::integer, f.pv_wh * 3600 / nullif(f.covered_s, 0), null::float8, f.pv_total,
-                                  (f.batt_pos_wh - f.batt_neg_wh) * 3600 / nullif(f.covered_s, 0), f.soc_last,
+                                  (case when v_pos_out then f.batt_neg_wh - f.batt_pos_wh else f.batt_pos_wh - f.batt_neg_wh end) * 3600 / nullif(f.covered_s, 0), f.soc_last,
                                   f.batt_v_avg, null::float8, f.batt_c_max,
                                   null::float8, null::float8, f.batt_chg_total, f.batt_dis_total,
                                   null::float8, null::float8, null::float8, null::float8, null::float8,

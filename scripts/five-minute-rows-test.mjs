@@ -153,6 +153,10 @@ check(eq.inverters.length === PACES.length && eq.inverters.every((i) => i.readAt
   && (i.sn === sn(5) ? i.pv.strings.length === 0 : i.pv.strings.length === 1 && i.pv.strings[0].power === 900)),
   `silent 10 days: every inverter listed from its newest blocks (${JSON.stringify(eq.inverters.map((i) => [i.sn, i.readAt - ts5, i.battery.soc, i.pv.strings.length]))})`);
 check(eq.battery.packs >= 1, `silent 10 days: its battery packs still counted (${eq.battery.packs})`);
+// the block keeps the inverter's sign (+ = discharging by default); Equipment's signedPower is + = charging
+must(sql(`update plants.inverter_5m set batt_pos_wh = 50, batt_neg_wh = 0 where plant_id = ${P} and sn = '${sn(1)}' and ts = ${ts5}`), 'battery out');
+const b1 = JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'equipment').split('\n').at(-1)).inverters.find((i) => i.sn === sn(1));
+check(b1.battery.signedPower === -600, `silent 10 days: 600 W out of the battery reads -600 W, as a raw reading does (${b1.battery.signedPower})`);
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

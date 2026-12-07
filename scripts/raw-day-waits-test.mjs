@@ -39,7 +39,7 @@ const waiting = () => one(`select coalesce((select array_to_string(redo, ',') fr
 id = one(`select plants.plant_for('sunsynk', '${P}')`);
 one(`select public.plant_config_seed('[{"plant_id": ${id}, "timezone": "Africa/Johannesburg"}]') \\g /dev/null
   set session_replication_role = replica;   -- plant_row_guard drops a reading of a plant nobody links
-  insert into public.readings (plant_id, sn, ts, pv_w) values (${id}, 'rw1', ${lo} + 3600, 1);
+  insert into public.readings (plant_id, sn, ts, pv_w) values (${id}, 'rw1', ${lo} + 3600, 1), (${id}, 'rw2', ${lo} + 3600, 1);
   set session_replication_role = origin;`, 'setup');
 one(`insert into plants.feed_minute (plant_id, ts, pv_w) values (${id}, ${lo} + 3600, 1)`);
 
@@ -53,11 +53,16 @@ check(one(`select count(*) from pg_class where relname in ('readings_5m', 'strin
 one(`update private.rollup_progress set created_at = now() - interval '25 hours' where part_name = '${DAY}'`);
 const late = sql('call private.rollup_old_days(31)');
 check(late.status !== 0 && late.stderr.includes(DAY) && late.stderr.includes(id), `waiting over 24 h raises: ${late.stderr.trim().split('\n')[0]}`);
-// 3. its block built: the raw day goes, its wait and the drop recorded
+// 3a. one inverter's block only: the other's raw day still waits
+one(`update private.rollup_progress set created_at = now() where part_name = '${DAY}'`);
 one(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s) values (${id}, ${lo} + 3600, 'rw1', 60, 60)`);
 one('call private.rollup_old_days(31)');
-check(!rawDay() && waiting() === 'none' && one(`select rows_dropped from private.partitions_dropped where partition_name = '${DAY}'`) === '1',
-  'its block there: the raw day dropped, no wait left, 1 row recorded');
+check(rawDay() && waiting() === id, `one of two inverters with a block: the raw day still waits (${waiting()})`);
+// 3. the other inverter's block built: the raw day goes, its wait and the drop recorded
+one(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s) values (${id}, ${lo} + 3600, 'rw2', 60, 60)`);
+one('call private.rollup_old_days(31)');
+check(!rawDay() && waiting() === 'none' && one(`select rows_dropped from private.partitions_dropped where partition_name = '${DAY}'`) === '2',
+  'every inverter with a block there: the raw day dropped, no wait left, 2 rows recorded');
 // 4. the inverters' history past 8 days: deleted, no copy (the blocks hold it)
 const old5 = one(`select ((extract(epoch from now())::bigint - 10 * 86400) / 300) * 300`);
 one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c, vac_v) values (${id}, 'rw1', ${old5}, 30, 230), (${id}, 'rw1', ${old5} + 60, 40, 228)`);

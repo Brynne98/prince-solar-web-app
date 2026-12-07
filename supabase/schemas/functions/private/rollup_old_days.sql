@@ -3,7 +3,7 @@ CREATE OR REPLACE PROCEDURE private.rollup_old_days(IN p_days integer DEFAULT 31
 AS $procedure$
 -- SOLAR-790 plan 2: the raw day partitions past p_days go once their blocks hold them; no 5-minute
 -- copy is made (readings_5m and strings_5m are gone: plants.inverter_5m, plants.string_5m keep it all).
--- A day whose plants have raw rows but no block in it waits in private.rollup_progress; over 24 h
+-- A day with an inverter that has raw rows but no block in it waits in private.rollup_progress; over 24 h
 -- waiting raises, for a look by hand.
 declare
   cutoff  bigint := extract(epoch from ((now() at time zone 'UTC')::date - p_days)::timestamp at time zone 'UTC')::bigint;
@@ -40,17 +40,18 @@ begin
       raise notice 'rollup_old_days: % is not a day partition, skipped', c.name;
       continue;
     end if;
-    -- the plants with raw rows that day and no block of that kind in it
+    -- the plants with an inverter that has raw rows that day and no block of that kind in it (each
+    -- inverter: one inverter's blocks must not let another's raw day go)
     if c.parent = 'readings' then
-      execute format('select array_agg(r.plant_id) from (select distinct plant_id from public.%I) r
+      execute format('select array_agg(distinct r.plant_id) from (select distinct plant_id, sn from public.%I) r
                        where r.plant_id is not null
-                         and not exists (select 1 from plants.inverter_5m b where b.plant_id = r.plant_id
+                         and not exists (select 1 from plants.inverter_5m b where b.plant_id = r.plant_id and b.sn = r.sn
                                             and b.ts >= %s and b.ts < %s)', c.name, c.lo, c.hi)
         into short;
     else
-      execute format('select array_agg(r.plant_id) from (select distinct plant_id from public.%I) r
+      execute format('select array_agg(distinct r.plant_id) from (select distinct plant_id, sn from public.%I) r
                        where r.plant_id is not null
-                         and not exists (select 1 from plants.string_5m b where b.plant_id = r.plant_id
+                         and not exists (select 1 from plants.string_5m b where b.plant_id = r.plant_id and b.sn = r.sn
                                             and b.ts >= %s and b.ts < %s)', c.name, c.lo, c.hi)
         into short;
     end if;

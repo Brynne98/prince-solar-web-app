@@ -2,7 +2,7 @@
 -- only, at the newest migration; one transaction, rolled back:
 --   psql "$DB" -v ON_ERROR_STOP=1 -f scripts/sql/history-check-timing.sql
 -- Each plant: 30 days of history stored summed (sn = '') before its 14 days of inverter blocks (the
--- rows block_gap's first-block search walked), every minute of the 14 days in agg_minute, its spans.
+-- rows block_gap's first-block search walked), its spans (agg_minute went in SOLAR-790 plan 2: no reader left).
 -- Limit: each run stops at its 4 s budget (production cancels at 8 s; it took 7.5 s on 9 plants before
 -- SOLAR-813; this fixture took 10.8 s on the old check). Days not reached go to the next run.
 -- SOLAR-813 (2): runs cut by their budget keep their progress: scripts/sql/history-check-prodlike.sql.
@@ -47,15 +47,11 @@ insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, gr
 select pl.p, t, pl.p || x.s, 300, 300, 0, 0, 10, 10
   from pl cross join (values ('a'), ('b')) x(s)
   cross join generate_series((select d0 from tz) - 14 * 86400, extract(epoch from now())::bigint - 300, 300) t;
-insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
-select pl.p, t, 1000, 500, 0, 0, 50, 'poller'
-  from pl cross join generate_series((select d0 from tz) - 44 * 86400, extract(epoch from now())::bigint - 60, 60) t
- where t >= (select d0 from tz) - 14 * 86400 or t % 3600 = 0;
 insert into plants.inverter_spans (plant_id, sn, from_ts, last_ts)
 select pl.p, pl.p || x.s, (select d0 from tz) - 14 * 86400, (extract(epoch from now())::bigint / 300) * 300
   from pl cross join (values ('a'), ('b')) x(s);
 set local session_replication_role = origin;
-analyze plants.inverter_5m; analyze public.agg_minute; analyze plants.inverter_spans;
+analyze plants.inverter_5m; analyze plants.inverter_spans;
 
 do $$
 declare t0 timestamptz; ms numeric; r jsonb; done_ms numeric;
