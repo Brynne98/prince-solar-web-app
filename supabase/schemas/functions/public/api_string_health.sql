@@ -25,10 +25,14 @@ AS $function$
   ),
   s as (
     -- each day's kWh to the same time of day as now, from the 5-minute blocks (SOLAR-790): a past
-    -- day's block that time falls in counts for its part up to it, as today's open block does
+    -- day's block that time falls in counts for its part up to it, as today's open block does.
+    -- Each day reads its own blocks by the key (offset 0 keeps the lateral a per-day read): one read
+    -- of all 15 days held for every day spilled to disk on a big plant, 2.2 s cold (SOLAR-852)
     select d.k, b.sn, b.no, sum(b.wh * case when d.k = 0 then 1.0 else least(1.0, (d.d0 + (select len from w) - b.ts) / 300.0) end) / 1000.0 as kwh
       from days d
-      join plants.string_5m b on b.plant_id = (select id from pl) and b.ts >= d.d0 and b.ts < d.d0 + (select len from w)
+      cross join lateral (select x.sn, x.no, x.ts, x.wh from plants.string_5m x
+                           where x.plant_id = (select id from pl) and x.ts >= d.d0 and x.ts < d.d0 + (select len from w)
+                          offset 0) b
       join used u on u.sn = b.sn and u.no = b.no
      group by d.k, b.sn, b.no
   ),
