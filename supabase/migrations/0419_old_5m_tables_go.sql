@@ -13,7 +13,7 @@
 --     their battery temperature from public.readings_5m, before the tables are dropped.
 --   dropped: public.readings_5m, strings_5m, agg_5m, agg_minute, inverter_history_5m.
 -- Going back: no. The tables' rows are in the dump taken before this ran
--- (~/Backups/prince-solar/<date>-pre-0418/); the functions as in the migrations before this one.
+-- (~/Backups/prince-solar/<date>-pre-0419/); the functions as in the migrations before this one.
 
 begin;
 set local lock_timeout = '5s';

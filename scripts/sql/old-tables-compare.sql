@@ -52,7 +52,7 @@ str_day as (
     from (select distinct source, plant_id, sn, no, slot from str) x
    group by 1, 2, 3
 ),
--- temperatures: each inverter's slots with an AC temperature, held when it has a block there (0418 fills
+-- temperatures: each inverter's slots with an AC temperature, held when it has a block there (0419 fills
 -- the block's temperatures from these rows where it has none)
 tmp_day as (
   select 'inverter_history_5m' as source, h.plant_id, (to_timestamp(h.ts) at time zone coalesce((select z.tz from tzs z where z.plant_id = h.plant_id), 'Africa/Johannesburg'))::date as day,
@@ -63,7 +63,7 @@ tmp_day as (
    group by 1, 2, 3
 ),
 -- battery temperatures (readings_5m's hottest, email_hot_days): slots with one, held when the inverter has a
--- block there (0418 fills its batt_c_max where it has none)
+-- block there (0419 fills its batt_c_max where it has none)
 bt_day as (
   select 'readings_5m_batt_temp' as source, r.plant_id, (to_timestamp(r.ts) at time zone coalesce((select z.tz from tzs z where z.plant_id = r.plant_id), 'Africa/Johannesburg'))::date as day,
          count(*) as slots,

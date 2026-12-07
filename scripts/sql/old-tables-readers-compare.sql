@@ -1,11 +1,11 @@
 -- SOLAR-790 plan 2: each reader moved off the old 5-minute tables, old against new, on a restored
--- copy of production at the migration before 0418 (LOCAL only). One transaction, rolled back: the
+-- copy of production at the migration before 0419 (LOCAL only). One transaction, rolled back: the
 -- readers' answers for every plant with blocks and every day 9-60 days back (past the raw readings), then
--- 0418 (its text without begin/commit, given as :mig), then the same answers again.
---   sed '/^begin;$/d; /^commit;$/d' supabase/migrations/0418_old_5m_tables_go.sql > /tmp/m.sql
+-- 0419 (its text without begin/commit, given as :mig), then the same answers again.
+--   sed '/^begin;$/d; /^commit;$/d' supabase/migrations/0419_old_5m_tables_go.sql > /tmp/m.sql
 --   psql "$RESTORE" -X -v ON_ERROR_STOP=1 -v mig=/tmp/m.sql -f scripts/sql/old-tables-readers-compare.sql
 -- Prints per reader: compared, same, differ, and the first differences. Read, not judged by exit code:
--- some readers change on purpose (see 0418's header).
+-- some readers change on purpose (see 0419's header).
 begin;
 create temp table rc_days as
   select p.id as plant, d::date as day,
