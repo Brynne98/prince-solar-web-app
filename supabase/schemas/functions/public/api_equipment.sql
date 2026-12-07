@@ -116,7 +116,9 @@ begin
   -- day (plants.shown_parts), so the rows as shown add up to them; one inverter's is the plant's. Its own
   -- blocks, also where history stored summed stands for the plant (plants.block_rows hides them there).
   -- Only the inverters with a row on the answer's day share it; the others have none (D1)
-  a as (select x.answer->'figures'->'today' as t, (x.answer->>'dayStart')::bigint as lo, (x.answer->>'nextMidnight')::bigint as hi
+  -- (the answer's inverter states too: plants.now read once, SOLAR-842)
+  a as (select x.answer->'figures'->'today' as t, (x.answer->>'dayStart')::bigint as lo, (x.answer->>'nextMidnight')::bigint as hi,
+               x.answer->'inverters' as st
           from plants.now x where x.plant = v_plant),
   td as (
     select array_agg(r.sn order by r.sn) as sns, array_agg(o.pv order by r.sn) as pv, array_agg(o.ld order by r.sn) as ld
@@ -133,7 +135,7 @@ begin
            jsonb_build_object(
              'sn', r.sn, 'alias', coalesce(m.alias, r.sn), 'model', m.model, 'status', r.status, 'gsn', m.gsn,
              -- on_time, late or not_reporting, from the plant's answer the battery checks below read (SOLAR-802)
-             'state', coalesce((select x.answer->'inverters'->r.sn->>'state' from plants.now x where x.plant = v_plant), 'not_reporting'),
+             'state', coalesce((select a.st->r.sn->>'state' from a), 'not_reporting'),
              'soft', m.soft_ver, 'hmi', m.hmi_ver, 'commType', m.comm_type,
              -- when the inverter took this reading, epoch seconds; a 5-minute logger can be minutes behind (0075)
              -- guarded: one malformed device_time must not take the whole snapshot down with a cast error
@@ -178,7 +180,7 @@ begin
            r.batt2_soc is not null as two, r.batt2_soc as soc2,
            -- reports a second bank at all (a charge, volts or a temperature): it takes part in that bank's sensor check
            coalesce(r.batt2_soc, r.batt2_voltage_v, r.batt2_temp_c) is not null as has2,
-           coalesce((select x.answer->'inverters'->r.sn->>'state' from plants.now x where x.plant = v_plant), 'not_reporting') <> 'not_reporting' as reading
+           coalesce((select a.st->r.sn->>'state' from a), 'not_reporting') <> 'not_reporting' as reading
       from r left join plants.meta_info m on m.sn = r.sn
      where coalesce(m.number_of_batteries, 1) > 0 or r.batt_soc > 0
   ),

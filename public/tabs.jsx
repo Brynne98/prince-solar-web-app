@@ -544,7 +544,9 @@ const WIW_INFO = {
 function SharePie({ parts, word, empty, whole }) {
   // whole: [the day total the bar shows, the page's colour]. A day with that total but no
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
-  const only = empty && whole && whole[0] >= 0.05 ? whole : null;
+  // Required: without it the ring's total would be a sum here, not the server's. Loud, not wrong (SOLAR-842).
+  if (!whole) throw new Error('SharePie needs whole');
+  const only = empty && whole[0] >= 0.05 ? whole : null;
   if (empty) parts = only ? [['', only[0], only[1]]] : parts.map(([l, , c]) => [l, 0, c]);
   // the server's total (day_shares' total; its rows add up to it), never a sum here (SOLAR-715)
   const total = whole[0];
