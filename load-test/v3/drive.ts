@@ -11,7 +11,7 @@
 //             warm (first minutes left out of the counts, default 1: a new fleet reads its
 //             inverter lists then), steps: [{minute, knobs?, sql?, stall_s?}]}
 //   steps run at the start of their minute (0 = the first minute); sql runs on its own
-//   connection; stall_s holds an exclusive lock on agg_minute and readings that long.
+//   connection; stall_s holds an exclusive lock on plants.plant_5m and readings that long.
 import postgres from "npm:postgres@3.4.5";
 
 const o = JSON.parse(Deno.args[0] ?? "{}");
@@ -54,7 +54,7 @@ for (let m = 0; m < o.minutes; m++) {
       let held!: () => void;
       const locked = new Promise<void>((r) => { held = r; });
       posts.push(sql.begin(async (tx) => {
-        await tx`lock table public.agg_minute, public.readings in access exclusive mode`;
+        await tx`lock table plants.plant_5m, public.readings in access exclusive mode`;
         held();
         await sleep(s.stall_s * 1000);
       }));

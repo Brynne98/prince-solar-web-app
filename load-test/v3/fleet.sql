@@ -9,7 +9,6 @@ begin
   set local session_replication_role = replica;
   delete from public.readings where plant_id >= 980000000 and plant_id < 990000000;
   delete from public.strings where plant_id >= 980000000 and plant_id < 990000000;
-  delete from public.agg_minute where plant_id >= 980000000 and plant_id < 990000000;
   delete from private.meta where plant_id >= 980000000 and plant_id < 990000000;
   delete from private.inverters where plant_id >= 980000000 and plant_id < 990000000;
   delete from public.plant_config where plant_id >= 980000000 and plant_id < 990000000;
@@ -103,13 +102,13 @@ begin
 end $$;
 
 -- Plant-minutes expected (the routes each minute, recorded by the driver in lt3.expected)
--- against agg_minute rows saved, per minute.
+-- against plant minutes saved (a raw reading that minute; agg_minute went in SOLAR-790 plan 2), per minute.
 create table if not exists lt3.expected (ts bigint, plant_id bigint, read_second int, primary key (ts, plant_id));
 create or replace function lt3.lost(p_from bigint, p_to bigint)
 returns table (ts bigint, expected bigint, saved bigint, lost bigint) language sql as $$
   select e.ts, count(*), count(g.plant_id), count(*) - count(g.plant_id)
     from lt3.expected e
-    left join public.agg_minute g on g.plant_id = e.plant_id and g.ts = e.ts
+    left join lateral (select r.plant_id from public.readings r where r.plant_id = e.plant_id and r.ts = e.ts limit 1) g on true
    where e.ts between p_from and p_to
    group by e.ts order by e.ts
 $$;
@@ -118,12 +117,12 @@ $$;
 create table if not exists lt3.fenced (plant bigint primary key, at timestamptz, how text, minutes bigint, extras bigint);
 create table if not exists lt3.late (plant bigint, tbl text, at timestamptz default clock_timestamp());
 
--- SOLAR-686 H26: as lt3.lost, the reader's rows only (an import can fill a minute the reader missed)
+-- SOLAR-686 H26: as lt3.lost, without the fenced plants (raw readings are the reader's alone)
 create or replace function lt3.lost_reader(p_from bigint, p_to bigint)
 returns table (ts bigint, expected bigint, saved bigint, lost bigint) language sql as $$
   select e.ts, count(*), count(g.plant_id), count(*) - count(g.plant_id)
     from lt3.expected e
-    left join public.agg_minute g on g.plant_id = e.plant_id and g.ts = e.ts and g.source in ('poller', 'poller_partial')
+    left join lateral (select r.plant_id from public.readings r where r.plant_id = e.plant_id and r.ts = e.ts limit 1) g on true
    where e.ts between p_from and p_to
      -- a plant switched out (nobody holds it) or deleted in the run loses its minutes to the
      -- delete job, on purpose (stop deletes at once)
@@ -137,7 +136,7 @@ create or replace function lt3.fence(p_plants bigint[], p_how text) returns void
 begin
   insert into lt3.fenced (plant, at, how, minutes, extras)
   select x, clock_timestamp(), p_how,
-         (select count(*) from public.agg_minute a where a.plant_id = x and a.source in ('invhistory', 'plantfeed')),
+         (select count(*) from plants.plant_5m b where b.plant_id = x),
          (select count(*) from public.inverter_history h where h.plant_id = x)
     from unnest(p_plants) x on conflict (plant) do nothing;
   -- a plant is deleted only once no account holds it (billing.purge_now): both close the seats
@@ -176,12 +175,10 @@ $$;
 create or replace function lt3.catch_late() returns trigger language plpgsql as $$
 begin
   if exists (select 1 from lt3.fenced f where f.plant = new.plant_id and f.at < clock_timestamp()) then
-    if tg_table_name <> 'agg_minute' or to_jsonb(new)->>'source' in ('invhistory', 'plantfeed') then
-      insert into lt3.late (plant, tbl) values (new.plant_id, tg_table_name);
-    end if;
+    insert into lt3.late (plant, tbl) values (new.plant_id, tg_table_name);
   end if;
   return null;
 end $$;
-create or replace trigger lt3_late after insert or update on public.agg_minute for each row execute function lt3.catch_late();
+create or replace trigger lt3_late after insert or update on plants.plant_5m for each row execute function lt3.catch_late();
 create or replace trigger lt3_late after insert or update on public.inverter_history for each row execute function lt3.catch_late();
 create or replace trigger lt3_late after insert or update on public.plant_energy for each row execute function lt3.catch_late();

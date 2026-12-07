@@ -1,11 +1,12 @@
 CREATE OR REPLACE FUNCTION public.q_grid_feed_scale(p_plant bigint)
  RETURNS double precision
  LANGUAGE plpgsql
- STABLE
+ STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
  SET plan_cache_mode TO 'force_generic_plan'
 AS $function$
 begin
+  -- definer (SOLAR-790 plan 2): the history function calls it as service_role, which cannot read plants.inverter_5m
   -- SOLAR-742: plpgsql with one generic plan, so a run of builds plans it once: a SQL function's
   -- queries are planned at every call (Postgres 17), ~45 ms over the 39 day tables for 2 ms of work.
   -- The day tables are cut at run time (the bounds are parameters and now())

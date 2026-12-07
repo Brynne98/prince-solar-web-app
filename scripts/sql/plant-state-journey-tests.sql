@@ -514,7 +514,8 @@ begin
   delete from plants.inverter_5m where plant_id = p;
   -- the plant gone from SunSynk
   update plants.login_plants set gone_at = now() where login = l and plant = p;
-  s := pg_temp.st(p, t);
+  -- read 2 h after the reading above, so the plant is not live at any time of day (near noon it was)
+  s := pg_temp.st(p, extract(epoch from now())::bigint + 7200);
   perform pg_temp.ok('R3 plant no longer in SunSynk', s->>'reason' = 'plant_gone', s->>'reason');
 end $$;
 do $$
