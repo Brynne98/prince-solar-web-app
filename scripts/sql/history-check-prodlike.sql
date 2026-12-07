@@ -1,5 +1,6 @@
--- SOLAR-813 (2): history.check_queue on a production-sized copy (47 plants, 61 inverters, 31 days of
--- minutes). LOCAL database only, at the newest migration; one transaction, rolled back. Run by
+-- SOLAR-813 (2): history.check_queue on a production-sized copy (47 plants, 61 inverters; its 31 days of
+-- minutes went with agg_minute, SOLAR-790 plan 2). LOCAL database only, at the newest migration; one
+-- transaction, rolled back. Run by
 -- npm run test:timing (scripts/history-check-timing.mjs).
 -- Exit 0 when every check holds; raises (psql exits 3) when one fails.
 begin;
@@ -44,16 +45,12 @@ insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, gr
 select iv.p, t, iv.sn, 300, 300, 0, 0, 10, 10
   from iv
   cross join generate_series((select d0 from tz) - 14 * 86400, extract(epoch from now())::bigint - 300, 300) t;
-insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
-select pl.p, t, 1000, 500, 0, 0, 50, 'poller'
-  from pl cross join generate_series((select d0 from tz) - 44 * 86400, extract(epoch from now())::bigint - 60, 60) t
- where t >= (select d0 from tz) - 31 * 86400;
 insert into plants.inverter_spans (plant_id, sn, from_ts, last_ts)
 select iv.p, iv.sn, (select d0 from tz) - 14 * 86400, (extract(epoch from now())::bigint / 300) * 300
   from iv;
 select count(*) as inverters from iv \gset
 set local session_replication_role = origin;
-analyze plants.inverter_5m; analyze public.agg_minute; analyze plants.inverter_spans;
+analyze plants.inverter_5m; analyze plants.inverter_spans;
 
 -- SOLAR-813 (2): six runs cut at 1 s each keep what they checked (production's 8 s limit cancelled a
 -- whole pass and every remembered day with it): days remembered grow run on run until none is left;
@@ -91,8 +88,6 @@ end $$;
 -- each index covers its read: with the other indexes on those tables dropped (rolled back with the rest)
 -- and seq and bitmap scans off, the plan must be an index-only scan on it. Which plan production picks
 -- also depends on how much of a table is all-visible, which a test's transaction can't set.
-alter table public.agg_minute drop constraint agg_minute_pkey;
-drop index public.agg_minute_ts_idx;
 alter table plants.inverter_5m drop constraint inverter_5m_pkey;
 alter table public.inverter_history drop constraint inverter_temp_pkey;
 drop index public.inverter_history_plant_ts;
@@ -106,7 +101,6 @@ do $$
 declare p bigint := (select min(pl.p) from pl); lo bigint := (select d0 from tz) - 3 * 86400; hi bigint := (select d0 from tz) - 2 * 86400;
         sn text := (select min(iv.sn) from iv where iv.p = (select min(pl.p) from pl));
 begin
-  perform pg_temp.uses('a day''s minutes', 'agg_minute_whole', format('select count(*) from public.agg_minute a where a.plant_id = %s and a.ts >= %s and a.ts < %s and a.source <> ''poller_partial'' and a.ts %% 60 = 0', p, lo, hi));
   perform pg_temp.uses('an inverter''s day of blocks', 'inverter_5m_plant_sn_ts', format('select sum(k.covered_s) from plants.inverter_5m k where k.plant_id = %s and k.sn = %L and k.ts >= %s and k.ts < %s', p, sn, lo, hi));
   perform pg_temp.uses('an inverter''s blocks within 2 days', 'inverter_5m_plant_sn_ts', format('select exists (select 1 from plants.inverter_5m k where k.plant_id = %s and k.sn = %L and k.ts >= %s and k.ts < %s and k.covered_s > 0)', p, sn, lo - 172800, hi + 172800));
   perform pg_temp.uses('the first inverter block', 'inverter_5m_first_block', format('select min(k.ts) from plants.inverter_5m k where k.plant_id = %s and k.sn <> %L and k.covered_s > 0 and k.ts >= %s', p, '', lo - 30 * 86400));
