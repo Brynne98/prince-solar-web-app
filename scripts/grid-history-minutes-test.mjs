@@ -197,6 +197,11 @@ check(before === 1 && after === 5 && across === 6, `a sample at 23:59:30: ${befo
   check(got === 'true 900', `the On vote's own freshness holds it (960 s from its upload): ${got}`);
 }
 
+// 9. a past block with Off seconds and no Off span (built before spans were kept): Off from its start
+must(sql(`update plants.plant_5m set grid_off_s = 180, off_from = null, off_to = null where plant_id = ${P} and ts = ${c} + 43200`), 'no span');
+const ns = must(sql(`select string_agg(case when present then '1' else '0' end, '' order by ts) from private.grid_minutes(${P}, ${c} + 43200, ${c} + 43500)`), 'no span minutes');
+check(ns === '00011', `a block with 180 Off seconds and no span: its first 3 minutes Off (${ns})`);
+
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
 process.exit(failed ? 1 : 0);

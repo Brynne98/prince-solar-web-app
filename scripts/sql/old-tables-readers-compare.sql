@@ -49,9 +49,14 @@ select o.reader, count(*) as compared, count(*) filter (where o.v is not distinc
        count(*) filter (where o.v is distinct from n.v) as differ
   from rc_old o join rc_new n on n.reader = o.reader and n.plant = o.plant and n.day is not distinct from o.day
  group by 1 order by 1;
+-- the first differences: -v lim=N for more (60)
+\if :{?lim}
+\else
+  \set lim 60
+\endif
 select o.reader, o.plant, o.day, left(o.v, 120) as old, left(n.v, 120) as new
   from rc_old o join rc_new n on n.reader = o.reader and n.plant = o.plant and n.day is not distinct from o.day
  where o.v is distinct from n.v
  order by o.reader, o.plant, o.day
- limit 60;
+ limit :lim;
 rollback;

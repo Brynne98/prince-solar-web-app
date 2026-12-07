@@ -89,11 +89,12 @@ AS $function$
   -- takes the plant's block (plants.plant_5m, SOLAR-790 plan 2), its grid votes as this rule casts them
   -- (one inverter On is On; the brand's history at 40 Hz or more where no reading voted): as many
   -- minutes as it has voted seconds, from its start, Off where the minute's middle falls in its Off
-  -- span. Only for a window of about a day that reaches back (the Grid screen's day), not for the
+  -- span (a block built before the span was kept has none: Off from its start for its Off seconds).
+  -- Only for a window of about a day that reaches back (the Grid screen's day), not for the
   -- callers that read back to the last On.
   r5 as (
     select f.ts + i * 60 as ts,
-           not coalesce(f.grid_off_s > 0 and i * 60 + 30 >= f.off_from and i * 60 + 30 < f.off_to, false) as present,
+           not coalesce(f.grid_off_s > 0 and i * 60 + 30 >= coalesce(f.off_from, 0) and i * 60 + 30 < coalesce(f.off_to, f.grid_off_s), false) as present,
            f.ts + i * 60 as at
       from plants.plant_5m f
       cross join lateral generate_series(0, least(5, round(f.voted_s / 60.0)::int) - 1) i

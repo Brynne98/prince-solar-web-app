@@ -40,6 +40,30 @@ update plants.inverter_5m b
   from public.readings_5m f
  where f.plant_id = b.plant_id and f.sn = b.sn and f.ts = b.ts
    and b.batt_c_max is null and plants.batt_temp(f.batt_temp_c_max) is not null;
+-- 0 V output beside a live 50 Hz (live readings before 2026-11, 495944): no outage where the brand's
+-- history of the slot reads its volts; the history's volts stand (api_inverter_history: under 50 V is off)
+update plants.inverter_5m b
+   set out_v_min = h.vac_min, out_v_max = greatest(b.out_v_max, h.vac_max)
+  from public.inverter_history_5m h
+ where h.plant_id = b.plant_id and h.sn = b.sn and h.ts = b.ts
+   and b.out_v_min < 50 and b.out_hz_min >= 10 and h.vac_min >= 50;
+-- plant blocks with Off seconds and no Off span (older rows, 2026-09-12 to 12-01): their Off is not
+-- the grid rule's (538820 reads 50 Hz all day under them). Decided from the old 5-minute rows, as
+-- private.grid_minutes read them before: On where an inverter read over 100 V or its history 40 Hz or
+-- more; Off where a row voted and none did, over the block's voted seconds; with no old row, no vote
+update plants.plant_5m f
+   set grid_off_s = case when v.on_ then 0 else f.grid_off_s end,
+       off_from = case when v.on_ then null else 0 end,
+       off_to = case when v.on_ then null else least(f.grid_off_s, 300) end
+  from (select x.plant_id, x.ts, bool_or(x.on_) as on_
+          from (select r.plant_id, r.ts, r.grid_volt_v_max > 100 as on_ from public.readings_5m r
+                 where r.grid_volt_v_max > 0 or r.grid_off_min > 0
+                union all
+                select h.plant_id, h.ts, h.gfac_max >= 40 from public.inverter_history_5m h where h.gfac_max is not null) x
+         group by x.plant_id, x.ts) v
+ where v.plant_id = f.plant_id and v.ts = f.ts
+   and f.grid_off_s > 0 and f.off_from is null;
+update plants.plant_5m f set voted_s = 0, grid_off_s = 0 where f.grid_off_s > 0 and f.off_from is null;
 
 CREATE OR REPLACE FUNCTION plants.inverter_counters(p_plant bigint, p_from bigint, p_to bigint DEFAULT NULL::bigint)
  RETURNS TABLE(chg double precision, dischg double precision, life double precision[])
@@ -519,11 +543,12 @@ AS $function$
   -- takes the plant's block (plants.plant_5m, SOLAR-790 plan 2), its grid votes as this rule casts them
   -- (one inverter On is On; the brand's history at 40 Hz or more where no reading voted): as many
   -- minutes as it has voted seconds, from its start, Off where the minute's middle falls in its Off
-  -- span. Only for a window of about a day that reaches back (the Grid screen's day), not for the
+  -- span (a block built before the span was kept has none: Off from its start for its Off seconds).
+  -- Only for a window of about a day that reaches back (the Grid screen's day), not for the
   -- callers that read back to the last On.
   r5 as (
     select f.ts + i * 60 as ts,
-           not coalesce(f.grid_off_s > 0 and i * 60 + 30 >= f.off_from and i * 60 + 30 < f.off_to, false) as present,
+           not coalesce(f.grid_off_s > 0 and i * 60 + 30 >= coalesce(f.off_from, 0) and i * 60 + 30 < coalesce(f.off_to, f.grid_off_s), false) as present,
            f.ts + i * 60 as at
       from plants.plant_5m f
       cross join lateral generate_series(0, least(5, round(f.voted_s / 60.0)::int) - 1) i
