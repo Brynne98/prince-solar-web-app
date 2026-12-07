@@ -15,6 +15,10 @@ declare
   c int;
   cl uuid;
   got boolean;
+  -- SOLAR-843: day steps (a day's build and writes) one at a time across the fleet, this many
+  -- seconds apart, so an import or a check's run of days never floods the database at once
+  gap interval := make_interval(secs => greatest(history.setting('HISTORY_DAY_GAP_S', 8), 0));
+  day_ok boolean;
 begin
   if p_shards < 1 or p_shard < 0 or p_shard >= p_shards then
     raise exception 'history.take: shard % of %', p_shard, p_shards;
@@ -22,6 +26,11 @@ begin
   if p_shard = 0 then perform history.tidy(p_at); end if;
   used := coalesce((select hc.calls from history.calls hc where hc.minute = date_trunc('minute', p_at) and hc.shard = p_shard), 0);
   used0 := used;
+  -- one take decides at a time (another shard's take skips day steps meanwhile): none in flight,
+  -- and the last one taken at least the gap ago
+  day_ok := pg_try_advisory_xact_lock(hashtext('history.day_gate'), 0)
+            and not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
+            and not exists (select 1 from history.days d where d.taken_at > p_at - gap and d.taken_at <= p_at);
 
   -- the routes and the plants' versions in one statement (one snapshot): a step carries the version
   -- its route was read at, so a route that changes before the write is refused (H8)
@@ -76,7 +85,7 @@ begin
       select * from (
         (select 'day' as k, d.id, d.plant, d.kind, d.grid_only, false as full_sweep, d.due_at as due, 0 as pri, d.import
            from history.days d join _ht_route x on x.plant = d.plant and x.lane = ln
-          where d.status = 'queued' and d.import is null and d.due_at <= p_at
+          where day_ok and d.status = 'queued' and d.import is null and d.due_at <= p_at
             and (d.claimed_until is null or d.claimed_until <= p_at)
           order by (d.why = 'gap') desc, d.day desc, (d.kind = 'minutes') desc, d.id limit 1)
         union all
@@ -87,7 +96,7 @@ begin
         union all
         (select 'day', d.id, d.plant, d.kind, d.grid_only, false, coalesce((select i.next_at from history.imports i where i.id = d.import), d.due_at), 2, d.import
            from history.days d
-          where imp is not null and d.import = imp and d.status = 'queued' and d.due_at <= p_at
+          where day_ok and imp is not null and d.import = imp and d.status = 'queued' and d.due_at <= p_at
             and (d.claimed_until is null or d.claimed_until <= p_at)
           order by d.day desc, (d.kind = 'minutes') desc, d.id limit 1)) cand
       order by due, pri
@@ -125,6 +134,7 @@ begin
       end if;
       continue when not found;   -- another run took or closed it in the meantime
       used := used + c;
+      if r.k = 'day' then day_ok := false; end if;   -- one day step a take
       got := true;
       out := out || jsonb_build_array((
         select jsonb_build_object(
