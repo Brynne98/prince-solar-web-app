@@ -118,6 +118,7 @@ declare
   gap_s int := history.setting('HISTORY_DAY_GAP_S', 8);
   gap interval := make_interval(secs => greatest(gap_s, 0));
   day_ok boolean;
+  gate boolean := false;
 begin
   if p_shards < 1 or p_shard < 0 or p_shard >= p_shards then
     raise exception 'history.take: shard % of %', p_shard, p_shards;
@@ -125,15 +126,22 @@ begin
   if p_shard = 0 then perform history.tidy(p_at); end if;
   used := coalesce((select hc.calls from history.calls hc where hc.minute = date_trunc('minute', p_at) and hc.shard = p_shard), 0);
   used0 := used;
-  -- one take decides at a time: another shard's take waits for this one to commit (takes are
-  -- short, and nothing waits on the gate while holding it), then reads with a fresh snapshot (its
-  -- own statement after the lock), so it sees this one's claim. None in flight, and the last one
-  -- taken at least the gap ago (a delayed call's earlier p_at still sees a later take)
+  -- one take decides at a time: another shard's take waits up to ~1 s for this one to commit, then
+  -- reads with a fresh snapshot (its own statement after the lock), so it sees this one's claim.
+  -- Not longer: a take held up behind a busy row (history.calls) would hold every shard's; past
+  -- it, this take hands out no day step and the worker looks again in 5 s (history.next_due).
+  -- None in flight, and the last one taken at least the gap ago (a delayed call's earlier p_at
+  -- still sees a later take)
   if gap_s >= 0 then
-    perform pg_advisory_xact_lock(hashtext('history.day_gate'), 0);
+    for i in 1 .. 20 loop
+      gate := pg_try_advisory_xact_lock(hashtext('history.day_gate'), 0);
+      exit when gate;
+      perform pg_sleep(0.05);
+    end loop;
   end if;
   day_ok := gap_s < 0
-            or not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
+            or gate
+               and not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
                and not exists (select 1 from history.days d where d.taken_at > p_at - gap);
 
   -- the routes and the plants' versions in one statement (one snapshot): a step carries the version
