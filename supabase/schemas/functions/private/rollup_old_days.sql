@@ -41,18 +41,19 @@ begin
       continue;
     end if;
     -- the plants with an inverter that has raw rows that day and no block of that kind in it (each
-    -- inverter: one inverter's blocks must not let another's raw day go)
+    -- inverter: one inverter's blocks must not let another's raw day go; a block up to an hour either
+    -- side counts: a poll just after midnight can carry an upload, and its block, from before it)
     if c.parent = 'readings' then
       execute format('select array_agg(distinct r.plant_id) from (select distinct plant_id, sn from public.%I) r
                        where r.plant_id is not null
                          and not exists (select 1 from plants.inverter_5m b where b.plant_id = r.plant_id and b.sn = r.sn
-                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo, c.hi)
+                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo - 3600, c.hi + 3600)
         into short;
     else
       execute format('select array_agg(distinct r.plant_id) from (select distinct plant_id, sn from public.%I) r
                        where r.plant_id is not null
                          and not exists (select 1 from plants.string_5m b where b.plant_id = r.plant_id and b.sn = r.sn
-                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo, c.hi)
+                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo - 3600, c.hi + 3600)
         into short;
     end if;
     if short is not null then

@@ -41,28 +41,50 @@ update plants.inverter_5m b
  where f.plant_id = b.plant_id and f.sn = b.sn and f.ts = b.ts
    and b.batt_c_max is null and plants.batt_temp(f.batt_temp_c_max) is not null;
 -- 0 V output beside a live 50 Hz (live readings before 2026-11, 495944): no outage where the brand's
--- history of the slot reads its volts; the history's volts stand (api_inverter_history: under 50 V is off)
+-- history of the slot reads its volts at every sample; the history's volts stand (api_inverter_history:
+-- under 50 V is off). Exactly 0 V only: a real dip keeps its volts
 update plants.inverter_5m b
    set out_v_min = h.vac_min, out_v_max = greatest(b.out_v_max, h.vac_max)
   from public.inverter_history_5m h
  where h.plant_id = b.plant_id and h.sn = b.sn and h.ts = b.ts
-   and b.out_v_min < 50 and b.out_hz_min >= 10 and h.vac_min >= 50;
+   and b.out_v_min = 0 and b.out_hz_min >= 10 and h.vac_min >= 50;
 -- plant blocks with Off seconds and no Off span (older rows, 2026-09-12 to 12-01): their Off is not
--- the grid rule's (538820 reads 50 Hz all day under them). Decided from the old 5-minute rows, as
--- private.grid_minutes read them before: On where an inverter read over 100 V or its history 40 Hz or
--- more; Off where a row voted and none did, over the block's voted seconds; with no old row, no vote
+-- the grid rule's (538820 reads 50 Hz all day under them). Re-decided as private.grid_minutes read
+-- the slot before this migration:
+--   1. the old 5-minute readings where they voted: the slot's minutes less the most any inverter had
+--      On (an inverter with nothing over 100 V had none On), Off first;
+--   2. else the brand's 5-minute history: the whole slot On at 40 Hz or more, else Off;
+--   3. else a block the raw readings still hold (the last 7 days): rebuilt from them;
+--   4. else no vote (unknown), as before.
 update plants.plant_5m f
-   set grid_off_s = case when v.on_ then 0 else f.grid_off_s end,
-       off_from = case when v.on_ then null else 0 end,
-       off_to = case when v.on_ then null else least(f.grid_off_s, 300) end
-  from (select x.plant_id, x.ts, bool_or(x.on_) as on_
-          from (select r.plant_id, r.ts, r.grid_volt_v_max > 100 as on_ from public.readings_5m r
-                 where r.grid_volt_v_max > 0 or r.grid_off_min > 0
-                union all
-                select h.plant_id, h.ts, h.gfac_max >= 40 from public.inverter_history_5m h where h.gfac_max is not null) x
-         group by x.plant_id, x.ts) v
+   set voted_s = v.n * 60, grid_off_s = v.k * 60,
+       off_from = case when v.k > 0 then 0 end, off_to = case when v.k > 0 then v.k * 60 end
+  from (select r.plant_id, r.ts, least(max(r.n), 5) as n,
+               greatest(least(max(r.n), 5) - max(case when r.grid_volt_v_max <= 100 then 0
+                                                     else greatest(r.n - coalesce(r.grid_off_min, 0), 0) end), 0) as k
+          from public.readings_5m r
+         where r.grid_volt_v_max > 0 or r.grid_off_min > 0
+         group by r.plant_id, r.ts) v
  where v.plant_id = f.plant_id and v.ts = f.ts
    and f.grid_off_s > 0 and f.off_from is null;
+update plants.plant_5m f
+   set grid_off_s = case when v.on_ then 0 else f.voted_s end,
+       off_from = case when v.on_ then null else 0 end,
+       off_to = case when v.on_ then null else f.voted_s end
+  from (select h.plant_id, h.ts, bool_or(h.gfac_max >= 40) as on_
+          from public.inverter_history_5m h where h.gfac_max is not null group by h.plant_id, h.ts) v
+ where v.plant_id = f.plant_id and v.ts = f.ts
+   and f.grid_off_s > 0 and f.off_from is null;
+do $$
+declare x record;
+begin
+  for x in select f.plant_id, min(f.ts) as lo, max(f.ts) + 300 as hi from plants.plant_5m f
+            where f.grid_off_s > 0 and f.off_from is null and f.ts >= extract(epoch from now())::bigint - 7 * 86400
+              and exists (select 1 from public.readings r where r.plant_id = f.plant_id and r.ts >= f.ts and r.ts < f.ts + 300)
+            group by f.plant_id loop
+    perform plants.blocks_build(x.plant_id, x.lo, x.hi);
+  end loop;
+end $$;
 update plants.plant_5m f set voted_s = 0, grid_off_s = 0 where f.grid_off_s > 0 and f.off_from is null;
 
 CREATE OR REPLACE FUNCTION plants.inverter_counters(p_plant bigint, p_from bigint, p_to bigint DEFAULT NULL::bigint)
@@ -984,18 +1006,19 @@ begin
       continue;
     end if;
     -- the plants with an inverter that has raw rows that day and no block of that kind in it (each
-    -- inverter: one inverter's blocks must not let another's raw day go)
+    -- inverter: one inverter's blocks must not let another's raw day go; a block up to an hour either
+    -- side counts: a poll just after midnight can carry an upload, and its block, from before it)
     if c.parent = 'readings' then
       execute format('select array_agg(distinct r.plant_id) from (select distinct plant_id, sn from public.%I) r
                        where r.plant_id is not null
                          and not exists (select 1 from plants.inverter_5m b where b.plant_id = r.plant_id and b.sn = r.sn
-                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo, c.hi)
+                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo - 3600, c.hi + 3600)
         into short;
     else
       execute format('select array_agg(distinct r.plant_id) from (select distinct plant_id, sn from public.%I) r
                        where r.plant_id is not null
                          and not exists (select 1 from plants.string_5m b where b.plant_id = r.plant_id and b.sn = r.sn
-                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo, c.hi)
+                                            and b.ts >= %s and b.ts < %s)', c.name, c.lo - 3600, c.hi + 3600)
         into short;
     end if;
     if short is not null then
