@@ -16,6 +16,8 @@ declare
   cancel_end timestamptz;     -- when a cancel would stop readings: a given plan may go on past the paid one
   prices jsonb;
   plant_list jsonb;
+  v_ended timestamptz;
+  ended_why text;             -- why access ended (SOLAR-850)
 begin
   s := billing.account_state(p_account, p_at);
   if s is null then return null; end if;
@@ -38,6 +40,28 @@ begin
     -- its first charge never paid: a cancel ends it at once
     first := coalesce(billing.first_charge_unpaid(p_account, p_at) = sub.id, false);
     if first then cancel_end := p_at; end if;
+  end if;
+
+  -- SOLAR-850: why access ended, the cause of its end (access_ended_at): a plan from us (grant), the
+  -- free week, else the last plan's end: the job's reason once it has ended it (plan_ended), before
+  -- that a booked cancel or the unpaid cutoff. Unpaid on money a lost dispute took back: dispute.
+  if s->>'state' = 'ended' and s->>'access_ended_at' is not null then
+    v_ended := (s->>'access_ended_at')::timestamptz;
+    ended_why := case
+      when exists (select 1 from billing.grants g where g.account = p_account and g.ends_at = v_ended) then 'grant'
+      when a.trial_ends_at = v_ended then 'free_week'
+      when last_sub.status = 'ended' then (select e.reason from billing.account_events e
+                                            where e.account = p_account and e.kind = 'plan_ended' and e.after->>'sub' = last_sub.id::text
+                                            order by e.at desc, e.id desc limit 1)
+      when last_sub.cancel_at_period_end then 'cancelled'
+      when last_sub.id is not null then 'unpaid' end;
+    if ended_why = 'unpaid' and exists (
+         select 1 from billing.invoices i
+           join billing.account_events e on e.account = i.account and e.kind = 'money_owed'
+                                        and e.after->>'bill' = i.id::text and e.reason = 'dispute_lost'
+          where i.subscription = last_sub.id and i.kind = 'owed' and (i.paid_at is null or i.paid_at >= v_ended)) then
+      ended_why := 'dispute';
+    end if;
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -93,6 +117,9 @@ begin
     -- ended on a plan from us (a grant ended last), not on a paid plan or the free week
     'grant_ended', s->>'state' = 'ended' and exists (select 1 from billing.grants g where g.account = p_account
                       and g.ends_at = (s->>'access_ended_at')::timestamptz),
+    -- why access ended: free_week, cancelled, unpaid, dispute, grant (or the job's own reason, e.g.
+    -- ended_early); null while not ended (SOLAR-850)
+    'ended_reason', ended_why,
     'free_until', free,
     -- the first charge after a free plan not paid: cancelled at once, unless a charge is open
     'may_cancel_unpaid', first and not billing.try_open(p_account),

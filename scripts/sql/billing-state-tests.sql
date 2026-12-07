@@ -6680,6 +6680,49 @@ begin
 exception when others then perform pg_temp.ok('S831 runs', false, sqlerrm);
 end $$;
 
+-- SOLAR-850 why access ended (screen_state.ended_reason): the free week, a cancel, unpaid, a lost
+--   dispute (unpaid on money taken back), a plan from us; none while it runs
+do $$
+declare w uuid := pg_temp.acct('e850w'); c uuid := pg_temp.acct('e850c'); u uuid := pg_temp.acct('e850u');
+        d uuid := pg_temp.acct('e850d'); g uuid := pg_temp.acct('e850g'); pe timestamptz; ref text;
+begin
+  perform pg_temp.link(w, 'e850w', '{990085001}', pg_temp.t(0));
+  update billing.accounts set trial_started_at = pg_temp.t(0), trial_ends_at = pg_temp.t(7) where id = w;
+  perform pg_temp.eq('E850 free week running: no reason', billing.screen_state(w, pg_temp.t(3))->>'ended_reason', null);
+  perform pg_temp.eq('E850 free week over: free_week', billing.screen_state(w, pg_temp.t(8))->>'ended_reason', 'free_week');
+
+  pe := pg_temp.member(c, 'e850c', 990085002);
+  perform billing.cancel(c, pg_temp.t(1));
+  perform pg_temp.eq('E850 cancel booked, plan running: no reason', billing.screen_state(c, pg_temp.t(2))->>'ended_reason', null);
+  perform pg_temp.eq('E850 cancelled, before the job ends it: cancelled', billing.screen_state(c, pe + interval '1 minute')->>'ended_reason', 'cancelled');
+  perform pg_temp.job(c, pe + interval '1 hour');
+  perform pg_temp.eq('E850 ... the job ended it', (pg_temp.sub(c)).status, 'ended');
+  perform pg_temp.eq('E850 ... still cancelled', billing.screen_state(c, pe + interval '2 hours')->>'ended_reason', 'cancelled');
+
+  pe := pg_temp.member(u, 'e850u', 990085003);
+  perform pg_temp.job(u, pe, 'fail');
+  perform pg_temp.eq('E850 past due: no reason', billing.screen_state(u, pe + interval '1 day')->>'ended_reason', null);
+  perform pg_temp.eq('E850 past the cutoff: unpaid', billing.screen_state(u, pg_temp.cut(pe) + interval '1 minute')->>'ended_reason', 'unpaid');
+  perform pg_temp.job(u, pg_temp.cut(pe) + interval '1 hour');
+  perform pg_temp.eq('E850 ... the job ended it', (pg_temp.sub(u)).status, 'ended');
+  perform pg_temp.eq('E850 ... still unpaid', billing.screen_state(u, pg_temp.cut(pe) + interval '2 hours')->>'ended_reason', 'unpaid');
+
+  pe := pg_temp.member(d, 'e850d', 990085004);
+  ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = d);
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'lost', true, 4900, pg_temp.t(2), 'DSP_e850');
+  perform pg_temp.eq('E850 dispute lost, past due: no reason', billing.screen_state(d, pg_temp.t(3))->>'ended_reason', null);
+  perform pg_temp.eq('E850 unpaid after a lost dispute: dispute', billing.screen_state(d, pg_temp.cut(pg_temp.t(2)) + interval '1 minute')->>'ended_reason', 'dispute');
+  perform pg_temp.job(d, pg_temp.cut(pg_temp.t(2)) + interval '1 hour');
+  perform pg_temp.eq('E850 ... the job ended it', (pg_temp.sub(d)).status, 'ended');
+  perform pg_temp.eq('E850 ... still dispute', billing.screen_state(d, pg_temp.cut(pg_temp.t(2)) + interval '2 hours')->>'ended_reason', 'dispute');
+
+  perform pg_temp.link(g, 'e850g', '{990085005}', pg_temp.t(0));
+  insert into billing.grants (account, places, reason, starts_at, ends_at) values (g, 2, 'comped', pg_temp.t(0), pg_temp.t(10));
+  perform pg_temp.eq('E850 a plan from us running: no reason', billing.screen_state(g, pg_temp.t(5))->>'ended_reason', null);
+  perform pg_temp.eq('E850 a plan from us over: grant', billing.screen_state(g, pg_temp.t(12))->>'ended_reason', 'grant');
+exception when others then perform pg_temp.ok('E850 runs', false, sqlerrm);
+end $$;
+
 -- ---------------------------------------------------------------------------
 do $$
 declare r record; f int; n int;
