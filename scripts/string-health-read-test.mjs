@@ -80,7 +80,8 @@ check(older.length === 0, `no day table of the minutes before the plant's midnig
 check(blockScans.length > 0 && blockScans.every((t) => /Index|Bitmap/.test(t)), `the blocks can be read by their key (${blockScans.join(', ')})`);
 // SOLAR-852: each day reads its own blocks by the key: both of the day's bounds sit in the key
 // lookup. One read of all 15 days held and gone through once a day spilled to disk on a big plant, 2.2 s cold
-const dayRead = conds.some((c) => /\(ts >= [^)]*d0/.test(c) && /\(ts < \(?[^)]*d0/.test(c));
+// the upper bound is the day's start plus the time of day now (w.len), not a whole day
+const dayRead = conds.some((c) => /\(ts >= d\.d0\)/.test(c) && /\(ts < \(d\.d0 \+ \(InitPlan \d+\)\.col1\)\)/.test(c));
 check(dayRead, `each day reads its own blocks by the key, both day bounds in the lookup (${conds.join(' | ')})`);
 
 // 3. deadSince: string 1 of the plant dead since an hour ago (the alert step's row), string 2 alive
