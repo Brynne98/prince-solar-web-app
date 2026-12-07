@@ -28,11 +28,14 @@ AS $function$
   b as (
     select * from fromraw
     union all
-    select f.sn, ((f.ts - (select t0 from lo)) / 300)::int, f.n::int, case when f.dc_max is null then 0 else f.n::int end,
-           f.ac_max, f.dc_max, f.dc_min, f.vac_min, f.vac_max, f.vac_last,
-           f.fac_min, f.fac_max, f.gfac_min, f.gfac_max
-      from public.inverter_history_5m f, lo
-     where f.plant_id = (select id from pl) and f.ts >= lo.t0 and f.ts < lo.t1
+    -- past the 8 days of raw samples: the inverter's blocks (SOLAR-790 plan 2: plants.inverter_5m), a block
+    -- with a temperature or the output side; n: one sample, its last volts the block's highest
+    select f.sn, ((f.ts - (select t0 from lo)) / 300)::int, 1, case when f.dc_c_max is null then 0 else 1 end,
+           f.ac_c_max, f.dc_c_max, f.dc_c_min, f.out_v_min, f.out_v_max, f.out_v_max,
+           f.out_hz_min, f.out_hz_max, f.grid_hz_min, f.grid_hz_max
+      from plants.inverter_5m f, lo
+     where f.plant_id = (select id from pl) and f.ts >= lo.t0 and f.ts < lo.t1 and f.sn <> ''
+       and (f.ac_c_max is not null or f.dc_c_max is not null or f.out_v_min is not null or f.out_hz_min is not null)
        and not exists (select 1 from fromraw r
                         where r.sn = f.sn and r.bkt = ((f.ts - lo.t0) / 300)::int)
   ),

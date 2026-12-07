@@ -157,7 +157,7 @@ select pg_temp.acct(v), 'home', 'ZAR', i, m, 'active', now() - interval '1 hour'
 -- ben's plant, chosen two hours ago, has never sent; testy and anna have one between them, anna's is read
 set session_replication_role = replica;
 insert into billing.seats (account, plant, chosen_at) values (pg_temp.acct('ben'), plants.plant_for('mock', 'admin712-B'), now() - interval '2 hours');
-insert into public.agg_minute (plant_id, ts, pv_w) values (plants.plant_for('mock', 'admin712-A'), extract(epoch from now())::bigint - 3660, 1);
+insert into public.readings (plant_id, sn, ts, pv_w) values (plants.plant_for('mock', 'admin712-A'), 'admin712-A1', extract(epoch from now())::bigint - 3660, 1);
 -- sending reads the plant's answer (plants.now lastTs, SOLAR-794), as the poll's build leaves it
 insert into plants.now (plant, answer, due_at, built_at)
 values (plants.plant_for('mock', 'admin712-A'), jsonb_build_object('lastTs', extract(epoch from now())::bigint - 3660), now(), now())
@@ -241,7 +241,7 @@ select pg_temp.ok('D4h the plants list: one row a plant, sending or not', (selec
    and (x->>'total')::int = (select (data->'plants'->>'n')::int from private.admin_snapshot order by at desc limit 1) from public.admin_plants() x), public.admin_plants()::text);
 -- SOLAR-809: the last reading is the plant's answer's (plants.now lastTs), not the newest raw minute
 set session_replication_role = replica;
-insert into public.agg_minute (plant_id, ts, pv_w) values (plants.plant_for('mock', 'admin712-A'), extract(epoch from now())::bigint - 60, 1);
+insert into public.readings (plant_id, sn, ts, pv_w) values (plants.plant_for('mock', 'admin712-A'), 'admin712-A1', extract(epoch from now())::bigint - 60, 1);
 set session_replication_role = origin;
 select pg_temp.ok('D7b last reading from the plant''s answer, on Plants and on the person',
   (select (e->>'last')::timestamptz from public.admin_plants() x, jsonb_array_elements(x->'plants') e

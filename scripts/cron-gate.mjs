@@ -47,11 +47,6 @@ must(run(`
          generate_series(extract(epoch from date_trunc('day', now()) - interval '1 day')::bigint,
                          extract(epoch from date_trunc('day', now()))::bigint - 300, 300) m
    where i.plant_id between 980000001 and 980000400 on conflict do nothing;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w)
-  select p.id, m, 1000, 800 from plants.plants p,
-         generate_series(extract(epoch from date_trunc('day', now()) - interval '1 day')::bigint,
-                         extract(epoch from date_trunc('day', now()))::bigint - 60, 60) m
-   where p.id between 980000001 and 980000400 on conflict do nothing;
   -- yesterday's and today's 5-minute blocks, for job_check_costs' inverters read (SOLAR-794 C)
   insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s)
   select i.plant_id, m, i.sn, 300, 300 from private.inverters i,

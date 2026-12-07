@@ -85,43 +85,24 @@ AS $function$
      where m.ts >= p_from and m.ts < p_to
      group by m.ts
   ),
-  -- past 8 days the minutes are rolled up (SOLAR-783, SOLAR-790 step 4): a 5-minute slot with no minutes left takes
-  -- its 5-minute rows. Readings: On for as many minutes as the inverter with the most On minutes
-  -- had (one inverter with voltage is On, as above), the rest Off; brand
-  -- history: the whole slot On at 40 Hz or more. Only for a window of about a day that reaches
-  -- back (the Grid screen's day), not for the callers that read back to the last On.
+  -- past 8 days the minutes are gone (SOLAR-783, SOLAR-790 step 4): a 5-minute slot with no minute left
+  -- takes the plant's block (plants.plant_5m, SOLAR-790 plan 2), its grid votes as this rule casts them
+  -- (one inverter On is On; the brand's history at 40 Hz or more where no reading voted): as many
+  -- minutes as it has voted seconds, from its start, Off where the minute's middle falls in its Off
+  -- span. Only for a window of about a day that reaches back (the Grid screen's day), not for the
+  -- callers that read back to the last On.
   r5 as (
-    select f.ts + i * 60 as ts, i >= f.k as present, f.ts + i * 60 as at
-      from (select r.ts, least(max(r.n), 5) as n,
-                   -- Off: the slot's minutes less the most any inverter had On. An inverter with
-                   -- nothing over 100 V had none On (an undated low voltage votes Off too)
-                   greatest(least(max(r.n), 5) - max(case when r.grid_volt_v_max <= 100 then 0
-                                                         else greatest(r.n - coalesce(r.grid_off_min, 0), 0) end), 0) as k
-              from public.readings_5m r
-             where r.plant_id = p_plant
-               and r.ts >= p_from - p_from % 300 and r.ts < p_to
-               and p_from < extract(epoch from now())::bigint - 7 * 86400 and p_to - p_from <= 90000
-               and (r.grid_volt_v_max > 0 or r.grid_off_min > 0)   -- an undated 0 V does not vote
-               and not exists (select 1 from voters v where v.ts - v.ts % 300 = r.ts)
-             group by r.ts) f
-      cross join lateral generate_series(0, f.n - 1) i
-     where f.ts + i * 60 >= p_from and f.ts + i * 60 < p_to
-  ),
-  h5 as (
-    select f.ts + i * 60 as ts, f.present, f.ts as at
-      from (select h.ts, bool_or(h.gfac_max >= 40) as present
-              from public.inverter_history_5m h
-             where h.plant_id = p_plant
-               and h.ts >= p_from - p_from % 300 and h.ts < p_to
-               and p_from < extract(epoch from now())::bigint - 7 * 86400 and p_to - p_from <= 90000
-               and h.gfac_max is not null
-               and not (select yes from nogrid)
-               and not exists (select 1 from voters v where v.ts - v.ts % 300 = h.ts)
-               and not exists (select 1 from r5 where r5.ts - r5.ts % 300 = h.ts)
-             group by h.ts) f
-      cross join generate_series(0, 4) i
-     where f.ts + i * 60 >= p_from and f.ts + i * 60 < p_to
-       and not exists (select 1 from hist x where x.ts = f.ts + i * 60)
+    select f.ts + i * 60 as ts,
+           not coalesce(f.grid_off_s > 0 and i * 60 + 30 >= f.off_from and i * 60 + 30 < f.off_to, false) as present,
+           f.ts + i * 60 as at
+      from plants.plant_5m f
+      cross join lateral generate_series(0, least(5, round(f.voted_s / 60.0)::int) - 1) i
+     where f.plant_id = p_plant
+       and f.ts >= p_from - p_from % 300 and f.ts < p_to
+       and p_from < extract(epoch from now())::bigint - 7 * 86400 and p_to - p_from <= 90000
+       and f.voted_s > 0
+       and not exists (select 1 from voters v where v.ts - v.ts % 300 = f.ts)
+       and f.ts + i * 60 >= p_from and f.ts + i * 60 < p_to
   )
   select o.ts, o.present, o.at, o.until from ours o where o.ts >= p_from
   union all
@@ -129,6 +110,4 @@ AS $function$
                                                          and not exists (select 1 from r5 where r5.ts = h.ts)
   union all
   select r.ts, r.present, r.at, r.at + 600 from r5 r
-  union all
-  select h.ts, h.present, h.at, h.at + 600 from h5 h
 $function$;

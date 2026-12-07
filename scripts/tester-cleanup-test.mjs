@@ -30,8 +30,7 @@ const USERS = `array['${[1, 2, 3, 4, 5, 6, 7, 8].map(U).join("','")}']::uuid[]`;
 const FILL = (p) => `
   insert into public.readings (plant_id, sn, ts) select ${p}, 't750:' || ${p}, extract(epoch from date_trunc('minute', now()))::bigint - i * 60 from generate_series(1, 20) i;
   insert into public.strings (plant_id, sn, no, ts) select ${p}, 't750:' || ${p}, 1, extract(epoch from date_trunc('minute', now()))::bigint - i * 60 from generate_series(1, 20) i;
-  insert into public.agg_minute (plant_id, ts) select ${p}, extract(epoch from date_trunc('minute', now()))::bigint - i * 60 from generate_series(1, 20) i;
-  insert into public.agg_5m (plant_id, ts, n, n_poller) values (${p}, 1700000100, 5, 5);
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s) values (${p}, 1700000100, 't750:' || ${p}, 300, 300);
   insert into public.plant_energy (plant_id, bucket, period) values (${p}, 'day', current_date);
   insert into public.plant_config (plant_id, tariff_import) values (${p}, 3.5) on conflict (plant_id) do update set tariff_import = 3.5;
   insert into public.config_changes (plant_id, field) values (${p}, 't750');

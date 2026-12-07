@@ -88,15 +88,13 @@ declare p bigint := plants.plant_for('sunsynk', 'r23-1'); d date := public.today
         t0 bigint := public.day_start_epoch_tz(d, plants.tz(p)); app jsonb; mail jsonb; i int;
 begin
   perform set_config('billing.guarded', 'on', true);   -- as the reader's save: no seat needed here
-  for i in 0..59 loop   -- an hour: 3 kW solar, 2 kW home, 400 W bought, battery 40 -> 59 %
-    insert into public.agg_minute (ts, plant_id, pv_w, load_w, batt_w, grid_w, soc, source)
-    values (t0 + 3600 + i * 60, p, 3000, 2000, -1400, 400, 40 + (i * 0.33), 'poller');
-  end loop;
-  -- the same hour yesterday, as a finished day: the app's day row and the mail's span (SOLAR-715),
-  -- read by one inverter and built into blocks as a save builds them (SOLAR-790); a zero read ends the hour
+  -- an hour yesterday: 3 kW solar, 2 kW home, 400 W bought, battery 40 -> 59 %, as a finished day: the
+  -- app's day row and the mail's span (SOLAR-715), read by one inverter and built into blocks as a save
+  -- builds them (SOLAR-790); a zero read ends the hour
   insert into public.readings (plant_id, sn, ts, device_time, status, pv_w, load_w, grid_w, batt_power_w, batt_soc, carried)
   select p, 'R23', ts - 86400, to_char(to_timestamp(ts - 86400) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1,
-         pv_w, load_w, grid_w, batt_w, soc, false from public.agg_minute where plant_id = p and ts >= t0
+         3000, 2000, 400, -1400, 40 + (g.k * 0.33), false
+    from generate_series(0, 59) g(k), lateral (select t0 + 3600 + g.k * 60 as ts) x
   union all select p, 'R23', t0 - 86400 + 7200, to_char(to_timestamp(t0 - 86400 + 7200) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1, 0, 0, 0, 0, 59, false;
   perform plants.blocks_build(p, t0 - 86400, t0 - 86400 + 7260);
   insert into plants.day_energy select r.* from plants.day_figures(p, d - 1) r;

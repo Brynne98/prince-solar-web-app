@@ -22,11 +22,10 @@ const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.strings where plant_id = ${P}; delete from public.readings where plant_id = ${P};
-    delete from public.agg_minute where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
+    delete from private.inverters where plant_id = ${P};
     delete from plants.inverter_holds where plant_id = ${P};
     delete from plants.inverter_5m where plant_id = ${P}; delete from plants.string_5m where plant_id = ${P};
     delete from plants.plant_5m where plant_id = ${P};
-    delete from public.readings_5m where plant_id = ${P}; delete from public.strings_5m where plant_id = ${P};
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };
@@ -125,31 +124,34 @@ const ten = listed().find((i) => i.sn === sn(10));
 check(ten.pv.strings.length === 0, `every 10 min, last strings over 20 min old: none shown (${JSON.stringify(ten.pv.strings)})`);
 
 // 5. silent 10 days, its raw minutes gone (kept 8 days, SOLAR-790 step 4): Equipment still lists each
-//    inverter and its battery from the newest 5-minute rows, the slot's time as its reading time (not a
-//    slot of carried minutes only; one inverter silent a day longer still listed; strings up to 15 min back)
+//    inverter and its battery from its newest blocks (SOLAR-790 plan 2), the block's time as its reading
+//    time (not a block with no live reading; one inverter silent a day longer still listed; strings up to
+//    15 min back)
 const ts5 = Math.floor((nowMin - 10 * 86400) / 300) * 300;
 must(sql(`set session_replication_role = replica;
   delete from public.strings where plant_id = ${P}; delete from public.readings where plant_id = ${P};
-  insert into public.readings_5m (plant_id, sn, ts, n, batt_soc_avg, pv_total_kwh, batt_temp_c_avg)
-    select ${P}, s, t, 5, 55, 1234, 25 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s, unnest(array[${ts5} - 300, ${ts5}]) t;
-  insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg)
-    select ${P}, s, 1, t, 5, 300, 3, case when t = ${ts5} - 300 then 900 else 700 end
+  delete from plants.inverter_5m where plant_id = ${P}; delete from plants.string_5m where plant_id = ${P};
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, soc_last, pv_total, batt_c_max)
+    select ${P}, t, s, 300, 300, 55, 1234, 25 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s, unnest(array[${ts5} - 300, ${ts5}]) t;
+  -- 900 W and 700 W over the block's 300 s
+  insert into plants.string_5m (plant_id, ts, sn, no, covered_s, wh, volt_avg)
+    select ${P}, t, s, 1, 300, case when t = ${ts5} - 300 then 75 else 58.3 end, 300
       from unnest(array[${PACES.filter((c) => c !== 5).map((c) => `'${sn(c)}'`).join(', ')}]) s, unnest(array[${ts5} - 600, ${ts5} - 300]) t;
-  -- a second string read only in the older slot: not mixed into the newest slot's list
-  insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg) values (${P}, '${sn(1)}', 2, ${ts5} - 600, 5, 300, 3, 700);
-  -- one inverter's last strings over 15 min before its newest row: none shown
-  insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg) values (${P}, '${sn(5)}', 1, ${ts5} - 1200, 5, 300, 3, 700);
-  -- the newest slot: carried minutes only, no strings (no new reading)
-  insert into public.readings_5m (plant_id, sn, ts, n, n_carried, batt_soc_avg)
-    select ${P}, s, ${ts5} + 300, 2, 2, 11 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s;
+  -- a second string read only in the older block: not mixed into the newest block's list
+  insert into plants.string_5m (plant_id, ts, sn, no, covered_s, wh, volt_avg) values (${P}, ${ts5} - 600, '${sn(1)}', 2, 300, 58.3, 300);
+  -- one inverter's last strings over 15 min before its newest block: none shown
+  insert into plants.string_5m (plant_id, ts, sn, no, covered_s, wh, volt_avg) values (${P}, ${ts5} - 1200, '${sn(5)}', 1, 300, 58.3, 300);
+  -- the newest block: no live reading (the brand's history only), no strings
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, soc_last)
+    select ${P}, ${ts5} + 300, s, 120, 0, 11 from unnest(array[${PACES.map((c) => `'${sn(c)}'`).join(', ')}]) s;
   -- one inverter silent a day before the rest
-  delete from public.readings_5m where plant_id = ${P} and sn = '${sn(10)}' and ts >= ${ts5} - 300;
-  insert into public.readings_5m (plant_id, sn, ts, n, batt_soc_avg, pv_total_kwh, batt_temp_c_avg) values (${P}, '${sn(10)}', ${ts5} - 86400, 5, 55, 1234, 25);
-  insert into public.strings_5m (plant_id, sn, no, ts, n, volt_v_avg, current_a_avg, power_w_avg) values (${P}, '${sn(10)}', 1, ${ts5} - 86400, 5, 300, 3, 900);`), 'silent 10 days');
+  delete from plants.inverter_5m where plant_id = ${P} and sn = '${sn(10)}' and ts >= ${ts5} - 300;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, soc_last, pv_total, batt_c_max) values (${P}, ${ts5} - 86400, '${sn(10)}', 300, 300, 55, 1234, 25);
+  insert into plants.string_5m (plant_id, ts, sn, no, covered_s, wh, volt_avg) values (${P}, ${ts5} - 86400, '${sn(10)}', 1, 300, 75, 300);`), 'silent 10 days');
 const eq = JSON.parse(must(sql(`${inv}\nselect pg_temp.inv785();`), 'equipment').split('\n').at(-1));
 check(eq.inverters.length === PACES.length && eq.inverters.every((i) => i.readAt === (i.sn === sn(10) ? ts5 - 86400 : ts5) && i.battery.soc === 55 && i.pv.total === 1234
   && (i.sn === sn(5) ? i.pv.strings.length === 0 : i.pv.strings.length === 1 && i.pv.strings[0].power === 900)),
-  `silent 10 days: every inverter listed from its newest 5-minute row (${JSON.stringify(eq.inverters.map((i) => [i.sn, i.readAt - ts5, i.battery.soc, i.pv.strings.length]))})`);
+  `silent 10 days: every inverter listed from its newest blocks (${JSON.stringify(eq.inverters.map((i) => [i.sn, i.readAt - ts5, i.battery.soc, i.pv.strings.length]))})`);
 check(eq.battery.packs >= 1, `silent 10 days: its battery packs still counted (${eq.battery.packs})`);
 
 clean();

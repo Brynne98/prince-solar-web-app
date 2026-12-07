@@ -13,7 +13,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); i
 let id = null;
 const clean = () => sql(`delete from private.jobs_lease; update public.app_config set value = 0 where key = 'LET_GO_ON';
   ${id ? `delete from private.history_delete_queue where plant_id = ${id}; delete from private.history_delete_log where plant_id = ${id};
-  delete from public.agg_minute where plant_id = ${id}; delete from plants.feed_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
+  delete from plants.feed_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
   delete from public.config_changes where plant_id = ${id}; delete from plants.now where plant = ${id};
   delete from billing.plant_facts where plant = ${id}; delete from plants.plants where id = ${id};` : ''}
   delete from public.client_errors where app_version = 't760'; drop table if exists public.${DAY};`);

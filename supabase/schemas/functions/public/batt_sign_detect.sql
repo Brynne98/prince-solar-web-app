@@ -12,7 +12,6 @@ declare
   used     text;
   since    bigint;
   n_read   int := 0;
-  n_r5     int := 0;
 begin
   -- the nightly rollup is working: decide on a later poll (SOLAR-651). First, before
   -- the vote reads readings, so this never waits for the key holding a table lock.
@@ -95,20 +94,8 @@ begin
     update public.readings set batt_w = -batt_w
      where plant_id = p_plant and ts >= since and batt_w is not null;
     get diagnostics n_read = row_count;
-    -- raw days the rollup already started hold 5-minute rows of the old sign: redo this plant
-    update private.rollup_progress
-       set redo = array(select distinct unnest(redo || p_plant))
-     where parent = 'readings' and next_ts > lo and since < hi;
-    -- (public.agg_minute and agg_5m are no longer written or read: SOLAR-790 plan 3b)
-    -- days already rolled up, raw rows gone, hold the old sign too (SOLAR-786): their 5-minute
-    -- rows turn round. Only a slot with no raw row left: a day still raw is redone above.
-    update public.readings_5m f
-       set batt_w_avg = -f.batt_w_avg, batt_w_min = -f.batt_w_max, batt_w_max = -f.batt_w_min,
-           batt_pos_w_avg = f.batt_neg_w_avg, batt_neg_w_avg = f.batt_pos_w_avg
-     where f.plant_id = p_plant and f.ts >= since
-       and not exists (select 1 from public.readings x
-                        where x.plant_id = p_plant and x.sn = f.sn and x.ts >= f.ts and x.ts < f.ts + 300);
-    get diagnostics n_r5 = row_count;
+    -- (public.agg_minute, agg_5m and readings_5m are gone: SOLAR-790 plan 3b, plan 2; the blocks keep
+    -- the brand's sign, and the plant's decision is applied where they are read)
   end if;
 
   update public.plant_config
@@ -117,6 +104,6 @@ begin
 
   return jsonb_build_object('plant', p_plant, 'detected', detected, 'was', used,
                             'votes', jsonb_build_object('charging', votes_c, 'discharging', votes_d),
-                            'flipped', jsonb_build_object('readings', n_read, 'readings_5m', n_r5),
+                            'flipped', jsonb_build_object('readings', n_read),
                             'decided', true);
 end $function$;

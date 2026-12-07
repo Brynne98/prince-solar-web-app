@@ -28,7 +28,7 @@ const u = randomUUID(), a = randomUUID(), l = randomUUID();
 const P = Number(must(sql(`select plants.plant_for('sunsynk', 'race-${u}')`), 'plant'));
 const clean = () => sql(`begin;
   select set_config('billing.guarded', 'on', true);
-  delete from public.agg_minute where plant_id = ${P}; delete from public.readings where plant_id = ${P};
+  delete from public.readings where plant_id = ${P};
   delete from plants.feed_minute where plant_id = ${P}; delete from plants.inverter_5m where plant_id = ${P};
   delete from plants.plant_5m where plant_id = ${P}; delete from plants.inverter_spans where plant_id = ${P};
   delete from private.gaps where plant_id = ${P};

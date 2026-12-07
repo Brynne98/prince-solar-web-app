@@ -18,7 +18,7 @@ const [P, Q, E] = ['790b-w1', '790b-w2', '790b-w3'].map(plant);
 const ids = `${P}, ${Q}, ${E}`;
 function clean() {
   sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${ids}); delete from public.agg_minute where plant_id in (${ids});
+    delete from public.readings where plant_id in (${ids});
     delete from plants.inverter_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
     delete from plants.inverter_spans where plant_id in (${ids}); delete from private.gaps where plant_id in (${ids});
     delete from history.days where plant in (${ids}); delete from private.inverters where plant_id in (${ids});
@@ -37,7 +37,8 @@ must(sql(`set billing.guarded = 'on';
   insert into public.readings (plant_id, sn, ts, carried, pv_w, load_w) values (${P}, 'aw1', ${m0}, false, 1000, 500), (${P}, 'aw1', ${m0 + 60}, false, 1000, 500);
   select plants.blocks_build(${P}, ${m0 - 300}, ${m0 + 120});
   insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s) values (${Q}, ${old}, 'aw2', 120, 120, 0, 0);`), 'fixture');
-const none = () => must(sql(`select count(*) from public.agg_minute where plant_id in (${ids})`), 'agg rows');
+// plan 2: the table itself is gone
+const none = () => must(sql(`select count(*) from pg_class where oid = to_regclass('public.agg_minute')`), 'agg table');
 
 // 1. the last minute read: the readings; past them the newest live block's last minute
 {

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// SOLAR-790 plan 3b: rollup_old_days no longer waits for agg_minute (no longer written): a raw day is
-// rolled up and dropped with a minute left there, and the plant feed's minutes of it go too.
-// (Step 4 had it wait for agg_minute_rollup, gone in 3b.) LOCAL database only, at the newest
-// migration (STATE_DB_URL, local-db.mjs). Refuses a database with a lease or a roll-up under way.
-// Its rows are removed. Exit 0: all held.
+// SOLAR-790 plan 2: rollup_old_days makes no 5-minute copy (readings_5m and strings_5m are gone): a raw
+// day past the line goes once every plant with rows in it has a block there; until then it waits in
+// private.rollup_progress (the plants named), and over 24 h waiting raises. The plant feed's minutes go
+// with the raw days (plan 3b). q_prune_inverter_history only deletes the history samples past 8 days.
+// LOCAL database only, at the newest migration (STATE_DB_URL, local-db.mjs). Refuses a database with a
+// lease or a raw day waiting. Its rows are removed. Exit 0: all held.
 import { psql } from './local-db.mjs';
 
 const P = 'rawwait-790';
@@ -12,9 +13,9 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed++; };
 let id = null;
 let DAY = null;
-const clean = () => sql(`${id ? `delete from public.agg_minute where plant_id = ${id}; delete from plants.feed_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
+const clean = () => sql(`${id ? `delete from plants.feed_minute where plant_id = ${id}; delete from public.plant_config where plant_id = ${id};
   delete from public.config_changes where plant_id = ${id}; delete from plants.now where plant = ${id};
-  delete from public.inverter_history where plant_id = ${id}; delete from public.inverter_history_5m where plant_id = ${id};
+  delete from public.inverter_history where plant_id = ${id}; delete from plants.inverter_5m where plant_id = ${id};
   delete from plants.plants where id = ${id};` : ''}
   ${DAY ? `delete from private.rollup_progress where part_name = '${DAY}'; delete from private.partitions_dropped where partition_name = '${DAY}';
   drop table if exists public.${DAY};` : ''}`);
@@ -24,47 +25,45 @@ const one = (q, what = q) => must(sql(q), what);
 if (one(`select (select count(*) from private.jobs_lease) + (select count(*) from private.rollup_progress)`) !== '0') {
   console.error('not a fresh database: a lease or a roll-up under way'); process.exit(1);
 }
-// two days back, the older first, with no minutes and no raw day of any plant: minutes another test
-// left would hold the raw day (a full test:state run failed once on that); nor a day with a drop record
+// a day 40-60 back with no raw day of any plant, nor a drop record
 const BACK = one(`select min(b) from generate_series(40, 60) b
-  where not exists (select 1 from public.agg_minute m
-                     where m.ts >= extract(epoch from ((now() at time zone 'UTC')::date - b - 1)::timestamp at time zone 'UTC')
-                       and m.ts < extract(epoch from ((now() at time zone 'UTC')::date - b + 1)::timestamp at time zone 'UTC'))
-    and to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD')) is null
-    and to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b - 1, 'YYYYMMDD')) is null
+  where to_regclass('public.readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD')) is null
     and not exists (select 1 from private.partitions_dropped d
-                     where d.partition_name in ('readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD'),
-                                                'readings_d' || to_char((now() at time zone 'UTC')::date - b - 1, 'YYYYMMDD')))`);
-if (!BACK) { console.error('no free pair of days 40-61 back'); process.exit(1); }
+                     where d.partition_name = 'readings_d' || to_char((now() at time zone 'UTC')::date - b, 'YYYYMMDD'))`);
+if (!BACK) { console.error('no free day 40-60 back'); process.exit(1); }
 DAY = one(`select 'readings_d' || to_char((now() at time zone 'UTC')::date - ${BACK}, 'YYYYMMDD') from private.ensure_day_partition('readings', (now() at time zone 'UTC')::date - ${BACK})`);
 const lo = one(`select extract(epoch from ((now() at time zone 'UTC')::date - ${BACK})::timestamp at time zone 'UTC')::bigint`);
 const rawDay = () => one(`select to_regclass('public.${DAY}') is not null`) === 't';
+const waiting = () => one(`select coalesce((select array_to_string(redo, ',') from private.rollup_progress where part_name = '${DAY}'), 'none')`);
 
 id = one(`select plants.plant_for('sunsynk', '${P}')`);
 one(`select public.plant_config_seed('[{"plant_id": ${id}, "timezone": "Africa/Johannesburg"}]') \\g /dev/null
-  set session_replication_role = replica;   -- plant_row_guard drops a minute of a plant nobody links
-  insert into public.agg_minute (plant_id, ts, pv_w) values (${id}, ${lo} + 3600, 1);
+  set session_replication_role = replica;   -- plant_row_guard drops a reading of a plant nobody links
+  insert into public.readings (plant_id, sn, ts, pv_w) values (${id}, 'rw1', ${lo} + 3600, 1);
   set session_replication_role = origin;`, 'setup');
-
-// SOLAR-790 plan 3b: agg_minute is no longer written: a minute left in it no longer holds the raw
-// day, and the plant feed's minutes go with the raw days
 one(`insert into plants.feed_minute (plant_id, ts, pv_w) values (${id}, ${lo} + 3600, 1)`);
+
+// 1. no block of the plant that day: the raw day waits, the plant named; the feed's minutes go
 one('call private.rollup_old_days(31)');
-check(!rawDay() && one(`select count(*) from plants.feed_minute where plant_id = ${id}`) === '0',
-  'a raw day with an agg_minute minute: rolled up and dropped; the feed\'s minutes of it go');
-// inverter history past 8 days: a slot rolled up from a partial fetch, then retries; values merge, none lost
+check(rawDay() && waiting() === id && one(`select count(*) from plants.feed_minute where plant_id = ${id}`) === '0',
+  `a raw day whose plant has no block there: kept, waiting for plant ${waiting()}; the feed's minutes of it go`);
+check(one(`select count(*) from pg_class where relname in ('readings_5m', 'strings_5m') and relnamespace = 'public'::regnamespace`) === '0',
+  'no 5-minute copy table');
+// 2. over 24 h waiting: raises, naming the day and the plant
+one(`update private.rollup_progress set created_at = now() - interval '25 hours' where part_name = '${DAY}'`);
+const late = sql('call private.rollup_old_days(31)');
+check(late.status !== 0 && late.stderr.includes(DAY) && late.stderr.includes(id), `waiting over 24 h raises: ${late.stderr.trim().split('\n')[0]}`);
+// 3. its block built: the raw day goes, its wait and the drop recorded
+one(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s) values (${id}, ${lo} + 3600, 'rw1', 60, 60)`);
+one('call private.rollup_old_days(31)');
+check(!rawDay() && waiting() === 'none' && one(`select rows_dropped from private.partitions_dropped where partition_name = '${DAY}'`) === '1',
+  'its block there: the raw day dropped, no wait left, 1 row recorded');
+// 4. the inverters' history past 8 days: deleted, no copy (the blocks hold it)
 const old5 = one(`select ((extract(epoch from now())::bigint - 10 * 86400) / 300) * 300`);
-const ins = (rows) => one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c, vac_v) values ${rows}`);
-const row5 = () => one(`select n || '|' || ac_max || '|' || vac_min || '|' || vac_last from public.inverter_history_5m where plant_id = ${id} and sn = 'rw1' and ts = ${old5}`);
-ins(`(${id}, 'rw1', ${old5}, 30, 230)`);
-one(`select public.q_prune_inverter_history(${id})`);
-ins(`(${id}, 'rw1', ${old5}, 30, 230), (${id}, 'rw1', ${old5} + 60, 40, 228), (${id}, 'rw1', ${old5} + 120, 35, 231)`);
-one(`select public.q_prune_inverter_history(${id})`);
-check(row5() === '3|40|228|231', `a retry with more minutes is merged into the partial 5-minute row (${row5()})`);
-ins(`(${id}, 'rw1', ${old5}, null, null), (${id}, 'rw1', ${old5} + 60, null, null), (${id}, 'rw1', ${old5} + 120, null, null), (${id}, 'rw1', ${old5} + 180, null, null)`);
-one(`select public.q_prune_inverter_history(${id})`);
-check(row5() === '4|40|228|231', `a longer retry with no temperatures or volts keeps them (${row5()})`);
-one(`delete from public.inverter_history_5m where plant_id = ${id}; delete from public.agg_5m where plant_id = ${id}`);
+one(`set session_replication_role = replica; insert into public.inverter_history (plant_id, sn, ts, ac_c, vac_v) values (${id}, 'rw1', ${old5}, 30, 230), (${id}, 'rw1', ${old5} + 60, 40, 228)`);
+const pruned = one(`select public.q_prune_inverter_history(${id})`);
+check(pruned === '2' && one(`select count(*) from public.inverter_history where plant_id = ${id}`) === '0'
+  && one(`select to_regclass('public.inverter_history_5m') is null`) === 't', `history past 8 days: ${pruned} samples deleted, no 5-minute table`);
 must(clean(), 'clean-up');
 console.log(failed ? `${failed} failed` : 'all held');
 process.exit(failed ? 1 : 0);

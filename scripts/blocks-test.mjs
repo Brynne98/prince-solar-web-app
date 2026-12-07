@@ -91,7 +91,7 @@ const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.readings where plant_id in (${ids}); delete from public.strings where plant_id in (${ids});
     delete from public.inverter_history where plant_id in (${ids}); delete from plants.inverter_5m where plant_id in (${ids});
-    delete from public.agg_minute where plant_id in (${ids}); delete from plants.feed_minute where plant_id in (${ids});
+    delete from plants.feed_minute where plant_id in (${ids});
     delete from plants.string_5m where plant_id in (${ids}); delete from plants.plant_5m where plant_id in (${ids});
     delete from plants.day_checks where plant_id in (${ids}); delete from plants.inverter_holds where plant_id in (${ids}); delete from plants.inverter_spans where plant_id in (${ids});
     delete from private.nightly_plants where plant_id in (${ids});

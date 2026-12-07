@@ -47,7 +47,7 @@ create function pg_temp.fill(p bigint, v text, k int, a bigint, b bigint, keep i
 returns void language plpgsql as $$
 begin
   set local session_replication_role = replica;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   select p, m, w.pv, w.load, w.batt, w.load + w.batt - w.pv, 20 + pg_temp.h(p, m / 3600, s) % 70,
          case when pg_temp.h(p, m, s + 2) < refill then case when m % 120 = 0 then 'plantfeed' else 'invhistory' end else 'poller' end
     from generate_series(a, b - 60, 60) m
@@ -60,24 +60,23 @@ begin
          to_char(to_timestamp(case when g = 1 then a2.ts else a2.ts - a2.ts % 300 end) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'),
          1, case when pg_temp.h(p, a2.ts / 3600, s + 6) < 60 then 0 else 231 end,
          a2.pv_w / k::float8, a2.load_w / k::float8, a2.grid_w / k::float8, a2.batt_w / k::float8, a2.soc, g > 1 and a2.ts % 300 <> 0
-    from public.agg_minute a2, generate_series(1, k) g
+    from pg_temp.fix_minute a2, generate_series(1, k) g
    where a2.plant_id = p and a2.ts >= a and a2.ts < b and pg_temp.h(p, a2.ts, s + 10 + g) >= lost
          -- a refilled minute: at times one inverter was read in it
      and (a2.source = 'poller' or (g = 1 and pg_temp.h(p, a2.ts, s + 20) < 400))
   on conflict (sn, ts) do nothing;
   set local session_replication_role = origin;
 end $$;
--- the same stretch as the nightly rollup leaves it: five-minute rows only
+-- the same stretch as its blocks hold it once the raw minutes are gone (SOLAR-790 plan 2: the old
+-- five-minute tables are gone): each inverter's share of the plant's watts over the minutes kept
 create function pg_temp.rolled(p bigint, v text, k int, a bigint, b bigint, keep int default 5, exact boolean default true, s int default 1)
 returns void language plpgsql as $$
 begin
   set local session_replication_role = replica;
-  insert into public.agg_5m (plant_id, ts, n, n_poller, n_refill, refill_read, pv_w_avg, load_w_avg, batt_w_avg, grid_w_avg, soc_avg, grid_in_w_avg, grid_out_w_avg)
-  select p, t, least(5, keep), least(4, keep), case when exact then 1 end, case when t % 900 = 0 then jsonb_build_object(v || '-1', 1) else '{}' end,
-         1000.5 + pg_temp.h(p, t, s), 700.25, 100, 200.6, 60, 200.6 + pg_temp.h(p, t, s + 1) / 7.0, 3
-    from generate_series(a, b - 300, 300) t on conflict do nothing;
-  insert into public.readings_5m (plant_id, sn, ts, n, n_fresh, n_carried, status_last)
-  select p, v || '-' || g, t, least(4, keep) - case when g > 1 and t % 1200 = 0 then 1 else 0 end, 4, 0, 1
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, grid_pos_wh, grid_neg_wh, batt_pos_wh, batt_neg_wh, soc_last)
+  select p, t, v || '-' || g, least(5, keep) * 60, least(4, keep) * 60,
+         (1000.5 + pg_temp.h(p, t, s)) * least(5, keep) / 60.0 / k, 700.25 * least(5, keep) / 60.0 / k,
+         (200.6 + pg_temp.h(p, t, s + 1) / 7.0) * least(5, keep) / 60.0 / k, 0, 100 * least(5, keep) / 60.0 / k, 0, 60
     from generate_series(a, b - 300, 300) t, generate_series(1, k) g on conflict do nothing;
   set local session_replication_role = origin;
 end $$;
@@ -128,7 +127,7 @@ create function pg_temp.days_job(p bigint) returns void language sql as $$
   select plants.day_energy_run(100000) $$;
 -- a plant done with: the day job has nothing more to do for it
 create function pg_temp.done(p bigint) returns void language sql as $$
-  delete from public.agg_minute where plant_id = p; delete from public.agg_5m where plant_id = p; delete from public.plant_energy where plant_id = p;
+  delete from pg_temp.fix_minute where plant_id = p; delete from public.plant_energy where plant_id = p;
   delete from plants.day_energy where plant_id = p $$;
 create function pg_temp.reads(what text, p bigint, f date, g date) returns void language sql as $$
   insert into t_out (label, j) select what || ' ' || x::date, jsonb_build_object('ready', public.day_rows_ready(p, x::date),
@@ -160,14 +159,14 @@ begin
         -- some of the day as minutes too (a five-minute slot in both)
         if w = 'part' then
           perform pg_temp.fill(p, v, k, lo + 28800, lo + 30000, 600, 300, 5, 3);
-          update public.agg_5m set pv_w_avg = null where plant_id = p and ts = lo + 29100;
+          update plants.inverter_5m set pv_wh = null where plant_id = p and ts = lo + 29100;
         end if;
       end loop;
       -- two years of days for one: the year's trend needs every day of the year before
       perform pg_temp.brand(p, d - case when k = 2 and w = 'part' then 720 else 70 end, d - 1);
       perform pg_temp.brand(p, (d - interval '13 months')::date, (d - interval '11 months')::date);
       perform pg_temp.days_job(p);
-      if k = 1 and w = 'full' then analyze public.agg_minute; analyze public.readings; analyze plants.day_energy; analyze public.plant_energy; end if;
+      if k = 1 and w = 'full' then analyze public.readings; analyze plants.day_energy; analyze public.plant_energy; end if;
       perform pg_temp.fill(p, v, k, d0, d0 + 43200, 990, 30);
       perform pg_temp.save('cover', p, d0 + 3600); perform pg_temp.job('cover', p, d0 + 3700);
       perform pg_temp.job('cover', p, d0 + 43190); perform pg_temp.save('cover', p, d0 + 43210); perform pg_temp.job('cover', p, d0 + 43260);
@@ -236,7 +235,7 @@ begin
     n := n + 1; r := split_part(w, ':', 2); w := split_part(w, ':', 1); v := 'RF' || n; p := pg_temp.mk(v, 1 + n % 3);
     perform pg_temp.brand(p, d - 35, d - 1);
     perform pg_temp.fill(p, v, 1 + n % 3, d0 - 86400, d0); perform pg_temp.fill(p, v, 1 + n % 3, d0, d0 + 7 * 3600); perform pg_temp.fill(p, v, 1 + n % 3, d0 + 9 * 3600, t);
-    insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, d0 + 7 * 3600, 0, 0, 0, 0, 50, 'poller_partial') on conflict do nothing;
+    insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, d0 + 7 * 3600, 0, 0, 0, 0, 50, 'poller_partial') on conflict do nothing;
     insert into private.gaps (plant_id, from_ts, to_ts) values (p, d0 + 7 * 3600, d0 + 9 * 3600);
     perform pg_temp.job('refill', p, t);
     c := gen_random_uuid();
@@ -279,7 +278,7 @@ begin
     perform pg_temp.days_job(p); perform pg_temp.job('past', p, t);
     -- its missing minutes come: the day's refill closes
     set local session_replication_role = replica;
-    insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source) select p, m, 900, 400, 100, -400, 'plantfeed'
+    insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source) select p, m, 900, 400, 100, -400, 'plantfeed'
       from generate_series(d0 - 2 * 86400, d0 - 60, 60) m on conflict do nothing;
     set local session_replication_role = origin;
     insert into history.days (plant, day, kind, why, due_at, status, closed_at) values (p, d - 1, 'minutes', 'gap', now(), 'done', now()), (p, d - 2, 'minutes', 'check', now(), 'given_up', now());
@@ -348,7 +347,7 @@ begin
   delete from plants.day_energy where plant_id = r and day >= d - 1; perform pg_temp.job('delete', r, d0 + 86400 + 20); perform pg_temp.days_job(r);
   insert into t_out (label, j) values ('ready delete', jsonb_build_object('a', public.day_rows_ready(r, d - 1), 'b', public.day_rows_ready(r, d - 5), 'c', public.day_rows_ready(r, d), 'd', public.day_rows_ready(1, d)));
   -- what the background run deletes (it commits, so not it)
-  delete from public.readings where plant_id = r; delete from public.strings where plant_id = r; delete from public.readings_5m where plant_id = r; delete from public.strings_5m where plant_id = r; delete from public.agg_minute where plant_id = r; delete from public.agg_5m where plant_id = r; delete from public.plant_energy where plant_id = r; delete from plants.day_energy where plant_id = r; delete from public.inverter_history where plant_id = r; delete from public.inverter_history_5m where plant_id = r; delete from private.gaps where plant_id = r;
+  delete from public.readings where plant_id = r; delete from public.strings where plant_id = r; delete from pg_temp.fix_minute where plant_id = r; delete from public.plant_energy where plant_id = r; delete from plants.day_energy where plant_id = r; delete from public.inverter_history where plant_id = r; delete from private.gaps where plant_id = r;
   perform pg_temp.save('delete', r, d0 + 86400 + 80); perform pg_temp.job('delete', r, d0 + 86400 + 400);
   delete from private.history_delete_queue where plant_id = r;
   perform pg_temp.job('relink', r, d0 + 86400 + 460); perform pg_temp.month(r, date_trunc('month', d + 1)::date, 88.8); perform pg_temp.job('relink', r, d0 + 86400 + 500);

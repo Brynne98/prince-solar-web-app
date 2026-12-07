@@ -2,13 +2,11 @@
 // SOLAR-786: the battery sign check compares rows by time, not by row count. LOCAL database only,
 // at the newest migration (STATE_DB_URL, local-db.mjs). One made-up plant whose inverter uploads
 // every 5 minutes: a real row every 300 s for 3 hours, the raw power negative while the charge
-// climbs (so + means discharging), the poller having taken + as charging. Its older days are rolled
-// up already: a readings_5m row 40 days back, agg_5m rows 70 days back (one all poller, one with
-// the brand's refill minutes).
+// climbs (so + means discharging), the poller having taken + as charging. Its older days are in its
+// blocks (the old 5-minute tables are gone, SOLAR-790 plan 2).
 //   1. the check decides "discharging" (it never voted before: the row 30 back was 150 min back)
 //   2. the raw rows turn round
-//   3. the rolled-up rows turn round too: readings_5m; agg_5m and agg_minute are left as they are
-//      (no longer written or read, SOLAR-790 plan 3b)
+//   3. the blocks keep the brand's sign: a block 40 days back stays as it is
 //   4. a second plant with one real row every 30 min only: no vote (too few rows to see the sign hold)
 //   5. inverters uploading every 1, 2, 5 and 10 minutes (one plant each), reversed sign: each decides
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
@@ -19,9 +17,8 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 30; delete from public.readings_5m where plant_id = ${P};
-    delete from public.agg_minute where plant_id = ${P};
-    delete from public.agg_5m where plant_id = ${P}; delete from plants.inverter_holds where plant_id between ${P} and ${P} + 30;
+    delete from public.readings where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 30; delete from plants.inverter_5m where plant_id = ${P};
+    delete from plants.inverter_holds where plant_id between ${P} and ${P} + 30;
     delete from public.plant_config where plant_id in (${P}, ${P2}) or plant_id between ${P} + 10 and ${P} + 30;
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -40,14 +37,8 @@ must(sql(`
   insert into public.plant_config (plant_id) values (${P});
   insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
   select ${P}, '${SN}', t, 1, 20 + (t - ${t0}) / 300, -2000, 2000, false from generate_series(${t0}, ${now} - 60, 300) t;
-  insert into public.readings_5m (plant_id, sn, ts, n, batt_w_avg, batt_w_min, batt_w_max, batt_pos_w_avg, batt_neg_w_avg)
-  values (${P}, '${SN}', ${(now - 40 * 86400) - (now % 300)}, 5, 1000, 500, 1500, 1000, 0);
-  insert into public.agg_5m (plant_id, ts, n, n_poller, n_refill, batt_w_avg, batt_w_min, batt_w_max, batt_pos_w_avg, batt_neg_w_avg)
-  values (${P}, ${(now - 70 * 86400) - (now % 300)}, 5, 5, 0, 1000, 500, 1500, 1000, 0),
-         (${P}, ${(now - 70 * 86400) - (now % 300) + 300}, 5, 2, 3, 1000, 500, 1500, 1000, 0);
-  -- history minutes (SOLAR-787): one of the brand's P-bat, banked in the sign then stored, one worked out
-  insert into public.agg_minute (plant_id, ts, batt_w, source, batt_calc) values
-    (${P}, ${now - 10 * 86400 - now % 60}, 1500, 'invhistory', false), (${P}, ${now - 10 * 86400 - now % 60 + 60}, 1500, 'invhistory', true);
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, batt_pos_wh, batt_neg_wh)
+  values (${P}, ${(now - 40 * 86400) - (now % 300)}, '${SN}', 300, 300, 83, 0);
   insert into public.plant_config (plant_id) values (${P2});
   insert into public.readings (plant_id, sn, ts, status, batt_soc, batt_power_w, batt_w, carried)
   select ${P2}, '${SN}b', t, 1, 20 + (t - ${now - 6 * 3600}) / 600, -2000, 2000, false from generate_series(${now - 6 * 3600}, ${now} - 60, 1800) t;`), 'setup');
@@ -55,12 +46,9 @@ must(sql(`
 const r = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${P}, 'charging');`), 'sign check'));
 check(r.decided === true && r.detected === 'discharging', `5-minute uploads decide: ${JSON.stringify(r.votes)} -> ${r.detected || 'nothing'}`);
 check(Number(must(sql(`select count(*) from public.readings where plant_id = ${P} and batt_w <> -2000`), 'raw')) === 0, 'the raw rows turn round');
-const r5 = must(sql(`select batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max || ' ' || batt_pos_w_avg || ' ' || batt_neg_w_avg from public.readings_5m where plant_id = ${P}`), 'readings_5m');
-check(r5 === '-1000 -1500 -500 0 1000', `readings_5m 40 days back turns round: ${r5}`);
-const a5 = must(sql(`select string_agg(n_refill || ':' || batt_w_avg || ' ' || batt_w_min || ' ' || batt_w_max || ' ' || batt_pos_w_avg || ' ' || batt_neg_w_avg, ', ' order by ts) from public.agg_5m where plant_id = ${P}`), 'agg_5m');
-check(a5 === '0:1000 500 1500 1000 0, 3:1000 500 1500 1000 0', `agg_5m 70 days back stays as it is: ${a5}`);
-const hist = must(sql(`select string_agg(batt_calc || ':' || batt_w, ' ' order by ts) from public.agg_minute where plant_id = ${P} and source = 'invhistory'`), 'history minutes');
-check(hist === 'false:1500 true:1500', `agg_minute's history minutes stay as they are: ${hist}`);
+const b5 = must(sql(`select batt_pos_wh || ' ' || batt_neg_wh from plants.inverter_5m where plant_id = ${P}`), 'block');
+check(b5 === '83 0', `a block 40 days back keeps the brand's sign: ${b5}`);
+check(r.flipped && !('readings_5m' in r.flipped), `flipped: the raw readings only (${JSON.stringify(r.flipped)})`);
 const r2 = JSON.parse(must(sql(`set session_replication_role = replica; select public.batt_sign_detect(${P2}, 'charging');`), 'sparse check'));
 check(r2.decided === false, `one row every 30 min: no decision (${JSON.stringify(r2.votes)})`);
 

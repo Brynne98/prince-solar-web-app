@@ -41,7 +41,7 @@ const reset = `
   delete from billing.account_events where account = '${a}' and kind = 'history_fetch';`;
 clean = () => sql(`begin;
   select set_config('billing.guarded', 'on', true);
-  delete from public.agg_minute where plant_id in ${PS}; delete from plants.inverter_5m where plant_id in ${PS};
+  delete from plants.inverter_5m where plant_id in ${PS};
   ${reset}
   delete from billing.seats where account = '${a}';
   delete from plants.login_plants where login = '${l}'; delete from plants.logins where id = '${l}';

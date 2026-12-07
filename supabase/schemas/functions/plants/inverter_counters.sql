@@ -28,12 +28,20 @@ begin
          where r.sn = inv.sn and r.plant_id = p_plant and r.ts >= p_from and r.ts < coalesce(p_to, 9223372036854775807)
            and r.batt_chg_today_kwh is not null and r.batt_dischg_today_kwh is not null
          order by r.ts desc limit 1) t on true
-      -- a past day (p_to) past the 8 days of minutes: its newest 5-minute row with both counters
+      -- a past day (p_to) past the 8 days of minutes: its lifetime battery counters' rise over the day, from
+      -- its blocks (the last block with the counters in the day's last hour, less the last one in the hour
+      -- before the day): the day's counter at its end, as the brand counts it (SOLAR-790 plan 2)
       left join lateral (
-        select f.batt_chg_today_kwh as c, f.batt_dischg_today_kwh as d from public.readings_5m f
-         where t.c is null and p_to is not null and f.plant_id = p_plant and f.sn = inv.sn and f.ts >= p_from and f.ts < p_to
-           and f.batt_chg_today_kwh is not null and f.batt_dischg_today_kwh is not null
-         order by f.ts desc limit 1) t5 on true
+        select round((z.lc::float8 - y.lc::float8)::numeric, 1)::float8 as c, round((z.lx::float8 - y.lx::float8)::numeric, 1)::float8 as d
+          from (select b.batt_chg_total as lc, b.batt_dis_total as lx from plants.inverter_5m b
+                 where t.c is null and p_to is not null and b.plant_id = p_plant and b.sn = inv.sn
+                   and b.ts >= p_to - 3600 and b.ts < p_to and b.batt_chg_total is not null and b.batt_dis_total is not null
+                 order by b.ts desc limit 1) z,
+               (select b.batt_chg_total as lc, b.batt_dis_total as lx from plants.inverter_5m b
+                 where t.c is null and p_to is not null and b.plant_id = p_plant and b.sn = inv.sn
+                   and b.ts >= p_from - 3600 and b.ts < p_from and b.batt_chg_total is not null and b.batt_dis_total is not null
+                 order by b.ts desc limit 1) y
+         where z.lc >= y.lc and z.lx >= y.lx) t5 on true
       -- the newest row: today's (the usual case opens today's rows only), else however old, asked
       -- only when today has none
       left join lateral (
@@ -48,13 +56,12 @@ begin
           from public.readings r
          where p_to is null and l.pv is null and r.sn = inv.sn and r.plant_id = p_plant and r.pv_total_kwh is not null and r.ts < p_from
          order by r.ts desc limit 1) o on true
-      -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
-      -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
+      -- past the 8 days of minutes, its newest block with the counters (SOLAR-790 plan 2)
       left join lateral (
-        select r.pv_total_kwh as pv, r.load_total_kwh as ld, r.grid_import_total_kwh as imp, r.grid_export_total_kwh as ex,
-               r.batt_chg_total_kwh as lc, r.batt_dischg_total_kwh as lx
-          from public.readings_5m r
-         where p_to is null and l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total_kwh is not null
+        select r.pv_total as pv, r.load_total as ld, r.grid_in_total as imp, r.grid_out_total as ex,
+               r.batt_chg_total as lc, r.batt_dis_total as lx
+          from plants.inverter_5m r
+         where p_to is null and l.pv is null and o.pv is null and r.plant_id = p_plant and r.sn = inv.sn and r.pv_total is not null
          order by r.ts desc limit 1) f on true
   ),
   -- each figure only when every inverter has it: a partial sum is worse than the brand's rows

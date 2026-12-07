@@ -15,9 +15,8 @@ $$;
 -- every row of a plant, in the tables the run clears
 create function pg_temp.left_rows(p bigint) returns bigint language sql as $$
   select (select count(*) from public.readings where plant_id = p) + (select count(*) from public.strings where plant_id = p)
-       + (select count(*) from public.readings_5m where plant_id = p) + (select count(*) from public.strings_5m where plant_id = p)
-       + (select count(*) from public.agg_minute where plant_id = p) + (select count(*) from public.agg_5m where plant_id = p)
-       + (select count(*) from public.inverter_history where plant_id = p) + (select count(*) from public.inverter_history_5m where plant_id = p)
+       + (select count(*) from plants.inverter_5m where plant_id = p) + (select count(*) from plants.string_5m where plant_id = p)
+       + (select count(*) from public.inverter_history where plant_id = p)
        + (select count(*) from public.plant_energy where plant_id = p) + (select count(*) from private.gaps where plant_id = p)
 $$;
 -- n minutes of rows for a plant, ending an hour ago (inside today's raw partitions)
@@ -27,12 +26,9 @@ begin
   perform set_config('billing.guarded', 'on', false);
   insert into public.readings (plant_id, sn, ts) select p, 'sn' || p, t0 + i * 60 from generate_series(1, n) i;
   insert into public.strings (plant_id, sn, no, ts) select p, 'sn' || p, k, t0 + i * 60 from generate_series(1, n) i, generate_series(1, 2) k;
-  insert into public.agg_minute (plant_id, ts) select p, t0 + i * 60 from generate_series(1, n) i;
   insert into public.inverter_history (plant_id, sn, ts) select p, 'sn' || p, t0 + i * 60 from generate_series(1, n) i;
-  insert into public.readings_5m (plant_id, sn, ts) select p, 'sn' || p, t0 + i * 300 from generate_series(1, n / 5) i;
-  insert into public.strings_5m (plant_id, sn, no, ts) select p, 'sn' || p, 1, t0 + i * 300 from generate_series(1, n / 5) i;
-  insert into public.agg_5m (plant_id, ts, n, n_poller) select p, t0 + i * 300, 5, 5 from generate_series(1, n / 5) i;
-  insert into public.inverter_history_5m (plant_id, sn, ts, n) select p, 'sn' || p, t0 + i * 300, 5 from generate_series(1, n / 5) i;
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s) select p, t0 + i * 300, 'sn' || p, 300, 300 from generate_series(1, n / 5) i;
+  insert into plants.string_5m (plant_id, ts, sn, no, covered_s) select p, t0 + i * 300, 'sn' || p, 1, 300 from generate_series(1, n / 5) i;
   insert into public.plant_energy (plant_id, bucket, period) values (p, 'day', current_date);
   insert into private.gaps (plant_id, from_ts, to_ts) values (p, t0, t0 + 60);
   perform set_config('billing.guarded', 'off', false);
@@ -41,9 +37,8 @@ create function pg_temp.clear() returns void language plpgsql as $$
 declare p bigint; t text;
 begin
   for p in select x from generate_series(990659001, 990659009) x loop
-    foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'public.inverter_history', 'public.readings_5m',
-                             'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy',
-                             'private.gaps', 'plants.day_energy'] loop
+    foreach t in array array['public.readings', 'public.strings', 'public.inverter_history', 'plants.inverter_5m',
+                             'plants.string_5m', 'public.plant_energy', 'private.gaps', 'plants.day_energy'] loop
       execute format('delete from %s where plant_id = $1', t) using p;
     end loop;
   end loop;
@@ -59,11 +54,11 @@ insert into private.history_delete_queue (plant_id) values (990659001);
 call private.history_delete_run(interval '45 seconds', 7);
 select pg_temp.ok('D1 listed plant: every row gone', pg_temp.left_rows(990659001) = 0, pg_temp.left_rows(990659001)::text);
 select pg_temp.ok('D1 ... off the list', not private.history_deleting(990659001));
-select pg_temp.ok('D1 other plant untouched', pg_temp.left_rows(990659002) = 10 + 20 + 10 + 10 + 4 * 2 + 2,
+select pg_temp.ok('D1 other plant untouched', pg_temp.left_rows(990659002) = 10 + 20 + 10 + 2 * 2 + 2,
                   pg_temp.left_rows(990659002)::text);
 select pg_temp.ok('D1 one log row, caller worker, counts of what went',
   (select count(*) = 1 and min(caller) = 'worker' and min((counts->>'readings')::int) = 40
-          and min((counts->>'strings')::int) = 80 and min((counts->>'agg_5m')::int) = 8
+          and min((counts->>'strings')::int) = 80 and min((counts->>'inverter_5m')::int) = 8
      from private.history_delete_log where plant_id = 990659001),
   (select string_agg(caller || ' ' || counts::text, '; ') from private.history_delete_log where plant_id = 990659001));
 

@@ -141,9 +141,8 @@ const races = [
       do $$ begin
         if not exists (select 1 from public.readings where plant_id = ${P2} and sn = 'LOCK771' and ts = extract(epoch from date_trunc('minute', now()))::bigint)
         then raise exception 'the minute was not saved'; end if;
-        -- SOLAR-790 plan 3b: no plant minute row any more
-        if exists (select 1 from public.agg_minute where plant_id = ${P2} and ts = extract(epoch from date_trunc('minute', now()))::bigint)
-        then raise exception 'agg_minute was written'; end if;
+        -- SOLAR-790 plan 3b: no plant minute row any more (plan 2: its table is gone)
+        if to_regclass('public.agg_minute') is not null then raise exception 'agg_minute is back'; end if;
         if (select due_at > now() from plants.now where plant = ${P2}) then raise exception 'the plant was not marked due'; end if;
       end $$;`),
     second: tx(`select 1;`) },

@@ -52,12 +52,8 @@ begin
     perform set_config('billing.guarded', 'on', false);
     insert into public.readings (plant_id, sn, ts) select p, s, t0 + i * 60 from generate_series(1, 5) i;
     insert into public.strings (plant_id, sn, no, ts) select p, s, 1, t0 + i * 60 from generate_series(1, 5) i;
-    insert into public.agg_minute (plant_id, ts) select p, t0 + i * 60 from generate_series(1, 5) i;
     insert into public.inverter_history (plant_id, sn, ts) values (p, s, t0);
-    insert into public.readings_5m (plant_id, sn, ts) values (p, s, t0);
-    insert into public.strings_5m (plant_id, sn, no, ts) values (p, s, 1, t0);
-    insert into public.agg_5m (plant_id, ts, n, n_poller) values (p, t0, 5, 5);
-    insert into public.inverter_history_5m (plant_id, sn, ts, n) values (p, s, t0, 5);
+    insert into plants.string_5m (plant_id, ts, sn, no, covered_s) values (p, t0, s, 1, 300) on conflict do nothing;
     insert into public.plant_energy (plant_id, bucket, period) values (p, 'day', current_date - 2);
     insert into private.gaps (plant_id, from_ts, to_ts) values (p, t0, t0 + 60);
     insert into plants.day_energy select r.* from plants.day_figures(p, current_date - 1) r on conflict do nothing;

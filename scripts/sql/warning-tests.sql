@@ -157,7 +157,6 @@ do $$ begin
   perform pg_temp.r(9002, 7, 'M', 240.0); perform pg_temp.r(9002, 7, 'S', 240.1, -100); perform pg_temp.step(7);
   perform pg_temp.r(9002, 8, 'M', 0.0); perform pg_temp.r(9002, 8, 'S', 0.0, -100);
   perform pg_temp.r(9002, 9, 'M', 240.0); perform pg_temp.r(9002, 9, 'S', 240.1, -100);
-  insert into public.agg_minute (plant_id, ts) values (pg_temp.pid(9002), pg_temp.t(8)), (pg_temp.pid(9002), pg_temp.t(9));
   perform public.alerts_now(pg_temp.t(9), array[pg_temp.pid(9002)]);
 end $$;
 select pg_temp.eq('grid: a minute never stepped is stepped before the next: its outage sends Grid off and back',

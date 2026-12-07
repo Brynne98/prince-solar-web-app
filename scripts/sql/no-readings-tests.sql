@@ -40,7 +40,6 @@ create function pg_temp.st(plant_new int, m_new int, s_new int, stepped int, out
 begin
   update private.plant_alert_state set stale = false, stale_key = null, started_at = null where plant_id <> pg_temp.pid();
   update plants.brand_state set down = false, up_at = null, clear_since = null;
-  delete from public.agg_minute where plant_id = pg_temp.pid();
   delete from public.email_queue where plant_id = pg_temp.pid();
   delete from public.readings where plant_id = pg_temp.pid();
   delete from plants.now where plant = pg_temp.pid();
@@ -65,8 +64,7 @@ create function pg_temp.save(p_ts bigint, p_new boolean default true, p_sn text 
   insert into public.readings (plant_id, sn, ts, carried, device_time, status, pv_w, load_w, grid_w, batt_w, batt_soc, grid_volt_v)
   values (pg_temp.pid(), pg_temp.sn(p_sn), p_ts, not p_new,
           to_char(to_timestamp(case when p_new then p_ts - 5 else p_ts - 86400 end) at time zone 'Africa/Johannesburg', 'YYYY-MM-DD HH24:MI:SS'),
-          '1', 0, 500, 0, 0, 80, 230);
-  insert into public.agg_minute (plant_id, ts) values (pg_temp.pid(), p_ts) on conflict do nothing
+          '1', 0, 500, 0, 0, 80, 230)
 $$;
 
 -- 1. A short gap at the sweep, the old rule's false one: 3 minutes

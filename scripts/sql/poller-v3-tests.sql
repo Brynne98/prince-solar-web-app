@@ -418,8 +418,8 @@ select pg_temp.run_v2() as res_b \gset
 select pg_temp.eq('S1 this minute: the later login''s row', (select pv_w from public.readings where sn = 'S1' and ts = (select ts from k)), 150::float8);
 select pg_temp.eq('S1 a minute back: the stored row stays', (select pv_w from public.readings where sn = 'S1' and ts = (select ts - 60 from k)), 111::float8);
 select pg_temp.eq('S1 two minutes back: the first login''s row', (select pv_w from public.readings where sn = 'S1' and ts = (select ts - 120 from k)), 2::float8);
--- SOLAR-790 plan 3b: the plant minutes sent (p_agg) are not written
-select pg_temp.ok('no plant minutes written', not exists (select 1 from public.agg_minute where plant_id between 973000001 and 973000099 and ts = (select ts from k)));
+-- SOLAR-790 plan 3b: the plant minutes sent (p_agg) are not written; plan 2: their table is gone
+select pg_temp.ok('no plant minutes table', to_regclass('public.agg_minute') is null);
 select pg_temp.eq('strings kept: S1 inputs 1, 3, 4, 5 (2 never used)',
   (select array_agg(no order by no) from public.strings where sn = 'S1' and ts = (select ts from k)), '{1,3,4,5}'::int[]);
 select pg_temp.eq('S1 input 6 two minutes back: the live row', (select volt_v from public.strings where sn = 'S1' and no = 6 and ts = (select ts - 120 from k)), 9::float8);
@@ -431,7 +431,6 @@ select pg_temp.eq('meta: last alias, last ord sent', (select (alias, ord, status
 select pg_temp.eq('inverters: the last login''s', (select account_id from private.inverters where sn = 'S1'), '00000000-0000-4000-8000-000000000004'::uuid);
 select pg_temp.ok('no rows for refused plants',
   not exists (select 1 from public.readings where plant_id in (973000004, 973000005, 973000007))
-  and not exists (select 1 from public.agg_minute where plant_id in (973000004, 973000005, 973000007))
   and not exists (select 1 from private.meta where sn = 'S7'));
 select pg_temp.eq('refused lists', (select jsonb_agg(e->'refused') from jsonb_array_elements(:'res_b'::jsonb) e),
                   '[[973000007, 973000099], [], [973000004], [], [973000005], [973000001]]'::jsonb);
@@ -505,8 +504,7 @@ select pg_temp.eq('route carries the week''s end',
 select pg_temp.ok('no route after the week ends',
   not exists (select 1 from public.poll_routes(array(select generate_series(0, 59)), now() + interval '91 seconds') where plant_id = 973000006));
 select pg_temp.ok('nothing written for it',
-  not exists (select 1 from public.readings where plant_id = 973000006)
-  and not exists (select 1 from public.agg_minute where plant_id = 973000006));
+  not exists (select 1 from public.readings where plant_id = 973000006));
 select pg_temp.eq('poll_commit_v2 refuses it too',
   public.poll_commit_v2(jsonb_build_object('973000006', (select version from plants.plants where id = 973000006)),
     '00000000-0000-4000-8000-000000000006', (select ts from k) + 120, null, null,

@@ -16,7 +16,7 @@ import { psql } from './local-db.mjs';
 const Q = 1000000079300, TZ = 'Africa/Johannesburg';
 const sql = (q) => psql(q, ['-At']);
 const clean = () => {
-  const r = sql(`set session_replication_role = replica; delete from public.agg_minute where plant_id = ${Q};
+  const r = sql(`set session_replication_role = replica; 
     delete from plants.day_energy where plant_id = ${Q}; delete from public.plant_config where plant_id = ${Q};
     delete from plants.plants where id = ${Q}; delete from private.inverters where plant_id = ${Q};`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
@@ -36,10 +36,7 @@ must(sql(`set session_replication_role = replica;
   insert into plants.day_energy (plant_id, day, pv, load, imp, exp, chg, dischg, pv_home, pv_batt, pv_grid, batt_home, batt_grid, grid_home, grid_batt, measured, final, has_batt, has_grid)
   select ${Q}, d, 20 + (d - '2025-01-01'::date) % 7, 18 + (d - '2025-01-01'::date) % 5 * 0.37, 2 + (d - '2025-01-01'::date) % 3 * 0.41, 0, 5, 5,
          10, 5, 0, 5, 0, 2, 0, true, true, true, true
-    from (select g::date as d from generate_series('2025-01-01'::date, '2026-12-04'::date, '1 day') g) x;
-  -- the week's matching day (Sat 28 Nov) to 13:00 in minute rows, big numbers: never read
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w, source)
-  select ${Q}, public.day_start_epoch_tz('2026-11-28', '${TZ}') + m * 60, 50000, 1000, 0, 0, 'invhistory' from generate_series(0, 780) m;`), 'rows');
+    from (select g::date as d from generate_series('2025-01-01'::date, '2026-12-04'::date, '1 day') g) x;`), 'rows');
 
 // 1. app = emails' function on the spans, to the period before's last day
 const day = '2026-12-05';
@@ -109,9 +106,7 @@ same('year', '2028-03-01', '2027-02-28', ['2028-01-01', '2028-02-29', '2027-01-0
 // 6. today at 00:03: yesterday has rows only from 18:00, so its slice so far is empty -> none, not a
 //    comparison against 0 (Sol, follow-up review)
 must(sql(`set session_replication_role = replica;
-  insert into private.inverters (sn, plant_id) values ('t793s', ${Q});
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w, batt_w, source)
-  select ${Q}, public.day_start_epoch_tz('2026-12-04', '${TZ}') + 18 * 3600 + m * 60, 0, 900, 900, 0, 'invhistory' from generate_series(0, 59) m;`), 'evening rows');
+  insert into private.inverters (sn, plant_id) values ('t793s', ${Q});`), 'evening rows');
 const t6 = j(`select plants.now_figures(${Q}, ('2026-12-05 00:03'::timestamp at time zone '${TZ}'), plants.now_base(${Q}, '2026-12-05'), '{"pv": 0.1, "load": 0.1, "imp": 0.1}'::jsonb, null, null)->'trends'->'today'`, 'today 00:03');
 check(t6?.none === true, `today at 00:03, yesterday's slice empty -> none (${JSON.stringify(t6)})`);
 

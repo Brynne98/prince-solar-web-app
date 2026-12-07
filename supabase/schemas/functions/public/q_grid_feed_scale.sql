@@ -25,10 +25,9 @@ begin
              (select r.grid_import_total_kwh from public.readings r
                where r.sn = inv.sn and r.plant_id = p_plant and r.grid_import_total_kwh is not null
                order by r.ts desc limit 1),
-             -- past the 8 days of minutes, its newest 5-minute row with a counter: newest wins, as in the raw
-             -- rows (a 5-minute row keeps a 0 only when its counter read nothing else there; SOLAR-790 step 4)
-             (select r.grid_import_total_kwh from public.readings_5m r
-               where r.plant_id = p_plant and r.sn = inv.sn and r.grid_import_total_kwh is not null
+             -- past the 8 days of minutes, its newest block with a counter (SOLAR-790 plan 2)
+             (select r.grid_in_total from plants.inverter_5m r
+               where r.plant_id = p_plant and r.sn = inv.sn and r.grid_in_total is not null
                order by r.ts desc limit 1)) as imp
       from inv
   ),
@@ -42,8 +41,10 @@ begin
                    and (select r.ts from public.readings r where r.plant_id = p_plant
                          and r.ts < extract(epoch from now())::bigint - 2 * 86400
                          order by r.plant_id, r.ts desc limit 1) is null
-                   -- a plant back after 8+ silent days has its old readings as 5-minute rows only
-                   and not exists (select 1 from public.readings_5m f where f.plant_id = p_plant) then null
+                   -- a plant back after 8+ silent days has its old readings in its blocks only: a block
+                   -- read live over 2 days old (history's blocks are no reading of ours; SOLAR-790 plan 2)
+                   and not exists (select 1 from plants.inverter_5m f where f.plant_id = p_plant and f.live_s > 0
+                                      and f.ts < extract(epoch from now())::bigint - 2 * 86400) then null
               when ct > 0 then seen::double precision / ct
               when seen < inv then null   -- the unread one may hold the CT
               else 1 end

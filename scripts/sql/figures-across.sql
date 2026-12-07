@@ -25,7 +25,7 @@ create function pg_temp.minutes(p bigint, k int, d date, outage boolean) returns
 declare lo bigint := public.day_start_epoch_tz(d, plants.tz(p));
 begin
   set local session_replication_role = replica;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   select p, lo + m * 60, w.pv, 500, w.batt, 500 - w.pv - w.batt, 60, 'poller'
     from generate_series(0, 1439) m
     -- SOLAR-840: on D-1 the last solar minute is 760 W, so the day's solar is 4.346 kWh: to 0.01 it
@@ -36,7 +36,7 @@ begin
   insert into public.readings (plant_id, sn, ts, device_time, status, grid_volt_v, pv_w, load_w, grid_w, batt_w, batt_soc, carried)
   select p, 'A' || p || '-' || g, a.ts, to_char(to_timestamp(a.ts) at time zone plants.tz(p), 'YYYY-MM-DD HH24:MI:SS'), 1,
          case when a.batt_w > 0 then 0 else 231 end, a.pv_w / k, a.load_w / k, a.grid_w / k, a.batt_w / k, 60, false
-    from public.agg_minute a, generate_series(1, k) g
+    from pg_temp.fix_minute a, generate_series(1, k) g
    where a.plant_id = p and a.ts >= lo and a.ts < lo + 86400
   on conflict do nothing;
   set local session_replication_role = origin;

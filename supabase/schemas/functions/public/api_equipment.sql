@@ -20,7 +20,7 @@ declare
   v_from  bigint;  -- the inverter list's window: the 2-day floor, or v_ts's day if older
   v_glo   bigint;  -- start of the plant's local today: a counter from before it is not today's (D1)
   v_out   jsonb;
-  v_5m    boolean := false;  -- no raw minute left (silent past 8 days): the newest 5-minute rows (SOLAR-790 step 4)
+  v_5m    boolean := false;  -- no raw minute left (silent past 8 days): the newest blocks (SOLAR-790 step 4, plan 2)
 begin
   select max(ts) into v_ts from public.readings where plant_id = v_plant and ts > v_floor;
   if v_ts is null then
@@ -28,8 +28,9 @@ begin
     select max(ts) into v_ts from public.readings where plant_id = v_plant;
   end if;
   if v_ts is null then
-    -- past the 8 days of raw minutes: each inverter's newest 5-minute row and its strings, the slot's time
-    select max(f.ts) into v_ts from public.readings_5m f where f.plant_id = v_plant;
+    -- past the 8 days of raw minutes: each inverter's newest block read live and its strings, the block's
+    -- time (SOLAR-790 plan 2: plants.inverter_5m, plants.string_5m)
+    select max(f.ts) into v_ts from plants.inverter_5m f where f.plant_id = v_plant and f.sn <> '' and f.live_s > 0;
     v_5m := v_ts is not null;
   end if;
   v_lo := public.day_start_epoch_tz((to_timestamp(v_ts) at time zone public.plant_tz(v_plant))::date, public.plant_tz(v_plant));
@@ -56,23 +57,26 @@ begin
                             where not v_5m and rd.sn = i.sn and rd.plant_id = v_plant and rd.ts >= v_from and rd.ts <= v_ts
                             order by rd.ts desc limit 1)
                           union all
-                          -- the same figures from the 5-minute row: averages, the last status and relay, the day and
-                          -- lifetime counters as rolled up (newest row wins)
-                          (select f.sn, f.ts, f.status_last, f.pv_w_avg, f.pv_today_kwh, f.pv_total_kwh, f.batt_w_avg, f.batt_soc_avg,
-                                  f.batt_voltage_v_avg, f.batt_current_a_avg, f.batt_temp_c_avg,
-                                  f.batt_chg_today_kwh, f.batt_dischg_today_kwh, f.batt_chg_total_kwh, f.batt_dischg_total_kwh,
-                                  f.batt2_soc_avg, f.batt2_voltage_v_avg, f.batt2_current_a_avg, f.batt2_power_w_avg, f.batt2_temp_c_avg,
-                                  f.grid_w_avg, f.grid_import_today_kwh, f.grid_export_today_kwh, f.grid_import_total_kwh, f.grid_export_total_kwh,
-                                  (f.grid_freq_hz_min + f.grid_freq_hz_max) / 2, f.grid_pf_avg, f.grid_volt_v_avg, f.grid_volt_l2_v_avg,
-                                  f.grid_volt_l3_v_avg, f.relay_last,
-                                  f.load_w_avg, f.load_today_kwh, f.load_total_kwh, (f.load_freq_hz_min + f.load_freq_hz_max) / 2,
-                                  f.output_w_avg, f.output_volt_v_avg, f.output_volt_l2_v_avg, f.output_volt_l3_v_avg,
-                                  (f.output_freq_hz_min + f.output_freq_hz_max) / 2, null::text, true
-                             from public.readings_5m f
-                            -- any age, so an inverter silent a day before the rest is still listed; a row of
-                            -- carried minutes only is no new reading
+                          -- the same figures from the block: its average watts over the seconds it covers, the
+                          -- battery's last charge, the volts' and hertz' mid-range, the lifetime counters at its
+                          -- last live reading; what a block does not keep (status, relay, phases L2/L3, day
+                          -- counters, the second bank) is none
+                          (select f.sn, f.ts, null::integer, f.pv_wh * 3600 / nullif(f.covered_s, 0), null::float8, f.pv_total,
+                                  (f.batt_pos_wh - f.batt_neg_wh) * 3600 / nullif(f.covered_s, 0), f.soc_last,
+                                  f.batt_v_avg, null::float8, f.batt_c_max,
+                                  null::float8, null::float8, f.batt_chg_total, f.batt_dis_total,
+                                  null::float8, null::float8, null::float8, null::float8, null::float8,
+                                  (f.grid_pos_wh - f.grid_neg_wh) * 3600 / nullif(f.covered_s, 0), null::float8, null::float8, f.grid_in_total, f.grid_out_total,
+                                  (f.grid_hz_min + f.grid_hz_max) / 2, null::float8, f.grid_v_avg, null::float8,
+                                  null::float8, null::text,
+                                  f.load_wh * 3600 / nullif(f.covered_s, 0), null::float8, f.load_total, null::float8,
+                                  null::float8, (f.out_v_min + f.out_v_max) / 2, null::float8, null::float8,
+                                  (f.out_hz_min + f.out_hz_max) / 2, null::text, true
+                             from plants.inverter_5m f
+                            -- any age, so an inverter silent a day before the rest is still listed; a block
+                            -- with no live reading (the brand's history only) is no new reading
                             where v_5m and f.sn = i.sn and f.plant_id = v_plant and f.ts <= v_ts
-                              and f.n > coalesce(f.n_carried, 0)
+                              and f.live_s > 0
                             order by f.ts desc limit 1)) x
      where i.plant_id = v_plant
   ),
@@ -94,19 +98,16 @@ begin
      where s.ts >= v_from and s.ts <= v_ts
      group by s.sn
   ),
-  -- a 5-minute row's strings: the inverter's newest strings slot at or before it, at most 15 min
-  -- older (the longest upload hold), their averages. One probe per string number: the key is
-  -- (plant_id, sn, no, ts), so a lookup without the number would read the inverter's whole history
+  -- a block's strings: the inverter's newest string blocks at or before it, at most 15 min older (the
+  -- longest upload hold): their average watts over the seconds covered, average volts, and amps from the
+  -- two (a block keeps no amps; SOLAR-790 plan 2: plants.string_5m)
   st5 as (
-    select y.sn, jsonb_agg(jsonb_build_object('id', null, 'no', y.no, 'power', y.power_w_avg, 'voltage', y.volt_v_avg,
-             'current', y.current_a_avg, 'today', null) order by y.no) as strings
-      from (select r.sn, g.no, x.ts, x.power_w_avg, x.volt_v_avg, x.current_a_avg, max(x.ts) over (partition by r.sn) as top
-              from r left join plants.meta_info m on m.sn = r.sn
-              cross join lateral generate_series(1, greatest(coalesce(m.string_slots, 0), 32)) g(no)
-              cross join lateral (select f.ts, f.power_w_avg, f.volt_v_avg, f.current_a_avg from public.strings_5m f
-                                   where f.plant_id = v_plant and f.sn = r.sn and f.no = g.no
-                                     and f.ts <= r.ts and f.ts >= r.ts - 900
-                                   order by f.ts desc limit 1) x
+    select y.sn, jsonb_agg(jsonb_build_object('id', null, 'no', y.no, 'power', y.w, 'voltage', y.v,
+             'current', y.w / nullif(y.v, 0), 'today', null) order by y.no) as strings
+      from (select r.sn, f.no, f.ts, f.wh * 3600 / nullif(f.covered_s, 0) as w, f.volt_avg as v,
+                   max(f.ts) over (partition by r.sn) as top
+              from r join plants.string_5m f on f.plant_id = v_plant and f.sn = r.sn
+                                            and f.ts <= r.ts and f.ts >= r.ts - 900
              where r.from5) y
      where y.ts = y.top
      group by y.sn

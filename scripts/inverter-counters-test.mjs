@@ -17,7 +17,7 @@ const sql = (q) => psql(q, ['-At']);
 const made = [];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
-    delete from public.readings where plant_id in (${P}, ${P2}); delete from public.agg_minute where plant_id = ${P2}; delete from plants.feed_minute where plant_id = ${P2}; delete from plants.inverter_5m where plant_id in (${P}, ${P2}); delete from plants.plant_5m where plant_id in (${P}, ${P2}); delete from private.inverters where plant_id in (${P}, ${P2}); delete from public.plant_config where plant_id in (${P}, ${P2});
+    delete from public.readings where plant_id in (${P}, ${P2}); delete from plants.feed_minute where plant_id = ${P2}; delete from plants.inverter_5m where plant_id in (${P}, ${P2}); delete from plants.plant_5m where plant_id in (${P}, ${P2}); delete from private.inverters where plant_id in (${P}, ${P2}); delete from public.plant_config where plant_id in (${P}, ${P2});
     ${made.map((k) => `drop table if exists public.${k};`).join(' ')}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 };

@@ -8,6 +8,11 @@ set client_min_messages = notice;
 set local track_functions = 'all';   -- SOLAR-716 counts the grid reads of a build
 
 create temp table t_results (n serial, label text, pass boolean, detail text);
+-- the fixtures' plant minutes (the app's own table, public.agg_minute, is gone: SOLAR-790 plan 2); a
+-- trigger below makes their blocks
+create temp table fix_minute (plant_id bigint not null, ts bigint not null, pv_w double precision, load_w double precision,
+  batt_w double precision, grid_w double precision, soc double precision, source text, batt_calc boolean,
+  primary key (plant_id, ts));
 create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)
 returns void language sql as $$
   insert into t_results (label, pass, detail) values (p_label, coalesce(p_cond, false), p_detail)
@@ -81,15 +86,15 @@ create function pg_temp.rl(p bigint, sn text, ts bigint, dev bigint, pv double p
 create function pg_temp.am(p bigint, ts bigint, pv double precision, load double precision, grid double precision,
                            batt double precision default 0, soc double precision default 50, src text default null)
 returns void language sql as $$
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   values (p, ts, pv, load, batt, grid, soc, src) on conflict do nothing $$;
 -- SOLAR-790: the figures read the 5-minute blocks (plants.block_sums), while these fixtures write
--- plant minutes (public.agg_minute). Inside the test's transaction (rolled back with it), each minute
+-- plant minutes (pg_temp.fix_minute). Inside the test's transaction (rolled back with it), each minute
 -- written, changed or removed makes its block as the plant feed's minutes do (plants.minute_blocks).
 -- the fixtures' minutes as blocks stored summed (as converted history: they stand for their whole
 -- minutes, not rest blocks, SOLAR-811), as plants.minute_blocks made them before
 create function pg_temp.summed_blocks(p_plant bigint, p_from bigint, p_to bigint) returns integer language plpgsql as $f$
--- SOLAR-790: plant minutes the brand gives only summed (the plant feed's refill in public.agg_minute)
+-- SOLAR-790: plant minutes the brand gives only summed (the plant feed's refill in pg_temp.fix_minute)
 -- as blocks of history stored summed (sn = '') and the plant's grid (plants.plant_5m), for each
 -- 5-minute block [p_from, p_to) touches that the inverters' own blocks do not all cover as fully
 -- (those are plants.blocks_build's, and win). As 2b converted the old tables: covered = the minutes,
@@ -113,7 +118,7 @@ begin
            sum(greatest(x.grid_w, 0)) / 60.0 as gpos, sum(greatest(-x.grid_w, 0)) / 60.0 as gneg,
            sum(greatest(x.batt_w, 0)) / 60.0 as bpos, sum(greatest(-x.batt_w, 0)) / 60.0 as bneg,
            (array_agg(x.soc order by x.ts desc) filter (where x.soc is not null))[1] as soc
-      from public.agg_minute x
+      from pg_temp.fix_minute x
      where x.plant_id = p_plant and x.ts >= a and x.ts < z and x.source is distinct from 'poller_partial'
        and (x.pv_w is not null or x.load_w is not null or x.grid_w is not null or x.batt_w is not null)
      group by 1),
@@ -173,10 +178,10 @@ begin
   end if;
   return null;
 end $$;
-create trigger t_minute_blocks after insert or update or delete on public.agg_minute
+create trigger t_minute_blocks after insert or update or delete on pg_temp.fix_minute
   for each row execute function pg_temp.minute_blocks();
 -- the fixtures write past the triggers (session_replication_role = replica): this one still runs
-alter table public.agg_minute enable always trigger t_minute_blocks;
+alter table pg_temp.fix_minute enable always trigger t_minute_blocks;
 -- a build at the test's moment; the triggers' own builds ran at the real clock, later than noon,
 -- and a build never overwrites a later one, so theirs are set back first
 -- the day rows (plants.day_energy) of every brand day row a test wrote, as the day job builds them
@@ -373,7 +378,7 @@ begin
   -- the alert step's minute uses the one rule: an undated 0 V says nothing
   perform pg_temp.inv(p, 'E3');
   perform pg_temp.rd(p, 'E3', t, null, 0);
-  insert into public.agg_minute (plant_id, ts, pv_w) values (p, t, 0);
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w) values (p, t, 0);
   r := public.email_poll_step(t, '[]', array[p]);
   perform pg_temp.ok('G4 the alert step reads the one grid rule (undated 0 V: unknown)',
     (select s.grid_run_on from private.plant_alert_state s where s.plant_id = p) is null, r::text);
@@ -682,14 +687,14 @@ begin
   y := d0 - 86400;
   perform pg_temp.inv(p, 'T1');
   -- yesterday morning: 80% of the minutes up to noon (the blocks cover 4 of each 5, SOLAR-790)
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 <> 0;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1500, 500, 0 from generate_series(d0, d0 + 43200, 60) m;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D4 under 90% of yesterday''s minutes: No data for yesterday', (s->'figures'->'today'->'trend'->>'none')::boolean, s->'figures'->'today'->>'trend');
   -- the missing fifth filled: 100%
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m where (m - y) / 60 % 5 = 0;
   update plants.now set trends_at = null where plant = p;
   s := pg_temp.st(p, t);
@@ -708,7 +713,7 @@ begin
       = (s->'figures'->'today'->'trend'->'pv'->>'delta')::numeric
     and (s->'figures'->'today'->'trend'->>'cut')::bigint = y + 43800, s->'figures'->>'today');
   -- 200% or more: kWh
-  update public.agg_minute set pv_w = 4000 where plant_id = p and ts >= d0;
+  update pg_temp.fix_minute set pv_w = 4000 where plant_id = p and ts >= d0;
   -- today's part of a trend is the cards' today (SOLAR-715), summed again as a refill would
   update plants.now set trends_at = null, sums = null where plant = p;
   s := pg_temp.st(p, t);
@@ -722,7 +727,7 @@ do $$
 declare p bigint := pg_temp.plant('990729002'); t bigint := pg_temp.noon(); d0 bigint := (select d0 from tz); s jsonb;
 begin
   perform pg_temp.inv(p, 'R2');
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 1000, 49 from generate_series(t - 3600, t - 60, 60) m;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('SOLAR-729 today''s independence from the kWh as sent', (s->'figures'->'today'->>'imp')::numeric = 0.049
@@ -735,7 +740,7 @@ do $$
 declare p bigint := pg_temp.plant('990715009'); t bigint := pg_temp.noon(); s jsonb;
 begin
   perform pg_temp.inv(p, 'N1');
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, -500, 0 from generate_series(t - 3600, t - 60, 60) m;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('SOLAR-715 a negative home use reads 0 in the answer', (s->'figures'->'today'->>'load')::numeric = 0
@@ -761,10 +766,10 @@ begin
   perform pg_temp.inv(p, 'R1');
   insert into public.readings (plant_id, sn, ts, device_time, status)
   select p, 'R1', m, pg_temp.dt(m), 1 from generate_series(y, y + 43200, 60) m;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 500, 0 from generate_series(y, y + 43200, 60) m;
   -- today: 150 W from the grid for 12 minutes, 0.03 kWh
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 1000, 500, case when m < d0 + 720 then 150 else 0 end from generate_series(d0, d0 + 43200, 60) m;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('SOLAR-729 Imported 0.0 kWh is Independence 100%', (s->'figures'->'today'->>'imp')::numeric < 0.05
@@ -912,7 +917,7 @@ begin
   perform pg_temp.inv(p, 'S754');
   insert into public.readings (plant_id, sn, ts, device_time, status)
   select p, 'S754', m, pg_temp.dt(m), 1 from generate_series((select d0 from tz) - 86400, (select d0 from tz) - 86400 + 43200, 60) m;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, grid_w)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, grid_w)
   select p, m, 5000, 37300.0 / 12.0166667, 0 from generate_series((select d0 from tz) - 86400, (select d0 from tz) - 86400 + 43200, 60) m
   union all
   select p, m, 5000, 51300.0 / 12.0166667, 0 from generate_series((select d0 from tz), (select d0 from tz) + 43200, 60) m;
@@ -960,7 +965,7 @@ begin
     and exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = 'CB' and k.covered_s > 0));
   -- the plant feed's minutes where no inverter covers: a block stored summed; where one does: none
   set local session_replication_role = replica;
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   select p, m, 600, 300, 0, -60, 50, 'plantfeed' from generate_series(lo + 7200, lo + 7440, 60) m
   union all select p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed';
   set local session_replication_role = origin;
@@ -1051,7 +1056,7 @@ begin
     exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
     and exists (select 1 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 3600 and g.bought_wh = 10));
   -- a feed minute there, then the builder again: still the summed block's
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed');
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed');
   perform plants.minute_blocks(p, lo + 3660, lo + 3661);
   perform plants.blocks_build(p, lo + 3600, lo + 3900);
   perform pg_temp.ok('SOLAR-790 ... after a feed minute and a rebuild too',
@@ -1139,7 +1144,7 @@ begin
   select p, 'RA', m, 1000, 500, 100, 0 from generate_series(lo, lo + 7200, 60) m
   union all select p, 'RB', m, 1000, 500, 100, 0 from generate_series(lo + 3600, lo + 7200, 60) m;
   perform plants.blocks_build(p, lo, lo + 86400);
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source)
   select p, m, 2000, 1000, 0, 200, 50, 'plantfeed' from generate_series(lo, lo + 3540, 60) m;
   perform plants.minute_blocks(p, lo, lo + 3600);
   perform pg_temp.ok('SOLAR-790 a new plant''s import: the hour one of two inverters missed is the feed''s, 2 kW solar',
@@ -1312,7 +1317,7 @@ begin
     exists (select 1 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
     and exists (select 1 from plants.plant_5m g where g.plant_id = p and g.ts = lo + 3600 and g.bought_wh = 10));
   -- one feed minute comes in over it: the 5 minutes it holds stay
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed');
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, soc, source) values (p, lo + 3660, 600, 300, 0, 0, 50, 'plantfeed');
   perform plants.minute_blocks(p, lo + 3660, lo + 3661);
   perform pg_temp.ok('SOLAR-790 ... and a part refill of one minute over it changes nothing',
     (select k.covered_s = 300 and k.pv_wh = 200 from plants.inverter_5m k where k.plant_id = p and k.ts = lo + 3600 and k.sn = '')
@@ -1342,10 +1347,10 @@ begin
   y := d - 3; ylo := public.day_start_epoch_tz(y, zn);
   perform pg_temp.inv(p, 'FL1');
   -- 06:00 to 18:00: 1000 W solar, 600 W home, 300 W into the battery, 100 W out to the grid
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
   select p, m, 1000, 600, 300, -100, 'poller' from generate_series(ylo + 21600, ylo + 64800 - 60, 60) m;
   -- 18:00 to 22:00: the battery runs the home (500 W), the grid tops up 100 W and charges nothing
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
   select p, m, 0, 600, -500, 100, 'poller' from generate_series(ylo + 64800, ylo + 79200 - 60, 60) m;
   f := plants.day_flows_raw(p, y);
   perform pg_temp.ok('SOLAR-715 raw flows: solar to home, battery, grid; battery and grid to home',
@@ -1393,7 +1398,7 @@ begin
   perform pg_temp.ok('SOLAR-715 from 1,000 kWh the shown total is whole kWh', abs(f[1] + f[2] - 1004) < 1e-9, f::text);
   -- today: the answer carries today's flows, within today's totals
   perform pg_temp.inv(q, 'FL2');
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
   select q, m, 800, 500, 200, -100, 'poller' from generate_series(d0 + 21600, t, 60) m;
   s := pg_temp.st(q, t);
   perform pg_temp.ok('SOLAR-715 today''s flows in the answer', (s->'figures'->'today'->'flows'->>'pvHome')::numeric > 0
@@ -1428,7 +1433,7 @@ begin
   insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
   values (p, 'month', (date_trunc('month', d - 40) - interval '1 month')::date, 300, 240, 60, 0, 0, 0, now());
   -- today: 1.2 kWh solar, 0.6 home, nothing imported
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
   select p, m, 1200, 600, 0, 0, 'poller' from generate_series(t - 3600, t - 60, 60) m;
   s := pg_temp.st(p, t);
   f := s->'figures';
@@ -1520,7 +1525,7 @@ begin
   perform pg_temp.ok('SOLAR-715 a past day''s reply carries its day row', (f->'split'->'total'->>'solar')::numeric = 10
     and f->'split'->'solar'->0 = '["Home", 6]'::jsonb, f->>'split');
   perform pg_temp.ok('SOLAR-715 a report waits for yesterday''s row with its last uploads',
-    not public.day_rows_ready(q, d - 1) or not exists (select 1 from public.agg_minute a where a.plant_id = q and a.ts >= d0 - 86400 and a.ts < d0));
+    not public.day_rows_ready(q, d - 1) or not exists (select 1 from pg_temp.fix_minute a where a.plant_id = q and a.ts >= d0 - 86400 and a.ts < d0));
   perform pg_temp.ok('SOLAR-715 a finished day row is ready', public.day_rows_ready(p, d - 2));
   -- the emails' span: the same days, the same formula
   f := public.period_figures(p, d - 7, d - 1);
@@ -1536,7 +1541,7 @@ begin
   -- a fresh link: no day rows yet, the brand's month row so far; the month shows the larger of it and today
   insert into public.plant_energy (plant_id, bucket, period, pv_kwh, load_kwh, imp_kwh, exp_kwh, chg_kwh, dischg_kwh, synced_at)
   values (r, 'month', date_trunc('month', d)::date, 300, 200, 50, 0, 0, 0, now());
-  insert into public.agg_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
+  insert into pg_temp.fix_minute (plant_id, ts, pv_w, load_w, batt_w, grid_w, source)
   select r, m, 1200, 600, 0, 0, 'poller' from generate_series(t - 3600, t - 60, 60) m;
   s := pg_temp.st(r, t);
   perform pg_temp.ok('SOLAR-715 a fresh link''s month: the brand''s month row', (s->'figures'->'month'->>'pv')::numeric = 300

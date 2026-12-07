@@ -6,35 +6,7 @@ export type Database = {
   
   "public": {
           Tables: {
-            "agg_5m": {
-                  Row: {
-                    "batt_neg_w_avg": number | null,"batt_pos_w_avg": number | null,"batt_w_avg": number | null,"batt_w_max": number | null,"batt_w_min": number | null,"grid_in_w_avg": number | null,"grid_out_w_avg": number | null,"grid_w_avg": number | null,"grid_w_max": number | null,"grid_w_min": number | null,"load_w_avg": number | null,"load_w_max": number | null,"load_w_min": number | null,"n": number,"n_poller": number,"n_refill": number | null,"plant_id": number,"pv_w_avg": number | null,"pv_w_max": number | null,"pv_w_min": number | null,"refill_read": Json | null,"soc_avg": number | null,"soc_max": number | null,"soc_min": number | null,"ts": number
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "batt_neg_w_avg"?: number | null,"batt_pos_w_avg"?: number | null,"batt_w_avg"?: number | null,"batt_w_max"?: number | null,"batt_w_min"?: number | null,"grid_in_w_avg"?: number | null,"grid_out_w_avg"?: number | null,"grid_w_avg"?: number | null,"grid_w_max"?: number | null,"grid_w_min"?: number | null,"load_w_avg"?: number | null,"load_w_max"?: number | null,"load_w_min"?: number | null,"n": number,"n_poller": number,"n_refill"?: number | null,"plant_id": number,"pv_w_avg"?: number | null,"pv_w_max"?: number | null,"pv_w_min"?: number | null,"refill_read"?: Json | null,"soc_avg"?: number | null,"soc_max"?: number | null,"soc_min"?: number | null,"ts": number
-                  }
-                  Update: {
-                    "batt_neg_w_avg"?: number | null,"batt_pos_w_avg"?: number | null,"batt_w_avg"?: number | null,"batt_w_max"?: number | null,"batt_w_min"?: number | null,"grid_in_w_avg"?: number | null,"grid_out_w_avg"?: number | null,"grid_w_avg"?: number | null,"grid_w_max"?: number | null,"grid_w_min"?: number | null,"load_w_avg"?: number | null,"load_w_max"?: number | null,"load_w_min"?: number | null,"n"?: number,"n_poller"?: number,"n_refill"?: number | null,"plant_id"?: number,"pv_w_avg"?: number | null,"pv_w_max"?: number | null,"pv_w_min"?: number | null,"refill_read"?: Json | null,"soc_avg"?: number | null,"soc_max"?: number | null,"soc_min"?: number | null,"ts"?: number
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"agg_minute": {
-                  Row: {
-                    "batt_calc": boolean | null,"batt_w": number | null,"grid_w": number | null,"load_w": number | null,"plant_id": number,"pv_w": number | null,"soc": number | null,"source": string | null,"ts": number
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "batt_calc"?: boolean | null,"batt_w"?: number | null,"grid_w"?: number | null,"load_w"?: number | null,"plant_id": number,"pv_w"?: number | null,"soc"?: number | null,"source"?: string | null,"ts": number
-                  }
-                  Update: {
-                    "batt_calc"?: boolean | null,"batt_w"?: number | null,"grid_w"?: number | null,"load_w"?: number | null,"plant_id"?: number,"pv_w"?: number | null,"soc"?: number | null,"source"?: string | null,"ts"?: number
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"app_config": {
+            "app_config": {
                   Row: {
                     "key": string,"note": string | null,"value": number
                   }
@@ -114,20 +86,6 @@ export type Database = {
                   }
                   Update: {
                     "ac_c"?: number | null,"batt_c"?: number | null,"batt_v"?: number | null,"batt_w"?: number | null,"dc_c"?: number | null,"export_kwh"?: number | null,"fac_hz"?: number | null,"grid_fac_hz"?: number | null,"grid_v"?: number | null,"grid_w"?: number | null,"import_kwh"?: number | null,"load_w"?: number | null,"plant_id"?: number,"pv_w"?: number | null,"relay"?: number | null,"sn"?: string,"soc"?: number | null,"ts"?: number,"vac_v"?: number | null
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"inverter_history_5m": {
-                  Row: {
-                    "ac_max": number | null,"dc_max": number | null,"dc_min": number | null,"fac_max": number | null,"fac_min": number | null,"gfac_max": number | null,"gfac_min": number | null,"n": number,"plant_id": number,"sn": string,"ts": number,"vac_last": number | null,"vac_max": number | null,"vac_min": number | null
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "ac_max"?: number | null,"dc_max"?: number | null,"dc_min"?: number | null,"fac_max"?: number | null,"fac_min"?: number | null,"gfac_max"?: number | null,"gfac_min"?: number | null,"n": number,"plant_id": number,"sn": string,"ts": number,"vac_last"?: number | null,"vac_max"?: number | null,"vac_min"?: number | null
-                  }
-                  Update: {
-                    "ac_max"?: number | null,"dc_max"?: number | null,"dc_min"?: number | null,"fac_max"?: number | null,"fac_min"?: number | null,"gfac_max"?: number | null,"gfac_min"?: number | null,"n"?: number,"plant_id"?: number,"sn"?: string,"ts"?: number,"vac_last"?: number | null,"vac_max"?: number | null,"vac_min"?: number | null
                   }
                   Relationships: [
                     
@@ -216,20 +174,6 @@ export type Database = {
                   Relationships: [
                     
                   ]
-                },"readings_5m": {
-                  Row: {
-                    "batt_chg_today_kwh": number | null,"batt_chg_total_kwh": number | null,"batt_current_a_avg": number | null,"batt_current_a_max": number | null,"batt_current_a_min": number | null,"batt_dischg_today_kwh": number | null,"batt_dischg_total_kwh": number | null,"batt_neg_w_avg": number | null,"batt_pos_w_avg": number | null,"batt_power_w_avg": number | null,"batt_power_w_max": number | null,"batt_power_w_min": number | null,"batt_soc_avg": number | null,"batt_soc_max": number | null,"batt_soc_min": number | null,"batt_temp_c_avg": number | null,"batt_temp_c_max": number | null,"batt_temp_c_min": number | null,"batt_voltage_v_avg": number | null,"batt_voltage_v_max": number | null,"batt_voltage_v_min": number | null,"batt_w_avg": number | null,"batt_w_max": number | null,"batt_w_min": number | null,"batt2_current_a_avg": number | null,"batt2_current_a_max": number | null,"batt2_current_a_min": number | null,"batt2_power_w_avg": number | null,"batt2_power_w_max": number | null,"batt2_power_w_min": number | null,"batt2_soc_avg": number | null,"batt2_soc_max": number | null,"batt2_soc_min": number | null,"batt2_temp_c_avg": number | null,"batt2_temp_c_max": number | null,"batt2_temp_c_min": number | null,"batt2_voltage_v_avg": number | null,"batt2_voltage_v_max": number | null,"batt2_voltage_v_min": number | null,"grid_export_today_kwh": number | null,"grid_export_total_kwh": number | null,"grid_freq_hz_max": number | null,"grid_freq_hz_min": number | null,"grid_import_today_kwh": number | null,"grid_import_total_kwh": number | null,"grid_in_w_avg": number | null,"grid_off_min": number | null,"grid_out_w_avg": number | null,"grid_pf_avg": number | null,"grid_volt_l2_v_avg": number | null,"grid_volt_l2_v_max": number | null,"grid_volt_l2_v_min": number | null,"grid_volt_l3_v_avg": number | null,"grid_volt_l3_v_max": number | null,"grid_volt_l3_v_min": number | null,"grid_volt_v_avg": number | null,"grid_volt_v_max": number | null,"grid_volt_v_min": number | null,"grid_w_avg": number | null,"grid_w_max": number | null,"grid_w_min": number | null,"load_freq_hz_max": number | null,"load_freq_hz_min": number | null,"load_today_kwh": number | null,"load_total_kwh": number | null,"load_w_avg": number | null,"load_w_max": number | null,"load_w_min": number | null,"n": number | null,"n_carried": number | null,"n_fresh": number | null,"output_freq_hz_max": number | null,"output_freq_hz_min": number | null,"output_volt_l2_v_avg": number | null,"output_volt_l2_v_max": number | null,"output_volt_l2_v_min": number | null,"output_volt_l3_v_avg": number | null,"output_volt_l3_v_max": number | null,"output_volt_l3_v_min": number | null,"output_volt_v_avg": number | null,"output_volt_v_max": number | null,"output_volt_v_min": number | null,"output_w_avg": number | null,"output_w_max": number | null,"output_w_min": number | null,"plant_id": number,"pv_today_kwh": number | null,"pv_total_kwh": number | null,"pv_w_avg": number | null,"pv_w_max": number | null,"pv_w_min": number | null,"relay_last": string | null,"relay_open_min": number | null,"sn": string,"status_kinds": number | null,"status_last": number | null,"ts": number
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "batt_chg_today_kwh"?: number | null,"batt_chg_total_kwh"?: number | null,"batt_current_a_avg"?: number | null,"batt_current_a_max"?: number | null,"batt_current_a_min"?: number | null,"batt_dischg_today_kwh"?: number | null,"batt_dischg_total_kwh"?: number | null,"batt_neg_w_avg"?: number | null,"batt_pos_w_avg"?: number | null,"batt_power_w_avg"?: number | null,"batt_power_w_max"?: number | null,"batt_power_w_min"?: number | null,"batt_soc_avg"?: number | null,"batt_soc_max"?: number | null,"batt_soc_min"?: number | null,"batt_temp_c_avg"?: number | null,"batt_temp_c_max"?: number | null,"batt_temp_c_min"?: number | null,"batt_voltage_v_avg"?: number | null,"batt_voltage_v_max"?: number | null,"batt_voltage_v_min"?: number | null,"batt_w_avg"?: number | null,"batt_w_max"?: number | null,"batt_w_min"?: number | null,"batt2_current_a_avg"?: number | null,"batt2_current_a_max"?: number | null,"batt2_current_a_min"?: number | null,"batt2_power_w_avg"?: number | null,"batt2_power_w_max"?: number | null,"batt2_power_w_min"?: number | null,"batt2_soc_avg"?: number | null,"batt2_soc_max"?: number | null,"batt2_soc_min"?: number | null,"batt2_temp_c_avg"?: number | null,"batt2_temp_c_max"?: number | null,"batt2_temp_c_min"?: number | null,"batt2_voltage_v_avg"?: number | null,"batt2_voltage_v_max"?: number | null,"batt2_voltage_v_min"?: number | null,"grid_export_today_kwh"?: number | null,"grid_export_total_kwh"?: number | null,"grid_freq_hz_max"?: number | null,"grid_freq_hz_min"?: number | null,"grid_import_today_kwh"?: number | null,"grid_import_total_kwh"?: number | null,"grid_in_w_avg"?: number | null,"grid_off_min"?: number | null,"grid_out_w_avg"?: number | null,"grid_pf_avg"?: number | null,"grid_volt_l2_v_avg"?: number | null,"grid_volt_l2_v_max"?: number | null,"grid_volt_l2_v_min"?: number | null,"grid_volt_l3_v_avg"?: number | null,"grid_volt_l3_v_max"?: number | null,"grid_volt_l3_v_min"?: number | null,"grid_volt_v_avg"?: number | null,"grid_volt_v_max"?: number | null,"grid_volt_v_min"?: number | null,"grid_w_avg"?: number | null,"grid_w_max"?: number | null,"grid_w_min"?: number | null,"load_freq_hz_max"?: number | null,"load_freq_hz_min"?: number | null,"load_today_kwh"?: number | null,"load_total_kwh"?: number | null,"load_w_avg"?: number | null,"load_w_max"?: number | null,"load_w_min"?: number | null,"n"?: number | null,"n_carried"?: number | null,"n_fresh"?: number | null,"output_freq_hz_max"?: number | null,"output_freq_hz_min"?: number | null,"output_volt_l2_v_avg"?: number | null,"output_volt_l2_v_max"?: number | null,"output_volt_l2_v_min"?: number | null,"output_volt_l3_v_avg"?: number | null,"output_volt_l3_v_max"?: number | null,"output_volt_l3_v_min"?: number | null,"output_volt_v_avg"?: number | null,"output_volt_v_max"?: number | null,"output_volt_v_min"?: number | null,"output_w_avg"?: number | null,"output_w_max"?: number | null,"output_w_min"?: number | null,"plant_id": number,"pv_today_kwh"?: number | null,"pv_total_kwh"?: number | null,"pv_w_avg"?: number | null,"pv_w_max"?: number | null,"pv_w_min"?: number | null,"relay_last"?: string | null,"relay_open_min"?: number | null,"sn": string,"status_kinds"?: number | null,"status_last"?: number | null,"ts": number
-                  }
-                  Update: {
-                    "batt_chg_today_kwh"?: number | null,"batt_chg_total_kwh"?: number | null,"batt_current_a_avg"?: number | null,"batt_current_a_max"?: number | null,"batt_current_a_min"?: number | null,"batt_dischg_today_kwh"?: number | null,"batt_dischg_total_kwh"?: number | null,"batt_neg_w_avg"?: number | null,"batt_pos_w_avg"?: number | null,"batt_power_w_avg"?: number | null,"batt_power_w_max"?: number | null,"batt_power_w_min"?: number | null,"batt_soc_avg"?: number | null,"batt_soc_max"?: number | null,"batt_soc_min"?: number | null,"batt_temp_c_avg"?: number | null,"batt_temp_c_max"?: number | null,"batt_temp_c_min"?: number | null,"batt_voltage_v_avg"?: number | null,"batt_voltage_v_max"?: number | null,"batt_voltage_v_min"?: number | null,"batt_w_avg"?: number | null,"batt_w_max"?: number | null,"batt_w_min"?: number | null,"batt2_current_a_avg"?: number | null,"batt2_current_a_max"?: number | null,"batt2_current_a_min"?: number | null,"batt2_power_w_avg"?: number | null,"batt2_power_w_max"?: number | null,"batt2_power_w_min"?: number | null,"batt2_soc_avg"?: number | null,"batt2_soc_max"?: number | null,"batt2_soc_min"?: number | null,"batt2_temp_c_avg"?: number | null,"batt2_temp_c_max"?: number | null,"batt2_temp_c_min"?: number | null,"batt2_voltage_v_avg"?: number | null,"batt2_voltage_v_max"?: number | null,"batt2_voltage_v_min"?: number | null,"grid_export_today_kwh"?: number | null,"grid_export_total_kwh"?: number | null,"grid_freq_hz_max"?: number | null,"grid_freq_hz_min"?: number | null,"grid_import_today_kwh"?: number | null,"grid_import_total_kwh"?: number | null,"grid_in_w_avg"?: number | null,"grid_off_min"?: number | null,"grid_out_w_avg"?: number | null,"grid_pf_avg"?: number | null,"grid_volt_l2_v_avg"?: number | null,"grid_volt_l2_v_max"?: number | null,"grid_volt_l2_v_min"?: number | null,"grid_volt_l3_v_avg"?: number | null,"grid_volt_l3_v_max"?: number | null,"grid_volt_l3_v_min"?: number | null,"grid_volt_v_avg"?: number | null,"grid_volt_v_max"?: number | null,"grid_volt_v_min"?: number | null,"grid_w_avg"?: number | null,"grid_w_max"?: number | null,"grid_w_min"?: number | null,"load_freq_hz_max"?: number | null,"load_freq_hz_min"?: number | null,"load_today_kwh"?: number | null,"load_total_kwh"?: number | null,"load_w_avg"?: number | null,"load_w_max"?: number | null,"load_w_min"?: number | null,"n"?: number | null,"n_carried"?: number | null,"n_fresh"?: number | null,"output_freq_hz_max"?: number | null,"output_freq_hz_min"?: number | null,"output_volt_l2_v_avg"?: number | null,"output_volt_l2_v_max"?: number | null,"output_volt_l2_v_min"?: number | null,"output_volt_l3_v_avg"?: number | null,"output_volt_l3_v_max"?: number | null,"output_volt_l3_v_min"?: number | null,"output_volt_v_avg"?: number | null,"output_volt_v_max"?: number | null,"output_volt_v_min"?: number | null,"output_w_avg"?: number | null,"output_w_max"?: number | null,"output_w_min"?: number | null,"plant_id"?: number,"pv_today_kwh"?: number | null,"pv_total_kwh"?: number | null,"pv_w_avg"?: number | null,"pv_w_max"?: number | null,"pv_w_min"?: number | null,"relay_last"?: string | null,"relay_open_min"?: number | null,"sn"?: string,"status_kinds"?: number | null,"status_last"?: number | null,"ts"?: number
-                  }
-                  Relationships: [
-                    
-                  ]
                 },"readings_y2026m12": {
                   Row: {
                     "batt_chg_today_kwh": number | null,"batt_chg_total_kwh": number | null,"batt_current_a": number | null,"batt_dischg_today_kwh": number | null,"batt_dischg_total_kwh": number | null,"batt_power_w": number | null,"batt_soc": number | null,"batt_temp_c": number | null,"batt_voltage_v": number | null,"batt_w": number | null,"batt2_current_a": number | null,"batt2_power_w": number | null,"batt2_soc": number | null,"batt2_temp_c": number | null,"batt2_voltage_v": number | null,"carried": boolean,"device_time": string | null,"grid_export_today_kwh": number | null,"grid_export_total_kwh": number | null,"grid_freq_hz": number | null,"grid_import_today_kwh": number | null,"grid_import_total_kwh": number | null,"grid_pf": number | null,"grid_relay_status": string | null,"grid_volt_l2_v": number | null,"grid_volt_l3_v": number | null,"grid_volt_v": number | null,"grid_w": number | null,"held": number | null,"load_fetched_ts": number | null,"load_freq_hz": number | null,"load_today_kwh": number | null,"load_total_kwh": number | null,"load_w": number | null,"output_fetched_ts": number | null,"output_freq_hz": number | null,"output_volt_l2_v": number | null,"output_volt_l3_v": number | null,"output_volt_v": number | null,"output_w": number | null,"plant_id": number,"pv_today_kwh": number | null,"pv_total_kwh": number | null,"pv_w": number | null,"sn": string,"status": number | null,"ts": number
@@ -254,20 +198,6 @@ export type Database = {
                   }
                   Update: {
                     "current_a"?: number | null,"no"?: number,"plant_id"?: number,"power_w"?: number | null,"sn"?: string,"today_kwh"?: number | null,"ts"?: number,"volt_v"?: number | null
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"strings_5m": {
-                  Row: {
-                    "current_a_avg": number | null,"current_a_max": number | null,"current_a_min": number | null,"n": number | null,"no": number,"plant_id": number,"power_w_avg": number | null,"power_w_max": number | null,"power_w_min": number | null,"sn": string,"today_kwh": number | null,"ts": number,"volt_v_avg": number | null,"volt_v_max": number | null,"volt_v_min": number | null
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "current_a_avg"?: number | null,"current_a_max"?: number | null,"current_a_min"?: number | null,"n"?: number | null,"no": number,"plant_id": number,"power_w_avg"?: number | null,"power_w_max"?: number | null,"power_w_min"?: number | null,"sn": string,"today_kwh"?: number | null,"ts": number,"volt_v_avg"?: number | null,"volt_v_max"?: number | null,"volt_v_min"?: number | null
-                  }
-                  Update: {
-                    "current_a_avg"?: number | null,"current_a_max"?: number | null,"current_a_min"?: number | null,"n"?: number | null,"no"?: number,"plant_id"?: number,"power_w_avg"?: number | null,"power_w_max"?: number | null,"power_w_min"?: number | null,"sn"?: string,"today_kwh"?: number | null,"ts"?: number,"volt_v_avg"?: number | null,"volt_v_max"?: number | null,"volt_v_min"?: number | null
                   }
                   Relationships: [
                     

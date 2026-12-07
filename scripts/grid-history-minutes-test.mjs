@@ -7,12 +7,11 @@
 //   2. 2 days ago, a reading every minute, 30 of them Off: 30 Off minutes, as before. Two of the
 //      Off minutes have no reading, and a history sample at 50 Hz two minutes before them: the Off
 //      reading in between is newer, so the sample fills neither
-//   3. 40 days ago, only the 5-minute tables (the minutes rolled up): an hour of readings_5m Off
-//      slots on both inverters reads 60 Off minutes (one of them dropping out after a minute in a
-//      slot of it), an hour Off on one inverter only reads On; an
-//      hour of brand-history 5-minute slots at 0 Hz reads 60. The Grid screen reads that day's summed
-//      blocks' off seconds (SOLAR-790 step 3); summed blocks carry no voltage, so no slot has one
-//      (production, 6 Dec: no old 5-minute row at any summed block's time)
+//   3. 40 days ago, only the blocks (the minutes gone; SOLAR-790 plan 2): the plant's blocks' votes
+//      (plants.plant_5m) read per minute, an hour Off at 10:00 and at 12:00 reads 120 Off minutes, a block
+//      Off from 60 s to 180 s in reads its 2nd and 3rd minutes Off, a block voting 120 s reads 2 minutes.
+//      The Grid screen reads that day's summed blocks' off seconds (SOLAR-790 step 3); summed blocks
+//      carry no voltage, so no slot has one (production, 6 Dec: no old 5-minute row at any summed block's time)
 //   4. a history sample half a minute old fills no minute after its own (the poller's reading of
 //      the next minute has not landed yet)
 //   5. history every 1, 2, 5 and 10 minutes (one plant each), grid off all day, with an hour of no
@@ -34,7 +33,6 @@ const PACES = [1, 2, 5, 10];
 const clean = () => {
   const r = sql(`set session_replication_role = replica;
     delete from public.readings where plant_id in (${P}, ${P} + 30); delete from public.inverter_history where plant_id between ${P} and ${P} + 30;
-    delete from public.readings_5m where plant_id = ${P}; delete from public.inverter_history_5m where plant_id = ${P};
     delete from plants.inverter_holds where plant_id between ${P} and ${P} + 30;
     delete from plants.inverter_5m where plant_id between ${P} and ${P} + 30; delete from plants.plant_5m where plant_id between ${P} and ${P} + 30;
     delete from plants.string_5m where plant_id between ${P} and ${P} + 30;
@@ -66,30 +64,17 @@ must(sql(`
     from generate_series(${b}, ${b} + 86400 - 60, 60) t;
   delete from public.readings where plant_id = ${P} and ts in (${b} + 36000 + 180, ${b} + 36000 + 240);
   insert into public.inverter_history (plant_id, sn, ts, grid_fac_hz) values (${P}, '${SN}', ${b} + 36000 + 10, 50);
-  insert into public.readings_5m (plant_id, sn, ts, n, grid_off_min, grid_volt_v_avg, grid_volt_v_max)
-  select ${P}, '${SN}', t, 5, case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 5 else 0 end,
-         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 230 end,
-         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 231 end
-    from generate_series(${c}, ${c} + 43200 - 300, 300) t;
-  -- a second inverter: Off with the first at 10:00, On while the first alone is Off at 08:00
-  update public.readings_5m set grid_off_min = 5, grid_volt_v_avg = 0, grid_volt_v_max = 0
-   where plant_id = ${P} and ts >= ${c} + 28800 and ts < ${c} + 32400;
-  insert into public.readings_5m (plant_id, sn, ts, n, grid_off_min, grid_volt_v_avg, grid_volt_v_min, grid_volt_v_max)
-  select ${P}, '${SN2}', t, 5, case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 5 else 0 end,
-         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 230 end,
-         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 229 end,
-         case when t < ${c} + 36000 + 3600 and t >= ${c} + 36000 then 0 else 231 end
-    from generate_series(${c}, ${c} + 43200 - 300, 300) t;
-  update public.readings_5m set n = 1, grid_off_min = 1 where plant_id = ${P} and sn = '${SN2}' and ts = ${c} + 36000;
-  insert into public.inverter_history_5m (plant_id, sn, ts, n, gfac_min, gfac_max)
-  select ${P}, '${SN}', t, 1, 0, 0 from generate_series(${c} + 43200, ${c} + 43200 + 3600 - 300, 300) t;
   -- the same day as history converted to summed blocks (sn = '', SOLAR-790): the plant's grid
   -- off seconds in plants.plant_5m (10:00-11:00 both inverters, 12:00-13:00 the brand's history), no voltage
   insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, voted_s, grid_off_s)
   select ${P}, t, '', 300, 0, 300, 0 from generate_series(${c}, ${c} + 43200 + 3600 - 300, 300) t;
-  insert into plants.plant_5m (plant_id, ts, covered_s, voted_s, grid_off_s)
-  select ${P}, t, 300, 300, case when (t >= ${c} + 36000 and t < ${c} + 39600) or t >= ${c} + 43200 then 300 else 0 end
-    from generate_series(${c}, ${c} + 43200 + 3600 - 300, 300) t;`), 'setup');
+  insert into plants.plant_5m (plant_id, ts, covered_s, voted_s, grid_off_s, off_from, off_to)
+  select ${P}, t, 300, 300, x.o, case when x.o > 0 then 0 end, case when x.o > 0 then 300 end
+    from generate_series(${c}, ${c} + 43200 + 3600 - 300, 300) t,
+         lateral (select case when (t >= ${c} + 36000 and t < ${c} + 39600) or t >= ${c} + 43200 then 300 else 0 end as o) x;
+  -- 08:00: Off from 60 s to 180 s in; 08:05: votes 120 s only, On
+  update plants.plant_5m set grid_off_s = 120, off_from = 60, off_to = 180 where plant_id = ${P} and ts = ${c} + 28800;
+  update plants.plant_5m set voted_s = 120 where plant_id = ${P} and ts = ${c} + 28800 + 300;`), 'setup');
 // the rows went in past the triggers (replica): the inverters' spans from the same evidence the triggers use
 must(sql(`select count(plants.spans_seen(e.plant_id, e.sn, e.from_ts, e.last_ts)) from (select * from plants.spans_evidence(${P}) order by sn, from_ts) e`), 'spans');
 
@@ -130,9 +115,13 @@ const held = must(sql(`select coalesce(string_agg((ts - ${b} - 36000) / 60 || ':
   where ts in (${b} + 36000 + 180, ${b} + 36000 + 240)`), 'held minutes');
 check(held === '', `a held sample stops at a newer reading: minutes 10:03, 10:04 ${held ? 'read ' + held : 'say nothing'}`);
 
-// 3. past 31 days, from the 5-minute tables
+// 3. past 8 days, from the blocks
+check(off(c, c + 86400) === 122, `40 days back: ${off(c, c + 86400)} Off minutes from the plant's blocks, 120 + 2`);
+const m8 = must(sql(`select string_agg((ts - ${c} - 28800) / 60 || ':' || case when present then 'on' else 'off' end, ' ' order by ts)
+  from private.grid_minutes(${P}, ${c} + 28800, ${c} + 29400)`), 'block minutes');
+check(m8 === '0:on 1:off 2:off 3:on 4:on 5:on 6:on', `40 days back, 08:00-08:10: ${m8} (Off 60-180 s in; a block voting 120 s: 2 minutes)`);
 const g3 = grid(40);
-check(g3.offMinutes === 120, `40 days back: ${g3.offMinutes} Off minutes, the summed blocks' 120`);
+check(g3.offMinutes === 122, `40 days back: ${g3.offMinutes} Off minutes, the summed blocks' 122`);
 check(g3.buckets.length === 156 && g3.buckets.every((x) => x.v == null), `40 days back: ${g3.buckets.length} slots, ${g3.buckets.filter((x) => x.v != null).length} with a voltage (summed blocks have none)`);
 check(g3.offRuns.length > 0 && JSON.stringify(g3.offRuns) === JSON.stringify(runsOf(g3)), `40 days back: runs ${JSON.stringify(g3.offRuns)} are the off slots grouped`);
 

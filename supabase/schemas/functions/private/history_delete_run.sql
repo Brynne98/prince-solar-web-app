@@ -85,8 +85,7 @@ begin
     commit;
 
     -- sources before what is made from them
-    foreach t in array array['public.agg_minute', 'plants.feed_minute', 'public.inverter_history', 'public.readings_5m', 'public.strings_5m',
-                             'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy',
+    foreach t in array array['plants.feed_minute', 'public.inverter_history', 'public.plant_energy',
                              'private.gaps', 'plants.day_energy', 'plants.inverter_5m',
                              'plants.string_5m', 'plants.plant_5m', 'plants.day_checks', 'plants.inverter_holds', 'plants.inverter_spans', 'history.minute_days',
                              'history.month_fetches',

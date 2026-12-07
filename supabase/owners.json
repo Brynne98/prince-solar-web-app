@@ -578,8 +578,7 @@
   "private.partitions_dropped": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/rollup_old_days.sql",
-    "supabase/schemas/functions/private/split_partition.sql"
+    "supabase/schemas/functions/private/rollup_old_days.sql"
    ]
   },
   "private.plan_link_misses": {
@@ -621,13 +620,6 @@
   "private.rollup_progress": {
    "part": "history",
    "writers": [
-    "supabase/schemas/functions/private/rollup_old_days.sql",
-    "supabase/schemas/functions/public/batt_sign_detect.sql"
-   ]
-  },
-  "private.rollup_slow": {
-   "part": "history",
-   "writers": [
     "supabase/schemas/functions/private/rollup_old_days.sql"
    ]
   },
@@ -639,14 +631,6 @@
   },
   "private.test_users": {
    "part": "accounts",
-   "writers": []
-  },
-  "public.agg_5m": {
-   "part": "history",
-   "writers": []
-  },
-  "public.agg_minute": {
-   "part": "reading",
    "writers": []
   },
   "public.app_config": {
@@ -702,12 +686,6 @@
     "supabase/schemas/functions/public/q_prune_inverter_history.sql"
    ]
   },
-  "public.inverter_history_5m": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/public/q_prune_inverter_history.sql"
-   ]
-  },
   "public.plant_config": {
    "part": "plants",
    "writers": [
@@ -752,24 +730,10 @@
     "supabase/schemas/functions/public/poll_commit.sql"
    ]
   },
-  "public.readings_5m": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/private/rollup_old_days.sql",
-    "supabase/schemas/functions/private/rollup_partition.sql",
-    "supabase/schemas/functions/public/batt_sign_detect.sql"
-   ]
-  },
   "public.strings": {
    "part": "reading",
    "writers": [
     "supabase/schemas/functions/public/poll_commit.sql"
-   ]
-  },
-  "public.strings_5m": {
-   "part": "history",
-   "writers": [
-    "supabase/schemas/functions/private/rollup_partition.sql"
    ]
   }
  },

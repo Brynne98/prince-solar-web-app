@@ -38,7 +38,7 @@ const clean = () => sql(`update public.app_config set value = 0 where key = 'LET
   delete from plants.login_plants where plant = ${P}; delete from billing.seats where plant = ${P}; delete from plants.logins where id = '${l}';
   delete from public.plant_config where plant_id = ${P}; delete from public.config_changes where plant_id = ${P};
   delete from private.meta where plant_id = ${P}; delete from private.inverters where plant_id = ${P};
-  delete from public.agg_minute where plant_id = ${P};
+  
   delete from billing.account_events where account = '${a}'; delete from auth.users where id = '${u}'; delete from plants.plants where id = ${P};`);
 must(sql(`update public.app_config set value = 1 where key = 'LET_GO_ON';
   insert into auth.users (id, email, created_at) values ('${u}', 'race-${u}@letgo749.test', now());

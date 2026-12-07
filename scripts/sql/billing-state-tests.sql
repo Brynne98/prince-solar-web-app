@@ -46,8 +46,7 @@ end $$;
 create function private.t659_rows(p bigint) returns void language plpgsql as $$
 declare t text;
 begin
-  foreach t in array array['public.readings', 'public.strings', 'public.agg_minute', 'plants.inverter_5m', 'public.inverter_history', 'public.readings_5m',
-                           'public.strings_5m', 'public.agg_5m', 'public.inverter_history_5m', 'public.plant_energy',
+  foreach t in array array['public.readings', 'public.strings', 'plants.inverter_5m', 'public.inverter_history', 'public.plant_energy',
                            'private.gaps', 'plants.day_energy'] loop
     execute format('delete from %s where plant_id = $1', t) using p;
   end loop;
@@ -2816,9 +2815,9 @@ begin
 
   -- 21: the full delete clears five-minute history too
   l := pg_temp.link(d, 'rq21', '{990062101}', pg_temp.t(33));
-  insert into public.readings_5m (plant_id, sn, ts) values (pg_temp.pid(990062101), 'SN_rq21', extract(epoch from pg_temp.t(33))::bigint);
+  insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s) values (pg_temp.pid(990062101), extract(epoch from pg_temp.t(33))::bigint, 'SN_rq21', 300, 300);
   perform billing.delete_due(pg_temp.t(33.1));
-  perform pg_temp.ok('RQ21 a plant with only 5-minute rows: deleted', not exists (select 1 from public.readings_5m where plant_id = pg_temp.pid(990062101)));
+  perform pg_temp.ok('RQ21 a plant with only 5-minute rows: deleted', not exists (select 1 from plants.inverter_5m where plant_id = pg_temp.pid(990062101)));
   perform pg_temp.ok('RQ21 ... and marked', (pg_temp.purged(pg_temp.pid(990062101)) is not null));
 
   -- 22: a seat chosen after the job started keeps the plant
