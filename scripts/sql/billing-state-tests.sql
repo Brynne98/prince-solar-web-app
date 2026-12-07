@@ -2540,7 +2540,7 @@ end $$;
 --    a fetch drops out of the count after 7 days; slowed by the wait between days
 -- ---------------------------------------------------------------------------
 do $$
-declare d uuid := pg_temp.acct('r4'); l uuid; i int; got text := ''; f pg_temp.fetch; w jsonb; s jsonb;
+declare d uuid := pg_temp.acct('r4'); l uuid; i int; got text := ''; f pg_temp.fetch; w jsonb; s jsonb; gone uuid;
 begin
   l := pg_temp.link(d, 'r4', '{990030401,990030402,990030403,990030404,990030405,990030406,990030407,990030408}', pg_temp.t(0));
   perform pg_temp.stored(l);
@@ -2557,6 +2557,18 @@ begin
     where account = d and kind = 'history_fetch'), '6');
   perform pg_temp.ok('R4 seven switches in a week: alert', pg_temp.alert('many_switches', d::text, pg_temp.t(1)));
   perform pg_temp.ok('R4 not after the week', not pg_temp.alert('many_switches', d::text, pg_temp.t(8)));
+  -- SOLAR-847: seven switches on an account deleted since: nobody to act on, no alert; before
+  -- its delete it still raised one
+  gone := gen_random_uuid();
+  for i in 1..7 loop
+    insert into billing.account_events (account, at, actor, kind, before, after)
+    values (gone, pg_temp.t(0.1 * i), 'owner', 'set_chosen_plants', jsonb_build_object('plants', jsonb_build_array(i)),
+            jsonb_build_object('plants', jsonb_build_array(i + 1)));
+  end loop;
+  perform pg_temp.ok('R4 seven switches, not deleted: alert', pg_temp.alert('many_switches', gone::text, pg_temp.t(0.8)));
+  insert into billing.account_events (account, at, actor, kind) values (gone, pg_temp.t(0.9), 'owner', 'delete_account');
+  perform pg_temp.ok('R4 deleted since: no alert', not pg_temp.alert('many_switches', gone::text, pg_temp.t(1)));
+  perform pg_temp.ok('R4 before its delete: still an alert', pg_temp.alert('many_switches', gone::text, pg_temp.t(0.8)));
   -- 7 days after the 4th (t 0.4): fetches at 0.5, 0.6, 0.7 still count, so this is the 4th
   perform pg_temp.choose(d, pg_temp.pids('{990030408}'), pg_temp.t(7.4));
   perform pg_temp.eq('R4 older fetches dropped out of the count', (pg_temp.fetch_row(d, pg_temp.pid(990030408))).fetch_no::text, '4');

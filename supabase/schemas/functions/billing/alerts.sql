@@ -70,6 +70,9 @@ AS $function$
       from billing.account_events e
      where e.kind = 'set_chosen_plants' and e.at > p_at - interval '7 days' and e.at <= p_at
        and e.before->'plants' is distinct from e.after->'plants'
+       -- a deleted account has nobody left to act on (SOLAR-847)
+       and not exists (select 1 from billing.account_events d
+                        where d.account = e.account and d.kind = 'delete_account' and d.at <= p_at)
      group by e.account having count(*) > 6
     union all
     select jsonb_build_object('kind', 'job_quiet', 'ref', j.job, 'last_run_at', h.last_run_at)
