@@ -28,12 +28,16 @@ begin
   if p_shard = 0 then perform history.tidy(p_at); end if;
   used := coalesce((select hc.calls from history.calls hc where hc.minute = date_trunc('minute', p_at) and hc.shard = p_shard), 0);
   used0 := used;
-  -- one take decides at a time (another shard's take skips day steps meanwhile): none in flight,
-  -- and the last one taken at least the gap ago
+  -- one take decides at a time: another shard's take waits for this one to commit (takes are
+  -- short, and nothing waits on the gate while holding it), then reads with a fresh snapshot (its
+  -- own statement after the lock), so it sees this one's claim. None in flight, and the last one
+  -- taken at least the gap ago (a delayed call's earlier p_at still sees a later take)
+  if gap_s >= 0 then
+    perform pg_advisory_xact_lock(hashtext('history.day_gate'), 0);
+  end if;
   day_ok := gap_s < 0
-            or pg_try_advisory_xact_lock(hashtext('history.day_gate'), 0)
-            and not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
-            and not exists (select 1 from history.days d where d.taken_at > p_at - gap and d.taken_at <= p_at);
+            or not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
+               and not exists (select 1 from history.days d where d.taken_at > p_at - gap);
 
   -- the routes and the plants' versions in one statement (one snapshot): a step carries the version
   -- its route was read at, so a route that changes before the write is refused (H8)

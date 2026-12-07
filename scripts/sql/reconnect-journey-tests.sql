@@ -5,6 +5,10 @@
 
 begin;
 set client_min_messages = notice;
+-- take's clock is now(), fixed in this transaction: the fleet-wide day gate (SOLAR-843, its own
+-- test in scripts/history-day-gate-test.mjs) would hold every next day; off here
+insert into public.app_config (key, value) values ('HISTORY_DAY_GAP_S', -1)
+on conflict (key) do update set value = excluded.value;
 
 create temp table t_results (n serial, label text, pass boolean, detail text);
 create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)

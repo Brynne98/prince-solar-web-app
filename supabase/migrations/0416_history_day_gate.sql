@@ -125,12 +125,16 @@ begin
   if p_shard = 0 then perform history.tidy(p_at); end if;
   used := coalesce((select hc.calls from history.calls hc where hc.minute = date_trunc('minute', p_at) and hc.shard = p_shard), 0);
   used0 := used;
-  -- one take decides at a time (another shard's take skips day steps meanwhile): none in flight,
-  -- and the last one taken at least the gap ago
+  -- one take decides at a time: another shard's take waits for this one to commit (takes are
+  -- short, and nothing waits on the gate while holding it), then reads with a fresh snapshot (its
+  -- own statement after the lock), so it sees this one's claim. None in flight, and the last one
+  -- taken at least the gap ago (a delayed call's earlier p_at still sees a later take)
+  if gap_s >= 0 then
+    perform pg_advisory_xact_lock(hashtext('history.day_gate'), 0);
+  end if;
   day_ok := gap_s < 0
-            or pg_try_advisory_xact_lock(hashtext('history.day_gate'), 0)
-            and not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
-            and not exists (select 1 from history.days d where d.taken_at > p_at - gap and d.taken_at <= p_at);
+            or not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
+               and not exists (select 1 from history.days d where d.taken_at > p_at - gap);
 
   -- the routes and the plants' versions in one statement (one snapshot): a step carries the version
   -- its route was read at, so a route that changes before the write is refused (H8)
@@ -262,6 +266,29 @@ begin
   return out;
 end $function$;
 
+
+CREATE OR REPLACE FUNCTION history.next_due(p_at timestamp with time zone DEFAULT now())
+ RETURNS integer
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  with r as (select distinct rr.plant from billing.reading_routes(p_at) rr),
+  n as (select least(
+           (select min(i.next_at) from history.imports i
+             where i.status = 'open' and i.started_at is not null and i.plant in (select r.plant from r)),
+           -- one not started yet: due now (the day gate can hold it back a few seconds, SOLAR-843)
+           (select min(i.requested_at) from history.imports i
+             where i.status = 'open' and i.started_at is null and i.plant in (select r.plant from r)),
+           (select min(d.due_at) from history.days d
+             where d.status = 'queued' and d.import is null and (d.claimed_until is null or d.claimed_until <= p_at)
+               and d.plant in (select r.plant from r)),
+           (select min(t.due_at) from history.totals t
+             where (t.claimed_until is null or t.claimed_until <= p_at) and t.plant in (select r.plant from r))) as at)
+  -- null when nothing is due (greatest(0, null) would read 0: due now, and the worker looked again
+  -- every 5 s for nothing)
+  select case when n.at is null then null else greatest(0, ceil(extract(epoch from n.at - p_at)))::integer end from n
+$function$;
 
 CREATE OR REPLACE FUNCTION private.schedule_jobs()
  RETURNS void

@@ -98,6 +98,8 @@ let dl3 = 0, bad3 = '';
 for (let i = 0; i < 50; i++) {
   must(sql(`begin; update history.imports set status = 'stopped' where plant = ${P} and status = 'open';
     update history.days set status = 'dropped', closed_at = now() where plant = ${P} and status = 'queued';
+    -- the day gate (SOLAR-843) waits 8 s after a take: the last round's take is let go
+    update history.days set taken_at = null where plant = ${P};
     delete from history.totals where plant = ${P};
     select history.start(${P}, '${a}', 'switch'); delete from history.totals where plant = ${P};
     -- step_done gets no calls here, so nothing is handed back: 50 reservations (SOLAR-790 (d)) would fill the minute's cap

@@ -4,7 +4,9 @@
 // Two plants, each on its own login, each with a 60-day import queued:
 //   1. one take at T: one day step, not two (one per login was the old rule)
 //   2. at T+1 s, the first still in flight: no day step; a kWh totals step still goes
-//   3. the first done at T+2 s, a take at T+5 s: none (the gap); at T+9 s: the next day step
+//   3. at T+9 s, the first still in flight: none; done, at T+10 s: the next
+//   4. that one done at once, at T+14 s: none (the gap); at T+19 s: the next
+//   5. that one never done: none at T+60 s, the next at T+110 s (its 90 s claim ran out)
 // All in one transaction, rolled back. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -31,6 +33,12 @@ update history.days set claimed_until = null where status = 'queued' and plant n
 update history.days set taken_at = null where plant not in (select p from t_ids);
 
 create temp table t_res (label text, pass boolean, detail text);
+create function pg_temp.days(w jsonb) returns int language sql as $f$
+  select count(*)::int from jsonb_array_elements(w) x where x->>'step' = 'day'
+$f$;
+create function pg_temp.finish(p_id bigint, p_at timestamptz) returns void language sql as $f$
+  update history.days set status = 'done', closed_at = p_at, claim = null, claimed_until = null where id = p_id
+$f$;
 do $$
 declare
   t timestamptz := date_trunc('second', now()) + interval '1 hour';
@@ -51,15 +59,28 @@ begin
   tot := (select count(*) from jsonb_array_elements(w) x where x->>'step' = 'totals');
   insert into t_res values ('a totals step still goes', tot = 1, tot::text);
 
-  update history.days set status = 'done', closed_at = t + interval '2 seconds', claim = null, claimed_until = null
-   where id = first_id;
-  w := history.take(0, 1, t + interval '5 seconds');
-  d := (select count(*) from jsonb_array_elements(w) x where x->>'step' = 'day');
-  insert into t_res values ('none within the gap', d = 0, w::text);
-
+  -- past the gap, the first still in flight: none (the in-flight rule alone)
   w := history.take(0, 1, t + interval '9 seconds');
-  d := (select count(*) from jsonb_array_elements(w) x where x->>'step' = 'day' and (x->>'plant')::bigint = any (ours));
-  insert into t_res values ('the next after the gap', d = 1, w::text);
+  insert into t_res values ('none in flight, past the gap', pg_temp.days(w) = 0, w::text);
+
+  perform pg_temp.finish(first_id, t + interval '9.5 seconds');
+  w := history.take(0, 1, t + interval '10 seconds');
+  insert into t_res values ('the next once it is done and the gap is past', pg_temp.days(w) = 1, w::text);
+  first_id := (select (x->>'id')::bigint from jsonb_array_elements(w) x where x->>'step' = 'day' limit 1);
+
+  -- done at once, the gap not yet past: none (the gap rule alone)
+  perform pg_temp.finish(first_id, t + interval '11 seconds');
+  w := history.take(0, 1, t + interval '14 seconds');
+  insert into t_res values ('none within the gap', pg_temp.days(w) = 0, w::text);
+
+  w := history.take(0, 1, t + interval '19 seconds');
+  insert into t_res values ('the next after the gap', pg_temp.days(w) = 1, w::text);
+
+  -- that one never ends (its worker died): none until its claim runs out, then the next
+  w := history.take(0, 1, t + interval '60 seconds');
+  insert into t_res values ('a stuck step holds the gate while its claim lasts', pg_temp.days(w) = 0, w::text);
+  w := history.take(0, 1, t + interval '110 seconds');
+  insert into t_res values ('... and lets go when it runs out', pg_temp.days(w) = 1, w::text);
 end $$;
 select (case when pass then 'ok    ' else 'FAIL  ' end) || label || case when pass then '' else '  ' || left(coalesce(detail, ''), 300) end
   from t_res;

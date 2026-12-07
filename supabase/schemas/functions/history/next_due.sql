@@ -8,6 +8,9 @@ AS $function$
   n as (select least(
            (select min(i.next_at) from history.imports i
              where i.status = 'open' and i.started_at is not null and i.plant in (select r.plant from r)),
+           -- one not started yet: due now (the day gate can hold it back a few seconds, SOLAR-843)
+           (select min(i.requested_at) from history.imports i
+             where i.status = 'open' and i.started_at is null and i.plant in (select r.plant from r)),
            (select min(d.due_at) from history.days d
              where d.status = 'queued' and d.import is null and (d.claimed_until is null or d.claimed_until <= p_at)
                and d.plant in (select r.plant from r)),
