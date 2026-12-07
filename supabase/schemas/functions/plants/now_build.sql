@@ -289,7 +289,7 @@ begin
     -- SOLAR-848: discharging at or below the reserve: below it, with no time to empty (never 0 min)
     below := l_sign is not null and l_sign < 0 and l_soc is not null and c.battery_reserve_pct is not null
              and l_soc <= c.battery_reserve_pct;
-    if l_ts is not null and l_w is not null and fresh is not null
+    if l_ts is not null and l_w is not null and fresh is not null and not below
        and abs(l_w) >= 200 and c.battery_kwh > 0 and c.battery_reserve_pct is not null and l_soc is not null then
       if l_w < 0 then
         -- at or below the reserve there is nothing left to the reserve: no time (SOLAR-848)
@@ -356,7 +356,7 @@ begin
       -- one formula (plants.day_ratios): what the house used that the grid did not supply, at the rate
       'saved', round(m.saved::numeric, 2),
       -- SOLAR-849: 100% until the first import shows, also while Home shows 0.0 (decided 29 Nov)
-      'independence', round(coalesce(m.independence, case when plants.shown_kwh(t.imp) = 0 then 100 end)::numeric, 1),
+      'independence', round(coalesce(m.independence, case when plants.shown_kwh(round(t.imp::numeric, 4)::float8) = 0 then 100 end)::numeric, 1),
       'flows', jsonb_build_object(
         'pvHome', round(fl[1]::numeric, 4), 'pvBatt', round(fl[2]::numeric, 4), 'pvGrid', round(fl[3]::numeric, 4),
         'battHome', round(fl[4]::numeric, 4), 'battGrid', round(fl[5]::numeric, 4),

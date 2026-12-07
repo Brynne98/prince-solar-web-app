@@ -6684,7 +6684,7 @@ end $$;
 --   dispute (unpaid on money taken back), a plan from us; none while it runs
 do $$
 declare w uuid := pg_temp.acct('e850w'); c uuid := pg_temp.acct('e850c'); u uuid := pg_temp.acct('e850u');
-        d uuid := pg_temp.acct('e850d'); g uuid := pg_temp.acct('e850g'); pe timestamptz; ref text;
+        d uuid := pg_temp.acct('e850d'); k uuid := pg_temp.acct('e850k'); g uuid := pg_temp.acct('e850g'); pe timestamptz; ref text;
 begin
   perform pg_temp.link(w, 'e850w', '{990085001}', pg_temp.t(0));
   update billing.accounts set trial_started_at = pg_temp.t(0), trial_ends_at = pg_temp.t(7) where id = w;
@@ -6715,6 +6715,15 @@ begin
   perform pg_temp.job(d, pg_temp.cut(pg_temp.t(2)) + interval '1 hour');
   perform pg_temp.eq('E850 ... the job ended it', (pg_temp.sub(d)).status, 'ended');
   perform pg_temp.eq('E850 ... still dispute', billing.screen_state(d, pg_temp.cut(pg_temp.t(2)) + interval '2 hours')->>'ended_reason', 'dispute');
+
+  -- a cancel booked, then a lost dispute's cutoff comes before the period's end: dispute, before and after the job
+  pe := pg_temp.member(k, 'e850k', 990085006);
+  perform billing.cancel(k, pg_temp.t(1));
+  ref := (select pa.reference from billing.payment_attempts pa join billing.invoices i on i.id = pa.invoice where i.account = k);
+  perform billing.record_dispute(ref, 'charge.dispute.resolve', 'lost', true, 4900, pg_temp.t(2), 'DSP_e850k');
+  perform pg_temp.eq('E850 cancel booked, dispute cutoff first: dispute', billing.screen_state(k, pg_temp.cut(pg_temp.t(2)) + interval '1 minute')->>'ended_reason', 'dispute');
+  perform pg_temp.job(k, pg_temp.cut(pg_temp.t(2)) + interval '1 hour');
+  perform pg_temp.eq('E850 ... after the job: dispute', billing.screen_state(k, pg_temp.cut(pg_temp.t(2)) + interval '2 hours')->>'ended_reason', 'dispute');
 
   perform pg_temp.link(g, 'e850g', '{990085005}', pg_temp.t(0));
   insert into billing.grants (account, places, reason, starts_at, ends_at) values (g, 2, 'comped', pg_temp.t(0), pg_temp.t(10));

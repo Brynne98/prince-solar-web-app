@@ -294,7 +294,7 @@ begin
     -- SOLAR-848: discharging at or below the reserve: below it, with no time to empty (never 0 min)
     below := l_sign is not null and l_sign < 0 and l_soc is not null and c.battery_reserve_pct is not null
              and l_soc <= c.battery_reserve_pct;
-    if l_ts is not null and l_w is not null and fresh is not null
+    if l_ts is not null and l_w is not null and fresh is not null and not below
        and abs(l_w) >= 200 and c.battery_kwh > 0 and c.battery_reserve_pct is not null and l_soc is not null then
       if l_w < 0 then
         -- at or below the reserve there is nothing left to the reserve: no time (SOLAR-848)
@@ -361,7 +361,7 @@ begin
       -- one formula (plants.day_ratios): what the house used that the grid did not supply, at the rate
       'saved', round(m.saved::numeric, 2),
       -- SOLAR-849: 100% until the first import shows, also while Home shows 0.0 (decided 29 Nov)
-      'independence', round(coalesce(m.independence, case when plants.shown_kwh(t.imp) = 0 then 100 end)::numeric, 1),
+      'independence', round(coalesce(m.independence, case when plants.shown_kwh(round(t.imp::numeric, 4)::float8) = 0 then 100 end)::numeric, 1),
       'flows', jsonb_build_object(
         'pvHome', round(fl[1]::numeric, 4), 'pvBatt', round(fl[2]::numeric, 4), 'pvGrid', round(fl[3]::numeric, 4),
         'battHome', round(fl[4]::numeric, 4), 'battGrid', round(fl[5]::numeric, 4),
@@ -538,17 +538,20 @@ begin
     v_ended := (s->>'access_ended_at')::timestamptz;
     ended_why := case
       when exists (select 1 from billing.grants g where g.account = p_account and g.ends_at = v_ended) then 'grant'
-      when a.trial_ends_at = v_ended then 'free_week'
-      when last_sub.status = 'ended' then (select e.reason from billing.account_events e
+      when last_sub.status = 'ended' and last_sub.ended_at = v_ended then (select e.reason from billing.account_events e
                                             where e.account = p_account and e.kind = 'plan_ended' and e.after->>'sub' = last_sub.id::text
                                             order by e.at desc, e.id desc limit 1)
-      when last_sub.cancel_at_period_end then 'cancelled'
-      when last_sub.id is not null then 'unpaid' end;
+      when a.trial_ends_at = v_ended then 'free_week'
+      -- not ended by the job yet: a booked cancel ends on the period's end, else it is the unpaid cutoff
+      when last_sub.status <> 'ended' and last_sub.cancel_at_period_end and last_sub.period_end = v_ended then 'cancelled'
+      when last_sub.status <> 'ended' then 'unpaid' end;
     if ended_why = 'unpaid' and exists (
          select 1 from billing.invoices i
            join billing.account_events e on e.account = i.account and e.kind = 'money_owed'
                                         and e.after->>'bill' = i.id::text and e.reason = 'dispute_lost'
-          where i.subscription = last_sub.id and i.kind = 'owed' and (i.paid_at is null or i.paid_at >= v_ended)) then
+          -- the plan's own bill, or one owed on the account before it (a dispute lost while no plan ran)
+          where i.account = p_account and (i.subscription = last_sub.id or i.subscription is null) and i.kind = 'owed' and i.created_at < v_ended
+            and (i.paid_at is null or i.paid_at >= v_ended)) then
       ended_why := 'dispute';
     end if;
   end if;

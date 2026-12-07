@@ -49,17 +49,20 @@ begin
     v_ended := (s->>'access_ended_at')::timestamptz;
     ended_why := case
       when exists (select 1 from billing.grants g where g.account = p_account and g.ends_at = v_ended) then 'grant'
-      when a.trial_ends_at = v_ended then 'free_week'
-      when last_sub.status = 'ended' then (select e.reason from billing.account_events e
+      when last_sub.status = 'ended' and last_sub.ended_at = v_ended then (select e.reason from billing.account_events e
                                             where e.account = p_account and e.kind = 'plan_ended' and e.after->>'sub' = last_sub.id::text
                                             order by e.at desc, e.id desc limit 1)
-      when last_sub.cancel_at_period_end then 'cancelled'
-      when last_sub.id is not null then 'unpaid' end;
+      when a.trial_ends_at = v_ended then 'free_week'
+      -- not ended by the job yet: a booked cancel ends on the period's end, else it is the unpaid cutoff
+      when last_sub.status <> 'ended' and last_sub.cancel_at_period_end and last_sub.period_end = v_ended then 'cancelled'
+      when last_sub.status <> 'ended' then 'unpaid' end;
     if ended_why = 'unpaid' and exists (
          select 1 from billing.invoices i
            join billing.account_events e on e.account = i.account and e.kind = 'money_owed'
                                         and e.after->>'bill' = i.id::text and e.reason = 'dispute_lost'
-          where i.subscription = last_sub.id and i.kind = 'owed' and (i.paid_at is null or i.paid_at >= v_ended)) then
+          -- the plan's own bill, or one owed on the account before it (a dispute lost while no plan ran)
+          where i.account = p_account and (i.subscription = last_sub.id or i.subscription is null) and i.kind = 'owed' and i.created_at < v_ended
+            and (i.paid_at is null or i.paid_at >= v_ended)) then
       ended_why := 'dispute';
     end if;
   end if;

@@ -651,8 +651,8 @@ begin
   s := pg_temp.st(p, t);
   -- SOLAR-849: Home 0.0 and nothing imported: 100% (was none)
   perform pg_temp.ok('SOLAR-849 home 0.0, nothing imported: independence 100%', (s->'figures'->'today'->>'independence')::numeric = 100, s->'figures'->>'today');
-  -- an import that shows (0.1 kWh) while Home still shows 0.0: none, as before
-  perform pg_temp.am(p, d0 + 120, 0, 0, 3000);
+  -- an import that shows (0.1 kWh: 0.04996 sent as 0.0500) while Home still shows 0.0: none, as before
+  perform pg_temp.am(p, d0 + 120, 0, 0, 2997.6);
   s := pg_temp.st(p, t);
   perform pg_temp.ok('SOLAR-849 an import with Home 0.0: no independence', s->'figures'->'today'->'independence' = 'null', s->'figures'->>'today');
   for i in 1 .. 60 loop perform pg_temp.am(p, t - 60 * i, 0, 600, 900); end loop;
