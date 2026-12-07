@@ -403,7 +403,7 @@ for (const f of fs.readdirSync(PUB).filter(f => f.endsWith('.html')))
     });
   }
   const { scan } = await import('./owners-check.mjs');
-  const OLD = ['public.agg_minute', 'public.agg_5m', 'public.readings_5m', 'public.inverter_history_5m', 'public.strings_5m', 'public.plant_energy'];
+  const OLD = ['public.plant_energy'];  // (the old 5-minute tables went in SOLAR-790 plan 2)
   for (const [f, { reads }] of scan()) {
     const allowed = [
       '/plants/blocks_build.sql',   // the builder: makes the blocks from the raw readings

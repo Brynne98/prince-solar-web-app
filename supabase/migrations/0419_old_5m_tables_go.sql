@@ -49,7 +49,8 @@ update plants.inverter_5m b
  where h.plant_id = b.plant_id and h.sn = b.sn and h.ts = b.ts
    and b.out_v_min = 0 and b.out_hz_min >= 10 and h.vac_min >= 50;
 -- plant blocks with Off seconds and no Off span (older rows, 2026-09-12 to 12-01): their Off is not
--- the grid rule's (538820 reads 50 Hz all day under them). Re-decided as private.grid_minutes read
+-- the grid rule's (538820 reads 50 Hz all day under them); and those with no span voting with no
+-- inverter vote under them (495944 On under an Off history). Re-decided as private.grid_minutes read
 -- the slot before this migration:
 --   1. the old 5-minute readings where they voted: the slot's minutes less the most any inverter had
 --      On (an inverter with nothing over 100 V had none On), Off first;
@@ -65,16 +66,27 @@ update plants.plant_5m f
           from public.readings_5m r
          where r.grid_volt_v_max > 0 or r.grid_off_min > 0
          group by r.plant_id, r.ts) v
- where v.plant_id = f.plant_id and v.ts = f.ts
-   and f.grid_off_s > 0 and f.off_from is null;
+ where v.plant_id = f.plant_id and v.ts = f.ts and f.off_from is null
+   and (f.grid_off_s > 0
+        or not exists (select 1 from plants.inverter_5m b where b.plant_id = f.plant_id and b.ts = f.ts and b.sn <> '' and b.voted_s > 0));
 update plants.plant_5m f
    set grid_off_s = case when v.on_ then 0 else f.voted_s end,
        off_from = case when v.on_ then null else 0 end,
        off_to = case when v.on_ then null else f.voted_s end
   from (select h.plant_id, h.ts, bool_or(h.gfac_max >= 40) as on_
           from public.inverter_history_5m h where h.gfac_max is not null group by h.plant_id, h.ts) v
- where v.plant_id = f.plant_id and v.ts = f.ts
-   and f.grid_off_s > 0 and f.off_from is null;
+ where v.plant_id = f.plant_id and v.ts = f.ts and f.off_from is null
+   and (f.grid_off_s > 0
+        or not exists (select 1 from plants.inverter_5m b where b.plant_id = f.plant_id and b.ts = f.ts and b.sn <> '' and b.voted_s > 0));
+-- plant blocks voting On where their inverters voted and none of them showed a grid (over 100 V or
+-- 40 Hz or more): the inverters' votes win, Off (495944, grid off on purpose: 49 blocks 2026-09-22 to
+-- 10-31 read On under inverters at 0 V)
+update plants.plant_5m f
+   set grid_off_s = f.voted_s, off_from = 0, off_to = f.voted_s
+ where f.voted_s > f.grid_off_s and f.off_from is null
+   and exists (select 1 from plants.inverter_5m b where b.plant_id = f.plant_id and b.ts = f.ts and b.sn <> '' and b.voted_s > 0)
+   and not exists (select 1 from plants.inverter_5m b where b.plant_id = f.plant_id and b.ts = f.ts and b.sn <> ''
+                     and b.voted_s > b.grid_off_s and (b.grid_v_max > 100 or b.grid_hz_max >= 40));
 do $$
 declare x record;
 begin
