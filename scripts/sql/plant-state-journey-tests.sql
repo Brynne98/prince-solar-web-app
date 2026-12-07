@@ -1515,6 +1515,18 @@ begin
   perform plants.now_save(p, pg_temp.at(t + 180), false, false);
   perform pg_temp.ok('SOLAR-715 trends left by a reader''s save are due now',
     (select due_at <= pg_temp.at(t + 181) and trends_at = pg_temp.at(t - 900) from plants.now where plant = p));
+  -- SOLAR-742: 49 plant ids made one after the other tick their trends in all 5 minutes (plant % 300
+  -- put them in two), each at the same second every time, and the build ticks at that second
+  perform pg_temp.ok('SOLAR-742 49 consecutive ids spread over all 5 minutes, each always the same second',
+    (select count(distinct plants.trend_offset(g) / 60) = 5 and bool_and(plants.trend_offset(g) = plants.trend_offset(g))
+            and bool_and(plants.trend_offset(g) between 0 and 299) and max(n) <= 20
+       from generate_series(1000000000000::bigint, 1000000000048) g
+       cross join lateral (select count(*) n from generate_series(1000000000000::bigint, 1000000000048) h
+                            where plants.trend_offset(h) / 60 = plants.trend_offset(g) / 60) c));
+  update plants.now set trends_at = to_timestamp(((extract(epoch from pg_temp.at(t + 600))::bigint - plants.trend_offset(p)) / 300) * 300 + plants.trend_offset(p) - 1) where plant = p;
+  perform plants.now_save(p, pg_temp.at(t + 600), false, true);
+  perform pg_temp.ok('SOLAR-742 the job ticks a plant one second past its trend second',
+    (select trends_at = pg_temp.at(t + 600) from plants.now where plant = p));
   -- a past day older than the 30: its figures from its day row, with the day's reply
   perform set_config('request.jwt.claims', json_build_object('sub', (select user_id from plants.logins where id = pg_temp.login(p)), 'role', 'authenticated')::text, true);
   set local role authenticated;

@@ -33,8 +33,9 @@ declare
   fl double precision[];
   fetching boolean; gaps jsonb;
   -- the plant's own second of each 5 minutes for the trends and flows, so the plants' 5-minute
-  -- work spreads over the 5 minutes (SOLAR-715)
-  slot bigint := ((now_s - p_plant % 300) / 300) * 300 + p_plant % 300;
+  -- work spreads over the 5 minutes (SOLAR-715); plants.trend_offset, as ids made one after the
+  -- other (plant % 300) all fell in the same two minutes: 49 plants' trends in two runs of 4 s (SOLAR-742)
+  slot bigint := ((now_s - plants.trend_offset(p_plant)) / 300) * 300 + plants.trend_offset(p_plant);
   tick boolean;
   fig jsonb;
   sgn text;
