@@ -43,11 +43,11 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       figures: { today: o.today ? (o.today.waiting ? o.today : { ...o.today, trend: tr }) : null, turn: o.turn ?? null, since: '2026-09-01', days: [],
         ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, { ...day, pv: 101.7, load: 52.5, imp: 8.6, saved: o.rate === 0 ? null : day.saved, trend: k === 'lifetime' ? null : tr, ...(k === 'lifetime' && { counted: [] }) }])) } } });
   // what the server sends while a sending plant has no reading today (plants.now_build)
-  const wait = (rate = 3) => ({ pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: rate ? 0 : null, independence: null, flows: null, trend: null, waiting: true });
+  const wait = (rate = 3) => ({ pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: rate ? 0 : null, independence: 100, flows: null, trend: null, waiting: true });
   // the moment the plant's day turns, before the new answer: today is the server's figures.turn, sent
   // only while the plant sends
   const turned = (o = {}) => dayTurned(snapOf({ today: day, day: '2026-12-02', mid: MID, turn: ['offline', 'paused'].includes(o.status) || o.cut ? null : wait(o.rate), ...o }));
-  const zero = { Made: '0.0kWh', Home: '0.0kWh', Independence: '—', Imported: '0.0kWh', Saved: fmtMoneySmart(0) };
+  const zero = { Made: '0.0kWh', Home: '0.0kWh', Independence: '100.0%', Imported: '0.0kWh', Saved: fmtMoneySmart(0) };
   const dash = { Made: '—', Home: '—', Independence: '—', Imported: '—', Saved: '—' };
   eq('midnight passed, the answer still yesterday\'s: 0 at once, no badge', cards(turned()), zero);
   eq('... the week keeps last night\'s', cards(turned(), 'week').Made, '101.7kWh');

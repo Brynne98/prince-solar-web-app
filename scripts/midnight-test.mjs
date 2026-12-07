@@ -40,7 +40,7 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
     const built = t < at + buildLag ? at - MIN : t, newDay = built >= at;
     const read = t >= at + firstRead ? Math.floor(t / MIN) * MIN : Math.min(at - MIN, Math.floor(t / MIN) * MIN);
     // a sending plant's today before its first reading, and what it reads from midnight: the server's 0 (SOLAR-799)
-    const wait = { pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: 0, independence: null, flows: null, trend: null, waiting: true };
+    const wait = { pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: 0, independence: 100, flows: null, trend: null, waiting: true };
     const today = newDay ? (read >= at ? { pv: 0, load: 0.1, imp: 0, exp: 0, chg: 0, dischg: 0, saved: 0, independence: 100 } : wait) : { pv: 30, load: 15, imp: 1, exp: 0, chg: 2, dischg: 2, saved: 9, independence: 90 };
     return { generatedAt: new RealDate(t).toISOString(), lastTs: read / 1000, plant: { id: 900001, name: 'Test' }, config: { currency: 'ZAR', timezone: tz }, sync: null,
       state: { at: built / 1000, day: newDay ? after : before, dayStart: (newDay ? at : at - DAY) / 1000, nextMidnight: (newDay ? at + DAY : at) / 1000, tz, status: 'live', total: 1, notReporting: 0,

@@ -503,6 +503,10 @@ begin
   -- (a raw reading: SOLAR-790 plan 3b)
   insert into public.readings (plant_id, sn, ts, carried, pv_w) values (p, 'R4' || p, extract(epoch from now())::bigint / 60 * 60 + 60, false, 100);
   perform pg_temp.ok('R4 the first good reading ends Reconnected', plants.login_word(l) = 'ok');
+  -- the plant gone from SunSynk. The reading just above goes again: from ~15 min before noon it is
+  -- fresh at the check's noon, and a live plant has no reason
+  delete from public.readings where plant_id = p;
+  delete from plants.inverter_5m where plant_id = p;
   -- the plant gone from SunSynk
   update plants.login_plants set gone_at = now() where login = l and plant = p;
   s := pg_temp.st(p, t);
@@ -617,8 +621,9 @@ begin
   perform pg_temp.ok('D1 the plant''s own day', s->>'day' = public.today_tz('Africa/Johannesburg')::text, s->>'day');
   perform pg_temp.ok('D1 the next midnight is sent', (s->>'nextMidnight')::bigint = d0 + 86400, s->>'nextMidnight');
   -- SOLAR-753, SOLAR-799: a sending plant with no reading yet today reads 0, from the server
+  -- SOLAR-849: independence 100% until the first import (decided 29 Nov)
   perform pg_temp.ok('D2 at midnight a sending plant''s today is 0, waiting, not yesterday''s',
-    s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "independence": null, "flows": null, "trend": null, "waiting": true, "unit": "kWh"}'::jsonb,
+    s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "independence": 100, "flows": null, "trend": null, "waiting": true, "unit": "kWh"}'::jsonb,
     s->'figures'->>'today');
   perform pg_temp.ok('D2 ... no turn while the next midnight is a day away', s->'figures'->'turn' = 'null', s->'figures'->>'turn');
   perform pg_temp.ok('D2 ... today''s 30-day bar 0, not measured', (s->'figures'->'days'->-1->>1)::numeric = 0
@@ -644,7 +649,12 @@ declare p bigint := pg_temp.plant('990705017'); t bigint := pg_temp.noon(); d0 b
 begin
   perform pg_temp.am(p, d0 + 60, 0, 0, 0);
   s := pg_temp.st(p, t);
-  perform pg_temp.ok('D3 independence shown only once home is above 0', s->'figures'->'today'->'independence' = 'null', s->'figures'->>'today');
+  -- SOLAR-849: Home 0.0 and nothing imported: 100% (was none)
+  perform pg_temp.ok('SOLAR-849 home 0.0, nothing imported: independence 100%', (s->'figures'->'today'->>'independence')::numeric = 100, s->'figures'->>'today');
+  -- an import that shows (0.1 kWh) while Home still shows 0.0: none, as before
+  perform pg_temp.am(p, d0 + 120, 0, 0, 3000);
+  s := pg_temp.st(p, t);
+  perform pg_temp.ok('SOLAR-849 an import with Home 0.0: no independence', s->'figures'->'today'->'independence' = 'null', s->'figures'->>'today');
   for i in 1 .. 60 loop perform pg_temp.am(p, t - 60 * i, 0, 600, 900); end loop;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('D3 independence kept between 0 and 100%', (s->'figures'->'today'->>'independence')::numeric = 0, s->'figures'->>'today');

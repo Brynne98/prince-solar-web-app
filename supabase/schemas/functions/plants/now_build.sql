@@ -355,21 +355,22 @@ begin
       'chg', round(coalesce(t.chg, 0)::numeric, 4), 'dischg', round(coalesce(t.dischg, 0)::numeric, 4),
       -- one formula (plants.day_ratios): what the house used that the grid did not supply, at the rate
       'saved', round(m.saved::numeric, 2),
-      'independence', round(m.independence::numeric, 1),
+      -- SOLAR-849: 100% until the first import shows, also while Home shows 0.0 (decided 29 Nov)
+      'independence', round(coalesce(m.independence, case when plants.shown_kwh(t.imp) = 0 then 100 end)::numeric, 1),
       'flows', jsonb_build_object(
         'pvHome', round(fl[1]::numeric, 4), 'pvBatt', round(fl[2]::numeric, 4), 'pvGrid', round(fl[3]::numeric, 4),
         'battHome', round(fl[4]::numeric, 4), 'battGrid', round(fl[5]::numeric, 4),
         'gridHome', round(fl[6]::numeric, 4), 'gridBatt', round(fl[7]::numeric, 4)));
   end if;
   -- SOLAR-753: a sending plant's today before its first reading reads 0 (R0; Saved none with no
-  -- rate), waiting: true, no reading behind it (SOLAR-799, was the app's). Sent as today then, and as
+  -- rate; independence 100%, SOLAR-849), waiting: true, no reading behind it (SOLAR-799, was the app's). Sent as today then, and as
   -- figures.turn, what the app shows from the plant's midnight until the new day's answer, while the
   -- newest reading is not yet quiet at that midnight (faded, SOLAR-806). The build that fades the
   -- plant sends neither: a dash.
   if status in ('live', 'delayed') and not faded then
     select * into m from plants.day_ratios(0, 0, c.tariff_import);
     wait := jsonb_build_object('pv', 0, 'load', 0, 'imp', 0, 'exp', 0, 'chg', null, 'dischg', null,
-      'saved', m.saved, 'independence', null, 'flows', null, 'trend', null, 'waiting', true);
+      'saved', m.saved, 'independence', 100, 'flows', null, 'trend', null, 'waiting', true);
   end if;
   today := coalesce(today, wait);
 
@@ -388,7 +389,7 @@ begin
   if kind = 'off_grid' and t.k > 0 then
     select * into m from plants.day_ratios(round(t.load::numeric, 4)::float8, 0, c.tariff_import);
     fig := jsonb_set(fig, '{today}', fig->'today' || jsonb_build_object('imp', 0, 'exp', 0,
-      'saved', round(m.saved::numeric, 2), 'independence', round(m.independence::numeric, 1)));
+      'saved', round(m.saved::numeric, 2), 'independence', round(coalesce(m.independence, 100)::numeric, 1)));
   end if;
   -- SOLAR-794: whether the page shows a battery (was the app's): the owner's or detection's
   -- setting; not decided, once a charge reads (a home with none read as a dead battery at 0 W,
