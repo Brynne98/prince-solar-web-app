@@ -16,8 +16,10 @@ declare
   cl uuid;
   got boolean;
   -- SOLAR-843: day steps (a day's build and writes) one at a time across the fleet, this many
-  -- seconds apart, so an import or a check's run of days never floods the database at once
-  gap interval := make_interval(secs => greatest(history.setting('HISTORY_DAY_GAP_S', 8), 0));
+  -- seconds apart, so an import or a check's run of days never floods the database at once;
+  -- below 0, no gate (one day step per login, as before)
+  gap_s int := history.setting('HISTORY_DAY_GAP_S', 8);
+  gap interval := make_interval(secs => greatest(gap_s, 0));
   day_ok boolean;
 begin
   if p_shards < 1 or p_shard < 0 or p_shard >= p_shards then
@@ -28,7 +30,8 @@ begin
   used0 := used;
   -- one take decides at a time (another shard's take skips day steps meanwhile): none in flight,
   -- and the last one taken at least the gap ago
-  day_ok := pg_try_advisory_xact_lock(hashtext('history.day_gate'), 0)
+  day_ok := gap_s < 0
+            or pg_try_advisory_xact_lock(hashtext('history.day_gate'), 0)
             and not exists (select 1 from history.days d where d.status = 'queued' and d.claimed_until > p_at)
             and not exists (select 1 from history.days d where d.taken_at > p_at - gap and d.taken_at <= p_at);
 
@@ -134,7 +137,7 @@ begin
       end if;
       continue when not found;   -- another run took or closed it in the meantime
       used := used + c;
-      if r.k = 'day' then day_ok := false; end if;   -- one day step a take
+      if r.k = 'day' and gap_s >= 0 then day_ok := false; end if;   -- one day step a take
       got := true;
       out := out || jsonb_build_array((
         select jsonb_build_object(

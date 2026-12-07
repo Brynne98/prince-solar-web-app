@@ -9,6 +9,11 @@ set client_min_messages = notice;
 
 create temp table t_results (n serial, label text, pass boolean, detail text);
 
+-- the walks here move the clock by seconds with several day steps out at once: the fleet-wide
+-- day gate (SOLAR-843, scripts/history-day-gate-test.mjs) is off for them
+insert into public.app_config (key, value) values ('HISTORY_DAY_GAP_S', -1)
+on conflict (key) do update set value = excluded.value;
+
 create function pg_temp.ok(p_label text, p_cond boolean, p_detail text default null)
 returns void language sql as $$
   insert into t_results (label, pass, detail) values (p_label, coalesce(p_cond, false), p_detail)

@@ -11,6 +11,7 @@ import { psql } from './local-db.mjs';
 const sql = String.raw`
 begin;
 insert into billing.switch_over (switched_at) values (now()) on conflict do nothing;
+insert into public.app_config (key, value) values ('HISTORY_DAY_GAP_S', 8) on conflict (key) do update set value = excluded.value;
 create temp table t_ids as
   select gen_random_uuid() as u, gen_random_uuid() as a, gen_random_uuid() as l, n from generate_series(1, 2) n;
 alter table t_ids add column p bigint;
