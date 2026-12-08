@@ -1543,7 +1543,10 @@ function App({ links }) {
   const [turnOver, setTurnOver] = useState(null);
   useEffect(() => {
     if (!turned) return;
-    const t = setTimeout(() => setTurnOver(turned), Math.max(0, turned * 1000 + 420000 - serverClock.now()) + 1000);
+    let t;
+    // a clock put back meanwhile: wait again, as dayTurned reads the same clock
+    const arm = () => { const ms = turned * 1000 + 420000 - serverClock.now(); if (ms <= 0) setTurnOver(turned); else t = setTimeout(arm, ms + 1000); };
+    arm();
     return () => clearTimeout(t);
   }, [turned]);
   const snap = React.useMemo(() => {

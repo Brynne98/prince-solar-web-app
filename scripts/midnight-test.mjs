@@ -391,6 +391,18 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   eq('refreshes failing past midnight: the App shows 0, still at 6 min, none past 7', [at, six, pv()], [0, 0, null]);
   ui.unmount();
 }
+// ... and with the device clock put back 2 min at 6 min: none once its own clock is past the 7 min
+{
+  const d = await device({ midnight: JHB });
+  const ui = mount(d.app.App, () => ({ links: { accounts: [{ status: 'ok', plants: [{ plant_id: 900001 }] }], refresh() {} } }));
+  const pv = () => { const el = ui.draw(), s = find([el, el?.props?.head], e => e.props.snap?.state)?.props.snap; return s ? d.app.periodFigs(s).today?.pv ?? null : 'none'; };
+  ui.draw(); await d.to(-1000); Object.assign(d.net, { fail: true, wait: 40 });
+  await d.to(600); pv(); await d.to(6 * MIN); d.lead(-2 * MIN);
+  await d.to(8.5 * MIN); const early = pv();
+  await d.to(10 * MIN);
+  eq('a clock put back 2 min past midnight: 0 until its own 7 min, then none', [early, pv()], [0, null]);
+  ui.unmount();
+}
 // yesterday's holes do not draw on the new day's empty graph
 {
   const d = await device({ midnight: JHB });
