@@ -40,17 +40,22 @@
 {"@type":"Question","name":"Is my data private?","acceptedAnswer":{"@type":"Answer","text":"Yes. No ads, and we never sell your data. We're a South African company. How we use your data."}}]}
 ]}
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Geist:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
+<!-- Two fonts, from this site (SOLAR-858, picked in SOLAR-529): Space Grotesk for headings and every
+     figure, as in the app; Geist for body text. Bricolage Grotesque and JetBrains Mono are gone.
+     The opening line under the headline is Geist, so that file is the one preloaded. -->
+<link rel="preload" href="fonts/geist-v5-latin.woff2" as="font" type="font/woff2" crossorigin />
 <style>
+@font-face{font-family:'Geist';font-style:normal;font-weight:400 600;font-display:swap;src:url(fonts/geist-v5-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Geist';font-style:normal;font-weight:400 600;font-display:swap;src:url(fonts/geist-v5-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:300 700;font-display:swap;src:url(fonts/space-grotesk-v22-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:300 700;font-display:swap;src:url(fonts/space-grotesk-v22-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
 :root{
   --night:#06080f;--night-2:#0b0f1a;--panel:#11161d;--panel-2:#161c25;--hair:rgba(255,255,255,.08);--hair-2:rgba(255,255,255,.14);
   --paper:#f3eee4;--muted:#b4ad9f;--dim:#8d8676;
   --solar:#3ddc84;--ok:#84cc16;--batt:#a78bfa;--grid:#facc15;--home:#f87171;--sun:#ffd56b;--sun-mid:#f4a93a;--sun-rim:#e07a1f;--warn:#f59e0b;--bad:#ef4444;
   --gold:#f2c36b;--gold-deep:#d9932f;
   --ink:#f3eee4;--ink-soft:rgba(243,238,228,.78);
-  --serif:"Instrument Serif",Georgia,serif;--sans:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;--display:"Bricolage Grotesque",system-ui,sans-serif;--body:"Geist",system-ui,sans-serif;
+  --serif:"Instrument Serif",Georgia,serif;--sans:"Space Grotesk",system-ui,sans-serif;--display:var(--sans);--body:"Geist",system-ui,sans-serif;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 /* no bounce with a mouse or trackpad; touch screens keep it and the pull-down reload (same rule as index.html, SOLAR-108) */
@@ -61,7 +66,6 @@ body{background:var(--night);color:var(--paper);font:400 18px/1.55 var(--sans);-
 ::-webkit-scrollbar{width:11px}::-webkit-scrollbar-track{background:var(--night)}::-webkit-scrollbar-thumb{background:#3a3428;border-radius:8px;border:3px solid var(--night)}
 a{color:inherit;text-decoration-color:rgba(242,195,107,.5);text-underline-offset:3px}
 :focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:6px}
-.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .wrap{max-width:1280px;margin:0 auto;padding:0 56px}
 
 /* nav */
@@ -152,27 +156,34 @@ a{color:inherit;text-decoration-color:rgba(242,195,107,.5);text-underline-offset
 .narr b{font-weight:600}
 .narr.alert{color:#fecaca}
 /* power flow, after the app's: two boxes a side, the inverter in a lane between them */
-.flow{display:grid;grid-template-columns:minmax(0,1fr) 188px minmax(0,1fr);grid-template-rows:118px 118px;row-gap:16px;margin-top:10px}
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 188px minmax(0,1fr);grid-template-rows:136px 136px;row-gap:16px;margin-top:10px}
 .fb{--c:255,255,255;position:relative;display:flex;flex-direction:column;padding:12px 14px 11px;border-radius:14px;border:1px solid rgba(var(--c),.2);background:rgba(255,255,255,.02);transition:border-color .5s,background .5s}
 .fb.on{border-color:rgba(var(--c),.55);background:linear-gradient(180deg,rgba(var(--c),.1),rgba(var(--c),.03))}
 .fb-solar{--c:61,220,132;grid-column:1;grid-row:1}.fb-batt{--c:167,139,250;grid-column:1;grid-row:2}
 .fb-grid{--c:250,204,21;grid-column:3;grid-row:1}.fb-home{--c:248,113,113;grid-column:3;grid-row:2}
-.fb-head{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:#c8d0da}
+/* box parts as the app's flow box (index.html .fbox-*): spaced capitals for names, shares and charge */
+.fb-head{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:#9aa5b3}
 .fb-head svg{flex:none}
-.fb .v{margin-top:8px;font:700 26px/1 var(--mono);letter-spacing:-.02em;color:#7f8da0;display:flex;align-items:baseline;gap:5px;transition:color .5s}
+.fb .v{margin-top:8px;font:600 26px/1 var(--sans);color:#7f8da0;display:flex;align-items:baseline;gap:5px;transition:color .5s}
 .fb.on .v{color:rgb(var(--c))}
 .fb .v small{font-size:13px;font-weight:500;color:#9aa5b3}
-.fb .s{margin-top:7px;font-size:12.5px;color:#9aa5b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb .s{flex:none;margin-top:7px;font-size:12.5px;color:#9aa5b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fb .s b{color:#e7ecf2;font-weight:600}
-.fb-foot{margin-top:auto;display:flex;align-items:center;gap:8px;font:600 11.5px var(--mono)}
+.fb-foot{margin-top:auto;display:flex;align-items:center;gap:8px;font:600 11.5px var(--sans)}
+.fb-share,.fb-charge{display:block}
+.fb-split,.fb-crow{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;margin-bottom:6px;min-height:15px}
+.fb-split span{display:flex;align-items:baseline;gap:4px}
+.fb-split em,.fb-crow em{font:500 11px var(--sans);font-style:normal;letter-spacing:.1em;text-transform:uppercase;color:#7f8da0}
+.fb-split b{font:600 13px var(--sans)}.fb-crow b{font:700 16px var(--sans)}
+.fb-share .fb-bar,.fb-charge .fb-bar{display:flex}
 .fb-bar{flex:1;display:flex;gap:2px;height:5px;border-radius:4px;background:rgba(255,255,255,.07);overflow:hidden}
 .fb-bar i{display:block;height:100%;border-radius:4px;transition:flex-grow .4s,width .4s}
-.gpill{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 8px;border-radius:999px;font:600 11px var(--sans);color:#c8d0da;background:rgba(255,255,255,.05);border:1px solid var(--hair)}
-.gpill i{width:7px;height:7px;border-radius:50%;background:var(--grid)}
+.gpill{display:inline-flex;align-items:center;gap:7px;font:400 13px var(--sans);color:#9aa5b3}
+.gpill i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
 .fb-grid.off{border-style:dashed;border-color:rgba(239,68,68,.4);background:rgba(239,68,68,.05)}
-.fb-grid.off .gpill{color:#fecaca;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.1)}
+.fb-grid.off .gpill{color:#fecaca}
 .fb-grid.off .gpill i{background:var(--bad)}
-.fb-grid .fb-foot{display:none}.fb-grid.off .fb-foot{display:flex}.fb-grid.off .s{display:none}
+.fb-grid .fb-foot{display:none}.fb-grid.on .fb-foot,.fb-grid.off .fb-foot{display:flex}.fb-grid.off .s{display:none}
 .fb-grid .slash{opacity:0}.fb-grid.off .slash{opacity:1}
 .lane{grid-column:2;grid-row:1 / span 2;position:relative}
 .lane svg{display:block;width:100%;height:100%;overflow:visible}
@@ -187,10 +198,10 @@ a{color:inherit;text-decoration-color:rgba(242,195,107,.5);text-underline-offset
 .today{margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)}
 .today-head{display:flex;justify-content:space-between;align-items:baseline;font-size:13px}
 .today svg{display:block;width:100%;height:82px;margin-top:8px;overflow:visible}
-.axis{font:500 10.5px var(--mono);fill:#7f8da0}
+.axis{font:500 10.5px var(--sans);fill:#7f8da0}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);margin-top:12px;padding-top:12px;border-top:1px solid var(--hair)}
-.stats div{font-size:12px;color:#9aa5b3}
-.stats b{display:block;margin-top:3px;font:700 19px var(--mono);color:#e7ecf2}
+.stats div{font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:#9aa5b3}
+.stats b{display:block;margin-top:5px;font:700 19px var(--sans);letter-spacing:0;text-transform:none;color:#e7ecf2}
 .stats b small{font-size:12px;font-weight:500;color:#9aa5b3;margin-left:3px}
 
 /* email toast */
@@ -203,7 +214,7 @@ a{color:inherit;text-decoration-color:rgba(242,195,107,.5);text-underline-offset
 .toast .tb{margin-top:2px;font-size:14px;color:#c8d0da}
 .toast .cards{display:flex;gap:8px;margin-top:9px}
 .toast .cards div{flex:1;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.05);border:1px solid var(--hair);font-size:11.5px;color:#9aa5b3}
-.toast .cards b{display:block;font:700 16px var(--mono);color:#e7ecf2;margin:2px 0 1px}
+.toast .cards b{display:block;font:700 16px var(--sans);color:#e7ecf2;margin:2px 0 1px}
 
 
 /* ---------- after the day ---------- */
@@ -234,35 +245,38 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #back .sq:hover:not(:disabled){background:rgba(255,255,255,.07)}
 #back .sq:disabled{opacity:.3;cursor:default}
 #back .datebox{height:36px;padding:0 16px;border-radius:10px;border:1px solid rgba(255,255,255,.14);display:flex;align-items:center;gap:9px;font:600 15px var(--sans);min-width:140px;justify-content:center;cursor:default}
-#back .datebox svg{display:none}
+#back .datebox svg{flex:none;color:#9aa5b3}
 #back .body{display:grid;grid-template-columns:280px 1fr;gap:32px;margin-top:16px;padding-top:16px;border-top:1px solid var(--hair)}
 #back .mhead{display:flex;align-items:center;justify-content:space-between;font:600 15px var(--sans)}
 #back .mhead .sq{width:30px;height:30px;border-radius:8px;font-size:16px}
 #back .dow,#back .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 #back .dow{margin-top:10px;font:600 12px var(--sans);color:#8d99a8;text-align:center}
 #back .grid{margin-top:6px;gap:2px 4px}
-#back .d{height:34px;border-radius:9px;font:500 13px var(--mono);display:grid;place-items:center;color:#e7ecf2}
+#back .d{height:34px;border-radius:9px;font:500 13px var(--sans);display:grid;place-items:center;color:#e7ecf2}
 #back button.d:hover{background:rgba(255,255,255,.08)}
 #back .d.off{color:#6b7787}
-#back .d.is-today{box-shadow:inset 0 0 0 1.5px var(--solar);color:var(--solar)}
-#back .d.sel{background:var(--gold);color:#1a1206;font-weight:700;box-shadow:none}
+/* as the app's day picker (index.html .cal-day): today in green, the picked day a light box */
+#back .d.is-today{color:var(--solar)}
+#back .d.sel{background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.4);color:#e7ecf2;font-weight:700}
 #back .chead{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
-#back .chead b{font:600 17px var(--sans)}
+/* the app's section titles: "SOLAR · LAST 30 DAYS", the second word brighter; the right side plain */
+#back .chead>b,#back .lhead>b{font:600 12px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:#9aa5b3}
+#back .chead>b span,#back .lhead>b span{color:#e7ecf2}
+#back .lhead>span b{font-weight:600;color:#e7ecf2}
 #back #lb-svg{display:block;width:100%;margin-top:12px}
 #back .stats{display:grid;grid-template-columns:repeat(2,1fr);margin-top:12px;padding-top:12px;border-top:1px solid var(--hair)}
 #back .stats div{font-size:13px;color:#9aa5b3}
-#back .stats b{display:block;margin-top:3px;font:700 20px var(--mono);color:#e7ecf2}
+#back .stats b{display:block;margin-top:3px;font:700 20px var(--sans);color:#e7ecf2}
 #back .stats b small{font-size:13px;font-weight:500;color:#9aa5b3;margin-left:3px}
 #back .last{margin-top:18px;padding-top:14px;border-top:1px solid var(--hair)}
 #back .lhead{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}
-#back .lhead b{font:600 15px var(--sans)}
 #back .bars{display:flex;align-items:flex-end;gap:5px;height:72px;margin-top:10px}
 #back .bars button{flex:1;height:100%;display:flex;align-items:flex-end;padding:0}
 #back .bars i{display:block;width:100%;border-radius:4px 4px 1px 1px;background:rgba(61,220,132,.32);transition:background .2s}
 #back .bars button:hover i{background:rgba(61,220,132,.55)}
 #back .bars button.best i{background:var(--solar)}
 #back .bars button.sel i{outline:2px solid #fff;outline-offset:2px}
-#back .ax{display:flex;justify-content:space-between;margin-top:8px;font:500 12px var(--mono);color:#8d99a8}
+#back .ax{display:flex;justify-content:space-between;margin-top:8px;font:500 12px var(--sans);color:#8d99a8}
 @media(max-width:860px){
   #back .lb-h2{font-size:42px}
   #back .sub{font-size:18px}
@@ -293,12 +307,12 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #mail .ib-row[aria-selected="true"]{background:rgba(255,255,255,.06)}
 #mail .ib-row i{grid-row:1/3;align-self:center;width:8px;height:8px;border-radius:50%}
 #mail .ib-row .ib-s{font-size:14.5px;font-weight:600;line-height:1.3;color:#e7ecf2}
-#mail .ib-row .ib-t{font:500 12px var(--mono);color:#8d99a8;white-space:nowrap}
+#mail .ib-row .ib-t{font:500 12px var(--sans);color:#8d99a8;white-space:nowrap}
 #mail .ib-row .ib-p{grid-column:2/4;font-size:13px;color:#9aa5b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mail .ib-view{padding:28px 32px 30px}
 #mail .ib-from{display:flex;align-items:center;gap:10px;font-size:13px;color:#9aa5b3}
 #mail .ib-orb{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 38% 34%,#fff6d6 0 12%,#ffd56b 30%,#f4a93a 62%,#e07a1f 100%)}
-#mail .ib-from b{color:#e7ecf2}.ib-from span:last-child{margin-left:auto;font-family:var(--mono)}
+#mail .ib-from b{color:#e7ecf2}.ib-from span:last-child{margin-left:auto;font-family:var(--sans)}
 #mail .ib-subj{margin-top:10px;font-size:13px;color:#9aa5b3}
 #mail .ib-title{margin-top:18px;font:700 26px/1.2 var(--sans);letter-spacing:-.01em}
 #mail .ib-sub{margin-top:4px;font-size:14px;color:#9aa5b3}
@@ -306,7 +320,7 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #mail .ib-stats.ib-stack{grid-template-columns:repeat(2,1fr)}
 #mail .ib-card{padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.035);border:1px solid var(--hair)}
 #mail .ib-card .ib-l{font-size:12.5px;color:#9aa5b3}
-#mail .ib-card .ib-v{margin-top:4px;font:700 24px var(--mono);letter-spacing:-.01em}
+#mail .ib-card .ib-v{margin-top:4px;font:700 24px var(--sans)}
 #mail .ib-card .ib-v small{font-size:13px;font-weight:500;color:#9aa5b3;margin-left:3px}
 #mail .ib-card .ib-d{margin-top:4px;font-size:12px;color:#9aa5b3}
 #mail .ib-card .ib-d b{font-weight:600}
@@ -315,8 +329,8 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #mail .ib-bars{display:flex;align-items:flex-end;gap:8px;height:96px;margin-top:22px}
 #mail .ib-bars div{flex:1;position:relative;border-radius:4px 4px 0 0;background:#3a4654}
 #mail .ib-bars div.ib-best{background:var(--solar)}
-#mail .ib-bars div.ib-best::before{content:attr(data-v);position:absolute;bottom:100%;left:50%;transform:translate(-50%,-5px);font:700 11px var(--mono);color:var(--solar);white-space:nowrap}
-#mail .ib-lbls{display:flex;gap:8px;margin-top:7px}.ib-lbls span{flex:1;text-align:center;font:400 11.5px var(--mono);color:#7f8da0}.ib-lbls span.ib-best{color:#e7ecf2;font-weight:700}
+#mail .ib-bars div.ib-best::before{content:attr(data-v);position:absolute;bottom:100%;left:50%;transform:translate(-50%,-5px);font:700 11px var(--sans);color:var(--solar);white-space:nowrap}
+#mail .ib-lbls{display:flex;gap:8px;margin-top:7px}.ib-lbls span{flex:1;text-align:center;font:400 11.5px var(--sans);color:#7f8da0}.ib-lbls span.ib-best{color:#e7ecf2;font-weight:700}
 #mail .ib-facts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 #mail .ib-note{margin-top:14px;font-size:14.5px;line-height:1.5;color:#c8d0da;max-width:46ch}
 #mail .ib-btn{display:inline-block;margin-top:20px;padding:10px 16px;border:0;border-radius:10px;background:var(--solar);color:#07130c;font:600 14px var(--sans);cursor:pointer;transition:filter .15s}#mail .ib-btn:hover{filter:brightness(1.1)}#mail .ib-btn:active{filter:brightness(.92)}
@@ -343,11 +357,11 @@ section#features{padding-top:0;scroll-margin-top:140px}
 /* battery time left */
 #batt .bt-big{margin-top:18px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 #batt .bt-big span{font-size:17px}
-#batt .bt-big b{font:700 46px/1 var(--mono);letter-spacing:-.03em;color:var(--batt)}
+#batt .bt-big b{font:700 46px/1 var(--sans);color:var(--batt)}
 #batt .bt-big small{font:500 20px var(--sans);color:#9aa5b3;margin:0 2px 0 3px;letter-spacing:0}
 #batt .bt-sub{margin-top:8px;font-size:15px}
 #batt .bt-row{display:flex;justify-content:space-between;gap:12px;margin-top:18px;font-size:14px;color:#9aa5b3}
-#batt .bt-row b{font:700 15px var(--mono);color:#e7ecf2;transition:color .3s}
+#batt .bt-row b{font:700 15px var(--sans);color:#e7ecf2;transition:color .3s}
 #batt .bt-row b.hi{color:var(--home)}
 #batt .bt-chart{position:relative;margin-top:14px;padding-top:14px;border-top:1px solid var(--hair)}
 #batt .bt-chart svg{display:block;width:100%;height:auto;overflow:visible}
@@ -357,8 +371,10 @@ section#features{padding-top:0;scroll-margin-top:140px}
 /* faults: the Equipment card */
 #faults{align-items:start}#faults>div:first-child{padding-top:24px}
 #faults .fl-head{display:flex;align-items:center;gap:10px;margin-top:16px;font:600 22px var(--sans);letter-spacing:-.01em}
-#faults .fl-head{color:var(--ok);transition:color .3s}#faults .warn .fl-head{color:var(--warn)}
-#faults .fl-tile.warn .s{color:var(--warn)}
+/* as the app's Equipment tab (index.html .eq-*): the headline red with a problem, a tile's state word amber */
+#faults .fl-head{color:var(--ok);transition:color .3s}#faults .warn .fl-head{color:var(--bad)}
+#faults .fl-sub{margin-top:4px;font-size:14px;color:#9aa5b3}#faults .warn .fl-sub{display:none}
+#faults .fl-tile .s.warn{color:var(--warn)}
 #faults .fl-issue{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s cubic-bezier(.2,.8,.2,1)}
 #faults .fl-issue>div{overflow:hidden}
 #faults .warn .fl-issue{grid-template-rows:1fr}
@@ -367,19 +383,19 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #faults .fl-issue b{display:block;font:600 16px var(--sans)}
 #faults .fl-issue p{margin-top:4px;font-size:14.5px;color:#c8d0da}
 #faults .fl-issue small{flex:none;font-size:12.5px;color:#9aa5b3}
-#faults .fl-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px}
+#faults .fl-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}
 #faults .fl-tile{padding:14px 14px 12px;border-radius:12px;background:rgba(255,255,255,.03);border:1px solid var(--hair);transition:border-color .3s,background .3s}
-#faults .fl-tile.warn{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.05)}
-#faults .fl-tile .v{white-space:nowrap;font:700 24px/1 var(--mono);letter-spacing:-.02em}
-#faults .fl-tile .v small{font-size:13px;font-weight:500;color:#9aa5b3;margin-left:3px}
-#faults .fl-tile .l{margin-top:10px;font-size:13px;font-weight:600;color:#c8d0da}
-#faults .fl-tile .s{display:flex;align-items:center;gap:7px;margin-top:4px;font-size:12.5px;color:#9aa5b3}
+#faults .fl-tile .v{margin-top:12px;white-space:nowrap;font:700 28px/1 var(--sans)}
+#faults .fl-tile .v small{font-size:15px;font-weight:700;opacity:.85;margin-left:3px}
+#faults .fl-tile .l{font-size:15px;font-weight:600;color:#e7ecf2}
+#faults .fl-tile .s{margin-top:2px;font-size:12.5px;color:#9aa5b3}
+#faults .fl-tile .f{margin-top:8px;font-size:12.5px;color:#9aa5b3}
 
 /* savings */
 #save .sv-card{margin-top:56px}
 #save .sv-body{display:grid;grid-template-columns:300px 1fr;gap:40px;margin-top:20px;padding-top:20px;border-top:1px solid var(--hair)}
-#save .sv-l{font-size:14px;color:#9aa5b3}
-#save .sv-v{margin-top:4px;font:700 50px/1 var(--mono);letter-spacing:-.03em;color:var(--batt)}
+#save .sv-l{font-size:12px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:#9aa5b3}
+#save .sv-v{margin-top:4px;font:700 50px/1 var(--sans);color:var(--batt)}
 #save .sv-t{margin-top:8px;font-size:14px;color:#9aa5b3}
 #save .sv-t b{color:var(--ok);font-weight:600}
 #save .sv-ind{margin-top:26px;padding-top:20px;border-top:1px solid var(--hair)}
@@ -406,7 +422,7 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #wall .stage-in{position:absolute;left:0;top:0;width:800px;height:450px;transform-origin:0 0;padding:28px 40px;text-align:left;color:#e7ecf2;font-family:var(--sans)}
 #wall .w-top{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;color:#9aa5b3}
 #wall .w-top b{font:600 18px var(--sans);color:#e7ecf2}
-#wall .w-clock{font:600 30px var(--mono);color:#e7ecf2}
+#wall .w-clock{font:600 30px var(--sans);color:#e7ecf2}
 #wall .narr{margin-top:4px;min-height:0;font-size:17px}
 #wall .flow{margin-top:30px}
 #wall .stand{width:220px;height:10px;margin:0 auto;border-radius:0 0 8px 8px;background:#06070a}
@@ -431,9 +447,11 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #plants .pl-view.swap{opacity:.25}
 #plants .pl-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 #plants .pl-stats div{padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);border:1px solid var(--hair);font-size:13px;color:#9aa5b3}
-#plants .pl-stats b{display:block;margin-top:4px;font:700 22px var(--mono);letter-spacing:-.02em}
+#plants .pl-stats div{font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase}
+#plants .pl-stats b{display:block;margin-top:4px;font:700 22px var(--sans);letter-spacing:0;text-transform:none;color:#e7ecf2}
 #plants .pl-stats b small{font-size:12.5px;font-weight:500;color:#9aa5b3;margin-left:3px}
 #plants .pl-ch{margin-top:16px;padding-top:12px;border-top:1px solid var(--hair);display:flex;justify-content:space-between;font-size:13px;color:#9aa5b3}
+#plants .pl-ch>span:first-child{font-size:12px;font-weight:600;letter-spacing:.16em;text-transform:uppercase}#plants .pl-ch i{font-style:normal;color:#e7ecf2}
 #plants svg.pl-svg{display:block;width:100%;height:auto;margin-top:8px}
 #plants .pl-note{margin-top:12px;font-size:14px;color:#fecaca}#plants .pl-note:empty{display:none}
 
@@ -448,7 +466,7 @@ section#features{padding-top:0;scroll-margin-top:140px}
   #faults{gap:0}#faults>div:first-child{display:contents}
   #faults #fl-card{order:1;margin-top:36px}#faults #fl-picks{order:2;margin-top:20px}
   #faults .fl-head{font-size:19px}
-  #faults .fl-tiles{gap:8px}#faults .fl-tile{padding:11px 10px 10px}#faults .fl-tile .v{font-size:19px}
+  #faults .fl-tiles{gap:8px}#faults .fl-tile{padding:11px 10px 10px}#faults .fl-tile .v{font-size:24px}
   #save .sv-card{margin-top:36px}
   #save .sv-body{grid-template-columns:minmax(0,1fr);gap:24px}
   #save .sv-body>div:first-child{display:grid;grid-template-columns:1fr 1fr;gap:16px}
@@ -465,15 +483,14 @@ section#features{padding-top:0;scroll-margin-top:140px}
 @media(max-width:374px){
   #faults .fl-tiles,#plants .pl-stats{gap:6px}
   #faults .fl-tile,#plants .pl-stats div{padding:10px 8px}
-  #faults .fl-tile .v,#plants .pl-stats b{font-size:16px}
-  #faults .fl-tile .l,#faults .fl-tile .s,#plants .pl-stats div{font-size:12px}
-  #faults .fl-tile .s{gap:5px}
+  #faults .fl-tile .v{font-size:22px}#plants .pl-stats b{font-size:16px}
+  #faults .fl-tile .l,#faults .fl-tile .s,#faults .fl-tile .f,#plants .pl-stats div{font-size:12px}
 }
 
 /* start (SOLAR-187): the three steps, each over the app's own screen */
 #start .st-row{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:56px}
 #start .st-row::before{content:"";position:absolute;left:16%;right:16%;top:17px;height:2px;background:linear-gradient(90deg,var(--gold),rgba(242,195,107,.25))}
-#start .st-n{position:relative;display:grid;place-items:center;width:36px;height:36px;margin:0 auto;border-radius:50%;background:var(--night);border:2px solid var(--gold);font:700 15px var(--mono);color:var(--gold)}
+#start .st-n{position:relative;display:grid;place-items:center;width:36px;height:36px;margin:0 auto;border-radius:50%;background:var(--night);border:2px solid var(--gold);font:700 15px var(--sans);color:var(--gold)}
 #start .st-shot{margin-top:22px;height:236px;padding:20px;border-radius:18px;background:radial-gradient(120% 70% at 20% 0,rgba(255,255,255,.045),transparent 60%),linear-gradient(180deg,#141b25,#0c1117);border:1px solid rgba(255,255,255,.11);box-shadow:0 30px 60px -30px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.06);font-family:var(--sans);color:#e7ecf2;display:flex;flex-direction:column;justify-content:center;gap:10px}
 #start .st-h{margin-top:22px;text-align:center;font:600 21px var(--sans);letter-spacing:-.01em}
 #start .st-p{margin-top:6px;text-align:center;font-size:17px;color:var(--muted);max-width:24em;margin-left:auto;margin-right:auto}
@@ -487,13 +504,14 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #start .st-f::placeholder{color:#8d99a8}
 #start .st-f:focus{border-color:rgba(242,195,107,.7)}
 #start .st-ct{font:600 16px var(--sans)}
+#start .st-cs b{font-weight:600;color:#e7ecf2;overflow-wrap:anywhere}#start .st-lbl{margin-bottom:-6px;font-size:12.5px;font-weight:500;color:#c8d0da}
 #start .st-seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--hair)}
 #start .st-seg span{display:grid;place-items:center;height:28px;border-radius:7px;font:600 13px var(--sans);color:#9aa5b3}
 #start .st-seg .on{background:rgba(255,255,255,.09);color:#e7ecf2}#start .st-cs{font-size:12.5px;color:#9aa5b3;margin-top:-4px}
 #start .st-go{display:flex;align-items:center;justify-content:center;height:40px;border-radius:10px;background:var(--solar);color:#07130c;font:600 14px var(--sans)}
 #start .st-fs{justify-content:flex-start;gap:8px;background:radial-gradient(120% 70% at 20% 0,rgba(61,220,132,.06),transparent 60%),linear-gradient(180deg,#121b19,#0c1117);border-color:rgba(61,220,132,.22)}
 #start .st-fs-top{display:flex;justify-content:space-between;font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:#9aa5b3}
-#start .st-fs-top .num{letter-spacing:0;font-size:12px}
+#start .st-fs-top .num{font-size:12px}
 #start .st-fs ul{list-style:none;display:grid;gap:2px}
 #start .st-fs li{display:flex;align-items:center;gap:10px;min-height:27px;padding:0 8px;border-radius:8px;font-size:14px;font-weight:500}
 #start .st-fs li i{flex:none;width:15px;height:15px;border-radius:50%;border:1.5px solid rgba(255,255,255,.3)}
@@ -520,7 +538,7 @@ section#features{padding-top:0;scroll-margin-top:140px}
 .plan{position:relative;display:flex;flex-direction:column;padding:32px 30px 30px;border-radius:22px;background:var(--panel);border:1px solid var(--hair-2);transition:transform .3s cubic-bezier(.2,.8,.2,1),border-color .3s}
 .plan:hover{transform:translateY(-4px);border-color:rgba(255,255,255,.22)}
 .plan h3{font:600 19px var(--sans)}
-.price{margin-top:18px;font:600 56px/1 var(--display);letter-spacing:-.04em}
+.price{margin-top:18px;font:600 56px/1 var(--display)}
 .price small{font:400 17px var(--body);color:var(--muted);margin-left:6px;letter-spacing:0}
 .per{margin-top:8px;font-size:16px;color:var(--muted);min-height:26px}
 .plan ul{list-style:none;margin:24px 0 30px;display:grid;gap:12px;flex:1;align-content:start}
@@ -537,7 +555,7 @@ section#features{padding-top:0;scroll-margin-top:140px}
 .period button span{margin-left:6px;color:var(--gold);font-weight:500}
 #pricing .plans{margin-top:24px}
 /* an offer (SOLAR-330): the list price struck out, its terms in a band under the switch */
-.price s{display:block;margin-bottom:6px;font-size:22px;letter-spacing:-.01em;color:var(--muted)}
+.price s{display:block;margin-bottom:6px;font-size:22px;color:var(--muted)}
 .offer-band{margin-top:18px;font-size:16px;color:var(--muted)}.offer-band b{color:var(--gold);font-weight:600}
 .offer-bar{display:block;text-decoration:none;padding:8px 16px;text-align:center;font:500 14px var(--sans);color:var(--gold);background:#1c160c;border-bottom:1px solid rgba(242,195,107,.25)}.offer-bar[hidden]{display:none}
 .offer-bar span{text-decoration:underline;text-underline-offset:3px}
@@ -585,8 +603,8 @@ section#features{padding-top:0;scroll-margin-top:140px}
 .ph-live i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
 @media (prefers-reduced-motion:no-preference){.ph-live i{animation:pulse 2s infinite}}
 .ph-row{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:6px 8px;margin-top:10px;padding:11px 13px;border-radius:14px;border:1px solid rgba(var(--c),.4);background:linear-gradient(180deg,rgba(var(--c),.1),rgba(var(--c),.03))}
-.ph-row span{font-size:12.5px;font-weight:600;color:#c8d0da}
-.ph-row b{font:700 20px/1 var(--mono);color:rgb(var(--c))}
+.ph-row span{font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:#9aa5b3}
+.ph-row b{font:700 20px/1 var(--sans);color:rgb(var(--c))}
 .ph-row b small{font-size:12px;font-weight:500;color:#9aa5b3;margin-left:3px}
 .ph-row em{grid-column:1/-1;height:5px;border-radius:4px;background:rgba(var(--c),.18);overflow:hidden}
 .ph-row em i{display:block;height:100%;border-radius:4px;background:rgb(var(--c))}
@@ -640,7 +658,7 @@ footer a{text-decoration:none}footer a:hover{text-decoration:underline}
   .card-head{font-size:18px}.card-head .plant{font-size:19px}.live{font-size:17px}
   .narr{font-size:20px;min-height:56px}
   .fb-head{font-size:17px}.fb .v{font-size:34px}.fb .v small{font-size:17px}.fb .s{display:none}
-  .fb-foot,.gpill{font-size:16px}.gpill{height:26px}.inv-label{font-size:15px}
+  .fb-foot,.gpill{font-size:16px}.fb-split em,.fb-crow em{font-size:14px}.fb-split b{font-size:16px}.fb-crow b{font-size:19px}.inv-label{font-size:15px}
   .today-head{font-size:17px}.axis{font-size:16px}
   .stats div{font-size:16px}.stats b{font-size:24px}.stats b small{font-size:16px}
   .brand,.signin,footer nav a{display:inline-flex;align-items:center;min-height:44px}.top .btn{height:44px}
@@ -682,6 +700,11 @@ footer nav a{white-space:nowrap}
   .moment .fine{display:none}
 }
 #pricing .wrap{text-align:center}#pricing .lede{margin-left:auto;margin-right:auto}#pricing .plans{margin-left:auto;margin-right:auto;text-align:left}
+/* Figures (SOLAR-858): the app's figure style (index.html .mono, .fbox-val, .stat-value): Space Grotesk,
+   a little tighter, every digit the same width. Last, so it also sets the spacing of the rules above. */
+.num,.fb .v,.fb-foot,.axis,.stats b,.toast .cards b,#back .d,#back .stats b,#back .ax,#back svg text,#mail .ib-row .ib-t,
+.ib-from span:last-child,#mail .ib-card .ib-v,#mail .ib-bars div.ib-best::before,.ib-lbls span,#batt .bt-big b,#batt .bt-row b,
+#faults .fl-tile .v,#save .sv-v,#wall .w-clock,#plants .pl-stats b,#start .st-n,.ph-row b,.price{font-family:var(--sans);letter-spacing:-.02em;font-feature-settings:"tnum"}
 </style>
 </head>
 <body>
@@ -760,17 +783,17 @@ footer nav a{white-space:nowrap}
         </div>
         <div class="narr" id="narr"></div>
         <div class="flow">
-          <div class="fb fb-solar" id="tSolar"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><g stroke="#3ddc84" stroke-width="1.5" stroke-linecap="round"><circle r="4.2" fill="#3ddc84" fill-opacity=".45"/><line x1="6.50" y1="0.00" x2="9.00" y2="0.00"/><line x1="4.60" y1="4.60" x2="6.36" y2="6.36"/><line x1="0.00" y1="6.50" x2="0.00" y2="9.00"/><line x1="-4.60" y1="4.60" x2="-6.36" y2="6.36"/><line x1="-6.50" y1="0.00" x2="-9.00" y2="0.00"/><line x1="-4.60" y1="-4.60" x2="-6.36" y2="-6.36"/><line x1="0.00" y1="-6.50" x2="0.00" y2="-9.00"/><line x1="4.60" y1="-4.60" x2="6.36" y2="-6.36"/></g></svg>Solar</div><div class="v"><span id="vSolar">0</span><small id="uSolar">W</small></div><div class="s" id="sSolar">Waiting for sunrise</div><div class="fb-foot"><span class="fb-bar" id="spSolar"><i style="background:#f87171"></i><i style="background:#a78bfa"></i></span></div></div>
-          <div class="fb fb-batt" id="tBatt"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><rect x="-9.5" y="-6.5" width="16" height="13" rx="3.2" fill="none" stroke="#a78bfa" stroke-width="1.6"/><rect x="7" y="-3" width="3" height="6" rx="1.4" fill="#a78bfa"/><rect id="iBatt" x="-7.3" y="-4.1" width="6" height="8.2" rx="1.6" fill="#a78bfa"/></svg>Battery</div><div class="v"><span id="vBattW">0</span><small id="uBattW">W</small></div><div class="s" id="sBatt">Resting</div><div class="fb-foot"><span class="fb-bar"><i id="bBatt" style="background:#a78bfa;width:32%"></i></span><b id="vBatt" style="color:#a78bfa">32%</b></div></div>
+          <div class="fb fb-solar" id="tSolar"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><g stroke="#3ddc84" stroke-width="1.5" stroke-linecap="round"><circle r="4.2" fill="#3ddc84" fill-opacity=".45"/><line x1="6.50" y1="0.00" x2="9.00" y2="0.00"/><line x1="4.60" y1="4.60" x2="6.36" y2="6.36"/><line x1="0.00" y1="6.50" x2="0.00" y2="9.00"/><line x1="-4.60" y1="4.60" x2="-6.36" y2="6.36"/><line x1="-6.50" y1="0.00" x2="-9.00" y2="0.00"/><line x1="-4.60" y1="-4.60" x2="-6.36" y2="-6.36"/><line x1="0.00" y1="-6.50" x2="0.00" y2="-9.00"/><line x1="4.60" y1="-4.60" x2="6.36" y2="-6.36"/></g></svg>Solar</div><div class="v"><span id="vSolar">0</span><small id="uSolar">W</small></div><div class="fb-foot fb-share" id="spSolar"><div class="fb-split"></div><span class="fb-bar"></span></div></div>
+          <div class="fb fb-batt" id="tBatt"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><rect x="-9.5" y="-6.5" width="16" height="13" rx="3.2" fill="none" stroke="#a78bfa" stroke-width="1.6"/><rect x="7" y="-3" width="3" height="6" rx="1.4" fill="#a78bfa"/><rect id="iBatt" x="-7.3" y="-4.1" width="6" height="8.2" rx="1.6" fill="#a78bfa"/></svg>Battery</div><div class="v"><span id="vBattW">0</span><small id="uBattW">W</small></div><div class="s" id="sBatt">Resting</div><div class="fb-foot fb-charge"><div class="fb-crow"><em>Charge</em><b id="vBatt" style="color:#a78bfa">32%</b></div><span class="fb-bar"><i id="bBatt" style="background:#a78bfa;width:32%"></i></span></div></div>
           <div class="fb fb-grid" id="tGrid"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><path d="M 2 -8 L -5 1.5 L -0.5 1.5 L -1.5 8 L 5.5 -2 L 1 -2 Z" fill="none" stroke="#facc15" stroke-width="1.5" stroke-linejoin="round"/><line class="slash" x1="-8" y1="-8" x2="8" y2="8" stroke="#9aa5b3" stroke-width="1.6" stroke-linecap="round"/></svg>Grid</div><div class="v"><span id="vGrid">0</span><small id="uGrid">W</small></div><div class="s" id="sGrid">On, not in use</div><div class="fb-foot"><span class="gpill"><i></i><span id="pGrid">Grid on</span></span></div></div>
-          <div class="fb fb-home on" id="tHome"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><path d="M -8 8 L -8 -2 L 0 -10 L 8 -2 L 8 8 Z" fill="#f87171" fill-opacity=".18" stroke="#f87171" stroke-width="1.5" stroke-linejoin="round"/><rect x="-2.2" y="1" width="4.4" height="4.4" rx=".6" fill="none" stroke="#f87171" stroke-width="1.2"/></svg>Home</div><div class="v"><span id="vHome">1.13</span><small>kW</small></div><div class="s" id="sHome">From the battery</div><div class="fb-foot"><span class="fb-bar" id="spHome"><i style="background:#3ddc84"></i><i style="background:#a78bfa"></i><i style="background:#facc15"></i></span></div></div>
+          <div class="fb fb-home on" id="tHome"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><path d="M -8 8 L -8 -2 L 0 -10 L 8 -2 L 8 8 Z" fill="#f87171" fill-opacity=".18" stroke="#f87171" stroke-width="1.5" stroke-linejoin="round"/><rect x="-2.2" y="1" width="4.4" height="4.4" rx=".6" fill="none" stroke="#f87171" stroke-width="1.2"/></svg>Home</div><div class="v"><span id="vHome">1.13</span><small>kW</small></div><div class="fb-foot fb-share" id="spHome"><div class="fb-split"></div><span class="fb-bar"></span></div></div>
           <div class="lane" aria-hidden="true">
-            <span class="inv-label" style="top:68px">INVERTER</span>
-            <svg viewBox="0 0 188 252">
-              <g style="--c:61,220,132"><path class="band" id="lSolarB" d="M 10 59 C 29.5 59, 29.5 114, 49 114"/><path class="dots" id="lSolar" d="M 10 59 C 29.5 59, 29.5 114, 49 114"/></g><g style="--c:167,139,250"><path class="band" id="lBattB" d="M 10 193 C 29.5 193, 29.5 138, 49 138"/><path class="dots" id="lBatt" d="M 10 193 C 29.5 193, 29.5 138, 49 138"/></g><g style="--c:250,204,21"><path class="band" id="lGridB" d="M 178 59 C 158.5 59, 158.5 114, 139 114"/><path class="dots" id="lGrid" d="M 178 59 C 158.5 59, 158.5 114, 139 114"/></g><g style="--c:248,113,113"><path class="band" id="lHomeB" d="M 139 138 C 158.5 138, 158.5 193, 178 193"/><path class="dots" id="lHome" d="M 139 138 C 158.5 138, 158.5 193, 178 193"/></g>
-              <circle cx="94" cy="126" r="34" fill="rgba(255,255,255,.05)" stroke="rgba(255,255,255,.24)" stroke-width="1.3"/>
-              <circle cx="94" cy="126" r="34" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="8"/>
-              <g transform="translate(94 126) scale(.72)" stroke-linecap="round"><line x1="0" y1="-20" x2="0" y2="20" stroke="#e7ecf2" stroke-opacity=".16" stroke-width="1.2"/><line x1="-24" y1="-4" x2="-8" y2="-4" stroke="#a78bfa" stroke-width="2.2"/><line x1="-22" y1="4" x2="-10" y2="4" stroke="#a78bfa" stroke-width="2.2" stroke-dasharray="3 3"/><path d="M 7 3 q 5 -11 9.5 0 q 4.5 11 9.5 0" stroke="#3ddc84" stroke-width="2.2" fill="none"/></g>
+            <span class="inv-label" style="top:86px">INVERTER</span>
+            <svg viewBox="0 0 188 288">
+              <g style="--c:61,220,132"><path class="band" id="lSolarB" d="M 10 68 C 29.5 68, 29.5 132, 49 132"/><path class="dots" id="lSolar" d="M 10 68 C 29.5 68, 29.5 132, 49 132"/></g><g style="--c:167,139,250"><path class="band" id="lBattB" d="M 10 220 C 29.5 220, 29.5 156, 49 156"/><path class="dots" id="lBatt" d="M 10 220 C 29.5 220, 29.5 156, 49 156"/></g><g style="--c:250,204,21"><path class="band" id="lGridB" d="M 178 68 C 158.5 68, 158.5 132, 139 132"/><path class="dots" id="lGrid" d="M 178 68 C 158.5 68, 158.5 132, 139 132"/></g><g style="--c:248,113,113"><path class="band" id="lHomeB" d="M 139 156 C 158.5 156, 158.5 220, 178 220"/><path class="dots" id="lHome" d="M 139 156 C 158.5 156, 158.5 220, 178 220"/></g>
+              <circle cx="94" cy="144" r="34" fill="rgba(255,255,255,.05)" stroke="rgba(255,255,255,.24)" stroke-width="1.3"/>
+              <circle cx="94" cy="144" r="34" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="8"/>
+              <g transform="translate(94 144) scale(.72)" stroke-linecap="round"><line x1="0" y1="-20" x2="0" y2="20" stroke="#e7ecf2" stroke-opacity=".16" stroke-width="1.2"/><line x1="-24" y1="-4" x2="-8" y2="-4" stroke="#22d3ee" stroke-width="2.2"/><line x1="-22" y1="4" x2="-10" y2="4" stroke="#22d3ee" stroke-width="2.2" stroke-dasharray="3 3"/><path d="M 7 3 q 5 -11 9.5 0 q 4.5 11 9.5 0" stroke="#3ddc84" stroke-width="2.2" fill="none"/></g>
             </svg>
           </div>
         </div>
@@ -779,20 +802,20 @@ footer nav a{white-space:nowrap}
           <svg id="todaySvg" viewBox="0 0 512 82" preserveAspectRatio="none" aria-hidden="true"></svg>
         </div>
         <div class="stats">
-          <div>Made today<b class="num"><span id="stMade">0.0</span><small>kWh</small></b></div>
-          <div>Home used<b class="num"><span id="stUsed">0.0</span><small>kWh</small></b></div>
-          <div>Peak today<b class="num"><span id="stPeak">0</span><small id="stPeakU">W</small></b></div>
+          <div>Made<b class="num"><span id="stMade">0.0</span><small>kWh</small></b></div>
+          <div>Home<b class="num"><span id="stUsed">0.0</span><small>kWh</small></b></div>
+          <div>Independence<b class="num"><span id="stInd">100.0</span><small>%</small></b></div>
         </div>
 
         <div class="toast" id="toastDown" role="status">
           <div class="from"><span class="orb"></span><span>Prince Solar Hub</span><span class="num">18:00</span></div>
-          <p class="tt">Grid down</p>
-          <p class="tb">Since 18:00. Battery <span id="toastPct">88%</span>.</p>
+          <p class="tt">Grid off</p>
+          <p class="tb">Went off after 18:00. Battery <span id="toastPct">88%</span>.</p>
         </div>
         <div class="toast" id="toastBack" role="status">
           <div class="from"><span class="orb"></span><span>Prince Solar Hub</span><span class="num">18:45</span></div>
           <p class="tt">Grid back</p>
-          <p class="tb">Down for 45 min.</p>
+          <p class="tb">Off for 45 min.</p>
         </div>
       </div>
       </div>
@@ -839,7 +862,7 @@ footer nav a{white-space:nowrap}
  <div class="app rv d2" id="lb-card">
   <div class="bar">
    <span class="plant">Example plant</span>
-   <div class="dnav"><button class="sq" id="lb-prev" aria-label="Previous day">&#8249;</button><button class="datebox num" id="lb-dbox" aria-label="Open calendar"><span id="lb-dtext"></span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 7h12M5 1.5v3M11 1.5v3"/></svg></button><button class="sq" id="lb-next" aria-label="Next day">&#8250;</button></div>
+   <div class="dnav"><button class="sq" id="lb-prev" aria-label="Previous day">&#8249;</button><button class="datebox num" id="lb-dbox" aria-label="Open calendar"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 7h12M5 1.5v3M11 1.5v3"/></svg><span id="lb-dtext"></span></button><button class="sq" id="lb-next" aria-label="Next day">&#8250;</button></div>
   </div>
   <div class="body">
    <div class="cal" id="lb-cal">
@@ -848,13 +871,13 @@ footer nav a{white-space:nowrap}
     <div class="grid" id="lb-grid"></div>
    </div>
    <div class="chart">
-    <div class="chead"><b>Solar made</b><span class="mut" style="font-size:13px" id="lb-cdate"></span></div>
+    <div class="chead"><b>Solar · <span id="lb-cdate"></span></b></div>
     <svg id="lb-svg" role="img" aria-label="Solar made, hour by hour"></svg>
     <div class="stats"><div>Made<b id="lb-sm"></b></div><div>Peak<b id="lb-sp"></b></div></div>
    </div>
   </div>
   <div class="last">
-   <div class="lhead"><b>Solar · last 30 days</b><span class="mut" id="lb-best">Best 54.1 kWh on Sat 3 Oct</span></div>
+   <div class="lhead"><b>Solar · <span>last 30 days</span></b><span class="mut" id="lb-best">Best <b>54.1 kWh</b> on Sat 3 Oct</span></div>
    <div class="bars" id="lb-bars"></div>
    <div class="ax"><span>28 Sep</span><span></span><span>27 Oct</span></div>
   </div>
@@ -894,6 +917,7 @@ footer nav a{white-space:nowrap}
   <div class="app demo rv d2" id="fl-card" aria-live="polite">
     <div class="demo-top"><span class="lbl mut">Equipment</span><span class="mut">Example plant</span></div>
     <div class="fl-head"><span id="fl-head">Everything is working</span></div>
+    <div class="fl-sub">Last reading just now</div>
     <div class="fl-issue"><div><section><header><b id="fl-title"></b><small id="fl-since"></small></header><p id="fl-todo"></p></section></div></div>
     <div class="fl-tiles" id="fl-tiles"></div>
   </div>
@@ -956,8 +980,8 @@ footer nav a{white-space:nowrap}
       <span class="st-n">1</span>
       <div class="st-shot">
         <button type="button" class="st-g"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.2C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.2 5.6c4.2-3.9 7.1-9.6 7.1-17z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.2-5.6c-2 1.4-4.7 2.3-8.7 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
-        <div class="st-or">or</div>
-        <input class="st-f" type="email" placeholder="Your email" aria-label="Your email" autocomplete="off">
+        <div class="st-or">or with email</div>
+        <input class="st-f" type="email" placeholder="you@example.com" aria-label="Email" autocomplete="off">
       </div>
       <h3 class="st-h">Make an account</h3>
       <p class="st-p">With Google or your email.</p>
@@ -967,8 +991,9 @@ footer nav a{white-space:nowrap}
       <div class="st-shot">
         <div class="st-ct">Add your plant</div>
         <div class="st-seg" aria-hidden="true"><span>SunSynk login</span><span class="on">Share plant</span></div>
-        <div class="st-cs">No password. Share it with us in the SunSynk app.</div>
-        <input class="st-f" type="text" placeholder="Plant ID or inverter serial" aria-label="Plant ID or inverter serial" autocomplete="off">
+        <div class="st-cs">No password needed. In the SunSynk Connect app, share your plant with <b>admin@princesolarhub.co.za</b> as Visitor.</div>
+        <label class="st-lbl" for="st-ref">Plant ID or inverter serial</label>
+        <input class="st-f" id="st-ref" type="text" placeholder="123456" autocomplete="off">
         <button type="button" class="st-go">Check</button>
       </div>
       <h3 class="st-h">Add your plant</h3>
@@ -977,11 +1002,12 @@ footer nav a{white-space:nowrap}
     <div>
       <span class="st-n">3</span>
       <div class="st-shot st-fs">
-        <div class="st-fs-top"><span>Finish setup</span><span class="num">2/6</span></div>
+        <div class="st-fs-top"><span>Finish setup</span><span class="num">2/7</span></div>
         <ul>
           <li class="done"><i></i><span>Sign up</span></li>
           <li class="done"><i></i><span>Add plant</span></li>
           <li class="cur"><i></i><span>Electricity rate</span></li>
+          <li><i></i><span>Uses the grid</span></li>
           <li><i></i><span>Battery size</span></li>
           <li><i></i><span>Battery reserve</span></li>
           <li><i></i><span>Solar panels</span></li>
@@ -1105,10 +1131,10 @@ footer nav a{white-space:nowrap}
 </main>
 
 
-<script src="sky.js"></script>
-<script src="welcome-scene.js"></script>
-<script src="build/posthog.js"></script>
-<script src="config.js"></script>
-<script src="welcome-track.js"></script>
+<!-- defer: they run in this order once the page is read, and no longer hold up the first paint (SOLAR-858) -->
+<script defer src="sky.js"></script>
+<script defer src="welcome-scene.js"></script>
+<script defer src="config.js" data-posthog="build/posthog.js"></script>
+<script defer src="welcome-track.js"></script>
 </body>
 </html>

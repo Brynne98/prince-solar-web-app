@@ -189,12 +189,15 @@ function GoogleSignIn({ onStart, onDone }) {
     let alive = true, tries = 0;
     const raw = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
     // Google's script (276 KB) loads only for the sign-in screen, not on every open
-    // (SOLAR-143). No integrity hash: Google updates it in place (SOLAR-122).
-    if (!document.getElementById('gsi-client')) {
+    // (SOLAR-143), and only once the page has loaded, so the screen shows first (SOLAR-858).
+    // Our look of the button shows meanwhile. No integrity hash: Google updates it in place (SOLAR-122).
+    const add = () => {
+      if (!alive || document.getElementById('gsi-client')) return setup();
       const s = document.createElement('script');
       s.id = 'gsi-client'; s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
       document.head.appendChild(s);
-    }
+      setup();
+    };
     const setup = async () => {
       if (!alive) return;
       if (!window.google?.accounts?.id) {
@@ -227,8 +230,9 @@ function GoogleSignIn({ onStart, onDone }) {
       }
       setState('ready');
     };
-    setup();
-    return () => { alive = false; };
+    if (document.readyState === 'complete') add();
+    else window.addEventListener('load', add, { once: true });
+    return () => { alive = false; window.removeEventListener('load', add); };
   }, []);
 
   // Blocked by a privacy setting or extension, or Google is down: the button goes, a toast says why.
@@ -245,7 +249,8 @@ function GoogleSignIn({ onStart, onDone }) {
 /** The bot check (SOLAR-533): Cloudflare Turnstile's box. Supabase refuses sign-in, sign-up,
  *  reset and resend without its token once the check is on. `hold` is a ref; the form calls
  *  `await hold.current?.()` for a token and passes it as `captchaToken`. A token works once,
- *  so each take starts the next one. `quiet` shows the box only when Cloudflare needs a tap.
+ *  so each take starts the next one. Cloudflare's script (~1.9 MB with its check) loads when the
+ *  person first focuses or taps the form, or at the latest on the take, not with the page (SOLAR-858). `quiet` shows the box only when Cloudflare needs a tap.
  *  No site key (config.js): draws nothing and the take answers undefined. No token in time,
  *  or Cloudflare's script blocked: the take answers undefined too, and Supabase decides. */
 function BotCheck({ hold, quiet }) {
@@ -254,17 +259,24 @@ function BotCheck({ hold, quiet }) {
   const key = window.TURNSTILE_SITE_KEY;
   useEffect(() => {
     if (!key) { hold.current = null; return; }
-    let alive = true, tries = 0, id = null, token = null, waiting = null, off = false;
+    let alive = true, tries = 0, id = null, token = null, waiting = null, off = false, s = null;
     const got = (t) => { token = t; if (waiting) { waiting(t); waiting = null; } };
-    // Cloudflare's script loads only where a check is shown. No integrity hash: Cloudflare updates it in place.
-    let s = /** @type {HTMLScriptElement} */ (document.getElementById('cf-turnstile'));
-    if (!s) {
-      s = document.createElement('script');
-      s.id = 'cf-turnstile'; s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; s.async = true;
-      // Blocked (ad blocker, strict network): marked, so no take waits for it (SOLAR-536)
-      s.onerror = () => { s.dataset.failed = '1'; };
-      document.head.appendChild(s);
-    }
+    const form = box.current.closest('form');
+    const start = () => {
+      if (s || !alive) return;
+      form?.removeEventListener('focusin', start);
+      form?.removeEventListener('pointerdown', start);
+      // Cloudflare's script loads only where a check is shown. No integrity hash: Cloudflare updates it in place.
+      s = /** @type {HTMLScriptElement} */ (document.getElementById('cf-turnstile'));
+      if (!s) {
+        s = document.createElement('script');
+        s.id = 'cf-turnstile'; s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; s.async = true;
+        // Blocked (ad blocker, strict network): marked, so no take waits for it (SOLAR-536)
+        s.onerror = () => { s.dataset.failed = '1'; };
+        document.head.appendChild(s);
+      }
+      setup();
+    };
     const setup = () => {
       if (!alive) return;
       // async script: wait up to 10 s, or until it fails to load, then give up on it.
@@ -280,8 +292,11 @@ function BotCheck({ hold, quiet }) {
         'error-callback': () => { got(null); return true; },
       });
     };
-    setup();
+    // A form with no fields to fill (the inbox card's button) is one tap: its check starts at once, so the tap has a token.
+    if (form?.querySelector('input:not([hidden])')) { form.addEventListener('focusin', start); form.addEventListener('pointerdown', start); }
+    else start();
     hold.current = async () => {
+      start();
       // Not ready yet (still checking, or waiting for a tap): give it 10 s. No wait when the script never loaded.
       const t = token || (off ? null : await new Promise((done) => { waiting = done; setTimeout(() => done(null), 10000); }));
       // No token: the request goes without one and Supabase decides. It answers
@@ -291,7 +306,10 @@ function BotCheck({ hold, quiet }) {
       if (id != null) window.turnstile.reset(id);
       return t;
     };
-    return () => { alive = false; hold.current = null; if (id != null) window.turnstile.remove(id); };
+    return () => {
+      alive = false; hold.current = null; if (id != null) window.turnstile.remove(id);
+      form?.removeEventListener('focusin', start); form?.removeEventListener('pointerdown', start);
+    };
   }, []);
   return key ? <div ref={box} className={'bot-check' + (quiet ? ' quiet' : '')} /> : null;
 }
