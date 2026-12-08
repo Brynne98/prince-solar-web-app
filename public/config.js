@@ -103,11 +103,14 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
     ph = p;
     pending.splice(0).forEach(function (fn) { try { fn(p); } catch (e) {} });
   };
-  if (on && window.posthog) start(); // a page that still loads the script itself, before config.js
+  // a page that still loads the script itself, before config.js (a queued stub, an array, is not PostHog)
+  if (on && window.posthog && !Array.isArray(window.posthog)) start();
   else if (on) {
     var load = function () {
       var el = document.createElement('script');
       el.src = POSTHOG_SRC; el.async = true; el.onload = start;
+      // blocked (ad blocker) or offline: nothing will send, so nothing more waits
+      el.onerror = function () { on = false; pending = []; };
       document.head.appendChild(el);
     };
     if (document.readyState === 'complete') setTimeout(load);
