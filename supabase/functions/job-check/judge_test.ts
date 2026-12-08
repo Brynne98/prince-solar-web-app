@@ -210,6 +210,10 @@ Deno.test("index-size (SOLAR-855): oversized fails only when no rebuild comes th
   eq(f(x({}, { ended_at: "2026-11-01T21:00:00Z", ok: true })), false, "a week on: rebuilt again");
   eq(f(x({ oversized: false }, { ended_at: "2026-11-10T20:00:00Z", ok: true })), false, "rebuilt, small");
   eq(f(x({ valid: false, oversized: false })), true, "invalid index left");
+  const copy = { idx: "public.ix_ccnew", bytes: 1e6, rows: 120_000, valid: false, oversized: false, open: false, last: null };
+  const both = (o: boolean) => pick(judge({ ...base, index_fix: [x({ open: o }, o ? { ended_at: null, ok: null } : null), copy] } as any), "index-size:public.ix_ccnew")?.failing;
+  eq(both(true), false, "the rebuild's own invalid copy while it runs");
+  eq(both(false), true, "the copy left after the rebuild closed");
   const open = { "index-size:public.ix": { failing: true, since: base.now } };
   eq(pick(judge({ ...base, index_fix: null, checks: open } as any), "index-size:public.ix"), undefined, "not read: kept");
   eq(pick(judge({ ...base, index_fix: [], checks: open } as any), "index-size:public.ix")?.failing, false, "index gone: cleared");

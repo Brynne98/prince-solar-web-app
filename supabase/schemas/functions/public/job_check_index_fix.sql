@@ -8,19 +8,22 @@ declare
   f private.index_fixes;
   run record;
   pick record;
-  t time := (p_at at time zone 'UTC')::time;
+  -- the minute the run would start: the busy hours are checked against it
+  t time := ((date_trunc('minute', p_at) + interval '1 minute') at time zone 'UTC')::time;
   at_ timestamp;
 begin
   -- pg_cron: the live project only
   if to_regclass('cron.job_run_details') is null then return null; end if;
-  -- the open rebuild: closed once its run has ended (or none came in 30 minutes)
-  select * into f from private.index_fixes x where x.ended_at is null order by x.id desc limit 1 for update;
+  -- one call at a time: two at once would each start a rebuild for the one job
+  perform pg_advisory_xact_lock(hashtext('job_check_index_fix'));
+  -- the open rebuild: closed once its run has ended (or none started in 30 minutes; a running one is waited for)
+  select * into f from private.index_fixes x where x.ended_at is null order by x.id desc limit 1;
   if f.id is not null then
-    select r.status, r.return_message, r.end_time into run
+    select r.status, r.return_message, r.start_time, r.end_time into run
       from cron.job_run_details r join cron.job j on j.jobid = r.jobid
-     where j.jobname = 'index-fix' and r.start_time >= f.started_at and r.end_time is not null
+     where j.jobname = 'index-fix' and r.start_time >= f.started_at
      order by r.start_time desc limit 1;
-    if run.end_time is not null or f.started_at < p_at - interval '30 minutes' then
+    if run.end_time is not null or (run.start_time is null and f.started_at < p_at - interval '30 minutes') then
       perform cron.alter_job(j.jobid, active := false) from cron.job j where j.jobname = 'index-fix';
       update private.index_fixes x
          set ended_at = coalesce(run.end_time, p_at), ok = coalesce(run.status = 'succeeded', false),

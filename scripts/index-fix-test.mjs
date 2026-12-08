@@ -49,7 +49,8 @@ const play = (start, ok = true) => {
 };
 
 const first = fix(at('22:00'));
-check(first.filter((x) => x.oversized).length === 3 && fixes().length === 0, `oversized after the wave (${first.map((x) => (x.bytes / 1048576).toFixed(1) + ' MB').join(', ')}); none starts at 22:00 UTC`);
+fix(at('21:49'));
+check(first.filter((x) => x.oversized).length === 3 && fixes().length === 0, `oversized after the wave (${first.map((x) => (x.bytes / 1048576).toFixed(1) + ' MB').join(', ')}); none starts at 22:00 UTC, nor at 21:49 (its run would be 21:50)`);
 
 // 2. at 12:00 the biggest
 const big = [...first].sort((a, b) => b.bytes - a.bytes)[0];
@@ -80,7 +81,14 @@ const later = new Date((day + 8 * 86400) * 1000).toISOString().slice(0, 10);
 fix(`timestamptz '${later} 12:00+00'`);
 const again = fixes()[3];
 check(again?.idx === failedFix.idx && again.ended_at == null, 'a week on, the failed index starts again');
-fix(`timestamptz '${later} 12:31+00'`);
+// a run that started and is still going is waited for, past 30 minutes
+must(sql(`insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, start_time)
+  select (select coalesce(max(runid), 0) + 1 from cron.job_run_details), jobid, 1, 'postgres', 'postgres', command, 'running', timestamptz '${later} 12:01+00'
+    from cron.job where jobname = 'index-fix'`), 'running row');
+fix(`timestamptz '${later} 12:40+00'`);
+check(fixes()[3].ended_at == null && job().split('|')[1] === 'true', 'a run still going at 40 minutes is waited for');
+must(sql(`delete from cron.job_run_details where status = 'running'`), 'drop running row');
+fix(`timestamptz '${later} 12:41+00'`);
 const lost = fixes()[3];
 check(lost.ok === false && lost.message === 'no run in 30 minutes' && job().split('|')[1] === 'false', 'no run in 30 minutes: failed, the job off');
 
