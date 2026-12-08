@@ -49,7 +49,8 @@ window.POSTHOG_KEY = 'phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v';
 // paint. Until it arrives window.posthog is PostHog's own snippet stub: each call is queued and
 // PostHog runs them in order once loaded. The page names the script in config.js's
 // data-posthog, so the build can rename it after its content.
-var POSTHOG_SRC = typeof document !== 'undefined' && document.currentScript && document.currentScript.dataset.posthog;
+var POSTHOG_SRC = null;
+try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
 (function () {
   if (!window.posthog) {
     var stub = window.posthog = [];
@@ -102,13 +103,12 @@ var POSTHOG_SRC = typeof document !== 'undefined' && document.currentScript && d
     // alike. ANALYTICS.md has the full list (SOLAR-423).
     ph.register({ app: 'prince-solar-hub', platform: 'web', app_version: window.APP_VERSION });
     var load = function () {
-      if (!POSTHOG_SRC) return;
       var el = document.createElement('script');
       el.src = POSTHOG_SRC; el.async = true;
       document.head.appendChild(el);
     };
-    if (document.readyState === 'complete') setTimeout(load);
-    else window.addEventListener('load', function () { setTimeout(load); });
+    if (POSTHOG_SRC && document.readyState === 'complete') setTimeout(load);
+    else if (POSTHOG_SRC) window.addEventListener('load', function () { setTimeout(load); });
   }
   window.track = function (name, props) {
     try { if (on) ph.capture(name, Object.assign({ plant_id: window.CURRENT_PLANT ?? null }, props)); } catch (e) {}
