@@ -292,7 +292,9 @@ function BotCheck({ hold, quiet }) {
         'error-callback': () => { got(null); return true; },
       });
     };
-    if (form) { form.addEventListener('focusin', start); form.addEventListener('pointerdown', start); } else start();
+    // A form with no fields to fill (the inbox card's button) is one tap: its check starts at once, so the tap has a token.
+    if (form?.querySelector('input:not([hidden])')) { form.addEventListener('focusin', start); form.addEventListener('pointerdown', start); }
+    else start();
     hold.current = async () => {
       start();
       // Not ready yet (still checking, or waiting for a tap): give it 10 s. No wait when the script never loaded.

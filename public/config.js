@@ -46,24 +46,20 @@ window.SUNSYNK_CONFIG = (function () {
 // sent through window.track, and errors. Empty key: nothing is sent.
 window.POSTHOG_KEY = 'phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v';
 // PostHog's script loads after the page shows (SOLAR-858): it no longer holds up the first
-// paint. Until it arrives window.posthog is PostHog's own snippet stub: each call is queued and
-// PostHog runs them in order once loaded. The page names the script in config.js's
-// data-posthog, so the build can rename it after its content.
+// paint. The page names it in config.js's data-posthog, so the build can rename it after its
+// content. Until it has loaded, events, sign-ins and errors wait here, in order.
 var POSTHOG_SRC = null;
 try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
 (function () {
-  if (!window.posthog) {
-    var stub = window.posthog = [];
-    stub._i = []; stub.people = []; stub.__SV = 1;
-    stub.init = function (key, opts, name) { stub._i.push([key, opts, name]); };
-    'capture register identify reset get_distinct_id captureException'.split(' ').forEach(function (m) {
-      stub[m] = function () { stub.push([m].concat([].slice.call(arguments))); };
-    });
-  }
-  var ph = window.posthog;
+  var ph = null, pending = [];
   // Local runs (localhost, 127.0.0.1) send nothing: their test users are not customers (SOLAR-268).
   var local = /^(localhost|127\.0\.0\.1|)$/.test(location.hostname);
-  var on = !!(window.POSTHOG_KEY && ph && ph.init) && !local;
+  var on = !!(window.POSTHOG_KEY && (POSTHOG_SRC || window.posthog)) && !local;
+  // fn(posthog) now, or once PostHog has loaded, after everything sent before it.
+  var send = function (fn) {
+    if (!on) return;
+    if (ph) { try { fn(ph); } catch (e) {} } else pending.push(fn);
+  };
   // Memory persistence mints a new anonymous id each load; start a signed-in user on
   // their user id (from the saved Supabase session) so identify doesn't merge a new id
   // onto them every visit.
@@ -78,8 +74,10 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // Database and server error text: quoted values, bracketed values and long numbers out, 80 characters.
   var mask = function (s) { return scrub(s).replace(/"[^"]*"|'[^']*'|\([^)]*\)/g, '…').replace(/\d{4,}/g, '#').slice(0, 80); };
   try { uid = JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) {}
-  if (on) {
-    ph.init(window.POSTHOG_KEY, {
+  var start = function () {
+    var p = window.posthog;
+    if (ph || !p || !p.init) return;
+    p.init(window.POSTHOG_KEY, {
       bootstrap: uid ? { distinctID: uid, isIdentifiedID: true } : {},
       api_host: 'https://eu.i.posthog.com',
       persistence: 'memory',
@@ -101,20 +99,28 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
     // The project is shared with the phone apps: filter on app = prince-solar-hub, split by
     // platform (web, ios, android, edge). app_version is the release on events and errors
     // alike. ANALYTICS.md has the full list (SOLAR-423).
-    ph.register({ app: 'prince-solar-hub', platform: 'web', app_version: window.APP_VERSION });
+    p.register({ app: 'prince-solar-hub', platform: 'web', app_version: window.APP_VERSION });
+    ph = p;
+    pending.splice(0).forEach(function (fn) { try { fn(p); } catch (e) {} });
+  };
+  if (on && window.posthog) start(); // a page that still loads the script itself, before config.js
+  else if (on) {
     var load = function () {
       var el = document.createElement('script');
-      el.src = POSTHOG_SRC; el.async = true;
+      el.src = POSTHOG_SRC; el.async = true; el.onload = start;
       document.head.appendChild(el);
     };
-    if (POSTHOG_SRC && document.readyState === 'complete') setTimeout(load);
-    else if (POSTHOG_SRC) window.addEventListener('load', function () { setTimeout(load); });
+    if (document.readyState === 'complete') setTimeout(load);
+    else window.addEventListener('load', function () { setTimeout(load); });
   }
   window.track = function (name, props) {
-    try { if (on) ph.capture(name, Object.assign({ plant_id: window.CURRENT_PLANT ?? null }, props)); } catch (e) {}
+    try {
+      var all = Object.assign({ plant_id: window.CURRENT_PLANT ?? null }, props);
+      send(function (p) { p.capture(name, all); });
+    } catch (e) {}
   };
   window.identifyUser = function (id) {
-    try { if (on) { if (!id) ph.reset(); else if (id !== ph.get_distinct_id()) ph.identify(id); } } catch (e) {}
+    send(function (p) { if (!id) p.reset(); else if (id !== p.get_distinct_id()) p.identify(id); });
   };
   // A crash in someone's browser is otherwise invisible. Each message once per page
   // load, at most 20, so a render loop can't flood the project. Returns the PostHog event
@@ -134,8 +140,15 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
       // Error with no stack): PostHog would group them all under one old issue, so a new one
       // sends no "new error" email. Group these by their message instead (SOLAR-472).
       var stackless = !(err instanceof Error) || !/:\d+:\d+/.test(err.stack || '');
-      var r = ph.captureException(err instanceof Error ? err : new Error(key), Object.assign({ page: location.pathname },
-        stackless ? { $exception_fingerprint: 'message:' + scrub(key).slice(0, 120) } : {}, props));
+      var ex = err instanceof Error ? err : new Error(key);
+      var all = Object.assign({ page: location.pathname },
+        stackless ? { $exception_fingerprint: 'message:' + scrub(key).slice(0, 120) } : {}, props);
+      // Before PostHog has loaded the report waits and has no event id yet; a repeat after it
+      // has gone gets the id.
+      var r = ph ? ph.captureException(ex, all) : (send(function (p) {
+        var later = p.captureException(ex, all);
+        if (later && later.uuid) { seen[key] = later.uuid; window.lastErrorId = { id: later.uuid, at: Date.now() }; }
+      }), null);
       seen[key] = (r && r.uuid) || true;
       if (r && r.uuid) window.lastErrorId = { id: r.uuid, at: Date.now() };
       return (r && r.uuid) || null;
