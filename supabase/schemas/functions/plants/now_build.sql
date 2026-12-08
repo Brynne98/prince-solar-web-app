@@ -446,7 +446,7 @@ begin
   -- the looks again (the trends' slot, a reason's or a fetch's minute) that the job would take in its
   -- midnight run or after (it runs each minute on the minute) wait for the plant's turn too, so the
   -- plants' turns spread; an inverter's or the plant's own deadline (late, delayed) is kept to the second
-  if look is not null then due := least(due, case when look > nxt - 60 then greatest(look, nxt + plants.trend_offset(p_plant)) else look end); end if;
+  if look is not null then due := least(due, case when greatest(look, now_s + 1) > nxt - 60 then greatest(look, nxt + plants.trend_offset(p_plant)) else look end); end if;
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(
