@@ -7,9 +7,10 @@
 //   1. after each of several waves of runs (some going, finishing later or out of order, no start
 //      time, a run going 30 hours, a finished run rewritten), the read matches the full scan
 //   2. a run read again counts once
-//   3. after old rows are purged, statuses match the full scan, and a job keeps its last start, also
+//   3. after old rows are purged (also a job's cached last run), statuses match the full scan, and a job keeps its last start, also
 //      after the newest run, read while starting, gets its start time
-//   4. a job gone from pg_cron drops out; run ids started again (past or under the highest seen) read all again
+//   4. a job gone from pg_cron drops out; run ids started again (past or under the highest seen, or past
+//      a newest run read while starting) read all again
 // Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -54,7 +55,7 @@ const same = (what) => {
   check(a === b, what + (a === b ? '' : `\n      full: ${a}\n      read: ${b}`));
 };
 // a run row; start in minutes past a base 2 hours ago (the database's clock); start 'null' = no start time
-const BASE = `date_trunc('minute', now()) - interval '2 hours'`;
+const BASE = `'${must(sql(`select date_trunc('minute', now()) - interval '2 hours'`), 'base')}'::timestamptz`;   // one base for the whole run
 const at = (min) => min === null ? 'null' : `${BASE} + make_interval(mins => ${min})`;
 const run = (job, min, status, msg = '') => `insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
   select (select coalesce(max(runid), 0) + 1 from cron.job_run_details), jobid, 1, 'postgres', 'postgres', 'select 1', '${status}', '${msg}',
@@ -92,6 +93,10 @@ const a3 = must(sql(full), 'full'), b3 = must(sql(read), 'read');
 check(noStart(a3) === noStart(b3), '3a. after a purge, statuses, ends and messages as the full scan' + (noStart(a3) === noStart(b3) ? '' : `\n      full: ${a3}\n      read: ${b3}`));
 check(must(sql(`select last_start from private.job_runs where jobid = (select jobid from cron.job where jobname = 'jrt-b')`), 'b start') === beforeB && beforeB !== '',
   '3b. a job whose runs were all purged keeps its last start');
+// 3e. a purged first-ranked run (a restart's failure, no start): the next two are found again
+must(sql(`delete from cron.job_run_details where ${where('jrt-c', null)}`), 'purge no-start');
+{ const a = must(sql(full), 'full'), b = must(sql(read), 'read');
+  check(noStart(a) === noStart(b), '3e. a cached last run purged: last and previous found again, as the full scan' + (noStart(a) === noStart(b) ? '' : `\n      full: ${a}\n      read: ${b}`)); }
 // 3c. the newest run is 'starting' (no start time) when read, and gets one later: not a restart
 must(sql(run('jrt-a', null, 'starting')), 'starting');
 must(sql(read), 'read');
@@ -117,6 +122,16 @@ same('4b. run ids started again up to the highest seen: read from the start, sam
 must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}));`), 'reset 2');
 must(sql(run('jrt-a', 9, 'failed', 'ERROR: after restore')), 'after restore');
 same('4c. run ids started again under the highest seen: same as the full scan');
+// 4d. read while the newest run is starting (no start time), then ids started again past it
+must(sql(run('jrt-a', null, 'starting')), 'starting newest');
+must(sql(read), 'read');
+const hi2 = Number(must(sql('select hi from private.job_runs_mark'), 'hi'));
+must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}));
+  insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
+  select g, (select jobid from cron.job where jobname = 'jrt-c'), 1, 'postgres', 'postgres', 'select 1',
+         case when g >= ${hi2} - 1 then 'failed' else 'succeeded' end, 'r' || g, ${at(80)} + make_interval(secs => g), ${at(81)} + make_interval(secs => g)
+    from generate_series(1, ${hi2} + 1) g`), 'restored past a starting checkpoint');
+same('4d. checkpoint taken while the newest run was starting, ids then started again past it: same as the full scan');
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
