@@ -3,3 +3,8 @@
 /vs-solarman /sunsynk-app-alternative 301
 /vs-solarassistant /sunsynk-app-alternative 301
 /vs-pvbiz /sunsynk-app-alternative 301
+# SOLAR-859: four pages folded into others.
+/sunsynk-power-cut-email /sunsynk-power-cut-alert 301
+/sunsynk-history-missing /sunsynk-app-not-updating 301
+/sunsynk-share-plant-visitor /help 301
+/sunsynk-monitor-parents-solar /sunsynk-app-alternative 301

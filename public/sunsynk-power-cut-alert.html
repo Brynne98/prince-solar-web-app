@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SunSynk power cut alert: get told when the grid goes</title>
+<title>SunSynk power cut alert: get an email when the grid goes</title>
 <meta name="description" content="The SunSynk app can push a notice when the grid drops, but it’s easy to miss. How to switch it on, and how to get an email when the power goes and comes back." />
 <link rel="canonical" href="https://princesolarhub.co.za/sunsynk-power-cut-alert" />
 <meta property="og:type" content="article" />
 <meta property="og:site_name" content="Prince Solar Hub" />
 <meta property="og:url" content="https://princesolarhub.co.za/sunsynk-power-cut-alert" />
-<meta property="og:title" content="SunSynk power cut alert: get told when the grid goes" />
+<meta property="og:title" content="SunSynk power cut alert: get an email when the grid goes" />
 <meta property="og:description" content="The SunSynk app can push a notice when the grid drops, but it’s easy to miss. How to switch it on, and how to get an email when the power goes and comes back." />
 <meta property="og:image" content="https://princesolarhub.co.za/og.png" />
 <meta name="twitter:card" content="summary_large_image" />
@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="legal.css" />
 <!-- SOLAR-216. The FAQ copy must match the Questions below word for word: npm test checks it. -->
 <script type="application/ld+json">
-{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"SunSynk power cut alert: get told when the grid goes","url":"https://princesolarhub.co.za/sunsynk-power-cut-alert","description":"The SunSynk app can push a notice when the grid drops, but it’s easy to miss. How to switch it on, and how to get an email when the power goes and comes back.","inLanguage":"en-ZA","isPartOf":{"@type":"WebSite","name":"Prince Solar Hub","url":"https://princesolarhub.co.za/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does it work during load-shedding?","acceptedAnswer":{"@type":"Answer","text":"Yes, as long as your logger and router stay on backup power."}},{"@type":"Question","name":"Can I turn some alerts off?","acceptedAnswer":{"@type":"Answer","text":"Yes. Switch off any alert you don’t want, by email or pop-up, in Account."}}]}]}
+{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"SunSynk power cut alert: get an email when the grid goes","url":"https://princesolarhub.co.za/sunsynk-power-cut-alert","description":"The SunSynk app can push a notice when the grid drops, but it’s easy to miss. How to switch it on, and how to get an email when the power goes and comes back.","inLanguage":"en-ZA","isPartOf":{"@type":"WebSite","name":"Prince Solar Hub","url":"https://princesolarhub.co.za/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does it work in a power cut?","acceptedAnswer":{"@type":"Answer","text":"Yes, as long as your logger and router stay on backup power."}},{"@type":"Question","name":"Can I turn some alerts off?","acceptedAnswer":{"@type":"Answer","text":"Yes. Switch off any alert you don’t want, by email or pop-up, in Settings, under Notifications."}},{"@type":"Question","name":"How soon does the email come?","acceptedAnswer":{"@type":"Answer","text":"Within a few minutes of the cut."}}]}]}
 </script>
 </head>
 <body data-screen="help_power_cut_alert">
@@ -26,7 +26,7 @@
 <main>
 <h1>Get an alert <em>when the power goes.</em></h1>
 <p class="lede">The SunSynk app can send a push when the grid drops. Owners often miss it: notifications are off, or the phone closed the app. Prince Solar Hub emails you when the power goes and when it comes back.</p>
-<figure><img src="img/live-desktop.jpg" width="1280" height="800" alt="Live shows the grid, the battery and your home, every minute." decoding="async" /><figcaption>Live shows the grid, the battery and your home, every minute.</figcaption></figure>
+<figure><img src="img/email-grid-back.jpg" width="1280" height="1000" alt="The power-back email: when it went, when it came back, and for how long." decoding="async" /><figcaption>The power-back email: when it went, when it came back, and for how long.</figcaption></figure>
 <h2>SunSynk notifications not working?</h2>
 <ol>
 <li>Allow notifications for SunSynk Connect in your phone’s settings.</li>
@@ -41,19 +41,26 @@
 <li>Only the phone with the app gets it. The rest of the house doesn’t.</li>
 </ul>
 <h2>How Prince Solar Hub helps</h2>
-<p>You get an <a href="sunsynk-power-cut-email">email when the grid goes</a> and another when it’s back, with how long it was off. Pop-ups on your phone or computer too, if you want them. The Grid page shades each power cut, so you can see the week at a glance. <a href="sunsynk-battery-time-left">Battery time left</a> tells you if you’ll make it through.</p>
+<p>You get an email when the grid goes and another when it’s back, with how long it was off. Pop-ups on your phone or computer too, if you want them. The Grid page shades each power cut, so you can see the week at a glance. <a href="sunsynk-battery-time-left">Battery time left</a> tells you if you’ll make it through.</p>
 <p>It needs your logger and router online. Put the router on backup power so the alert can reach you.</p>
+<h2>What the emails say</h2>
+<ul>
+<li><strong>Power cut:</strong> which plant, the time the grid went, and how full the battery was.</li>
+<li><strong>Power back:</strong> when it went, when it came back, how long it was off, and the battery left.</li>
+</ul>
+<p>Keep them, and you have your own log of every cut. A hot battery, panels that stop and an inverter that stops reporting get an email too.</p>
+<h2>Grid switched off for good?</h2>
+<p>If the grid stays off for a full day, the app asks if you switched it off or if it’s a power cut. If you switched it off, the app shows the house as off-grid and sends no more grid emails.</p>
 <h2>More help</h2>
 <ul class="links">
-<li><a href="sunsynk-app-not-updating">SunSynk app not updating<span>Usually the logger has lost its Wi-Fi.</span></a></li>
-<li><a href="sunsynk-app-error">SunSynk app error or login failed<span>Usually SunSynk’s servers, not your system.</span></a></li>
+<li><a href="sunsynk-app-not-updating">SunSynk app not updating<span>Old readings or no power flow: what to check.</span></a></li>
+<li><a href="sunsynk-app-error">SunSynk app error or login failed<span>Timeouts, errors and sign-ins that fail.</span></a></li>
 <li><a href="sunsynk-logger-offline">SunSynk logger keeps going offline<span>Weak Wi-Fi, a new router, or a power cut.</span></a></li>
-<li><a href="sunsynk-history-missing">Gaps in your SunSynk history<span>Why hours go missing, and how to keep them.</span></a></li>
-<li><a href="sunsynk-share-plant-visitor">Share your SunSynk plant as a Visitor<span>Let someone see your system without changing it.</span></a></li>
 </ul>
 <h2>Questions</h2>
-<details><summary>Does it work during load-shedding?</summary><p>Yes, as long as your logger and router stay on backup power.</p></details>
-<details><summary>Can I turn some alerts off?</summary><p>Yes. Switch off any alert you don’t want, by email or pop-up, in Account.</p></details>
+<details><summary>Does it work in a power cut?</summary><p>Yes, as long as your logger and router stay on backup power.</p></details>
+<details><summary>Can I turn some alerts off?</summary><p>Yes. Switch off any alert you don’t want, by email or pop-up, in Settings, under Notifications.</p></details>
+<details><summary>How soon does the email come?</summary><p>Within a few minutes of the cut.</p></details>
 <section class="cta" id="cta">
 <h2>See your SunSynk <em>live.</em></h2>
 <p>7 days free. No card. Nothing to install.</p>
