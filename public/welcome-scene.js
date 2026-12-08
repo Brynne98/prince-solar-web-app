@@ -14,16 +14,16 @@ const nz = (m, s) => Math.sin(m * 0.031 + s) * Math.sin(m * 0.011 + s * 2);
 const pvPot = (h, m, s, peak) => { if (h < 6.2 || h > 18.45) return 0; const x = Math.min(1, Math.abs(h - 12.333) / 6.15); return peak * Math.pow(Math.cos(Math.PI / 2 * x), 2.4) * (1 - 0.015 * (1 + nz(m, s))); };
 const load = (h, m, s) => 1.04 * (0.95 + 1.5 * g(h, 6.9, .6) + 2.2 * g(h, 12.8, 2.3) + 2.6 * g(h, 18.9, 1.4) + 1.0 * g(h, 21.6, .9) + 0.06 * (1 + nz(m, s + 5)));
 function sim(seed, peak, soc0, peakMin) {
-  const o = { pv: [], home: [], bat: [], grid: [], soc: [], made: [], used: [], toHome: 0, toBatt: 0 };
-  let s = soc0, made = 0, used = 0;
+  const o = { pv: [], home: [], bat: [], grid: [], soc: [], made: [], used: [], imp: [], toHome: 0, toBatt: 0 };
+  let s = soc0, made = 0, used = 0, imp = 0;
   for (let m = 0; m < N; m++) {
     const h = m / 60; let P = pvPot(h, m, seed, peak);
     if (peakMin != null) P = m === peakMin ? 9.99 : Math.min(P, 9.9);
     const L = load(h, m, seed); let b = 0, gr = 0, sol;
     if (P >= L) { b = Math.min(P - L, MAXC, (1 - s) * CAP * 60); sol = L + b; o.toHome += L / 60; }
     else { const need = L - P; if (s > RES) b = -Math.min(need, MAXC, (s - RES) * CAP * 60); gr = need + b; sol = P; o.toHome += P / 60; }
-    s += b / 60 / CAP; made += sol / 60; used += L / 60; o.toBatt += Math.max(0, b) / 60;
-    o.pv.push(sol); o.home.push(L); o.bat.push(b); o.grid.push(gr); o.soc.push(s); o.made.push(made); o.used.push(used);
+    s += b / 60 / CAP; made += sol / 60; used += L / 60; imp += gr / 60; o.toBatt += Math.max(0, b) / 60;
+    o.pv.push(sol); o.home.push(L); o.bat.push(b); o.grid.push(gr); o.soc.push(s); o.made.push(made); o.used.push(used); o.imp.push(imp);
   }
   return o;
 }
@@ -31,6 +31,22 @@ const D = sim(1, 9.6, .48, 740);
 
 const fmtP = kw => kw < 1 ? [Math.round(kw * 1000 / 10) * 10 + '', 'W'] : [kw.toFixed(2), 'kW'];
 const hm = h => { const m = Math.round(h * 60); return m >= 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + m % 60 + 'm' : '') : m + ' min'; }; // as the app: 45 min, 1h 33m
+// the app's battery words (tabs.jsx): a time only at 200 W or more, a day or more in days
+const dur = h => h >= 24 ? (Math.round(h / 24) > 1 ? 'about ' + Math.round(h / 24) + ' days' : 'about a day') : hm(h);
+const battState = (kw, soc) => kw >= .2 ? (soc > .995 ? 'Charging' : 'Full in <b>' + dur((1 - soc) * CAP / kw) + '</b>')
+  : kw <= -.2 ? 'Empty in <b>' + dur((soc - RES) * CAP / -kw) + '</b>' : kw > .005 ? 'Charging' : kw < -.005 ? 'Powering the house' : 'Resting';
+// the app's share bar (flow.jsx splitFoot): parts over 5 W, each named with its %, shares total 100
+const SPLIT = { Solar: '#3ddc84', Battery: '#a78bfa', Grid: '#facc15', Home: '#f87171' };
+function splitTo(el, parts) {
+  const on = parts.filter(p => p[1] > .005), t = on.reduce((a, p) => a + p[1], 0);
+  const ex = on.map(p => p[1] / t * 100), pc = ex.map(Math.floor); let left = 100 - pc.reduce((a, v) => a + v, 0);
+  ex.map((v, i) => i).sort((a, b) => (ex[b] - pc[b]) - (ex[a] - pc[a])).forEach(i => { if (left > 0) { pc[i]++; left--; } });
+  const words = on.map((p, i) => `<span><em>${p[0]}</em><b style="color:${SPLIT[p[0]]}">${pc[i]}%</b></span>`).join('');
+  if (el.firstElementChild.innerHTML !== words) el.firstElementChild.innerHTML = words;
+  const bar = el.lastElementChild, segs = on.map(p => `<i style="background:${SPLIT[p[0]]};flex:${(p[1] / t).toFixed(3)} 1 0"></i>`).join('');
+  if (bar.dataset.k !== on.map(p => p[0]).join()) { bar.dataset.k = on.map(p => p[0]).join(); bar.innerHTML = segs; }
+  else [...bar.children].forEach((e, i) => e.style.flexGrow = (on[i][1] / t).toFixed(3));
+}
 const clock = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 /* ---------- chart helpers ---------- */
@@ -101,7 +117,7 @@ const mob=()=>innerWidth<=860;
 function pick(d){sel=d;view=new Date(d.getFullYear(),d.getMonth(),1);$('cal').classList.remove('open');draw()}
 // bars: the 30 days before today
 const days=[];for(let i=0;i<30;i++)days.push(exDay(2026,8,28+i));
-const axs=$('bars').nextElementSibling.children;axs[0].textContent=exDM(days[0]);$('best').textContent='Best 54.1 kWh on '+exWDM(BEST);axs[2].textContent=exDM(days[29]);
+const axs=$('bars').nextElementSibling.children;axs[0].textContent=exDM(days[0]);$('best').innerHTML='Best <b>54.1 kWh</b> on '+exWDM(BEST);axs[2].textContent=exDM(days[29]);
 const mx=Math.max(...days.map(d=>info(d).made));
 days.forEach(d=>{const b=document.createElement('button'),I=info(d);b.setAttribute('aria-label',fmtD(d)+', '+I.made.toFixed(1)+' kWh');b.dataset.k=key(d);if(I.made===mx)b.classList.add('best');b.innerHTML='<i style="height:'+(I.made/mx*100)+'%"></i>';b.onclick=()=>pick(d);$('bars').append(b)});
 function chart(I){
@@ -196,26 +212,23 @@ function cardAt(m, h) {
   const off = m >= CUT0 && m < CUT1;
   $('cTime').textContent = clock(m);
   const [sv, su] = fmtP(pv); $('vSolar').textContent = sv; $('uSolar').textContent = su;
-  $('sSolar').textContent = pv < .01 ? (h < 12 ? 'Waiting for sunrise' : 'Sun is down') : `${Math.round(pv / 12.6 * 100)}% of your panels`;
   const [hv, hu] = fmtP(home); $('vHome').textContent = hv; $('vHome').nextElementSibling.textContent = hu;
   const fromBatt = bat < -.1;
-  $('sHome').textContent = pv >= home - .05 && pv > .05 ? 'All from solar' : fromBatt && pv > .05 ? `${Math.round(pv / home * 100)}% from solar` : fromBatt ? 'From the battery' : grid > .05 ? 'From the grid' : 'All from solar';
   $('vBatt').textContent = Math.round(soc * 100) + '%'; $('bBatt').style.width = (soc * 100).toFixed(1) + '%'; $('iBatt').setAttribute('width', (soc * 12).toFixed(2));
   const [bv, bu] = fmtP(Math.abs(bat)); $('vBattW').textContent = bv; $('uBattW').textContent = bu;
-  $('sBatt').innerHTML = bat > .05 ? (soc > .995 ? 'Full' : (1 - soc) * CAP / bat > 10 ? 'Charging' : 'Full in <b>' + hm((1 - soc) * CAP / bat) + '</b>') : fromBatt ? 'Empty in <b>' + hm((soc - RES) * CAP / -bat) + '</b>' : 'Resting';
+  $('sBatt').innerHTML = battState(bat, soc);
   card.tGrid.classList.toggle('off', off);
   const [gv, gu] = fmtP(off ? 0 : grid); $('vGrid').textContent = gv; $('uGrid').textContent = gu;
-  $('sGrid').textContent = off ? 'Off since 18:00' : grid > .05 ? 'Importing' : 'On, not in use';
+  $('sGrid').textContent = grid > .005 ? 'Importing' : 'On, not in use';
   $('pGrid').textContent = off ? 'Grid off' : 'Grid on';
   // boxes light in their colour while power moves; shares show where solar goes and where home's power comes from
-  $('tSolar').classList.toggle('on', pv > .01); $('tBatt').classList.toggle('on', Math.abs(bat) > .03); $('tGrid').classList.toggle('on', !off && grid > .05);
-  const share = (id, parts) => { parts = parts.map(v => v > .01 ? v : 0); const t = parts.reduce((a, v) => a + v, 0) || 1; [...$(id).children].forEach((e, i) => { e.style.flexGrow = parts[i] / t; e.style.flexBasis = 0; }); };
-  share('spSolar', [Math.min(pv, home), Math.max(0, bat)]);
-  share('spHome', [Math.min(pv, home), Math.max(0, -bat), Math.max(0, grid)]);
+  $('tSolar').classList.toggle('on', pv > .01); $('tBatt').classList.toggle('on', Math.abs(bat) > .03); $('tGrid').classList.toggle('on', !off && grid > .005);
+  splitTo($('spSolar'), [['Home', Math.min(pv, home)], ['Battery', Math.max(0, bat)]]);
+  splitTo($('spHome'), [['Solar', Math.min(pv, home)], ['Battery', Math.max(0, -bat)], ['Grid', off ? 0 : Math.max(0, grid)]]);
 
   const B_ = '<b style="color:#a78bfa">battery</b>', S_ = '<b style="color:#3ddc84">Solar</b>';
   let n;
-  if (off) n = fromBatt ? `<b>The grid is off.</b> Your ${B_} is powering the home, with about ${hm((soc - RES) * CAP / -bat)} left.` : `<b>The grid is off.</b> ${S_} is covering the home${bat > .05 ? ' and charging the battery' : ''}.`;
+  if (off) n = fromBatt ? `<b>The grid is off.</b> Your ${B_} is powering the home, with about ${dur((soc - RES) * CAP / -bat)} left.` : `<b>The grid is off.</b> ${S_} is covering the home${bat > .05 ? ' and charging the battery' : ''}.`;
   else if (pv > .05 && pv >= home - .05) n = `${S_} is covering the home${bat > .05 ? ' and charging the battery' : ''}.`;
   else if (fromBatt && pv > .05) n = `${S_} and your ${B_} are powering the home.`;
   else if (fromBatt) n = `Your ${B_} is powering the home.`;
@@ -231,9 +244,10 @@ function cardAt(m, h) {
 
   // today chart
   const cx = m / (N - 1) * TW; clipR.setAttribute('width', cx);
-  $('stMade').textContent = D.made[m].toFixed(1); $('stUsed').textContent = D.used[m].toFixed(1);
-  let peak = 0; for (let k = 0; k <= m; k += 1) if (D.pv[k] > peak) peak = D.pv[k];
-  const [pkv, pku] = fmtP(peak); $('stPeak').textContent = pkv; $('stPeakU').textContent = pku;
+  // the app's Overview row: independence from the shown (rounded) figures (SOLAR-729)
+  const made = D.made[m].toFixed(1), used = D.used[m].toFixed(1), imp = D.imp[m].toFixed(1);
+  $('stMade').textContent = made; $('stUsed').textContent = used;
+  $('stInd').textContent = +used > 0 ? Math.max(0, (1 - imp / used) * 100).toFixed(1) : '100.0';
 
   // toasts
   $('toastPct').textContent = Math.round(D.soc[CUT0] * 100) + '%';
@@ -527,14 +541,17 @@ show(calm ? 6 : 0);
 (() => {
 const card = document.getElementById('fl-card'), picks = document.getElementById('fl-picks'), tiles = document.getElementById('fl-tiles');
 if (!card) return;
-const ok = ['ok', 'Working'], look = ['warn', 'Needs a look'], chg = ['ok', 'Charging'];
-const T = (pv, batt, inv) => [['Solar panels', 'var(--solar)', pv[0], 'kW', pv[1]], ['Battery', 'var(--batt)', batt[0], '%', batt[1]], ['Inverters', inv[1] === ok ? 'var(--ok)' : 'var(--warn)', inv[0], '', inv[1]]];
+// the app's Simple tiles (tabs.jsx EquipmentSimple): name, state word, figure, one line under it
+const ok = w => ['ok', w], look = ['warn', 'Needs a look'];
+const T = (pv, pvSub, batt, battSub, inv, invV, invSub) => [
+  ['Solar panels', '#3ddc84', pv[0], 'kWh', pv[1], pvSub], ['Battery', '#a78bfa', batt[0], '%', batt[1], battSub],
+  ['Inverters', '', invV[0], invV[1], inv, invSub], ['Grid', '#facc15', '231', 'V', ok('On'), 'No outage today']];
 const S = [
-  { k: 'All working', tiles: T(['4.82', ok], ['64', chg], ['Both on', ok]) },
-  { k: 'Panels stopped', title: 'Some panels made nothing today', todo: 'Check the breaker or isolator for your panels.', since: 'Since 11:42', tiles: T(['3.06', look], ['58', chg], ['Both on', ok]) },
-  { k: 'Panels weak', title: 'Some panels are making less than usual', todo: 'Check for shade, dirt or a tripped breaker.', since: 'Today', tiles: T(['3.91', look], ['61', chg], ['Both on', ok]) },
-  { k: 'Battery hot', title: 'The battery is hot, 46 °C', todo: 'Make sure air can move around it.', since: 'Since 13:20', tiles: T(['4.82', ok], ['64', look], ['Both on', ok]) },
-  { k: 'Inverter quiet', title: 'Inverter 2 isn’t reporting', todo: 'Check it is on and its Wi-Fi dongle shows a light.', since: 'Last reading 40 min ago', tiles: T(['2.47', ok], ['64', chg], ['1 of 2', look]) },
+  { k: 'All working', tiles: T(['18.4', ok('Working')], 'so far today · now 4.82 kW', ['64', ok('Charging')], '3.1 kW in · 28 °C', ok('Both on'), ['41', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
+  { k: 'Panels stopped', title: 'Some panels made nothing today', todo: 'Check the breaker or isolator for your panels.', tiles: T(['11.7', look], 'so far today · now 3.06 kW', ['58', ok('Charging')], '1.6 kW in · 27 °C', ok('Both on'), ['39', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
+  { k: 'Panels weak', title: 'Some panels are making less than usual', todo: 'Check for shade, dirt or a tripped breaker.', since: 'Today', tiles: T(['15.0', look], 'so far today · now 3.91 kW', ['61', ok('Charging')], '2.4 kW in · 28 °C', ok('Both on'), ['40', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
+  { k: 'Battery hot', title: 'The battery is hot, 46 °C', todo: 'Make sure air can move around it.', tiles: T(['18.4', ok('Working')], 'so far today · now 4.82 kW', ['64', look], '3.1 kW in · 46 °C', ok('Both on'), ['41', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
+  { k: 'Inverter quiet', title: 'Inverter 2 isn’t reporting', todo: 'Check it is on and its Wi-Fi dongle shows a light.', since: 'Last reading 40 min ago', tiles: T(['9.6', ok('Working')], 'so far today · now 2.47 kW', ['64', ok('Charging')], '0.9 kW in · 28 °C', ['warn', '1 of 2 reporting'], ['40', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
 ];
 let cur = 0;
 function show(n) {
@@ -542,15 +559,16 @@ function show(n) {
   const s = S[n];
   card.classList.toggle('warn', !!s.title);
   document.getElementById('fl-head').textContent = s.title ? '1 thing needs a look' : 'Everything is working';
-  if (s.title) [['title', s.title], ['todo', s.todo], ['since', s.since]].forEach(([k, v]) => document.getElementById('fl-' + k).textContent = v);
-  if (!tiles.children.length) tiles.innerHTML = s.tiles.map(() => '<div class="fl-tile"><div class="v"></div><div class="l"></div><div class="s"><span></span></div></div>').join('');
-  s.tiles.forEach(([l, c, v, u, [tone, word]], j) => {
+  if (s.title) [['title', s.title], ['todo', s.todo], ['since', s.since || '']].forEach(([k, v]) => document.getElementById('fl-' + k).textContent = v);
+  if (!tiles.children.length) tiles.innerHTML = s.tiles.map(() => '<div class="fl-tile"><div class="l"></div><div class="s"></div><div class="v"></div><div class="f"></div></div>').join('');
+  s.tiles.forEach(([l, c, v, u, [tone, word], sub], j) => {
     const t = tiles.children[j];
-    t.className = 'fl-tile ' + tone;
+    t.querySelector('.s').className = 's ' + tone;
     t.querySelector('.v').style.color = c;
-    t.querySelector('.v').innerHTML = v + (u ? `<small>${u}</small>` : '');
+    t.querySelector('.v').innerHTML = v + `<small>${u}</small>`;
     t.querySelector('.l').textContent = l;
-    t.querySelector('.s span').textContent = word;
+    t.querySelector('.s').textContent = word;
+    t.querySelector('.f').textContent = sub;
   });
   [...picks.children].forEach((b, j) => b.setAttribute('aria-pressed', j === n));
 }
@@ -568,9 +586,9 @@ const g = id => document.getElementById('sv-' + id);
 const t = exDay(2026, 9, 28), dim = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate(), yn = Math.max(2, t.getMonth() + 1); // a line needs two points
 const MF = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const P = {
-  week: { saved: 1027, prev: 978, ind: 81, indPrev: 77, n: 7, k1: exRange(exDay(2026, 9, 19), exDay(2026, 9, 25)).slice(0, -5), k2: exRange(exDay(2026, 9, 12), exDay(2026, 9, 18)).slice(0, -5), from: 'the week before', ax: [[0, 'Mon'], [3, 'Thu'], [6, 'Sun']] },
-  month: { saved: 4509, prev: 4208, ind: 81, indPrev: 78, n: dim, k1: MF[t.getMonth()], k2: MF[(t.getMonth() + 11) % 12], from: MF[(t.getMonth() + 11) % 12], ax: [[0, '1'], [14, '15'], [dim - 1, String(dim)]] },
-  year: { saved: 40800, prev: 36170, ind: 79, indPrev: 77, n: yn, k1: String(t.getFullYear()), k2: String(t.getFullYear() - 1), from: String(t.getFullYear() - 1), ax: [[0, 'Jan'], [yn >> 1, yn > 2 ? exMon[yn >> 1] : ''], [yn - 1, exMon[yn - 1]]] },
+  week: { saved: 1027, prev: 978, ind: 81, indPrev: 77, n: 7, k1: exRange(exDay(2026, 9, 19), exDay(2026, 9, 25)).slice(0, -5), k2: exRange(exDay(2026, 9, 12), exDay(2026, 9, 18)).slice(0, -5), ax: [[0, 'Mon'], [3, 'Thu'], [6, 'Sun']] },
+  month: { saved: 4509, prev: 4208, ind: 81, indPrev: 78, n: dim, k1: MF[t.getMonth()], k2: MF[(t.getMonth() + 11) % 12], ax: [[0, '1'], [14, '15'], [dim - 1, String(dim)]] },
+  year: { saved: 40800, prev: 36170, ind: 79, indPrev: 77, n: yn, k1: String(t.getFullYear()), k2: String(t.getFullYear() - 1), ax: [[0, 'Jan'], [yn >> 1, yn > 2 ? exMon[yn >> 1] : ''], [yn - 1, exMon[yn - 1]]] },
 };
 // each day's or month's share, uneven like real weather, summed so the line ends on the total
 const run = (n, total, seed) => { const v = Array.from({ length: n }, (_, i) => 1 + .32 * Math.sin(i * 1.9 + seed) + .18 * Math.sin(i * 4.3 + seed * 2)); const s = v.reduce((a, b) => a + b, 0); let c = 0; return v.map(x => c += x / s * total); };
@@ -588,9 +606,10 @@ function draw(k, anim) {
     + `<text x="498" y="${Y(p.saved) + 4}" class="axis" style="fill:#a78bfa;font-weight:700">${rand(p.saved)}</text>`
     + `<text x="498" y="${Y(p.prev) + (Y(p.prev) - Y(p.saved) < 14 ? 16 : 4)}" class="axis">${rand(p.prev)}</text>`
     + p.ax.map(([at, t], i) => `<text x="${X(at).toFixed(1)}" y="206" text-anchor="${['start', 'middle', 'end'][i]}" class="axis">${t}</text>`).join('');
-  const up = n => (n >= 0 ? '↑ ' : '↓ ') + Math.abs(n) + '%';
-  g('st').innerHTML = `<b>${up(Math.round((p.saved / p.prev - 1) * 100))}</b> on ${p.from}`;
-  g('it').innerHTML = `<b>${up(p.ind - p.indPrev)}</b> on ${p.from}`;
+  // the app's trend badge and words (tabs.jsx): "▲ 7% vs last month"
+  const up = n => (n >= 0 ? '▲ ' : '▼ ') + Math.abs(n) + '%', vs = 'vs last ' + k;
+  g('st').innerHTML = `<b>${up(Math.round((p.saved / p.prev - 1) * 100))}</b> ${vs}`;
+  g('it').innerHTML = `<b>${up(p.ind - p.indPrev)}</b> ${vs}`;
   g('ind').textContent = p.ind + '%';
   g('bar').style.transform = `scaleX(${p.ind / 100})`;
   g('k1').textContent = p.k1; g('k2').textContent = p.k2;
@@ -631,27 +650,28 @@ fit();
 new ResizeObserver(fit).observe(screen);
 // solar, battery (+ out, - in), grid in, home: kW; soc %
 const S = [
-  { t: '12:40', narr: 'The sun runs the house and fills the battery.', solar: 6.42, batt: -4.91, grid: 0, home: 1.51, soc: 74 },
-  { t: '16:10', narr: 'The battery is full. The sun runs the house.', solar: 2.38, batt: 0, grid: 0, home: 2.38, soc: 100 },
-  { t: '18:05', narr: 'Grid off. The battery runs the house.', solar: 0, batt: 1.86, grid: 0, home: 1.86, soc: 92, off: 1 },
-  { t: '21:30', narr: 'The battery runs the house through the night.', solar: 0, batt: 0.72, grid: 0, home: 0.72, soc: 71 },
+  { t: '12:40', solar: 6.42, batt: -4.91, grid: 0, home: 1.51, soc: 74 },
+  { t: '16:10', solar: 2.38, batt: 0, grid: 0, home: 2.38, soc: 100 },
+  { t: '18:05', solar: 0, batt: 1.86, grid: 0, home: 1.86, soc: 92, off: 1 },
+  { t: '21:30', solar: 0, batt: 0.72, grid: 0, home: 0.72, soc: 71 },
 ];
 const kw = v => v < 1 ? [Math.round(v * 1000), 'W'] : [v.toFixed(2), 'kW'];
 const lane = (k, on, rev, v) => { w('l' + k + 'B').classList.toggle('on', on); const d = w('l' + k); d.classList.toggle('on', on); d.classList.toggle('rev', !!rev); };
-const grow = (id, parts) => { const t = parts.reduce((a, b) => a + b, 0) || 1; [...w(id).children].forEach((e, i) => { e.style.flexGrow = parts[i] / t; e.style.flexBasis = 0; }); };
 let cur = 0;
 function show(n) {
   cur = n;
   const s = S[n], bIn = s.batt < 0 ? -s.batt : 0, bOut = s.batt > 0 ? s.batt : 0;
   w('clock').textContent = s.t;
-  w('narr').textContent = s.narr;
+  // the app's fullscreen narrative (flow.jsx), word for word
+  const B_ = '<b style="color:#a78bfa">battery</b>', S_ = '<b style="color:#3ddc84">Solar</b>';
+  const left = bOut >= .2 ? `, with about ${dur((s.soc / 100 - RES) * CAP / bOut)} left` : '';
+  w('narr').innerHTML = s.off ? `<b>The grid is off.</b> Your ${B_} is powering the home${left}.`
+    : bOut ? `Your ${B_} is powering the home.` : `${S_} is covering the home${bIn ? ' and charging the battery' : ''}.`;
   [['Solar', s.solar], ['Grid', s.grid], ['BattW', Math.abs(s.batt)]].forEach(([k, v]) => { const [a, u] = v ? kw(v) : [0, 'W']; w('v' + k).textContent = a; w('u' + k).textContent = u; });
   w('vHome').textContent = s.home.toFixed(2);
-  w('sSolar').textContent = s.solar ? 'Making power' : 'Waiting for sunrise';
-  w('sBatt').textContent = bIn ? 'Charging' : bOut ? 'Powering the house' : 'Full, resting';
+  w('sBatt').innerHTML = battState(bIn - bOut, s.soc / 100);
   w('sGrid').textContent = 'On, not in use';
   w('pGrid').textContent = s.off ? 'Grid off' : 'Grid on';
-  w('sHome').textContent = s.solar >= s.home ? 'From solar' : 'From the battery';
   w('vBatt').textContent = s.soc + '%';
   w('bBatt').style.width = s.soc + '%';
   w('tSolar').classList.toggle('on', s.solar > 0);
@@ -663,8 +683,8 @@ function show(n) {
   lane('Batt', s.batt !== 0, bIn, Math.abs(s.batt));
   lane('Grid', s.grid > 0, 0, s.grid);
   lane('Home', true, 0, s.home);
-  grow('spSolar', [Math.min(s.solar, s.home), bIn]);
-  grow('spHome', [Math.min(s.solar, s.home), bOut, s.grid]);
+  splitTo(w('spSolar'), [['Home', Math.min(s.solar, s.home)], ['Battery', bIn]]);
+  splitTo(w('spHome'), [['Solar', Math.min(s.solar, s.home)], ['Battery', bOut], ['Grid', s.grid]]);
 }
 show(0);
 autoplay(screen, 4200, () => show((cur + 1) % S.length));
@@ -694,9 +714,9 @@ function render(n) {
   const p = PL[n], c = curve(p), d = c.map(([x, y], i) => (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)).join(' ');
   document.getElementById('pl-name').textContent = p.name;
   rows.forEach((r, i) => { r.setAttribute('aria-selected', i === n); r.firstChild.textContent = i === n ? '✓' : ''; });
-  view.innerHTML = `<div class="pl-stats"><div>Solar now<b style="color:var(--solar)">${p.now.toFixed(2)}<small>kW</small></b></div><div>Battery<b style="color:var(--batt)">${p.batt}<small>%</small></b></div><div>Made today<b>${p.made.toFixed(1)}<small>kWh</small></b></div></div>`
+  view.innerHTML = `<div class="pl-stats"><div>Solar now<b style="color:var(--solar)">${p.now.toFixed(2)}<small>kW</small></b></div><div>Battery<b style="color:var(--batt)">${p.batt}<small>%</small></b></div><div>Today<b>${p.made.toFixed(1)}<small>kWh</small></b></div></div>`
     + `<p class="pl-note">${p.note || ''}</p>`
-    + `<div class="pl-ch"><span>Solar today</span><span class="num">06:00 to now</span></div>`
+    + `<div class="pl-ch"><span>Solar · <i>today</i></span><span class="num">06:00 to now</span></div>`
     + `<svg class="pl-svg" viewBox="0 0 520 100" aria-hidden="true"><defs><linearGradient id="pl-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddc84" stop-opacity=".35"/><stop offset="1" stop-color="#3ddc84" stop-opacity="0"/></linearGradient></defs><line x1="20" x2="500" y1="92" y2="92" stroke="rgba(255,255,255,.1)"/><path d="${d} L${c[c.length - 1][0].toFixed(1)} 92 L20 92Z" fill="url(#pl-g)"/><path d="${d}" fill="none" stroke="#3ddc84" stroke-width="2.4"/></svg>`;
 }
 const open = on => { card.classList.toggle('open', on); pick.setAttribute('aria-expanded', on); if (!on) rows.forEach(r => r.classList.remove('hov')); };
