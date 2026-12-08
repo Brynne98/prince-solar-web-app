@@ -4,11 +4,11 @@
 // as the full scan of cron.job_run_details did (0234/0306). LOCAL database only (STATE_DB_URL).
 // Its own jobs (never due, inactive) and run rows; pg_cron is made for the test when the stack has
 // none, and dropped again.
-//   1. after each of several waves of runs (some still going, finishing later, out of order), the
-//      read matches the full scan for every test job
-//   2. a run read again because an older one was still going counts once
-//   3. after the old rows are purged, a job keeps its last start and finished runs
-//   4. a job gone from pg_cron drops out; run ids started again (a restored copy) read all again
+//   1. after each of several waves of runs (some going, finishing later or out of order, no start
+//      time, a run going 30 hours, a finished run rewritten), the read matches the full scan
+//   2. a run read again counts once
+//   3. after old rows are purged, statuses match the full scan, and a job keeps its last start
+//   4. a job gone from pg_cron drops out; run ids started again (past or under the highest seen) read all again
 // Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -24,8 +24,8 @@ function clean() {
   const r = sql(hadCron
     ? `delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}));
        select cron.unschedule(jobname) from cron.job where jobname in (${names});
-       delete from private.job_runs; delete from private.job_runs_mark;`
-    : 'drop extension if exists pg_cron; delete from private.job_runs; delete from private.job_runs_mark;');
+       delete from private.job_runs; delete from private.job_runs_pending; delete from private.job_runs_mark;`
+    : 'drop extension if exists pg_cron; delete from private.job_runs; delete from private.job_runs_pending; delete from private.job_runs_mark;');
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 }
 if (!hadCron) must(sql('create extension pg_cron'), 'pg_cron');
@@ -52,46 +52,62 @@ const same = (what) => {
   const a = must(sql(full), 'full scan'), b = must(sql(read), 'read');
   check(a === b, what + (a === b ? '' : `\n      full: ${a}\n      read: ${b}`));
 };
-// a run row; start in minutes past 12:00 on a fixed day
+// a run row; start in minutes past a base 2 hours ago (the database's clock); start 'null' = no start time
+const BASE = `date_trunc('minute', now()) - interval '2 hours'`;
+const at = (min) => min === null ? 'null' : `${BASE} + make_interval(mins => ${min})`;
 const run = (job, min, status, msg = '') => `insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
   select (select coalesce(max(runid), 0) + 1 from cron.job_run_details), jobid, 1, 'postgres', 'postgres', 'select 1', '${status}', '${msg}',
-         timestamptz '2026-12-08 12:00+00' + make_interval(mins => ${min}),
-         ${status === 'running' || status === 'starting' ? 'null' : `timestamptz '2026-12-08 12:00+00' + make_interval(mins => ${min}, secs => 5)`}
+         ${at(min)}, ${status === 'running' || status === 'starting' || min === null ? 'null' : `${at(min)} + interval '5 seconds'`}
     from cron.job where jobname = '${job}';`;
+const where = (job, min) => `jobid = (select jobid from cron.job where jobname = '${job}') and ${min === null ? 'start_time is null' : `start_time = ${at(min)}`}`;
 const finish = (job, min, status, msg = '') => `update cron.job_run_details set status = '${status}', return_message = '${msg}',
-  end_time = start_time + interval '7 seconds' where jobid = (select jobid from cron.job where jobname = '${job}')
-  and start_time = timestamptz '2026-12-08 12:00+00' + make_interval(mins => ${min});`;
+  end_time = coalesce(start_time, now()) + interval '7 seconds' where ${where(job, min)};`;
 
 same('1a. no runs yet: same as the full scan');
 must(sql(run('jrt-a', 1, 'succeeded', 'ok 1') + run('jrt-a', 2, 'failed', 'ERROR: a@b.co broke') + run('jrt-b', 1, 'succeeded')
-  + run('jrt-a', 3, 'running') + run('jrt-c', 1, 'starting')), 'wave 1');
-same('1b. wave 1 (a: ok, failed, one going; b: ok; c: starting)');
+  + run('jrt-a', 3, 'running') + run('jrt-c', null, 'starting')), 'wave 1');
+same('1b. wave 1 (a: ok, failed, one going; b: ok; c: starting, no start time)');
 must(sql(run('jrt-b', 2, 'failed', 'ERROR: x') + run('jrt-b', 3, 'failed', 'ERROR: y') + run('jrt-a', 4, 'succeeded', 'ok 4')), 'wave 2');
 same('1c. wave 2 (b fails twice; a: a later run ends before the one still going)');
-must(sql(finish('jrt-a', 3, 'failed', 'ERROR: late') + finish('jrt-c', 1, 'succeeded', 'c done')), 'wave 3');
+must(sql(finish('jrt-a', 3, 'failed', 'ERROR: late')), 'wave 3');
 same('1d. wave 3 (the run still going ends: it is older than a 4, so a 4 stays last)');
-const twice = must(sql(`select count(*) from (select r.jobid, r.last_runid from private.job_runs r where r.last_runid = r.prev_runid) x`), 'dupes');
-check(twice === '0', '2. a run read again (the mark held back by a run going) is not both last and previous');
-must(sql(run('jrt-c', 5, 'succeeded', 'c 5')), 'wave 4');
-same('1e. wave 4, after the mark moved past the finished runs');
+must(sql(finish('jrt-c', null, 'failed', 'server restarted')), 'restart');
+same('1e. a restart marks the no-start run failed: it counts first, as in the full scan');
+const twice = must(sql(`select count(*) from private.job_runs r where r.last_runid = r.prev_runid`), 'dupes');
+check(twice === '0', '2. a run read again counts once (not both last and previous)');
+must(sql(run('jrt-c', 5, 'succeeded', 'c 5') + run('jrt-c', -1800, 'running')), 'wave 4');
+same('1f. wave 4 (c: a run that started 30 hours ago, still going)');
+must(sql(finish('jrt-c', -1800, 'failed', 'ERROR: old')), 'old run ends');
+same('1g. the 30-hour run fails: still read (it was seen going)');
+must(sql(finish('jrt-c', 5, 'failed', 'ERROR: second statement')), 'rewrite');
+same('1h. a finished run rewritten (success, then failed by a later statement): read again');
 
-// 3. purge: rows older than 12:04 go; the read keeps what it knew
-const before = must(sql(read), 'read before purge');
+// 3. purge: runs starting before minute 4 go; statuses as the full scan; a job keeps its last start
+const noStart = (j) => j.replace(/"last_start": "[^"]*", |"last_start": null, /g, '');
+const beforeB = must(sql(`select last_start from private.job_runs where jobid = (select jobid from cron.job where jobname = 'jrt-b')`), 'b start');
 must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}))
-  and start_time < timestamptz '2026-12-08 12:04+00'`), 'purge');
-const after = must(sql(read), 'read after purge');
-check(before === after, '3. after a purge, each job keeps its last start and its last two finished runs');
+  and start_time < ${at(4)}`), 'purge');
+const a3 = must(sql(full), 'full'), b3 = must(sql(read), 'read');
+check(noStart(a3) === noStart(b3), '3a. after a purge, statuses, ends and messages as the full scan' + (noStart(a3) === noStart(b3) ? '' : `\n      full: ${a3}\n      read: ${b3}`));
+check(must(sql(`select last_start from private.job_runs where jobid = (select jobid from cron.job where jobname = 'jrt-b')`), 'b start') === beforeB && beforeB !== '',
+  '3b. a job whose runs were all purged keeps its last start');
 
 // 4a. a job gone from pg_cron drops out of private.job_runs
 must(sql(`select cron.unschedule('jrt-b')`), 'unschedule b');
 must(sql(read), 'read');
 check(must(sql(`select count(*) from private.job_runs r where not exists (select 1 from cron.job j where j.jobid = r.jobid)`), 'gone') === '0',
   '4a. a job gone from pg_cron drops out');
-// 4b. run ids start again under the mark: everything is read again
-must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}));
-  update private.job_runs_mark set runid = runid + 1000000;`), 'reset');
+// 4b. run ids start again and reach past the highest seen: the run at that id is another run
+must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}));`), 'reset');
+const hi = Number(must(sql('select hi from private.job_runs_mark'), 'hi'));
+must(sql(`insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
+  select g, (select jobid from cron.job where jobname = 'jrt-a'), 1, 'postgres', 'postgres', 'select 1',
+         case when g = ${hi} then 'failed' else 'succeeded' end, '', ${at(60)} + make_interval(secs => g - ${hi}), ${at(61)}
+    from generate_series(greatest(1, ${hi} - 3), ${hi}) g`), 'restored ids');
+same('4b. run ids started again up to the highest seen: read from the start, same as the full scan');
+must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}));`), 'reset 2');
 must(sql(run('jrt-a', 9, 'failed', 'ERROR: after restore')), 'after restore');
-same('4b. run ids started again: read from the start, same as the full scan');
+same('4c. run ids started again under the highest seen: same as the full scan');
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

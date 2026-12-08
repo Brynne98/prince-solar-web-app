@@ -1,107 +1,107 @@
--- SOLAR-790 item 2 (Q2): job_check_inputs read all of cron.job_run_details on every call (139k rows
--- on 8 Dec: 847 ms and 34k blocks a call, 11 calls an hour). cron.job_run_details has only its runid
--- key and belongs to supabase_admin, so no index can be added. Now each call reads only the runs
--- from where the last call stopped, by that key: private.job_runs keeps, per job, its last start and
--- its last two finished runs (by start time, as 0234/0306 read them); private.job_runs_mark keeps the
--- runid to read from: the lowest run still going at the last call (one under a day old), else the
--- highest seen + 1. A job keeps its known last start after purge-cron-log drops its rows.
+-- SOLAR-856 (SOLAR-790 item 2): job_check_inputs read all of cron.job_run_details on every call
+-- (139k rows on 8 Dec: 847 ms and 34k blocks a call, 11 calls an hour). cron.job_run_details has
+-- only its runid key and belongs to supabase_admin, so no index can be added. Now each call reads,
+-- all by that key: the runs added since the last call (runid > the highest seen), the runs it saw
+-- unfinished (private.job_runs_pending, until they finish or are purged), and each job's last two
+-- finished runs (private.job_runs). So a status pg_cron writes later (a restart's 'failed', a
+-- multi-statement job's success turned failure) is read again, and a purged run drops out, as the
+-- full scan saw them. Order as 0234/0306: start time newest first, a run with no start first.
+-- Run ids that start again (a restored copy) are seen by the highest seen run's start time, and
+-- everything is read once more. A job keeps its newest start after purge-cron-log drops its rows.
 -- purge-cron-log keeps 3 days, was 7.
 begin;
 
 create table if not exists private.job_runs (
-  jobid        bigint primary key,
-  last_start   timestamptz,          -- the newest start seen, finished or not
-  last_runid   bigint,               -- the newest finished run (by start time)
-  last_status  text,
-  last_started timestamptz,
-  last_end     timestamptz,
-  last_msg     text,
-  prev_runid   bigint,               -- the one before it
-  prev_status  text,
-  prev_started timestamptz
+  jobid      bigint primary key,
+  last_start timestamptz,             -- the newest start seen, finished or not
+  last_runid bigint,                  -- the newest finished run (start time desc, no start first)
+  prev_runid bigint                   -- the one before it
+);
+create table if not exists private.job_runs_pending (
+  runid bigint primary key,           -- a run seen not finished: read again on each call
+  jobid bigint not null
 );
 create table if not exists private.job_runs_mark (
-  id    boolean primary key default true check (id),
-  runid bigint not null
+  id       boolean primary key default true check (id),
+  hi       bigint not null,           -- the highest run id seen
+  hi_start timestamptz                -- its start time: another start there = run ids started again
 );
-revoke all on private.job_runs, private.job_runs_mark from public, anon, authenticated;
+revoke all on private.job_runs, private.job_runs_pending, private.job_runs_mark from public, anon, authenticated;
 
 create or replace function private.job_runs_read() returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
-  from_id bigint;
-  top_id  bigint;
-  next_id bigint;
+  k  private.job_runs_mark;
+  hi bigint;
+  top bigint;
 begin
-  select k.runid into from_id from private.job_runs_mark k for update;
-  select max(r.runid) into top_id from cron.job_run_details r;           -- the key's last entry
-  -- first call, or pg_cron's run ids started again (a restored copy): read everything once
-  if from_id is null or top_id < from_id - 1 then
-    from_id := 0;
+  select * into k from private.job_runs_mark for update;
+  select max(r.runid) into top from cron.job_run_details r;             -- the key's last entry
+  hi := k.hi;
+  -- first call, or run ids started again (a restored copy): read everything once
+  if hi is null or top < hi
+     or k.hi_start is distinct from (select r.start_time from cron.job_run_details r where r.runid = hi) then
     delete from private.job_runs;
+    delete from private.job_runs_pending;
+    hi := 0;
   end if;
 
-  create temp table if not exists job_runs_new (runid bigint, jobid bigint, status text, start_time timestamptz,
-                                                end_time timestamptz, return_message text) on commit drop;
-  truncate job_runs_new;
-  insert into job_runs_new
-  select r.runid, r.jobid, r.status, r.start_time, r.end_time, r.return_message
-    from cron.job_run_details r
-   where r.runid >= from_id;                                             -- by the key: only new runs
-
-  with fin0 as (                                                         -- new finished runs, and the two kept
-    select n.jobid, n.runid, n.status, n.start_time, n.end_time, n.return_message, 0 as k
-      from job_runs_new n where n.status in ('succeeded', 'failed')
-    union all
-    select j.jobid, j.last_runid, j.last_status, j.last_started, j.last_end, j.last_msg, 1
-      from private.job_runs j where j.last_runid is not null
-    union all
-    select j.jobid, j.prev_runid, j.prev_status, j.prev_started, null, null, 2
-      from private.job_runs j where j.prev_runid is not null
-  ), fin as (                                                            -- a run read again (the mark held back) counts once
-    select distinct on (f.jobid, f.runid) f.jobid, f.runid, f.status, f.start_time, f.end_time, f.return_message
-      from fin0 f order by f.jobid, f.runid, f.k
-  ), ranked as (
-    select f.*, row_number() over (partition by f.jobid order by f.start_time desc nulls last, f.runid desc) as rn
-      from fin f
+  -- runs to look at, each read by its key: new ones, ones seen going, each job's last two finished
+  with ids as (
+    select r.runid from cron.job_run_details r where r.runid > hi
+    union select p.runid from private.job_runs_pending p
+    union select j.last_runid from private.job_runs j where j.last_runid is not null
+    union select j.prev_runid from private.job_runs j where j.prev_runid is not null
+  ), runs as materialized (
+    select r.runid, r.jobid, r.status, r.start_time
+      from cron.job_run_details r where r.runid in (select ids.runid from ids)
+  ), fin as (
+    select x.jobid, x.runid,
+           row_number() over (partition by x.jobid order by x.start_time desc nulls first, x.runid desc) as rn
+      from runs x where x.status in ('succeeded', 'failed')
+  ), starts as (
+    select x.jobid, max(x.start_time) as s from runs x group by x.jobid
   ), jobs as (
-    select n.jobid from job_runs_new n union select f.jobid from fin f
+    select x.jobid from runs x union select j.jobid from private.job_runs j
+  ), upd as (
+    insert into private.job_runs as t (jobid, last_start, last_runid, prev_runid)
+    select j.jobid, s.s, l.runid, p.runid
+      from jobs j
+      left join starts s on s.jobid = j.jobid
+      left join fin l on l.jobid = j.jobid and l.rn = 1
+      left join fin p on p.jobid = j.jobid and p.rn = 2
+    on conflict (jobid) do update set
+      last_start = greatest(t.last_start, excluded.last_start),
+      last_runid = excluded.last_runid, prev_runid = excluded.prev_runid
+    returning 1
+  ), pend_del as (
+    delete from private.job_runs_pending p
+     where not exists (select 1 from runs x where x.runid = p.runid and x.status not in ('succeeded', 'failed'))
+    returning 1
   )
-  insert into private.job_runs as t (jobid, last_start, last_runid, last_status, last_started, last_end, last_msg,
-                                      prev_runid, prev_status, prev_started)
-  select j.jobid,
-         (select max(n.start_time) from job_runs_new n where n.jobid = j.jobid),
-         l.runid, l.status, l.start_time, l.end_time, l.return_message,
-         p.runid, p.status, p.start_time
-    from jobs j
-    left join ranked l on l.jobid = j.jobid and l.rn = 1
-    left join ranked p on p.jobid = j.jobid and p.rn = 2
-  on conflict (jobid) do update set
-    last_start = greatest(t.last_start, excluded.last_start),
-    last_runid = excluded.last_runid, last_status = excluded.last_status, last_started = excluded.last_started,
-    last_end = excluded.last_end, last_msg = excluded.last_msg,
-    prev_runid = excluded.prev_runid, prev_status = excluded.prev_status, prev_started = excluded.prev_started;
+  insert into private.job_runs_pending (runid, jobid)
+  select x.runid, x.jobid from runs x where x.status not in ('succeeded', 'failed')   -- upd and pend_del run too (WITH)
+  on conflict (runid) do nothing;
 
-  -- next call starts at the oldest run still going (under a day old: one left 'running' by a crash
-  -- must not hold the mark back for ever), else after the newest seen
-  select coalesce(min(n.runid) filter (where n.status not in ('succeeded', 'failed')
-                                         and coalesce(n.start_time, now()) > now() - interval '1 day'),
-                  max(n.runid) + 1, from_id)
-    into next_id from job_runs_new n;
-  insert into private.job_runs_mark (id, runid) values (true, next_id)
-    on conflict (id) do update set runid = excluded.runid;
+  insert into private.job_runs_mark (id, hi, hi_start)
+  values (true, coalesce(top, hi), (select r.start_time from cron.job_run_details r where r.runid = coalesce(top, hi)))
+  on conflict (id) do update set hi = excluded.hi, hi_start = excluded.hi_start;
   -- jobs gone from pg_cron (index-fix is made and removed, 0424)
-  delete from private.job_runs r where not exists (select 1 from cron.job j where j.jobid = r.jobid);
+  delete from private.job_runs j where not exists (select 1 from cron.job c where c.jobid = j.jobid);
+  delete from private.job_runs_pending p where not exists (select 1 from cron.job c where c.jobid = p.jobid);
 
   return (select coalesce(jsonb_agg(jsonb_build_object(
-             'job', j.jobname, 'schedule', j.schedule, 'active', j.active,
-             'last_start', r.last_start,
-             'last_status', r.last_status,
-             'prev_status', r.prev_status,
-             'last_end', r.last_end,
-             'message', left(regexp_replace(coalesce(r.last_msg, ''), '[^\s"''<>@]+@[^\s"''<>@]+\.[a-z]{2,}', '[email]', 'gi'), 200))
-             order by j.jobname), '[]')
-            from cron.job j left join private.job_runs r on r.jobid = j.jobid);
+             'job', c.jobname, 'schedule', c.schedule, 'active', c.active,
+             'last_start', j.last_start,
+             'last_status', l.status,
+             'prev_status', p.status,
+             'last_end', l.end_time,
+             'message', left(regexp_replace(coalesce(l.return_message, ''), '[^\s"''<>@]+@[^\s"''<>@]+\.[a-z]{2,}', '[email]', 'gi'), 200))
+             order by c.jobname), '[]')
+            from cron.job c
+            left join private.job_runs j on j.jobid = c.jobid
+            left join cron.job_run_details l on l.runid = j.last_runid
+            left join cron.job_run_details p on p.runid = j.prev_runid);
 end $$;
 revoke all on function private.job_runs_read() from public, anon, authenticated;
 
