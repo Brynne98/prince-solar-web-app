@@ -4,7 +4,7 @@
 // (the job's command run as it would, and its run row written), so the clock is the test's own (p_at):
 //   1. an import wave pruned to a day leaves the indexes oversized; at 22:00 UTC nothing starts
 //   2. at 12:00 the biggest starts: the 'index-fix' job is on, once, the next minute, with its REINDEX
-//   3. its run succeeded: the rebuild is closed with the sizes, the job off, the next index started
+//   3. its run succeeded: the rebuild is closed with the sizes, the job removed, the next index started
 //   4. a failed run is logged as failed, and that index waits a week; a rebuild with no run in 30 min fails
 // pg_cron is made for the test when the stack has none, and dropped again. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
@@ -20,7 +20,7 @@ function clean() {
   const r = sql(`set session_replication_role = replica;
     delete from public.inverter_history where plant_id between ${P0} and ${P0 + 20};
     delete from private.index_fixes;
-    ${hadCron ? `delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname = 'index-fix');
+    ${hadCron ? `delete from cron.job_run_details where job_pid = 1 and command like 'reindex index concurrently %';
     select cron.unschedule('index-fix') from cron.job where jobname = 'index-fix';` : 'drop extension if exists pg_cron;'}`);
   if (r.status !== 0) { console.error('clean-up failed:', r.stderr); process.exit(1); }
 }
@@ -50,7 +50,8 @@ const play = (start, ok = true) => {
 
 const first = fix(at('22:00'));
 fix(at('21:44'));
-check(first.filter((x) => x.oversized).length === 3 && fixes().length === 0, `oversized after the wave (${first.map((x) => (x.bytes / 1048576).toFixed(1) + ' MB').join(', ')}); none starts at 22:00 UTC, nor at 21:44 (its run would be 21:45)`);
+fix(at('03:09'));
+check(first.filter((x) => x.oversized).length === 3 && fixes().length === 0, `oversized after the wave (${first.map((x) => (x.bytes / 1048576).toFixed(1) + ' MB').join(', ')}); none starts at 22:00 UTC, nor at 21:44 or 03:09 (its run would be 21:45 / 03:10)`);
 
 // 2. at 12:00 the biggest
 const big = [...first].sort((a, b) => b.bytes - a.bytes)[0];
@@ -75,8 +76,8 @@ check(failedFix.ok === false && failedFix.message === 'ERROR: test', `a failed r
 play(at('12:11'));
 fix(at('12:15'));
 const s4 = fix(at('12:20'));
-check(fixes().length === 3 && s4.find((x) => x.idx === failedFix.idx).oversized && job().split('|')[1] === 'false',
-  'the failed index stays oversized and waits; nothing else to do: the job is off');
+check(fixes().length === 3 && s4.find((x) => x.idx === failedFix.idx).oversized && job() === '',
+  'the failed index stays oversized and waits; nothing else to do: the job is removed');
 const later = new Date((day + 8 * 86400) * 1000).toISOString().slice(0, 10);
 fix(`timestamptz '${later} 12:00+00'`);
 const again = fixes()[3];
@@ -92,20 +93,25 @@ must(sql(`update cron.job_run_details set status = 'failed', return_message = 's
   and jobid in (select jobid from cron.job where jobname = 'index-fix')`), 'cut-off row');
 fix(`timestamptz '${later} 12:41+00'`);
 const cut = fixes()[3];
-check(cut.ok === false && cut.message === 'server restarted' && job().split('|')[1] === 'false', 'a run cut off by a restart: failed, the job off');
+check(cut.ok === false && cut.message === 'server restarted' && job() === '', 'a run cut off by a restart: failed, the job removed');
 // no run in 30 minutes fails (the restarted index waits its week: go two weeks on)
 must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname = 'index-fix')`), 'drop runs');
 const later2 = new Date((day + 16 * 86400) * 1000).toISOString().slice(0, 10);
 fix(`timestamptz '${later2} 12:00+00'`);
 fix(`timestamptz '${later2} 12:31+00'`);
 const lost = fixes().at(-1);
-check(lost.ok === false && lost.message === 'no run in 30 minutes' && job().split('|')[1] === 'false', 'no run in 30 minutes: failed, the job off');
-// due at 21:41 but held by pg_cron: not started when the busy hours begin, it is called off, the job off
-const later3 = new Date((day + 24 * 86400) * 1000).toISOString().slice(0, 10);
-fix(`timestamptz '${later3} 21:40+00'`);
-const n = fixes().length, held = fixes().at(-1);
-fix(`timestamptz '${later3} 21:52+00'`);
-check(held.ended_at == null && fixes().length === n - 1 && job().split('|')[1] === 'false', 'a run not started by the busy hours is called off, the job off');
+check(lost.ok === false && lost.message === 'no run in 30 minutes' && job() === '', 'no run in 30 minutes: failed, the job removed');
+// due at 21:41 / 03:06 but held by pg_cron: not started when the busy hours begin (21:45 / 03:10), it is called
+// off, the job removed
+const heldOff = (date, start, check_at, when) => {
+  fix(`timestamptz '${date} ${start}+00'`);
+  const n = fixes().length, held = fixes().at(-1);
+  const opened = held.ended_at == null && job() !== '';
+  fix(`timestamptz '${date} ${check_at}+00'`);
+  check(opened && fixes().length === n - 1 && job() === '', `a run not started by ${when} is called off, the job removed`);
+};
+heldOff(new Date((day + 24 * 86400) * 1000).toISOString().slice(0, 10), '21:40', '21:45', '21:45');
+heldOff(new Date((day + 25 * 86400) * 1000).toISOString().slice(0, 10), '03:05', '03:10', '03:10');
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');

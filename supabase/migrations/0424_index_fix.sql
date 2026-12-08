@@ -5,7 +5,8 @@
 -- job-check (every 5 minutes) calls public.job_check_index_fix(): an index of the table over 4x its rows'
 -- worth (40 B a row) and over 20 MB is rebuilt with REINDEX INDEX CONCURRENTLY. That statement can't run
 -- in a function or a transaction, so the function points pg_cron's 'index-fix' job at it for the next
--- minute; the next call sees the run's end, turns the job off and logs the sizes (private.index_fixes).
+-- minute; the next call sees the run's end, removes the job (no yearly repeat left) and logs the sizes
+-- (private.index_fixes).
 -- One rebuild at a time, at most one a week per index, none starting in 21:45-22:20 or 03:10-07:56 UTC
 -- (the plants' midnight and the nightly jobs). A failed rebuild keeps job-check's check failing.
 -- The busy hours start 10 minutes early, so a job-check call (every 5 minutes) calls off a run pg_cron still holds
@@ -54,15 +55,15 @@ begin
      where j.jobname = 'index-fix' and r.start_time >= f.started_at
      order by r.start_time desc limit 1;
     -- pg_cron can hold a due run until a worker is free: not started when the busy hours begin, it is called off and
-    -- tried again later (the job off first, so a held run can't start)
+    -- tried again later (the job removed first, so a held run can't start)
     if run.start_time is null and (now_t >= time '21:45' and now_t < time '22:20' or now_t >= time '03:10' and now_t < time '07:56') then
-      perform cron.alter_job(j.jobid, active := false) from cron.job j where j.jobname = 'index-fix';
+      perform cron.unschedule(j.jobid) from cron.job j where j.jobname = 'index-fix';
       delete from private.index_fixes x where x.id = f.id;
       f := null;
     -- ended, or failed with no end time (pg_cron marks a run cut off by a restart failed, end_time left null)
     elsif run.end_time is not null or run.status in ('failed', 'succeeded')
        or (run.start_time is null and f.started_at < p_at - interval '30 minutes') then
-      perform cron.alter_job(j.jobid, active := false) from cron.job j where j.jobname = 'index-fix';
+      perform cron.unschedule(j.jobid) from cron.job j where j.jobname = 'index-fix';
       update private.index_fixes x
          set ended_at = coalesce(run.end_time, p_at), ok = coalesce(run.status = 'succeeded', false),
              after_bytes = pg_relation_size(to_regclass(x.idx)),
@@ -83,7 +84,7 @@ begin
        and not exists (select 1 from private.index_fixes y where y.idx = s.idx and y.ended_at > p_at - interval '7 days')
      order by s.bytes desc limit 1;
     if pick.idx is not null then
-      -- the next minute in pg_cron's own zone, once (the job is turned off when the run is seen)
+      -- the next minute in pg_cron's own zone, once (the job is removed when the run is seen, so no yearly repeat)
       at_ := date_trunc('minute', p_at at time zone coalesce(current_setting('cron.timezone', true), 'GMT')) + interval '1 minute';
       perform cron.schedule('index-fix', format('%s %s %s %s *', extract(minute from at_)::int, extract(hour from at_)::int,
                                                 extract(day from at_)::int, extract(month from at_)::int),
