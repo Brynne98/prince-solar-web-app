@@ -1740,7 +1740,7 @@
   .auth-wait { display: flex; align-items: center; gap: var(--sp-md); font-size: var(--fs-lg); color: var(--muted); padding: var(--sp-lg) var(--sp-lg); border-radius: var(--r-lg); background: var(--bg); border: 1px solid var(--line); }
   .auth-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: spin .9s linear infinite; flex: none; }
   @media (prefers-reduced-motion: reduce) { .auth-spin { animation: none; } }
-  .login-card .login-link:disabled { color: var(--dim); cursor: default; text-decoration: none; font-variant-numeric: tabular-nums; }
+  .login-card .login-link:disabled { color: var(--dim); cursor: default; text-decoration: none; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .login-card .login-link.inline { min-height: 0; display: inline; font-size: inherit; }
   /* No inverter yet (SOLAR-94): a data page is its own layout as a still, faint outline,
      with one line on what will appear there; Connect opens its own screen over the app. */
