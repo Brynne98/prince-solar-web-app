@@ -440,6 +440,11 @@ begin
     detail := case when n_inv = 0 or n_off = n_inv then jsonb_build_object('lastAt', coalesce(last_dev, last_ts))
                    else jsonb_build_object('notReporting', n_off, 'total', n_inv) end;
   end if;
+  -- SOLAR-742: a build due at or after the plant's midnight turns the day at the plant's own second
+  -- after it (plants.trend_offset), so the plants' turns spread over the first 5 minutes: due at
+  -- midnight, or a minute on (a plant with a reason looks again each minute), all 51 rebuilt in
+  -- the one 00:00 run (7.54 s). The app shows figures.turn from the plant's midnight until then
+  if due >= nxt then due := greatest(due, nxt + plants.trend_offset(p_plant)); end if;
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(
