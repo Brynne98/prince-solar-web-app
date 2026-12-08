@@ -39,8 +39,9 @@ begin
   select max(r.runid) into top from cron.job_run_details r;             -- the key's last entry
   hi := k.hi;
   -- first call, or run ids started again (a restored copy): read everything once
+  -- (a run at hi with no start time yet, 'starting', gets one later: not a restart)
   if hi is null or top < hi
-     or k.hi_start is distinct from (select r.start_time from cron.job_run_details r where r.runid = hi) then
+     or k.hi_start <> (select r.start_time from cron.job_run_details r where r.runid = hi) then
     delete from private.job_runs;
     delete from private.job_runs_pending;
     hi := 0;
