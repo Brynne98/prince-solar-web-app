@@ -56,6 +56,7 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
       env.asks.push(fn); (env.calls ||= []).push([fn, p]);
       const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
           : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offRuns: gridRuns, offMinutes: 25, asOf: t / 1000 } : { buckets: [], offRuns: [], offMinutes: 0, asOf: t / 1000 })
+          : fn === 'api_me' ? { plants: [{ id: 900001, config: { currency: 'ZAR', timezone: tz } }], prefs: {} }
           : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };
       if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, env.net.wait);
@@ -377,6 +378,18 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     eq('the app closed for Setup: the plant\'s day goes', [before, d.app.plantNow.day, d.app.plantNow.tz, globalThis.CURRENT_PLANT], ['2026-12-02', null, null, null]);
   }
   globalThis.setInterval = si;
+}
+// refreshes failing the same way past midnight: the App's cards drop the turn's 0 once its 7 minutes are up (SOLAR-854)
+{
+  const d = await device({ midnight: JHB });
+  const ui = mount(d.app.App, () => ({ links: { accounts: [{ status: 'ok', plants: [{ plant_id: 900001 }] }], refresh() {} } }));
+  const pv = () => { const el = ui.draw(), s = find([el, el?.props?.head], e => e.props.snap?.state)?.props.snap; return s ? d.app.periodFigs(s).today?.pv ?? null : 'none'; };
+  ui.draw(); await d.to(-1000); Object.assign(d.net, { fail: true, wait: 40 });
+  await d.to(600); const at = pv();
+  await d.to(6 * MIN); const six = pv();
+  await d.to(9 * MIN);
+  eq('refreshes failing past midnight: the App shows 0, still at 6 min, none past 7', [at, six, pv()], [0, 0, null]);
+  ui.unmount();
 }
 // yesterday's holes do not draw on the new day's empty graph
 {

@@ -1539,11 +1539,18 @@ function App({ links }) {
   const loginCut = rawSnap?.state?.reason === 'login_refused';
   // the plant's midnight passed and its answer is still yesterday's: no figures for today at once (D2); a
   // failed refresh rides on the snapshot, so every status line reads it (SOLAR-603)
+  // the turn's 7 minutes run out on their own timer: refreshes failing the same way change nothing else (SOLAR-854)
+  const [turnOver, setTurnOver] = useState(null);
+  useEffect(() => {
+    if (!turned) return;
+    const t = setTimeout(() => setTurnOver(turned), Math.max(0, turned * 1000 + 420000 - serverClock.now()) + 1000);
+    return () => clearTimeout(t);
+  }, [turned]);
   const snap = React.useMemo(() => {
     if (!rawSnap) return rawSnap;
     const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap) : rawSnap;
     return loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
-  }, [rawSnap, loginCut, err, turned]);
+  }, [rawSnap, loginCut, err, turned, turnOver === turned]);
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).
