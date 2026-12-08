@@ -12,6 +12,7 @@ declare
   t time := ((date_trunc('minute', p_at) + interval '1 minute') at time zone 'UTC')::time;
   now_t time := (p_at at time zone 'UTC')::time;
   at_ timestamp;
+  jid bigint;
 begin
   -- pg_cron: the live project only
   if to_regclass('cron.job_run_details') is null then return null; end if;
@@ -22,25 +23,25 @@ begin
   if f.id is not null then
     select r.status, r.return_message, r.start_time, r.end_time into run
       from cron.job_run_details r
-     -- by its command, not the job: a called-off job is gone but its run may have started
-     where r.command = format('reindex index concurrently %s', f.idx) and r.start_time >= f.started_at
+     -- by the job's saved id: a called-off job is gone but its run may have started
+     where r.jobid = f.job_id and r.start_time >= f.started_at
      order by r.start_time desc limit 1;
     -- pg_cron can hold a due run until a worker is free: not started when the busy hours begin, it is called off and
-    -- tried again later. The job is removed first; a run pg_cron starts before that commits is still found by the
-    -- next call, so the fix stays open (marked) one call, and only then goes if no run turned up
-    if run.start_time is null and (f.message = 'called off'
+    -- tried again later. The job is removed first; a run pg_cron starts before that commits is still found later,
+    -- so the fix stays open (marked), and goes only if no run has turned up 2 minutes after the call-off
+    if run.start_time is null and (f.called_off_at is not null
         or now_t >= time '21:45' and now_t < time '22:20' or now_t >= time '03:10' and now_t < time '07:56') then
-      perform cron.unschedule(j.jobid) from cron.job j where j.jobname = 'index-fix';
-      if f.message = 'called off' then
+      perform cron.unschedule(j.jobid) from cron.job j where j.jobid = f.job_id;
+      if f.called_off_at is null then
+        update private.index_fixes x set called_off_at = p_at, message = 'called off' where x.id = f.id;
+      elsif f.called_off_at < p_at - interval '2 minutes' then
         delete from private.index_fixes x where x.id = f.id;
         f := null;
-      else
-        update private.index_fixes x set message = 'called off' where x.id = f.id;
       end if;
     -- ended, or failed with no end time (pg_cron marks a run cut off by a restart failed, end_time left null)
     elsif run.end_time is not null or run.status in ('failed', 'succeeded')
        or (run.start_time is null and f.started_at < p_at - interval '30 minutes') then
-      perform cron.unschedule(j.jobid) from cron.job j where j.jobname = 'index-fix';
+      perform cron.unschedule(j.jobid) from cron.job j where j.jobid = f.job_id;
       update private.index_fixes x
          set ended_at = coalesce(run.end_time, p_at), ok = coalesce(run.status = 'succeeded', false),
              after_bytes = pg_relation_size(to_regclass(x.idx)),
@@ -63,12 +64,12 @@ begin
     if pick.idx is not null then
       -- the next minute in pg_cron's own zone, once (the job is removed when the run is seen, so no yearly repeat)
       at_ := date_trunc('minute', p_at at time zone coalesce(current_setting('cron.timezone', true), 'GMT')) + interval '1 minute';
-      perform cron.schedule('index-fix', format('%s %s %s %s *', extract(minute from at_)::int, extract(hour from at_)::int,
+      jid := cron.schedule('index-fix', format('%s %s %s %s *', extract(minute from at_)::int, extract(hour from at_)::int,
                                                 extract(day from at_)::int, extract(month from at_)::int),
                             format('reindex index concurrently %s', pick.idx));
       -- by name an existing job keeps its active flag: on again
-      perform cron.alter_job(j.jobid, active := true) from cron.job j where j.jobname = 'index-fix';
-      insert into private.index_fixes (idx, started_at, rows, before_bytes) values (pick.idx, p_at, pick.rows, pick.bytes);
+      perform cron.alter_job(jid, active := true);
+      insert into private.index_fixes (idx, started_at, rows, before_bytes, job_id) values (pick.idx, p_at, pick.rows, pick.bytes, jid);
     end if;
   end if;
   -- each index of the table: its size against its rows, and its last rebuild
