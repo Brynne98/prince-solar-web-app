@@ -41,6 +41,7 @@ declare
   a_id bigint;
   a_at timestamptz;
   a_now timestamptz;
+  a_found boolean := false;
   known bigint[];
   gone  boolean;
 begin
@@ -48,7 +49,8 @@ begin
   select max(r.runid) into top from cron.job_run_details r;             -- the key's last entry
   hi := k.hi;
   if k.anchor is not null then
-    select r.start_time into a_now from cron.job_run_details r where r.runid = k.anchor;
+    select true, r.start_time into a_found, a_now from cron.job_run_details r where r.runid = k.anchor;
+    a_found := coalesce(a_found, false);
   end if;
   -- first call, or run ids started again (a restored copy): forget everything, read everything once.
   -- The anchor has a start time, so a 'starting' run that gets one later is not taken for a restart;
@@ -56,8 +58,8 @@ begin
   -- No anchor while runs exist (all still starting): no way to tell, so read everything too.
   if hi is null or top < hi
      or (k.anchor is null and top is not null)
-     or (k.anchor is not null and (a_now <> k.anchor_start
-         or (a_now is null and k.anchor_start > now() - interval '3 days'))) then
+     or (k.anchor is not null and ((a_found and a_now is distinct from k.anchor_start)
+         or (not a_found and k.anchor_start > now() - interval '3 days'))) then
     delete from private.job_runs;
     delete from private.job_runs_pending;
     hi := 0;
