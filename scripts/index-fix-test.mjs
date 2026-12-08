@@ -49,8 +49,8 @@ const play = (start, ok = true) => {
 };
 
 const first = fix(at('22:00'));
-fix(at('21:49'));
-check(first.filter((x) => x.oversized).length === 3 && fixes().length === 0, `oversized after the wave (${first.map((x) => (x.bytes / 1048576).toFixed(1) + ' MB').join(', ')}); none starts at 22:00 UTC, nor at 21:49 (its run would be 21:50)`);
+fix(at('21:44'));
+check(first.filter((x) => x.oversized).length === 3 && fixes().length === 0, `oversized after the wave (${first.map((x) => (x.bytes / 1048576).toFixed(1) + ' MB').join(', ')}); none starts at 22:00 UTC, nor at 21:44 (its run would be 21:45)`);
 
 // 2. at 12:00 the biggest
 const big = [...first].sort((a, b) => b.bytes - a.bytes)[0];

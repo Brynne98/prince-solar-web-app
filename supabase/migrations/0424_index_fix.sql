@@ -6,8 +6,10 @@
 -- worth (40 B a row) and over 20 MB is rebuilt with REINDEX INDEX CONCURRENTLY. That statement can't run
 -- in a function or a transaction, so the function points pg_cron's 'index-fix' job at it for the next
 -- minute; the next call sees the run's end, turns the job off and logs the sizes (private.index_fixes).
--- One rebuild at a time, at most one a week per index, none starting in 21:50-22:20 or 03:15-07:56 UTC
+-- One rebuild at a time, at most one a week per index, none starting in 21:45-22:20 or 03:10-07:56 UTC
 -- (the plants' midnight and the nightly jobs). A failed rebuild keeps job-check's check failing.
+-- The busy hours start 10 minutes early, so a job-check call (every 5 minutes) calls off a run pg_cron still holds
+-- before the plants' midnight (21:55) or the nightly jobs (03:20).
 -- A run that has started is waited for however long; one not started in 30 minutes counts as failed.
 -- Going back: drop the function and the table; select cron.unschedule('index-fix') if it exists.
 
@@ -53,7 +55,7 @@ begin
      order by r.start_time desc limit 1;
     -- pg_cron can hold a due run until a worker is free: not started when the busy hours begin, it is called off and
     -- tried again later (the job off first, so a held run can't start)
-    if run.start_time is null and (now_t >= time '21:50' and now_t < time '22:20' or now_t >= time '03:15' and now_t < time '07:56') then
+    if run.start_time is null and (now_t >= time '21:45' and now_t < time '22:20' or now_t >= time '03:10' and now_t < time '07:56') then
       perform cron.alter_job(j.jobid, active := false) from cron.job j where j.jobname = 'index-fix';
       delete from private.index_fixes x where x.id = f.id;
       f := null;
@@ -70,7 +72,7 @@ begin
     end if;
   end if;
   -- none open: the most oversized index whose last rebuild ended a week ago (or never), outside the busy hours
-  if f.id is null and not (t >= time '21:50' and t < time '22:20') and not (t >= time '03:15' and t < time '07:56') then
+  if f.id is null and not (t >= time '21:45' and t < time '22:20') and not (t >= time '03:10' and t < time '07:56') then
     select s.idx, s.bytes, s.rows into pick
       from (select x.indexrelid::regclass::text as idx, pg_relation_size(x.indexrelid) as bytes,
                    greatest(c.reltuples, st.n_live_tup, 0)::bigint as rows, x.indisvalid
