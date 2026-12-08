@@ -19,7 +19,10 @@ declare
   d date := coalesce(p_day, (p_at at time zone tz)::date);   -- plants.now_save's; worked out for a build outside a save
   lo bigint := public.day_start_epoch_tz(d, tz);
   nxt bigint := public.day_start_epoch_tz(d + 1, tz);
-  due bigint := nxt;
+  -- SOLAR-742: the day turns at the plant's own second after its midnight (plants.trend_offset), so
+  -- the plants' turns spread over the first 5 minutes, not all in the one 00:00 run (7.54 s)
+  due bigint := nxt + plants.trend_offset(p_plant);
+  look bigint;
   last_ts bigint;
   inv record;
   invs jsonb := '{}'::jsonb;
@@ -208,7 +211,7 @@ begin
       when login = 'couldnt_refresh' or last_try < p_at - interval '3 minutes' then 'our_side'
       else 'not_uploading' end;
     -- reasons turn on the logins' clocks: look again each minute
-    due := least(due, now_s + 60);
+    look := now_s + 60;
   end if;
 
   -- SOLAR-806: the live watts fade once every reading is quiet (plants.quiet), or the sign-in stopped
@@ -438,7 +441,7 @@ begin
                                       and k.covered_s > 300 - greatest(0, least(k.ts + 300, w.h_hi) - greatest(k.ts, w.h_lo)))
                   then 'lost' end as state) s
    where g.plant_id = p_plant and g.to_ts > lo and g.from_ts < nxt and s.state is not null;
-  if fetching then due := least(due, now_s + 60); end if;
+  if fetching then look := now_s + 60; end if;
 
   -- SOLAR-806: what the header adds: every inverter quiet, the newest reading's own time; some, how
   -- many of how many (faded: above).
@@ -446,11 +449,9 @@ begin
     detail := case when n_inv = 0 or n_off = n_inv then jsonb_build_object('lastAt', coalesce(last_dev, last_ts))
                    else jsonb_build_object('notReporting', n_off, 'total', n_inv) end;
   end if;
-  -- SOLAR-742: a build due at or after the plant's midnight turns the day at the plant's own second
-  -- after it (plants.trend_offset), so the plants' turns spread over the first 5 minutes: due at
-  -- midnight, or a minute on (a plant with a reason looks again each minute), all 51 rebuilt in
-  -- the one 00:00 run (7.54 s). The app shows figures.turn from the plant's midnight until then
-  if due >= nxt then due := greatest(due, nxt + plants.trend_offset(p_plant)); end if;
+  -- the minute's look again (a reason, a fetch) that would land after midnight waits for the turn
+  -- too; an inverter's or the plant's own deadline (late, delayed) is kept to the second
+  if look is not null then due := least(due, case when look >= nxt then greatest(look, nxt + plants.trend_offset(p_plant)) else look end); end if;
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(

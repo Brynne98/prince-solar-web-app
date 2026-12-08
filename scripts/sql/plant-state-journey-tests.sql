@@ -638,10 +638,10 @@ begin
   perform pg_temp.ok('D2 the answer is due again by the plant''s own second after the next midnight', (select due_at from plants.now where plant = p) <= pg_temp.at(d0 + 86400 + plants.trend_offset(p)));
   -- SOLAR-742: a second before midnight, the day turns at the plant's own second after it, not at
   -- midnight: all plants due at 00:00 rebuilt in the one run (7.54 s for 51 plants). This plant has
-  -- a reason (quiet), so it looks again each minute: due a minute on, or its own second if later
+  -- a reason (quiet), so it looks again each minute: that look waits for its own second too
   s := pg_temp.st(p, d0 + 86400 - 1);
   perform pg_temp.ok('SOLAR-742 the day turns at the plant''s own second after midnight',
-    (select due_at from plants.now where plant = p) = pg_temp.at(d0 + 86400 + greatest(plants.trend_offset(p), 59)),
+    (select due_at from plants.now where plant = p) = pg_temp.at(d0 + 86400 + plants.trend_offset(p)),
     format('due %s, midnight + %s s', (select due_at from plants.now where plant = p), plants.trend_offset(p)));
   -- from minute 1, the minute data: 60 minutes of 6 kW made, 3 kW home, 1 kW bought
   for i in 0 .. 59 loop perform pg_temp.am(p, d0 + 6 * 3600 + i * 60, 6000, 3000, 1000); end loop;

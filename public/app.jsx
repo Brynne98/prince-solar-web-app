@@ -1445,13 +1445,14 @@ function Setup({ links, acct }) {
 
 // The snapshot as it reads the moment the plant's day turns, before the new day's first answer
 // (D2): today as the server said it reads then (figures.turn: 0 while the plant sends, SOLAR-753,
-// SOLAR-799; else none; a server still answering with yesterday 2 minutes on is no real 0), no
+// SOLAR-799; else none; a server still answering with yesterday 7 minutes on is no real 0: each
+// plant turns its day at its own second of the first 5 minutes, SOLAR-742), no
 // trends, and the 30 days moved on a day, the new day's bar 0 with nothing read, as the server
 // sends it (plants.now_figures).
 export function dayTurned(s) {
   const f = s.state.figures; // reuse-check: allow (clears today and the trends at the turn)
   const day = shiftDate(s.state.day, 1);
-  const turn = serverClock.now() < (s.state.nextMidnight || 0) * 1000 + 120000 ? f?.turn : null;
+  const turn = serverClock.now() < (s.state.nextMidnight || 0) * 1000 + 420000 ? f?.turn : null;
   const days = f?.days?.length && f.days[f.days.length - 1][0] < day ? [...f.days.slice(1), [day, ...Array(14).fill(0)]] : f?.days;
   const figures = f && { ...f, today: turn || null, days, ...Object.fromEntries(['week', 'month', 'year', 'lifetime'].map(k => [k, f[k] && { ...f[k], trend: null }])) };
   return { ...s, state: { ...s.state, day, figures } };
