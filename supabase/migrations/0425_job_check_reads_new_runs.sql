@@ -26,8 +26,10 @@ create table if not exists private.job_runs_mark (
   id       boolean primary key default true check (id),
   hi       bigint not null,           -- the highest run id seen
   anchor   bigint,                    -- the highest run id seen with a start time, and that start:
-  anchor_start timestamptz            -- another start there, or the run gone while under 3 days old,
-);                                    -- = run ids started again (a restored copy)
+  anchor_start timestamptz,           -- another start there, or the run gone while under 3 days old,
+                                      -- = run ids started again (a restored copy)
+  reread   boolean not null default false  -- a run looked up last call was gone (purged meanwhile)
+);
 revoke all on private.job_runs, private.job_runs_pending, private.job_runs_mark from public, anon, authenticated;
 
 create or replace function private.job_runs_read() returns jsonb
@@ -40,6 +42,7 @@ declare
   a_at timestamptz;
   a_now timestamptz;
   known bigint[];
+  gone  boolean;
 begin
   select * into k from private.job_runs_mark for update;
   select max(r.runid) into top from cron.job_run_details r;             -- the key's last entry
@@ -50,7 +53,9 @@ begin
   -- first call, or run ids started again (a restored copy): forget everything, read everything once.
   -- The anchor has a start time, so a 'starting' run that gets one later is not taken for a restart;
   -- purge-cron-log drops only runs ended 3 days ago, so a younger anchor gone is a restart too.
+  -- No anchor while runs exist (all still starting): no way to tell, so read everything too.
   if hi is null or top < hi
+     or (k.anchor is null and top is not null)
      or (k.anchor is not null and (a_now <> k.anchor_start
          or (a_now is null and k.anchor_start > now() - interval '3 days'))) then
     delete from private.job_runs;
@@ -59,7 +64,8 @@ begin
   -- a cached finished run was purged: read everything once, so each job's last two are found
   -- again among what is left, as the full scan would (last starts are kept)
   -- (a count per id: a plain not-exists became a hash anti join over the whole log)
-  elsif exists (select 1 from private.job_runs j, unnest(array[j.last_runid, j.prev_runid]) u(id),
+  -- (also when last call's lookups missed one: a purge between its statements)
+  elsif k.reread or exists (select 1 from private.job_runs j, unnest(array[j.last_runid, j.prev_runid]) u(id),
                 lateral (select count(*) as n from cron.job_run_details r where r.runid = u.id) f
                  where u.id is not null and f.n = 0) then
     hi := 0;
@@ -77,8 +83,8 @@ begin
     union all
     select r.runid, r.jobid, r.status, r.start_time
       from unnest(known) u(id)
-      cross join lateral (select r.runid, r.jobid, r.status, r.start_time
-                            from cron.job_run_details r where r.runid = u.id) r
+      cross join lateral (select r.runid, r.jobid, r.status, r.start_time        -- limit 1: kept a
+                            from cron.job_run_details r where r.runid = u.id limit 1) r  -- lookup, never a join
   ), fin as (
     select x.jobid, x.runid,
            row_number() over (partition by x.jobid order by x.start_time desc nulls first, x.runid desc) as rn
@@ -95,7 +101,9 @@ begin
       left join fin l on l.jobid = j.jobid and l.rn = 1
       left join fin p on p.jobid = j.jobid and p.rn = 2
     on conflict (jobid) do update set
-      last_start = greatest(t.last_start, excluded.last_start),
+      -- a full read gives each job's true newest start; a job with no rows left keeps its last
+      last_start = case when hi = 0 then coalesce(excluded.last_start, t.last_start)
+                        else greatest(t.last_start, excluded.last_start) end,
       last_runid = excluded.last_runid, prev_runid = excluded.prev_runid
     returning 1
   ), pend_del as (
@@ -107,12 +115,17 @@ begin
   select x.runid, x.jobid from runs x where x.status not in ('succeeded', 'failed')   -- upd and pend_del run too (WITH)
   on conflict (runid) do nothing;
 
+  -- a run looked up above may have been purged after this call's check: read everything next call
+  select exists (select 1 from unnest(known) u(id),
+                 lateral (select count(*) as n from cron.job_run_details r where r.runid = u.id) f
+                  where f.n = 0) into gone;
   -- the anchor: the newest run with a start time (walked back by the key from the top)
   select r.runid, r.start_time into a_id, a_at
     from cron.job_run_details r where r.start_time is not null order by r.runid desc limit 1;
-  insert into private.job_runs_mark (id, hi, anchor, anchor_start)
-  values (true, coalesce(top, hi), a_id, a_at)
-  on conflict (id) do update set hi = excluded.hi, anchor = excluded.anchor, anchor_start = excluded.anchor_start;
+  insert into private.job_runs_mark (id, hi, anchor, anchor_start, reread)
+  values (true, coalesce(top, hi), a_id, a_at, gone)
+  on conflict (id) do update set hi = excluded.hi, anchor = excluded.anchor, anchor_start = excluded.anchor_start,
+    reread = excluded.reread;
   -- jobs gone from pg_cron (index-fix is made and removed, 0424)
   delete from private.job_runs j where not exists (select 1 from cron.job c where c.jobid = j.jobid);
   delete from private.job_runs_pending p where not exists (select 1 from cron.job c where c.jobid = p.jobid);
@@ -127,8 +140,10 @@ begin
              order by c.jobname), '[]')
             from cron.job c
             left join private.job_runs j on j.jobid = c.jobid
-            left join cron.job_run_details l on l.runid = j.last_runid
-            left join cron.job_run_details p on p.runid = j.prev_runid);
+            left join lateral (select r.status, r.end_time, r.return_message from cron.job_run_details r
+                                where r.runid = j.last_runid limit 1) l on true
+            left join lateral (select r.status from cron.job_run_details r
+                                where r.runid = j.prev_runid limit 1) p on true);
 end $$;
 revoke all on function private.job_runs_read() from public, anon, authenticated;
 

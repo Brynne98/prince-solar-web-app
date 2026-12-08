@@ -105,9 +105,18 @@ must(sql(`update cron.job_run_details set status = 'running', start_time = ${at(
   check(noStart(a) === noStart(b), '3c. the newest run gets its start time after a read: same as the full scan' + (noStart(a) === noStart(b) ? '' : `\n      full: ${a}\n      read: ${b}`)); }
 check(must(sql(`select last_start from private.job_runs where jobid = (select jobid from cron.job where jobname = 'jrt-b')`), 'b start') === beforeB,
   '3d. ... and is not taken for run ids started again (b keeps its last start)');
+// 3f. b: an old restart failure (no end, so never purged) and a newer run; the newer one purged:
+// its start goes with it, as in the full scan
+must(sql(`insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
+  select (select max(runid) + 1 from cron.job_run_details), jobid, 1, 'postgres', 'postgres', 'select 1', 'failed', 'server restarted', ${at(1)}, null
+    from cron.job where jobname = 'jrt-b';`
+  + run('jrt-b', 7, 'succeeded', 'b 7')), 'b runs');
+must(sql(read), 'read');
+must(sql(`delete from cron.job_run_details where ${where('jrt-b', 7)}`), 'purge b 7');
+same('3f. a newer run purged, an older one left: last start from what is left, as the full scan');
 
 // 4a. a job gone from pg_cron drops out of private.job_runs
-must(sql(`select cron.unschedule('jrt-b')`), 'unschedule b');
+must(sql(`delete from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'jrt-b'); select cron.unschedule('jrt-b')`), 'unschedule b');   // its rows go first: the resets below find runs by job
 must(sql(read), 'read');
 check(must(sql(`select count(*) from private.job_runs r where not exists (select 1 from cron.job j where j.jobid = r.jobid)`), 'gone') === '0',
   '4a. a job gone from pg_cron drops out');
@@ -117,7 +126,8 @@ const hi = Number(must(sql('select hi from private.job_runs_mark'), 'hi'));
 must(sql(`insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
   select g, (select jobid from cron.job where jobname = 'jrt-a'), 1, 'postgres', 'postgres', 'select 1',
          case when g = ${hi} then 'failed' else 'succeeded' end, '', ${at(60)} + make_interval(secs => g - ${hi}), ${at(61)}
-    from generate_series(greatest(1, ${hi} - 3), ${hi}) g`), 'restored ids');
+    from generate_series(greatest(1, ${hi} - 3), ${hi}) g
+   where not exists (select 1 from cron.job_run_details x where x.runid = g)`), 'restored ids');
 same('4b. run ids started again up to the highest seen: read from the start, same as the full scan');
 must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname in (${names}));`), 'reset 2');
 must(sql(run('jrt-a', 9, 'failed', 'ERROR: after restore')), 'after restore');
@@ -130,7 +140,8 @@ must(sql(`delete from cron.job_run_details where jobid in (select jobid from cro
   insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
   select g, (select jobid from cron.job where jobname = 'jrt-c'), 1, 'postgres', 'postgres', 'select 1',
          case when g >= ${hi2} - 1 then 'failed' else 'succeeded' end, 'r' || g, ${at(80)} + make_interval(secs => g), ${at(81)} + make_interval(secs => g)
-    from generate_series(1, ${hi2} + 1) g`), 'restored past a starting checkpoint');
+    from generate_series(greatest(1, ${hi2} - 3), ${hi2} + 1) g
+   where not exists (select 1 from cron.job_run_details x where x.runid = g)`), 'restored past a starting checkpoint');
 same('4d. checkpoint taken while the newest run was starting, ids then started again past it: same as the full scan');
 
 clean();
