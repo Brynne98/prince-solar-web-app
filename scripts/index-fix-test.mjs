@@ -95,24 +95,39 @@ fix(`timestamptz '${later} 12:41+00'`);
 const cut = fixes()[3];
 check(cut.ok === false && cut.message === 'server restarted' && job() === '', 'a run cut off by a restart: failed, the job removed');
 // no run in 30 minutes fails (the restarted index waits its week: go two weeks on)
-must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname = 'index-fix')`), 'drop runs');
+must(sql(`delete from cron.job_run_details where job_pid = 1 and command like 'reindex index concurrently %'`), 'drop runs');
 const later2 = new Date((day + 16 * 86400) * 1000).toISOString().slice(0, 10);
 fix(`timestamptz '${later2} 12:00+00'`);
 fix(`timestamptz '${later2} 12:31+00'`);
 const lost = fixes().at(-1);
 check(lost.ok === false && lost.message === 'no run in 30 minutes' && job() === '', 'no run in 30 minutes: failed, the job removed');
 // due at 21:41 / 03:06 but held by pg_cron: not started when the busy hours begin (21:45 / 03:10), it is called
-// off, the job removed
-const heldOff = (date, start, check_at, when) => {
+// off (marked, the job removed); the next call finds no run and drops it
+const heldOff = (date, start, check_at, next, when) => {
   fix(`timestamptz '${date} ${start}+00'`);
   const n = fixes().length, held = fixes().at(-1);
   const opened = held.ended_at == null && job() !== '';
   fix(`timestamptz '${date} ${check_at}+00'`);
-  check(opened && fixes().length === n - 1 && job() === '', `a run not started by ${when} is called off, the job removed`);
+  const marked = fixes().at(-1);
+  const ok1 = fixes().length === n && marked.ended_at == null && marked.message === 'called off' && job() === '';
+  fix(`timestamptz '${date} ${next}+00'`);
+  check(opened && ok1 && fixes().length === n - 1 && job() === '', `a run not started by ${when} is called off, the job removed, then dropped`);
+  return held;
 };
-heldOff(new Date((day + 24 * 86400) * 1000).toISOString().slice(0, 10), '21:40', '21:45', '21:45');
-heldOff(new Date((day + 25 * 86400) * 1000).toISOString().slice(0, 10), '03:05', '03:10', '03:10');
-
+heldOff(new Date((day + 24 * 86400) * 1000).toISOString().slice(0, 10), '21:40', '21:45', '21:50', '21:45');
+heldOff(new Date((day + 25 * 86400) * 1000).toISOString().slice(0, 10), '03:05', '03:10', '03:15', '03:10');
+// a run pg_cron started just before the call-off took hold (and cut off): the next call finds it and logs it failed
+const d26 = new Date((day + 26 * 86400) * 1000).toISOString().slice(0, 10);
+fix(`timestamptz '${d26} 21:40+00'`);
+const jid = must(sql(`select jobid from cron.job where jobname = 'index-fix'`), 'jobid'), racedIdx = fixes().at(-1).idx;
+fix(`timestamptz '${d26} 21:45+00'`);
+must(sql(`insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
+  values ((select coalesce(max(runid), 0) + 1 from cron.job_run_details), ${jid}, 1, 'postgres', 'postgres', 'reindex index concurrently ${racedIdx}',
+          'failed', 'job canceled', timestamptz '${d26} 21:45:01+00', timestamptz '${d26} 21:45:02+00')`), 'raced row');
+// the removed job's run is found by its command
+fix(`timestamptz '${d26} 21:50+00'`);
+const raced = fixes().at(-1);
+check(raced.ended_at != null && raced.ok === false && raced.message === 'job canceled', `a run that started as it was called off is logged failed (${raced.message})`);
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
 process.exit(failed ? 1 : 0);

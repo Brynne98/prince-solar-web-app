@@ -51,15 +51,22 @@ begin
   select * into f from private.index_fixes x where x.ended_at is null order by x.id desc limit 1;
   if f.id is not null then
     select r.status, r.return_message, r.start_time, r.end_time into run
-      from cron.job_run_details r join cron.job j on j.jobid = r.jobid
-     where j.jobname = 'index-fix' and r.start_time >= f.started_at
+      from cron.job_run_details r
+     -- by its command, not the job: a called-off job is gone but its run may have started
+     where r.command = format('reindex index concurrently %s', f.idx) and r.start_time >= f.started_at
      order by r.start_time desc limit 1;
     -- pg_cron can hold a due run until a worker is free: not started when the busy hours begin, it is called off and
-    -- tried again later (the job removed first, so a held run can't start)
-    if run.start_time is null and (now_t >= time '21:45' and now_t < time '22:20' or now_t >= time '03:10' and now_t < time '07:56') then
+    -- tried again later. The job is removed first; a run pg_cron starts before that commits is still found by the
+    -- next call, so the fix stays open (marked) one call, and only then goes if no run turned up
+    if run.start_time is null and (f.message = 'called off'
+        or now_t >= time '21:45' and now_t < time '22:20' or now_t >= time '03:10' and now_t < time '07:56') then
       perform cron.unschedule(j.jobid) from cron.job j where j.jobname = 'index-fix';
-      delete from private.index_fixes x where x.id = f.id;
-      f := null;
+      if f.message = 'called off' then
+        delete from private.index_fixes x where x.id = f.id;
+        f := null;
+      else
+        update private.index_fixes x set message = 'called off' where x.id = f.id;
+      end if;
     -- ended, or failed with no end time (pg_cron marks a run cut off by a restart failed, end_time left null)
     elsif run.end_time is not null or run.status in ('failed', 'succeeded')
        or (run.start_time is null and f.started_at < p_at - interval '30 minutes') then
