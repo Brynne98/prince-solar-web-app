@@ -106,8 +106,8 @@ const mx=Math.max(...days.map(d=>info(d).made));
 days.forEach(d=>{const b=document.createElement('button'),I=info(d);b.setAttribute('aria-label',fmtD(d)+', '+I.made.toFixed(1)+' kWh');b.dataset.k=key(d);if(I.made===mx)b.classList.add('best');b.innerHTML='<i style="height:'+(I.made/mx*100)+'%"></i>';b.onclick=()=>pick(d);$('bars').append(b)});
 function chart(I){
  const W=$('svg').clientWidth||600,H=mob()?180:190,L=30,B=24,T=10,pw=W-L-4,ph=H-B-T,max=12,X=h=>L+h/24*pw,Y=v=>T+ph-v/max*ph;
- let s='';for(const v of[0,4,8,12])s+=`<line x1="${L}" x2="${W-4}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,.07)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end" fill="#8d99a8" font-size="12" font-family="JetBrains Mono">${v}</text>`;
- for(const h of[0,6,12,18,24])s+=`<text x="${X(h)}" y="${H-5}" text-anchor="${h==0?'start':h==24?'end':'middle'}" fill="#8d99a8" font-size="12" font-family="JetBrains Mono">${String(h).padStart(2,'0')}</text>`;
+ let s='';for(const v of[0,4,8,12])s+=`<line x1="${L}" x2="${W-4}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,.07)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end" fill="#8d99a8" font-size="12">${v}</text>`;
+ for(const h of[0,6,12,18,24])s+=`<text x="${X(h)}" y="${H-5}" text-anchor="${h==0?'start':h==24?'end':'middle'}" fill="#8d99a8" font-size="12">${String(h).padStart(2,'0')}</text>`;
  const line=I.ys.map((v,i)=>`${i?'L':'M'}${X(i/12).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
  s+=`<defs><linearGradient id="lbgr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddc84" stop-opacity=".5"/><stop offset="1" stop-color="#3ddc84" stop-opacity=".04"/></linearGradient></defs><path d="${line}L${X(24)} ${Y(0)}L${X(0)} ${Y(0)}Z" fill="url(#lbgr)"/><path d="${line}" fill="none" stroke="#3ddc84" stroke-width="2.2" stroke-linejoin="round"/>`;
  $('svg').setAttribute('viewBox',`0 0 ${W} ${H}`);$('svg').setAttribute('height',H);$('svg').innerHTML=s}
