@@ -25,18 +25,19 @@
 {"@context":"https://schema.org","@graph":[
 {"@type":"Organization","@id":"https://princesolarhub.co.za/#org","name":"Prince Solar Hub","legalName":"Theron and Prince Solutions (Pty) Ltd","url":"https://princesolarhub.co.za/","logo":"https://princesolarhub.co.za/icon-512.png","email":"hello@princesolarhub.co.za","areaServed":"ZA"},
 {"@type":"SoftwareApplication","name":"Prince Solar Hub","description":"Monitoring tool for SunSynk solar in South Africa. Live readings every minute, every day kept, battery time left, fault checks and email alerts when the power goes.","url":"https://princesolarhub.co.za/","applicationCategory":"UtilitiesApplication","operatingSystem":"Web browser","publisher":{"@id":"https://princesolarhub.co.za/#org"},"offers":{"@type":"AggregateOffer","lowPrice":"99","highPrice":"199","priceCurrency":"ZAR","offerCount":"2","description":"7 days free. Home R99 a month for 2 plants. Family R199 a month for 5. Launch offers lower the paid prices."}},
-{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why pay when the SunSynk app is free?","acceptedAnswer":{"@type":"Answer","text":"The SunSynk app shows your system. Prince Solar Hub adds what it doesn't: how long the battery will last, an email when the power goes and comes back, checks on your panels, rand saved, and every day kept. See what it adds."}},
-
-{"@type":"Question","name":"Will it work with my inverter?","acceptedAnswer":{"@type":"Answer","text":"Prince Solar Hub works with SunSynk inverters. If your system shows in the SunSynk app, it shows here too. Nothing to install. Other brands are coming soon."}},
-{"@type":"Question","name":"Do I have to give you my SunSynk password?","acceptedAnswer":{"@type":"Answer","text":"No. In the SunSynk app, share your plant with admin@princesolarhub.co.za as Visitor, then type its plant ID in Prince Solar Hub. Or sign in with your SunSynk login if you prefer."}},
-{"@type":"Question","name":"How often does it update?","acceptedAnswer":{"@type":"Answer","text":"We check for new readings every minute."}},
-{"@type":"Question","name":"How far back does my history go?","acceptedAnswer":{"@type":"Answer","text":"When you connect, we bring in your last 60 days from SunSynk. From then on, Home and Family plans keep your full history."}},
-{"@type":"Question","name":"What happens after the free week?","acceptedAnswer":{"@type":"Answer","text":"The 7 days start when you add your plant, not when you sign up. After them, pick Home or Family to keep going. With no plan the app stops: no readings, no alerts. Your history is deleted 30 days later."}},
-{"@type":"Question","name":"Can I cancel any time?","acceptedAnswer":{"@type":"Answer","text":"Yes. Your plan runs to your billing date, then ends. Nothing more is charged. Your history is deleted 30 days later."}},
-
+{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why pay when the SunSynk app is free?","acceptedAnswer":{"@type":"Answer","text":"The SunSynk app shows your system. Prince Solar Hub adds what it doesn't: how long the battery will last, an email when the power goes and comes back, checks on your panels, rand saved, and every day kept."}},
+{"@type":"Question","name":"Will it work with my inverter?","acceptedAnswer":{"@type":"Answer","text":"Yes, if your system shows in the SunSynk app, with one inverter or several. Nothing to install. Other brands are coming soon."}},
+{"@type":"Question","name":"Can it change my inverter's settings?","acceptedAnswer":{"@type":"Answer","text":"No. It only reads. Your settings stay in the SunSynk app."}},
+{"@type":"Question","name":"Do I have to give you my SunSynk password?","acceptedAnswer":{"@type":"Answer","text":"No. In the SunSynk app, share your plant with admin@princesolarhub.co.za as Visitor, then type its plant ID or an inverter serial here. Or sign in with your SunSynk login: we use your password once to connect and never keep it."}},
+{"@type":"Question","name":"Does it work in a power cut?","acceptedAnswer":{"@type":"Answer","text":"Yes, while your router stays on backup power, so your logger keeps sending. We email you when the grid goes and when it's back."}},
+{"@type":"Question","name":"How often does it update?","acceptedAnswer":{"@type":"Answer","text":"We check every minute, for every inverter."}},
 {"@type":"Question","name":"Do my numbers match the SunSynk app?","acceptedAnswer":{"@type":"Answer","text":"Solar, home and battery match. With two or more inverters, our grid total can be higher: SunSynk counts the grid on one inverter, we count them all."}},
-
-{"@type":"Question","name":"Is there a phone app?","acceptedAnswer":{"@type":"Answer","text":"Coming soon. Until then, add the website to your home screen and it opens like an app."}}]}
+{"@type":"Question","name":"How far back does my history go?","acceptedAnswer":{"@type":"Answer","text":"When you connect, we bring in up to your last 60 days from SunSynk. From then on, we keep every day while you have a plan."}},
+{"@type":"Question","name":"Can I watch my parents' solar too?","acceptedAnswer":{"@type":"Answer","text":"Yes. Home covers 2 plants and Family covers 5, in one account. They share their plant with us as Visitor."}},
+{"@type":"Question","name":"Is there a phone app?","acceptedAnswer":{"@type":"Answer","text":"It works in the browser on any phone, tablet or computer. Add it to your home screen and it opens like an app. Android and iPhone apps are planned."}},
+{"@type":"Question","name":"What happens after the free week?","acceptedAnswer":{"@type":"Answer","text":"The 7 days start when you add your plant, not when you sign up. No card, and nothing is charged unless you pick a plan. After the week, pick Home or Family to keep going. With no plan the app stops: no readings, no alerts. Your history is deleted 30 days later."}},
+{"@type":"Question","name":"Can I cancel any time?","acceptedAnswer":{"@type":"Answer","text":"Yes, in Settings under Billing. Your plan runs to your billing date, then ends. Nothing more is charged. Your history is deleted 30 days later."}},
+{"@type":"Question","name":"Is my data private?","acceptedAnswer":{"@type":"Answer","text":"Yes. No ads, and we never sell your data. We're a South African company. How we use your data."}}]}
 ]}
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1051,16 +1052,19 @@ footer nav a{white-space:nowrap}
   <div class="wrap">
     <h2 class="h2 rv">Questions</h2>
     <div class="qs rv d1">
-      <details><summary>Why pay when the SunSynk app is free?<i></i></summary><p>The SunSynk app shows your system. Prince Solar Hub adds what it doesn't: how long the battery will last, an email when the power goes and comes back, checks on your panels, rand saved, and every day kept. <a href="sunsynk-app-alternative">See what it adds</a>.</p></details>
-      <details><summary>Will it work with my inverter?<i></i></summary><p>Prince Solar Hub works with SunSynk inverters. If your system shows in the SunSynk app, it shows here too. Nothing to install. <a href="#inverters">Other brands are coming soon.</a></p></details>
-      <details><summary>Do I have to give you my SunSynk password?<i></i></summary><p>No. In the SunSynk app, share your plant with admin@princesolarhub.co.za as Visitor, then type its plant ID in Prince Solar Hub. Or sign in with your SunSynk login if you prefer.</p></details>
-      <details><summary>How often does it update?<i></i></summary><p>We check for new readings every minute.</p></details>
-      <details><summary>How far back does my history go?<i></i></summary><p>When you connect, we bring in your last 60 days from SunSynk. From then on, Home and Family plans keep your full history.</p></details>
-      <details><summary>What happens after the free week?<i></i></summary><p>The 7 days start when you add your plant, not when you sign up. After them, pick Home or Family to keep going. With no plan the app stops: no readings, no alerts. Your history is deleted 30 days later.</p></details>
-      <details class="offer-q" hidden><summary>What is the launch price?<i></i></summary><p></p></details>
-      <details><summary>Can I cancel any time?<i></i></summary><p>Yes. Your plan runs to your billing date, then ends. Nothing more is charged. Your history is deleted 30 days later.</p></details>
+      <details><summary>Why pay when the SunSynk app is free?<i></i></summary><p>The SunSynk app shows your system. Prince Solar Hub <a href="sunsynk-app-alternative">adds what it doesn't</a>: how long the battery will last, an email when the power goes and comes back, checks on your panels, rand saved, and every day kept.</p></details>
+      <details><summary>Will it work with my inverter?<i></i></summary><p>Yes, if your system shows in the SunSynk app, with one inverter or several. Nothing to install. <a href="#inverters">Other brands are coming soon.</a></p></details>
+      <details><summary>Can it change my inverter's settings?<i></i></summary><p>No. It only reads. Your settings stay in the SunSynk app.</p></details>
+      <details><summary>Do I have to give you my SunSynk password?<i></i></summary><p>No. In the SunSynk app, share your plant with admin@princesolarhub.co.za as Visitor, then type its plant ID or an inverter serial here. Or sign in with your SunSynk login: we use your password once to connect and never keep it.</p></details>
+      <details><summary>Does it work in a power cut?<i></i></summary><p>Yes, while your router stays on backup power, so your logger keeps sending. <a href="sunsynk-power-cut-alert">We email you</a> when the grid goes and when it's back.</p></details>
+      <details><summary>How often does it update?<i></i></summary><p>We check every minute, for every inverter.</p></details>
       <details><summary>Do my numbers match the SunSynk app?<i></i></summary><p>Solar, home and battery match. With two or more inverters, our grid total can be higher: SunSynk counts the grid on one inverter, we count them all.</p></details>
-      <details><summary>Is there a phone app?<i></i></summary><p>Coming soon. Until then, add the website to your home screen and it opens like an app.</p></details>
+      <details><summary>How far back does my history go?<i></i></summary><p>When you connect, we bring in up to your last 60 days from SunSynk. From then on, we keep every day while you have a plan.</p></details>
+      <details><summary>Can I watch my parents' solar too?<i></i></summary><p>Yes. Home covers 2 plants and Family covers 5, in one account. <a href="sunsynk-app-alternative#parents">They share their plant with us</a> as Visitor.</p></details>
+      <details><summary>Is there a phone app?<i></i></summary><p>It works in the browser on any phone, tablet or computer. Add it to your home screen and it opens like an app. Android and iPhone apps are planned.</p></details>
+      <details><summary>What happens after the free week?<i></i></summary><p>The 7 days start when you add your plant, not when you sign up. No card, and nothing is charged unless you pick a plan. After the week, pick Home or Family to keep going. With no plan the app stops: no readings, no alerts. Your history is deleted 30 days later.</p></details>
+      <details><summary>Can I cancel any time?<i></i></summary><p>Yes, in Settings under Billing. Your plan runs to your billing date, then ends. Nothing more is charged. Your history is deleted 30 days later.</p></details>
+      <details><summary>Is my data private?<i></i></summary><p>Yes. No ads, and we never sell your data. We're a South African company. <a href="privacy">How we use your data.</a></p></details>
     </div>
   </div>
 </section>

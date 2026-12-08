@@ -353,14 +353,6 @@ addEventListener('DOMContentLoaded', async () => {
   bar.firstChild.textContent = `${o.id === 'launch' ? 'Launch price' : 'Offer price'}: Home ${R(at.m.home)} a month. `;
   bar.hidden = false;
   document.documentElement.style.setProperty('--bar', bar.offsetHeight + 'px');
-  const q = document.querySelector('.offer-q');
-  q.querySelector('summary').firstChild.textContent = `What is the ${o.id === 'launch' ? 'launch' : 'offer'} price?`;
-  // new members only; a plan that ends loses it (SOLAR-581)
-  q.querySelector('p').textContent = [o.cap ? `The first ${o.cap} new members to pay` : 'New members who join now',
-    ` get Home for ${R(at.m.home)} and Family for ${R(at.m.family)} a month, instead of ${R(was.m.home)} and ${R(was.m.family)}. `,
-    o.months ? `It lasts your first ${o.months} months, then the usual price applies.` : 'You keep it until your plan ends. Come back after that and you pay the usual price.',
-    o.cap ? ` Once ${o.cap} members have joined, it's gone.` : ''].join('');
-  q.hidden = false;
 });
 
 /* ---------- questions: one open at a time, eased ---------- */
