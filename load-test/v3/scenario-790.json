@@ -1,0 +1,26 @@
+{
+  "label": "@LABEL@", "minutes": @MIN@, "warm": 2, "history": true,
+  "db": "postgresql://postgres:postgres@127.0.0.1:57322/postgres",
+  "api": "http://127.0.0.1:57321", "key": "@KEY@", "mock": "http://127.0.0.1:4500",
+  "fn": { "poll": "http://127.0.0.1:57403/poll", "history": "http://127.0.0.1:57403/history",
+          "notify-email": "http://127.0.0.1:57403/notify-email", "notify-push": "http://127.0.0.1:57403/notify-push",
+          "error-alert": "http://127.0.0.1:57403/error-alert" },
+  "app": { "rest": "http://127.0.0.1:57401", "key_file": "@KEYFILE@", "users": 500 },
+  "rest_admin": "http://127.0.0.1:57402",
+  "db_container": "supabase_db_solar-790",
+  "jobs": [
+    { "sql": "select private.alerts_minute()", "second": 1 },
+    { "sql": "select private.plant_checks()", "second": 2 },
+    { "sql": "call plants.now_due_run()", "second": 3 },
+    { "sql": "select plants.day_energy_run(300)", "second": 5, "every": 5 },
+    { "sql": "select public.job_check_inputs()", "second": 32, "every": 5 },
+    { "fn": "notify-email", "second": 4 },
+    { "fn": "notify-push", "second": 6 },
+    { "fn": "error-alert", "second": 8 }
+  ],
+  "steps": [
+    { "minute": 3, "sql": "select history.start(p, null, 'link') from generate_series(980000001, 980000003) p" },
+    { "minute": 8, "sql": "update plants.now set due_at = now() where plant >= 980000000 and plant < 990000000" },
+    { "minute": 12, "sql": "insert into public.email_queue (user_id, plant_id, kind, key, data, priority, due_at, status, tries, created_at) select l.user_id, lp.plant, 'logger_stale', 'logger_stale:' || lp.plant || ':' || extract(epoch from now())::bigint, jsonb_build_object('since', extract(epoch from now())::bigint - 3600), 0, now(), 'queued', 0, now() from plants.login_plants lp join plants.logins l on l.id = lp.login where lp.plant >= 980000000 and lp.plant < 990000000 and lp.gone_at is null and lp.plant % 4 = 0" }
+  ]
+}
