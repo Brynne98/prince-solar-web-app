@@ -5,5 +5,8 @@
 -- plant with no readings). This index answers each in a few pages a day table.
 -- A partitioned index: made on every day table now, and on each new one as it is made.
 begin;
+-- the build holds a SHARE lock on readings (the minute writes wait) until commit: give up rather than
+-- queue behind a long lock (a vacuum, a drop) with the poller waiting behind us; the release is re-run
+set local lock_timeout = '3s';
 create index if not exists readings_plant_sn_ts_idx on public.readings (plant_id, sn, ts desc);
 commit;
