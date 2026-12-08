@@ -205,7 +205,7 @@ begin
       when login = 'couldnt_refresh' or last_try < p_at - interval '3 minutes' then 'our_side'
       else 'not_uploading' end;
     -- reasons turn on the logins' clocks: look again each minute
-    look := now_s + 60;
+    look := least(look, now_s + 60);
   end if;
 
   -- SOLAR-806: the live watts fade once every reading is quiet (plants.quiet), or the sign-in stopped
@@ -409,7 +409,7 @@ begin
   end if;
   n.trends_at := case when tick then p_at else o.trends_at end;
   -- trends left to the job by a reader's save are due now, not at the next slot
-  due := least(due, case when tick or extract(epoch from n.trends_at) >= slot then slot + 300 else now_s end);
+  look := least(look, case when tick or extract(epoch from n.trends_at) >= slot then slot + 300 else now_s end);
 
   -- D5: a refill queued or running; today's gaps it is fetching, or that are lost for good
   fetching := exists (select 1 from history.days x where x.plant = p_plant and x.status = 'queued' and x.why = 'gap');
@@ -435,7 +435,7 @@ begin
                                       and k.covered_s > 300 - greatest(0, least(k.ts + 300, w.h_hi) - greatest(k.ts, w.h_lo)))
                   then 'lost' end as state) s
    where g.plant_id = p_plant and g.to_ts > lo and g.from_ts < nxt and s.state is not null;
-  if fetching then look := now_s + 60; end if;
+  if fetching then look := least(look, now_s + 60); end if;
 
   -- SOLAR-806: what the header adds: every inverter quiet, the newest reading's own time; some, how
   -- many of how many (faded: above).
@@ -443,9 +443,10 @@ begin
     detail := case when n_inv = 0 or n_off = n_inv then jsonb_build_object('lastAt', coalesce(last_dev, last_ts))
                    else jsonb_build_object('notReporting', n_off, 'total', n_inv) end;
   end if;
-  -- the minute's look again (a reason, a fetch) that would land after midnight waits for the turn
-  -- too; an inverter's or the plant's own deadline (late, delayed) is kept to the second
-  if look is not null then due := least(due, case when look >= nxt then greatest(look, nxt + plants.trend_offset(p_plant)) else look end); end if;
+  -- the looks again (the trends' slot, a reason's or a fetch's minute) that the job would take in its
+  -- midnight run or after (it runs each minute on the minute) wait for the plant's turn too, so the
+  -- plants' turns spread; an inverter's or the plant's own deadline (late, delayed) is kept to the second
+  if look is not null then due := least(due, case when look > nxt - 60 then greatest(look, nxt + plants.trend_offset(p_plant)) else look end); end if;
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
   n.answer := jsonb_build_object(

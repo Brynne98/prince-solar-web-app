@@ -643,6 +643,13 @@ begin
   perform pg_temp.ok('SOLAR-742 the day turns at the plant''s own second after midnight',
     (select due_at from plants.now where plant = p) = pg_temp.at(d0 + 86400 + plants.trend_offset(p)),
     format('due %s, midnight + %s s', (select due_at from plants.now where plant = p), plants.trend_offset(p)));
+  -- Sol r2: a look again a minute on from 23:58:05 lands at 23:59:05, which the job takes in its
+  -- 00:00 run: it waits for the plant's own second too (unless its trends' slot comes first, before 23:59)
+  s := pg_temp.st(p, d0 + 86400 - 115);
+  i := ((d0 + 86400 - 115 - plants.trend_offset(p)) / 300) * 300 + plants.trend_offset(p) + 300;
+  perform pg_temp.ok('SOLAR-742 a look again in the last minute before midnight waits for the plant''s second',
+    (select due_at from plants.now where plant = p) = pg_temp.at(case when i <= d0 + 86400 - 60 then i else d0 + 86400 + plants.trend_offset(p) end),
+    format('due %s, midnight + %s s', (select due_at from plants.now where plant = p), plants.trend_offset(p)));
   -- from minute 1, the minute data: 60 minutes of 6 kW made, 3 kW home, 1 kW bought
   for i in 0 .. 59 loop perform pg_temp.am(p, d0 + 6 * 3600 + i * 60, 6000, 3000, 1000); end loop;
   s := pg_temp.st(p, t);
