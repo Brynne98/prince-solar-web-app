@@ -68,9 +68,10 @@ for (const [email, plants] of Object.entries(EXPECT)) {
   const cfg = await rest(jwt, "plant_config?select=plant_id");
   const cfgIds = (cfg.body || []).map((r) => Number(r.plant_id)).sort();
   check(JSON.stringify(cfgIds) === JSON.stringify([...plants].sort()), `plant_config rows = ${cfgIds.join(",")}`);
-  const agg = await rest(jwt, "agg_minute?select=plant_id&limit=1000");
-  const aggIds = [...new Set((agg.body || []).map((r) => Number(r.plant_id)))].sort();
-  check(aggIds.every((id) => plants.includes(id)), `agg_minute plants = ${aggIds.join(",")}`);
+  // the raw readings (public.agg_minute went in SOLAR-790 plan 2)
+  const rd = await rest(jwt, "readings?select=plant_id&limit=1000");
+  const rdIds = Array.isArray(rd.body) ? [...new Set(rd.body.map((r) => Number(r.plant_id)))].sort() : null;
+  check(rdIds !== null && rdIds.every((id) => plants.includes(id)), `readings plants = ${rdIds ? rdIds.join(",") : `HTTP ${rd.status}`}`);
   const logins = await rpc(jwt, "api_logins");
   check(logins.status === 200 && Array.isArray(logins.body) && logins.body.length > 0, `api_logins -> ${logins.body?.length} logins`);
 }
