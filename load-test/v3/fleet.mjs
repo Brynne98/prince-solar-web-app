@@ -2,12 +2,14 @@
 // lt3.load) and the fake SunSynk (sunsynk.mjs). Plants 980000000.., share plants 981000000..
 //   shape "3000": 2,700 logins x 1 plant x 2 inverters; 270 x 1 x 1; 25 x 3 plants x 6
 //   inverters; 5 x 6 plants x 36 inverters; one share login with 500 plants, 1 inverter
-//   each, claimed by 100 accounts of 5.  shape "<n>": n logins x 1 plant x 2 inverters.
+//   each, claimed by 100 accounts of 5.  shape "<n>": n logins x 1 plant x 2 inverters;
+//   "<n>x<k>": n logins x 1 plant x k inverters.
 export const SHARE_USERNAME = "ltshare";
 
 export function fleet(shape) {
   const groups = shape === "3000"
     ? [[2700, 1, 2], [270, 1, 1], [25, 3, 2], [5, 6, 6]]
+    : /^\d+x\d+$/.test(shape) ? [[...shape.split("x").map(Number)].toSpliced(1, 0, 1)]   // "<n>x<k>": n x 1 plant x k inverters (SOLAR-857)
     : [[Number(shape), 1, 2]];
   const logins = [];
   let plant = 980000000, k = 0;

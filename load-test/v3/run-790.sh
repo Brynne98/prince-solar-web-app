@@ -2,18 +2,18 @@
 # SOLAR-790 load test (item 1): the 500-plant fleet on the local solar-790 stack, with open apps,
 # a 60-day import, a day-turn burst and an alert burst, and the database capped like production's
 # box. LOCAL only: every URL is 127.0.0.1 or a container on the stack's own network.
-#   load-test/v3/run-790.sh <scratch dir> <label> [minutes] [db memory] [pool]
+#   load-test/v3/run-790.sh <scratch dir> <label> [minutes] [db memory] [pool] [fleet shape, fleet.mjs]
 #   e.g. load-test/v3/run-790.sh /tmp/lt before-items-2-5 20 600m 6
 # What it does, and undoes at the end (also on a failure):
 #   1. PostgREST with production's pool (db_pool <pool>, lifetime 600 s, idle 30 s) and its admin
 #      port, in place of the stack's own (stopped, started again after), so the functions and the
 #      apps share one pool as live
-#   2. the fake SunSynk (sunsynk.mjs 500) and the edge runtime with every function (edge-main.ts)
-#   3. the fleet (load.ts 500), the database container capped at <db memory> (+1 GB swap)
+#   2. the fake SunSynk (sunsynk.mjs <shape>) and the edge runtime with every function (edge-main.ts)
+#   3. the fleet (load.ts <shape>), the database container capped at <db memory> (+1 GB swap)
 #   4. drive.ts with scenario-790.json; the result goes to <scratch>/<label>.json
 #   5. the fleet cleared (lt3.clear), the cap lifted, the containers and the mock stopped
 set -eu
-S=$1; LABEL=$2; MIN=${3:-20}; MEM=${4:-600m}; POOL=${5:-6}
+S=$1; LABEL=$2; MIN=${3:-20}; MEM=${4:-600m}; POOL=${5:-6}; SHAPE=${6:-500}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 DB=postgresql://postgres:postgres@127.0.0.1:57322/postgres
 NET=supabase_network_solar-790; DBC=supabase_db_solar-790; REST=supabase_rest_solar-790
@@ -53,7 +53,7 @@ docker run -d --name lt-rest --network "$NET" --network-alias "$REST" --network-
   -p 127.0.0.1:57401:3000 -p 127.0.0.1:57402:3001 --env-file "$S/rest.env" "$IMG" >/dev/null
 
 # 2. fake SunSynk and the functions
-node "$REPO/load-test/v3/sunsynk.mjs" 500 4500 > "$S/mock.log" 2>&1 & echo $! > "$S/mock.pid"
+node "$REPO/load-test/v3/sunsynk.mjs" "$SHAPE" 4500 > "$S/mock.log" 2>&1 & echo $! > "$S/mock.pid"
 { echo "SUPABASE_URL=http://supabase_kong_solar-790:8000"; echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE";
   echo "SUNSYNK_API_BASE=http://host.docker.internal:4500"; echo SUNSYNK_APP_KEY=lt; echo SUNSYNK_APP_SECRET=lt;
   echo CPU_LIMIT_MS=2000; echo WORKER_REUSE=1; } > "$S/edge.env"
@@ -67,7 +67,7 @@ docker run -d --name lt-edge --network "$NET" --add-host host.docker.internal:ho
 until curl -s -m 2 -o /dev/null http://127.0.0.1:57402/ready && curl -s -m 2 -o /dev/null http://127.0.0.1:4500/__stats; do sleep 1; done
 
 # 3. the fleet, then the cap
-$DENO run -A --node-modules-dir=none "$REPO/load-test/v3/load.ts" 500 "$DB"
+$DENO run -A --node-modules-dir=none "$REPO/load-test/v3/load.ts" "$SHAPE" "$DB"
 docker update --memory "$MEM" --memory-swap "$(( $(echo "$MEM" | tr -d m) + 1024 ))m" "$DBC" >/dev/null
 
 # 4. the run
