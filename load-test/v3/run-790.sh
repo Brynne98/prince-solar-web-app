@@ -23,9 +23,13 @@ mkdir -p "$S"; umask 077
 teardown() {
   set +e
   [ -f "$S/mock.pid" ] && kill "$(cat "$S/mock.pid")" 2>/dev/null && rm -f "$S/mock.pid"
+  docker logs lt-edge > "$S/edge.log" 2>&1; docker inspect -f 'edge exit {{.State.ExitCode}} oom {{.State.OOMKilled}}' lt-edge >> "$S/edge.log" 2>&1
+  docker logs lt-rest > "$S/rest.log" 2>&1
   docker rm -f lt-edge lt-rest >/dev/null 2>&1
   docker start "$REST" >/dev/null 2>&1
-  docker update --memory "$(docker info --format '{{.MemTotal}}')" --memory-swap -1 "$DBC" >/dev/null 2>&1
+  # the cap off: docker can't set 0 back, so the whole VM; swap first above it, then unlimited (runc refuses one step)
+  VM=$(docker info --format '{{.MemTotal}}')
+  docker update --memory "$VM" --memory-swap "$((VM * 2))" "$DBC" >/dev/null 2>&1 && docker update --memory-swap -1 "$DBC" >/dev/null 2>&1
   $DENO eval --node-modules-dir=none "import postgres from 'npm:postgres@3.4.5'; const s = postgres('$DB', {max: 1, onnotice: () => {}}); await s\`select lt3.clear()\`; await s.end();" >/dev/null 2>&1
   rm -f "$S/rest.env" "$S/edge.env" "$S/oct.key"
 }
