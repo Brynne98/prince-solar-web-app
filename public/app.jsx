@@ -1487,7 +1487,7 @@ const UPDATE_KEY = 'ps.update';
 // release can still get the old config.js from a cache (SOLAR-734); these scripts carry their own.
 if (window.APP_VERSION !== __BUILT_VERSION__) {
   window.APP_VERSION = __BUILT_VERSION__;
-  try { if (window.posthog?.__loaded) window.posthog.register({ app_version: __BUILT_VERSION__ }); } catch (e) {}
+  try { if (window.posthog?.register) window.posthog.register({ app_version: __BUILT_VERSION__ }); } catch (e) {}
 }
 watchRelease(pageClock, {
   version: __BUILT_VERSION__,

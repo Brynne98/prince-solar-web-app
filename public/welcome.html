@@ -39,17 +39,21 @@
 {"@type":"Question","name":"Is there a phone app?","acceptedAnswer":{"@type":"Answer","text":"Coming soon. Until then, add the website to your home screen and it opens like an app."}}]}
 ]}
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Geist:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
+<!-- Two fonts, from this site (SOLAR-858): Space Grotesk for words, JetBrains Mono for figures.
+     Headings and body text were Bricolage Grotesque and Geist. index.html has the same faces. -->
+<link rel="preload" href="fonts/space-grotesk-v22-latin.woff2" as="font" type="font/woff2" crossorigin />
 <style>
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:300 700;font-display:swap;src:url(fonts/space-grotesk-v22-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:300 700;font-display:swap;src:url(fonts/space-grotesk-v22-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:100 800;font-display:swap;src:url(fonts/jetbrains-mono-v24-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:100 800;font-display:swap;src:url(fonts/jetbrains-mono-v24-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
 :root{
   --night:#06080f;--night-2:#0b0f1a;--panel:#11161d;--panel-2:#161c25;--hair:rgba(255,255,255,.08);--hair-2:rgba(255,255,255,.14);
   --paper:#f3eee4;--muted:#b4ad9f;--dim:#8d8676;
   --solar:#3ddc84;--ok:#84cc16;--batt:#a78bfa;--grid:#facc15;--home:#f87171;--sun:#ffd56b;--sun-mid:#f4a93a;--sun-rim:#e07a1f;--warn:#f59e0b;--bad:#ef4444;
   --gold:#f2c36b;--gold-deep:#d9932f;
   --ink:#f3eee4;--ink-soft:rgba(243,238,228,.78);
-  --serif:"Instrument Serif",Georgia,serif;--sans:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;--display:"Bricolage Grotesque",system-ui,sans-serif;--body:"Geist",system-ui,sans-serif;
+  --serif:"Instrument Serif",Georgia,serif;--sans:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;--display:var(--sans);--body:var(--sans);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 /* no bounce with a mouse or trackpad; touch screens keep it and the pull-down reload (same rule as index.html, SOLAR-108) */
@@ -1101,10 +1105,10 @@ footer nav a{white-space:nowrap}
 </main>
 
 
-<script src="sky.js"></script>
-<script src="welcome-scene.js"></script>
-<script src="build/posthog.js"></script>
-<script src="config.js"></script>
-<script src="welcome-track.js"></script>
+<!-- defer: they run in this order once the page is read, and no longer hold up the first paint (SOLAR-858) -->
+<script defer src="sky.js"></script>
+<script defer src="welcome-scene.js"></script>
+<script defer src="config.js" data-posthog="build/posthog.js"></script>
+<script defer src="welcome-track.js"></script>
 </body>
 </html>

@@ -45,7 +45,20 @@ window.SUNSYNK_CONFIG = (function () {
 // Supabase user id only. No screen recording, no click capture: only the named events
 // sent through window.track, and errors. Empty key: nothing is sent.
 window.POSTHOG_KEY = 'phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v';
+// PostHog's script loads after the page shows (SOLAR-858): it no longer holds up the first
+// paint. Until it arrives window.posthog is PostHog's own snippet stub: each call is queued and
+// PostHog runs them in order once loaded. The page names the script in config.js's
+// data-posthog, so the build can rename it after its content.
+var POSTHOG_SRC = typeof document !== 'undefined' && document.currentScript && document.currentScript.dataset.posthog;
 (function () {
+  if (!window.posthog) {
+    var stub = window.posthog = [];
+    stub._i = []; stub.people = []; stub.__SV = 1;
+    stub.init = function (key, opts, name) { stub._i.push([key, opts, name]); };
+    'capture register identify reset get_distinct_id captureException'.split(' ').forEach(function (m) {
+      stub[m] = function () { stub.push([m].concat([].slice.call(arguments))); };
+    });
+  }
   var ph = window.posthog;
   // Local runs (localhost, 127.0.0.1) send nothing: their test users are not customers (SOLAR-268).
   var local = /^(localhost|127\.0\.0\.1|)$/.test(location.hostname);
@@ -88,6 +101,14 @@ window.POSTHOG_KEY = 'phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v';
     // platform (web, ios, android, edge). app_version is the release on events and errors
     // alike. ANALYTICS.md has the full list (SOLAR-423).
     ph.register({ app: 'prince-solar-hub', platform: 'web', app_version: window.APP_VERSION });
+    var load = function () {
+      if (!POSTHOG_SRC) return;
+      var el = document.createElement('script');
+      el.src = POSTHOG_SRC; el.async = true;
+      document.head.appendChild(el);
+    };
+    if (document.readyState === 'complete') setTimeout(load);
+    else window.addEventListener('load', function () { setTimeout(load); });
   }
   window.track = function (name, props) {
     try { if (on) ph.capture(name, Object.assign({ plant_id: window.CURRENT_PLANT ?? null }, props)); } catch (e) {}
