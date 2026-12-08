@@ -26,7 +26,9 @@ function clean() {
 }
 const drop = () => must(sql(`delete from plants.plants where id in (${ids})`), 'plants');
 const now = Math.floor(Date.now() / 1000);
-const m0 = now - now % 60 - 1800;   // half an hour back, on the minute
+let m0 = now - now % 60 - 1800;   // half an hour back, on the minute
+// the 13 minutes from m0 stay on one plant day (SAST), or the gap in 3 queues two days
+if (Math.floor((m0 + 7200) / 86400) !== Math.floor((m0 + 780 + 7200) / 86400)) m0 -= 3600;
 const old = now - now % 300 - 20 * 86400;   // a block 20 days back, past the raw readings
 
 clean();
