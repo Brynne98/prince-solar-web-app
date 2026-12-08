@@ -236,12 +236,13 @@ export function judge(i: Inputs): Verdict[] {
                             detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
   if (i.costs) out.push(...judgeCosts(i.costs, now));
   // SOLAR-855: an index left invalid (a rebuild cut short), or oversized with no rebuild to come this week.
-  // While a rebuild runs, its own _ccnew/_ccold copy is invalid: not a fault until the rebuild is closed.
-  const rebuilding = (i.index_fix ?? []).some((x) => x.open);
+  // While a rebuild runs, its own _ccnew/_ccold copy is invalid: not a fault until that rebuild is closed.
+  const rebuilding = (i.index_fix ?? []).filter((x) => x.open).map((x) => `${x.idx}_cc`);
   for (const x of i.index_fix ?? []) {
     const l = x.last, recent = l?.ended_at != null && now - Date.parse(l.ended_at) < INDEX_FIX_WEEK_MS;
+    const ownCopy = rebuilding.some((p) => x.idx.startsWith(p));
     out.push({ name: `index-size:${x.idx}`, job: "job-check",
-               failing: (!x.valid && !rebuilding) || (x.oversized && !x.open && l != null && (l.ok === false || recent)),
+               failing: (!x.valid && !ownCopy) || (x.oversized && !x.open && l != null && (l.ok === false || recent)),
                detail: { bytes: x.bytes, rows: x.rows, valid: x.valid, oversized: x.oversized, rebuilding: x.open, last_rebuild: l } });
   }
   // The email path's own check (SOLAR-758): what the heartbeat says; every other check is mailed.

@@ -214,6 +214,8 @@ Deno.test("index-size (SOLAR-855): oversized fails only when no rebuild comes th
   const both = (o: boolean) => pick(judge({ ...base, index_fix: [x({ open: o }, o ? { ended_at: null, ok: null } : null), copy] } as any), "index-size:public.ix_ccnew")?.failing;
   eq(both(true), false, "the rebuild's own invalid copy while it runs");
   eq(both(false), true, "the copy left after the rebuild closed");
+  const other = { ...x({ idx: "public.iy", open: true }, { ended_at: null, ok: null }) };
+  eq(pick(judge({ ...base, index_fix: [other, copy] } as any), "index-size:public.ix_ccnew")?.failing, true, "another index's rebuild doesn't hide a left copy");
   const open = { "index-size:public.ix": { failing: true, since: base.now } };
   eq(pick(judge({ ...base, index_fix: null, checks: open } as any), "index-size:public.ix"), undefined, "not read: kept");
   eq(pick(judge({ ...base, index_fix: [], checks: open } as any), "index-size:public.ix")?.failing, false, "index gone: cleared");

@@ -37,6 +37,7 @@ declare
   pick record;
   -- the minute the run would start: the busy hours are checked against it
   t time := ((date_trunc('minute', p_at) + interval '1 minute') at time zone 'UTC')::time;
+  now_t time := (p_at at time zone 'UTC')::time;
   at_ timestamp;
 begin
   -- pg_cron: the live project only
@@ -50,7 +51,15 @@ begin
       from cron.job_run_details r join cron.job j on j.jobid = r.jobid
      where j.jobname = 'index-fix' and r.start_time >= f.started_at
      order by r.start_time desc limit 1;
-    if run.end_time is not null or (run.start_time is null and f.started_at < p_at - interval '30 minutes') then
+    -- pg_cron can hold a due run until a worker is free: not started when the busy hours begin, it is called off and
+    -- tried again later (the job off first, so a held run can't start)
+    if run.start_time is null and (now_t >= time '21:50' and now_t < time '22:20' or now_t >= time '03:15' and now_t < time '07:56') then
+      perform cron.alter_job(j.jobid, active := false) from cron.job j where j.jobname = 'index-fix';
+      delete from private.index_fixes x where x.id = f.id;
+      f := null;
+    -- ended, or failed with no end time (pg_cron marks a run cut off by a restart failed, end_time left null)
+    elsif run.end_time is not null or run.status in ('failed', 'succeeded')
+       or (run.start_time is null and f.started_at < p_at - interval '30 minutes') then
       perform cron.alter_job(j.jobid, active := false) from cron.job j where j.jobname = 'index-fix';
       update private.index_fixes x
          set ended_at = coalesce(run.end_time, p_at), ok = coalesce(run.status = 'succeeded', false),

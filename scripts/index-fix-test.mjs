@@ -87,10 +87,25 @@ must(sql(`insert into cron.job_run_details (runid, jobid, job_pid, database, use
     from cron.job where jobname = 'index-fix'`), 'running row');
 fix(`timestamptz '${later} 12:40+00'`);
 check(fixes()[3].ended_at == null && job().split('|')[1] === 'true', 'a run still going at 40 minutes is waited for');
-must(sql(`delete from cron.job_run_details where status = 'running'`), 'drop running row');
+// cut off by a restart: pg_cron marks it failed and leaves end_time null; the fix closes failed
+must(sql(`update cron.job_run_details set status = 'failed', return_message = 'server restarted' where status = 'running'
+  and jobid in (select jobid from cron.job where jobname = 'index-fix')`), 'cut-off row');
 fix(`timestamptz '${later} 12:41+00'`);
-const lost = fixes()[3];
+const cut = fixes()[3];
+check(cut.ok === false && cut.message === 'server restarted' && job().split('|')[1] === 'false', 'a run cut off by a restart: failed, the job off');
+// no run in 30 minutes fails (the restarted index waits its week: go two weeks on)
+must(sql(`delete from cron.job_run_details where jobid in (select jobid from cron.job where jobname = 'index-fix')`), 'drop runs');
+const later2 = new Date((day + 16 * 86400) * 1000).toISOString().slice(0, 10);
+fix(`timestamptz '${later2} 12:00+00'`);
+fix(`timestamptz '${later2} 12:31+00'`);
+const lost = fixes().at(-1);
 check(lost.ok === false && lost.message === 'no run in 30 minutes' && job().split('|')[1] === 'false', 'no run in 30 minutes: failed, the job off');
+// due at 21:41 but held by pg_cron: not started when the busy hours begin, it is called off, the job off
+const later3 = new Date((day + 24 * 86400) * 1000).toISOString().slice(0, 10);
+fix(`timestamptz '${later3} 21:40+00'`);
+const n = fixes().length, held = fixes().at(-1);
+fix(`timestamptz '${later3} 21:52+00'`);
+check(held.ended_at == null && fixes().length === n - 1 && job().split('|')[1] === 'false', 'a run not started by the busy hours is called off, the job off');
 
 clean();
 console.log(failed ? `${failed} failed` : 'all held');
