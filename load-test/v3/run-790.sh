@@ -56,14 +56,14 @@ docker run -d --name lt-rest --network "$NET" --network-alias "$REST" --network-
 node "$REPO/load-test/v3/sunsynk.mjs" 500 4500 > "$S/mock.log" 2>&1 & echo $! > "$S/mock.pid"
 { echo "SUPABASE_URL=http://supabase_kong_solar-790:8000"; echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE";
   echo "SUNSYNK_API_BASE=http://host.docker.internal:4500"; echo SUNSYNK_APP_KEY=lt; echo SUNSYNK_APP_SECRET=lt;
-  echo CPU_LIMIT_MS=2000; } > "$S/edge.env"
+  echo CPU_LIMIT_MS=2000; echo WORKER_REUSE=1; } > "$S/edge.env"
 docker run -d --name lt-edge --network "$NET" --add-host host.docker.internal:host-gateway \
   --add-host api.sunsynk.net:127.0.0.1 --add-host us.i.posthog.com:127.0.0.1 --add-host api.resend.com:127.0.0.1 \
   --add-host pmakzojwhouamawgszrc.supabase.co:127.0.0.1 \
   -p 127.0.0.1:57403:9000 --env-file "$S/edge.env" \
   -v "$REPO/supabase/functions:/home/deno/functions:ro" -v "$REPO/load-test/edge-main.ts:/home/deno/main/index.ts:ro" \
   "$(docker images --format '{{.Repository}}:{{.Tag}}' | grep edge-runtime | sort -V | tail -1)" \
-  start --main-service /home/deno/main -p 9000 >/dev/null
+  start --main-service /home/deno/main -p 9000 --policy per_worker >/dev/null
 until curl -s -m 2 -o /dev/null http://127.0.0.1:57402/ready && curl -s -m 2 -o /dev/null http://127.0.0.1:4500/__stats; do sleep 1; done
 
 # 3. the fleet, then the cap
