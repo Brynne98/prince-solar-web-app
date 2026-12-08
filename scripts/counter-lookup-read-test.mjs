@@ -39,7 +39,10 @@ must(sql(`
          generate_series(1, 13) s
    order by m, s;`), 'setup');
 const kids = must(sql("select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'public.readings'::regclass order by 1"), 'day tables').split('\n').filter(Boolean);
-for (const k of kids) must(sql(`vacuum (analyze) public.${k}`), `vacuum ${k}`);
+// every table the lookups read, with stats as its rows are now: suites before this one fill and empty
+// plants.inverter_5m and private.inverters, and stats taken while one plant's blocks filled it (no counters)
+// plan a whole-table read per inverter (5,695 pages, SOLAR-853) until autovacuum catches up
+for (const k of [...kids.map((k) => `public.${k}`), 'plants.inverter_5m', 'private.inverters']) must(sql(`vacuum (analyze) ${k}`), `vacuum ${k}`);
 
 // 1. every day table
 const bad = must(sql(`select coalesce(string_agg(c.relname, ', '), '') from pg_inherits i join pg_class c on c.oid = i.inhrelid
