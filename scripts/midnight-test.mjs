@@ -401,6 +401,10 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   await d.to(8.5 * MIN); const early = pv();
   await d.to(10 * MIN);
   eq('a clock put back 2 min past midnight: 0 until its own 7 min, then none', [early, pv()], [0, null]);
+  // put back again over midnight after the end: the same turn, its 0 and its end once more
+  d.lead(-10.5 * MIN); await d.to(10.5 * MIN); const back = pv();
+  await d.to(12 * MIN); const again = pv(); await d.to(20 * MIN);
+  eq('... put back over midnight after the end: yesterday, 0, then none again', [back, again, pv()], [30, 0, null]);
   ui.unmount();
 }
 // yesterday's holes do not draw on the new day's empty graph

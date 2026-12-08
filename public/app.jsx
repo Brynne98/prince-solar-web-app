@@ -1540,12 +1540,12 @@ function App({ links }) {
   // the plant's midnight passed and its answer is still yesterday's: no figures for today at once (D2); a
   // failed refresh rides on the snapshot, so every status line reads it (SOLAR-603)
   // the turn's 7 minutes run out on their own timer: refreshes failing the same way change nothing else (SOLAR-854)
-  const [turnOver, setTurnOver] = useState(null);
+  const [turnEnds, setTurnEnds] = useState(0); // counts each end: the same turn can end twice (a clock put back over midnight)
   useEffect(() => {
     if (!turned) return;
     let t;
     // a clock put back meanwhile: wait again, as dayTurned reads the same clock
-    const arm = () => { const ms = turned * 1000 + 420000 - serverClock.now(); if (ms <= 0) setTurnOver(turned); else t = setTimeout(arm, ms + 1000); };
+    const arm = () => { const ms = turned * 1000 + 420000 - serverClock.now(); if (ms <= 0) setTurnEnds(n => n + 1); else t = setTimeout(arm, ms + 1000); };
     arm();
     return () => clearTimeout(t);
   }, [turned]);
@@ -1553,7 +1553,7 @@ function App({ links }) {
     if (!rawSnap) return rawSnap;
     const s = turned && rawSnap.state?.nextMidnight === turned ? dayTurned(rawSnap) : rawSnap;
     return loginCut ? { ...s, sync: null, loginCut: true, fetchFailed: !!err } : { ...s, fetchFailed: !!err };
-  }, [rawSnap, loginCut, err, turned, turnOver === turned]);
+  }, [rawSnap, loginCut, err, turned, turnEnds]);
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).
