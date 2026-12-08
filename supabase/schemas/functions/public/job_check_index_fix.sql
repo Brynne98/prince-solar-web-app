@@ -1,0 +1,69 @@
+CREATE OR REPLACE FUNCTION public.job_check_index_fix(p_min_bytes bigint DEFAULT 20971520, p_at timestamp with time zone DEFAULT now())
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  f private.index_fixes;
+  run record;
+  pick record;
+  t time := (p_at at time zone 'UTC')::time;
+  at_ timestamp;
+begin
+  -- pg_cron: the live project only
+  if to_regclass('cron.job_run_details') is null then return null; end if;
+  -- the open rebuild: closed once its run has ended (or none came in 30 minutes)
+  select * into f from private.index_fixes x where x.ended_at is null order by x.id desc limit 1 for update;
+  if f.id is not null then
+    select r.status, r.return_message, r.end_time into run
+      from cron.job_run_details r join cron.job j on j.jobid = r.jobid
+     where j.jobname = 'index-fix' and r.start_time >= f.started_at and r.end_time is not null
+     order by r.start_time desc limit 1;
+    if run.end_time is not null or f.started_at < p_at - interval '30 minutes' then
+      perform cron.alter_job(j.jobid, active := false) from cron.job j where j.jobname = 'index-fix';
+      update private.index_fixes x
+         set ended_at = coalesce(run.end_time, p_at), ok = coalesce(run.status = 'succeeded', false),
+             after_bytes = pg_relation_size(to_regclass(x.idx)),
+             message = coalesce(left(run.return_message, 500), 'no run in 30 minutes')
+       where x.id = f.id;
+      f := null;
+    end if;
+  end if;
+  -- none open: the most oversized index whose last rebuild ended a week ago (or never), outside the busy hours
+  if f.id is null and not (t >= time '21:50' and t < time '22:20') and not (t >= time '03:15' and t < time '07:56') then
+    select s.idx, s.bytes, s.rows into pick
+      from (select x.indexrelid::regclass::text as idx, pg_relation_size(x.indexrelid) as bytes,
+                   greatest(c.reltuples, st.n_live_tup, 0)::bigint as rows, x.indisvalid
+              from pg_index x join pg_class c on c.oid = x.indrelid
+              left join pg_stat_all_tables st on st.relid = x.indrelid
+             where x.indrelid = 'public.inverter_history'::regclass) s
+     where s.indisvalid and s.bytes > p_min_bytes and s.bytes > 4 * 40 * s.rows
+       and not exists (select 1 from private.index_fixes y where y.idx = s.idx and y.ended_at > p_at - interval '7 days')
+     order by s.bytes desc limit 1;
+    if pick.idx is not null then
+      -- the next minute in pg_cron's own zone, once (the job is turned off when the run is seen)
+      at_ := date_trunc('minute', p_at at time zone coalesce(current_setting('cron.timezone', true), 'GMT')) + interval '1 minute';
+      perform cron.schedule('index-fix', format('%s %s %s %s *', extract(minute from at_)::int, extract(hour from at_)::int,
+                                                extract(day from at_)::int, extract(month from at_)::int),
+                            format('reindex index concurrently %s', pick.idx));
+      -- by name an existing job keeps its active flag: on again
+      perform cron.alter_job(j.jobid, active := true) from cron.job j where j.jobname = 'index-fix';
+      insert into private.index_fixes (idx, started_at, rows, before_bytes) values (pick.idx, p_at, pick.rows, pick.bytes);
+    end if;
+  end if;
+  -- each index of the table: its size against its rows, and its last rebuild
+  return (select coalesce(jsonb_agg(jsonb_build_object(
+            'idx', s.idx, 'bytes', s.bytes, 'rows', s.rows, 'valid', s.indisvalid,
+            'oversized', s.bytes > p_min_bytes and s.bytes > 4 * 40 * s.rows,
+            'open', l.ended_at is null and l.id is not null,
+            'last', case when l.id is not null then jsonb_build_object('started_at', l.started_at, 'ended_at', l.ended_at, 'ok', l.ok,
+                      'before_bytes', l.before_bytes, 'after_bytes', l.after_bytes, 'message', l.message) end)
+            order by s.idx), '[]')
+            from (select x.indexrelid::regclass::text as idx, pg_relation_size(x.indexrelid) as bytes,
+                         greatest(c.reltuples, st.n_live_tup, 0)::bigint as rows, x.indisvalid
+                    from pg_index x join pg_class c on c.oid = x.indrelid
+                    left join pg_stat_all_tables st on st.relid = x.indrelid
+                   where x.indrelid = 'public.inverter_history'::regclass) s
+            left join lateral (select * from private.index_fixes y where y.idx = s.idx order by y.id desc limit 1) l on true);
+end $function$;

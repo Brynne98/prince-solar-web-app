@@ -198,3 +198,19 @@ Deno.test("edge runs (0377): more than EDGE_HUNG unended runs or EDGE_OVERLAPS o
   const kept = judge({ ...base, costs: costs({ edge: null }), checks: { "edge-run:plant-jobs:sync": { failing: true, since: base.now } } } as any);
   eq(pick(kept, "edge-run:plant-jobs:sync"), undefined, "kept");
 });
+
+Deno.test("index-size (SOLAR-855): oversized fails only when no rebuild comes this week; invalid fails; not read keeps", () => {
+  const x = (o: Record<string, unknown> = {}, last: Record<string, unknown> | null = null) => ({ idx: "public.ix", bytes: 80e6, rows: 120_000,
+    valid: true, oversized: true, open: false, last: last && { started_at: base.now, before_bytes: 80e6, after_bytes: 5e6, message: "REINDEX", ...last }, ...o });
+  const f = (e: unknown) => pick(judge({ ...base, index_fix: [e] } as any), "index-size:public.ix")?.failing;
+  eq(f(x()), false, "never rebuilt: the fixer takes it");
+  eq(f(x({ open: true }, { ended_at: null, ok: null })), false, "rebuilding");
+  eq(f(x({}, { ended_at: "2026-11-10T20:00:00Z", ok: false })), true, "rebuild failed");
+  eq(f(x({}, { ended_at: "2026-11-08T21:00:00Z", ok: true })), true, "oversized again within the week");
+  eq(f(x({}, { ended_at: "2026-11-01T21:00:00Z", ok: true })), false, "a week on: rebuilt again");
+  eq(f(x({ oversized: false }, { ended_at: "2026-11-10T20:00:00Z", ok: true })), false, "rebuilt, small");
+  eq(f(x({ valid: false, oversized: false })), true, "invalid index left");
+  const open = { "index-size:public.ix": { failing: true, since: base.now } };
+  eq(pick(judge({ ...base, index_fix: null, checks: open } as any), "index-size:public.ix"), undefined, "not read: kept");
+  eq(pick(judge({ ...base, index_fix: [], checks: open } as any), "index-size:public.ix")?.failing, false, "index gone: cleared");
+});

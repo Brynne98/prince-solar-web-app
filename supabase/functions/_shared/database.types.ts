@@ -524,6 +524,9 @@ export type Database = {
 "job_check_costs":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"job_check_index_fix":
+{ Args: { "p_at"?: string,"p_min_bytes"?: number }; Returns: Json
+                           },
 "job_check_inputs":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },

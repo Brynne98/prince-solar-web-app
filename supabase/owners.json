@@ -511,6 +511,12 @@
     "supabase/schemas/functions/private/history_delete_run.sql"
    ]
   },
+  "private.index_fixes": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/public/job_check_index_fix.sql"
+   ]
+  },
   "private.inverter_alert_state": {
    "part": "alerts",
    "writers": [

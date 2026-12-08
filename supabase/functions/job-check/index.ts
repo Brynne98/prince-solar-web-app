@@ -38,7 +38,13 @@ type Inputs = {
   mail_due?: string | null;
   /** job_check_costs() (SOLAR-794 C); null when not read */
   costs?: Costs | null;
+  /** job_check_index_fix() (SOLAR-855): inverter_history's indexes and their last rebuild; null when not read */
+  index_fix?: IndexFix[] | null;
 };
+type IndexFix = { idx: string; bytes: number; rows: number; valid: boolean; oversized: boolean; open: boolean;
+  last: { started_at: string; ended_at: string | null; ok: boolean | null; before_bytes: number; after_bytes: number | null; message: string | null } | null };
+// SOLAR-855: an index rebuilds itself at most once a week; still oversized within the week, or its rebuild failed: a person looks
+export const INDEX_FIX_WEEK_MS = 7 * 86_400_000;
 type Sizes = { name: string; bytes: number }[] | null;
 type Costs = {
   calls: { day: string; calls: number; inverters: number };
@@ -229,14 +235,21 @@ export function judge(i: Inputs): Verdict[] {
   if (i.history) out.push({ name: "history-queue", job: "history", failing: i.history.stuck,
                             detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
   if (i.costs) out.push(...judgeCosts(i.costs, now));
+  // SOLAR-855: an index left invalid (a rebuild cut short), or oversized with no rebuild to come this week
+  for (const x of i.index_fix ?? []) {
+    const l = x.last, recent = l?.ended_at != null && now - Date.parse(l.ended_at) < INDEX_FIX_WEEK_MS;
+    out.push({ name: `index-size:${x.idx}`, job: "job-check",
+               failing: !x.valid || (x.oversized && !x.open && l != null && (l.ok === false || recent)),
+               detail: { bytes: x.bytes, rows: x.rows, valid: x.valid, oversized: x.oversized, rebuilding: x.open, last_rebuild: l } });
+  }
   // The email path's own check (SOLAR-758): what the heartbeat says; every other check is mailed.
   out.push({ name: "error-mail", job: "error-alert", failing: i.mail_due != null && now - Date.parse(i.mail_due) > MAIL_STUCK_MS,
              detail: { oldest_due: i.mail_due ?? null } });
   // A failing check whose shard, job or item is gone (fewer shards, job unscheduled, refund sent) clears.
   for (const [name, c] of Object.entries(i.checks)) {
-    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !(COST_CHECKS.test(name) && !i.costs) && !(name.startsWith("run-time:") && !i.costs?.jobs) && !(name.startsWith("edge-run:") && !i.costs?.edge) && !out.some((v) => v.name === name)) {
+    if (c.failing && name !== "signin-email" && name !== "history-queue" && !(name.startsWith("msg:") && !i.msg) && !(name.startsWith("billing:") && !i.billing) && !name.startsWith("partitions:") && !(COST_CHECKS.test(name) && !i.costs) && !(name.startsWith("run-time:") && !i.costs?.jobs) && !(name.startsWith("edge-run:") && !i.costs?.edge) && !(name.startsWith("index-size:") && !i.index_fix) && !out.some((v) => v.name === name)) {
       const job = name.startsWith("poll:") ? "poll" : name.startsWith("billing:") ? "billing" : name.startsWith("msg:push:") ? "notify-push"
-        : name.startsWith("msg:") ? "notify-email" : name.startsWith("edge-run:") ? name.slice(9).replace(/:.*/, "") : name.replace(/^(cron|call|run-time):/, "");
+        : name.startsWith("msg:") ? "notify-email" : name.startsWith("index-size:") ? "job-check" : name.startsWith("edge-run:") ? name.slice(9).replace(/:.*/, "") : name.replace(/^(cron|call|run-time):/, "");
       out.push({ name, job, failing: false, detail: { gone: true } });
     }
   }
@@ -322,6 +335,10 @@ if (import.meta.main) serve("job-check", async (req) => {
     noteError("job_check_costs", e, { hourly: true });
     return null;
   }) as Inputs["costs"];
+  i.index_fix = await rpc("job_check_index_fix").catch((e) => {
+    noteError("job_check_index_fix", e, { hourly: true });
+    return null;
+  }) as Inputs["index_fix"];
   i.msg = await rpc("job_check_msg").catch((e) => {
     noteError("job_check_msg", e, { hourly: true });
     return null;
