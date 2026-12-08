@@ -110,7 +110,7 @@ check(must(sql(`select last_start from private.job_runs where jobid = (select jo
 must(sql(`insert into cron.job_run_details (runid, jobid, job_pid, database, username, command, status, return_message, start_time, end_time)
   select (select max(runid) + 1 from cron.job_run_details), jobid, 1, 'postgres', 'postgres', 'select 1', 'failed', 'server restarted', ${at(1)}, null
     from cron.job where jobname = 'jrt-b';`
-  + run('jrt-b', 7, 'succeeded', 'b 7')), 'b runs');
+  + run('jrt-b', 7, 'succeeded', 'b 7') + run('jrt-a', 7, 'succeeded', 'a 7')), 'b runs');   // a 7 newest: b 7 goes as a purge, not a restore
 must(sql(read), 'read');
 must(sql(`delete from cron.job_run_details where ${where('jrt-b', 7)}`), 'purge b 7');
 same('3f. a newer run purged, an older one left: last start from what is left, as the full scan');
