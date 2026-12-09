@@ -34,6 +34,8 @@ declare
   d date := p_base->>'day';
   lo bigint := public.day_start_epoch_tz(d, tz);
   rate double precision := (select c.tariff_import from public.plant_config c where c.plant_id = p_plant);
+  -- SOLAR-884: Earned, what the exported kWh as shown made at the export rate; none at no rate
+  rate_exp double precision := (select c.tariff_export from public.plant_config c where c.plant_id = p_plant);
   b jsonb := p_base;
   t jsonb := p_today;
   td double precision[];
@@ -92,12 +94,12 @@ begin
         into ok from plants.slice_coverage(p_plant, a_lo, a_cut) c;
       if not ok then trs := trs || jsonb_build_object(k, jsonb_build_object('none', true)); continue; end if;
       select * into mat from plants.slice_energy(p_plant, a_lo, a_cut);
-      cur := array[coalesce(p_raw[1], td[1], 0), coalesce(p_raw[2], td[2], 0), coalesce(p_raw[3], td[3], 0)];
+      cur := array[coalesce(p_raw[1], td[1], 0), coalesce(p_raw[2], td[2], 0), coalesce(p_raw[3], td[3], 0), coalesce(p_raw[4], td[4], 0)];
       -- to 0.0001, as today's (now_build) and a day row are, so two equal slices compare equal (SOLAR-794, 840)
-      prv := array[round(mat.pv::numeric, 4), round(mat.load::numeric, 4), round(mat.imp::numeric, 4)]::float8[];
+      prv := array[round(mat.pv::numeric, 4), round(mat.load::numeric, 4), round(mat.imp::numeric, 4), round(mat.exp::numeric, 4)]::float8[];
       -- cut: where the matching slice ends (epoch s), for the card's (?): elapsed time from midnight,
       -- so at a clock change it is not the same clock time (SOLAR-713)
-      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate));
+      trs := trs || jsonb_build_object(k, jsonb_build_object('cut', a_cut) || plants.figure_trends(cur, prv, rate, rate_exp));
   end loop;
 
   -- today as now_build has it; each period its finished days plus today. A month with no day rows
@@ -106,6 +108,7 @@ begin
   -- fresh; the answer carries each in its period
   -- unit: the one unit the period's energy cards share (plants.shown_unit)
   out := jsonb_build_object('today', case when t is not null then t || jsonb_build_object('trend', case when td is not null then trs->'today' end,
+           'earned', case when rate_exp > 0 then plants.shown_money(coalesce(plants.shown_kwh((t->>'exp')::float8), 0) * rate_exp) end,
            'unit', plants.shown_unit(array[(t->>'pv')::float8, (t->>'load')::float8, (t->>'imp')::float8, (t->>'exp')::float8])) end,
                             'trends', trs, 'since', b->'since');
   foreach k in array array['week', 'month', 'year', 'lifetime'] loop
@@ -121,6 +124,7 @@ begin
       'pv', round(x[1]::numeric, 4), 'load', round(x[2]::numeric, 4), 'imp', round(x[3]::numeric, 4),
       'exp', round(x[4]::numeric, 4), 'chg', round(x[5]::numeric, 4), 'dischg', round(x[6]::numeric, 4),
       'saved', round(r.saved::numeric, 4), 'independence', round(r.independence::numeric, 4),
+      'earned', case when rate_exp > 0 then plants.shown_money(coalesce(plants.shown_kwh(x[4]), 0) * rate_exp) end,
       'unit', plants.shown_unit(x[1:4]),
       'flows', jsonb_build_object(
         'pvHome', round(x[7]::numeric, 4), 'pvBatt', round(x[8]::numeric, 4), 'pvGrid', round(x[9]::numeric, 4),

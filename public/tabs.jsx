@@ -33,16 +33,6 @@ const OV_INFO = {
   saved: 'An estimate: what your home used that didn’t come from the grid, at your electricity rate.',
   earned: 'What you were paid for what you sent to the grid, at your export rate.',
 };
-// SOLAR-884 try-out, temporary: ?try=export once shows Exported and Earned on the overview
-// (layout 1, picked 2026-12-09). Earned uses the export rate typed in Settings, kept in this
-// browser only until the real build saves it on the server.
-const TRY_EXPORT = (() => {
-  try {
-    if (new URLSearchParams(location.search).get('try') === 'export') localStorage.setItem('synsynk.tryExport', '1');
-    return localStorage.getItem('synsynk.tryExport') === '1';
-  } catch (e) { return false; }
-})();
-const tryRate = () => { try { return Number(localStorage.getItem('synsynk.tryExportRate')) || 0; } catch (e) { return 0; } };
 
 // ---------------------------------------------------------------- LIVE
 // ---- loading skeletons ------------------------------------------------------
@@ -121,12 +111,13 @@ function LiveSkeleton({ cfg }) {
         <div className="today-strip">
           <MiniStat loading label="Made" info={OV_INFO.made} />
           <MiniStat loading label="Home" info={OV_INFO.home} />
-          <MiniStat loading label="Independence" info={OV_INFO.suff} />
           {grid ? <MiniStat loading label="Imported" info={OV_INFO.imp} /> : <MiniStat loading label="Grid" info={OV_INFO.grid} />}
-          {exp && <MiniStat loading label="Exported" info={OV_INFO.exp} />}
           {/* no rate: the live card's "Add your rate" line, so the row lands at its height (SOLAR-429) */}
           <MiniStat loading label="Saved" info={OV_INFO.saved}
             sub={rateSet ? undefined : <button type="button" className="mini-link" disabled>{RATE_ASK}</button>} />
+          {exp && <MiniStat loading label="Exported" info={OV_INFO.exp} />}
+          {exp && cfg?.tariff_export > 0 && <MiniStat loading label="Earned" info={OV_INFO.earned} />}
+          <MiniStat loading label="Independence" info={OV_INFO.suff} />
         </div>
       </div>
       <div className="card flow-card">
@@ -335,9 +326,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // imported) x rate, no export income (D3); none with no rate. Both the server's (SOLAR-715), as
   // shown (SOLAR-807)
   const pSaved = fig?.saved ?? null;
-  // Show an Exported tile when this plant sells (a feed-in rate is set, or it has exported)
-  // Only plants paid for export get an Exported tile. Every grid-tied inverter leaks a
-  // few Wh of backflow, so a non-zero counter alone is not a sign the site sells.
+  // Exported and Earned only when the owner turns them on in Settings (SOLAR-884)
   const showExport = !!snap.state?.grid?.exports;   // the server's (SOLAR-804)
   // grid off now, but a period that imported still shows how much (SOLAR-420)
   const showImp = hasGrid || pImp > 0;
@@ -348,6 +337,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const tr = fig?.trend || null;
   const pick = (k) => (!tr ? null : tr.none ? NO_TREND : tr[k] || null);
   const tGen = pick('pv'), tCon = pick('load'), tImp = pick('imp'), tSuff = pick('independence'), tSaved = pick('saved');
+  const tExp = pick('exp'), tEarned = pick('earned');
   const cmpVs = { today: 'vs yesterday', week: 'vs last week', month: 'vs last month', year: 'vs last year' }[period];
   // the (?)'s second line (SOLAR-713): when the trend compares with and the figure then, both
   // the server's (trends are worked out every 5 minutes, the figures every minute), or why
@@ -359,6 +349,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // use; from the day rows, from when (SOLAR-795)
   const life = (key) => period !== 'lifetime' ? null : counted(pf, key) ? OWN_TOTAL : lifetimeStart(pf.since);
   const nGen = note(tGen, kwh) || life('pv'), nCon = note(tCon, kwh) || life('load'), nImp = note(tImp, kwh) || life('imp'), nSaved = note(tSaved, fmtMoneySmart);
+  const nExp = note(tExp, kwh) || life('exp'), nEarned = note(tEarned, fmtMoneySmart);
   const nSuff = note(tSuff, (v) => pctParts(v).join(''));
 
   // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309). Their
@@ -375,27 +366,22 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
     : <MiniStat key="imp" loading={pending} label="Grid" value="Off" color={CC.grid}
         info={OV_INFO.grid} />;
   const expT = <MiniStat key="exp" loading={pending} label="Exported" value={fmtEnergyParts(pExp, fig?.unit)} color={CC.grid}
-        info={OV_INFO.exp} />;
+        trend={tExp} trendVs={cmpVs} trendNote={nExp} info={OV_INFO.exp} />;
   const savedT = <MiniStat key="saved" loading={pending} label="Saved" color="var(--money)"
         value={fmtMoneySmart(pSaved)}
         trend={tSaved} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nSaved}
         // no rate yet: the line under the dash opens Settings on Tariff
         sub={!(rate > 0) ? <button type="button" className="mini-link" onClick={() => onOpenSettings('tariff')}>{RATE_ASK}</button> : undefined}
         info={OV_INFO.saved} />;
-  // try-out: Earned = Exported as shown x the export rate (the real build moves this to the server)
-  const rateTry = rateExp > 0 ? rateExp : tryRate();
-  const pEarned = pExp == null ? null : Math.round(pExp * 10) / 10 * rateTry;
-  const earnedT = rateTry > 0 && <MiniStat key="earned" loading={pending} label="Earned" color="var(--money)" value={fmtMoneySmart(pEarned)} info={OV_INFO.earned} />;
-  const strip = !TRY_EXPORT ? (
+  // SOLAR-884: Exported and Earned only with the owner's switch on (the server's exports); Earned
+  // only with an export rate, worked out on the server (plants.now_figures)
+  const earnedT = rateExp > 0 && <MiniStat key="earned" loading={pending} label="Earned" color="var(--money)" value={fmtMoneySmart(fig?.earned ?? null)}
+        trend={tEarned} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nEarned} info={OV_INFO.earned} />;
+  const strip = (
     <div className="today-strip" data-today={period === 'today' || undefined}>
-      {madeT}{homeT}{suffT}{impT}
-      {/* after Imported, the order Power flow uses */}
-      {showExport && expT}
-      {savedT}
-    </div>
-  ) : (
-    <div className="today-strip" data-today={period === 'today' || undefined}>
-      {madeT}{homeT}{impT}{savedT}{expT}{earnedT}{suffT}
+      {madeT}{homeT}{impT}{savedT}
+      {showExport && expT}{showExport && earnedT}
+      {suffT}
     </div>
   );
 
@@ -504,12 +490,6 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
       {sub && <div className="mini-sub">{sub}</div>}
     </Card>
   );
-}
-// SOLAR-884 try-out: the export rate, kept in this browser only
-function TryRateField({ sym }) {
-  const [v, setV] = React.useState(() => { const r = tryRate(); return r ? String(r) : ''; });
-  const put = (x) => { setV(x); try { localStorage.setItem('synsynk.tryExportRate', String(Number(x) || 0)); } catch (e) {} };
-  return <StepField value={v} onChange={put} label="Export rate" pre={sym} unit="/unit" inputMode="decimal" ph="0.00" />;
 }
 
 
@@ -2612,6 +2592,9 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 // for: the planned best-day line (BEST_DAY_CURVE.md) would learn from the plant's readings.
 // One form, three sections, one floating save bar. The fields are First steps' own
 // (StepField, SumBox in app.jsx, SOLAR-170), so a value is entered the same way in both.
+// SOLAR-884: Settings' export rows (wording drafts, to control)
+const EXPORT_RATE = { title: 'Export rate', how: 'What you’re paid per unit sent to the grid' };
+const SHOW_EXPORT = { title: 'Show export on Live', how: 'Adds Exported, and Earned once an export rate is set' };
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
@@ -2620,7 +2603,9 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   // else on Total.
   const fromCfg = (c) => {
     const t = cfgFields(c);
-    return { rate: t.rate, grid: (c || {}).usesGrid !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
+    // SOLAR-884: the export rate opens empty at R0; the overview's Exported switch as saved
+    return { rate: t.rate, expRate: c?.tariff_export > 0 ? String(c.tariff_export) : '', showExp: !!c?.show_export,
+      grid: (c || {}).usesGrid !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
       pMode: t.groups ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
   };
   const [f, setF] = useState(() => fromCfg(cfg));
@@ -2637,25 +2622,29 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const pan = sumOf('panels', f.pMode, f.pTot, f.pRows);
   // An empty rate is 0 (savings show as zero). A stored reserve outside 0..50, left alone, is kept.
   const rateOk = f.rate === '' || n(f.rate) >= 0;
+  const expRateOk = f.expRate === '' || n(f.expRate) >= 0;
   // An empty reserve keeps what is stored (the 20 stand-in, until the owner sets one).
   const resOk = f.res === '' || wholeNum(f.res, 0, 50) || n(f.res) === (cfg.battery_reserve_pct ?? 20);
   // What Save sends: the way on screen for battery and panels, empty meaning none
   /** @type {Record<string, any>} */
   const patch = {
     tariff_import: f.rate === '' ? 0 : n(f.rate),
+    tariff_export: f.expRate === '' ? 0 : n(f.expRate),
+    show_export: f.showExp,
     battery_reserve_pct: f.res === '' ? (cfg.battery_reserve_pct ?? 20) : n(f.res),
     ...sumPatch('size', batt, f.bMode),
     ...sumPatch('panels', pan, f.pMode),
     // only a change is the owner's answer; untouched, the 24 h rule keeps deciding (G3)
     ...(f.grid !== (cfg.usesGrid !== false) ? { has_grid: f.grid } : {}),
   };
-  const bad = { rate: !rateOk, res: !resOk, batt: !batt.ok, pan: !pan.ok };
+  const bad = { rate: !rateOk, expRate: !expRateOk, res: !resOk, batt: !batt.ok, pan: !pan.ok };
   // Numbers are compared as numbers, not as typed: 12.60 over a stored 12.6 is not a change.
   // Switching Total and By size alone is not a change unless what would be saved differs.
   const groupsOf = (g) => JSON.stringify(Array.isArray(g) && g.length ? g.map(x => ({ count: Number(x.count), each: Number(x.watts ?? x.kwh) })) : null);
   const battMoved = patch.battery_kwh !== (cfg.battery_kwh ?? null) || groupsOf(patch.battery_groups) !== groupsOf(cfg.battery_groups);
   const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch
     || patch.tariff_import !== (cfg.tariff_import ?? 0) || battMoved
+    || patch.tariff_export !== (cfg.tariff_export ?? 0) || patch.show_export !== !!cfg.show_export
     || patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) || patch.system_kwp !== (cfg.system_kwp ?? null)
     || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups);
   // App holds the plant still while there are unsaved changes; a switch asked for meanwhile
@@ -2666,8 +2655,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   useEffect(() => { if (switchBlocked && dirty) setBlocked(true); }, [switchBlocked]);
   useEffect(() => { if (!dirty) setBlocked(false); }, [dirty]);
 
-  // South Africa only, for now: no feed-in rate, currency or timezone to set. Those
-  // columns keep what SunSynk reported at link time and are never sent from here.
+  // South Africa only, for now: no currency or timezone to set. Those columns keep what
+  // SunSynk reported at link time and are never sent from here.
   const save = async () => {
     if (!plant) return;
     // A box still wrong: Save stays pressable (the bar is shared) and instead shows each
@@ -2681,6 +2670,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     const num = (x) => String(+x.toFixed(2));
     const said = [];
     if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate ' + moneySymbol() + patch.tariff_import.toFixed(2) + ' a unit');
+    if (patch.tariff_export !== (cfg.tariff_export ?? 0)) said.push('export rate ' + moneySymbol() + patch.tariff_export.toFixed(2) + ' a unit');
+    if (patch.show_export !== !!cfg.show_export) said.push(patch.show_export ? 'export shown' : 'export hidden');
     if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
     if (battMoved) said.push(patch.battery_kwh == null ? 'no battery size' : 'battery ' + num(patch.battery_kwh) + ' kWh');
@@ -2714,7 +2705,10 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     );
     return (
       <SettingsSection id="system" title="Your system">
-        {['rate', 'grid', 'size', 'reserve', 'panels'].map(k => <React.Fragment key={k}>{row(STEPS[k].title, STEPS[k].how, k === 'size' || k === 'panels')}</React.Fragment>)}
+        {row(STEPS.rate.title, STEPS.rate.how)}
+        {row(EXPORT_RATE.title, EXPORT_RATE.how)}
+        <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one" action={<Switch loading />} />
+        {['grid', 'size', 'reserve', 'panels'].map(k => <React.Fragment key={k}>{row(STEPS[k].title, STEPS[k].how, k === 'size' || k === 'panels')}</React.Fragment>)}
       </SettingsSection>
     );
   }
@@ -2731,8 +2725,14 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
             <StepField value={f.rate} onChange={set('rate')} label="Electricity rate" pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} invalid={tried && bad.rate} />
             {err(bad.rate, 'Enter a price, like 3.40.')}
           </>} />
-        {TRY_EXPORT && <SettingRow className="sset-row" label="Export rate" note="What you’re paid per unit sent to the grid" actionClass="conn-actions sset-one"
-          action={<TryRateField sym={sym} />} />}
+        {/* SOLAR-884: export as a feature; not in Finish setup */}
+        <SettingRow className="sset-row" label={EXPORT_RATE.title} note={EXPORT_RATE.how} actionClass="conn-actions sset-one"
+          action={<>
+            <StepField value={f.expRate} onChange={set('expRate')} label={EXPORT_RATE.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} invalid={tried && bad.expRate} />
+            {err(bad.expRate, 'Enter a price, like 3.40.')}
+          </>} />
+        <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one"
+          action={<Switch on={f.showExp} onChange={set('showExp')} label={SHOW_EXPORT.title} />} />
         <SettingRow className="sset-row" label={STEPS.grid.title} note={STEPS.grid.how} actionClass="conn-actions sset-one"
           action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />
         <SettingRow className="sset-row" label={STEPS.size.title} note={STEPS.size.how} actionClass="sset-sum"

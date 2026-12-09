@@ -47,8 +47,8 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   // the moment the plant's day turns, before the new answer: today is the server's figures.turn, sent
   // only while the plant sends
   const turned = (o = {}) => dayTurned(snapOf({ today: day, day: '2026-12-02', mid: MID, turn: ['offline', 'paused'].includes(o.status) || o.cut ? null : wait(o.rate), ...o }));
-  const zero = { Made: '0.0kWh', Home: '0.0kWh', Independence: '100.0%', Imported: '0.0kWh', Saved: fmtMoneySmart(0) };
-  const dash = { Made: '—', Home: '—', Independence: '—', Imported: '—', Saved: '—' };
+  const zero = { Made: '0.0kWh', Home: '0.0kWh', Imported: '0.0kWh', Saved: fmtMoneySmart(0), Independence: '100.0%' };
+  const dash = { Made: '—', Home: '—', Imported: '—', Saved: '—', Independence: '—' };
   eq('midnight passed, the answer still yesterday\'s: 0 at once, no badge', cards(turned()), zero);
   eq('... the week keeps last night\'s', cards(turned(), 'week').Made, '101.7kWh');
   eq('... Delayed too', cards(turned({ status: 'delayed' })), zero);

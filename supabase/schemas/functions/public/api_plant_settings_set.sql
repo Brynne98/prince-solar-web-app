@@ -14,7 +14,9 @@ begin
   -- mark a user's change (auth.uid() is the caller's here too)
   select string_agg(k, ', ') into bad from jsonb_object_keys(p_patch) k
    where k not in ('tariff_import', 'battery_reserve_pct', 'battery_reserve_confirmed', 'battery_kwh',
-                   'battery_groups', 'system_kwp', 'panel_groups', 'has_grid', 'grid_ask_at');
+                   'battery_groups', 'system_kwp', 'panel_groups', 'has_grid', 'grid_ask_at',
+                   -- SOLAR-884: the export rate and the Exported tiles' switch
+                   'tariff_export', 'show_export');
   if bad is not null then
     raise exception 'not a plant setting: %', bad using errcode = '22023';
   end if;

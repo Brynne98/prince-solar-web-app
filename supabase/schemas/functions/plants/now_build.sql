@@ -387,13 +387,14 @@ begin
                  then o.base else plants.now_base(p_plant, d) end;
   -- today's trend from the kWh as sent in today (to 0.0001, as a day row; SOLAR-840), so its shown figure is the tile's (SOLAR-794)
   fig := plants.now_figures(p_plant, p_at, n.base, today, case when not tick then o.trends end,
-                            case when t.k > 0 then array[round(t.pv::numeric, 4), round(t.load::numeric, 4), round(t.imp::numeric, 4)]::float8[] end, ic.life);
+                            case when t.k > 0 then array[round(t.pv::numeric, 4), round(t.load::numeric, 4), round(t.imp::numeric, 4), round(t.exp::numeric, 4)]::float8[] end, ic.life);
   n.trends := fig->'trends';
   -- D3: a plant with no grid shows nothing imported or exported today, its independence and saved
   -- from that (SOLAR-799, was the app's); the periods keep what was read, as the finished day will
   if kind = 'off_grid' and t.k > 0 then
     select * into m from plants.day_ratios(round(t.load::numeric, 4)::float8, 0, c.tariff_import);
     fig := jsonb_set(fig, '{today}', fig->'today' || jsonb_build_object('imp', 0, 'exp', 0,
+      'earned', case when c.tariff_export > 0 then 0 end,
       'saved', round(m.saved::numeric, 2), 'independence', round(coalesce(m.independence, 100)::numeric, 1)));
   end if;
   -- SOLAR-794: whether the page shows a battery (was the app's): the owner's or detection's
@@ -477,7 +478,8 @@ begin
       -- SOLAR-804: the app reads these, not its own rules
       'askOff', ask_off, 'gridOff', kind = 'outage', 'usesGrid', uses is distinct from false,
       'volt', case when kind <> 'off_grid' then volt end,
-      'exports', kind <> 'off_grid' and coalesce(c.tariff_export, 0) > 0),
+      -- SOLAR-884: Exported and Earned on the overview: the owner's switch (Settings), off by default
+      'exports', kind <> 'off_grid' and coalesce(c.show_export, false)),
     'battery', batt,
     -- whether the page shows a battery (hb above, SOLAR-794)
     'hasBattery', hb,
