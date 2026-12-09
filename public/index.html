@@ -247,7 +247,7 @@
   .acct { position: relative; }
   .acct-rail { border-top: 1px solid var(--line); margin-top: var(--sp-sm); padding-top: var(--sp-sm); }
   .acct-btn { position: relative; display: flex; align-items: center; gap: var(--sp-sm); width: 100%; padding: var(--sp-sm); border: none; background: none; border-radius: var(--r-md); text-align: left; color: var(--text); }
-  .acct-btn:hover, .acct-btn[aria-expanded="true"], .acct-btn[aria-current="page"] { background: rgba(var(--ink-rgb),0.05); }
+  .acct-btn[aria-expanded="true"], .acct-btn[aria-current="page"] { background: rgba(var(--ink-rgb),0.05); }
   .avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--avatar); color: var(--text);
     font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.02em; }
   .who { display: grid; min-width: 0; line-height: 1.25; }
@@ -330,7 +330,7 @@
   .plant { position: relative; min-width: 0; margin-left: calc(-1 * var(--sp-sm)); }
   .plant-btn { display: flex; align-items: center; gap: var(--sp-sm); max-width: 100%; padding: var(--sp-sm) var(--sp-sm); border: 1px solid transparent; border-radius: var(--r-md);
     background: none; color: var(--text); font-size: var(--fs-2xl); font-weight: 600; }
-  .plant-btn:not(.static):hover, .plant-btn[aria-expanded="true"] { background: var(--panel-2); border-color: var(--line-2); }
+  .plant-btn[aria-expanded="true"] { background: var(--panel-2); border-color: var(--line-2); }
   .plant-btn .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--muted); }
   .plant-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   /* the status line: the word never clips, what follows it shortens with "…" */
@@ -349,8 +349,25 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   /* the header's square buttons: Refresh and the bell share one box (SOLAR-248) */
   .refresh, .bell-btn { height: 38px; min-width: 38px; padding: 0; flex: none; border-radius: var(--r-md);
-    background: var(--panel); border: 1px solid var(--line-2); color: var(--text); transition: border-color var(--dur-fast) var(--ease-out); }
-  .refresh:hover:not(:disabled), .bell-btn:hover:not(:disabled), .bell-btn[aria-expanded="true"] { border-color: var(--muted); }
+    background: var(--panel); border: 1px solid var(--line-2); color: var(--text); }
+  .bell-btn[aria-expanded="true"] { border-color: var(--muted); }
+  /* header buttons (SOLAR-877): one soft shade under the mouse, darker while pressed. Touch
+     screens get no hover look (it stayed after a tap) and a small shrink while pressed. */
+  :is(.plant-btn, .refresh, .bell-btn, .acct-btn, .avatar) { transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  @media (hover: hover) {
+    .plant-btn:not(.static):hover { background: rgba(var(--ink-rgb),0.08); }
+    .refresh:hover:not(:disabled), .bell-btn:hover:not(:disabled) { background: rgba(var(--ink-rgb),0.10); }
+    .acct-btn:hover { background: rgba(var(--ink-rgb),0.05); }
+    .acct-head .acct-btn:hover .avatar { box-shadow: inset 0 0 0 40px rgba(var(--ink-rgb),0.10); }
+  }
+  .plant-btn:not(.static):active { background: rgba(var(--ink-rgb),0.14); }
+  .refresh:active:not(:disabled), .bell-btn:active:not(:disabled) { background: rgba(var(--ink-rgb),0.16); }
+  .acct-btn:active { background: rgba(var(--ink-rgb),0.10); }
+  .acct-head .acct-btn:active .avatar { box-shadow: inset 0 0 0 40px rgba(var(--ink-rgb),0.16); }
+  @media (hover: none) and (prefers-reduced-motion: no-preference) {
+    :is(.plant-btn:not(.static), .refresh:not(:disabled), .bell-btn:not(:disabled), .acct-head .acct-btn):active { transform: scale(.94); }
+  }
   .refresh:disabled, .bell-btn:disabled { opacity: .55; }
   .refresh { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-sm); font-size: var(--fs-md); font-weight: 500; }
   .refresh:disabled { cursor: progress; }
