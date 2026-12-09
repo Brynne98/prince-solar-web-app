@@ -645,10 +645,24 @@
   /* battery banner: status (left) + a few labelled stats (right) */
   .chart-card { display: flex; flex-direction: column; min-width: 0; }
   .hv-root { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-  /* five in a row from 1200 px (six for an exporting plant), four from 980 px, three below that, two per row on a phone */
-  .today-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-lg); }
-  /* one row from tablet width up: four columns left Saved alone on a second row (SOLAR-411) */
-  @media (min-width: 981px) { .today-strip { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
+  /* Overview tiles wrap by the room the section has, not the screen: a tile needs ~200 px
+     for "R12,345.67" or "▲ 10% vs last month" on one line (SOLAR-884). Seven tiles: 2 per row, then
+     3+3+1, then 4+3 (the section stops at ~1310 px, too narrow for 7 in a row). Six: 3+3, then one
+     row. A last tile alone on its row spans it. */
+  .overview-section { container-type: inline-size; }
+  .today-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-lg); }
+  .overview-section .today-strip > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  @container (min-width: 632px) {
+    .today-strip:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .today-strip:has(> :nth-child(5)):not(:has(> :nth-child(7))) > :last-child { grid-column: auto; }
+  }
+  @container (min-width: 848px) {
+    .today-strip:has(> :nth-child(7)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .today-strip:not(:has(> :nth-child(5))) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+    .overview-section .today-strip > :last-child:nth-child(odd) { grid-column: auto; }
+  }
+  @container (min-width: 1064px) { .today-strip:not(:has(> :nth-child(6))) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
+  @container (min-width: 1280px) { .today-strip:not(:has(> :nth-child(7))) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
   .overview-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-lg); margin-bottom: var(--sp-lg); flex-wrap: wrap; }
   .overview-head .section-title { margin-bottom: 0; }
   /* SOLAR-884 try-out, temporary: the 1 / 2 / 3 layouts */
@@ -1597,9 +1611,7 @@
     /* big-number rows stack; metric grids stay 2-up */
     .trio { grid-template-columns: 1fr; }
     .solar-stats, .field-row { grid-template-columns: 1fr 1fr; }
-    /* five overview tiles in a two-up grid orphan the last one; an odd last tile spans */
-    .today-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-sm); }
-    .today-strip > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .today-strip { gap: var(--sp-sm); }
     .mini-stat { padding: var(--sp-lg); }
     .solar-stats { gap: var(--sp-md); }
     .solar-stats .stat-tile { padding: var(--sp-lg); }
