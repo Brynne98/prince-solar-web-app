@@ -485,13 +485,11 @@ async function saveFlag(table, event, userId, kind, on) {
 const EMAIL_KINDS = ['weekly', 'monthly', 'yearly', 'grid', 'battery', 'panels', 'readings', 'brand', 'reminders'];
 const fetchEmailPrefs = (userId) => fetchFlags('email_prefs', EMAIL_KINDS, userId);
 const saveEmailPref = (userId, kind, on) => saveFlag('email_prefs', 'email_pref_change_done', userId, kind, on);
-// The alerts of the last 30 days, {pinned, items, unread} (0124, SOLAR-244).
-// The bell: the billing notices, and the last 30 days of alerts (api_alerts, SOLAR-411): a start and its "back" are two rows (0166, SOLAR-431). unread counts rows,
-// and the notices not yet seen (0173, SOLAR-465).
+// The bell's alerts, {items, unread, mark}: the last 30 days (api_alerts, SOLAR-411); a start and its
+// "back" are two rows (0166, SOLAR-431). unread counts rows. The billing notices come from the account state (acctNotices).
 async function fetchNotifications() {
-  const [n, a] = await Promise.all([must(sb.rpc('api_notifications')),
-    // the server's 30 days, the same as the mark's (SOLAR-867)
-    must(sb.rpc('api_alerts', { p_days: 30 }))]);
+  // the server's 30 days, the same as the mark's (SOLAR-867)
+  const a = await must(sb.rpc('api_alerts', { p_days: 30 }));
   // api_alerts sends each alert's facts; the words come from the text catalog, as the pop-up's
   // and the email's do (SOLAR-645, 0264).
   // a kind this app has no words for (one renamed after it loaded) is left out, not drawn without a day
@@ -503,8 +501,7 @@ async function fetchNotifications() {
   // be earlier (a grid cut found after a gap), so the list sorts by that (SOLAR-617).
   const items = worded.sort((x, y) => (y.at - x.at) || (y.id - x.id));
   // mark: the alerts' mark (api_alerts_mark, SOLAR-867) as api_alerts read it with these rows
-  return { pinned: n.pinned, items, mark: a.mark ?? null,
-    unread: items.filter(it => !it.read).length + n.pinned.filter(p => !p.read).length };
+  return { items, mark: a.mark ?? null, unread: items.filter(it => !it.read).length };
 }
 // The minute's ask (SOLAR-867): the lists only when the mark the minute's snapshot brought differs
 // from have, the mark of the lists on screen; else null (nothing changed). No snapshot or no mark
