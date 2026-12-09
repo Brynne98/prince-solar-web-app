@@ -12,7 +12,7 @@ AS $function$
   select exists (select 1 from msg.push_sends s where s.status = 'sending' and s.claimed_until < now() + interval '5 seconds')
   -- 2 and 5. a queued send whose device went, whose event expired, or that is due
       or exists (select 1 from msg.push_sends s join msg.outbox o on o.id = s.outbox_id
-                  where s.status = 'queued' and (s.sub_id is null or o.expires_at <= now() - interval '55 seconds'
+                  where s.status = 'queued' and (s.sub_id is null or o.expires_at + private.push_grace() <= now() + interval '5 seconds'
                                                    or s.not_before <= now() + interval '5 seconds'))
   -- 3. a row with nothing left open, to settle
       or exists (select 1 from msg.outbox o

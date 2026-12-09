@@ -17,14 +17,20 @@ begin
   begin
     perform public.billing_jobs('outbox_sweep');
   exception when others or query_canceled then
-    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'outbox_sweep_failed',
-                                                                         'sample', sqlerrm)));
+    begin   -- the note is best effort: its own lock wait must not stop the call
+      perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'outbox_sweep_failed',
+                                                                           'sample', sqlerrm)));
+    exception when others or query_canceled then raise warning 'notify-email: outbox_sweep_failed not noted: %', sqlerrm;
+    end;
   end;
   begin
     perform public.email_sweep();
   exception when others or query_canceled then
-    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'email_sweep_failed',
-                                                                         'sample', sqlerrm)));
+    begin   -- the note is best effort: its own lock wait must not stop the call
+      perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'email_sweep_failed',
+                                                                           'sample', sqlerrm)));
+    exception when others or query_canceled then raise warning 'notify-email: email_sweep_failed not noted: %', sqlerrm;
+    end;
   end;
   perform set_config('lock_timeout', v_lock, true);
 end $function$;

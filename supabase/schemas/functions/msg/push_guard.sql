@@ -5,7 +5,7 @@ CREATE OR REPLACE FUNCTION msg.push_guard(p_o msg.outbox)
  SET search_path TO ''
 AS $function$
   select case
-           when p_o.expires_at <= now() - interval '1 minute' then 'too old'   -- a run of slack, as msg_push_take
+           when p_o.expires_at <= now() then 'too old'
            when q.id is null then 'event gone'
            when msg.folded(q, 'push') is not null then msg.folded(q, 'push')
            -- A6: the reason may have turned since it was queued (plants.now)

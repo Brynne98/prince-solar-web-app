@@ -118,6 +118,16 @@ begin
     c = 'notify-email' and n = 2, format('calls %s, notes %s', c, n));
 end $$;
 
+-- the failure note is best effort: a note that fails too still leaves the call
+do $$
+declare c text;
+begin
+  create or replace function public.error_notes_add(p_notes jsonb) returns void language plpgsql as $f$
+  begin raise exception 'lock timeout' using errcode = 'lock_not_available'; end $f$;
+  c := pg_temp.job('notify-email');
+  perform pg_temp.ok('N9 sweep and its note both fail: notify-email still called', c = 'notify-email', c);
+end $$;
+
 -- the look reads the clock: the sweeps ran first in the same transaction and can take seconds
 do $$
 declare c text; o bigint;

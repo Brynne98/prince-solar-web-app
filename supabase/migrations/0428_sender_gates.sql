@@ -8,6 +8,20 @@
 --   function is called only when it gave an email, and takes the same pending one.
 begin;
 
+CREATE OR REPLACE FUNCTION private.push_grace()
+ RETURNS interval
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  -- SOLAR-869: how long past its event's expiry a pop-up retry may still go. notify-push runs only
+  -- when a look finds work, so a retry planned (msg_push_done) before the expiry but due a few
+  -- seconds after a look waits a run: one run, a minute. Retries only: a first send keeps the
+  -- expiry itself (msg.push_guard)
+  select interval '1 minute'
+$function$;
+revoke all on function private.push_grace() from public, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION private.push_due()
  RETURNS boolean
  LANGUAGE sql
@@ -22,7 +36,7 @@ AS $function$
   select exists (select 1 from msg.push_sends s where s.status = 'sending' and s.claimed_until < now() + interval '5 seconds')
   -- 2 and 5. a queued send whose device went, whose event expired, or that is due
       or exists (select 1 from msg.push_sends s join msg.outbox o on o.id = s.outbox_id
-                  where s.status = 'queued' and (s.sub_id is null or o.expires_at <= now() - interval '55 seconds'
+                  where s.status = 'queued' and (s.sub_id is null or o.expires_at + private.push_grace() <= now() + interval '5 seconds'
                                                    or s.not_before <= now() + interval '5 seconds'))
   -- 3. a row with nothing left open, to settle
       or exists (select 1 from msg.outbox o
@@ -72,14 +86,20 @@ begin
   begin
     perform public.billing_jobs('outbox_sweep');
   exception when others or query_canceled then
-    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'outbox_sweep_failed',
-                                                                         'sample', sqlerrm)));
+    begin   -- the note is best effort: its own lock wait must not stop the call
+      perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'outbox_sweep_failed',
+                                                                           'sample', sqlerrm)));
+    exception when others or query_canceled then raise warning 'notify-email: outbox_sweep_failed not noted: %', sqlerrm;
+    end;
   end;
   begin
     perform public.email_sweep();
   exception when others or query_canceled then
-    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'email_sweep_failed',
-                                                                         'sample', sqlerrm)));
+    begin   -- the note is best effort: its own lock wait must not stop the call
+      perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'email_sweep_failed',
+                                                                           'sample', sqlerrm)));
+    exception when others or query_canceled then raise warning 'notify-email: email_sweep_failed not noted: %', sqlerrm;
+    end;
   end;
   perform set_config('lock_timeout', v_lock, true);
 end $function$;
@@ -166,41 +186,9 @@ do $$ begin
   end if;
 end $$;
 
--- Pop-ups: the "too old" cut gets one run (a minute) of slack. With the gate a retry due a few
--- seconds after a look waits for the next run; one due within a minute of its event's expiry
--- would have failed "too old" there instead of going out.
-CREATE OR REPLACE FUNCTION msg.push_guard(p_o msg.outbox)
- RETURNS text
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-  select case
-           when p_o.expires_at <= now() - interval '1 minute' then 'too old'   -- a run of slack, as msg_push_take
-           when q.id is null then 'event gone'
-           when msg.folded(q, 'push') is not null then msg.folded(q, 'push')
-           -- A6: the reason may have turned since it was queued (plants.now)
-           when q.kind = 'logger_stale' and private.readings_said_elsewhere(q.plant_id) then 'said by another message'
-           when q.plant_id is not null
-                and not exists (select 1 from plants.user_plants pu where pu.user_id = q.user_id and pu.plant_id = q.plant_id)
-             then 'plant removed'
-           when q.plant_id is not null and not exists (
-                  select 1 from billing.seats se join billing.accounts ba on ba.id = se.account
-                   where ba.user_id = q.user_id and se.plant = q.plant_id and se.closed_at is null)
-             then 'plant not chosen'
-           -- needs_relink is queued just before the login is marked broken (trigger order on
-           -- sunsynk_accounts), so its plant is never read at send time: no live test for the login kinds
-           when q.plant_id is not null and q.kind not in ('needs_relink', 'relinked')
-                and not private.plant_live(q.user_id, q.plant_id) then 'plant not live'
-           when not private.push_wanted(q.user_id, private.email_switch(q.kind)) then 'switched off'
-           when q.pair_key is not null then
-             case msg.push_down_state(q.user_id, q.pair_key)
-               when 'wait' then 'wait' when 'dropped' then 'down had no pop-up' end
-         end
-    from (select 1) one
-    left join public.email_queue q on q.id = p_o.event_id
-$function$;
-
+-- Pop-ups: a retry gets one run (a minute, private.push_grace) past its event's expiry. With the
+-- gate a retry due a few seconds after a look waits for the next run; one due within a minute of
+-- the expiry would have failed "too old" there instead of going out. A first send keeps the expiry.
 CREATE OR REPLACE FUNCTION public.msg_push_take(p_limit integer DEFAULT 200)
  RETURNS TABLE(id bigint, claim uuid, event_id bigint, kind text, plant_id bigint, data jsonb, created numeric, tz text, plant_name text, plants integer, endpoint text, p256dh text, auth text)
  LANGUAGE plpgsql
@@ -217,14 +205,13 @@ begin
   update msg.push_sends s set status = 'queued', claim = null, claimed_until = null, updated_at = now()
    where s.status = 'sending' and s.claimed_until < now();
 
-  -- 2. sends whose device was removed, then sends past their event's expiry. The cut has one run
-  -- (a minute) of slack: the job calls only when work is due, so a retry due just after a look
-  -- waits for the next run (SOLAR-869)
+  -- 2. sends whose device was removed, then sends past their event's expiry and its grace for a
+  -- retry the gate held a run (private.push_grace, SOLAR-869)
   update msg.push_sends s set status = 'gone', last_error = 'device removed', updated_at = now()
    where s.status = 'queued' and s.sub_id is null;
   update msg.push_sends s set status = 'failed', last_error = 'too old', updated_at = now()
     from msg.outbox o
-   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at <= now() - interval '1 minute';
+   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at + private.push_grace() <= now();
 
   -- 3. settle rows with nothing left open
   perform msg.push_settle(array(
@@ -276,7 +263,7 @@ begin
            tries = s.tries + 1, updated_at = now()
      where s.id in (select s2.id from msg.push_sends s2
                       join msg.outbox o2 on o2.id = s2.outbox_id
-                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at > now() - interval '1 minute'
+                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at + private.push_grace() > now()
                        and s2.sub_id is not null
                      order by o2.lane = 'urgent' desc, s2.not_before, s2.id
                      limit p_limit

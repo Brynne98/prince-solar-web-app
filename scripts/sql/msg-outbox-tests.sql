@@ -228,6 +228,13 @@ begin
   s := pg_temp.send(q, d1);
   perform pg_temp.ok('D9 ... over a minute past the expiry: failed "too old"',
     s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
+  -- the grace is for retries only: a first send past its expiry is dropped
+  q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down3');
+  update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;
+  n := pg_temp.take();
+  perform pg_temp.ok('D9 ... a first send 30 s past its expiry: dropped "too old", not sent',
+    (pg_temp.ob(q)).status = 'dropped' and (pg_temp.ob(q)).drop_reason = 'too old' and pg_temp.taken(q) = '{}',
+    row_to_json(pg_temp.ob(q))::text);
 end $$;
 
 do $$
