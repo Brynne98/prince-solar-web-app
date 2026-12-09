@@ -336,7 +336,7 @@ if (import.meta.main) serve("job-check", async (req) => {
   if (denied) return denied;
   // SOLAR-871: the cron call asks for its start offset here (off second 0, where the reader's minute
   // starts), in the background run, so no database backend waits it out as pg_sleep(30) did
-  const { wait_s } = await req.json().catch(() => ({})) as { wait_s?: unknown };
+  const { wait_s } = (await req.json().catch(() => null) ?? {}) as { wait_s?: unknown };
   if (typeof wait_s === "number" && wait_s > 0) await new Promise((r) => setTimeout(r, Math.min(wait_s, 55) * 1000));
   // first and on its own, so a failing check never keeps the jobs off (0339)
   await rpc("jobs_renew").catch((e) => noteError("jobs_renew", e, { hourly: true }));
