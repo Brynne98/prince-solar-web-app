@@ -38,3 +38,29 @@ Deno.test({ name: "a statement timeout is noted for the capacity watch", sanitiz
     assertEquals(notes.filter((x) => x.kind === "statement_timeout").map((x) => x.n), [3]);
   } finally { await server.shutdown(); }
 } });
+
+// SOLAR-870 r3: a login whose save the statement timeout cut is noted once, as statement_timeout, not
+// also as account_failed_ours per plant (that would mail a second, E1 burst email)
+Deno.test({ name: "a timed-out login save is noted only as statement_timeout", sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const sent: unknown[] = [];
+  const server = Deno.serve({ port: 0, onListen: () => {} }, async (req) => {
+    const path = new URL(req.url).pathname;
+    if (path.endsWith("/rpc/error_notes_add")) { sent.push(await req.json()); return new Response("null"); }
+    if (path.endsWith("/rpc/account_mark")) return new Response("null", { headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ code: "57014", details: null, hint: null, message: "canceling statement due to statement timeout" }),
+      { status: 500, headers: { "content-type": "application/json" } });
+  });
+  try {
+    Deno.env.set("SUPABASE_URL", `http://127.0.0.1:${server.addr.port}`);
+    const { postgrest, useDb } = await import(`./db.ts?login_timeout_test`);
+    const { accountFailed } = await import(`./poller.ts`);
+    const { flushErrors } = await import(`./errors.ts`);
+    await flushErrors("poll"); sent.length = 0;
+    useDb(postgrest);
+    const e = await postgrest.rpc("poll_commit_v2", {}).catch((x: unknown) => x);
+    await accountFailed({ id: "a1", user_id: "u1" } as never, [{ plantId: 1 }, { plantId: 2 }, { plantId: 3 }], e);
+    await flushErrors("poll");
+    const kinds = sent.flatMap((b) => ((b as { p_notes?: { kind: string }[] }).p_notes ?? [])).map((x) => x.kind);
+    assertEquals(kinds, ["statement_timeout"]);
+  } finally { await server.shutdown(); }
+} });

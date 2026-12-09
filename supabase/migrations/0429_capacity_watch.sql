@@ -43,8 +43,10 @@ begin
      where j.jobname = 'plant-now' and r.start_time >= midnight and r.start_time < midnight + interval '1 minute'
        and r.end_time is not null
      order by r.start_time limit 1;
-    -- SOLAR-870: cron runs the statement timeout cut, from the same day's log
-    select coalesce(sum((x->>'timeouts')::int), 0) into cron_timeouts from jsonb_array_elements(jobs) x;
+    -- SOLAR-870: cron runs the statement timeout cut, from the log itself: a job disabled or removed
+    -- since still counts
+    select count(*) into cron_timeouts from cron.job_run_details r
+     where r.start_time > now() - interval '24 hours' and r.return_message ilike '%statement timeout%';
   end if;
   return jsonb_build_object(
     'calls', (select jsonb_build_object('day', y, 'calls', c.calls, 'inverters',
