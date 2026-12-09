@@ -33,7 +33,7 @@ begin
                              else left(coalesce(p.err, 'push service ' || p.code), 200) end,
            claim = null, claimed_until = null, updated_at = now()
       from plan p
-     where s.id = p.id
+     where s.id = p.id and s.claim = p_claim and s.status = 'sending'   -- not a send the take recovered meanwhile (SOLAR-869)
     returning s.outbox_id, s.sub_id, s.status)
   select array_agg(distinct u.outbox_id),
          array_agg(u.sub_id) filter (where u.status = 'sent'),

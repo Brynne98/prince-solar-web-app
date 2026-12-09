@@ -8,20 +8,6 @@
 --   function is called only when it gave an email, and takes the same pending one.
 begin;
 
-CREATE OR REPLACE FUNCTION private.push_grace(p_last_code integer)
- RETURNS interval
- LANGUAGE sql
- IMMUTABLE
- SET search_path TO ''
-AS $function$
-  -- SOLAR-869: how long past its event's expiry a pop-up send may still go. notify-push runs only
-  -- when a look finds work, so a retry planned (msg_push_done) before the expiry but due a few
-  -- seconds after a look waits a run: one run, a minute. Only a send with an answer on record
-  -- (last_code) is a retry; a first send, or one whose lease ran out unanswered, keeps the expiry
-  select case when p_last_code is null then interval '0' else interval '1 minute' end
-$function$;
-revoke all on function private.push_grace(integer) from public, anon, authenticated;
-
 CREATE OR REPLACE FUNCTION private.push_due()
  RETURNS boolean
  LANGUAGE sql
@@ -36,7 +22,7 @@ AS $function$
   select exists (select 1 from msg.push_sends s where s.status = 'sending' and s.claimed_until < now() + interval '5 seconds')
   -- 2 and 5. a queued send whose device went, whose event expired, or that is due
       or exists (select 1 from msg.push_sends s join msg.outbox o on o.id = s.outbox_id
-                  where s.status = 'queued' and (s.sub_id is null or o.expires_at + private.push_grace(s.last_code) <= now() + interval '5 seconds'
+                  where s.status = 'queued' and (s.sub_id is null or o.expires_at <= now() + interval '5 seconds'
                                                    or s.not_before <= now() + interval '5 seconds'))
   -- 3. a row with nothing left open, to settle
       or exists (select 1 from msg.outbox o
@@ -186,105 +172,54 @@ do $$ begin
   end if;
 end $$;
 
--- Pop-ups: a retry gets one run (a minute, private.push_grace) past its event's expiry. With the
--- gate a retry due a few seconds after a look waits for the next run; one due within a minute of
--- the expiry would have failed "too old" there instead of going out. A first send keeps the expiry.
-CREATE OR REPLACE FUNCTION public.msg_push_take(p_limit integer DEFAULT 200)
- RETURNS TABLE(id bigint, claim uuid, event_id bigint, kind text, plant_id bigint, data jsonb, created numeric, tz text, plant_name text, plants integer, endpoint text, p256dh text, auth text)
+-- Pop-ups: an answer that races the take's recovery of its lease (step 1) no longer overwrites
+-- the recovered send.
+CREATE OR REPLACE FUNCTION public.msg_push_done(p_claim uuid, p_results jsonb)
+ RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare
-  v_claim uuid := gen_random_uuid();
-  r msg.outbox;
-  v_why text;
-  v_n int;
+declare v_ids bigint[]; v_ok bigint[]; v_gone bigint[];
 begin
-  -- 1. a lease that ran out: the reply was lost or the worker died. It goes again, unless its
-  -- event has expired: an unanswered try gets no grace (private.push_grace, SOLAR-869)
-  update msg.push_sends s
-     set status = case when o.expires_at <= now() then 'failed' else 'queued' end,
-         last_error = case when o.expires_at <= now() then 'too old' else s.last_error end,
-         claim = null, claimed_until = null, updated_at = now()
-    from msg.outbox o
-   where o.id = s.outbox_id and s.status = 'sending' and s.claimed_until < now();
-
-  -- 2. sends whose device was removed, then sends past their event's expiry and its grace for a
-  -- retry the gate held a run (private.push_grace: retries only, SOLAR-869)
-  update msg.push_sends s set status = 'gone', last_error = 'device removed', updated_at = now()
-   where s.status = 'queued' and s.sub_id is null;
-  update msg.push_sends s set status = 'failed', last_error = 'too old', updated_at = now()
-    from msg.outbox o
-   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at + private.push_grace(s.last_code) <= now();
-
-  -- 3. settle rows with nothing left open
-  perform msg.push_settle(array(
-    select o.id from msg.outbox o
-     where o.channel = 'push' and o.status = 'queued' and o.claimed_until is not null
-       and not exists (select 1 from msg.push_sends s where s.outbox_id = o.id and s.status in ('queued', 'sending'))));
-
-  -- 4. new rows: guard, then one send per device
-  for r in
-    select o.* from msg.outbox o
-     where o.channel = 'push' and o.status = 'queued' and o.claimed_until is null and o.not_before <= now()
-       and msg.push_guard(o) is distinct from 'wait'           -- waiting rows never fill the take
-     order by o.lane = 'urgent' desc, o.not_before, o.id
-     limit p_limit
-     for update skip locked
-  loop
-    v_why := msg.push_guard(r);
-    if v_why = 'wait' then continue; end if;                  -- its "down" moved on since the select
-    if v_why is not null then
-      update msg.outbox o set status = 'dropped', drop_reason = v_why, done_at = now() where o.id = r.id;
-      continue;
-    end if;
-    insert into msg.push_sends (outbox_id, sub_id)
-    select r.id, ps.id
-      from public.push_subs ps
-      join public.email_queue q on q.id = r.event_id
-     where ps.user_id = r.user_id and ps.platform = 'web'
-       -- a "back" goes only to the devices that took its "down" through the outbox
-       and (q.pair_key is null
-            or not exists (select 1 from public.email_queue d
-                            where d.user_id = q.user_id and d.key = q.pair_key and d.push_skip = 'outbox')
-            or ps.id in (select s.sub_id from public.email_queue d
-                           join msg.outbox od on od.dedupe_key = d.id || ':push'
-                           join msg.push_sends s on s.outbox_id = od.id and s.status = 'sent'
-                          where d.user_id = q.user_id and d.key = q.pair_key));
-    get diagnostics v_n = row_count;
-    if v_n = 0 then
-      update msg.outbox o set status = 'dropped', drop_reason = 'no device', done_at = now() where o.id = r.id;
-    else
-      update msg.outbox o set claimed_until = o.expires_at, tries = o.tries + 1 where o.id = r.id;
-    end if;
-  end loop;
-
-  -- 5. lease due sends under one claim
-  return query
-  with leased as (
+  with res as (
+    select (e->>'id')::bigint id, coalesce((e->>'code')::int, 0) code, (e->>'retry_s')::int retry_s, e->>'error' err
+      from jsonb_array_elements(coalesce(p_results, '[]')) e),
+  plan as (
+    select s.id, r.code, r.err,
+           r.code = 0 or r.code = 429 or r.code >= 500 as again,
+           -- Retry-After 0 or past: still 5 s, or one pass would call the device in a loop
+           now() + make_interval(secs => greatest(coalesce(r.retry_s, least(30 * 2 ^ greatest(s.tries - 1, 0), 600)), 5)) as next_at,
+           o.expires_at
+      from res r
+      join msg.push_sends s on s.id = r.id and s.claim = p_claim and s.status = 'sending'
+      join msg.outbox o on o.id = s.outbox_id),
+  upd as (
     update msg.push_sends s
-       set status = 'sending', claim = v_claim, claimed_until = now() + interval '2 minutes',
-           tries = s.tries + 1, updated_at = now()
-     where s.id in (select s2.id from msg.push_sends s2
-                      join msg.outbox o2 on o2.id = s2.outbox_id
-                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at + private.push_grace(s2.last_code) > now()
-                       and s2.sub_id is not null
-                     order by o2.lane = 'urgent' desc, s2.not_before, s2.id
-                     limit p_limit
-                     for update of s2 skip locked)
-    returning s.id, s.outbox_id, s.sub_id)
-  select l.id, v_claim, q.id, q.kind, q.plant_id,
-         coalesce(q.data, '{}'::jsonb) || jsonb_build_object('brandName', plants.brand_name(q.plant_id, q.data->>'account', q.user_id)), extract(epoch from q.created_at),   -- SOLAR-731
-         public.plant_tz(q.plant_id), pu.plant_name,     -- 0264
-         (select count(*)::int from plants.user_plants n where n.user_id = q.user_id),
-         ps.endpoint, ps.p256dh, ps.auth
-    from leased l
-    join msg.outbox o on o.id = l.outbox_id
-    join public.email_queue q on q.id = o.event_id
-    join public.push_subs ps on ps.id = l.sub_id
-    left join plants.user_plants pu on pu.user_id = q.user_id and pu.plant_id = q.plant_id
-   order by l.id;
+       set status = case when p.code between 200 and 299 then 'sent'
+                         when p.code in (404, 410) then 'gone'
+                         when p.again and p.next_at < p.expires_at then 'queued'
+                         else 'failed' end,
+           not_before = case when p.again then p.next_at else s.not_before end,
+           sent_at = case when p.code between 200 and 299 then now() end,
+           n429 = s.n429 + (p.code = 429)::int,
+           last_code = p.code,
+           last_error = case when p.code between 200 and 299 then null
+                             when p.again and p.next_at >= p.expires_at then 'too old'
+                             else left(coalesce(p.err, 'push service ' || p.code), 200) end,
+           claim = null, claimed_until = null, updated_at = now()
+      from plan p
+     where s.id = p.id and s.claim = p_claim and s.status = 'sending'   -- not a send the take recovered meanwhile (SOLAR-869)
+    returning s.outbox_id, s.sub_id, s.status)
+  select array_agg(distinct u.outbox_id),
+         array_agg(u.sub_id) filter (where u.status = 'sent'),
+         array_agg(u.sub_id) filter (where u.status = 'gone')
+    into v_ids, v_ok, v_gone
+    from upd u;
+
+  update public.push_subs ps set last_ok_at = now() where ps.id = any (v_ok);
+  delete from public.push_subs ps where ps.id = any (v_gone);
+  perform msg.push_settle(v_ids);
 end $function$;
 
 commit;

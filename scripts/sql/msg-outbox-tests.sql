@@ -200,7 +200,8 @@ begin
 end $$;
 
 -- SOLAR-869: the job calls notify-push only when work is due, so a retry due a few seconds after
--- a look waits for the next run. One due within a minute of its event's expiry still goes out.
+-- a look waits for the next run. Same as before the gate: the every-minute call found it not yet
+-- due, and one whose event expired before the next run fails "too old" there. No grace past expiry.
 do $$
 declare u uuid := pg_temp.owner('d9', '{990065909}'); d1 bigint; q bigint; s msg.push_sends; n int;
 begin
@@ -215,10 +216,9 @@ begin
   update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;
   n := pg_temp.take();
   s := pg_temp.send(q, d1);
-  perform pg_temp.ok('D9 ... the next run sends it, not "too old"',
-    pg_temp.taken(q) = array[d1] and s.status = 'sending', row_to_json(s)::text);
-  perform pg_temp.done(q, 201);
-  -- past the minute of slack it is "too old"
+  perform pg_temp.ok('D9 ... the next run: failed "too old", as with the every-minute call',
+    pg_temp.taken(q) = '{}' and s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
+  -- long past the expiry: "too old"
   q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down2');
   n := pg_temp.take();
   perform pg_temp.done(q, 429, 10);
@@ -226,7 +226,7 @@ begin
   update msg.outbox set expires_at = now() - interval '61 seconds' where id = (pg_temp.ob(q)).id;
   n := pg_temp.take();
   s := pg_temp.send(q, d1);
-  perform pg_temp.ok('D9 ... over a minute past the expiry: failed "too old"',
+  perform pg_temp.ok('D9 ... a minute past the expiry: failed "too old"',
     s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
   -- a retry leased before the expiry whose lease ran out unanswered after it: no second try
   q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down5');
@@ -240,7 +240,7 @@ begin
   s := pg_temp.send(q, d1);
   perform pg_temp.ok('D9 ... a 429 retry whose lease ran out unanswered 30 s past expiry: failed "too old", not leased again',
     pg_temp.taken(q) = '{}' and s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
-  -- a first send made but not leased (the take's limit), its event now 30 s past expiry: no grace
+  -- a first send made but not leased (the take's limit), its event now 30 s past expiry
   q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down4');
   n := pg_temp.take();
   update msg.push_sends set status = 'queued', claim = null, claimed_until = null, tries = 0
@@ -250,7 +250,7 @@ begin
   s := pg_temp.send(q, d1);
   perform pg_temp.ok('D9 ... a first send never tried, 30 s past expiry: failed "too old", not leased',
     pg_temp.taken(q) = '{}' and s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
-  -- the grace is for retries only: a first send past its expiry is dropped
+  -- a first send past its expiry is dropped
   q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down3');
   update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;
   n := pg_temp.take();
