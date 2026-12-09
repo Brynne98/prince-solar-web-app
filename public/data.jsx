@@ -490,7 +490,8 @@ const saveEmailPref = (userId, kind, on) => saveFlag('email_prefs', 'email_pref_
 // and the notices not yet seen (0173, SOLAR-465).
 async function fetchNotifications() {
   const [n, a] = await Promise.all([must(sb.rpc('api_notifications')),
-    must(sb.rpc('api_alerts', { p_from: new Date(serverClock.now() - 30 * 86400000).toISOString() }))]);
+    // the server's 30 days, the same as the mark's (SOLAR-867)
+    must(sb.rpc('api_alerts'))]);
   // api_alerts sends each alert's facts; the words come from the text catalog, as the pop-up's
   // and the email's do (SOLAR-645, 0264).
   // a kind this app has no words for (one renamed after it loaded) is left out, not drawn without a day

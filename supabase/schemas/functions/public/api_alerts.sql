@@ -25,7 +25,8 @@ AS $function$
      where z.rn = 1),
   e as (
     select s.* from a s
-     where (p_from is null or s.created_at >= p_from)
+     -- no p_from: the bell's 30 days by the server's clock, as api_alerts_mark (SOLAR-867)
+     where s.created_at >= coalesce(p_from, now() - interval '30 days')
        and (p_switch is null or private.alert_group(s.kind) = p_switch)
        and (p_before is null or (s.created_at, s.id) < (p_before_ts, p_before))
        and (not p_unread or not s.is_read)

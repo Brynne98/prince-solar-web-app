@@ -157,7 +157,7 @@ export function createPlantStore(io, clock) {
       checkDay();
     });
     const [live, day, notifs, states] = await Promise.all([liveAsk, ask(w.day, io.day),
-      w.notifs ? ask(1, io.notifs) : ask(w.mark, () => (liveAsk || Promise.resolve({})).then(r => io.notifsMark(r.v, s.notifs?.mark))),
+      w.notifs ? ask(1, io.notifs) : ask(w.mark, () => (liveAsk || Promise.resolve({})).then(r => (my !== gen || mine !== life ? null : io.notifsMark(r.v, s.notifs?.mark)))),
       ask(w.states, io.states)]);
     if (w.spin) { const el = io.now() - t0; io.setTimeout(() => { if (mine === life) set({ busy: s.busy - 1 }); }, Math.ceil(el / 800) * 800 - el); }
     // the plant changed while it ran: none of it is this plant's, and the new plant's updates
