@@ -300,8 +300,10 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
 {
   const HOUR = 3600000, si = globalThis.setInterval; globalThis.setInterval = () => 0;
   const strings = (el) => (el == null || typeof el === 'boolean' ? '' : Array.isArray(el) ? el.map(strings).join('') : typeof el === 'object' ? strings(el.props?.children) : String(el));
-  // [what, device's lead, hours since the reading, as it reads]
-  for (const [name, lead, ago, want] of [['a clock 1 h early, read 35.5 h ago', HOUR, 35.5, '12:25'], ['a clock 1 h late, read 36.5 h ago', -HOUR, 36.5, '1 Dec, 11:25']]) {
+  // [what, device's lead, hours since the reading, as it reads]: the server's time is 23:55 on 2 Dec at the plant,
+  // so 23.5 h ago is 00:25 that day; a device 1 h late (already 3 Dec) must not call it yesterday (SOLAR-874)
+  for (const [name, lead, ago, want] of [['a clock 1 h late, read 23.5 h ago', -HOUR, 23.5, '00:25'],
+    ['a clock 1 h early, read 24.5 h ago', HOUR, 24.5, 'yesterday 23:25'], ['a clock 1 h late, read 48 h ago', -HOUR, 48, '30 Nov, 23:55']]) {
     const d = await device({ midnight: JHB, lead, zone: 'Pacific/Auckland', start: -5 * MIN });
     const last = new RealDate(JHB - 5 * MIN - ago * HOUR), base = d.store.get().snap;
     const snap = { ...base, lastReading: last, inverters: [], state: { ...base.state, status: 'offline', inverters: {}, battery: {}, figures: { days: [], since: '2026-09-01' } } };

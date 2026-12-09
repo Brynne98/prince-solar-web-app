@@ -5,9 +5,9 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
-import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
 import { dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
-import { plantTime, serverClock } from './plant-day.mjs';
+import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
@@ -30,10 +30,14 @@ function fmtAgo(d, now = serverClock.now(), tz = plantNow.tz) {
   if (h < 36) return h + 'h ago';
   return readAgo(d.getTime(), now, tz); // older than a day and a half: the date and time
 }
-// How long ago a reading was, the way the cards say it: the time, and the date once it is over a day and a half old.
+// When a reading was, the way the cards say it: the time today, "yesterday" and the time on the plant's
+// day before, the date and time before that (SOLAR-874; was a date only past 36 h, so 30 h ago read as today).
 // The server's time and the plant's zone, as everything that says when a reading was (SOLAR-769).
-const readAgo = (t, now = serverClock.now(), tz = plantNow.tz) => (now - t > 36 * 3600e3 && tz
-  ? plantTime(new Date(t), tz, { day: 'numeric', month: 'short' }) + ', ' : '') + fmtTime(new Date(t), tz);
+const readAgo = (t, now = serverClock.now(), tz = plantNow.tz) => {
+  const day = tz && plantDateStr(tz, new Date(t)), today = tz && plantDateStr(tz, new Date(now));
+  return (day === today ? '' : day === shiftDate(today, -1) ? 'yesterday '
+    : plantTime(new Date(t), tz, { day: 'numeric', month: 'short' }) + ', ') + fmtTime(new Date(t), tz);
+};
 function useNow(ms) {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), ms); return () => clearInterval(t); }, [ms]);
@@ -1293,7 +1297,7 @@ function BootShell() {
   const tab = savedTab(t => pageOk(TABS, t));
   return (
     <Frame tabs={TABS} tab={tab} busy account={{ user, plantCount: null, onSettings: () => {} }}
-      head={<><PlantMenu fallback="Connecting to SunSynk…" /><HeaderStatus idleWord="Connecting" /><NotifBell disabled /></>}>
+      head={<><PlantMenu fallback={<SkelLine w={140} h={16} />} /><HeaderStatus idleWord="Connecting" /><NotifBell disabled /></>}>
       {/* TabSkeleton is in tabs.js, which loads after sign-in (SOLAR-143) */}
       {!isSettings(tab) && tab !== 'system' && pages.TabSkeleton && <pages.TabSkeleton tab={tab} />}
     </Frame>
@@ -1820,7 +1824,7 @@ function App({ links }) {
       strip={<HeadStrip snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
         onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => openSettings('connection')} onPlants={() => openSettings('connection')} />}
       head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} />{bell}</>
-        : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
+        : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : <SkelLine w={140} h={16} />} />}
           <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
       <BillCards notices={cards} tab={tab} />
       <div className={'page' + (old ? ' old' : '')}>
