@@ -34,9 +34,11 @@ function fmtAgo(d, now = serverClock.now(), tz = plantNow.tz) {
 // day before, the date and time before that (SOLAR-874; was a date only past 36 h, so 30 h ago read as today).
 // The server's time and the plant's zone, as everything that says when a reading was (SOLAR-769).
 const readAgo = (t, now = serverClock.now(), tz = plantNow.tz) => {
-  const day = tz && plantDateStr(tz, new Date(t)), today = tz && plantDateStr(tz, new Date(now));
+  const time = fmtTime(new Date(t), tz);
+  if (time === '—') return time; // no zone, or one the browser can't read: a dash, never a day guessed in UTC
+  const day = plantDateStr(tz, new Date(t)), today = plantDateStr(tz, new Date(now));
   return (day === today ? '' : day === shiftDate(today, -1) ? 'yesterday '
-    : plantTime(new Date(t), tz, { day: 'numeric', month: 'short' }) + ', ') + fmtTime(new Date(t), tz);
+    : plantTime(new Date(t), tz, { day: 'numeric', month: 'short' }) + ', ') + time;
 };
 function useNow(ms) {
   const [, tick] = useState(0);
@@ -202,8 +204,11 @@ export function usePopover() {
 }
 export function MenuList({ className, label, children }) {
   const ref = useRef(null);
-  // focus lands on the picked row without the keyboard ring; an arrow key brings it back (SOLAR-874)
-  useEffect(() => { (ref.current.querySelector('[aria-checked="true"]') || ref.current.querySelector('button'))?.focus({ focusVisible: false }); }, []);
+  // focus lands on the picked row; its ring only when the menu was opened from the keyboard (SOLAR-874)
+  useEffect(() => {
+    const kb = !!document.activeElement?.matches?.(':focus-visible');
+    (ref.current.querySelector('[aria-checked="true"]') || ref.current.querySelector('button'))?.focus({ focusVisible: kb });
+  }, []);
   const keys = e => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     const items = [...ref.current.querySelectorAll('button:not(:disabled)')], i = items.indexOf(document.activeElement);
@@ -263,26 +268,37 @@ export function StatusPill({ id }) {
   );
 }
 
-// The plant on screen, left in the header; a menu once there is more than one. Each row
-// says how its plant is doing (StatusPill), asked again when the menu opens (SOLAR-182).
-// Grouped by SunSynk login (SOLAR-251): each login's email, then its plants. A locked
-// plant (SOLAR-537) has no readings to open; it reads Locked and opens Plants, where it is
-// added or the plan upgraded.
 // The plant last on screen in this browser, by name: the header shows it while the server can't be
 // reached, never an endless grey bar; none yet, the app's name (SOLAR-874). Sign-out clears it (auth.jsx).
+// Kept with the signed-in user's id, so another account opened here never shows it.
 const NAME_KEY = 'ps.plantName';
-const lastPlantName = () => { try { return localStorage.getItem(NAME_KEY) || 'Prince Solar Hub'; } catch (e) { return 'Prince Solar Hub'; } };
-// true once `waiting` has held for ms: the first answer is that late, so say so (SOLAR-874)
-function useSlow(waiting, ms = 10000) {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => { setSlow(false); if (!waiting) return; const t = setTimeout(() => setSlow(true), ms); return () => clearTimeout(t); }, [waiting, ms]);
-  return slow;
+const sessionUid = () => { try { return JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) { return null; } };
+const savePlantName = (name) => { try { localStorage.setItem(NAME_KEY, JSON.stringify({ u: sessionUid(), n: name })); } catch (e) {} };
+const lastPlantName = () => {
+  try { const v = JSON.parse(localStorage.getItem(NAME_KEY)); if (v && v.u && v.u === sessionUid() && v.n) return v.n; } catch (e) {}
+  return 'Prince Solar Hub';
+};
+// True once a wait has lasted 10 s: the first answer is that late, so the header says so (SOLAR-874).
+// since: when the wait began (the page's start for the first load, so App picks up where BootShell
+// left off); none, from when `waiting` turned true.
+const BOOT_AT = Date.now();
+function useSlow(waiting, since) {
+  const from = useRef(null), [, tick] = useState(0);
+  if (!waiting) from.current = null; else if (from.current == null) from.current = since ?? Date.now();
+  const left = waiting ? from.current + 10000 - Date.now() : 1;
+  useEffect(() => { if (!waiting || left <= 0) return; const t = setTimeout(() => tick(n => n + 1), left); return () => clearTimeout(t); }, [waiting, left <= 0]);
+  return waiting && left <= 0;
 }
+// The plant on screen, left in the header; a menu once there is more than one. Each row
+// says how its plant is doing (StatusPill), asked again when the menu opens (SOLAR-182).
+// Each plant with its SunSynk login in grey under its name (SOLAR-874; a heading per login before, SOLAR-251). A locked
+// plant (SOLAR-537) has no readings to open; it reads Locked and opens Plants, where it is
+// added or the plan upgraded.
 function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onManage, deleting = [] }) {
   const plants = me?.plants || [];
   const current = plants.find(p => p.id === plantId);
   const name = current ? plantLabel(current) : (fallback || '');
-  useEffect(() => { if (current) try { localStorage.setItem(NAME_KEY, plantLabel(current)); } catch (e) {} }, [current && plantLabel(current)]);
+  useEffect(() => { if (current) savePlantName(plantLabel(current)); }, [current && plantLabel(current)]);
   const [open, setOpen, ref] = usePopover();
   useEffect(() => { if (open) store.request('states'); }, [open]);
   // Each plant once, under the first login that brings it.
@@ -304,7 +320,8 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
       </button>
       {open && (
         <MenuList className="plant-menu" label="Plants">
-          {/* each plant with its login in grey under its name, like Google Home's homes (SOLAR-874; was a heading per login) */}
+          {/* the plants, one choice among them; Manage plants after, outside the group (SOLAR-874) */}
+          <div role="group" aria-label="Plants">
           {(groups.length ? groups : [{ login: null, plants: plants.map(p => ({ plant_id: p.id })) }]).map(g => (
             <React.Fragment key={g.login || ''}>
               {g.plants.map(row => {
@@ -328,6 +345,7 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
               })}
             </React.Fragment>
           ))}
+          </div>
           {onManage && <button type="button" role="menuitem" className="pm-manage" onClick={() => { setOpen(false); onManage(); }}>
             <Icon id="settings" /><span className="nm">Manage plants</span></button>}
         </MenuList>
@@ -1302,9 +1320,10 @@ export { SaveToast };
 
 // Shown while the session and the SunSynk link are still being checked, before App
 // mounts. Same frame as App's own not-yet-loaded gate, so the hand-over does not flash.
+let firstLoad = true; // no plant answer yet since the page opened
 function BootShell() {
   const user = useUser();
-  const slow = useSlow(true);
+  const slow = useSlow(true, BOOT_AT);
   // No remembered tab means this browser hasn't shown this account a dashboard since the
   // last sign-out: most likely a new account on its way to Connect SunSynk. A skeleton
   // would flash a dashboard it will never get, so show the empty sign-in backdrop.
@@ -1567,7 +1586,8 @@ function App({ links }) {
   // api_me failed: no plant to ask for
   const [meErr, setMeErr] = useState(null);
   // nothing yet after 10 s reads as no connection, not an endless grey bar (SOLAR-874)
-  const slow = useSlow(!rawSnap && !ds.err && !meErr);
+  const slow = useSlow(!rawSnap && !ds.err && !meErr, firstLoad ? BOOT_AT : null);
+  if (rawSnap) firstLoad = false;
   const err = ds.err || meErr;
   const [tab, setTab] = useState(() => savedTab(t => pageOk(TABS, t)));
   // the working logins a plant is read through

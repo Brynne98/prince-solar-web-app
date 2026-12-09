@@ -328,6 +328,7 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     app.setCurrentPlant(900002, 'ZAR', null);
     eq('no zone at all: a dash, not the device\'s time', [app.fmtTime(new RealDate(JHB)), app.readAgo(JHB - 40 * HOUR, JHB), app.fmtPlantTime(new RealDate(JHB), 'Not/AZone')], ['—', '—', '—']);
     eq('... and no hour', String(app.plantHour(undefined, new RealDate(JHB))), 'NaN');
+    eq('a zone the browser can\'t read: a dash, not "yesterday —" (SOLAR-874)', app.readAgo(JHB - 30 * HOUR, JHB, 'Not/AZone'), '—');
     // another plant's reading in the plant menu, at that plant
     app.setCurrentPlant(900001, 'ZAR', 'Africa/Johannesburg');
     d.store.edit({ states: { at: JHB, 7: { id: 7, state: { status: 'delayed', tz: 'Australia/Perth', lastTs: (JHB - 20 * MIN) / 1000, total: 1 } } } });

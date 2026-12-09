@@ -24,7 +24,11 @@ export const serverClock = createServerClock(() => Date.now());
 // YYYY-MM-DD at the plant; UTC's when its zone isn't known, never the device's (the screens show no
 // date then: dayKnown, data.jsx).
 export function plantDateStr(tz, d = new Date()) {
-  const f = (timeZone) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  // from the parts, not en-CA's string: some browsers' en-CA gives 12/07/2026, not 2026-12-07 (SOLAR-874)
+  const f = (timeZone) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d).map(x => [x.type, x.value]));
+    return p.year + '-' + p.month + '-' + p.day;
+  };
   try { return f(tz || 'UTC'); } catch (e) { return f('UTC'); }
 }
 // The plant's day at server time `at` (epoch ms), from the server's answer { day, nextMidnight, tz }:

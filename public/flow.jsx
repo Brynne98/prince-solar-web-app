@@ -346,7 +346,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   if (waiting) narrative = null;
   else if (silentSince) narrative = wall ? <>No readings since {silentSince}.</> : null;
   // Stale (SOLAR-386): the last figures stay (the page greys them); the header says since when.
-  else if (pausedSince) narrative = wall ? <>Last reading at {pausedSince}.</> : null;
+  else if (pausedSince) narrative = wall ? <>Last reading {pausedSince}.</> : null;
   else if (gridOff) {
     const timeLeft = battRow.k === 'Empty in' ? battRow.v : null;
     // The header's Grid off tag says it; fullscreen covers the header (SOLAR-91).
