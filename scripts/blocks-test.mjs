@@ -78,7 +78,8 @@
 //  62. ... off grid, the inverter's stored block 300 s of home only, this build reads it 120 s, a summed block of two
 //      minutes of solar: a refill of five minutes of solar takes the summed block to five, not deleted
 //  63. SOLAR-887: the feed's scale slots (public.q_day_agg): 'poller' the slots read live; 'history' also those
-//      from the brand's history alone, not one with a rest block (the feed's own) or one an inverter misses
+//      from the brand's history alone, not one with a plant block (the feed's rest or summed minutes) or one an
+//      inverter misses
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -937,20 +938,22 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
 }
 
 // 63. two inverters: 10:00 history only (both), 10:05 read live (both), 10:10 history with a rest block,
-// 10:15 history of one inverter only
+// 10:15 history of one inverter only, 10:20 history of both and a summed block before (not rest)
 {
   const Q = P + 66;
-  must(sql(`select plants.spans_seen(${Q}, sn, ${H}, ${H + 900}) from unnest(array['b790s66a', 'b790s66b']) sn;
+  must(sql(`select plants.spans_seen(${Q}, sn, ${H}, ${H + 1200}) from unnest(array['b790s66a', 'b790s66b']) sn;
     insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s, rest) values
       (${Q}, ${H}, 'b790s66a', 300, 0, 50, 0, 0, false), (${Q}, ${H}, 'b790s66b', 300, 0, 50, 0, 0, false),
       (${Q}, ${H + 300}, 'b790s66a', 300, 300, 50, 0, 0, false), (${Q}, ${H + 300}, 'b790s66b', 300, 300, 50, 0, 0, false),
       (${Q}, ${H + 600}, 'b790s66a', 300, 0, 50, 0, 0, false), (${Q}, ${H + 600}, 'b790s66b', 240, 0, 40, 0, 0, false),
       (${Q}, ${H + 600}, '', 60, 0, 10, 0, 0, true),
-      (${Q}, ${H + 900}, 'b790s66a', 300, 0, 50, 0, 0, false)`), 'stored');
+      (${Q}, ${H + 900}, 'b790s66a', 300, 0, 50, 0, 0, false),
+      (${Q}, ${H + 1200}, 'b790s66a', 240, 0, 40, 0, 0, false), (${Q}, ${H + 1200}, 'b790s66b', 240, 0, 40, 0, 0, false),
+      (${Q}, ${H + 1200}, '', 300, 0, 100, 0, 0, false)`), 'stored');
   const hm = (src) => must(sql(`select coalesce(string_agg(hm, ' ' order by hm), '') from public.q_day_agg(${Q}, '${DAY}', ${src})`), 'q_day_agg');
   const got = [hm(`'poller'`), hm(`'history'`), hm('null')];
-  check(got[0] === '12:05' && got[1] === '12:00 12:05' && got[2] === '12:00 12:05 12:10 12:15',
-    "63. the feed's scale slots: live only; history without the rest block or the missing inverter; all", got);
+  check(got[0] === '12:05' && got[1] === '12:00 12:05' && got[2] === '12:00 12:05 12:10 12:15 12:20',
+    "63. the feed's scale slots: live only; history without a plant block or a missing inverter; all", got);
 }
 
 clean();

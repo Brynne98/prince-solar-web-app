@@ -41,24 +41,30 @@ Deno.test("dayBefore is the calendar day, across month, year and a clock change"
 // SOLAR-887: an offline plant's recent days (no live slots, no recent live day) were given up
 const one = (pv: number) => ({ pv, load: 1, batt: 1, grid: 1 });
 const byLen = (a: number[]) => one(a.length);
+const pv = (x: unknown) => (x as { pv?: number } | null)?.pv;
 Deno.test("SOLAR-887 the day's own live slots come first", async () => {
   const asked: string[] = [];
   const s = await dayScale(async () => rows(40), async () => { asked.push("recent"); return one(7); },
     async () => { asked.push("history"); return rows(100); }, byLen);
-  eq(s?.pv, 40, "live"); eq(asked, [], "nothing else read");
+  eq(pv(s), 40, "live"); eq(asked, [], "nothing else read");
 });
 
 Deno.test("SOLAR-887 thin day: a recent live day before the day's history", async () => {
   const s = await dayScale(async () => rows(10), async () => one(7), async () => rows(100), byLen);
-  eq(s?.pv, 7, "recent");
+  eq(pv(s), 7, "recent");
 });
 
 Deno.test("SOLAR-887 no live anywhere: the day's own history slots (36 or more)", async () => {
-  eq((await dayScale(async () => [], async () => null, async () => rows(132), byLen))?.pv, 132, "history");
-  eq((await dayScale(async () => null, async () => null, async () => rows(36), byLen))?.pv, 36, "36 is enough");
+  eq(pv(await dayScale(async () => [], async () => null, async () => rows(132), byLen)), 132, "history");
+  eq(pv(await dayScale(async () => null, async () => null, async () => rows(36), byLen)), 36, "36 is enough");
 });
 
 Deno.test("SOLAR-887 no live and thin history: null (the step ends ok with a note)", async () => {
   eq(await dayScale(async () => [], async () => null, async () => rows(35), byLen), null, "35 history slots");
   eq(await dayScale(async () => null, async () => null, async () => null, byLen), null, "none");
+});
+
+Deno.test("SOLAR-887 the recent day's call failed: the day's history, else tried again", async () => {
+  eq((await dayScale(async () => [], async () => "failed", async () => rows(40), byLen)) , one(40), "history");
+  eq(await dayScale(async () => [], async () => "failed", async () => rows(10), byLen), "failed", "tried again");
 });

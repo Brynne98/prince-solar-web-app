@@ -28,7 +28,7 @@ const plantSns = async (plant: number) =>
  * thin, a failed call or sign-in, an empty feed. No feed minutes are banked unscaled (dayScale).
  */
 const scaleCache = new Map<number, FeedScale>();
-async function currentFeedScale(s: Step): Promise<FeedScale | null> {
+async function currentFeedScale(s: Step): Promise<FeedScale | null | "failed"> {
   const hit = scaleCache.get(s.plant);
   if (hit) return hit;
   try {
@@ -47,7 +47,7 @@ async function currentFeedScale(s: Step): Promise<FeedScale | null> {
     // a 429 is the login's: the step ends throttled
     if (stopsStep(e)) throw e;
     noteError("feed_scale_failed", e, { plant: s.plant, hourly: true });
-    return null;
+    return "failed";
   }
 }
 
@@ -57,20 +57,22 @@ export const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`
 /**
  * The plant feed's scale for a day: its own slots read live (36: 3 hours of the day), else a recent
  * day's (currentFeedScale), else its own slots from the brand's history (36, every inverter; a day not
- * read live, SOLAR-887). Null when none of them gives one.
+ * read live, SOLAR-887). Null when none of them gives one; "failed" when the recent day's call failed
+ * and the day's history gives none (the step is tried again).
  */
 export async function dayScale<A>(
   live: () => Promise<A[] | null>,
-  recent: () => Promise<FeedScale | null>,
+  recent: () => Promise<FeedScale | null | "failed">,
   history: () => Promise<A[] | null>,
   scaleOf: (agg: A[]) => FeedScale,
-): Promise<FeedScale | null> {
+): Promise<FeedScale | null | "failed"> {
   const ours = await live();
   if ((ours?.length ?? 0) >= 36) return scaleOf(ours!);
   const got = await recent();
-  if (got) return got;
+  if (got && got !== "failed") return got;
   const hist = await history();
-  return (hist?.length ?? 0) >= 36 ? scaleOf(hist!) : null;
+  if ((hist?.length ?? 0) >= 36) return scaleOf(hist!);
+  return got === "failed" ? "failed" : null;
 }
 
 /** The first of `days` with over 5 of our rows and a feed gives the scale; null when none does. */
@@ -156,6 +158,7 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
   const slots = (source: string) => rpc("q_day_agg", { p_plant: s.plant, p_day: s.day, p_source: source });
   const scale = await dayScale(() => slots("poller"), () => currentFeedScale(s), () => slots("history"),
     (ours) => H(s).feedScale(feed, H(s).bucketsOf(ours)));
+  if (scale === "failed") return { result: "failed", note: "the recent feed could not be read to scale this day's" };
   // nothing to scale by (SOLAR-887): the gaps stay empty and the day ends ok, not given up
   if (!scale) return failed > 0 ? { result: "failed", note: unbanked } : { result: "ok", note: `${gaps.length} minutes not filled: no live or history slots to scale the plant feed` };
   const rows: Record<string, number | null>[] = [];
