@@ -199,6 +199,37 @@ begin
   perform pg_temp.ok('D7 ... no device took it: outbox row failed', o.status = 'failed', row_to_json(o)::text);
 end $$;
 
+-- SOLAR-869: the job calls notify-push only when work is due, so a retry due a few seconds after
+-- a look waits for the next run. One due within a minute of its event's expiry still goes out.
+do $$
+declare u uuid := pg_temp.owner('d9', '{990065909}'); d1 bigint; q bigint; s msg.push_sends; n int;
+begin
+  d1 := pg_temp.dev(u, 'd9a');
+  q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down');
+  n := pg_temp.take();
+  perform pg_temp.done(q, 429, 10);
+  update msg.outbox set expires_at = now() + interval '30 seconds' where id = (pg_temp.ob(q)).id;
+  perform pg_temp.ok('D9 retry due 10 s after the look, expiry 30 s: the gate waits', not private.push_due());
+  -- the next run, a minute on: the retry was due 50 s ago, the expiry 30 s ago
+  update msg.push_sends set not_before = now() - interval '50 seconds' where id = (pg_temp.send(q, d1)).id;
+  update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;
+  n := pg_temp.take();
+  s := pg_temp.send(q, d1);
+  perform pg_temp.ok('D9 ... the next run sends it, not "too old"',
+    pg_temp.taken(q) = array[d1] and s.status = 'sending', row_to_json(s)::text);
+  perform pg_temp.done(q, 201);
+  -- past the minute of slack it is "too old"
+  q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down2');
+  n := pg_temp.take();
+  perform pg_temp.done(q, 429, 10);
+  update msg.push_sends set not_before = now() - interval '2 minutes' where id = (pg_temp.send(q, d1)).id;
+  update msg.outbox set expires_at = now() - interval '61 seconds' where id = (pg_temp.ob(q)).id;
+  n := pg_temp.take();
+  s := pg_temp.send(q, d1);
+  perform pg_temp.ok('D9 ... over a minute past the expiry: failed "too old"',
+    s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
+end $$;
+
 do $$
 declare u uuid := pg_temp.owner('d8', '{990065905}'); d1 bigint; q bigint; n int; s msg.push_sends;
 begin

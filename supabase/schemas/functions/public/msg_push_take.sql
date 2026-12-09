@@ -14,12 +14,14 @@ begin
   update msg.push_sends s set status = 'queued', claim = null, claimed_until = null, updated_at = now()
    where s.status = 'sending' and s.claimed_until < now();
 
-  -- 2. sends whose device was removed, then sends past their event's expiry
+  -- 2. sends whose device was removed, then sends past their event's expiry. The cut has one run
+  -- (a minute) of slack: the job calls only when work is due, so a retry due just after a look
+  -- waits for the next run (SOLAR-869)
   update msg.push_sends s set status = 'gone', last_error = 'device removed', updated_at = now()
    where s.status = 'queued' and s.sub_id is null;
   update msg.push_sends s set status = 'failed', last_error = 'too old', updated_at = now()
     from msg.outbox o
-   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at <= now();
+   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at <= now() - interval '1 minute';
 
   -- 3. settle rows with nothing left open
   perform msg.push_settle(array(
@@ -71,7 +73,7 @@ begin
            tries = s.tries + 1, updated_at = now()
      where s.id in (select s2.id from msg.push_sends s2
                       join msg.outbox o2 on o2.id = s2.outbox_id
-                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at > now()
+                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at > now() - interval '1 minute'
                        and s2.sub_id is not null
                      order by o2.lane = 'urgent' desc, s2.not_before, s2.id
                      limit p_limit
