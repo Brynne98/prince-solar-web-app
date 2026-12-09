@@ -1,5 +1,5 @@
 // deno test -A --node-modules-dir=none history/scale_test.ts (SOLAR-845)
-import { dayBefore, recentScale } from "./day.ts";
+import { dayBefore, dayScale, recentScale } from "./day.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`); };
 const rows = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -36,4 +36,29 @@ Deno.test("dayBefore is the calendar day, across month, year and a clock change"
   eq(dayBefore("2026-12-01"), "2026-11-30", "month");
   eq(dayBefore("2027-01-01"), "2026-12-31", "year");
   eq(dayBefore("2026-03-30"), "2026-03-29", "the day after Europe's spring change");
+});
+
+// SOLAR-887: an offline plant's recent days (no live slots, no recent live day) were given up
+const one = (pv: number) => ({ pv, load: 1, batt: 1, grid: 1 });
+const byLen = (a: number[]) => one(a.length);
+Deno.test("SOLAR-887 the day's own live slots come first", async () => {
+  const asked: string[] = [];
+  const s = await dayScale(async () => rows(40), async () => { asked.push("recent"); return one(7); },
+    async () => { asked.push("history"); return rows(100); }, byLen);
+  eq(s?.pv, 40, "live"); eq(asked, [], "nothing else read");
+});
+
+Deno.test("SOLAR-887 thin day: a recent live day before the day's history", async () => {
+  const s = await dayScale(async () => rows(10), async () => one(7), async () => rows(100), byLen);
+  eq(s?.pv, 7, "recent");
+});
+
+Deno.test("SOLAR-887 no live anywhere: the day's own history slots (36 or more)", async () => {
+  eq((await dayScale(async () => [], async () => null, async () => rows(132), byLen))?.pv, 132, "history");
+  eq((await dayScale(async () => null, async () => null, async () => rows(36), byLen))?.pv, 36, "36 is enough");
+});
+
+Deno.test("SOLAR-887 no live and thin history: null (the step ends ok with a note)", async () => {
+  eq(await dayScale(async () => [], async () => null, async () => rows(35), byLen), null, "35 history slots");
+  eq(await dayScale(async () => null, async () => null, async () => null, byLen), null, "none");
 });

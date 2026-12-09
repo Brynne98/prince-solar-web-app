@@ -5,7 +5,7 @@
 //     them (history.build_day, plants.blocks_build);
 //   * for a day the plant feed still holds, the feed's minutes for the 5-minute slots no block covers
 //     (history.missing), calibrated against that day's own slots read live (thin days borrow a recent
-//     day's scale), banked in plants.feed_minute and made into blocks (SOLAR-790 plan 3b). The last 10
+//     day's scale, then their own brand-history slots: SOLAR-887), banked in plants.feed_minute and made into blocks (SOLAR-790 plan 3b). The last 10
 //     minutes are the reader's.
 // It runs when the day has a slot no block covers, a hole in an inverter's blocks, or lacks its
 // temperatures.
@@ -25,8 +25,7 @@ const plantSns = async (plant: number) =>
  * A recent feed scale for a plant, for days with too little of our own data to calibrate against.
  * Today's, or yesterday's while today is still thin (under 6 rows: just after midnight, when the
  * 22:06 UTC check runs; SOLAR-845). Cached only when it is today's. Null when it cannot be: both days
- * thin, a failed call or sign-in, an empty feed. No feed minutes are banked unscaled; the step fails
- * and is tried again (the 6-hourly check queues the day again later).
+ * thin, a failed call or sign-in, an empty feed. No feed minutes are banked unscaled (dayScale).
  */
 const scaleCache = new Map<number, FeedScale>();
 async function currentFeedScale(s: Step): Promise<FeedScale | null> {
@@ -54,6 +53,25 @@ async function currentFeedScale(s: Step): Promise<FeedScale | null> {
 
 /** The calendar day before a YYYY-MM-DD (no clock arithmetic, so a clock change cannot skip it). */
 export const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+
+/**
+ * The plant feed's scale for a day: its own slots read live (36: 3 hours of the day), else a recent
+ * day's (currentFeedScale), else its own slots from the brand's history (36, every inverter; a day not
+ * read live, SOLAR-887). Null when none of them gives one.
+ */
+export async function dayScale<A>(
+  live: () => Promise<A[] | null>,
+  recent: () => Promise<FeedScale | null>,
+  history: () => Promise<A[] | null>,
+  scaleOf: (agg: A[]) => FeedScale,
+): Promise<FeedScale | null> {
+  const ours = await live();
+  if ((ours?.length ?? 0) >= 36) return scaleOf(ours!);
+  const got = await recent();
+  if (got) return got;
+  const hist = await history();
+  return (hist?.length ?? 0) >= 36 ? scaleOf(hist!) : null;
+}
 
 /** The first of `days` with over 5 of our rows and a feed gives the scale; null when none does. */
 export async function recentScale<F, A>(
@@ -135,10 +153,11 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
   // 2. the plant feed for what is left
   const feed = await H(s).plantDay(s.login, s.vendor_plant_id, s.day!);
   if (!feed) return failed > 0 ? { result: "failed", note: "cloud no longer has this day" } : { result: "ok" };
-  const ours = await rpc("q_day_agg", { p_plant: s.plant, p_day: s.day, p_source: "poller" });
-  // (36 slots read live: 3 hours of the day)
-  const scale = (ours?.length ?? 0) >= 36 ? H(s).feedScale(feed, H(s).bucketsOf(ours)) : await currentFeedScale(s);
-  if (!scale) return { result: "failed", note: "today's feed could not be read to scale this day's" };
+  const slots = (source: string) => rpc("q_day_agg", { p_plant: s.plant, p_day: s.day, p_source: source });
+  const scale = await dayScale(() => slots("poller"), () => currentFeedScale(s), () => slots("history"),
+    (ours) => H(s).feedScale(feed, H(s).bucketsOf(ours)));
+  // nothing to scale by (SOLAR-887): the gaps stay empty and the day ends ok, not given up
+  if (!scale) return failed > 0 ? { result: "failed", note: unbanked } : { result: "ok", note: `${gaps.length} minutes not filled: no live or history slots to scale the plant feed` };
   const rows: Record<string, number | null>[] = [];
   for (const ts of gaps) {
     // the feed's buckets are wall-clock five minutes (H20)

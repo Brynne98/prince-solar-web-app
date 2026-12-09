@@ -8,6 +8,8 @@ AS $function$
   -- the history day step scales the plant feed against them. p_source 'poller': only the slots read
   -- live (in part), not those of the brand's history alone, and only those where every inverter the
   -- plant has (plants.block_inverters) has a block: one inverter alone would scale the feed down.
+  -- p_source 'history': the same, read live or not, without a rest block (the plant feed's own share,
+  -- SOLAR-811): for a day not read live (SOLAR-887).
   -- The plant's day: 23 h at a clock change; a 25 h day keeps its first 24 (SOLAR-794)
   with z as (select plants.tz(p_plant) as tz),
   b as (select z.tz, x.lo, least(public.day_start_epoch_tz(p_day + 1, z.tz), x.lo + 86400) as hi
@@ -16,8 +18,9 @@ AS $function$
          round(s.pv_w::numeric), round(s.load_w::numeric), round(s.batt_w::numeric),
          round(s.grid_w::numeric), round(s.soc::numeric)
     from b, plants.block_slots(p_plant, b.lo, b.hi) s
-   where p_source is distinct from 'poller'
-      or (not s.est
+   where p_source is null or p_source not in ('poller', 'history')
+      or ((case when p_source = 'poller' then not s.est
+                else not exists (select 1 from plants.inverter_5m r where r.plant_id = p_plant and r.ts = s.ts and r.rest) end)
           and not exists (select 1 from plants.block_inverters(p_plant, s.ts, s.ts + 300) i
                            where not exists (select 1 from plants.inverter_5m k
                                               where k.plant_id = p_plant and k.ts = s.ts and k.sn = i.sn and k.covered_s > 0)))
