@@ -1062,11 +1062,11 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
   const toggle = () => { if (!open) setCur(null); setOpen(o => !o); };
   const pick = (id) => { if (open && id === stepId) setOpen(false); else { setCur(id); setOpen(true); } };
   const panel = (
-    <div className="fs-panel" role="dialog" aria-label={S.title}>
+    <div className="fs-panel" role={variant === 'phone' ? undefined : 'dialog'} aria-label={S.title}>
       <div className="fs-top">
         {at > 0 && <button type="button" className="fs-back" onClick={() => go(ids[at - 1])}><Icon id="back" />Back</button>}
         <span className="fs-lbl">Step {at + 1} of {n}</span>
-        <button type="button" className="fs-x" aria-label="Close" onClick={() => setOpen(false)}><Icon id="close" /></button>
+        {variant !== 'phone' && <button type="button" className="fs-x" aria-label="Close" onClick={() => setOpen(false)}><Icon id="close" /></button>}
       </div>
       <div className="fs-bars">
         {fs.steps.map((s, i) => (
@@ -1114,7 +1114,7 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
         </button>
       )}
       {open && (variant === 'phone'
-        ? <Sheet className="fs-sheet" onClose={() => setOpen(false)}>{panel}</Sheet>
+        ? <Dialog keep label={S.title} onClose={() => setOpen(false)}>{panel}</Dialog>
         : <div className="fs-pop">{panel}</div>)}
     </div>
   );

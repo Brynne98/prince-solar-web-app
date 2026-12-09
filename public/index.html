@@ -2001,10 +2001,9 @@
     .fs-mini .fill { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; }
     .fs-pop { left: calc(100% + 20px); }
   }
-  /* phone: the top of the page, in the flow, so it never covers a chart (SOLAR-345); the open step is a sheet over everything */
+  /* phone: the top of the page, in the flow, so it never covers a chart (SOLAR-345); the open step is the plain pop-up (SOLAR-883) */
   @media (max-width: 599px) {
     .fs-phone { display: block; margin-bottom: var(--sp-md); }
-    .fs-sheet .sheet-panel { padding: var(--sp-sm) var(--sp-lg) calc(var(--sp-xl) + env(safe-area-inset-bottom, 0px)); }
     .fs-row { grid-template-columns: 64px 12px minmax(0, 1fr) 44px; }   /* a finger-sized remove */
     .fs-row.solo { grid-template-columns: 64px 12px minmax(0, 1fr); }
     .fs-rm { width: 44px; height: 44px; }
