@@ -10,9 +10,14 @@ declare
   v_why text;
   v_n int;
 begin
-  -- 1. a lease that ran out: the reply was lost or the worker died. It goes again.
-  update msg.push_sends s set status = 'queued', claim = null, claimed_until = null, updated_at = now()
-   where s.status = 'sending' and s.claimed_until < now();
+  -- 1. a lease that ran out: the reply was lost or the worker died. It goes again, unless its
+  -- event has expired: an unanswered try gets no grace (private.push_grace, SOLAR-869)
+  update msg.push_sends s
+     set status = case when o.expires_at <= now() then 'failed' else 'queued' end,
+         last_error = case when o.expires_at <= now() then 'too old' else s.last_error end,
+         claim = null, claimed_until = null, updated_at = now()
+    from msg.outbox o
+   where o.id = s.outbox_id and s.status = 'sending' and s.claimed_until < now();
 
   -- 2. sends whose device was removed, then sends past their event's expiry and its grace for a
   -- retry the gate held a run (private.push_grace: retries only, SOLAR-869)

@@ -228,6 +228,18 @@ begin
   s := pg_temp.send(q, d1);
   perform pg_temp.ok('D9 ... over a minute past the expiry: failed "too old"',
     s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
+  -- a retry leased before the expiry whose lease ran out unanswered after it: no second try
+  q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down5');
+  n := pg_temp.take();
+  perform pg_temp.done(q, 429, 10);
+  update msg.push_sends set not_before = now() where id = (pg_temp.send(q, d1)).id;
+  n := pg_temp.take();
+  update msg.push_sends set claimed_until = now() - interval '1 second' where id = (pg_temp.send(q, d1)).id;
+  update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;
+  n := pg_temp.take();
+  s := pg_temp.send(q, d1);
+  perform pg_temp.ok('D9 ... a 429 retry whose lease ran out unanswered 30 s past expiry: failed "too old", not leased again',
+    pg_temp.taken(q) = '{}' and s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
   -- a first send made but not leased (the take's limit), its event now 30 s past expiry: no grace
   q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down4');
   n := pg_temp.take();
