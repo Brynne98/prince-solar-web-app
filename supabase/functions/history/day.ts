@@ -156,7 +156,8 @@ export async function runMinutes(s: Step & { refused?: boolean }): Promise<Resul
   const feed = await H(s).plantDay(s.login, s.vendor_plant_id, s.day!);
   if (!feed) return failed > 0 ? { result: "failed", note: "cloud no longer has this day" } : { result: "ok" };
   const slots = (source: string) => rpc("q_day_agg", { p_plant: s.plant, p_day: s.day, p_source: source });
-  const scale = await dayScale(() => slots("poller"), () => currentFeedScale(s), () => slots("history"),
+  // the day's history scales only when every inverter's history came: one inverter's would halve the feed
+  const scale = await dayScale(() => slots("poller"), () => currentFeedScale(s), async () => failed > 0 ? null : await slots("history"),
     (ours) => H(s).feedScale(feed, H(s).bucketsOf(ours)));
   if (scale === "failed") return { result: "failed", note: "the recent feed could not be read to scale this day's" };
   // nothing to scale by (SOLAR-887): the gaps stay empty and the day ends ok, not given up
