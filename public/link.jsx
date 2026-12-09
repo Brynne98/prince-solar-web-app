@@ -305,6 +305,23 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
     document.addEventListener('touchmove', block, { passive: false });
     return () => document.removeEventListener('touchmove', block);
   }, []);
+  // A phone's keyboard hides the lower part of a centred pop-up, the field and its buttons with
+  // it (SOLAR-878). While it is up (what can be seen is 120 px shorter than the page), the pop-up
+  // sits at the top of what can be seen and fits above the keyboard; the field in use stays in view.
+  React.useEffect(() => {
+    const vv = window.visualViewport, d = ref.current;
+    if (!vv) return;
+    const fit = () => {
+      const kb = window.innerHeight - vv.height > 120;
+      d.classList.toggle('kb', kb);
+      d.style.setProperty('--vv-top', vv.offsetTop + 'px');
+      d.style.setProperty('--vv-h', vv.height + 'px');
+      if (kb && d.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
+    };
+    fit();
+    vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); };
+  }, []);
   // Closing (SOLAR-351): the dialog goes with whatever held it, so its content moves to a
   // copy that fades out on top for --dur-fast. Runs before React removes the dialog.
   React.useLayoutEffect(() => () => {
@@ -312,6 +329,7 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
     if (!ms || !d?.open || !d.showPopover) return;
     const g = document.createElement('div');
     g.className = d.className + ' leaving';
+    g.style.cssText = d.style.cssText;   // the keyboard's place (.kb)
     g.popover = 'manual'; g.inert = true;
     g.append(...d.childNodes);
     document.body.append(g);

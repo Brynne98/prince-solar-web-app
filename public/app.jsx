@@ -578,8 +578,8 @@ function NoticeCard({ tone, icon, title, short, body, bodyShort, acts = [], onCl
 }
 export { NoticeCard };
 
-// The billing cards, at the top of Live only (SOLAR-212, SOLAR-577); the bell lists them on every
-// page. A card's close is kept on this device, for that one deletion date.
+// The billing cards, at the top of Live (SOLAR-212, SOLAR-577); a red one (a payment to make) on
+// every page (SOLAR-878). The bell lists them all on every page. A card's close is kept on this device, for that one deletion date.
 const NOTICE_CLOSED = 'synsynk.noticeClosed';
 const WEEK_CARDS = { trial: 'price', trial_ends_soon: 'ends_soon' };
 const weekCardsSeen = new Set();
@@ -590,13 +590,13 @@ function BillCards({ notices, tab }) {
     try { localStorage.setItem(NOTICE_CLOSED, n.closable); } catch (e) { /* private mode: closed until reload */ }
     setClosed(n.closable);
   };
-  const shown = tab !== 'live' ? [] : notices.filter(n => n.banner && (!n.closable || n.closable !== closed));
+  const shown = notices.filter(n => n.banner && (tab === 'live' || n.tone === 'bad') && (!n.closable || n.closable !== closed));
   // once a session for each free-week card
   useEffect(() => { shown.forEach(n => { if (WEEK_CARDS[n.kind] && !weekCardsSeen.has(n.kind)) {
     weekCardsSeen.add(n.kind); window.track('free_week_card_shown', { stage: WEEK_CARDS[n.kind] }); } }); });
   if (!shown.length) return null;
   return (
-    <div className="notice-cards">
+    <div className="notice-cards bill">
       {shown.map(n => <NoticeCard key={n.kind} tone={n.tone} icon={n.icon} title={n.title} short={n.short} body={n.body} bodyShort={n.bodyShort}
         acts={[[n.button, () => n.act('banner')]]} onClose={n.closable ? () => close(n) : undefined} />)}
     </div>
@@ -643,7 +643,7 @@ function HeadStrip({ snap, plantId, view, ask, onDone, onReconnect, onPlants }) 
     : null;
   if (!s) return null;
   return (
-    <div className="notice-cards">
+    <div className="notice-cards strip">
       <NoticeCard tone={s.tone} icon={s.icon} title={s.title} body={s.body} acts={view ? [] : s.acts} />
     </div>
   );
