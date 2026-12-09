@@ -6,7 +6,7 @@
 // what those two need is here: database functions by name, and the two plant settings
 // calls syncPlants makes (through the plants part's functions, SOLAR-681 R2).
 import { createClient } from "jsr:@supabase/supabase-js@2.118.0";
-import { noteError } from "./errors.ts";
+import { isStatementTimeout, noteError } from "./errors.ts";
 
 // SOLAR-870: every call the statement timeout cut is noted for the capacity watch, a retried one
 // too, whoever made it (postgrest.rpc below, or a direct db.rpc / db.from caller). errors.ts sends
@@ -16,7 +16,7 @@ const notingFetch: typeof fetch = async (input, init) => {
   if (!res.ok && (res.headers.get("content-type") ?? "").includes("json")) {
     const body = await res.clone().json().catch(() => null);
     // 57014 by its timeout text: a query cancelled on purpose (user request) is not a capacity sign
-    if (body?.code === "57014" && /statement timeout/.test(String(body.message))) {
+    if (body?.code === "57014" && isStatementTimeout(String(body.message))) {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname.replace(/^\/rest\/v1\//, "");
       noteError("statement_timeout", new Error(`${path}: ${body.message}`), { hourly: true });
     }

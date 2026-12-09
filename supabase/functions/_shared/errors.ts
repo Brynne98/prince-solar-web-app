@@ -92,7 +92,8 @@ async function count(rows: Count[]): Promise<void> {
 export async function reportError(fn: string, e: unknown, userId: string | null = null, oldApp = false): Promise<void> {
   const err = e instanceof Error ? e : new Error(String(e));
   await Promise.all([send(fn, e, userId, false, oldApp ? { old_app: true } : {}),
-    count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp, old_app: oldApp, sample: sample(e) }])]);
+    // a crash a statement timeout caused: counted once already, as statement_timeout (SOLAR-870)
+    isStatementTimeout(e) ? undefined : count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp, old_app: oldApp, sample: sample(e) }])]);
 }
 
 // "v0.74.2" older than these functions' release? A newer one is current: a frontend-only release
@@ -125,8 +126,17 @@ type Note = { e: unknown; count: number; user: string | null; plants: Set<number
 const notes = new Map<string, Note>();
 let served = "edge";
 
+// SOLAR-870: a database statement the statement timeout cut. The database handle notes it once, as
+// statement_timeout, and the capacity:slow check mails it; what failed because of it (a login, a side
+// job, a crash, a run's 500) is not noted again, or the burst email (E1) would mail it a second time.
+export const isStatementTimeout = (e: unknown) =>
+  /canceling statement due to statement timeout/.test(e instanceof Error ? e.message : String(e));
+let timeoutsNoted = 0;
+
 export function noteError(kind: string, e: unknown,
   at: { user?: string | null; plant?: number | string | null; day?: string; ref?: string; hourly?: boolean } = {}) {
+  if (kind === "statement_timeout") timeoutsNoted++;
+  else if (isStatementTimeout(e)) return;
   const n = notes.get(kind) ?? { e, count: 0, user: at.user ?? null, plants: new Set<number>(), days: [], ref: at.ref, hourly: !!at.hourly };
   n.count++;
   if (at.plant != null && Number.isSafeInteger(Number(at.plant))) n.plants.add(Number(at.plant));
@@ -234,9 +244,11 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
       const mark = fn === "poll" ? null : { p_id: crypto.randomUUID(), p_fn: fn, ...taskOf(body), p_started: new Date().toISOString() };
       if (mark) runMark("fn_run_start", mark);
       let status = 0;
+      const timeoutsBefore = timeoutsNoted;
       const work = run(fn, handler, copy).then((res) => {
         status = res.status;
-        if (res.status >= 400) {
+        // a run a statement timeout failed: that timeout is noted already (SOLAR-870)
+        if (res.status >= 400 && timeoutsNoted === timeoutsBefore) {
           console.error(`${fn}: answered ${res.status} in the background`);
           noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
         }

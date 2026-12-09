@@ -8,7 +8,7 @@
 // and set-ness come from pg_proc, read once per function name.
 import postgres from "npm:postgres@3.4.5";
 import type { Db } from "./db.ts";
-import { noteError } from "./errors.ts";
+import { isStatementTimeout, noteError } from "./errors.ts";
 
 type Arg = { name: string; type: string; required: boolean };
 type Proc = { set: boolean; void: boolean; args: Arg[] };
@@ -43,13 +43,17 @@ export function directDb(url: string, { timeoutMs = 25_000 } = {}): DirectDb {
   async function run<T>(label: string, text: string, params: unknown[] = []): Promise<T> {
     const q = sql.unsafe(text, params as any[]);
     // queued behind another statement counts too: one connection, statements in turn
-    const timer = setTimeout(() => { Promise.resolve(q.cancel()).catch(() => {}); }, timeoutMs);
+    let cut = false;
+    const timer = setTimeout(() => { cut = true; Promise.resolve(q.cancel()).catch(() => {}); }, timeoutMs);
     try {
       return await q as unknown as T;
     } catch (e: any) {
-      const err = new DbError(`${label}: ${e?.message ?? e}`, e?.code);
-      // SOLAR-870: every statement the timeout cut is counted, a retried one too (capacity watch)
-      if (e?.code === "57014") noteError("statement_timeout", err, { hourly: true });
+      // this handle's own deadline is a statement timeout too, said as the server says it
+      const msg = cut && e?.code === "57014" ? `canceling statement due to statement timeout (${timeoutMs} ms, this handle)` : e?.message ?? e;
+      const err = new DbError(`${label}: ${msg}`, e?.code);
+      // SOLAR-870: every statement the timeout cut is counted, a retried one too (capacity watch); a
+      // statement cancelled on purpose is not
+      if (e?.code === "57014" && isStatementTimeout(err)) noteError("statement_timeout", err, { hourly: true });
       throw err;
     } finally {
       clearTimeout(timer);

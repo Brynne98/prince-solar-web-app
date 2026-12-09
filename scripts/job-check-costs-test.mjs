@@ -48,10 +48,7 @@ select public.job_check_save('[{"name": "capacity:inverters", "failing": true, "
 select 'mail ' || (select string_agg(i->>'kind', ',' order by i->>'kind') from jsonb_array_elements(public.error_mail_take()->'items') i);
 -- a burst of statement timeouts opens no E1 window (capacity:slow mails it); another kind's burst does
 delete from private.job_checks; delete from private.error_notes; update private.error_mail_state set pending = null, pending_key = null, window_start = null;
-insert into private.error_notes (fn, kind, n, sample) values ('poll', 'statement_timeout', 5, 'canceling statement due to statement timeout'),
-  ('poll', 'account_failed_ours', 3, 'poll_commit_v2: canceling statement due to statement timeout');
--- and what the timeout made fail on the way: a crash (r4)
-insert into private.error_notes (fn, kind, n, crashed, sample) values ('poll', 'crash:Error', 1, true, 'poll_jobs_v2: canceling statement due to statement timeout');
+insert into private.error_notes (fn, kind, n, sample) values ('poll', 'statement_timeout', 5, 'canceling statement due to statement timeout');
 select public.error_mail_take() is null;
 select 'e1st ' || (select window_start is null from private.error_mail_state);
 -- (the first take may have left the daily summary pending)
@@ -79,6 +76,6 @@ ok(`SOLAR-870: both failing capacity checks go in the admin@ check email (${extr
 const [cap1, onList] = (extra.cap1 ?? '').split(' ').map(Number);
 ok(`SOLAR-870: a plant on the poll's job list with no now row counts its two inverters (${extra.cap0} then ${cap1}, on list ${onList})`,
   onList === 1 && cap1 - Number(extra.cap0) === 2);
-ok(`SOLAR-870: statement timeouts, and the login failures and crash they caused, open no E1 burst email (${extra.e1st}); another error's burst still does (${extra.e1other})`,
+ok(`SOLAR-870: statement timeouts open no E1 burst email (${extra.e1st}); another error's burst still does (${extra.e1other})`,
   extra.e1st === 'true' && extra.e1other === 'true');
 process.exit(bad ? 1 : 0);

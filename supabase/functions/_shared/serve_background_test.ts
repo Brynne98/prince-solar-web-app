@@ -104,3 +104,37 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
     await server.shutdown();
   }
 } });
+
+// SOLAR-870: a run a statement timeout failed answers 500; the timeout is noted, the run's failure is
+// not noted again (it would open a second email, E1); a run that failed for another reason still is
+Deno.test({ name: "a run a statement timeout failed is noted once, as statement_timeout", sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const db = Deno.env.get("SUPABASE_URL") ?? "http://127.0.0.1:9";
+  Deno.env.set("SUPABASE_URL", db);
+  const kinds: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input instanceof Request ? input.url : input);
+    if (u.startsWith(db) && u.endsWith("/rpc/error_notes_add")) kinds.push(...JSON.parse(String(init?.body)).p_notes.map((n: { kind: string }) => n.kind));
+    if (u.startsWith(db) || u.includes("posthog")) return new Response("null", { status: 200 });
+    return real(input, init);
+  }) as typeof fetch;
+  const { noteError } = await import("./errors.ts");
+  let timeout = true;
+  const server = serve("timeout_test", () => {
+    if (timeout) noteError("statement_timeout", new Error("poll_jobs_v2: canceling statement due to statement timeout"));
+    return new Response("{}", { status: 500 });
+  }) as Deno.HttpServer<Deno.NetAddr>;
+  try {
+    const url = `http://127.0.0.1:${server.addr.port}/`;
+    for (const t of [true, false]) {
+      timeout = t;
+      const r = await real(url, { method: "POST", headers: fromServer, body: "{}" });
+      await r.body?.cancel();
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    assertEquals([...kinds].sort(), ["statement_timeout", "timeout_test_run_failed"]);
+  } finally {
+    globalThis.fetch = real;
+    await server.shutdown();
+  }
+} });
