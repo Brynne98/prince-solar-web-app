@@ -142,7 +142,7 @@ const costs = (o: Record<string, unknown> = {}) => ({
   calls: { day: "2026-11-09", calls: 30_000, inverters: 6 },
   jobs: [{ job: "plant-now", schedule: "* * * * *", runs: 1440, max_s: 15 }, { job: "blocks-nightly", schedule: "23 3 * * *", runs: 1, max_s: 32 }],
   trend_lag_s: 297,
-  slow: { timeouts: 0, poll_over_50: 0, poll_max_s: 31.1 },
+  capacity: { inverters: 6, timeouts: 0, poll_over_50: 0, poll_unlogged: 0, poll_max_s: 31.1 },
   midnight: { at: "2026-11-09T22:00:00Z", s: 2.4, behind: 0 },
   growth: { at: "2026-11-10T20:00:00Z", db: 1_400e6, tables: [{ name: "public.readings", bytes: 344e6 }],
             day_at: "2026-11-09T20:00:00Z", day_db: 1_390e6, day_tables: [{ name: "public.readings", bytes: 340e6 }],
@@ -166,9 +166,10 @@ Deno.test("costs: each broken figure fails its own check only", () => {
     ["midnight-build", { midnight: { at: "2026-11-09T22:00:00Z", s: 31, behind: 0 } }],
     ["midnight-build", { midnight: { behind: 1 } }],
     ["table-growth", { growth: { ...costs().growth, db: 1_390e6 + 60e6 } }],
-    ["capacity:inverters", { calls: { day: "2026-11-09", calls: 640 * 2_000, inverters: 640 } }],
-    ["capacity:slow", { slow: { timeouts: 1, poll_over_50: 0, poll_max_s: 31.1 } }],
-    ["capacity:slow", { slow: { timeouts: 0, poll_over_50: 1, poll_max_s: 50.2 } }],
+    ["capacity:inverters", { capacity: { ...costs().capacity, inverters: 640 } }],
+    ["capacity:slow", { capacity: { ...costs().capacity, timeouts: 1 } }],
+    ["capacity:slow", { capacity: { ...costs().capacity, poll_over_50: 1, poll_max_s: 50.2 } }],
+    ["capacity:slow", { capacity: { ...costs().capacity, poll_unlogged: 1 } }],
   ];
   for (const [name, o] of broke) {
     const v = judge({ ...base, costs: costs(o) } as any);
@@ -227,11 +228,13 @@ Deno.test("index-size (SOLAR-855): oversized fails only when no rebuild comes th
 });
 
 Deno.test("capacity (SOLAR-870): mails at its bar, quiet below it, keeps its state when not read", () => {
-  const inv = (n: number) => pick(judge({ ...base, costs: costs({ calls: { day: "d", calls: n * 2_000, inverters: n } }) } as any), "capacity:inverters")?.failing;
-  eq(inv(639), false, "639 inverters"); eq(inv(640), true, "640 inverters"); eq(inv(0), null, "none read");
-  const slow = (o: Record<string, unknown> | null) => pick(judge({ ...base, costs: costs({ slow: o }) } as any), "capacity:slow")?.failing;
-  eq(slow({ timeouts: 0, poll_over_50: 0, poll_max_s: 50 }), false, "a 50 s poll run, no timeout");
-  eq(slow({ timeouts: 1, poll_over_50: 0, poll_max_s: 10 }), true, "one statement timeout");
-  eq(slow({ timeouts: 0, poll_over_50: 1, poll_max_s: 50.1 }), true, "one poll run over 50 s");
-  eq(slow(null), null, "not read (before 0429)");
+  const cap = (o: Record<string, unknown> | null) => judge({ ...base, costs: costs({ capacity: o && { ...costs().capacity, ...o } }) } as any);
+  eq(pick(cap({ inverters: 639 }), "capacity:inverters")?.failing, false, "639 inverters");
+  eq(pick(cap({ inverters: 640 }), "capacity:inverters")?.failing, true, "640 inverters");
+  eq(pick(cap({ poll_max_s: 50 }), "capacity:slow")?.failing, false, "a 50 s poll run, no timeout");
+  eq(pick(cap({ timeouts: 1 }), "capacity:slow")?.failing, true, "one statement timeout");
+  eq(pick(cap({ poll_over_50: 1, poll_max_s: 50.1 }), "capacity:slow")?.failing, true, "one poll run over 50 s");
+  eq(pick(cap({ poll_unlogged: 1 }), "capacity:slow")?.failing, true, "one poll run that never ended");
+  eq(pick(cap(null), "capacity:slow")?.failing, null, "not read (before 0429)");
+  eq(pick(cap(null), "capacity:inverters")?.failing, null, "not read (before 0429)");
 });

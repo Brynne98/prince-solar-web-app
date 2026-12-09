@@ -27,15 +27,20 @@ do $$ declare p bigint := pg_temp.plant('costs1', 'Costs'); tz text; y date; lo 
 end $$;
 select step || ' ' || n || ' ' || coalesce(calls::text, '') from t_n order by step;
 -- SOLAR-870: the capacity watch's daily figures, and its checks mailed as any other
-delete from private.poll_runs; delete from private.error_notes; delete from private.job_checks; delete from private.error_mailed;
+delete from private.poll_runs; delete from private.reader_starts; delete from private.error_notes; delete from private.job_checks; delete from private.error_mailed;
 update private.error_mail_state set pending = null, pending_key = null, window_start = null;
 insert into private.poll_runs (minute, shard, shards, scheduled_at, started_at, finished_at)
 values (date_trunc('minute', now()) - interval '10 minutes', 0, 1, now() - interval '10 minutes', now() - interval '10 minutes', now() - interval '10 minutes' + interval '50 seconds');
-select 'slow50 ' || (public.job_check_costs()->'slow')::text;
+select 'slow50 ' || (public.job_check_costs()->'capacity')::text;
 insert into private.poll_runs (minute, shard, shards, scheduled_at, started_at, finished_at)
 values (date_trunc('minute', now()) - interval '20 minutes', 0, 1, now() - interval '20 minutes', now() - interval '20 minutes', now() - interval '20 minutes' + interval '51 seconds');
-insert into private.error_notes (fn, kind, n, sample) values ('poll', 'account_failed_ours', 2, 'canceling statement due to statement timeout');
-select 'slow51 ' || (public.job_check_costs()->'slow')::text;
+insert into private.error_notes (fn, kind, n, sample) values ('poll', 'statement_timeout', 2, 'poll_commit_v2: canceling statement due to statement timeout'),
+  ('poll', 'account_failed_ours', 1, 'canceling statement due to statement timeout');
+-- a run that started 5 minutes ago and never logged its end, and one still going
+insert into private.reader_starts (minute, shard, shards, started_at) values
+  (date_trunc('minute', now()) - interval '5 minutes', 0, 1, now() - interval '5 minutes'),
+  (date_trunc('minute', now()), 0, 1, now() - interval '10 seconds');
+select 'slow51 ' || (public.job_check_costs()->'capacity')::text;
 select public.job_check_save('[{"name": "capacity:inverters", "failing": true, "detail": {"inverters": 640, "limit": 640}}, {"name": "capacity:slow", "failing": true, "detail": {"statement_timeouts": 2}}]');
 select 'mail ' || (select string_agg(i->>'kind', ',' order by i->>'kind') from jsonb_array_elements(public.error_mail_take()->'items') i);`;
 const r = psql(`begin;\n${helpers}\n${sql}\nrollback;`, ['-At']);
@@ -51,7 +56,8 @@ ok(`a live inverter's blocks add one (${got.backfill.n} then ${got.live.n})`, go
 const added = (got.live.calls - got.before.calls) / (got.live.n - got.before.n);
 ok(`8,000 calls on the one inverter read stay over 7,200 a day: ${added}`, added > 7200);
 const s50 = JSON.parse(extra.slow50 ?? 'null'), s51 = JSON.parse(extra.slow51 ?? 'null');
-ok(`SOLAR-870: a 50 s poll run, no timeout: nothing counted (${extra.slow50})`, s50?.poll_over_50 === 0 && s50?.timeouts === 0 && s50?.poll_max_s === 50);
-ok(`SOLAR-870: a 51 s poll run and two noted statement timeouts counted (${extra.slow51})`, s51?.poll_over_50 === 1 && s51?.timeouts === 2);
+ok(`SOLAR-870: a 50 s poll run, no timeout: nothing counted (${extra.slow50})`, s50?.poll_over_50 === 0 && s50?.timeouts === 0 && s50?.poll_unlogged === 0 && s50?.poll_max_s === 50);
+ok(`SOLAR-870: a 51 s poll run, two statement_timeout notes (not other errors' text) and one run that never ended counted; one still going not (${extra.slow51})`,
+  s51?.poll_over_50 === 1 && s51?.timeouts === 2 && s51?.poll_unlogged === 1);
 ok(`SOLAR-870: both failing capacity checks go in the admin@ check email (${extra.mail})`, extra.mail === 'capacity:inverters,capacity:slow');
 process.exit(bad ? 1 : 0);

@@ -52,8 +52,8 @@ type Costs = {
   /** background edge runs (0377): per function and task, 24 h */
   edge?: { fn: string; runs: number; max_s: number | null; overlaps: number; hung: number }[] | null;
   trend_lag_s: number | null;
-  /** SOLAR-870: statement timeouts and poll runs over 50 s, last 24 h; absent before 0429 */
-  slow?: { timeouts: number; poll_over_50: number; poll_max_s: number | null } | null;
+  /** SOLAR-870: inverters polled now; statement timeouts, poll runs over 50 s or never logged, last 24 h; absent before 0429 */
+  capacity?: { inverters: number; timeouts: number; poll_over_50: number; poll_unlogged: number; poll_max_s: number | null } | null;
   midnight: { at?: string; s?: number; behind: number };
   growth: { at: string; db: number; tables: Sizes; day_at: string | null; day_db: number | null; day_tables: Sizes;
             week_at: string | null; week_db: number | null; week_tables: Sizes } | null;
@@ -286,12 +286,14 @@ export function judgeCosts(c: Costs, now: number): Verdict[] {
     out.push({ name: `edge-run:${e.fn}`, job: e.fn.replace(/:.*/, ""), failing: e.hung > EDGE_HUNG || e.overlaps > EDGE_OVERLAPS,
                detail: { runs: e.runs, longest_s: e.max_s, overlaps: e.overlaps, overlaps_allowed: EDGE_OVERLAPS, never_ended: e.hung, never_ended_allowed: EDGE_HUNG } });
   }
-  // SOLAR-870: inverters read yesterday (the calls' divisor) against the capacity bar
-  out.push({ name: "capacity:inverters", job: "poll", failing: inverters > 0 ? inverters >= CAPACITY_INVERTERS : null,
-             detail: { day, inverters, limit: CAPACITY_INVERTERS } });
-  const sl = c.slow;
-  out.push({ name: "capacity:slow", job: "poll", failing: sl ? sl.timeouts > 0 || sl.poll_over_50 > 0 : null,
-             detail: sl ? { statement_timeouts: sl.timeouts, poll_runs_over_50s: sl.poll_over_50, longest_poll_s: sl.poll_max_s } : {} });
+  // SOLAR-870: the inverters polled now against the capacity bar; any timeout or slow or lost poll run
+  // in the last day. Not read (before 0429): the state stays
+  const cap = c.capacity;
+  out.push({ name: "capacity:inverters", job: "poll", failing: cap ? cap.inverters >= CAPACITY_INVERTERS : null,
+             detail: cap ? { inverters: cap.inverters, limit: CAPACITY_INVERTERS } : {} });
+  out.push({ name: "capacity:slow", job: "poll", failing: cap ? cap.timeouts > 0 || cap.poll_over_50 > 0 || cap.poll_unlogged > 0 : null,
+             detail: cap ? { statement_timeouts: cap.timeouts, poll_runs_over_50s: cap.poll_over_50,
+                             poll_runs_never_ended: cap.poll_unlogged, longest_poll_s: cap.poll_max_s } : {} });
   // not read (null): the state stays
   out.push({ name: "trend-lag", job: "plant-now", failing: c.trend_lag_s == null ? null : c.trend_lag_s > TREND_LAG_S,
              detail: { oldest_s: c.trend_lag_s, limit_s: TREND_LAG_S } });

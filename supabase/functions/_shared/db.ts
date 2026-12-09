@@ -6,6 +6,7 @@
 // what those two need is here: database functions by name, and the two plant settings
 // calls syncPlants makes (through the plants part's functions, SOLAR-681 R2).
 import { createClient } from "jsr:@supabase/supabase-js@2.118.0";
+import { noteError } from "./errors.ts";
 
 export const db = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -36,7 +37,12 @@ export const postgrest: Db = {
     let { data, error, status } = await db.rpc(fn, args);
     if (error && READS.has(fn) && gatewayFailed(status)) ({ data, error } = await db.rpc(fn, args));
     // the Postgres error code goes along (57014: statement timeout), as pgdb.ts DbError does
-    if (error) throw Object.assign(new Error(`${fn}: ${error.message}`), { code: error.code });
+    if (error) {
+      const e = Object.assign(new Error(`${fn}: ${error.message}`), { code: error.code });
+      // SOLAR-870: every call the statement timeout cut is counted, a retried one too (capacity watch)
+      if (error.code === "57014") noteError("statement_timeout", e, { hourly: true });
+      throw e;
+    }
     return data;
   },
   async configuredPlants(ids) {

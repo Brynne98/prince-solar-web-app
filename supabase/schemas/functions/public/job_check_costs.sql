@@ -18,11 +18,12 @@ begin
   delete from private.fn_runs where started_at < now() - interval '2 days';
   -- pg_cron's log is on the live project only
   if to_regclass('cron.job_run_details') is not null then
-    select coalesce(jsonb_agg(jsonb_build_object('job', j.jobname, 'schedule', j.schedule, 'runs', x.n, 'max_s', x.mx)
+    select coalesce(jsonb_agg(jsonb_build_object('job', j.jobname, 'schedule', j.schedule, 'runs', x.n, 'max_s', x.mx, 'timeouts', x.tmo)
                               order by j.jobname), '[]')
       into jobs
       from cron.job j
-      join (select r.jobid, count(*) as n, round(max(extract(epoch from coalesce(r.end_time, now()) - r.start_time))::numeric, 1) as mx
+      join (select r.jobid, count(*) as n, round(max(extract(epoch from coalesce(r.end_time, now()) - r.start_time))::numeric, 1) as mx,
+                   count(*) filter (where r.return_message ilike '%statement timeout%') as tmo
               from cron.job_run_details r
              where r.start_time > now() - interval '24 hours'
              group by r.jobid) x on x.jobid = j.jobid
@@ -33,9 +34,8 @@ begin
      where j.jobname = 'plant-now' and r.start_time >= midnight and r.start_time < midnight + interval '1 minute'
        and r.end_time is not null
      order by r.start_time limit 1;
-    -- SOLAR-870: cron runs the statement timeout cut, last 24 h
-    select count(*) into cron_timeouts from cron.job_run_details r
-     where r.start_time > now() - interval '24 hours' and r.return_message ilike '%statement timeout%';
+    -- SOLAR-870: cron runs the statement timeout cut, from the same day's log
+    select coalesce(sum((x->>'timeouts')::int), 0) into cron_timeouts from jsonb_array_elements(jobs) x;
   end if;
   return jsonb_build_object(
     'calls', (select jsonb_build_object('day', y, 'calls', c.calls, 'inverters',
@@ -49,13 +49,19 @@ begin
                 from plants.calls_on(y) c),
     'jobs', jobs,
     'trend_lag_s', (select max(extract(epoch from now() - n.trends_at))::int from plants.now n),
-    -- SOLAR-870: the capacity watch's daily bar, last 24 h: statement timeouts (cron runs and the
-    -- functions' noted errors) and the poll runs over 50 s, with the longest
-    'slow', (select jsonb_build_object(
+    -- SOLAR-870, the capacity watch: inverters polled now (plants on, not mock), and over the last
+    -- 24 h the statement timeouts (cron runs, and every database call the functions saw cut:
+    -- errors.ts kind statement_timeout, a retried one too), the poll runs over 50 s and the runs that
+    -- started over 2 minutes ago and never logged their end (killed or hung)
+    'capacity', (select jsonb_build_object(
+               'inverters', (select count(*) from plants.inverter_info v join plants.plant_info p on p.id = v.plant_id
+                              where p.brand <> 'mock' and exists (select 1 from plants.now n where n.plant = v.plant_id)),
                'timeouts', cron_timeouts + coalesce((select sum(e.n) from private.error_notes e
-                                                      where e.at > now() - interval '24 hours'
-                                                        and (e.sample ilike '%statement timeout%' or e.kind ilike '%57014%')), 0),
+                                                      where e.at > now() - interval '24 hours' and e.kind = 'statement_timeout'), 0),
                'poll_over_50', count(*) filter (where r.finished_at - r.started_at > interval '50 seconds'),
+               'poll_unlogged', (select count(*) from private.reader_starts x
+                                  where x.started_at > now() - interval '24 hours' and x.started_at < now() - interval '2 minutes'
+                                    and not exists (select 1 from private.poll_runs y where y.minute = x.minute and y.shard = x.shard)),
                'poll_max_s', round(max(extract(epoch from r.finished_at - r.started_at))::numeric, 1))
                from private.poll_runs r where r.started_at > now() - interval '24 hours'),
     'midnight', coalesce(mid, '{}'::jsonb) || jsonb_build_object('behind',
