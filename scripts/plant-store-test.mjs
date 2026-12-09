@@ -36,16 +36,16 @@ function fakeTime(start) {
 function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   const env = fakeTime(start);
   const asks = { snapshot: 0, day: 0, notifs: 0, states: 0, mark: 0 };
-  let markMoved = false;
+  let mark = 0, hold = null;
   let plantAsked = null;
   const reading = (t) => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: null },
     lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
   const io = {
-    snapshot: async () => { asks.snapshot++; const p = plantAsked; await null; return { ...reading(env.now()), plant: p }; },
+    snapshot: async () => { asks.snapshot++; const p = plantAsked, h = hold; hold = null; await (h || null); return { ...reading(env.now()), plant: p }; },
     day: async () => { asks.day++; return { date: '2026-11-29', points: [] }; },
-    notifs: async () => { asks.notifs++; return { unread: 0, items: [] }; },
-    // as data.jsx: the lists only when the snapshot's mark moved since the last lists
-    notifsMark: async (snap) => { asks.mark++; assert.ok(snap?.lastReading, 'after the minute\'s snapshot'); if (!markMoved) return null; markMoved = false; return io.notifs(); },
+    notifs: async () => { asks.notifs++; return { unread: 0, items: [], mark }; },
+    // as data.jsx: the lists only when the server's mark differs from the shown lists' mark
+    notifsMark: async (snap, have) => { asks.mark++; assert.ok(snap?.lastReading, 'after the minute\'s snapshot'); return have === mark ? null : io.notifs(); },
     states: async () => { asks.states++; return [{ id: 1, state: { status: 'live' } }]; },
     isStale: (e) => !!e?.stale, sending: (s) => !!s?.lastReading && !s.state?.faded,
     thin: () => false, setDay() {}, emptyDay: (d) => ({ date: d, points: [] }), saved() {},
@@ -56,7 +56,9 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   let commits = 0;
   const seen = [];
   store.subscribe(() => { commits++; seen.push(store.get()); });
-  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; }, moveMark: () => { markMoved = true; } };
+  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; }, moveMark: () => { mark += 1; },
+    // the next snapshot waits until the returned function is called
+    holdSnap: () => { let go; hold = new Promise(r => { go = r; }); return go; } };
 }
 
 let n = 0;
@@ -182,6 +184,21 @@ await test('every minute: the alerts\' mark, the alerts only when it moved (SOLA
   assert.notEqual(t.store.get().notifs, kept, 'the new lists shown');
   await t.env.advance(3 * 60000); // minutes 3, 4 mark only; minute 5 the lists
   assert.equal(t.asks.notifs - a.notifs, 2, 'every 5th minute the lists anyway');
+});
+
+await test('a dropped answer does not count as the lists shown (SOLAR-867)', async () => {
+  const t = setup();
+  t.setPlantAsked(1); t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  const go = t.holdSnap();
+  await t.env.advance(60000); // the minute's ask waits on its snapshot
+  t.setPlantAsked(2); t.store.setPlant(2); t.store.request('switch');
+  await t.env.advance(10); // the switch's lists, from before the new alert
+  t.moveMark(); go(); await t.env.advance(10); // the old ask reads the new alert, then is dropped
+  const a = { ...t.asks };
+  await t.env.advance(60000);
+  assert.equal(t.asks.notifs - a.notifs, 1, 'the next minute asks the lists: the screen never had them');
+  assert.equal(t.store.get().notifs.mark, 1);
 });
 
 await test('a plant switch drops the last plant\'s late answer', async () => {
