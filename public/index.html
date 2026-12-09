@@ -304,9 +304,12 @@
   /* the picked row and a long name, in every menu that picks one (plants, Your data's plant) */
   .menu button[aria-checked="true"] { background: rgba(var(--ink-rgb),0.075); font-weight: 600; }
   .menu .nm { overflow: hidden; text-overflow: ellipsis; }
-  /* each SunSynk login's email above its plants (SOLAR-251) */
-  .plant-menu .pm-login { padding: var(--sp-sm) var(--sp-md) var(--sp-2xs); font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .plant-menu [role="group"] + [role="group"] { border-top: 1px solid var(--line); margin-top: var(--sp-2xs); padding-top: var(--sp-2xs); }
+  /* each plant's SunSynk login in grey under its name (SOLAR-874; was a heading per login, SOLAR-251) */
+  .plant-menu button { align-items: center; }
+  .plant-menu .pm-login { display: block; margin-top: 1px; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  /* Manage plants: last, under a line, like SmartThings' Manage locations */
+  .plant-menu .pm-manage { border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); margin-top: var(--sp-2xs); }
+  .plant-menu .pm-manage .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--muted); }
   .plant-menu .pm-stopped .nm { color: var(--dim); }
 
   /* header: the plant left; status and refresh right */

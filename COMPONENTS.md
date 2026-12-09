@@ -176,6 +176,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `useEscape(on, fn)` | Close something on Escape. |
 | `usePopover()` | A menu or popover's open state, outside-click and Escape. Stays open while it leaves. |
 | `useExit(on)` | `[shown, leaving]`: keeps a closing pop-up on screen for `--dur-fast` so its CSS can play it out. |
+| `useSlow(waiting, ms)`, `lastPlantName()` | True once `waiting` has held 10 s; the plant last on screen here, by name, else the app's (header while the server can't be reached, SOLAR-874). |
 | `motionMs(name)` | A `--dur-*` step in ms; 0 under reduced motion. |
 | `MenuList`, `PickMenu` | A dropdown menu; `PickMenu` is the replacement for `<select>`. |
 | `Sheet` | A phone bottom sheet. |

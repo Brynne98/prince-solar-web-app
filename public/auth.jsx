@@ -135,6 +135,7 @@ export function useSession() {
       // last person signed out from: the address loses its page and plant too.
       else if (event === 'SIGNED_OUT') {
         localStorage.removeItem('synsynk.tab');
+        localStorage.removeItem('ps.plantName'); // the next person never sees this one's plant name (SOLAR-874)
         // a link opened here stays in it for the next person (SOLAR-768)
         dropFromAddress(['tab', 'plant', 'section', 'pay', 'add'], !planToken());
         setState({ loading: false, session: null, recovering: false });

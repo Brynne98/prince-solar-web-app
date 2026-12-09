@@ -202,7 +202,8 @@ export function usePopover() {
 }
 export function MenuList({ className, label, children }) {
   const ref = useRef(null);
-  useEffect(() => { (ref.current.querySelector('[aria-checked="true"]') || ref.current.querySelector('button'))?.focus(); }, []);
+  // focus lands on the picked row without the keyboard ring; an arrow key brings it back (SOLAR-874)
+  useEffect(() => { (ref.current.querySelector('[aria-checked="true"]') || ref.current.querySelector('button'))?.focus({ focusVisible: false }); }, []);
   const keys = e => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     const items = [...ref.current.querySelectorAll('button:not(:disabled)')], i = items.indexOf(document.activeElement);
@@ -267,10 +268,21 @@ export function StatusPill({ id }) {
 // Grouped by SunSynk login (SOLAR-251): each login's email, then its plants. A locked
 // plant (SOLAR-537) has no readings to open; it reads Locked and opens Plants, where it is
 // added or the plan upgraded.
-function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, deleting = [] }) {
+// The plant last on screen in this browser, by name: the header shows it while the server can't be
+// reached, never an endless grey bar; none yet, the app's name (SOLAR-874). Sign-out clears it (auth.jsx).
+const NAME_KEY = 'ps.plantName';
+const lastPlantName = () => { try { return localStorage.getItem(NAME_KEY) || 'Prince Solar Hub'; } catch (e) { return 'Prince Solar Hub'; } };
+// true once `waiting` has held for ms: the first answer is that late, so say so (SOLAR-874)
+function useSlow(waiting, ms = 10000) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { setSlow(false); if (!waiting) return; const t = setTimeout(() => setSlow(true), ms); return () => clearTimeout(t); }, [waiting, ms]);
+  return slow;
+}
+function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onManage, deleting = [] }) {
   const plants = me?.plants || [];
   const current = plants.find(p => p.id === plantId);
   const name = current ? plantLabel(current) : (fallback || '');
+  useEffect(() => { if (current) try { localStorage.setItem(NAME_KEY, plantLabel(current)); } catch (e) {} }, [current && plantLabel(current)]);
   const [open, setOpen, ref] = usePopover();
   useEffect(() => { if (open) store.request('states'); }, [open]);
   // Each plant once, under the first login that brings it.
@@ -292,16 +304,16 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, deleti
       </button>
       {open && (
         <MenuList className="plant-menu" label="Plants">
+          {/* each plant with its login in grey under its name, like Google Home's homes (SOLAR-874; was a heading per login) */}
           {(groups.length ? groups : [{ login: null, plants: plants.map(p => ({ plant_id: p.id })) }]).map(g => (
-            <div key={g.login || ''} role="group" aria-label={g.login || 'Plants'}>
-              {g.login && <div className="pm-login" aria-hidden="true">{g.login}</div>}
+            <React.Fragment key={g.login || ''}>
               {g.plants.map(row => {
                 const p = plants.find(x => x.id === row.plant_id);
                 if (!p) {
                   return (
                     <button key={row.plant_id} type="button" role="menuitem" className="pm-stopped"
                             onClick={() => { setOpen(false); onStopped && onStopped(); }}>
-                      <span className="tick" aria-hidden="true" /><span className="nm">{plantLabel(row)}</span>
+                      <span className="tick" aria-hidden="true" /><span className="nm">{plantLabel(row)}{g.login && <small className="pm-login">{g.login}</small>}</span>
                       <span className="pm-state">{deleting.includes(row.plant_id) ? AT.deletingWord : 'Locked'}</span>
                     </button>
                   );
@@ -309,13 +321,15 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, deleti
                 return (
                   <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === plantId}
                           onClick={() => { setOpen(false); if (p.id !== plantId) onPlant(p.id); }}>
-                    <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}</span>
+                    <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}{g.login && <small className="pm-login">{g.login}</small>}</span>
                     <StatusPill id={p.id} />
                   </button>
                 );
               })}
-            </div>
+            </React.Fragment>
           ))}
+          {onManage && <button type="button" role="menuitem" className="pm-manage" onClick={() => { setOpen(false); onManage(); }}>
+            <Icon id="settings" /><span className="nm">Manage plants</span></button>}
         </MenuList>
       )}
     </div>
@@ -1290,6 +1304,7 @@ export { SaveToast };
 // mounts. Same frame as App's own not-yet-loaded gate, so the hand-over does not flash.
 function BootShell() {
   const user = useUser();
+  const slow = useSlow(true);
   // No remembered tab means this browser hasn't shown this account a dashboard since the
   // last sign-out: most likely a new account on its way to Connect SunSynk. A skeleton
   // would flash a dashboard it will never get, so show the empty sign-in backdrop.
@@ -1297,7 +1312,7 @@ function BootShell() {
   const tab = savedTab(t => pageOk(TABS, t));
   return (
     <Frame tabs={TABS} tab={tab} busy account={{ user, plantCount: null, onSettings: () => {} }}
-      head={<><PlantMenu fallback={<SkelLine w={140} h={16} />} /><HeaderStatus idleWord="Connecting" /><NotifBell disabled /></>}>
+      head={<><PlantMenu fallback={slow ? lastPlantName() : <SkelLine w={140} h={16} />} /><HeaderStatus idleWord="Connecting" err={slow} /><NotifBell disabled /></>}>
       {/* TabSkeleton is in tabs.js, which loads after sign-in (SOLAR-143) */}
       {!isSettings(tab) && tab !== 'system' && pages.TabSkeleton && <pages.TabSkeleton tab={tab} />}
     </Frame>
@@ -1551,6 +1566,8 @@ function App({ links }) {
   const { plant: plantId, snap: rawSnap, today, busy, turned, notifs, rk: refreshKey } = ds;
   // api_me failed: no plant to ask for
   const [meErr, setMeErr] = useState(null);
+  // nothing yet after 10 s reads as no connection, not an endless grey bar (SOLAR-874)
+  const slow = useSlow(!rawSnap && !ds.err && !meErr);
   const err = ds.err || meErr;
   const [tab, setTab] = useState(() => savedTab(t => pageOk(TABS, t)));
   // the working logins a plant is read through
@@ -1793,7 +1810,7 @@ function App({ links }) {
   const loginDead = links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, loginDead), onSettings: () => go('prefs'), active: isSettings(tab) };
   const plantMenu = <PlantMenu me={me} plantId={plantId} onPlant={switchPlant} fallback={snap?.plant?.name}
-                               accounts={links.accounts} onStopped={() => openSettings('connection')}
+                               accounts={links.accounts} onStopped={() => openSettings('connection')} onManage={() => openSettings('connection')}
                                deleting={(acct?.plants || []).filter(p => p.deleting).map(p => p.plant)} />;
   // A page's section, from Billing's Reconnect: openSettings; otherwise the page itself
   // key: the loading and loaded pages put it at different child positions; without it the
@@ -1824,8 +1841,8 @@ function App({ links }) {
       strip={<HeadStrip snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
         onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => openSettings('connection')} onPlants={() => openSettings('connection')} />}
       head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} />{bell}</>
-        : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : <SkelLine w={140} h={16} />} />}
-          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
+        : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err || slow ? lastPlantName() : <SkelLine w={140} h={16} />} />}
+          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err || slow} /><NotifBell disabled /></>}>
       <BillCards notices={cards} tab={tab} />
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
