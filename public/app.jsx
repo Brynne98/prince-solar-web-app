@@ -111,10 +111,10 @@ const StatusBits = ({ word, children }) => <><span className="status-word">{word
 function WallStatus({ snap }) {
   const s = plantStatus(snap, useNow(15000));
   return (
-    <Tip className={'wall-status below status-' + s.tone} text={s.last ? 'Last reading ' + fmtTime(s.last) : null}>
+    <div className={'wall-status status-' + s.tone}>
       {/* the word already names the silent inverter: no detail to repeat it */}
       <StatusBits word={s.word}>{!s.named && s.detail && <span className="status-detail">{s.detail}</span>}</StatusBits>
-    </Tip>
+    </div>
   );
 }
 export { WallStatus };
@@ -792,12 +792,12 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
     : s.detail;
   return (
     <>
-      <Tip as="div" className={'status below status-' + tone} role="status"
-        text={s.none ? null : (snap.fetchFailed ? 'Showing the last good reading. ' : '') + 'Last reading ' + fmtTime(s.last)}>
+      {/* no hover box: the line already says how old the reading is (SOLAR-876) */}
+      <div className={'status status-' + tone} role="status">
         {s.none && <span className="sync-arc" aria-hidden="true" />}
         <StatusBits word={word} />
         {more && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>{more}</span>}
-      </Tip>
+      </div>
       {/* a stopped sign-in or a removed plant: Refresh can't help, the strip's button can (SOLAR-385) */}
       {!snap.loginCut && st.reason !== 'plant_gone' &&
         <button type="button" className={'refresh refresh-' + tone + (busy ? ' busy' : '')} aria-busy={busy} onClick={onRefresh}
