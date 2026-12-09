@@ -23,8 +23,9 @@ const WHAT = {
   reload: { live: 1, day: 1, rk: 1, now: 1 },
   config: { live: 1, rk: 1, now: 1 },
   wake: { live: 1, day: 1, notifs: 1, states: 1, wake: 1 },
-  // the alerts every minute: one shows the minute after poll sees it (SOLAR-727)
-  tick: { live: 1, minute: 1, notifs: 1 },
+  // the alerts' mark every minute, the alerts when it changed: one shows the minute after poll
+  // sees it (SOLAR-727, SOLAR-867)
+  tick: { live: 1, minute: 1, mark: 1 },
   // every 5th minute: today's series too
   fifth: { live: 1, minute: 1, day: 1, notifs: 1, states: 1 },
   retry: { live: 1 },
@@ -108,7 +109,8 @@ export function watchRelease(clock, io) {
   return clock.on(b => { if (b.kind === 'wake' || b.fifth) check(); });
 }
 
-// io: snapshot(), day(), notifs(), states() (promises); isStale(e); sending(snap) (readings not faded);
+// io: snapshot(), day(), notifs(), states() (promises); notifsMark() (the alerts if their mark
+// changed since the last notifs(), else null); isStale(e); sending(snap) (readings not faded);
 // thin(state) (today has no line yet:
 // ask its series each minute); setDay(day) (the plant's day, told as the page turns to it);
 // emptyDay(day) (that day's empty series, D2); saved(snap); now (the server's time), setTimeout,
@@ -155,7 +157,7 @@ export function createPlantStore(io, clock) {
       checkDay();
     });
     const [live, day, notifs, states] = await Promise.all([liveAsk, ask(w.day, io.day),
-      ask(w.notifs, io.notifs), ask(w.states, io.states)]);
+      w.notifs ? ask(1, io.notifs) : ask(w.mark, io.notifsMark), ask(w.states, io.states)]);
     if (w.spin) { const el = io.now() - t0; io.setTimeout(() => { if (mine === life) set({ busy: s.busy - 1 }); }, Math.ceil(el / 800) * 800 - el); }
     // the plant changed while it ran: none of it is this plant's, and the new plant's updates
     // did not wait for it

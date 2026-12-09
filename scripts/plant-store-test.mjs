@@ -35,7 +35,8 @@ function fakeTime(start) {
 // a store whose answers count each ask and say which plant they were for
 function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   const env = fakeTime(start);
-  const asks = { snapshot: 0, day: 0, notifs: 0, states: 0 };
+  const asks = { snapshot: 0, day: 0, notifs: 0, states: 0, mark: 0 };
+  let markMoved = false;
   let plantAsked = null;
   const reading = (t) => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: null },
     lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
@@ -43,6 +44,8 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
     snapshot: async () => { asks.snapshot++; const p = plantAsked; await null; return { ...reading(env.now()), plant: p }; },
     day: async () => { asks.day++; return { date: '2026-11-29', points: [] }; },
     notifs: async () => { asks.notifs++; return { unread: 0, items: [] }; },
+    // as data.jsx: the lists only when the mark moved since the last lists
+    notifsMark: async () => { asks.mark++; if (!markMoved) return null; markMoved = false; return io.notifs(); },
     states: async () => { asks.states++; return [{ id: 1, state: { status: 'live' } }]; },
     isStale: (e) => !!e?.stale, sending: (s) => !!s?.lastReading && !s.state?.faded,
     thin: () => false, setDay() {}, emptyDay: (d) => ({ date: d, points: [] }), saved() {},
@@ -53,7 +56,7 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   let commits = 0;
   const seen = [];
   store.subscribe(() => { commits++; seen.push(store.get()); });
-  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; } };
+  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; }, moveMark: () => { markMoved = true; } };
 }
 
 let n = 0;
@@ -161,14 +164,24 @@ await test('every 5th minute: series too', async () => {
   assert.equal(t.asks.day - a.day, 1);
 });
 
-await test('every minute: the alerts (SOLAR-727)', async () => {
+await test('every minute: the alerts\' mark, the alerts only when it moved (SOLAR-727, SOLAR-867)', async () => {
   const t = setup(Date.UTC(2026, 10, 29, 10, 1, 0));
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
   const a = { ...t.asks };
-  await t.env.advance(60000); // one tick, at minute 1
+  await t.env.advance(60000); // one tick, at minute 1: nothing new
   assert.equal(t.asks.day - a.day, 0, 'not the 5th minute: no series');
-  assert.equal(t.asks.notifs - a.notifs, 1);
+  assert.equal(t.asks.mark - a.mark, 1, 'the mark asked');
+  assert.equal(t.asks.notifs - a.notifs, 0, 'no lists: the mark did not move');
+  const kept = t.store.get().notifs;
+  assert.ok(kept, 'the lists on screen stay');
+  t.moveMark();
+  await t.env.advance(60000); // minute 2: a new alert
+  assert.equal(t.asks.mark - a.mark, 2);
+  assert.equal(t.asks.notifs - a.notifs, 1, 'the lists the minute the mark moved');
+  assert.notEqual(t.store.get().notifs, kept, 'the new lists shown');
+  await t.env.advance(3 * 60000); // minutes 3, 4 mark only; minute 5 the lists
+  assert.equal(t.asks.notifs - a.notifs, 2, 'every 5th minute the lists anyway');
 });
 
 await test('a plant switch drops the last plant\'s late answer', async () => {

@@ -6,7 +6,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
 import { BusyButton, Segmented, Skeleton, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
-import { dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
@@ -1461,7 +1461,7 @@ export function dayTurned(s) {
 
 // The plant on screen's answers (plant-store.mjs, SOLAR-707): what it asks for and how.
 const store = createPlantStore({
-  snapshot: fetchSnapshot, day: () => fetchDay(), notifs: fetchNotifications, states: fetchPlantStates,
+  snapshot: fetchSnapshot, day: () => fetchDay(), notifs: fetchNotifications, notifsMark: fetchNotificationsIfChanged, states: fetchPlantStates,
   isStale, sending: plantSending,
   // Week to Lifetime are finished days plus today, and the pages add today from the live reading,
   // so the rows change only when the plant's date turns and when the 04:15 sync swaps the
