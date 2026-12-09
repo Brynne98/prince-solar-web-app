@@ -17,7 +17,7 @@ Deno.test({ name: "a PostgREST refusal keeps its code", sanitizeOps: false, sani
 } });
 
 // SOLAR-870: each call the statement timeout cut is noted as statement_timeout (the capacity watch counts
-// them), a retried one too: two refusals, two in the note sent at the end of the run
+// them), a retried one too, and a direct db.rpc caller's (history/step.ts): three refusals, three in the note
 Deno.test({ name: "a statement timeout is noted for the capacity watch", sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const sent: unknown[] = [];
   const server = Deno.serve({ port: 0, onListen: () => {} }, async (req) => {
@@ -27,13 +27,14 @@ Deno.test({ name: "a statement timeout is noted for the capacity watch", sanitiz
   });
   try {
     Deno.env.set("SUPABASE_URL", `http://127.0.0.1:${server.addr.port}`);
-    const { postgrest } = await import(`./db.ts?timeout_note_test`);
+    const { postgrest, db } = await import(`./db.ts?timeout_note_test`);
     const { flushErrors } = await import(`./errors.ts`);
     await flushErrors("poll"); sent.length = 0;   // the test above's call is noted too
     await assertRejects(() => postgrest.rpc("poll_commit_v2", {}));
     await assertRejects(() => postgrest.rpc("poll_commit_v2", {}));
+    assertEquals((await db.rpc("history_jobs", {})).error?.code, "57014");
     await flushErrors("poll");
     const notes = sent.flatMap((b) => ((b as { p_notes?: { kind: string; n: number }[] }).p_notes ?? []));
-    assertEquals(notes.filter((x) => x.kind === "statement_timeout").map((x) => x.n), [2]);
+    assertEquals(notes.filter((x) => x.kind === "statement_timeout").map((x) => x.n), [3]);
   } finally { await server.shutdown(); }
 } });

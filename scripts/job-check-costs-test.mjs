@@ -13,6 +13,7 @@ const helpers = fs.readFileSync(path.join(REPO, 'scripts/sql/plant-state-journey
   .split('-- G1: grid now')[0].replace(/^begin;$/m, '');
 const sql = `
 create temp table t_n (step text, n bigint, calls bigint);
+select 'cap0 ' || (public.job_check_costs()->'capacity'->>'inverters');
 do $$ declare p bigint := pg_temp.plant('costs1', 'Costs'); tz text; y date; lo bigint; begin
   tz := plants.tz(p); y := (now() at time zone plants.market_tz())::date - 1; lo := public.day_start_epoch_tz(y, plants.market_tz());
   perform pg_temp.inv(p, 'C-live'); perform pg_temp.inv(p, 'C-backfill');
@@ -26,6 +27,8 @@ do $$ declare p bigint := pg_temp.plant('costs1', 'Costs'); tz text; y date; lo 
   insert into t_n select 'live', (public.job_check_costs()->'calls'->>'inverters')::bigint, (public.job_check_costs()->'calls'->>'calls')::bigint;
 end $$;
 select step || ' ' || n || ' ' || coalesce(calls::text, '') from t_n order by step;
+-- SOLAR-870: the test plant is on the poll's job list with two inverters and no plants.now row yet
+select 'cap1 ' || (public.job_check_costs()->'capacity'->>'inverters') || ' ' || (select count(*) from public.poll_jobs_v2(0, 1) j join plants.plant_info p on p.id = j.plant_id where p.vendor_id = 'costs1');
 -- SOLAR-870: the capacity watch's daily figures, and its checks mailed as any other
 delete from private.poll_runs; delete from private.reader_starts; delete from private.error_notes; delete from private.job_checks; delete from private.error_mailed;
 update private.error_mail_state set pending = null, pending_key = null, window_start = null;
@@ -42,11 +45,21 @@ insert into private.reader_starts (minute, shard, shards, started_at) values
   (date_trunc('minute', now()), 0, 1, now() - interval '10 seconds');
 select 'slow51 ' || (public.job_check_costs()->'capacity')::text;
 select public.job_check_save('[{"name": "capacity:inverters", "failing": true, "detail": {"inverters": 640, "limit": 640}}, {"name": "capacity:slow", "failing": true, "detail": {"statement_timeouts": 2}}]');
-select 'mail ' || (select string_agg(i->>'kind', ',' order by i->>'kind') from jsonb_array_elements(public.error_mail_take()->'items') i);`;
+select 'mail ' || (select string_agg(i->>'kind', ',' order by i->>'kind') from jsonb_array_elements(public.error_mail_take()->'items') i);
+-- a burst of statement timeouts opens no E1 window (capacity:slow mails it); another kind's burst does
+delete from private.job_checks; delete from private.error_notes; update private.error_mail_state set pending = null, pending_key = null, window_start = null;
+insert into private.error_notes (fn, kind, n, sample) values ('poll', 'statement_timeout', 5, 'canceling statement due to statement timeout');
+select public.error_mail_take() is null;
+select 'e1st ' || (select window_start is null from private.error_mail_state);
+-- (the first take may have left the daily summary pending)
+update private.error_mail_state set pending = null, pending_key = null;
+insert into private.error_notes (fn, kind, n, sample) values ('poll', 'account_failed_ours', 3, 'x');
+select public.error_mail_take() is null;
+select 'e1other ' || (select window_start is not null from private.error_mail_state);`;
 const r = psql(`begin;\n${helpers}\n${sql}\nrollback;`, ['-At']);
 if (r.status !== 0) { console.error(r.stderr.split('\n').filter((l) => /ERROR|CONTEXT|LINE/.test(l)).join('\n') || r.stderr); process.exit(1); }
 const lines = r.stdout.trim().split('\n').filter((l) => l && !/^(DELETE|UPDATE|INSERT)/.test(l));
-const extra = Object.fromEntries(lines.filter((l) => /^(slow50|slow51|mail) /.test(l)).map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
+const extra = Object.fromEntries(lines.filter((l) => /^(slow50|slow51|mail|cap0|cap1|e1st|e1other) /.test(l)).map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
 const got = Object.fromEntries(lines.filter((l) => /^(before|backfill|live) /.test(l)).map((l) => { const [k, n, c] = l.split(' '); return [k, { n: Number(n), calls: c ? Number(c) : null }]; }));
 let bad = 0;
 const ok = (what, cond) => { console.log(`${cond ? 'ok  ' : 'FAIL'}  ${what}`); if (!cond) bad++; };
@@ -60,4 +73,9 @@ ok(`SOLAR-870: a 50 s poll run, no timeout: nothing counted (${extra.slow50})`, 
 ok(`SOLAR-870: a 51 s poll run, two statement_timeout notes (not other errors' text) and one run that never ended counted; one still going not (${extra.slow51})`,
   s51?.poll_over_50 === 1 && s51?.timeouts === 2 && s51?.poll_unlogged === 1);
 ok(`SOLAR-870: both failing capacity checks go in the admin@ check email (${extra.mail})`, extra.mail === 'capacity:inverters,capacity:slow');
+const [cap1, onList] = (extra.cap1 ?? '').split(' ').map(Number);
+ok(`SOLAR-870: a plant on the poll's job list with no now row counts its two inverters (${extra.cap0} then ${cap1}, on list ${onList})`,
+  onList === 1 && cap1 - Number(extra.cap0) === 2);
+ok(`SOLAR-870: statement timeouts open no E1 burst email (${extra.e1st}); another error's burst still does (${extra.e1other})`,
+  extra.e1st === 'true' && extra.e1other === 'true');
 process.exit(bad ? 1 : 0);

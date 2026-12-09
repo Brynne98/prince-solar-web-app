@@ -41,6 +41,8 @@ begin
            -- a cached older copy of the app's errors: in the summary only (SOLAR-711)
            where e.at > coalesce(s.window_start, p_at) - interval '1 hour' and e.at <= p_at and not private.error_outside(e.kind)
              and not e.old_app
+             -- statement timeouts: mailed by the capacity:slow check (SOLAR-870), in the summary too
+             and e.kind <> 'statement_timeout'
              and not exists (select 1 from private.error_mailed m where m.fn = e.fn and m.kind = e.kind
                                and m.mailed_at > p_at - interval '24 hours')
            group by e.fn, e.kind

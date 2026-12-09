@@ -8,9 +8,25 @@
 import { createClient } from "jsr:@supabase/supabase-js@2.118.0";
 import { noteError } from "./errors.ts";
 
+// SOLAR-870: every call the statement timeout cut is noted for the capacity watch, a retried one
+// too, whoever made it (postgrest.rpc below, or a direct db.rpc / db.from caller). errors.ts sends
+// its notes with its own fetch, so a cut note send is not noted again.
+const notingFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, init);
+  if (!res.ok && (res.headers.get("content-type") ?? "").includes("json")) {
+    const body = await res.clone().json().catch(() => null);
+    if (body?.code === "57014") {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname.replace(/^\/rest\/v1\//, "");
+      noteError("statement_timeout", new Error(`${path}: ${body.message}`), { hourly: true });
+    }
+  }
+  return res;
+};
+
 export const db = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  { global: { fetch: notingFetch } },
 );
 
 export type Db = {
@@ -37,12 +53,7 @@ export const postgrest: Db = {
     let { data, error, status } = await db.rpc(fn, args);
     if (error && READS.has(fn) && gatewayFailed(status)) ({ data, error } = await db.rpc(fn, args));
     // the Postgres error code goes along (57014: statement timeout), as pgdb.ts DbError does
-    if (error) {
-      const e = Object.assign(new Error(`${fn}: ${error.message}`), { code: error.code });
-      // SOLAR-870: every call the statement timeout cut is counted, a retried one too (capacity watch)
-      if (error.code === "57014") noteError("statement_timeout", e, { hourly: true });
-      throw e;
-    }
+    if (error) throw Object.assign(new Error(`${fn}: ${error.message}`), { code: error.code });
     return data;
   },
   async configuredPlants(ids) {

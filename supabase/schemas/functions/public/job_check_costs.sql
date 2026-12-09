@@ -49,13 +49,14 @@ begin
                 from plants.calls_on(y) c),
     'jobs', jobs,
     'trend_lag_s', (select max(extract(epoch from now() - n.trends_at))::int from plants.now n),
-    -- SOLAR-870, the capacity watch: inverters polled now (plants on, not mock), and over the last
+    -- SOLAR-870, the capacity watch: inverters on the poll's job list now (a shared plant once, a
+    -- plant with no inverter known yet as one; mock plants not), and over the last
     -- 24 h the statement timeouts (cron runs, and every database call the functions saw cut:
     -- errors.ts kind statement_timeout, a retried one too), the poll runs over 50 s and the runs that
     -- started over 2 minutes ago and never logged their end (killed or hung)
     'capacity', (select jsonb_build_object(
-               'inverters', (select count(*) from plants.inverter_info v join plants.plant_info p on p.id = v.plant_id
-                              where p.brand <> 'mock' and exists (select 1 from plants.now n where n.plant = v.plant_id)),
+               'inverters', (select coalesce(sum(greatest(1, (select count(*) from plants.inverter_info v where v.plant_id = j.plant_id))), 0)
+                              from public.poll_jobs_v2(0, 1) j where j.brand <> 'mock'),
                'timeouts', cron_timeouts + coalesce((select sum(e.n) from private.error_notes e
                                                       where e.at > now() - interval '24 hours' and e.kind = 'statement_timeout'), 0),
                'poll_over_50', count(*) filter (where r.finished_at - r.started_at > interval '50 seconds'),
