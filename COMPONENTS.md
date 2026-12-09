@@ -130,7 +130,7 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 
 | Name | Use it for |
 |---|---|
-| `Dialog` | Any modal (with the phone keyboard up it sits at the top of what can be seen, above the keyboard, SOLAR-878). `label`, `onClose`, `keep` (no outside-click close), `busy` (dims, blocks closing), `size`. With `onClose` it draws its own X (`.pop-x`) top right (SOLAR-516); never add a second close button. No `onClose` (the working spinner): no X. A phone shows the same centred box, and the page behind an open pop-up does not scroll (SOLAR-521). |
+| `Dialog` | Any modal. `label`, `onClose`, `keep` (no outside-click close), `busy` (dims, blocks closing), `size`. With `onClose` it draws its own X (`.pop-x`) top right (SOLAR-516); never add a second close button. No `onClose` (the working spinner): no X. On a phone a pop-up with `onClose` is a sheet from the bottom with a grip (SOLAR-516, SOLAR-882); the page behind an open pop-up does not scroll (SOLAR-521). |
 | `LinkForm` | The SunSynk sign-in form, inline (`compact`) or as a card. |
 | `LinkDialog` | `LinkForm` in a `Dialog` with a `title` and `note`: add a plant, re-link, change login. |
 | `PayReview` | The review before a saved card is charged: `r` is `AccountText.quoteReview`'s title, due and lines, `card` the saved card. Its `.pay-review-box` is also Billing's darker box. |
