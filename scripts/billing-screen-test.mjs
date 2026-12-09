@@ -426,8 +426,8 @@ test('the week ends soon: choose a plan to keep your readings, notice and email 
 test('a plant that had its week elsewhere: Plan needed, label, pick and refusal (SOLAR-775)', () => {
   // week_used_elsewhere is the server's (screen_state, SOLAR-820): true before and in the week
   eq(['none', 'trialing', 'active'].map(state => A().plantTag(weekOver({ state }), plant(1, { trial_used_elsewhere: true, week_used_elsewhere: state !== 'active' }))),
-    ['Plan needed', 'Plan needed', 'Locked']);
-  eq(A().plantTag(weekOver({ state: 'trialing' }), plant(1, { trial_used_elsewhere: true, week_used_elsewhere: false })), 'Locked'); // the server's word, not the state's
+    ['Plan needed', 'Plan needed', 'Not on your plan']);
+  eq(A().plantTag(weekOver({ state: 'trialing' }), plant(1, { trial_used_elsewhere: true, week_used_elsewhere: false })), 'Not on your plan'); // the server's word, not the state's
   eq(A().choosePlants(weekOver({ state: 'trialing', trial_places: 5 })).usedElsewhere, 'Plan needed');
   eq(A().refused('plant 1 already had its free week'), 'A plant you ticked needs a plan. Untick it.');
   eq(readFileSync(new URL('public/tabs.jsx', root), 'utf8').includes("tag === AT.planNeeded ?"), true);

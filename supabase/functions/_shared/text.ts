@@ -455,6 +455,8 @@ export const viewPlantsHeading = "Other people's plants";
 
 /** A plant that had its free week on another account: Choose plants, Plants (SOLAR-775). */
 export const planNeeded = "Plan needed";
+/** A plant the plan has no place for (SOLAR-875). */
+export const lockedWord = "Not on your plan";
 
 /** The Choose plants pop-up on the Plants page. */
 export const choosePlants = (s: AccountState) => ({
@@ -505,7 +507,7 @@ function stopConfirm(going: PlantState[], coming: PlantState[], inNames: string)
 /** A plant's word on the Plants page. A refused login: the header's words, not a button's (SOLAR-697). */
 export const plantTag = (s: AccountState, p: PlantState): string | null =>
   p.deleting ? deletingWord : p.needs_reconnect ? "Sign-in stopped" : p.chosen && p.read_now ? null : p.chosen ? (s.state === "ended" ? "Not read" : null)
-    : p.week_used_elsewhere ? planNeeded : "Locked";
+    : p.week_used_elsewhere ? planNeeded : lockedWord;
 /** A plant's "kept until", only when it has a delete date. */
 export const plantKept = (s: AccountState, p: PlantState) =>
   p.delete_at && !p.purged && p.chosen && new Date(p.delete_at) > new Date(s.at ?? Date.now()) ? `History kept until ${day(s, p.delete_at)}`
@@ -1173,6 +1175,6 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
 export const AccountText = {
   money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, mustChoose, bookedChange,
   cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
-  choosePlants, deletingWord, viewPlantsHeading, planNeeded, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
+  choosePlants, deletingWord, viewPlantsHeading, planNeeded, lockedWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,
 };

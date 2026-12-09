@@ -5,7 +5,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
-import { BusyButton, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, LockIcon, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
 import { dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
@@ -331,7 +331,7 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
                     <button key={row.plant_id} type="button" role="menuitem" className="pm-stopped"
                             onClick={() => { setOpen(false); onStopped && onStopped(); }}>
                       <span className="tick" aria-hidden="true" /><span className="nm">{plantLabel(row)}{g.login && <small className="pm-login">{g.login}</small>}</span>
-                      <span className="pm-state">{deleting.includes(row.plant_id) ? AT.deletingWord : 'Locked'}</span>
+                      <span className="pm-state">{deleting.includes(row.plant_id) ? AT.deletingWord : <><LockIcon />{AT.lockedWord}</>}</span>
                     </button>
                   );
                 }

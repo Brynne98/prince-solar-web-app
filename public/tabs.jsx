@@ -2488,7 +2488,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const [choosing, setChoosing] = useState(false);
   // How each running plant is doing, in the plant menu's words (StatusPill), asked again as the logins change
   React.useEffect(() => { requestStates(); }, [accounts]);
-  // A plant: a panel, its name, then its state in a word (StatusPill). Locked: a lock and the
+  // A plant: a panel, its name, then its state in a word (StatusPill). Not on the plan: a lock and the
   // word. Up for deletion on a date: that, and Keep.
   const plantRow = (p, shared, ok) => {
     const ps = stateOf(p.plant_id);
@@ -2499,7 +2499,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
         {/* gone from SunSynk: the owner removed the share (SOLAR-310), or the login no longer lists it */}
         {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : 'Not in SunSynk'}</span>
           : kept ? <span className="pm-state status-delayed">{kept}</span>
-          : tag === 'Locked' || tag === AT.planNeeded ? <span className="pm-state"><LockIcon />{tag}</span>
+          : tag === AT.lockedWord || tag === AT.planNeeded ? <span className="pm-state"><LockIcon />{tag}</span>
           : tag ? <span className={'pm-state' + (tag === 'Sign-in stopped' ? ' status-offline' : '')}>{tag}</span>
           /* a login that stopped says so once, on its own line above */
           : !ok && !shared ? null
