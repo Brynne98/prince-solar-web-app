@@ -31,7 +31,19 @@ const OV_INFO = {
   imp: 'What you bought from the grid.',
   grid: 'No grid connection. Everything the home uses comes from solar and the battery.',
   saved: 'An estimate: what your home used that didn’t come from the grid, at your electricity rate.',
+  earned: 'What you were paid for what you sent to the grid, at your export rate.',
 };
+// SOLAR-884 try-out, temporary: ?try=export once shows a 1 / 2 / 3 switch beside the periods to
+// compare the export layouts. Earned uses the export rate typed in Settings, kept in this
+// browser only until the real build saves it on the server.
+const TRY_EXPORT = (() => {
+  try {
+    if (new URLSearchParams(location.search).get('try') === 'export') localStorage.setItem('synsynk.tryExport', '1');
+    return localStorage.getItem('synsynk.tryExport') === '1';
+  } catch (e) { return false; }
+})();
+const TRY_LAYOUTS = [{ value: '1', label: '1' }, { value: '2', label: '2' }, { value: '3', label: '3' }];
+const tryRate = () => { try { return Number(localStorage.getItem('synsynk.tryExportRate')) || 0; } catch (e) { return 0; } };
 
 // ---------------------------------------------------------------- LIVE
 // ---- loading skeletons ------------------------------------------------------
@@ -352,27 +364,56 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
 
   // Overview's cards, drawn under the chart and, in fullscreen, above the flow (SOLAR-309). Their
   // energy figures share the period's one unit, the server's (fig.unit, plants.shown_unit)
-  const strip = (
-    <div className="today-strip" data-today={period === 'today' || undefined}>
-      <MiniStat loading={pending} label="Made" value={fmtEnergyParts(pPv, fig?.unit)} color={CC.pv} trend={tGen} trendVs={cmpVs} trendNote={nGen}
-        info={OV_INFO.made} />
-      <MiniStat loading={pending} label="Home" value={fmtEnergyParts(pLoad, fig?.unit)} color={CC.load} trend={tCon} trendInvert trendVs={cmpVs} trendNote={nCon}
-        info={OV_INFO.home} />
-      <MiniStat loading={pending} label="Independence" value={pctParts(fig?.independence)} color={CC.soc} trend={tSuff} trendVs={cmpVs} trendNote={nSuff}
-        info={OV_INFO.suff} />
-      {showImp && <MiniStat loading={pending} label="Imported" value={fmtEnergyParts(pImp, fig?.unit)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
-        info={OV_INFO.imp} />}
-      {!showImp && <MiniStat loading={pending} label="Grid" value="Off" color={CC.grid}
-        info={OV_INFO.grid} />}
-      {/* after Imported, the order Power flow uses */}
-      {showExport && <MiniStat loading={pending} label="Exported" value={fmtEnergyParts(pExp, fig?.unit)} color={CC.grid}
-        info={OV_INFO.exp} />}
-      <MiniStat loading={pending} label="Saved" color="var(--money)"
+  const [layout, setLayout] = React.useState(() => { try { return localStorage.getItem('synsynk.tryExportV') || '1'; } catch (e) { return '1'; } });
+  const pickLayout = (v) => { setLayout(v); try { localStorage.setItem('synsynk.tryExportV', v); } catch (e) {} };
+  const madeT = <MiniStat key="made" loading={pending} label="Made" value={fmtEnergyParts(pPv, fig?.unit)} color={CC.pv} trend={tGen} trendVs={cmpVs} trendNote={nGen}
+        info={OV_INFO.made} />;
+  const homeT = <MiniStat key="home" loading={pending} label="Home" value={fmtEnergyParts(pLoad, fig?.unit)} color={CC.load} trend={tCon} trendInvert trendVs={cmpVs} trendNote={nCon}
+        info={OV_INFO.home} />;
+  const suffT = <MiniStat key="suff" loading={pending} label="Independence" value={pctParts(fig?.independence)} color={CC.soc} trend={tSuff} trendVs={cmpVs} trendNote={nSuff}
+        info={OV_INFO.suff} />;
+  const impT = showImp
+    ? <MiniStat key="imp" loading={pending} label="Imported" value={fmtEnergyParts(pImp, fig?.unit)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
+        info={OV_INFO.imp} />
+    : <MiniStat key="imp" loading={pending} label="Grid" value="Off" color={CC.grid}
+        info={OV_INFO.grid} />;
+  const expT = <MiniStat key="exp" loading={pending} label="Exported" value={fmtEnergyParts(pExp, fig?.unit)} color={CC.grid}
+        info={OV_INFO.exp} />;
+  const savedT = <MiniStat key="saved" loading={pending} label="Saved" color="var(--money)"
         value={fmtMoneySmart(pSaved)}
         trend={tSaved} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nSaved}
         // no rate yet: the line under the dash opens Settings on Tariff
         sub={!(rate > 0) ? <button type="button" className="mini-link" onClick={() => onOpenSettings('tariff')}>{RATE_ASK}</button> : undefined}
-        info={OV_INFO.saved} />
+        info={OV_INFO.saved} />;
+  // try-out: Earned = Exported as shown x the export rate (the real build moves this to the server)
+  const rateTry = rateExp > 0 ? rateExp : tryRate();
+  const pEarned = pExp == null ? null : Math.round(pExp * 10) / 10 * rateTry;
+  const earnedT = rateTry > 0 && <MiniStat key="earned" loading={pending} label="Earned" color="var(--money)" value={fmtMoneySmart(pEarned)} info={OV_INFO.earned} />;
+  const strip = !TRY_EXPORT ? (
+    <div className="today-strip" data-today={period === 'today' || undefined}>
+      {madeT}{homeT}{suffT}{impT}
+      {/* after Imported, the order Power flow uses */}
+      {showExport && expT}
+      {savedT}
+    </div>
+  ) : layout === '3' ? (
+    <div className={'today-strip try-3' + (earnedT ? '' : ' no-earned')} data-today={period === 'today' || undefined}>
+      {madeT}{homeT}
+      {showImp
+        ? <MiniPair loading={pending} label="Grid" info={OV_INFO.imp} halves={[
+            { label: 'Imported', value: fmtEnergyParts(pImp, fig?.unit), color: CC.grid, trend: tImp, trendInvert: true },
+            { label: 'Exported', value: fmtEnergyParts(pExp, fig?.unit), color: CC.grid }]} />
+        : impT}
+      {earnedT
+        ? <MiniPair loading={pending} label="Money" info={OV_INFO.saved} halves={[
+            { label: 'Saved', value: fmtMoneySmart(pSaved), color: 'var(--money)', trend: tSaved, trendDeltaFmt: fmtMoneySmart },
+            { label: 'Earned', value: fmtMoneySmart(pEarned), color: 'var(--money)' }]} />
+        : savedT}
+      {suffT}
+    </div>
+  ) : (
+    <div className={'today-strip' + (layout === '2' ? ' try-2' : '')} data-today={period === 'today' || undefined}>
+      {madeT}{homeT}{impT}{savedT}{expT}{earnedT}{suffT}
     </div>
   );
 
@@ -382,9 +423,12 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
       <div className="overview-section">
         <div className="overview-head">
           <SectionTitle>OVERVIEW</SectionTitle>
-          <Segmented size="sm"
-            options={PERIODS}
-            value={period} onChange={setPeriod} />
+          <div className="ov-switches">
+            {TRY_EXPORT && <Segmented size="sm" label="Export layout" options={TRY_LAYOUTS} value={layout} onChange={pickLayout} />}
+            <Segmented size="sm"
+              options={PERIODS}
+              value={period} onChange={setPeriod} />
+          </div>
         </div>
         {strip}
         {period !== 'today' && histLoading() && <p className="overview-loading">{HIST_LOADING}: these totals grow as it comes in.</p>}
@@ -479,6 +523,31 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
           compare, so switching period doesn't make the row jump (SOLAR-429) */}
       <div className="mini-trend">{arrow ? <><TrendBadge t={trend} unit={trendUnit} invert={trendInvert} deltaFmt={trendDeltaFmt} />{trendVs}</> : NBSP}</div>
       {sub && <div className="mini-sub">{sub}</div>}
+    </Card>
+  );
+}
+// SOLAR-884 try-out: the export rate, kept in this browser only
+function TryRateField({ sym }) {
+  const [v, setV] = React.useState(() => { const r = tryRate(); return r ? String(r) : ''; });
+  const put = (x) => { setV(x); try { localStorage.setItem('synsynk.tryExportRate', String(Number(x) || 0)); } catch (e) {} };
+  return <StepField value={v} onChange={put} label="Export rate" pre={sym} unit="/unit" inputMode="decimal" ph="0.00" />;
+}
+// Two figures in one card, a line between (SOLAR-884 try-out, layout 3)
+function MiniPair({ label, info, halves, loading }) {
+  return (
+    <Card className="mini-stat mini-pair">
+      <div className="mini-label"><Tip className="ml-text" text={info}>{label}{info && <InfoDot bare />}</Tip></div>
+      <div className="mp-halves">
+        {halves.map(h => (
+          <div className="mp-half" key={h.label}>
+            <div className="mp-label">{h.label}</div>
+            {loading
+              ? <div className="mini-value mono" style={{ position: 'relative' }}>{NBSP}<Skeleton w="70%" h="auto" style={{ position: 'absolute', top: 0, bottom: 0, left: 0 }} /></div>
+              : <div className="mini-value mono" style={{ color: h.color }}><span className="mv-num">{unitSplit(h.value)}</span></div>}
+            <div className="mini-trend">{!loading && h.trend && !h.trend.none ? <TrendBadge t={h.trend} invert={h.trendInvert} deltaFmt={h.trendDeltaFmt} /> : NBSP}</div>
+          </div>
+        ))}
+      </div>
     </Card>
   );
 }
@@ -2702,6 +2771,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
             <StepField value={f.rate} onChange={set('rate')} label="Electricity rate" pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} invalid={tried && bad.rate} />
             {err(bad.rate, 'Enter a price, like 3.40.')}
           </>} />
+        {TRY_EXPORT && <SettingRow className="sset-row" label="Export rate" note="What you’re paid per unit sent to the grid" actionClass="conn-actions sset-one"
+          action={<TryRateField sym={sym} />} />}
         <SettingRow className="sset-row" label={STEPS.grid.title} note={STEPS.grid.how} actionClass="conn-actions sset-one"
           action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />
         <SettingRow className="sset-row" label={STEPS.size.title} note={STEPS.size.how} actionClass="sset-sum"
