@@ -39,7 +39,7 @@ begin
     ('history-delete',       '* * * * *',          $c$call private.history_delete_run()$c$),
     ('history-delete-slow',  '7-59/15 * * * *',    $c$call private.history_delete_check()$c$),
     -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
-    ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
+    ('job-check',            '2-59/5 * * * *',     $c$select private.call_fn('job-check', '{"wait_s": 30}', 30000)$c$),
     ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
     -- SOLAR-869: the sweeps run here every minute; the function is called only when an email is due
     ('notify-email',         '* * * * *',          $c$select private.email_sweeps(); select private.call_fn('notify-email', '{}', 55000) where private.email_due()$c$),
