@@ -27,26 +27,25 @@ begin
   delete from private.fn_runs where started_at < now() - interval '2 days';
   -- pg_cron's log is on the live project only
   if to_regclass('cron.job_run_details') is not null then
+    -- one pass over the log: the active jobs' runs, and (SOLAR-870) the runs the statement timeout
+    -- cut over every job, a job disabled or removed since too
     select coalesce(jsonb_agg(jsonb_build_object('job', j.jobname, 'schedule', j.schedule, 'runs', x.n, 'max_s', x.mx, 'timeouts', x.tmo)
-                              order by j.jobname), '[]')
-      into jobs
-      from cron.job j
-      join (select r.jobid, count(*) as n, round(max(extract(epoch from coalesce(r.end_time, now()) - r.start_time))::numeric, 1) as mx,
-                   count(*) filter (where r.return_message ilike '%statement timeout%') as tmo
+                              order by j.jobname) filter (where j.active), '[]'),
+           coalesce(sum(x.tmo), 0)
+      into jobs, cron_timeouts
+      from (select r.jobid, count(*) as n, round(max(extract(epoch from coalesce(r.end_time, now()) - r.start_time))::numeric, 1) as mx,
+                   count(*) filter (where r.status = 'failed'
+                                      and r.return_message ilike '%canceling statement due to statement timeout%') as tmo
               from cron.job_run_details r
              where r.start_time > now() - interval '24 hours'
-             group by r.jobid) x on x.jobid = j.jobid
-     where j.active;
+             group by r.jobid) x
+      left join cron.job j on j.jobid = x.jobid;
     select jsonb_build_object('at', r.start_time, 's', round(extract(epoch from r.end_time - r.start_time)::numeric, 1))
       into mid
       from cron.job_run_details r join cron.job j on j.jobid = r.jobid
      where j.jobname = 'plant-now' and r.start_time >= midnight and r.start_time < midnight + interval '1 minute'
        and r.end_time is not null
      order by r.start_time limit 1;
-    -- SOLAR-870: cron runs the statement timeout cut, from the log itself: a job disabled or removed
-    -- since still counts
-    select count(*) into cron_timeouts from cron.job_run_details r
-     where r.start_time > now() - interval '24 hours' and r.return_message ilike '%statement timeout%';
   end if;
   return jsonb_build_object(
     'calls', (select jsonb_build_object('day', y, 'calls', c.calls, 'inverters',
@@ -148,8 +147,9 @@ begin
            -- a cached older copy of the app's errors: in the summary only (SOLAR-711)
            where e.at > coalesce(s.window_start, p_at) - interval '1 hour' and e.at <= p_at and not private.error_outside(e.kind)
              and not e.old_app
-             -- statement timeouts: mailed by the capacity:slow check (SOLAR-870), in the summary too
-             and e.kind <> 'statement_timeout'
+             -- statement timeouts: mailed by the capacity:slow check (SOLAR-870), in the summary too; also
+             -- what a timeout made fail on the way (a crash, a login, a side job), by its text
+             and e.kind <> 'statement_timeout' and coalesce(e.sample, '') not ilike '%canceling statement due to statement timeout%'
              and not exists (select 1 from private.error_mailed m where m.fn = e.fn and m.kind = e.kind
                                and m.mailed_at > p_at - interval '24 hours')
            group by e.fn, e.kind

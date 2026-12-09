@@ -68,10 +68,7 @@ export async function accountFailed(acc: Account, jobs: { plantId: number }[], e
   }).catch(() => {});
   console.error(`poll: account ${acc.id} failed:`, msg);
   // A dead login is the owner's to fix and is mailed to them; the rest are ours or the brand's.
-  // A statement timeout is noted once as statement_timeout by the database handle and mailed by the
-  // capacity:slow check (SOLAR-870); a note per plant here would mail it again as a burst (E1).
-  const timedOut = (e as { code?: unknown } | null)?.code === "57014";
-  if (!needsRelink && !timedOut) {
+  if (!needsRelink) {
     const kind = fault === "sign_in" ? "sign_in" : fault;
     for (const j of jobs) noteError(`account_failed_${kind}`, e, { user: acc.user_id, plant: j.plantId, hourly: true });
   }

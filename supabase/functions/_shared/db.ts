@@ -15,7 +15,8 @@ const notingFetch: typeof fetch = async (input, init) => {
   const res = await fetch(input, init);
   if (!res.ok && (res.headers.get("content-type") ?? "").includes("json")) {
     const body = await res.clone().json().catch(() => null);
-    if (body?.code === "57014") {
+    // 57014 by its timeout text: a query cancelled on purpose (user request) is not a capacity sign
+    if (body?.code === "57014" && /statement timeout/.test(String(body.message))) {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname.replace(/^\/rest\/v1\//, "");
       noteError("statement_timeout", new Error(`${path}: ${body.message}`), { hourly: true });
     }
