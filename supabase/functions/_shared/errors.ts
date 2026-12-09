@@ -289,11 +289,8 @@ async function runMark(rpcName: string, args: Record<string, unknown>): Promise<
       method: "POST", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(2000), body: JSON.stringify(args),
     });
-    // a mark the statement timeout cut is noted for the capacity watch (SOLAR-870)
-    const body = r.ok ? (await r.body?.cancel(), null) : await r.json().catch(() => null);
-    if (body?.code === "57014" && isStatementTimeout(String(body.message))) {
-      noteError("statement_timeout", new Error(`${rpcName}: ${body.message}`), { hourly: true });
-    }
+    // not noted as a statement timeout (SOLAR-870): a one-row insert, cut by its own 2 s deadline first
+    await r.body?.cancel();
     return r.ok;
   } catch { return false; }
 }
