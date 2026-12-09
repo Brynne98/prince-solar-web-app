@@ -106,6 +106,51 @@ begin
     c = 'notify-email' and n = 1, format('calls %s, notes %s', c, n));
 end $$;
 
+-- a sweep cancelled (statement_timeout, lock wait) stops neither the other sweep nor the call
+do $$
+declare c text; n int;
+begin
+  create or replace function public.email_sweep() returns jsonb language plpgsql as $f$
+  begin raise exception 'canceling statement due to statement timeout' using errcode = 'query_canceled'; end $f$;
+  c := pg_temp.job('notify-email');
+  select count(*) into n from private.error_notes where fn = 'notify-email' and kind = 'email_sweep_failed';
+  perform pg_temp.ok('N7 email_sweep cancelled: noted, and the job still calls notify-email',
+    c = 'notify-email' and n = 2, format('calls %s, notes %s', c, n));
+end $$;
+
+-- the look reads the clock: the sweeps ran first in the same transaction and can take seconds
+do $$
+declare c text; o bigint;
+begin
+  perform pg_sleep(6);
+  select x.id into o from msg.outbox x where x.channel = 'email' and x.status = 'queued' order by x.id limit 1;
+  update msg.outbox x set not_before = clock_timestamp() + interval '2 seconds' where x.id = o;
+  c := pg_temp.job('notify-email');
+  perform pg_temp.ok('N8 due 2 s after the look, 6 s into the run: notify-email called', c = 'notify-email', c);
+end $$;
+
+-- a restored or cloned database (private.jobs_on false): no sweep, no error take
+do $$
+declare c text; m text;
+begin
+  insert into private.jobs_lease (id, until) values (true, clock_timestamp() - interval '1 hour')
+    on conflict (id) do update set until = excluded.until;
+  create table public.t_gate_swept (at timestamptz);
+  create or replace function public.email_sweep() returns jsonb language plpgsql as $f$
+  begin insert into public.t_gate_swept values (now()); return '{}'; end $f$;
+  -- (the call itself is refused by private.call_fn when jobs are off; the test's call_fn keeps it)
+  c := pg_temp.job('notify-email');
+  perform pg_temp.ok('J1 jobs off: no sweep', not exists (select 1 from public.t_gate_swept), c);
+  insert into private.error_notes (fn, kind, n, crashed, sample, at) values ('poll', 'jobs off test', 1, true, 'x', now() - interval '11 minutes');
+  update private.error_mail_state set window_start = now() - interval '11 minutes';
+  m := pg_temp.job('error-mail');
+  perform pg_temp.ok('J2 jobs off: error take not run, nothing pending, no call',
+    m = '' and (select pending_key is null from private.error_mail_state), m);
+  delete from private.jobs_lease;
+  delete from private.error_notes where kind = 'jobs off test';
+  update private.error_mail_state set window_start = null;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- notify-push: no pop-up waiting, no call (each take against the gate: msg-outbox-tests P1-P2)
 do $$ begin

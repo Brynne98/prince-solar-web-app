@@ -38,16 +38,17 @@ revoke all on function private.push_due() from public, anon, authenticated;
 CREATE OR REPLACE FUNCTION private.email_due()
  RETURNS boolean
  LANGUAGE sql
- STABLE SECURITY DEFINER
+ SECURITY DEFINER
  SET search_path TO ''
 AS $function$
   -- SOLAR-869: whether notify-email has an email to send this minute (either lane), so its cron job
   -- calls it only then. The rows public.msg_email_take would take or drop; keep them in step. Due
   -- within 5 s counts: the call reaches the take a few seconds after this look. A 429's retry is
   -- the row's not_before (msg_email_done), so it counts from then
+  -- The clock, not now(): the sweeps ran first in the same transaction and can take seconds
   select exists (select 1 from msg.outbox o
-                  where o.channel = 'email' and o.status = 'queued' and o.not_before <= now() + interval '5 seconds'
-                    and (o.claimed_until is null or o.claimed_until < now() + interval '5 seconds')
+                  where o.channel = 'email' and o.status = 'queued' and o.not_before <= clock_timestamp() + interval '5 seconds'
+                    and (o.claimed_until is null or o.claimed_until < clock_timestamp() + interval '5 seconds')
                     and msg.email_guard(o) is distinct from 'wait');
 $function$;
 revoke all on function private.email_due() from public, anon, authenticated;
@@ -58,22 +59,29 @@ CREATE OR REPLACE FUNCTION private.email_sweeps()
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
+declare v_lock text := current_setting('lock_timeout');
 begin
   -- SOLAR-869: notify-email's sweeps, run by its cron job itself every minute (they were the edge
   -- function's first step): what they queue is seen by private.email_due in the same run. One
-  -- failing does not stop the other or the call; each failure is noted, as the function did
+  -- failing does not stop the other or the call; each failure is noted, as the function did.
+  -- A restored or cloned database runs none (private.jobs_on, as private.call_fn). A lock wait is
+  -- cut at 10 s, and a cancel (statement_timeout) is caught too, so a stuck sweep never holds
+  -- back the mail already due
+  if not private.jobs_on() then return; end if;
+  perform set_config('lock_timeout', '10s', true);
   begin
     perform public.billing_jobs('outbox_sweep');
-  exception when others then
+  exception when others or query_canceled then
     perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'outbox_sweep_failed',
                                                                          'sample', sqlerrm)));
   end;
   begin
     perform public.email_sweep();
-  exception when others then
+  exception when others or query_canceled then
     perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'email_sweep_failed',
                                                                          'sample', sqlerrm)));
   end;
+  perform set_config('lock_timeout', v_lock, true);
 end $function$;
 revoke all on function private.email_sweeps() from public, anon, authenticated;
 
@@ -104,8 +112,8 @@ begin
     ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
     -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
     -- SOLAR-869: the take runs here every minute (its windows and summary keep time); the function is
-    -- called only when it gave an email, and takes the same pending one
-    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000) where public.error_mail_take() is not null$c$),
+    -- called only when it gave an email, and takes the same pending one. A restored database takes nothing
+    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000) where case when private.jobs_on() then public.error_mail_take() is not null end$c$),
     ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
     ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
     -- :36, off the local day turn (22:00 UTC = 00:00 SAST) the :06 run met (SOLAR-843)
@@ -157,8 +165,6 @@ do $$ begin
     perform private.schedule_jobs();
   end if;
 end $$;
-
-commit;
 
 -- Pop-ups: the "too old" cut gets one run (a minute) of slack. With the gate a retry due a few
 -- seconds after a look waits for the next run; one due within a minute of its event's expiry
@@ -288,3 +294,5 @@ begin
     left join plants.user_plants pu on pu.user_id = q.user_id and pu.plant_id = q.plant_id
    order by l.id;
 end $function$;
+
+commit;

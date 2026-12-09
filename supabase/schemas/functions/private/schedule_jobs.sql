@@ -25,8 +25,8 @@ begin
     ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
     -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
     -- SOLAR-869: the take runs here every minute (its windows and summary keep time); the function is
-    -- called only when it gave an email, and takes the same pending one
-    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000) where public.error_mail_take() is not null$c$),
+    -- called only when it gave an email, and takes the same pending one. A restored database takes nothing
+    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000) where case when private.jobs_on() then public.error_mail_take() is not null end$c$),
     ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
     ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
     -- :36, off the local day turn (22:00 UTC = 00:00 SAST) the :06 run met (SOLAR-843)
