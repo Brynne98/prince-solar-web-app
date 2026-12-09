@@ -373,21 +373,6 @@
   .refresh:disabled { cursor: progress; }
   .refresh-delayed { color: var(--warn); border-color: rgba(var(--warn-rgb),0.45); }
   .refresh-offline { color: var(--bad); border-color: rgba(var(--bad-rgb),0.5); }
-  /* the strip under the header (HeadStrip, SOLAR-872): something to act on, or the grid off.
-     Same side padding as the header; scrolls with the page so it never covers a scroll target */
-  .head-strip { --pad: max(var(--sp-2xl), calc((100% - var(--sb, 0px) - 1360px) / 2 + var(--sp-2xl)));
-    display: flex; align-items: center; gap: var(--sp-md);
-    padding: var(--sp-sm) calc(var(--pad) + var(--sb, 0px)) var(--sp-sm) var(--pad); font-size: var(--fs-md); line-height: 1.35;
-    background: var(--panel-2); border-bottom: 1px solid var(--line); }
-  .head-strip.bad { background: color-mix(in srgb, var(--bad) 9%, var(--bg)); }
-  .head-strip.warn { background: color-mix(in srgb, var(--warn) 10%, var(--bg)); }
-  .head-strip > .ico { width: var(--icon-md); height: var(--icon-md); flex: none; color: var(--muted); }
-  .head-strip.bad > .ico { color: var(--bad); } .head-strip.warn > .ico { color: var(--warn); }
-  .head-strip p { margin: 0; flex: 1; min-width: 0; }
-  .hs-acts { display: flex; gap: var(--sp-sm); flex: none; }
-  /* both answers one height, whatever their kind */
-  .hs-acts > button { height: 34px; padding: 0 var(--sp-md); display: inline-flex; align-items: center; white-space: nowrap; }
-  .hs-acts > .ghost-btn { color: var(--text); }
   /* spins for as long as a snapshot fetch is in flight (app.jsx holds it ≥ 800 ms) */
   .refresh.busy .ico { animation: spin .8s linear infinite; }
   @media (prefers-reduced-motion: reduce) { .refresh.busy .ico { animation: none; opacity: .5; } }
@@ -487,47 +472,50 @@
     .head:has(.notif-panel) { z-index: 30; }
   }
 
-  /* A notice to act on (SOLAR-384): billing and the grid-off prompt. A card the height of an
-     Overview card, two of the Overview grid's columns wide (5 desktop, 3 tablet, 2 phone),
-     tinted in its tone; the one action is a quiet button, so a fault never wears the solar green. */
-  .notice-cards { --tile-h: 128px; /* an Overview card's height: label with its (?), number, trend line; 121 on a phone, which has no (?) */
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-lg); margin-bottom: var(--sp-lg); }
-  /* desktop: as many columns as the Overview has cards (5, or 6 with Exported), so 2 of them line up */
-  @media (min-width: 981px) {
-    .notice-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-    .frame:has(.today-strip > :nth-child(6)) .notice-cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  }
-  .notice-card { grid-column: span 2; position: relative; min-width: 0; min-height: var(--tile-h); display: flex; flex-direction: column; justify-content: space-between; gap: var(--sp-sm);
-    padding: var(--sp-xl) var(--sp-lg); border-radius: var(--r-xl); border: 1px solid var(--card-edge); background: var(--panel); }
-  .notice-card.bad { border-color: rgba(var(--bad-rgb),0.4); background: rgba(var(--bad-rgb),0.07); }
-  .notice-card.warn { border-color: rgba(var(--warn-rgb),0.4); background: rgba(var(--warn-rgb),0.07); }
-  .notice-card.closable .nc-text { padding-right: var(--sp-3xl); }
+  /* A notice to act on (NoticeCard, SOLAR-384, SOLAR-878): the strip's and billing's, at the top
+     of the page column, full width, stacked. Tinted in its tone; a round icon, title and a muted
+     line, the buttons on the right. The main button is solid neutral, so a fault never wears the
+     solar green. A narrow card (a phone) puts the buttons under the words, full width. */
+  .notice-cards { container-type: inline-size; display: flex; flex-direction: column; gap: var(--sp-sm); margin-bottom: var(--sp-lg); }
+  .notice-card { --tone: var(--muted); --tone-rgb: var(--ink-rgb); position: relative; min-width: 0;
+    display: flex; align-items: center; gap: var(--sp-md); padding: var(--sp-md) var(--sp-md) var(--sp-md) var(--sp-lg);
+    border-radius: var(--r-lg); border: 1px solid var(--card-edge); background: var(--panel); }
+  .notice-card.bad { --tone: var(--bad); --tone-rgb: var(--bad-rgb); }
+  .notice-card.warn { --tone: var(--warn); --tone-rgb: var(--warn-rgb); }
+  .notice-card.bad, .notice-card.warn { border-color: rgba(var(--tone-rgb),0.35); background: rgba(var(--tone-rgb),0.08); }
+  .nc-badge { width: 32px; height: 32px; flex: none; align-self: flex-start; display: grid; place-items: center; border-radius: 50%;
+    color: var(--tone); background: rgba(var(--tone-rgb),0.16); }
+  .nc-badge .ico { width: var(--icon-md); height: var(--icon-md); }
+  .nc-text { flex: 1; min-width: 0; }
   .nc-text b { display: block; font-size: var(--fs-md); font-weight: 600; line-height: 1.3; }
-  .nc-text p { margin: var(--sp-3xs) 0 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; }
-  /* a narrow card (a phone, or 2 of 6 desktop columns) takes the short title and line, so
-     each stays one line and the card keeps the Overview card's height */
-  .notice-card { container-type: inline-size; }
+  .nc-text p { margin: var(--sp-3xs) 0 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.4; }
+  .notice-card.slim { padding-top: var(--sp-sm); padding-bottom: var(--sp-sm); }
+  .notice-card.slim .nc-badge { width: 26px; height: 26px; align-self: center; }
+  .notice-card.slim .nc-badge .ico { width: var(--icon-sm); height: var(--icon-sm); }
+  .nc-acts { display: flex; gap: var(--sp-sm); flex: none; }
+  /* both buttons one height, whatever their kind */
+  .nc-acts > button { height: 34px; padding: 0 var(--sp-lg); display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; font-size: var(--fs-sm); border-radius: var(--r-md); touch-action: manipulation; }
+  .nc-acts > .ghost-btn { color: var(--text); }
+  .nc-main { background: var(--text); color: var(--bg); border: none; font-weight: 600; cursor: pointer; }
+  .nc-main:hover { opacity: .9; }
   .nc-short { display: none; }
-  @container (max-width: 370px) { .nc-long { display: none; } .nc-short { display: inline; } }
-  .notice-card .ghost-btn { align-self: flex-start; color: var(--text); white-space: nowrap; }
-  .notice-card.bad .ghost-btn { border-color: rgba(var(--bad-rgb),0.45); }
-  .notice-card.warn .ghost-btn { border-color: rgba(var(--warn-rgb),0.45); }
-  /* a 44 px tap area round a 16 px icon, pinned to the corner */
-  .notice-x { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; display: grid; place-items: center;
+  /* a 44 px tap area round a 16 px icon */
+  .notice-x { width: 44px; height: 44px; flex: none; margin: calc(-1 * var(--sp-sm)) calc(-1 * var(--sp-xs)) calc(-1 * var(--sp-sm)) 0; display: grid; place-items: center;
     background: none; border: none; color: var(--muted); border-radius: var(--r-md); touch-action: manipulation; }
   .notice-x:hover { color: var(--text); background: rgba(var(--ink-rgb),0.05); }
   .notice-x .ico { width: var(--icon-md); height: var(--icon-md); }
-  /* phone: full width of the 2-column grid */
-  @media (max-width: 599px) {
-    .notice-cards { --tile-h: 121px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-sm); margin-bottom: var(--sp-md); }
-    .notice-card { padding: var(--sp-lg); }
+  /* narrow: the short title and line, the buttons on their own row, full width, 44 px tall; the × in the corner */
+  @container (max-width: 560px) {
+    .nc-long { display: none; } .nc-short { display: inline; }
+    .notice-card:not(.slim) { flex-wrap: wrap; align-items: flex-start; }
+    .notice-card:not(.slim) .nc-text { flex-basis: calc(100% - 32px - var(--sp-md)); }
+    .notice-card.closable .nc-text { padding-right: var(--sp-3xl); }
+    .nc-acts { width: 100%; }
+    .nc-acts > button { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 var(--sp-sm); }
+    .notice-x { position: absolute; top: var(--sp-2xs); right: var(--sp-2xs); margin: 0; }
   }
-  /* touch screens: the notice buttons take a full 44 px tap */
-  @media (pointer: coarse) {
-    .notice-card .ghost-btn, .nl-act { min-height: 44px; touch-action: manipulation; }
-    /* the taller tap target fits the Overview card's height */
-    .notice-card { padding-top: var(--sp-md); padding-bottom: var(--sp-md); }
-  }
+  @media (max-width: 599px) { .notice-cards { margin-bottom: var(--sp-md); } }
+  @media (pointer: coarse) { .nc-acts > button, .nl-act { min-height: 44px; } }
   .page { display: flex; flex-direction: column; }
   /* Old readings: today's pictures fade, today's words and numbers go grey (SOLAR-343).
      Faded text fell to 2.3:1; grey stays over 4.5:1. History keeps its colour: [data-today]
@@ -563,11 +551,6 @@
     .head { padding: var(--safe-top) var(--sp-sm) 0 var(--sp-lg); column-gap: var(--sp-2xs); }
     /* header meta stays small so the plant name keeps its room (SOLAR-344) */
     .status { font-size: var(--fs-xs); }
-    .head-strip { padding: var(--sp-sm) var(--sp-lg); font-size: var(--fs-sm); }
-    /* two answers: their own row, right, under the words */
-    .head-strip.two { flex-wrap: wrap; }
-    .head-strip.two p { flex-basis: calc(100% - var(--icon-md) - var(--sp-md)); }
-    .head-strip.two .hs-acts { width: 100%; justify-content: flex-end; }
     .plant { margin-left: calc(-1 * var(--sp-sm)); }
     .plant-btn { font-size: var(--fs-xl); padding: var(--sp-xs) var(--sp-xs) var(--sp-xs) var(--sp-sm); gap: var(--sp-2xs); }
     .plant-menu { min-width: 0; width: calc(100vw - 20px); max-width: 360px; }

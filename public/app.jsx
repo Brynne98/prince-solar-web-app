@@ -555,19 +555,23 @@ function acctNotices(acct, act) {
     act: (where) => { window.track('notice_action_done', { kind: n.kind, where }); act[n.action](); } }));
 }
 
-// A notice to act on (SOLAR-384): a card the height of an Overview card, two columns of
-// the Overview's grid wide, so it sits with the cards instead of across the page. tone:
-// bad, warn or info. short: the title on a phone, bodyShort its line, so the button
-// fits. onClose: the ×, kept by the caller.
-function NoticeCard({ tone, title, short, body, bodyShort, button, onClick, onClose }) {
+// A notice to act on (SOLAR-384, SOLAR-878): one look for every notice in the page column,
+// the strip's and billing's alike. A round tinted icon, the title and one muted line, the
+// buttons on the right (under the words on a narrow card). tone: bad, warn or info. short: the
+// title on a narrow card, bodyShort its line. acts: [[label, onClick]], the last one the solid
+// neutral button, so a fault never wears the solar green. No body: a slim one-line note.
+// onClose: the ×, kept by the caller.
+function NoticeCard({ tone, icon, title, short, body, bodyShort, acts = [], onClose }) {
   const two = (long, brief) => brief ? <><span className="nc-long">{long}</span><span className="nc-short">{brief}</span></> : long;
   return (
-    <div className={'notice-card ' + tone + (onClose ? ' closable' : '')} role={tone === 'bad' ? 'alert' : 'status'}>
+    <div className={'notice-card ' + tone + (body ? '' : ' slim') + (onClose ? ' closable' : '')} role={tone === 'bad' ? 'alert' : 'status'}>
+      {icon && <span className="nc-badge"><Icon id={icon} /></span>}
       <div className="nc-text">
         <b>{two(title, short)}</b>
         {body && <p>{two(body, bodyShort)}</p>}
       </div>
-      <button type="button" className="ghost-btn" onClick={onClick}>{button}</button>
+      {acts.length > 0 && <span className="nc-acts">{acts.map(([label, fn], i) =>
+        <button key={label} type="button" className={i === acts.length - 1 ? 'nc-main' : 'ghost-btn'} onClick={fn}>{label}</button>)}</span>}
       {onClose && <button type="button" className="notice-x" aria-label="Close" onClick={onClose}><Icon id="close" /></button>}
     </div>
   );
@@ -593,14 +597,14 @@ function BillCards({ notices, tab }) {
   if (!shown.length) return null;
   return (
     <div className="notice-cards">
-      {shown.map(n => <NoticeCard key={n.kind} tone={n.tone} title={n.title} short={n.short} body={n.body} bodyShort={n.bodyShort}
-        button={n.button} onClick={() => n.act('banner')} onClose={n.closable ? () => close(n) : undefined} />)}
+      {shown.map(n => <NoticeCard key={n.kind} tone={n.tone} icon={n.icon} title={n.title} short={n.short} body={n.body} bodyShort={n.bodyShort}
+        acts={[[n.button, () => n.act('banner')]]} onClose={n.closable ? () => close(n) : undefined} />)}
     </div>
   );
 }
 
-// The strip under the header (SOLAR-872): one line the owner must act on, or the grid off, on
-// every page. One at a time, the first that applies: the sign-in stopped (Reconnect), the plant
+// The strip (SOLAR-872): a NoticeCard at the top of the page column (SOLAR-878), something the
+// owner must act on, or the grid off, on every page. One at a time, the first that applies: the sign-in stopped (Reconnect), the plant
 // gone from the brand (Open Plants), the server's two grid questions (plants.now_build), then an
 // outage. A viewing admin (view) gets the words without the buttons. The questions show on data
 // pages only (ask): answering reloads the plant, which would wipe unsaved Plant settings edits.
@@ -623,27 +627,24 @@ function HeadStrip({ snap, plantId, view, ask, onDone, onReconnect, onPlants }) 
   };
   const later = (props) => answer({ grid_ask_at: new Date().toISOString() }, props);
   const go = (kind, fn) => () => { window.track('head_strip_action_done', { kind }); fn(); };
+  const brand = st.brand || 'Your inverter cloud';
   const s = st.reason === 'login_refused'
-    ? { tone: 'bad', icon: 'alert', text: `${st.brand || 'Your inverter cloud'} stopped accepting your sign-in. Reconnect to get new readings.`, acts: [['Reconnect', go('reconnect', onReconnect)]] }
+    ? { tone: 'bad', icon: 'alert', title: `${brand} stopped accepting your sign-in`, body: 'Reconnect to get new readings.', acts: [['Reconnect', go('reconnect', onReconnect)]] }
     : st.reason === 'plant_gone'
-    ? { tone: 'bad', icon: 'alert', text: `This plant is no longer on your ${st.brand || 'inverter cloud'} account, so readings stopped.`, acts: [['Open Plants', go('plants', onPlants)]] }
+    ? { tone: 'bad', icon: 'alert', title: `This plant is no longer on your ${st.brand || 'inverter cloud'} account`, body: 'Readings stopped.', acts: [['Open Plants', go('plants', onPlants)]] }
     : ask && gone !== plantId && g.askOff
-    ? { tone: 'warn', icon: 'plugOff', text: 'The grid has been off for a day. Did you switch it off, or is it a power cut?',
+    ? { tone: 'warn', icon: 'plugOff', title: 'The grid has been off for a day', body: 'Did you switch it off, or is it a power cut?',
         acts: [['Power cut', () => later({ ask: 'off', on: true })], ['I switched it off', () => answer({ has_grid: false }, { ask: 'off', on: false })]] }
     : ask && gone !== plantId && g.askBack && g.askBackDays != null
-    ? { tone: 'info', icon: 'plug', text: `The grid has been on for ${g.askBackDays} days. Turn Uses the grid back on? Grid emails start again.`,
+    ? { tone: 'info', icon: 'plug', title: `The grid has been on for ${g.askBackDays} days`, body: 'Turn Uses the grid back on? Grid emails start again.',
         acts: [['Keep off', () => later({ ask: 'back', on: false })], ['Turn on', () => answer({ has_grid: true }, { ask: 'back', on: true })]] }
     : g.gridOff
-    ? { tone: 'warn', icon: 'plugOff', text: (g.since ? 'Grid off since ' + readAgo(g.since * 1000) + '.' : 'Grid off.') }
+    ? { tone: 'warn', icon: 'plugOff', title: g.since ? 'Grid off since ' + readAgo(g.since * 1000) : 'Grid off' }
     : null;
   if (!s) return null;
-  const acts = view ? [] : s.acts || [];
   return (
-    <div className={'head-strip ' + s.tone + (acts.length > 1 ? ' two' : '')} role={s.tone === 'bad' ? 'alert' : 'status'}>
-      <Icon id={s.icon} />
-      <p>{s.text}</p>
-      {acts.length > 0 && <span className="hs-acts">{acts.map(([label, fn], i) =>
-        <button key={label} type="button" className={i === acts.length - 1 ? 'save-btn' : 'ghost-btn'} onClick={fn}>{label}</button>)}</span>}
+    <div className="notice-cards">
+      <NoticeCard tone={s.tone} icon={s.icon} title={s.title} body={s.body} acts={view ? [] : s.acts} />
     </div>
   );
 }
@@ -1232,7 +1233,7 @@ class PageBoundary extends React.Component {
 // The frame around every page: sidebar, header, content, phone bar.
 // `steps` draws First steps for 'rail' or 'phone'; a phone leaves it off Settings and
 // Plant settings, where it would sit on the save bar.
-// strip: HeadStrip, under the header on every page (SOLAR-872).
+// strip: HeadStrip, at the top of the page column on every page (SOLAR-872, SOLAR-878).
 function Frame({ tabs, tab, onTab, head, strip, account, busy, steps, children }) {
   return (
     <div className="frame">
@@ -1242,10 +1243,9 @@ function Frame({ tabs, tab, onTab, head, strip, account, busy, steps, children }
           {head}
           {account && <AccountMenu {...account} variant="head" />}
         </header>
-        {strip}
         {/* phone: First steps sits at the top of the page, in the flow, so it never covers a chart (SOLAR-345) */}
         <div className="frame-scroll">
-          <main className="content" aria-busy={busy || undefined}>{steps && !isSettings(tab) && tab !== 'system' && steps('phone')}<PageBoundary key={tab}>{children}</PageBoundary></main>
+          <main className="content" aria-busy={busy || undefined}>{strip}{steps && !isSettings(tab) && tab !== 'system' && steps('phone')}<PageBoundary key={tab}>{children}</PageBoundary></main>
         </div>
       </div>
       <PhoneBar tabs={tabs} tab={tab} onTab={onTab} />
