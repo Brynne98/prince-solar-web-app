@@ -127,6 +127,8 @@ returns table (ts bigint, expected bigint, saved bigint, lost bigint) language s
      -- a plant switched out (nobody holds it) or deleted in the run loses its minutes to the
      -- delete job, on purpose (stop deletes at once)
      and e.plant_id not in (select f.plant from lt3.fenced f)
+     -- the load-test fleet only: a plant from the prod copy (e.g. away@mock, silent 70 min every 2 h by design) is not the reader's load
+     and e.plant_id >= 980000000 and e.plant_id < 990000000
    group by e.ts order by e.ts
 $$;
 
