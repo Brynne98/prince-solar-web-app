@@ -17,27 +17,7 @@ begin
     on conflict (id) do update set at = excluded.at, day = excluded.day, calls = excluded.calls, failed = excluded.failed;
 
   if to_regclass('cron.job') is not null then
-    with starts as (                                                     -- 0234
-      select r.jobid, max(r.start_time) as last_start from cron.job_run_details r group by r.jobid
-    ), ends as (                                                         -- 0234; the last two (0306)
-      select r.jobid, r.status, r.end_time, r.return_message,
-             row_number() over (partition by r.jobid order by r.start_time desc) as rn
-        from cron.job_run_details r
-       where r.status in ('succeeded', 'failed')
-    )
-    select coalesce(jsonb_agg(jsonb_build_object(
-             'job', j.jobname, 'schedule', j.schedule, 'active', j.active,
-             'last_start', s.last_start,                                 -- 0234
-             'last_status', l.status,
-             'prev_status', p.status,                                    -- 0306: a job fails on two runs in a row
-             'last_end', l.end_time,
-             'message', left(regexp_replace(coalesce(l.return_message, ''), '[^\s"''<>@]+@[^\s"''<>@]+\.[a-z]{2,}', '[email]', 'gi'), 200))
-             order by j.jobname), '[]')
-      into jobs
-      from cron.job j
-      left join starts s on s.jobid = j.jobid                            -- 0234
-      left join ends l on l.jobid = j.jobid and l.rn = 1                 -- 0234
-      left join ends p on p.jobid = j.jobid and p.rn = 2;
+    jobs := private.job_runs_read();                                    -- 0425: only the runs since the last call
   end if;
 
   delete from private.fn_calls where at < now() - interval '2 days';

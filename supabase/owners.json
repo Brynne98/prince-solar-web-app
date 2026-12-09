@@ -517,6 +517,24 @@
     "supabase/schemas/functions/public/job_check_index_fix.sql"
    ]
   },
+  "private.job_runs": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/private/job_runs_read.sql"
+   ]
+  },
+  "private.job_runs_mark": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/private/job_runs_read.sql"
+   ]
+  },
+  "private.job_runs_pending": {
+   "part": "system",
+   "writers": [
+    "supabase/schemas/functions/private/job_runs_read.sql"
+   ]
+  },
   "private.inverter_alert_state": {
    "part": "alerts",
    "writers": [
