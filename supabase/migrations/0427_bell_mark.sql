@@ -29,7 +29,9 @@ $function$;
 revoke all on function public.api_alerts_mark() from public, anon;
 grant execute on function public.api_alerts_mark() to authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION public.api_alerts(p_from timestamp with time zone DEFAULT NULL::timestamp with time zone, p_switch text DEFAULT NULL::text, p_unread boolean DEFAULT false, p_before bigint DEFAULT NULL::bigint, p_before_ts timestamp with time zone DEFAULT NULL::timestamp with time zone, p_limit integer DEFAULT 50)
+-- p_days (SOLAR-867): a new argument, so the old function goes
+drop function public.api_alerts(timestamptz, text, boolean, bigint, timestamptz, int);
+CREATE OR REPLACE FUNCTION public.api_alerts(p_from timestamp with time zone DEFAULT NULL::timestamp with time zone, p_switch text DEFAULT NULL::text, p_unread boolean DEFAULT false, p_before bigint DEFAULT NULL::bigint, p_before_ts timestamp with time zone DEFAULT NULL::timestamp with time zone, p_limit integer DEFAULT 50, p_days integer DEFAULT NULL::integer)
  RETURNS jsonb
  LANGUAGE sql
  STABLE SECURITY DEFINER
@@ -56,8 +58,9 @@ AS $function$
      where z.rn = 1),
   e as (
     select s.* from a s
-     -- no p_from: the bell's 30 days by the server's clock, as api_alerts_mark (SOLAR-867)
-     where s.created_at >= coalesce(p_from, now() - interval '30 days')
+     where (p_from is null or s.created_at >= p_from)
+       -- p_days: the last days by the server's clock; the bell's 30, as api_alerts_mark (SOLAR-867)
+       and (p_days is null or s.created_at >= now() - make_interval(days => p_days))
        and (p_switch is null or private.alert_group(s.kind) = p_switch)
        and (p_before is null or (s.created_at, s.id) < (p_before_ts, p_before))
        and (not p_unread or not s.is_read)
@@ -100,6 +103,8 @@ AS $function$
         order by s.created_at desc, s.id desc) from shown s),
       '[]'::jsonb));
 $function$;
+revoke all on function public.api_alerts(timestamptz, text, boolean, bigint, timestamptz, int, int) from public, anon;
+grant execute on function public.api_alerts(timestamptz, text, boolean, bigint, timestamptz, int, int) to authenticated;
 
 CREATE OR REPLACE FUNCTION public.api_overview(p_plant bigint DEFAULT NULL::bigint)
  RETURNS jsonb

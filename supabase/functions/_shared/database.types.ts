@@ -294,7 +294,7 @@ export type Database = {
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
 "api_alerts":
-{ Args: { "p_before"?: number,"p_before_ts"?: string,"p_from"?: string,"p_limit"?: number,"p_switch"?: string,"p_unread"?: boolean }; Returns: Json
+{ Args: { "p_before"?: number,"p_before_ts"?: string,"p_days"?: number,"p_from"?: string,"p_limit"?: number,"p_switch"?: string,"p_unread"?: boolean }; Returns: Json
                            },
 "api_alerts_mark":
 { Args: Record<PropertyKey, never>; Returns: string
