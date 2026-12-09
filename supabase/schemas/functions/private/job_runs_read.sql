@@ -30,8 +30,9 @@ begin
      or (k.anchor is null and top is not null)
      or (k.anchor is not null and ((a_found and a_now is distinct from k.anchor_start)
          or (not a_found and k.anchor_start > now() - interval '3 days'))) then
-    delete from private.job_runs;
-    delete from private.job_runs_pending;
+    -- `where true`: PostgREST's role has pg-safeupdate, which refuses a DELETE with no WHERE
+    delete from private.job_runs where true;
+    delete from private.job_runs_pending where true;
     hi := 0;
   -- a cached finished run was purged: read everything once, so each job's last two are found
   -- again among what is left, as the full scan would (last starts are kept)
