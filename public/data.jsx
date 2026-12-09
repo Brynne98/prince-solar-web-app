@@ -66,7 +66,8 @@ const ROUTES = {
   '/api/health':           () => ['api_health', {}],
 };
 
-async function getJSON(url) {
+// early: the call already made for this answer (askSnapshotEarly), else it is made here
+async function getJSON(url, early) {
   const [path, qs] = String(url).split('?');
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
 
@@ -77,7 +78,7 @@ async function getJSON(url) {
   const turn = plantTurn;
   const stale = () => Object.assign(new Error('plant changed'), { stale: true });
   try {
-    const data = await must(sb.rpc(fn, { ...params, p_plant: window.CURRENT_PLANT }), {}, 'RPC ' + fn + ' failed');
+    const data = await must(early || sb.rpc(fn, { ...params, p_plant: window.CURRENT_PLANT }), {}, 'RPC ' + fn + ' failed');
     if (turn !== plantTurn) throw stale();
     return data;
   } catch (e) { throw turn !== plantTurn ? stale() : e; }
@@ -258,12 +259,24 @@ async function fetchInverters() {
   return getJSON('/api/equipment');
 }
 
+// The first load's figures, asked beside api_me for the plant the page will most likely open (the
+// address's or the last one here), not after the account's reads (SOLAR-885); the first fetchSnapshot
+// for that plant takes it, any other drops it.
+let snapEarly = null;
+export const askSnapshotEarly = (id) => {
+  if (!id) return;
+  const b = sb.rpc('api_overview', { p_plant: id });
+  // started now (a builder asks when awaited); its url names it in must's error report
+  snapEarly = { id, sent: Date.now(), call: Object.assign(Promise.resolve(b), { url: b['url'] }) };
+};
 async function fetchSnapshot() {
   // lastTs is the poller's last reading time (0088; it used to take a second call to
   // api_health); generatedAt only stamps the answer. The header shows the former so a
   // stalled poller is visible.
-  const sent = Date.now();
-  const api = await getJSON('/api/overview');
+  const e = snapEarly; snapEarly = null;
+  const mine = e && e.id === window.CURRENT_PLANT;
+  const sent = mine ? e.sent : Date.now();
+  const api = await getJSON('/api/overview', mine ? e.call : null);
   serverClock.heard(Date.parse(api.generatedAt), sent, Date.now());
   // the plant's one answer (plants.now, SOLAR-705): every state word, the day, today's figures
   const st = api.state || {};

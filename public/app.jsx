@@ -6,7 +6,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
 import { BusyButton, LockIcon, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
-import { dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
@@ -273,11 +273,13 @@ export function StatusPill({ id }) {
 // Kept with the signed-in user's id, so another account opened here never shows it.
 const NAME_KEY = 'ps.plantName';
 const sessionUid = () => { try { return JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) { return null; } };
-const savePlantName = (name) => { try { localStorage.setItem(NAME_KEY, JSON.stringify({ u: sessionUid(), n: name })); } catch (e) {} };
-const lastPlantName = () => {
-  try { const v = JSON.parse(localStorage.getItem(NAME_KEY)); if (v && v.u && v.u === sessionUid() && v.n) return v.n; } catch (e) {}
-  return 'Prince Solar Hub';
+// (and its id: the first load asks its figures early, SOLAR-885)
+const savePlantName = (name, id) => { try { localStorage.setItem(NAME_KEY, JSON.stringify({ u: sessionUid(), n: name, i: id })); } catch (e) {} };
+const lastPlant = () => {
+  try { const v = JSON.parse(localStorage.getItem(NAME_KEY)); if (v && v.u && v.u === sessionUid()) return v; } catch (e) {}
+  return {};
 };
+const lastPlantName = () => lastPlant().n || 'Prince Solar Hub';
 // True once a wait has lasted 10 s: the first answer is that late, so the header says so (SOLAR-874).
 // since: when the wait began (the page's start for the first load, so App picks up where BootShell
 // left off); none, from when `waiting` turned true.
@@ -298,7 +300,7 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
   const plants = me?.plants || [];
   const current = plants.find(p => p.id === plantId);
   const name = current ? plantLabel(current) : (fallback || '');
-  useEffect(() => { if (current) savePlantName(plantLabel(current)); }, [current && plantLabel(current)]);
+  useEffect(() => { if (current) savePlantName(plantLabel(current), current.id); }, [current && plantLabel(current), current?.id]);
   const [open, setOpen, ref] = usePopover();
   useEffect(() => { if (open) store.request('states'); }, [open]);
   // Each plant once, under the first login that brings it.
@@ -1703,7 +1705,7 @@ function App({ links }) {
         url.searchParams.delete('section'); history.replaceState(history.state, '', url);
       }
       if (section) openSettings(section, true);
-      if (ids.includes(linked)) savePrefs({ lastPlant: linked }).catch(() => {});
+      if (ids.includes(linked) && linked !== Number(m.prefs?.lastPlant)) savePrefs({ lastPlant: linked }).catch(() => {});
       const wanted = ids.includes(linked) ? linked
         : m.prefs && ids.includes(Number(m.prefs.lastPlant)) ? Number(m.prefs.lastPlant) : (ids[0] ?? null);
       const cfg = (m.plants || []).find(p => p.id === wanted)?.config;
@@ -1907,7 +1909,11 @@ export function SignedIn() {
   const [checked, setChecked] = useState(false);
   const [acct, setAcct] = useState(undefined);
   useEffect(() => {
-    checkReturn().then(() => { setChecked(true); meEarly = fetchMe(); meEarly.catch(() => {}); return reloadAccount(); })
+    checkReturn().then(() => {
+      setChecked(true); meEarly = fetchMe(); meEarly.catch(() => {});
+      askSnapshotEarly(Number(new URL(location.href).searchParams.get('plant')) || lastPlant().i);
+      return reloadAccount();
+    })
       .then(a => setAcct(a || null), () => setAcct(null));
   }, []);
   // Read again whenever the account is (a login linked, a plan ended): a login whose plants

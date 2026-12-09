@@ -116,7 +116,8 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       split: { solar: [['Home', 20], ['Battery', 14], ['Grid', 1.5]], home: [['Solar', 20], ['Battery', 8]], grid: [['Home', 1.2]], out: [['Solar', 1.5]],
                total: { solar: 36.1, home: 29.1, grid: 1.2, out: 1.6 } } };
     const s = snapOf({ today });
-    Object.assign(s.aggregate, { pvNow: 1200, loadNow: 800, gridPower: 0, battPower: 400, battSoc: 60, battState: 'charging' });
+    Object.assign(s.aggregate, { pvNow: 1200, loadNow: 800, gridPower: 0, battPower: 400, battSoc: 60, battState: 'charging',
+      shares: { sun: [['home', 67], ['battery', 33]], home: [['solar', 100]] } });
     s.inverters = [{ sn: 'A', pvToday: 36.1, loadToday: 29.1, strings: [], readAt: now / 1000 }];
     s.state.inverters = { A: { state: 'on_time' } };
     Object.assign(plantNow, { day: '2026-12-03', tz: 'Africa/Johannesburg' });
@@ -125,6 +126,9 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     const live = draw(LiveTab, s), mini = Object.fromEntries(live.filter(e => e.type === MiniStat).map(({ props: p }) => [p.label, text(p.value)]));
     const flow = Object.fromEntries(render(PowerFlow, live.find(e => e.type === PowerFlow).props)
       .filter(e => e.type === 'div' && e.props.className === 'fbox-today').flatMap(e => e.props.children[1].map(r => [flat(r.props.children[0]), flat(r.props.children[1])])));
+    // SOLAR-885: the share bars print the server's % as sent, nothing worked out here
+    eq('Power flow share bars, the server\'s', render(PowerFlow, live.find(e => e.type === PowerFlow).props)
+      .filter(e => e.props.className === 'fbox-split').map(e => e.props.children.map(x => flat(x))), [['Home67%', 'Battery33%'], ['Solar100%']]);
     const tile = (T, label) => { const p = tab(T).find(e => e.props.label === label).props; return p.value + p.unit; };
     const pie = (T, word) => { const e = tab(T).find(x => x.props?.word === word && 'parts' in x.props); return flat(render(e.type, e.props).find(x => x.props.className === 'pie-num')); };
     const st = equipmentState(s, null, now);
