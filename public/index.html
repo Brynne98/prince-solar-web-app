@@ -1389,7 +1389,6 @@
   /* a long title stops short of the X */
   .pop-dlg:has(> .pop-x) .pop-body > :is(.confirm-title, .confirm-text, .pay-review-t):first-child { padding-right: var(--sp-2xl); }
   .pop-x .ico { width: var(--icon-md); height: var(--icon-md); }
-  .pop-dlg > .sheet-grip { display: none; }
   .pop-x:disabled { opacity: .4; cursor: default; }
   .pop-x:hover { background: var(--panel); color: var(--text); }
   /* The keep pick (KeepPicker, SOLAR-496): in Plants' rows (.login-plant), a circle or tick box
@@ -1410,15 +1409,8 @@
   .cancel-steps b { display: block; font-weight: 600; color: var(--text); }
   @media (max-width: 599px) {
     .pop-dlg { width: calc(100vw - 24px); max-width: none; }
-    /* a pop-up that can close is a sheet from the bottom, as the More menu is (SOLAR-516, SOLAR-882) */
-    .pop-dlg:has(> .pop-x) { width: 100vw; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
-    .pop-dlg[open]:has(> .pop-x) { animation-name: sheet-in; }
-    .pop-dlg.leaving:has(> .pop-x) { animation-name: sheet-out; }
-    .pop-dlg > .sheet-grip { display: block; order: -2; flex: none; margin: var(--sp-sm) auto 0; }
-    /* level with the title, under the grip; sticky again, which the tap-target rule's relative undoes */
-    .pop-dlg > .pop-x { position: sticky; margin-top: var(--sp-sm); margin-bottom: calc(-1 * var(--x) - var(--sp-sm)); }
-    .pop-dlg:has(> .pop-x) .pop-body { padding-top: var(--sp-lg); padding-bottom: calc(var(--sp-xl) + env(safe-area-inset-bottom, 0px)); }
-    .pop-wide:has(> .pop-x) .pop-body { padding-bottom: calc(var(--sp-2xl) + env(safe-area-inset-bottom, 0px)); }
+    /* sticky again, which the tap-target rule's relative undoes */
+    .pop-dlg > .pop-x { position: sticky; }
     /* the More sheet and the full-screen notifications hold the page still too (SOLAR-521) */
     html:has(.sheet, .notif-panel) { overflow: hidden; }
   }

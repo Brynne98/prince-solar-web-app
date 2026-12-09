@@ -272,7 +272,7 @@ window.addEventListener('pageshow', (e) => { try { if (e.persisted && sessionSto
 // unless keep (a form: a stray tap must not throw away what was typed). Closing hands focus
 // back to what had it, e.g. the plant's switch. size: 'wide' for the plan cards, 'mid' for
 // the lock's plans. busy: a change is on its way, so nothing closes it until it lands.
-// With onClose it has an X top right, and on a phone it is a sheet from the bottom (SOLAR-516, SOLAR-882).
+// With onClose it has an X top right (SOLAR-516). A plain centred box on every screen (SOLAR-882).
 function Dialog({ label, onClose, keep = false, busy = false, size = null, children }) {
   const ref = React.useRef(null);
   // What had focus, read at first render before a child takes it, and whether it showed a ring
@@ -289,21 +289,6 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
       if (!back.ring && d.open && d.contains(a) && a !== d && a.matches(':focus-visible')) d.focus({ preventScroll: true });
     });
     return () => { clearTimeout(t); if (d.open) d.close(); if (back.el && back.el.isConnected) back.el.focus({ preventScroll: true, focusVisible: back.ring }); };
-  }, []);
-  // A phone's keyboard covers the page without shrinking it, so the page scrolls again under
-  // an open pop-up whatever CSS says (SOLAR-521). A swipe moves only what scrolls inside a
-  // pop-up; a pinch and a drag of selected text in a field are left alone.
-  React.useEffect(() => {
-    const block = (e) => {
-      const at = e.target, sel = at.selectionStart != null && at.selectionStart !== at.selectionEnd;
-      if (e.touches.length > 1 || sel) return;
-      for (let el = at; el && el !== document.documentElement; el = el.parentElement) {
-        if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.closest('dialog[open]')) return;
-      }
-      e.preventDefault();
-    };
-    document.addEventListener('touchmove', block, { passive: false });
-    return () => document.removeEventListener('touchmove', block);
   }, []);
   // Closing (SOLAR-351): the dialog goes with whatever held it, so its content moves to a
   // copy that fades out on top for --dur-fast. Runs before React removes the dialog.
@@ -323,9 +308,8 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
             onCancel={(e) => { e.preventDefault(); if (!busy && e.target === ref.current) onClose(); }}   // only its own Escape, not one from a pop-up opened over it
             onClick={(e) => { if (!keep && !busy && e.target === ref.current) onClose(); }}>
       <div className="pop-body">{children}</div>
-      {/* Only a pop-up that can close (SOLAR-516): the grip a phone's sheet shows, and the X.
-          After the body, so first focus stays where each pop-up puts it; CSS draws them on top. */}
-      {onClose && <div className="sheet-grip" aria-hidden="true" />}
+      {/* Only a pop-up that can close has the X (SOLAR-516). After the body, so first focus
+          stays where each pop-up puts it; CSS draws it on top. */}
       {onClose && <button type="button" className="pop-x" aria-label="Close" disabled={busy} onClick={onClose}><Icon id="close" /></button>}
     </dialog>
   );
