@@ -3,12 +3,31 @@ const exDay = (() => { const w = Math.max(0, Math.floor((Date.now() - new Date(2
 const exMon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], exDow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const exDM = d => d.getDate() + ' ' + exMon[d.getMonth()], exWDM = d => exDow[d.getDay()] + ' ' + exDM(d);
 const exRange = (a, b) => (a.getMonth() === b.getMonth() ? a.getDate() : exDM(a)) + ' – ' + exDM(b) + ' ' + b.getFullYear();
+// the example plant's battery (kWh, lowest share) and the app's battery words and share bar: the hero and the wall view both use them
+const CAP = 46, RES = .2;
+const hrsMin = h => { const m = Math.round(h * 60); return m >= 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + m % 60 + 'm' : '') : m + ' min'; }; // as the app: 45 min, 1h 33m
+// the app's battery words (tabs.jsx): a time only at 200 W or more, a day or more in days
+const dur = h => h >= 24 ? (Math.round(h / 24) > 1 ? 'about ' + Math.round(h / 24) + ' days' : 'about a day') : hrsMin(h);
+const battState = (kw, soc) => kw >= .2 ? (soc > .995 ? 'Charging' : 'Full in <b>' + dur((1 - soc) * CAP / kw) + '</b>')
+  : kw <= -.2 ? 'Empty in <b>' + dur((soc - RES) * CAP / -kw) + '</b>' : kw > .005 ? 'Charging' : kw < -.005 ? 'Powering the house' : 'Resting';
+// the app's share bar (flow.jsx splitFoot): parts over 5 W, each named with its %, shares total 100
+const SPLIT = { Solar: '#3ddc84', Battery: '#a78bfa', Grid: '#facc15', Home: '#f87171' };
+function splitTo(el, parts) {
+  const on = parts.filter(p => p[1] > .005), t = on.reduce((a, p) => a + p[1], 0);
+  const ex = on.map(p => p[1] / t * 100), pc = ex.map(Math.floor); let left = 100 - pc.reduce((a, v) => a + v, 0);
+  ex.map((v, i) => i).sort((a, b) => (ex[b] - pc[b]) - (ex[a] - pc[a])).forEach(i => { if (left > 0) { pc[i]++; left--; } });
+  const words = on.map((p, i) => `<span><em>${p[0]}</em><b style="color:${SPLIT[p[0]]}">${pc[i]}%</b></span>`).join('');
+  if (el.firstElementChild.innerHTML !== words) el.firstElementChild.innerHTML = words;
+  const bar = el.lastElementChild, segs = on.map(p => `<i style="background:${SPLIT[p[0]]};flex:${(p[1] / t).toFixed(3)} 1 0"></i>`).join('');
+  if (bar.dataset.k !== on.map(p => p[0]).join()) { bar.dataset.k = on.map(p => p[0]).join(); bar.innerHTML = segs; }
+  else [...bar.children].forEach((e, i) => e.style.flexGrow = (on[i][1] / t).toFixed(3));
+}
 (() => {
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------- the example plant's day, minute by minute ---------- */
-const N = 1440, CAP = 46, RES = .2, MAXC = 7.2, CUT0 = 1080, CUT1 = 1125;
+const N = 1440, MAXC = 7.2, CUT0 = 1080, CUT1 = 1125;
 const g = (h, c, w) => Math.exp(-0.5 * ((h - c) / w) ** 2);
 const nz = (m, s) => Math.sin(m * 0.031 + s) * Math.sin(m * 0.011 + s * 2);
 const pvPot = (h, m, s, peak) => { if (h < 6.2 || h > 18.45) return 0; const x = Math.min(1, Math.abs(h - 12.333) / 6.15); return peak * Math.pow(Math.cos(Math.PI / 2 * x), 2.4) * (1 - 0.015 * (1 + nz(m, s))); };
@@ -30,23 +49,6 @@ function sim(seed, peak, soc0, peakMin) {
 const D = sim(1, 9.6, .48, 740);
 
 const fmtP = kw => kw < 1 ? [Math.round(kw * 1000 / 10) * 10 + '', 'W'] : [kw.toFixed(2), 'kW'];
-const hm = h => { const m = Math.round(h * 60); return m >= 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + m % 60 + 'm' : '') : m + ' min'; }; // as the app: 45 min, 1h 33m
-// the app's battery words (tabs.jsx): a time only at 200 W or more, a day or more in days
-const dur = h => h >= 24 ? (Math.round(h / 24) > 1 ? 'about ' + Math.round(h / 24) + ' days' : 'about a day') : hm(h);
-const battState = (kw, soc) => kw >= .2 ? (soc > .995 ? 'Charging' : 'Full in <b>' + dur((1 - soc) * CAP / kw) + '</b>')
-  : kw <= -.2 ? 'Empty in <b>' + dur((soc - RES) * CAP / -kw) + '</b>' : kw > .005 ? 'Charging' : kw < -.005 ? 'Powering the house' : 'Resting';
-// the app's share bar (flow.jsx splitFoot): parts over 5 W, each named with its %, shares total 100
-const SPLIT = { Solar: '#3ddc84', Battery: '#a78bfa', Grid: '#facc15', Home: '#f87171' };
-function splitTo(el, parts) {
-  const on = parts.filter(p => p[1] > .005), t = on.reduce((a, p) => a + p[1], 0);
-  const ex = on.map(p => p[1] / t * 100), pc = ex.map(Math.floor); let left = 100 - pc.reduce((a, v) => a + v, 0);
-  ex.map((v, i) => i).sort((a, b) => (ex[b] - pc[b]) - (ex[a] - pc[a])).forEach(i => { if (left > 0) { pc[i]++; left--; } });
-  const words = on.map((p, i) => `<span><em>${p[0]}</em><b style="color:${SPLIT[p[0]]}">${pc[i]}%</b></span>`).join('');
-  if (el.firstElementChild.innerHTML !== words) el.firstElementChild.innerHTML = words;
-  const bar = el.lastElementChild, segs = on.map(p => `<i style="background:${SPLIT[p[0]]};flex:${(p[1] / t).toFixed(3)} 1 0"></i>`).join('');
-  if (bar.dataset.k !== on.map(p => p[0]).join()) { bar.dataset.k = on.map(p => p[0]).join(); bar.innerHTML = segs; }
-  else [...bar.children].forEach((e, i) => e.style.flexGrow = (on[i][1] / t).toFixed(3));
-}
 const clock = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 /* ---------- chart helpers ---------- */
@@ -168,7 +170,7 @@ for (let i = 0; i < 140; i++) { const s = document.createElement('i'); s.style.l
 
 /* ---------- five moments: each one sets the sky and the card once ---------- */
 const MO = [[13.5, 810], [18.333, 1100], [21.5, 1290]];
-$('chEmpty').textContent = 'Empty in ' + hm((D.soc[1290] - RES) * CAP / -D.bat[1290]);
+$('chEmpty').textContent = 'Empty in ' + hrsMin((D.soc[1290] - RES) * CAP / -D.bat[1290]);
 const day = $('day'), stage = $('stage'), top = $('top'), cardEl = $('card');
 const card = { tGrid: $('tGrid') };
 const moments = [...document.querySelectorAll('.moment')];
