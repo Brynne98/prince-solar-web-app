@@ -24,7 +24,9 @@ begin
     -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
     ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
     -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
-    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000)$c$),
+    -- SOLAR-869: the take runs here every minute (its windows and summary keep time); the function is
+    -- called only when it gave an email, and takes the same pending one
+    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000) where public.error_mail_take() is not null$c$),
     ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
     ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
     -- :36, off the local day turn (22:00 UTC = 00:00 SAST) the :06 run met (SOLAR-843)
@@ -39,7 +41,8 @@ begin
     -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
     ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
     ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
-    ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
+    -- SOLAR-869: the sweeps run here every minute; the function is called only when an email is due
+    ('notify-email',         '* * * * *',          $c$select private.email_sweeps(); select private.call_fn('notify-email', '{}', 55000) where private.email_due()$c$),
     -- SOLAR-869: called only when it has work (private.push_due)
     ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000) where private.push_due()$c$),
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 3)$c$),

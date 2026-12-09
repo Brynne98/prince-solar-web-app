@@ -5,17 +5,16 @@ import { BULK_MS, DEADLINE_MS, drain, type Passes, URGENT_MS } from "./index.ts"
 const record = () => {
   const calls: string[] = [];
   const p: Passes = {
-    sweep: () => { calls.push("sweep"); return Promise.resolve({}); },
     alerts: (until, deadline) => { calls.push(`alerts:${until}:${deadline}`); return Promise.resolve({}); },
     bulkOutbox: (until, deadline) => { calls.push(`bulkOutbox:${until}:${deadline}`); return Promise.resolve({}); },
   };
   return { calls, p };
 };
 
-Deno.test("order: sweep, the urgent lane (alerts and billing), the rest", async () => {
+Deno.test("order: the urgent lane (alerts and billing), the rest", async () => {
   const { calls, p } = record();
   await drain(p, 0, false);
-  assertEquals(calls, ["sweep", `alerts:${URGENT_MS}:${DEADLINE_MS}`, `bulkOutbox:${BULK_MS}:${DEADLINE_MS}`]);
+  assertEquals(calls, [`alerts:${URGENT_MS}:${DEADLINE_MS}`, `bulkOutbox:${BULK_MS}:${DEADLINE_MS}`]);
 });
 
 Deno.test("each lane stops claiming before the cron call's 55 s", () => {
@@ -32,7 +31,7 @@ Deno.test("a failed outbox alert pass stops nothing after it", async () => {
   const { calls, p } = record();
   p.alerts = () => Promise.reject(new Error("down"));
   const out = await drain(p, 0, false);
-  assertEquals(calls.map((c) => c.split(":")[0]), ["sweep", "bulkOutbox"]);
+  assertEquals(calls.map((c) => c.split(":")[0]), ["bulkOutbox"]);
   assertEquals((out.alerts as { error: string }).error, "down");
 });
 

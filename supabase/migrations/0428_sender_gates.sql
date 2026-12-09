@@ -1,7 +1,11 @@
--- SOLAR-869 (post-0501 item 5), step 1, notify-push: pg_cron called the function every minute
--- (1,440 calls a day on prod) and it had work in a few. private.push_due() is msg_push_take's
--- steps as one yes/no; the job calls notify-push only when it says yes. Its own gate: notify-email
--- and error-alert keep theirs as they are.
+-- SOLAR-869 (post-0501 item 5): pg_cron called three senders every minute (1,440 calls a day each on
+-- prod, 4,320 in all) and they had work in a few dozen minutes. Each job now calls its function only
+-- when it has work:
+-- notify-push: private.push_due(), msg_push_take's steps as one yes/no.
+-- notify-email: the sweeps move into the job (private.email_sweeps, every minute as before), then
+--   private.email_due(), the rows msg_email_take would take, over both lanes.
+-- error-mail: error_mail_take runs in the job every minute (its windows and summary keep time); the
+--   function is called only when it gave an email, and takes the same pending one.
 begin;
 
 CREATE OR REPLACE FUNCTION private.push_due()
@@ -31,6 +35,48 @@ AS $function$
 $function$;
 revoke all on function private.push_due() from public, anon, authenticated;
 
+CREATE OR REPLACE FUNCTION private.email_due()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  -- SOLAR-869: whether notify-email has an email to send this minute (either lane), so its cron job
+  -- calls it only then. The rows public.msg_email_take would take or drop; keep them in step. Due
+  -- within 5 s counts: the call reaches the take a few seconds after this look. A 429's retry is
+  -- the row's not_before (msg_email_done), so it counts from then
+  select exists (select 1 from msg.outbox o
+                  where o.channel = 'email' and o.status = 'queued' and o.not_before <= now() + interval '5 seconds'
+                    and (o.claimed_until is null or o.claimed_until < now() + interval '5 seconds')
+                    and msg.email_guard(o) is distinct from 'wait');
+$function$;
+revoke all on function private.email_due() from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.email_sweeps()
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  -- SOLAR-869: notify-email's sweeps, run by its cron job itself every minute (they were the edge
+  -- function's first step): what they queue is seen by private.email_due in the same run. One
+  -- failing does not stop the other or the call; each failure is noted, as the function did
+  begin
+    perform public.billing_jobs('outbox_sweep');
+  exception when others then
+    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'outbox_sweep_failed',
+                                                                         'sample', sqlerrm)));
+  end;
+  begin
+    perform public.email_sweep();
+  exception when others then
+    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'notify-email', 'kind', 'email_sweep_failed',
+                                                                         'sample', sqlerrm)));
+  end;
+end $function$;
+revoke all on function private.email_sweeps() from public, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION private.schedule_jobs()
  RETURNS void
  LANGUAGE plpgsql
@@ -57,7 +103,9 @@ begin
     -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
     ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
     -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
-    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000)$c$),
+    -- SOLAR-869: the take runs here every minute (its windows and summary keep time); the function is
+    -- called only when it gave an email, and takes the same pending one
+    ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000) where public.error_mail_take() is not null$c$),
     ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
     ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
     -- :36, off the local day turn (22:00 UTC = 00:00 SAST) the :06 run met (SOLAR-843)
@@ -72,7 +120,8 @@ begin
     -- 30 s past its minute: on the reader's seconds it held the reader's groups about 10 s (SOLAR-690)
     ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
     ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
-    ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
+    -- SOLAR-869: the sweeps run here every minute; the function is called only when an email is due
+    ('notify-email',         '* * * * *',          $c$select private.email_sweeps(); select private.call_fn('notify-email', '{}', 55000) where private.email_due()$c$),
     -- SOLAR-869: called only when it has work (private.push_due)
     ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000) where private.push_due()$c$),
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 3)$c$),
@@ -102,7 +151,7 @@ begin
     'agg-minute-rollup');
 end $function$;
 
--- the jobs (notify-push gated): run as postgres, where pg_cron is
+-- the jobs (three senders gated): run as postgres, where pg_cron is
 do $$ begin
   if current_user = 'postgres' and exists (select 1 from pg_extension where extname = 'pg_cron') then
     perform private.schedule_jobs();

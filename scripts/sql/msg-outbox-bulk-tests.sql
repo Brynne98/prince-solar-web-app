@@ -55,12 +55,19 @@ $$;
 
 -- each take's rows, kept for the done calls
 create temp table t_take as select * from public.msg_email_take(0) limit 0;
+-- every take also checks the notify-email gate (private.email_due, SOLAR-869): when it says no
+-- work, the take returns nothing and changes nothing
+create temp table t_gate (due boolean, n int, same boolean);
+create function pg_temp.email_state() returns text language sql as $$
+  select md5(coalesce((select string_agg(o::text, ',' order by o.id) from msg.outbox o where o.channel = 'email'), ''))
+$$;
 create function pg_temp.take(p_limit int default 1000) returns int language plpgsql as $$
-declare n int;
+declare n int; d boolean := private.email_due(); h text := pg_temp.email_state();
 begin
   truncate t_take;
   insert into t_take select * from public.msg_email_take(p_limit);
   get diagnostics n = row_count;
+  insert into t_gate values (d, n, h = pg_temp.email_state());
   return n;
 end $$;
 create function pg_temp.taken(p_event bigint) returns boolean language sql as $$
@@ -72,11 +79,12 @@ create function pg_temp.done(p_event bigint, p_res jsonb) returns void language 
 $$;
 -- the bulk lane's take
 create function pg_temp.btake(p_limit int default 1000) returns int language plpgsql as $$
-declare n int;
+declare n int; d boolean := private.email_due(); h text := pg_temp.email_state();
 begin
   truncate t_take;
   insert into t_take select * from public.msg_email_take(p_limit, 'bulk');
   get diagnostics n = row_count;
+  insert into t_gate values (d, n, h = pg_temp.email_state());
   return n;
 end $$;
 -- a bulk event as its maker writes it
@@ -413,6 +421,16 @@ begin
     and (select to_email from t_take where event_id = ev) = 'a1@msgb.test', (pg_temp.ob(ev)).drop_reason);
   perform pg_temp.ok('P6 a login added by then, no plant: dropped', (pg_temp.ob(e2)).drop_reason = 'login or plant added', (pg_temp.ob(e2)).drop_reason);
   perform pg_temp.ok('P7 a shared plant claimed, no login: dropped', (pg_temp.ob(e3)).drop_reason = 'login or plant added', (pg_temp.ob(e3)).drop_reason);
+end $$;
+
+-- ---------------------------------------------------------------------------
+do $$ begin
+  perform pg_temp.ok('E1 email gate: every take it called no work returned nothing and changed nothing (SOLAR-869)',
+    not exists (select 1 from t_gate where not due and (n > 0 or not same)),
+    (select string_agg(format('n=%s same=%s', n, same), '; ') from t_gate where not due and (n > 0 or not same)));
+  -- the database's other queued emails keep it due here; the not-due case: sender-gates-tests N1, N3
+  perform pg_temp.ok('E2 email gate: due at every take that found work',
+    exists (select 1 from t_gate where due and n > 0) and not exists (select 1 from t_gate where n > 0 and not due));
 end $$;
 
 -- ---------------------------------------------------------------------------
