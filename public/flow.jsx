@@ -72,18 +72,11 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
     : <>{battRow.k}{battRow.v && <b>{battRow.v}</b>}</>;
 
-  // Where the home's power is coming from right now: the battery only while discharging,
-  // the grid only while importing, solar whatever is left (never more than it is making).
   const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
-  const gridIn = hasGrid ? gridImport : 0;
-  const solarIn = Math.max(0, Math.min(agg.pvNow, agg.loadNow - battIn - gridIn));
-  // and where solar is going: home, battery and grid in proportion to their watts. When the
-  // inverters' readings add up to more than solar made, all three shrink alike rather than
-  // the grid alone taking the cut (SOLAR-55).
-  const sunToHome = Math.max(0, agg.loadNow - battIn - gridIn);
-  const sunToBatt = hasBatt && charging ? agg.battPower : 0;
-  const sunOut = sunToHome + sunToBatt + gridExport;
-  const sunScale = sunOut > agg.pvNow ? agg.pvNow / sunOut : 1;
+  // Where solar is going and where the home's power comes from, each part's % (the server's,
+  // plants.flow_shares, SOLAR-885): [label, colour, %, text colour]
+  const PART = { solar: ['Solar', C.pv, T.pv], home: ['Home', C.load, T.load], battery: ['Battery', C.batt, T.batt], grid: ['Grid', C.grid, T.grid] };
+  const bar = (k) => (agg.shares?.[k] || []).map(([key, pct]) => [PART[key][0], PART[key][1], pct, PART[key][2]]);
 
   // Today's figures (day: periodFigs' today), in a column of their own on desktop and under a rule
   // on a phone. Every row always shows, 0 until the day's figures arrive, so no box changes shape (SOLAR-707 R2, R3).
@@ -91,7 +84,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow, icon: 'sun',
-      split: [['Home', C.load, sunToHome * sunScale, T.load], ['Battery', C.batt, sunToBatt * sunScale, T.batt], ['Grid', C.grid, gridExport * sunScale, T.grid]],
+      split: bar('sun'),
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
@@ -110,7 +103,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow, icon: 'home',
-      split: [['Solar', C.pv, solarIn, T.pv], ['Battery', C.batt, battIn, T.batt], ['Grid', C.grid, gridIn, T.grid]],
+      split: bar('home'),
       today: today(['Used', day?.load]) },
   };
   // A silent plant: each box shows a dash, with no state, share, charge (nor the battery
@@ -183,29 +176,18 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
     );
   };
 
-  // A share bar: one segment per part over 5 W, each named with its % under it.
-  const splitFoot = parts => {
-    const on = parts.filter(p => p[2] > 5);
-    const total = on.reduce((a, p) => a + p[2], 0);
-    // round down, then hand the missing points to the biggest remainders, so the
-    // shares always total 100 (SOLAR-57)
-    const exact = on.map(p => p[2] / total * 100);
-    const pct = exact.map(Math.floor);
-    let left = 100 - pct.reduce((a, v) => a + v, 0);
-    exact.map((v, i) => i).sort((a, b) => (exact[b] - pct[b]) - (exact[a] - pct[a]))
-      .forEach(i => { if (left > 0) { pct[i]++; left--; } });
-    return (
-      // shares above the bar, so the bar sits on the box's bottom line like the battery's
-      <div className="fbox-foot">
-        {on.length > 0 && (
-          <div className="fbox-split">
-            {on.map((p, i) => <span key={p[0]}><em>{p[0]}</em><b style={{ color: p[3] }}>{pct[i]}%</b></span>)}
-          </div>
-        )}
-        <div className="fbox-bar">{on.map(p => <i key={p[0]} style={{ flexGrow: p[2], background: p[1] }} />)}</div>
-      </div>
-    );
-  };
+  // A share bar: one segment per part over 5 W, each named with its % under it (totals 100, SOLAR-57).
+  // shares above the bar, so the bar sits on the box's bottom line like the battery's
+  const splitFoot = on => (
+    <div className="fbox-foot">
+      {on.length > 0 && (
+        <div className="fbox-split">
+          {on.map(p => <span key={p[0]}><em>{p[0]}</em><b style={{ color: p[3] }}>{p[2]}%</b></span>)}
+        </div>
+      )}
+      <div className="fbox-bar">{on.map(p => <i key={p[0]} style={{ flexGrow: p[2], background: p[1] }} />)}</div>
+    </div>
+  );
 
   // The box, the same on desktop and phone: icon and name, the figure, a state line, a foot
   // (share bar, charge strip or grid on/off), then today's figures. Tinted and outlined in

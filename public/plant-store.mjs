@@ -10,6 +10,8 @@ import { plantDay, serverClock } from './plant-day.mjs';
 
 export const MERGE_MS = 300;
 const DAY_CHECK_MS = 10000;
+// Coming back this soon after the last answer asks nothing: it is still the minute's (SOLAR-885)
+export const WAKE_FRESH_MS = 20000;
 // The plant's own second past the minute, 12-42 s: every device on one plant asks together,
 // different plants ask at different moments (SOLAR-70).
 export const plantSecond = (id) => 12000 + ((Number(id) || 0) * 7919 % 31) * 1000;
@@ -22,12 +24,13 @@ const WHAT = {
   // a saved setting or a login change: the readings and every page's own answers again
   reload: { live: 1, day: 1, rk: 1, now: 1 },
   config: { live: 1, rk: 1, now: 1 },
-  wake: { live: 1, day: 1, notifs: 1, states: 1, wake: 1 },
-  // the alerts' mark every minute, the alerts when it changed: one shows the minute after poll
-  // sees it (SOLAR-727, SOLAR-867)
+  // the alerts' mark every minute and on coming back, the alerts only when it changed: one shows
+  // the minute after poll sees it (SOLAR-727, SOLAR-867, SOLAR-885). The plant menu's states are
+  // asked when it opens, not on these (SOLAR-885)
+  wake: { live: 1, day: 1, mark: 1, wake: 1 },
   tick: { live: 1, minute: 1, mark: 1 },
   // every 5th minute: today's series too
-  fifth: { live: 1, minute: 1, day: 1, notifs: 1, states: 1 },
+  fifth: { live: 1, minute: 1, day: 1, mark: 1 },
   retry: { live: 1 },
   notifs: { notifs: 1, now: 1 },
   states: { states: 1, now: 1 },
@@ -121,7 +124,7 @@ export function createPlantStore(io, clock) {
   const subs = new Set(), updates = new Set();
   let want = null, merge = null, running = false, retry = null, midnight = null, shown = null, offClock = null;
   // gen: plant changes (a late answer is refused); life: sign-outs; turns: plant midnights
-  let gen = 0, life = 0, turns = 0, fails = 0, dayTries = 0;
+  let gen = 0, life = 0, turns = 0, fails = 0, dayTries = 0, heard = -Infinity;
   const set = (patch) => { s = { ...s, ...patch }; subs.forEach(f => f()); };
 
   function request(reason, extra) {
@@ -166,7 +169,7 @@ export function createPlantStore(io, clock) {
     running = false;
     const patch = {};
     const failed = live?.e && !io.isStale(live.e);
-    if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; io.saved(live.v); }
+    if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; heard = io.now(); io.saved(live.v); }
     else if (failed) { fails += 1; if (w.spin || fails >= 2) patch.err = live.e.message || 'failed'; }
     // a series shows only on its own day (dayPatch); one with no date, only with no midnight since its ask
     const series = day?.v && (day.v.date || turn === turns) ? day.v : null;
@@ -218,7 +221,7 @@ export function createPlantStore(io, clock) {
     request('retry', { now: 1 });
   }
   const forget = () => {
-    gen += 1; want = null; running = false; fails = 0; dayTries = 0; shown = null;
+    gen += 1; want = null; running = false; fails = 0; dayTries = 0; shown = null; heard = -Infinity;
     [merge, retry, midnight].forEach(t => io.clearTimeout(t)); merge = null;
   };
 
@@ -242,7 +245,8 @@ export function createPlantStore(io, clock) {
       offClock = clock.on(b => {
         if (s.plant == null) return;
         checkDay(); // asleep over the plant's midnight: the day turns before the ask
-        // the clock merged its beat already
+        // the clock merged its beat already; a wake with no tick in it, soon after the last answer: nothing
+        if (b.kind === 'wake' && !b.tick && io.now() - heard < WAKE_FRESH_MS) return;
         if (b.kind === 'wake') request('wake', { now: 1, minute: b.tick ? 1 : 0 });
         else request(b.fifth ? 'fifth' : 'tick', { now: 1, day: b.fifth || io.thin(s) ? 1 : 0 });
       });

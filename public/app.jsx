@@ -1534,7 +1534,7 @@ const store = createPlantStore({
   ...browser,
 }, pageClock);
 // An app left open (the home-screen app most of all) keeps running the code it opened with
-// after a release (SOLAR-709). config.js is the file the release checks for its version.
+// after a release (SOLAR-709). version.txt, written by the build, is what it checks (SOLAR-885).
 // The version is the one built into these scripts, not config.js's: a restored tab can run old
 // scripts with a fresh config.js (SOLAR-721).
 const UPDATE_KEY = 'ps.update';
@@ -1546,7 +1546,8 @@ if (window.APP_VERSION !== __BUILT_VERSION__) {
 }
 watchRelease(pageClock, {
   version: __BUILT_VERSION__,
-  live: () => fetch('/config.js', { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).then(t => t.match(/APP_VERSION = '([^']+)'/)?.[1]),
+  // the build's version.txt (SOLAR-885), a few bytes, not config.js
+  live: () => fetch('/version.txt', { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).then(t => t.trim()),
   quiet: () => !document.querySelector('dialog[open], [role="dialog"], .save-bar.dirty')
     && !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'),
   // once per new version in a tab, so a page that still loads the old one doesn't reload again

@@ -1799,9 +1799,11 @@ begin
     (s->'live'->>'pv')::int = 3000 and (s->'live'->>'load')::int = 900 and (s->'live'->>'grid')::int = 100
     and (s->'live'->>'batt')::int = -1300 and (s->'live'->>'ts')::bigint = t, s->>'live');
   perform pg_temp.ok('SOLAR-716 live: a shared pack''s charge is the first inverter''s', (s->'live'->>'soc')::int = 70, s->>'live');
-  -- SOLAR-808: the shares the app shows, the server's: no panel size, none; home 900 W all from 3 kW of solar
-  perform pg_temp.ok('SOLAR-808 live: home from solar 100 %, no panel share without a size',
-    (s->'live'->>'homeSolarPct')::int = 100 and s->'live'->'pvPct' = 'null'::jsonb, s->>'live');
+  -- SOLAR-808: the shares the app shows, the server's: no panel size, none. SOLAR-885: the home's 900 W as
+  -- Power flow's home bar has it, the battery's 1300 W and the grid's 100 W first, so none from solar
+  perform pg_temp.ok('SOLAR-885 live: home from solar is the home bar''s, no panel share without a size',
+    (s->'live'->>'homeSolarPct')::int = 0 and s->'live'->'shares'->'home' = '[["battery", 93], ["grid", 7]]'::jsonb
+    and s->'live'->'shares'->'sun' = '[]'::jsonb and s->'live'->'pvPct' = 'null'::jsonb, s->>'live');
   update public.plant_config set system_kwp = 12 where plant_id = p;
   s := pg_temp.st(p, t);
   perform pg_temp.ok('SOLAR-808 live: 3 kW of 12 kW panels is 25 %', (s->'live'->>'pvPct')::int = 25, s->>'live');

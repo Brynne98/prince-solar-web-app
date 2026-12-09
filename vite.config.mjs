@@ -37,6 +37,8 @@ function pages() {
       for (const c of Object.values(bundle)) if (c.type === 'chunk' && c.isEntry) names[c.name] = c.fileName;
     },
     writeBundle() {
+      // the release's version alone, for an open app's check (SOLAR-885: was all of config.js, 11.5 kB)
+      fs.writeFileSync(path.join(PUB, 'version.txt'), VERSION);
       if (!HASHED) return;
       for (const page of fs.readdirSync(PUB).filter(f => f.endsWith('.html'))) {
         const file = path.join(PUB, page);

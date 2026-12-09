@@ -31,6 +31,7 @@ declare
   batt jsonb; to_empty int; to_full int; fresh bigint;
   live jsonb; l_ts bigint; l_w double precision; l_soc double precision; l_sign int; below boolean;
   g_lo bigint; g3_lo bigint;
+  sh jsonb;
   t record; ic record; today jsonb; wait jsonb; hb boolean; kept jsonb; cut bigint; newday boolean; again boolean;
   m record;
   fl double precision[];
@@ -449,13 +450,19 @@ begin
   if look is not null then due := least(due, case when greatest(look, now_s + 1) > nxt - 60 then greatest(look, nxt + plants.trend_offset(p_plant)) else look end); end if;
   n.due_at := to_timestamp(greatest(due, now_s + 1));
   lv := coalesce(live, o.answer->'live');
+  -- SOLAR-885: Power flow's share bars (was the app's), and the Home page's share from solar is the
+  -- home bar's, so the two agree
+  if jsonb_typeof(lv) = 'object' then
+    sh := plants.flow_shares(lv, hb is distinct from false, coalesce(kind, '') <> 'off_grid', g_now = 'off', coalesce(batt->>'dir', 'unknown'));
+  end if;
   n.answer := jsonb_build_object(
     'at', now_s, 'day', d, 'dayStart', lo, 'nextMidnight', nxt, 'tz', tz,
     'status', status, 'reason', reason, 'login', login, 'detail', detail, 'faded', faded,
     'brand', (select b2.display_name from plants.brands b2 where b2.code = plants.brand_of(p_plant)),
     'lastTs', last_ts,
     -- L1: live watts and charge; nothing read in 2 days keeps the last sample. SOLAR-808: with the
-    -- share of the panels' size the solar is giving (pvPct) and of the home from solar (homeSolarPct).
+    -- share of the panels' size the solar is giving (pvPct) and of the home from solar (homeSolarPct:
+    -- the home bar's solar part, over 50 W; SOLAR-885). SOLAR-885: Power flow's bars (shares).
     -- SOLAR-802: the kWh the battery holds at that charge, of the pack size the screens use
     -- (public.plant_cfg, as api_overview's battCapacity: the calibration plant's comes from config)
     'live', case when jsonb_typeof(lv) = 'object' then lv || jsonb_build_object(
@@ -463,7 +470,8 @@ begin
                           from public.plant_cfg(p_plant) k where k.battery_kwh > 0 and lv->>'soc' is not null),
       'pvPct', case when c.system_kwp > 0 and lv->>'pv' is not null then round((lv->>'pv')::numeric / 10 / c.system_kwp::numeric) end,
       'homeSolarPct', case when (lv->>'load')::numeric > 50
-                           then round(least((lv->>'load')::numeric, greatest(0, coalesce((lv->>'pv')::numeric, 0))) / (lv->>'load')::numeric * 100) end) else lv end,
+                           then coalesce((select (e->>1)::int from jsonb_array_elements(sh->'home') e where e->>0 = 'solar'), 0) end,
+      'shares', sh) else lv end,
     'inverters', invs, 'late', n_late, 'notReporting', n_off, 'total', n_inv,
     'grid', jsonb_build_object('now', g_now, 'at', g_ts, 'kind', kind, 'uses', uses, 'since', since, 'askBack', ask, 'askBackDays', back_days,
       -- SOLAR-804: the app reads these, not its own rules

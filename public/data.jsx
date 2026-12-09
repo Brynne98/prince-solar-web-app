@@ -221,6 +221,8 @@ function aggregate(st) {
     // the solar's share of the panels' size and the home's share from solar, in % (SOLAR-808)
     pvPct: live.pvPct ?? null,
     homeSolarPct: live.homeSolarPct ?? null,
+    // Power flow's share bars, [[part, %], ...] (plants.flow_shares, SOLAR-885)
+    shares: live.shares ?? null,
     // the kWh the battery holds at that charge (SOLAR-802)
     battStoredKwh: live.battStoredKwh ?? null,
   };

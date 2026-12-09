@@ -2,7 +2,7 @@
 // SOLAR-707: the screens' one clock and one store (public/plant-store.mjs), on a fake clock.
 // Run by `npm test`; exit 1 on a failure.
 import assert from 'node:assert/strict';
-import { createClock, createPlantStore, newer, plantSecond, watchRelease, MERGE_MS } from '../public/plant-store.mjs';
+import { createClock, createPlantStore, newer, plantSecond, watchRelease, MERGE_MS, WAKE_FRESH_MS } from '../public/plant-store.mjs';
 import { RETRY_MS } from '../public/live-retry.mjs';
 
 // a fake clock: timers run when the test moves time on
@@ -125,7 +125,7 @@ await test('coming back: visibilitychange, online and the woken timer are one up
   const t = setup();
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
-  await t.env.advance(5000);
+  await t.env.advance(WAKE_FRESH_MS + 1000);
   const a = { ...t.asks }, c = t.commits();
   t.env.handlers.visibilitychange(); t.env.handlers.online();
   await t.env.advance(MERGE_MS + 50);
@@ -133,6 +133,19 @@ await test('coming back: visibilitychange, online and the woken timer are one up
   assert.equal(t.asks.day - a.day, 1, 'one day');
   assert.equal(t.commits() - c, 1, 'one commit');
   assert.equal(t.store.get().busy, 0, 'no spin for a wake');
+  assert.equal(t.asks.states - a.states, 0, 'no plant states: the menu asks them when it opens (SOLAR-885)');
+  assert.equal(t.asks.notifs - a.notifs, 0, 'no lists: the mark did not move (SOLAR-885)');
+});
+
+await test('coming back soon after the last answer asks nothing (SOLAR-885)', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  await t.env.advance(5000);
+  const a = { ...t.asks };
+  t.env.handlers.visibilitychange();
+  await t.env.advance(MERGE_MS + 50);
+  assert.deepEqual(t.asks, a, 'nothing asked');
 });
 
 await test('the minute tick lands at the plant second, and a wake beside it merges', async () => {
@@ -182,8 +195,9 @@ await test('every minute: the alerts\' mark, the alerts only when it moved (SOLA
   assert.equal(t.asks.mark - a.mark, 2);
   assert.equal(t.asks.notifs - a.notifs, 1, 'the lists the minute the mark moved');
   assert.notEqual(t.store.get().notifs, kept, 'the new lists shown');
-  await t.env.advance(3 * 60000); // minutes 3, 4 mark only; minute 5 the lists
-  assert.equal(t.asks.notifs - a.notifs, 2, 'every 5th minute the lists anyway');
+  await t.env.advance(3 * 60000); // minutes 3, 4, 5: the mark only, the 5th minute too (SOLAR-885)
+  assert.equal(t.asks.notifs - a.notifs, 1, 'no lists on the 5th minute when the mark did not move');
+  assert.equal(t.asks.states - a.states, 0, 'no plant states on the 5th minute (SOLAR-885)');
 });
 
 await test('a dropped answer does not count as the lists shown (SOLAR-867)', async () => {

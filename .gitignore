@@ -21,4 +21,5 @@ deno.lock
 
 # bundled from public/*.jsx by `npm run build` (Vite, SOLAR-679 F15)
 public/build/
+public/version.txt
 .e2e-tmp/
