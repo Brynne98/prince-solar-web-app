@@ -91,7 +91,7 @@ test('normal minute reads Live', async () => {
 test('Delayed with one not reporting: 1 of 3 not reporting', async () => {
   const s = await snap('overview-three-shared-offgrid', (a, i, st) => { quiet(st, 'S2'); st.status = 'delayed'; });
   const p = ctx.plantStatus(s, at(s));
-  eq([p.status, p.word, p.detail], ['delayed', 'Delayed', '1 of 3 inverters not reporting']);
+  eq([p.status, p.word, p.detail], ['delayed', 'Delayed', '1 of 3 inverters, 2 min']);
 });
 test('Offline reads Offline, greyed', async () => {
   const s = await snap('overview-two-shared-grid', (a, i, st) => { quiet(st, 'S1'); quiet(st, 'M1'); st.status = 'offline'; st.reason = 'not_uploading'; st.faded = true; st.detail = { lastAt: a.lastTs - 7200 }; });
@@ -151,7 +151,7 @@ test('battery the server calls hot is hot, with its °C; one it does not is not'
 });
 test('inverter not reporting: header and Equipment both name it', async () => {
   const s = await snap('overview-three-shared-offgrid', (a, i, st) => { quiet(st, 'S2'); st.status = 'delayed'; });
-  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters not reporting', ['Inverter S2 isn’t reporting']]);
+  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters, 2 min', ['Inverter S2 isn’t reporting']]);
 });
 // Recorded 2026-10-29 05:17 on 538820: a battery answer came back empty (0 V, 0 %, 0 °C)
 // between normal minutes at 76 % and 25.8 °C. The poller now stores its live fields as

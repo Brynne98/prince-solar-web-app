@@ -315,7 +315,7 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     const d = await device({ midnight: JHB, lead: 5 * MIN, zone: 'America/Los_Angeles', start: -5 * MIN }), { app } = d;
     const now = mount(() => app.useNow(15000), () => ({})).first();
     eq('the age of a reading, a clock 5 min early', app.fmtAgo(new RealDate(JHB - 6 * MIN), now), '1 min ago');
-    eq('... the header\'s', app.plantStatus(d.store.get().snap, now).detail, 'updated ' + app.fmtAgo(d.store.get().snap.lastReading, now));
+    eq('... the header\'s', app.plantStatus(d.store.get().snap, now).detail, 'Updated ' + app.fmtAgo(d.store.get().snap.lastReading, now));
     // the plant list came without a zone: the answer's own
     app.setCurrentPlant(900003); app.setCurrentPlant(900001, 'ZAR', null);
     const p = app.fetchSnapshot(); await d.advance(200); await p;

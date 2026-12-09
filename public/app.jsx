@@ -48,7 +48,7 @@ export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's rea
 // gone from the brand, the brand down, our side failing, or the login just reconnected. Settings' login
 // line takes the same words (LOGIN_REASON in tabs.jsx; signed 2 Dec, SOLAR-697).
 // The browser's own failed ask is the one thing worked out here (Couldn't refresh).
-const STATUS_WORD = { live: 'Live', delayed: 'Delayed', offline: 'Offline', setting_up: 'Setting up', no_reading: 'No reading yet', paused: 'Paused' };
+const STATUS_WORD = { live: 'Live', delayed: 'Delayed', offline: 'Offline', setting_up: 'Setting up', no_reading: 'Waiting for first reading', paused: 'Paused' };
 const REASON_WORD = (st) => ({
   login_refused: 'Sign-in stopped',
   reconnected: 'Reconnected',
@@ -74,14 +74,25 @@ function plantStatus(snap, now = serverClock.now()) {
   const status = code === 'setting_up' || code === 'no_reading' ? 'loading' : code;
   // the server gives a reason only when it says more; a refused login even while Live (SOLAR-736)
   const reason = st.reason ? REASON_WORD(st) : null;
+  // the status line's second part (SOLAR-872, words signed 9 Dec): how old, which inverters, what is shown
+  const age = (t) => fmtAgo(t, now).replace(' ago', '');
+  const quiet = (snap.inverters || []).filter(i => i.status === 'offline' && i.readAt);
+  const detail = cut || waiting || none || st.reason === 'plant_gone' || code === 'paused' ? null
+    : failed ? 'Showing ' + fmtTime(last)
+    : code === 'offline' && !reason ? 'Last reading ' + readAgo(last.getTime(), now)
+    : code === 'delayed' && !reason && d.notReporting > 0 && d.total > 1
+      ? d.notReporting + ' of ' + d.total + ' inverters' + (quiet.length ? ', ' + age(new Date(Math.min(...quiet.map(i => i.readAt)))) : '')
+    : code === 'live' && !reason ? 'Updated ' + fmtAgo(last, now)
+    : status === 'loading' ? null
+    : age(last);
   return {
     status, last: none ? null : last, none, waiting, old: status !== 'live' && status !== 'loading' && !none,
     tone: cut ? 'offline' : waiting ? 'loading' : failed && status === 'live' ? 'delayed' : STATUS_TONE[code] || 'loading',
     // today's figures are not now: greyed when every reading is quiet or the login stopped (SOLAR-386, SOLAR-806)
     faded: !!st.faded,
-    word: failed ? 'Couldn’t refresh' : reason || STATUS_WORD[code] || 'No reading yet',
+    word: failed ? 'Couldn’t refresh' : reason || STATUS_WORD[code] || STATUS_WORD.no_reading,
     named: false,
-    detail: cut || waiting || none ? null : d.notReporting > 0 ? d.notReporting + ' of ' + d.total + ' inverters not reporting' : 'updated ' + fmtAgo(last, now),
+    detail,
   };
 }
 
@@ -126,6 +137,8 @@ const NAV_ICONS = {
   back: '<path d="m15 6-6 6 6 6"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   plug: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4"/>',
+  plugOff: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4M3 3l18 18"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
   power: '<path d="M12 2v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   next: '<path d="m9 6 6 6-6 6"/>',
@@ -509,8 +522,7 @@ function acctNotices(acct, act) {
 // the Overview's grid wide, so it sits with the cards instead of across the page. tone:
 // bad, warn or info. short: the title on a phone, bodyShort its line, so the button
 // fits. onClose: the ×, kept by the caller.
-// button2 / onClick2: a second answer beside the first (GridAskCard's two-way question).
-function NoticeCard({ tone, title, short, body, bodyShort, button, onClick, button2, onClick2, onClose }) {
+function NoticeCard({ tone, title, short, body, bodyShort, button, onClick, onClose }) {
   const two = (long, brief) => brief ? <><span className="nc-long">{long}</span><span className="nc-short">{brief}</span></> : long;
   return (
     <div className={'notice-card ' + tone + (onClose ? ' closable' : '')} role={tone === 'bad' ? 'alert' : 'status'}>
@@ -518,10 +530,7 @@ function NoticeCard({ tone, title, short, body, bodyShort, button, onClick, butt
         <b>{two(title, short)}</b>
         {body && <p>{two(body, bodyShort)}</p>}
       </div>
-      {button2
-        ? <div className="nc-acts"><button type="button" className="ghost-btn" onClick={onClick}>{button}</button>
-            <button type="button" className="ghost-btn" onClick={onClick2}>{button2}</button></div>
-        : <button type="button" className="ghost-btn" onClick={onClick}>{button}</button>}
+      <button type="button" className="ghost-btn" onClick={onClick}>{button}</button>
       {onClose && <button type="button" className="notice-x" aria-label="Close" onClick={onClose}><Icon id="close" /></button>}
     </div>
   );
@@ -553,17 +562,20 @@ function BillCards({ notices, tab }) {
   );
 }
 
-// The server's two grid questions (plants.now_build), one card:
-// G3: the grid on for 7 days straight while "Uses the grid" is off: asked once whether to turn
-// it back on. Turn on sets the setting; the × keeps it off and the question does not come back.
-// SOLAR-796: the grid off for a day: asked once an outage whether the owner switched it off (Uses
-// the grid off, off-grid at once) or it is a power cut (it stays Grid off). The × is Power cut.
-function GridAskCard({ snap, plantId, onDone }) {
+// The strip under the header (SOLAR-872): one line the owner must act on, or the grid off, on
+// every page. One at a time, the first that applies: the sign-in stopped (Reconnect), the plant
+// gone from the brand (Open Plants), the server's two grid questions (plants.now_build), then an
+// outage. A viewing admin (view) gets the words without the buttons.
+// G3: the grid on for 7 days straight while "Uses the grid" is off: Turn on sets the setting,
+// Keep off keeps it off and the question does not come back.
+// SOLAR-796: the grid off for a day: I switched it off (Uses the grid off, off-grid at once) or
+// Power cut (it stays Grid off until the server asks again).
+function HeadStrip({ snap, plantId, view, onDone, onReconnect, onPlants }) {
   const [gone, setGone] = useState(false);
-  const g = snap?.state?.grid;
+  const st = snap?.state || {}, g = st.grid || {};
   // answered: hidden until the server asks again (a later outage, or 7 days on)
-  useEffect(() => { if (!g?.askBack && !g?.askOff) setGone(false); }, [g?.askBack, g?.askOff]);
-  if (gone || !((g?.askBack && g.askBackDays != null) || g?.askOff)) return null;
+  useEffect(() => { if (!g.askBack && !g.askOff) setGone(false); }, [g.askBack, g.askOff]);
+  if (!snap) return null;
   const answer = (patch, props) => {
     setGone(true);
     savePlantConfig(plantId, patch)
@@ -571,14 +583,29 @@ function GridAskCard({ snap, plantId, onDone }) {
       .catch(() => { setGone(false); toast('Couldn’t save. Try again.', { error: true }); });
   };
   const later = (props) => answer({ grid_ask_at: new Date().toISOString() }, props);
+  const go = (kind, fn) => () => { window.track('head_strip_action_done', { kind }); fn(); };
+  const s = st.reason === 'login_refused'
+    ? { tone: 'bad', icon: 'alert', text: `${st.brand || 'Your inverter cloud'} stopped accepting your sign-in. Reconnect to get new readings.`, acts: [['Reconnect', go('reconnect', onReconnect)]] }
+    : st.reason === 'plant_gone'
+    ? { tone: 'bad', icon: 'alert', text: `This plant is no longer on your ${st.brand || 'inverter cloud'} account, so readings stopped.`, acts: [['Open Plants', go('plants', onPlants)]] }
+    : !gone && g.askOff
+    ? { tone: 'warn', icon: 'plugOff', text: 'The grid has been off for a day. Did you switch it off, or is it a power cut?',
+        acts: [['Power cut', () => later({ ask: 'off', on: true })], ['I switched it off', () => answer({ has_grid: false }, { ask: 'off', on: false })]] }
+    : !gone && g.askBack && g.askBackDays != null
+    ? { tone: 'info', icon: 'plug', text: `The grid has been on for ${g.askBackDays} days. Turn Uses the grid back on? Grid emails start again.`,
+        acts: [['Keep off', () => later({ ask: 'back', on: false })], ['Turn on', () => answer({ has_grid: true }, { ask: 'back', on: true })]] }
+    : g.gridOff
+    ? { tone: 'warn', icon: 'plugOff', text: (g.since ? 'Grid off since ' + readAgo(g.since * 1000) + '.' : 'Grid off.')
+        + (snap.features?.hasBattery === false ? '' : ' Solar and battery are running your home.') }
+    : null;
+  if (!s) return null;
+  const acts = view ? [] : s.acts || [];
   return (
-    <div className="notice-cards">
-      {g.askOff
-        ? <NoticeCard tone="info" title="The grid has been off for a day" body="Did you switch it off, or is it a power cut?"
-            button="I switched it off" onClick={() => answer({ has_grid: false }, { ask: 'off', on: false })}
-            button2="Power cut" onClick2={() => later({ ask: 'off', on: true })} onClose={() => later({ ask: 'off', on: true })} />
-        : <NoticeCard tone="info" title={`The grid has been on for ${g.askBackDays} days`} body="Turn Uses the grid back on? Grid emails start again."
-            button="Turn on" onClick={() => answer({ has_grid: true }, { ask: 'back', on: true })} onClose={() => later({ ask: 'back', on: false })} />}
+    <div className={'head-strip ' + s.tone + (acts.length > 1 ? ' two' : '')} role={s.tone === 'bad' ? 'alert' : 'status'}>
+      <Icon id={s.icon} />
+      <p>{s.text}</p>
+      {acts.length > 0 && <span className="hs-acts">{acts.map(([label, fn], i) =>
+        <button key={label} type="button" className={i === acts.length - 1 ? 'save-btn' : 'ghost-btn'} onClick={fn}>{label}</button>)}</span>}
     </div>
   );
 }
@@ -694,15 +721,12 @@ function NotifRows({ items, multi, from = null }) {
   ));
 }
 
-// G3, open (29 Nov): with "Uses the grid" off and grid voltage seen, a "Grid on" tag in the header
-// as well as Power flow's grid card. Off: the card alone, as before. Brynne decides.
-const GRID_ON_TAG = false;
-
-// Status word right of the plant, coloured; the age only once it is worth reading. It also
-// says what the strips under the header used to (SOLAR-384): no connection, couldn't
-// refresh, reconnected and waiting, login stopped with Reconnect in Refresh's place, and
-// Grid off as a tag of its own.
-function HeaderStatus({ snap, onRefresh, busy, idleWord, err, onReconnect }) {
+// The plant's state on one small line under its name (SOLAR-872): the word, coloured, then what it
+// adds after a dot: how old, which inverters, or what is being fetched. Only that second part
+// shortens with "…". No connection, couldn't refresh and reconnected are said here too; a stopped
+// sign-in, a removed plant and the grid off are the strip's (HeadStrip), so a dead login has no
+// Refresh: Reconnect is in the strip.
+function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
   const now = useNow(15000);
   if (!snap) {
     // the server isn't answering: say so plainly, not the Postgres or JWT string behind it
@@ -710,7 +734,9 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err, onReconnect }) {
     return (
       <>
         <Tip as="div" className={'status below status-' + tone} text={err ? 'Can’t reach the server. Retrying every minute.' : null} role="status">
-          <StatusBits word={err ? 'No connection' : idleWord} />
+          {!err && <span className="sync-arc" aria-hidden="true" />}
+          <StatusBits word={err ? 'No connection' : idleWord + '…'} />
+          {err && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>Retrying</span>}
         </Tip>
         <button type="button" className={'refresh' + (err ? ' refresh-offline' : '') + (busy ? ' busy' : '')} aria-label="Refresh" disabled><Icon id="refresh" /></button>
       </>
@@ -719,40 +745,27 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err, onReconnect }) {
   const s = plantStatus(snap, now);
   const sync = syncProgress(snap.sync), pct = sync == null ? null : Math.round(100 * sync);
   // Reconnected, Couldn't refresh and Sign-in stopped come from plantStatus, so fullscreen and the menu say the same
-  const { tone, word, waiting } = s;
+  const { tone, word } = s;
   const st = snap.state || {};
-  // an outage, not an off-grid plant: the server's (SOLAR-804)
-  const gridOff = !!st.grid?.gridOff;
   // a refill queued or running (D5); the first 60 days' import says Loading history instead
   const refill = sync == null && !!st.fetching;
+  const more = sync != null ? <><span className="sync-arc" aria-hidden="true" />Loading history <span className="mono">{pct}%</span></>
+    : refill ? <><span className="sync-arc" aria-hidden="true" />Filling in gaps</>
+    : s.detail;
   return (
     <>
-      <Tip as="div" className={'status below status-' + tone + (sync != null ? ' fetching' : '') + (snap.loginCut ? ' cut' : '')}
-        text={s.none ? null : (snap.fetchFailed ? 'Showing the last good reading. ' : '') + 'Last reading ' + fmtTime(s.last)} role="status">
+      <Tip as="div" className={'status below status-' + tone} role="status"
+        text={s.none ? null : (snap.fetchFailed ? 'Showing the last good reading. ' : '') + 'Last reading ' + fmtTime(s.last)}>
+        {s.none && <span className="sync-arc" aria-hidden="true" />}
         <StatusBits word={word} />
-        {/* an old reading's date shows from tablet width up; a phone keeps the room for the plant name */}
-        {s.old && !waiting && (() => { const p = fmtAgo(s.last, now).replace(' ago', '').split(', ');
-          return <span className="status-age mono">{p.length === 2 && <span className="age-date">{p[0]}, </span>}{p[p.length - 1]}</span>; })()}
-        {/* A freshly linked plant: the last 60 days of readings and temperatures
-            arrive in 2-minute rounds (0093). Quiet once both are in (SOLAR-176). */}
-        {sync != null && (
-          <span className="status-sync">
-            <span className="sync-arc" aria-hidden="true" />Loading history
-            <span className="sync-pct mono">{pct}%</span>
-          </span>
-        )}
-        {refill && <span className="status-sync"><span className="sync-arc" aria-hidden="true" />Fetching missing readings</span>}
+        {more && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>{more}</span>}
       </Tip>
-      {/* stale readings can still say the grid is off, so it is a tag beside the status (SOLAR-374) */}
-      {gridOff && <span className="grid-tag" role="status">Grid off</span>}
-      {GRID_ON_TAG && st.grid?.uses === false && st.grid?.now === 'on' && <span className="grid-tag on" role="status">Grid on</span>}
-      {/* a dead login: Refresh can't help, Reconnect can (SOLAR-385) */}
-      {snap.loginCut
-        ? <button type="button" className="save-btn head-act" onClick={onReconnect}>Reconnect</button>
-        : <button type="button" className={'refresh refresh-' + tone + (busy ? ' busy' : '') + (sync != null ? ' fetching' : '')} aria-busy={busy} onClick={onRefresh}
-                  aria-label={s.status === 'offline' ? 'Retry' : 'Refresh'}>
-            <Icon id="refresh" />
-          </button>}
+      {/* a stopped sign-in or a removed plant: Refresh can't help, the strip's button can (SOLAR-385) */}
+      {!snap.loginCut && st.reason !== 'plant_gone' &&
+        <button type="button" className={'refresh refresh-' + tone + (busy ? ' busy' : '')} aria-busy={busy} onClick={onRefresh}
+                aria-label={s.status === 'offline' ? 'Retry' : 'Refresh'}>
+          <Icon id="refresh" />
+        </button>}
     </>
   );
 }
@@ -1181,7 +1194,8 @@ class PageBoundary extends React.Component {
 // The frame around every page: sidebar, header, content, phone bar.
 // `steps` draws First steps for 'rail' or 'phone'; a phone leaves it off Settings and
 // Plant settings, where it would sit on the save bar.
-function Frame({ tabs, tab, onTab, head, account, busy, steps, children }) {
+// strip: HeadStrip, under the header on every page (SOLAR-872).
+function Frame({ tabs, tab, onTab, head, strip, account, busy, steps, children }) {
   return (
     <div className="frame">
       <Sidebar tabs={tabs} tab={tab} onTab={onTab} account={account} steps={steps} />
@@ -1190,6 +1204,7 @@ function Frame({ tabs, tab, onTab, head, account, busy, steps, children }) {
           {head}
           {account && <AccountMenu {...account} variant="head" />}
         </header>
+        {strip}
         {/* phone: First steps sits at the top of the page, in the flow, so it never covers a chart (SOLAR-345) */}
         <div className="frame-scroll">
           <main className="content" aria-busy={busy || undefined}>{steps && !isSettings(tab) && tab !== 'system' && steps('phone')}<PageBoundary key={tab}>{children}</PageBoundary></main>
@@ -1800,11 +1815,12 @@ function App({ links }) {
   const Page = snap && { live: pages.LiveTab, solar: pages.SolarTab, home: pages.HomeTab, grid: pages.GridTab, inverters: pages.InvertersTab }[tab];
   return (
     <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
-      head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} onReconnect={() => openSettings('connection')} />{bell}</>
+      strip={<HeadStrip snap={snap} plantId={plantId} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
+        onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => openSettings('connection')} onPlants={() => openSettings('connection')} />}
+      head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} />{bell}</>
         : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}
           <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err} /><NotifBell disabled /></>}>
       <BillCards notices={cards} tab={tab} />
-      {snap && tab === 'live' && !(me?.plants || []).find(p => p.id === plantId)?.view && <GridAskCard snap={snap} plantId={plantId} onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} />}
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
         {dataPage && !snap && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}

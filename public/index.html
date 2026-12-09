@@ -315,26 +315,33 @@
      and refresh over the cards' edges */
   /* the header spans the scrollbar too, so its right edge adds --sb to stay over the cards' edge */
   .head { --pad: max(var(--sp-2xl), calc((100% - var(--sb, 0px) - 1360px) / 2 + var(--sp-2xl)));
-    flex: none; position: sticky; top: 0; z-index: 5; height: calc(var(--head-h) + var(--safe-top)); display: flex; align-items: center; gap: var(--sp-lg); padding: var(--safe-top) calc(var(--pad) + var(--sb, 0px)) 0 var(--pad);
-    background: var(--bg); border-bottom: 1px solid var(--line); }
+    flex: none; position: sticky; top: 0; z-index: 5; height: calc(var(--head-h) + var(--safe-top)); padding: var(--safe-top) calc(var(--pad) + var(--sb, 0px)) 0 var(--pad);
+    background: var(--bg); border-bottom: 1px solid var(--line);
+    /* the plant name over its status line, every other control right of both (SOLAR-872) */
+    display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; grid-auto-flow: column; grid-auto-columns: auto;
+    align-content: center; align-items: center; column-gap: var(--sp-sm); }
+  .head > * { grid-row: 1 / span 2; }
+  .head > .plant { grid-row: 1; grid-column: 1; justify-self: start; max-width: 100%; }
+  .head > .status { grid-row: 2; grid-column: 1; }
+  .head .plant-btn { padding-top: var(--sp-3xs); padding-bottom: var(--sp-3xs); }
   .plant { position: relative; min-width: 0; margin-left: calc(-1 * var(--sp-sm)); }
   .plant-btn { display: flex; align-items: center; gap: var(--sp-sm); max-width: 100%; padding: var(--sp-sm) var(--sp-sm); border: 1px solid transparent; border-radius: var(--r-md);
     background: none; color: var(--text); font-size: var(--fs-xl); font-weight: 600; }
   .plant-btn:not(.static):hover, .plant-btn[aria-expanded="true"] { background: var(--panel-2); border-color: var(--line-2); }
   .plant-btn .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--muted); }
   .plant-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  /* the plant name gives way first; the status and its age never clip */
-  .status { margin-left: auto; display: flex; align-items: center; gap: var(--sp-sm); white-space: nowrap; flex: none; }
-  .status-age { font-size: var(--fs-sm); }
-  .status-word { font-size: var(--fs-md); font-weight: 600; }
+  /* the status line: the word never clips, what follows it shortens with "…" */
+  .status { display: flex; align-items: center; gap: var(--sp-xs); min-width: 0; white-space: nowrap; font-size: var(--fs-sm); color: var(--muted); }
+  .status-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .status-age .sync-arc { display: inline-block; vertical-align: -1px; margin-right: var(--sp-xs); }
+  .status-sep { color: var(--dim); margin-right: var(--sp-xs); }
+  .status-word { font-weight: 600; flex: none; }
   /* each state in its own colour, the word only: no dot (SOLAR-556) */
   .status-live .status-word { color: var(--ok); }
-  .status-delayed .status-word, .status-delayed .status-age { color: var(--warn); }
-  .status-offline .status-word, .status-offline .status-age { color: var(--bad); }
+  .status-delayed .status-word { color: var(--warn); }
+  .status-offline .status-word { color: var(--bad); }
   .status-idle .status-word { color: var(--muted); }
   .status-loading .status-word { color: var(--muted); }
-  /* "Loading history" beside the status while a fresh plant's 60 days arrive (0048) */
-  .status-sync { display: inline-flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-sm); color: var(--muted); padding-left: var(--sp-sm); border-left: 1px solid var(--line-2); }
   .sync-arc { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(var(--ink-rgb),0.14); border-top-color: var(--muted); animation: spin 0.9s linear infinite; flex: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
   /* the header's square buttons: Refresh and the bell share one box (SOLAR-248) */
@@ -346,20 +353,20 @@
   .refresh:disabled { cursor: progress; }
   .refresh-delayed { color: var(--warn); border-color: rgba(var(--warn-rgb),0.45); }
   .refresh-offline { color: var(--bad); border-color: rgba(var(--bad-rgb),0.5); }
-  /* the header's own notices (SOLAR-384): Grid off as a tag beside the status; a dead
-     login's Reconnect in Refresh's place, the same height */
-  .grid-tag { display: inline-flex; align-items: center; height: 26px; padding: 0 var(--sp-md); flex: none; white-space: nowrap; border-radius: var(--r-pill);
-    font-size: var(--fs-sm); font-weight: 600; color: var(--bad); border: 1px solid rgba(var(--bad-rgb),0.45); background: rgba(var(--bad-rgb),0.07); }
-  /* the grid on at a plant whose owner said it has none (GRID_ON_TAG, SOLAR-705 G3): news, not a fault */
-  .grid-tag.on { color: var(--muted); border-color: rgba(var(--ink-rgb),0.2); background: none; }
-  .head-act { height: 38px; flex: none; white-space: nowrap; }
-  /* phone: the red dot and Reconnect say a dead login, the time gives way to the plant name; beside Grid off the time gives way too */
-  @media (max-width: 599px) {
-    /* a stopped sign-in keeps its words beside Reconnect (signed 2 Dec, SOLAR-736) */
-    .status.cut .status-age { display: none; }
-    .head-act { padding: 0 var(--sp-md); }
-    .head:has(.grid-tag) .status-age { display: none; }
-  }
+  /* the strip under the header (HeadStrip, SOLAR-872): something to act on, or the grid off.
+     Same side padding as the header; under it while the page scrolls */
+  .head-strip { --pad: max(var(--sp-2xl), calc((100% - var(--sb, 0px) - 1360px) / 2 + var(--sp-2xl)));
+    position: sticky; top: var(--stick); z-index: 4; display: flex; align-items: center; gap: var(--sp-md);
+    padding: var(--sp-sm) calc(var(--pad) + var(--sb, 0px)) var(--sp-sm) var(--pad); font-size: var(--fs-md); line-height: 1.35;
+    background: var(--panel-2); border-bottom: 1px solid var(--line); }
+  .head-strip.bad { background: color-mix(in srgb, var(--bad) 9%, var(--bg)); }
+  .head-strip.warn { background: color-mix(in srgb, var(--warn) 10%, var(--bg)); }
+  .head-strip > .ico { width: var(--icon-md); height: var(--icon-md); flex: none; color: var(--muted); }
+  .head-strip.bad > .ico { color: var(--bad); } .head-strip.warn > .ico { color: var(--warn); }
+  .head-strip p { margin: 0; flex: 1; min-width: 0; }
+  .hs-acts { display: flex; gap: var(--sp-sm); flex: none; }
+  /* both answers one height, whatever their kind */
+  .hs-acts > button { height: 34px; padding: 0 var(--sp-md); display: inline-flex; align-items: center; white-space: nowrap; }
   /* spins for as long as a snapshot fetch is in flight (app.jsx holds it ≥ 800 ms) */
   .refresh.busy .ico { animation: spin .8s linear infinite; }
   @media (prefers-reduced-motion: reduce) { .refresh.busy .ico { animation: none; opacity: .5; } }
@@ -449,7 +456,7 @@
   .nl-empty .nl-glyph { margin: 0 auto var(--sp-lg); width: 44px; height: 44px; border-radius: var(--r-lg); }
   .nl-empty b { display: block; font-size: var(--fs-lg); font-weight: 600; margin-bottom: var(--sp-xs); }
   @media (max-width: 599px) {
-    .bell-btn { width: 36px; }
+    .bell-btn { width: 40px; }
     .notif-panel { position: fixed; inset: 0; z-index: 40; width: auto; max-height: none; border: none; border-radius: 0; box-shadow: none;
       background: var(--bg); padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); --nl-bg: var(--bg); }
     .nl-head { padding-left: var(--sp-sm); }
@@ -482,7 +489,6 @@
   .nc-short { display: none; }
   @container (max-width: 370px) { .nc-long { display: none; } .nc-short { display: inline; } }
   .notice-card .ghost-btn { align-self: flex-start; color: var(--text); white-space: nowrap; }
-  .nc-acts { display: flex; flex-wrap: wrap; gap: var(--sp-sm); }
   .notice-card.bad .ghost-btn { border-color: rgba(var(--bad-rgb),0.45); }
   .notice-card.warn .ghost-btn { border-color: rgba(var(--warn-rgb),0.45); }
   /* a 44 px tap area round a 16 px icon, pinned to the corner */
@@ -533,28 +539,26 @@
   @media (max-width: 599px) {
     .frame { --head-h: 56px; grid-template-columns: minmax(0, 1fr); }
     .rail { display: none; }
-    .head { padding: var(--safe-top) var(--sp-sm) 0 var(--sp-lg); gap: var(--sp-xs); }
+    .head { padding: var(--safe-top) var(--sp-sm) 0 var(--sp-lg); column-gap: var(--sp-2xs); }
     /* header meta stays small so the plant name keeps its room (SOLAR-344) */
-    .status-age, .status-sync { font-size: var(--fs-xs); }
-    .status-sync { gap: var(--sp-2xs); }
+    .status { font-size: var(--fs-xs); }
+    .head-strip { padding: var(--sp-sm) var(--sp-lg); font-size: var(--fs-sm); }
+    /* two answers: their own row, right, under the words */
+    .head-strip.two { flex-wrap: wrap; }
+    .head-strip.two p { flex-basis: calc(100% - var(--icon-md) - var(--sp-md)); }
+    .head-strip.two .hs-acts { width: 100%; justify-content: flex-end; }
     .plant { margin-left: calc(-1 * var(--sp-sm)); }
     .plant-btn { font-size: var(--fs-lg); padding: var(--sp-xs) var(--sp-xs) var(--sp-xs) var(--sp-sm); gap: var(--sp-2xs); }
     .plant-menu { min-width: 0; width: calc(100vw - 20px); max-width: 360px; }
-    .status-sync { display: none; }
-    .refresh, .bell-btn { height: 36px; min-width: 36px; }
-    /* first load: "Loading history" and its % in place of Live or Setting up and the refresh
-       (SOLAR-182); a problem's word (Offline, SunSynk down) stays (SOLAR-697) */
-    .status.fetching.status-live .status-word, .status.fetching.status-loading .status-word,
-    .status.fetching .status-age, .refresh.fetching { display: none; }
-    .status.fetching .status-sync { display: inline-flex; padding-left: 0; border-left: none; }
-    /* the plant name needs the room more; the page's banner already says how old the reading is */
-    @media (max-width: 359px) { .status-age { display: none; } }
-    .status-age .age-date { display: none; }
+    /* every header control one 40 px size, the avatar too (SOLAR-872) */
+    .refresh, .bell-btn { height: 40px; min-width: 40px; }
+    /* a small phone: the plant name needs the room more; readings still come every minute */
+    @media (max-width: 359px) { .head .refresh { display: none; } }
     .acct-head { display: block; flex: none; }
     /* nothing between them (no inverter yet, Connect open): the avatar still sits at the right edge */
     .plant + .acct-head { margin-left: auto; }
-    .acct-head .acct-btn { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 50%; }
-    .acct-head .avatar { width: 32px; height: 32px; }
+    .acct-head .acct-btn { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; }
+    .acct-head .avatar { width: 40px; height: 40px; }
     .acct-head .acct-btn.needs::after { left: auto; right: 1px; top: 1px; box-shadow: 0 0 0 2px var(--bg); }
     .acct-head .acct-menu { left: auto; right: 0; bottom: auto; top: calc(100% + 6px); width: 260px; max-width: calc(100vw - 20px); }
     /* bottom: the 56px bar plus the same 10px gap as at the top (SOLAR-25) */
