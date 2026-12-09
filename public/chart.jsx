@@ -859,7 +859,5 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   );
 }
 
-// drawn again only when its props change: the day series every 5th minute, not each minute (SOLAR-885)
-const HistoryViewMemo = React.memo(HistoryView);
-export { HistoryViewMemo as HistoryView };
+export { HistoryView };
 export { CalendarPop, CalIcon, dayFace, seriesPath, seriesArea }; // Your data's From and To (tabs.js)

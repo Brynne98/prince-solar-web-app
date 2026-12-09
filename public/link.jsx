@@ -22,7 +22,7 @@ import { AuthCard, FieldLabel, PasswordInput, SignOutButton, checkSession, dropF
 import { BusyButton, Segmented, plantLabel } from './components.jsx';
 import { fetchAccountState, fetchPlanQuote, saveChosenPlants } from './data.jsx';
 import { sb } from './sb.js';
-import { WAKE_FRESH_MS, browser, pageClock } from './plant-store.mjs';
+import { WAKE_FRESH_MS, pageClock } from './plant-store.mjs';
 export const withTimeout = (call, ms) => Promise.race([call,
   new Promise(r => setTimeout(() => r({ data: null, error: { message: 'timed out' } }), ms))]);
 // A POST to one of our Edge Functions as the signed-in user: [response, its JSON or {}]. x-app-version:
@@ -78,13 +78,8 @@ export function useLinkStatus() {
         hadLogins.current = some;
       }
       if (read === latest.current) {
-        if (!error) heard.current = browser.now();
-        // the same list again keeps the one on screen, so the page does not draw it twice a minute (SOLAR-885)
-        setState(s => {
-          const accounts = error || JSON.stringify(data || []) === JSON.stringify(s.accounts) ? s.accounts : (data || []);
-          const err = error ? (error.message || 'failed') : null;
-          return !s.loading && accounts === s.accounts && err === s.error ? s : { loading: false, accounts, error: err };
-        });
+        if (!error) heard.current = Date.now();
+        setState(s => ({ loading: false, accounts: error ? s.accounts : (data || []), error: error ? (error.message || 'failed') : null }));
       }
       return error || null;
     });
@@ -95,12 +90,15 @@ export function useLinkStatus() {
     return settle(read);
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
-  // Read again on the page's clock (each minute while on screen, and on coming back), so the
+  // Read again on the page's clock (every 5th minute while on screen, and on coming back), so the
   // Logins row, the red dot and the cut-off banner follow a login that dies, recovers or is
   // reconnected elsewhere without a reload (SOLAR-153). A hidden page asks nothing (SOLAR-140).
-  // Coming back soon after the last read asks nothing, as the store (SOLAR-885).
+  // Not each minute: each read moves last_ok_at, so the page drew twice a minute; the header's
+  // status is the plant's own answer, each minute. Coming back soon after the last read asks
+  // nothing, as the store (SOLAR-885).
   useEffect(() => pageClock.on((b) => {
-    if (b.kind === 'wake' && !b.tick && browser.now() - heard.current < WAKE_FRESH_MS) return;
+    const age = Date.now() - heard.current; // (below 0: the clock moved back, so ask)
+    if (b.kind === 'wake' ? !b.tick && age >= 0 && age < WAKE_FRESH_MS : !b.fifth) return;
     refresh();
   }), [refresh]);
   return { ...state, refresh };

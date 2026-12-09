@@ -264,10 +264,14 @@ async function fetchInverters() {
 // for that plant takes it, any other drops it.
 let snapEarly = null;
 export const askSnapshotEarly = (id) => {
+  snapEarly = null;
   if (!id) return;
   const b = sb.rpc('api_overview', { p_plant: id });
-  // started now (a builder asks when awaited); its url names it in must's error report
-  snapEarly = { id, sent: Date.now(), call: Object.assign(Promise.resolve(b), { url: b['url'] }) };
+  // started now (a builder asks when awaited); its url names it in must's error report; got: when it
+  // landed, for the server clock
+  const e = { id, sent: Date.now(), got: null };
+  e.call = Object.assign(Promise.resolve(b).then(r => { e.got = Date.now(); return r; }), { url: b['url'] });
+  snapEarly = e;
 };
 async function fetchSnapshot() {
   // lastTs is the poller's last reading time (0088; it used to take a second call to
@@ -278,7 +282,7 @@ async function fetchSnapshot() {
   const mine = e && e.id === window.CURRENT_PLANT && Date.now() - e.sent < 10000;
   const sent = mine ? e.sent : Date.now();
   const api = await getJSON('/api/overview', mine ? e.call : null);
-  serverClock.heard(Date.parse(api.generatedAt), sent, Date.now());
+  serverClock.heard(Date.parse(api.generatedAt), sent, mine ? e.got : Date.now());
   // the plant's one answer (plants.now, SOLAR-705): every state word, the day, today's figures
   const st = api.state || {};
   // Battery capacity and reserve are not derived here (SunSynk under-reports Ah/V) —

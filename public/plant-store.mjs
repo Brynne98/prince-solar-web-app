@@ -246,7 +246,8 @@ export function createPlantStore(io, clock) {
         if (s.plant == null) return;
         checkDay(); // asleep over the plant's midnight: the day turns before the ask
         // the clock merged its beat already; a wake with no tick in it, soon after the last answer: nothing
-        if (b.kind === 'wake' && !b.tick && io.now() - heard < WAKE_FRESH_MS) return;
+        const age = io.now() - heard; // (below 0: the clock moved back, so ask)
+        if (b.kind === 'wake' && !b.tick && age >= 0 && age < WAKE_FRESH_MS) return;
         if (b.kind === 'wake') request('wake', { now: 1, minute: b.tick ? 1 : 0 });
         else request(b.fifth ? 'fifth' : 'tick', { now: 1, day: b.fifth || io.thin(s) ? 1 : 0 });
       });
