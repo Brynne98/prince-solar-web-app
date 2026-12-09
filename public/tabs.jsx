@@ -2593,8 +2593,8 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 // One form, three sections, one floating save bar. The fields are First steps' own
 // (StepField, SumBox in app.jsx, SOLAR-170), so a value is entered the same way in both.
 // SOLAR-884: Settings' export rows (wording drafts, to control)
-const EXPORT_RATE = { title: 'Export rate', how: 'What you’re paid per unit sent to the grid.' };
-const SHOW_EXPORT = { title: 'Show export on Live', how: 'Adds Exported, and Earned once an export rate is set.' };
+const EXPORT_RATE = { title: 'Export rate', how: 'Paid per kWh sent to the grid.' };
+const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported, and Earned once a rate is set.' };
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
