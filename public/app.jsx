@@ -869,7 +869,7 @@ const STEP_SUMS = {
   panels: { total: 'system_kwp', list: 'panel_groups', key: 'watts', unit: 'kW', each: 'W', per: 1000, ph: '0', totPh: '0.0', add: 'Add panel size', sizeLabel: 'Watts each', ok: (e) => Number.isInteger(e) && e >= 50 && e <= 1000 },
 };
 // typed as text, so a comma keyboard's 5,12 reads as 5.12
-const stepNum = (v) => (v ?? '') === '' ? NaN : Number(String(v).replace(',', '.'));
+const stepNum = (v) => { const x = (v ?? '') === '' ? NaN : Number(String(v).replace(',', '.')); return Number.isFinite(x) ? x : NaN; };
 const stepFix = (x) => String(+x.toFixed(2));
 const wholeNum = (x, lo, hi) => Number.isInteger(stepNum(x)) && stepNum(x) >= lo && stepNum(x) <= hi;
 // A plant's saved settings as the boxes show them, by step id; groups / bGroups: its panel

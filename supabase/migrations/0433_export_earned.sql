@@ -4,6 +4,9 @@
 begin;
 
 alter table public.plant_config add column show_export boolean not null default false;
+-- a rate is a real price: never below 0, NaN or Infinity (NaN broke the plant's build; SOLAR-884 review)
+alter table public.plant_config add constraint plant_config_tariff_import_ok check (tariff_import >= 0 and tariff_import < 'Infinity'),
+  add constraint plant_config_tariff_export_ok check (tariff_export >= 0 and tariff_export < 'Infinity');
 -- plants that showed Exported until now (an export rate set) keep it
 update public.plant_config set show_export = true where coalesce(tariff_export, 0) > 0;
 -- the view is select *, fixed at its making: made again to carry the new column
@@ -625,7 +628,8 @@ begin
   if status in ('live', 'delayed') and not faded then
     select * into m from plants.day_ratios(0, 0, c.tariff_import);
     wait := jsonb_build_object('pv', 0, 'load', 0, 'imp', 0, 'exp', 0, 'chg', null, 'dischg', null,
-      'saved', m.saved, 'independence', 100, 'flows', null, 'trend', null, 'waiting', true);
+      'saved', m.saved, 'earned', case when c.tariff_export > 0 then 0 end,
+      'independence', 100, 'flows', null, 'trend', null, 'waiting', true);
   end if;
   today := coalesce(today, wait);
 

@@ -375,7 +375,8 @@ begin
   if status in ('live', 'delayed') and not faded then
     select * into m from plants.day_ratios(0, 0, c.tariff_import);
     wait := jsonb_build_object('pv', 0, 'load', 0, 'imp', 0, 'exp', 0, 'chg', null, 'dischg', null,
-      'saved', m.saved, 'independence', 100, 'flows', null, 'trend', null, 'waiting', true);
+      'saved', m.saved, 'earned', case when c.tariff_export > 0 then 0 end,
+      'independence', 100, 'flows', null, 'trend', null, 'waiting', true);
   end if;
   today := coalesce(today, wait);
 

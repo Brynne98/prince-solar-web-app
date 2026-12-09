@@ -37,7 +37,7 @@ const SETTINGS = ["tariff_import", "battery_reserve_pct", "battery_reserve_confi
 let r = await set(jwt, mine, Object.fromEntries(SETTINGS.map(k => [k, cur[k]])));
 check(r.status === 200 && r.row?.updated_by === s.user.id, `settings save, updated_by set by the trigger (${r.status})`);
 for (const body of [{ has_battery: true }, { features_source: "detected" }, { batt_positive_means: "charging" }, { batt_sign_source: "detected" },
-  { battery_banks: "shared" }, { tariff_export: 1.25 }, { timezone: "UTC" }, { currency: "USD" }, { updated_by: null }, { plan: "pro" }]) {
+  { battery_banks: "shared" }, { tariff_export: -1 }, { tariff_export: "NaN" }, { timezone: "UTC" }, { currency: "USD" }, { updated_by: null }, { plan: "pro" }]) {
   r = await set(jwt, mine, body);
   check(r.status === 400, `${Object.keys(body).join(", ")} refused (${r.status})`);
 }

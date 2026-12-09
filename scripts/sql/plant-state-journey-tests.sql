@@ -294,8 +294,8 @@ begin
   s := pg_temp.st(p, t + 120);
   perform pg_temp.ok('SOLAR-796 24 h of real Off minutes: still an outage, asked', s->'grid'->>'kind' = 'outage'
     and (s->'grid'->>'askOff')::boolean and (s->'grid'->>'gridOff')::boolean, s->>'grid');
-  -- a feed-in rate (its trigger builds at the real clock, so after the minutes counted above)
-  update public.plant_config set tariff_export = 1 where plant_id = p;
+  -- a feed-in rate, export shown (its trigger builds at the real clock, so after the minutes counted above)
+  update public.plant_config set tariff_export = 1, show_export = true where plant_id = p;
   update plants.now set grid_off_n = 2 * 1440 where plant = p;
   s := pg_temp.st(p, t + 120);
   perform pg_temp.ok('SOLAR-796 2 days off, no answer: still an outage', s->'grid'->>'kind' = 'outage'
@@ -628,7 +628,7 @@ begin
   -- SOLAR-753, SOLAR-799: a sending plant with no reading yet today reads 0, from the server
   -- SOLAR-849: independence 100% until the first import (decided 29 Nov)
   perform pg_temp.ok('D2 at midnight a sending plant''s today is 0, waiting, not yesterday''s',
-    s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "independence": 100, "flows": null, "trend": null, "waiting": true, "unit": "kWh"}'::jsonb,
+    s->'figures'->'today' = '{"pv": 0, "load": 0, "imp": 0, "exp": 0, "chg": null, "dischg": null, "saved": 0, "earned": null, "independence": 100, "flows": null, "trend": null, "waiting": true, "unit": "kWh"}'::jsonb,
     s->'figures'->>'today');
   perform pg_temp.ok('D2 ... no turn while the next midnight is a day away', s->'figures'->'turn' = 'null', s->'figures'->>'turn');
   perform pg_temp.ok('D2 ... today''s 30-day bar 0, not measured', (s->'figures'->'days'->-1->>1)::numeric = 0
