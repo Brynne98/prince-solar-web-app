@@ -117,7 +117,7 @@ function sharedAsk(name, ms, rk, ask) {
 // user's first loads asked for the last user's plant and got 403s (SOLAR-442).
 sb.auth.onAuthStateChange((event) => {
   if (event !== 'SIGNED_OUT') return;
-  window.CURRENT_PLANT = null; plantTurn += 1;
+  window.CURRENT_PLANT = null; plantTurn += 1; snapEarly = null;
   Object.assign(plantNow, { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [] });
   for (const k in shared) delete shared[k];
 });
@@ -274,7 +274,8 @@ async function fetchSnapshot() {
   // api_health); generatedAt only stamps the answer. The header shows the former so a
   // stalled poller is visible.
   const e = snapEarly; snapEarly = null;
-  const mine = e && e.id === window.CURRENT_PLANT;
+  // (an early answer held up over 10 s by the account's reads is too old: asked again)
+  const mine = e && e.id === window.CURRENT_PLANT && Date.now() - e.sent < 10000;
   const sent = mine ? e.sent : Date.now();
   const api = await getJSON('/api/overview', mine ? e.call : null);
   serverClock.heard(Date.parse(api.generatedAt), sent, Date.now());

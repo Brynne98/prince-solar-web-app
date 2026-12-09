@@ -19,7 +19,7 @@ AS $function$
   -- (SOLAR-55). Each part over 5 W gets a whole %, rounded down, the missing points to the largest
   -- remainders (ties: the first), so the shown parts total 100 (SOLAR-57). [[key, %], ...] in order.
   with w as (
-    select coalesce((p_live->>'pv')::float8, 0) as pv, coalesce((p_live->>'load')::float8, 0) as load,
+    select greatest(0, coalesce((p_live->>'pv')::float8, 0)) as pv, coalesce((p_live->>'load')::float8, 0) as load,
            coalesce(abs((p_live->>'batt')::float8), 0) as batt,
            case when p_grid and p_grid_off then 0 else coalesce((p_live->>'grid')::float8, 0) end as grid),
   f as (

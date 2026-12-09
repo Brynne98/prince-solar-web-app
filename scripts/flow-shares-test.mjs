@@ -56,6 +56,8 @@ const named = [
   ['off-grid', { pv: 2000, load: 900, batt: 1100, grid: 50 }, { grid: false, dir: 'charging' }],
   ['no solar reading', { load: 700, grid: 700 }, {}],
   ['nothing read', {}, {}],
+  ['solar read below 0, nothing else', { pv: -1, load: 0, batt: 0, grid: 0 }, {}],
+  ['solar read below 0', { pv: -3, load: 500, batt: 200, grid: -300 }, { dir: 'charging' }],
   ['5 W parts left out', { pv: 1004, load: 1000, batt: 5, grid: -4 }, { dir: 'charging' }],
   ['fractions', { pv: 1234.5, load: 333.3, batt: 456.7, grid: -444.5 }, { dir: 'charging' }],
 ];
