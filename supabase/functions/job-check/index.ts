@@ -52,6 +52,8 @@ type Costs = {
   /** background edge runs (0377): per function and task, 24 h */
   edge?: { fn: string; runs: number; max_s: number | null; overlaps: number; hung: number }[] | null;
   trend_lag_s: number | null;
+  /** SOLAR-870: statement timeouts and poll runs over 50 s, last 24 h; absent before 0429 */
+  slow?: { timeouts: number; poll_over_50: number; poll_max_s: number | null } | null;
   midnight: { at?: string; s?: number; behind: number };
   growth: { at: string; db: number; tables: Sizes; day_at: string | null; day_db: number | null; day_tables: Sizes;
             week_at: string | null; week_db: number | null; week_tables: Sizes } | null;
@@ -68,7 +70,10 @@ export const TREND_LAG_S = 15 * 60;
 export const MIDNIGHT_RUN_S = 30;
 // a table that grew more than 3 times its usual day, and by more than 50 MB, in the last day
 export const GROWTH_TIMES = 3, GROWTH_MIN_BYTES = 50 * 1024 * 1024;
-const COST_CHECKS = /^(calls-per-inverter|run-time:|edge-run:|trend-lag|midnight-build|table-growth)/;
+// SOLAR-870, the capacity watch: the 1 GB plan holds about 800-900 inverters (SOLAR-857 with 0426);
+// mail at 80%, and at any statement timeout or a poll run over 50 s in the last day
+export const CAPACITY_INVERTERS = 640, POLL_RUN_S = 50;
+const COST_CHECKS = /^(calls-per-inverter|run-time:|edge-run:|trend-lag|midnight-build|table-growth|capacity:)/;
 // a background run that started while the one before it on the same shard was still going, or minutes
 // whose runs never marked their end (a deploy cuts one minute's runs at once, a mark can be lost): more
 // than this in a day is a job too slow for its schedule or one that hangs; one or two are hiccups
@@ -281,6 +286,12 @@ export function judgeCosts(c: Costs, now: number): Verdict[] {
     out.push({ name: `edge-run:${e.fn}`, job: e.fn.replace(/:.*/, ""), failing: e.hung > EDGE_HUNG || e.overlaps > EDGE_OVERLAPS,
                detail: { runs: e.runs, longest_s: e.max_s, overlaps: e.overlaps, overlaps_allowed: EDGE_OVERLAPS, never_ended: e.hung, never_ended_allowed: EDGE_HUNG } });
   }
+  // SOLAR-870: inverters read yesterday (the calls' divisor) against the capacity bar
+  out.push({ name: "capacity:inverters", job: "poll", failing: inverters > 0 ? inverters >= CAPACITY_INVERTERS : null,
+             detail: { day, inverters, limit: CAPACITY_INVERTERS } });
+  const sl = c.slow;
+  out.push({ name: "capacity:slow", job: "poll", failing: sl ? sl.timeouts > 0 || sl.poll_over_50 > 0 : null,
+             detail: sl ? { statement_timeouts: sl.timeouts, poll_runs_over_50s: sl.poll_over_50, longest_poll_s: sl.poll_max_s } : {} });
   // not read (null): the state stays
   out.push({ name: "trend-lag", job: "plant-now", failing: c.trend_lag_s == null ? null : c.trend_lag_s > TREND_LAG_S,
              detail: { oldest_s: c.trend_lag_s, limit_s: TREND_LAG_S } });

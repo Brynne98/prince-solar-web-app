@@ -142,13 +142,15 @@ const costs = (o: Record<string, unknown> = {}) => ({
   calls: { day: "2026-11-09", calls: 30_000, inverters: 6 },
   jobs: [{ job: "plant-now", schedule: "* * * * *", runs: 1440, max_s: 15 }, { job: "blocks-nightly", schedule: "23 3 * * *", runs: 1, max_s: 32 }],
   trend_lag_s: 297,
+  slow: { timeouts: 0, poll_over_50: 0, poll_max_s: 31.1 },
   midnight: { at: "2026-11-09T22:00:00Z", s: 2.4, behind: 0 },
   growth: { at: "2026-11-10T20:00:00Z", db: 1_400e6, tables: [{ name: "public.readings", bytes: 344e6 }],
             day_at: "2026-11-09T20:00:00Z", day_db: 1_390e6, day_tables: [{ name: "public.readings", bytes: 340e6 }],
             week_at: "2026-11-03T20:00:00Z", week_db: 1_330e6, week_tables: [{ name: "public.readings", bytes: 316e6 }] },
   ...o,
 });
-const C = ["calls-per-inverter", "run-time:plant-now", "run-time:blocks-nightly", "trend-lag", "midnight-build", "table-growth"];
+const C = ["calls-per-inverter", "run-time:plant-now", "run-time:blocks-nightly", "trend-lag", "midnight-build", "table-growth",
+           "capacity:inverters", "capacity:slow"];
 
 Deno.test("costs: today's live figures pass every check", () => {
   const v = judge({ ...base, costs: costs() } as any);
@@ -164,6 +166,9 @@ Deno.test("costs: each broken figure fails its own check only", () => {
     ["midnight-build", { midnight: { at: "2026-11-09T22:00:00Z", s: 31, behind: 0 } }],
     ["midnight-build", { midnight: { behind: 1 } }],
     ["table-growth", { growth: { ...costs().growth, db: 1_390e6 + 60e6 } }],
+    ["capacity:inverters", { calls: { day: "2026-11-09", calls: 640 * 2_000, inverters: 640 } }],
+    ["capacity:slow", { slow: { timeouts: 1, poll_over_50: 0, poll_max_s: 31.1 } }],
+    ["capacity:slow", { slow: { timeouts: 0, poll_over_50: 1, poll_max_s: 50.2 } }],
   ];
   for (const [name, o] of broke) {
     const v = judge({ ...base, costs: costs(o) } as any);
@@ -219,4 +224,14 @@ Deno.test("index-size (SOLAR-855): oversized fails only when no rebuild comes th
   const open = { "index-size:public.ix": { failing: true, since: base.now } };
   eq(pick(judge({ ...base, index_fix: null, checks: open } as any), "index-size:public.ix"), undefined, "not read: kept");
   eq(pick(judge({ ...base, index_fix: [], checks: open } as any), "index-size:public.ix")?.failing, false, "index gone: cleared");
+});
+
+Deno.test("capacity (SOLAR-870): mails at its bar, quiet below it, keeps its state when not read", () => {
+  const inv = (n: number) => pick(judge({ ...base, costs: costs({ calls: { day: "d", calls: n * 2_000, inverters: n } }) } as any), "capacity:inverters")?.failing;
+  eq(inv(639), false, "639 inverters"); eq(inv(640), true, "640 inverters"); eq(inv(0), null, "none read");
+  const slow = (o: Record<string, unknown> | null) => pick(judge({ ...base, costs: costs({ slow: o }) } as any), "capacity:slow")?.failing;
+  eq(slow({ timeouts: 0, poll_over_50: 0, poll_max_s: 50 }), false, "a 50 s poll run, no timeout");
+  eq(slow({ timeouts: 1, poll_over_50: 0, poll_max_s: 10 }), true, "one statement timeout");
+  eq(slow({ timeouts: 0, poll_over_50: 1, poll_max_s: 50.1 }), true, "one poll run over 50 s");
+  eq(slow(null), null, "not read (before 0429)");
 });

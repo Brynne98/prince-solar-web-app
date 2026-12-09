@@ -12,6 +12,7 @@ declare
   midnight timestamptz := (now() at time zone tz)::date::timestamp at time zone tz;
   jobs jsonb;
   mid jsonb;
+  cron_timeouts int := 0;
 begin
   -- the background runs' log over 2 days (here, not on the runs' own path: SOLAR-794)
   delete from private.fn_runs where started_at < now() - interval '2 days';
@@ -32,6 +33,9 @@ begin
      where j.jobname = 'plant-now' and r.start_time >= midnight and r.start_time < midnight + interval '1 minute'
        and r.end_time is not null
      order by r.start_time limit 1;
+    -- SOLAR-870: cron runs the statement timeout cut, last 24 h
+    select count(*) into cron_timeouts from cron.job_run_details r
+     where r.start_time > now() - interval '24 hours' and r.return_message ilike '%statement timeout%';
   end if;
   return jsonb_build_object(
     'calls', (select jsonb_build_object('day', y, 'calls', c.calls, 'inverters',
@@ -45,6 +49,15 @@ begin
                 from plants.calls_on(y) c),
     'jobs', jobs,
     'trend_lag_s', (select max(extract(epoch from now() - n.trends_at))::int from plants.now n),
+    -- SOLAR-870: the capacity watch's daily bar, last 24 h: statement timeouts (cron runs and the
+    -- functions' noted errors) and the poll runs over 50 s, with the longest
+    'slow', (select jsonb_build_object(
+               'timeouts', cron_timeouts + coalesce((select sum(e.n) from private.error_notes e
+                                                      where e.at > now() - interval '24 hours'
+                                                        and (e.sample ilike '%statement timeout%' or e.kind ilike '%57014%')), 0),
+               'poll_over_50', count(*) filter (where r.finished_at - r.started_at > interval '50 seconds'),
+               'poll_max_s', round(max(extract(epoch from r.finished_at - r.started_at))::numeric, 1))
+               from private.poll_runs r where r.started_at > now() - interval '24 hours'),
     'midnight', coalesce(mid, '{}'::jsonb) || jsonb_build_object('behind',
                   (select count(*) from plants.now n cross join lateral (select now() at time zone plants.tz(n.plant) as t) l
                     where l.t::time >= time '00:10' and n.answer->>'day' is distinct from l.t::date::text)),

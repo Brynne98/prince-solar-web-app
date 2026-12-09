@@ -25,10 +25,24 @@ do $$ declare p bigint := pg_temp.plant('costs1', 'Costs'); tz text; y date; lo 
   insert into plants.brand_calls (day, brand, kind, result, calls) values (y, 'sunsynk', 'test:costs', 'ok', 8000);
   insert into t_n select 'live', (public.job_check_costs()->'calls'->>'inverters')::bigint, (public.job_check_costs()->'calls'->>'calls')::bigint;
 end $$;
-select step || ' ' || n || ' ' || coalesce(calls::text, '') from t_n order by step;`;
+select step || ' ' || n || ' ' || coalesce(calls::text, '') from t_n order by step;
+-- SOLAR-870: the capacity watch's daily figures, and its checks mailed as any other
+delete from private.poll_runs; delete from private.error_notes; delete from private.job_checks; delete from private.error_mailed;
+update private.error_mail_state set pending = null, pending_key = null, window_start = null;
+insert into private.poll_runs (minute, shard, shards, scheduled_at, started_at, finished_at)
+values (date_trunc('minute', now()) - interval '10 minutes', 0, 1, now() - interval '10 minutes', now() - interval '10 minutes', now() - interval '10 minutes' + interval '50 seconds');
+select 'slow50 ' || (public.job_check_costs()->'slow')::text;
+insert into private.poll_runs (minute, shard, shards, scheduled_at, started_at, finished_at)
+values (date_trunc('minute', now()) - interval '20 minutes', 0, 1, now() - interval '20 minutes', now() - interval '20 minutes', now() - interval '20 minutes' + interval '51 seconds');
+insert into private.error_notes (fn, kind, n, sample) values ('poll', 'account_failed_ours', 2, 'canceling statement due to statement timeout');
+select 'slow51 ' || (public.job_check_costs()->'slow')::text;
+select public.job_check_save('[{"name": "capacity:inverters", "failing": true, "detail": {"inverters": 640, "limit": 640}}, {"name": "capacity:slow", "failing": true, "detail": {"statement_timeouts": 2}}]');
+select 'mail ' || (select string_agg(i->>'kind', ',' order by i->>'kind') from jsonb_array_elements(public.error_mail_take()->'items') i);`;
 const r = psql(`begin;\n${helpers}\n${sql}\nrollback;`, ['-At']);
 if (r.status !== 0) { console.error(r.stderr.split('\n').filter((l) => /ERROR|CONTEXT|LINE/.test(l)).join('\n') || r.stderr); process.exit(1); }
-const got = Object.fromEntries(r.stdout.trim().split('\n').map((l) => { const [k, n, c] = l.split(' '); return [k, { n: Number(n), calls: c ? Number(c) : null }]; }));
+const lines = r.stdout.trim().split('\n').filter((l) => l && !/^(DELETE|UPDATE|INSERT)/.test(l));
+const extra = Object.fromEntries(lines.filter((l) => /^(slow50|slow51|mail) /.test(l)).map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
+const got = Object.fromEntries(lines.filter((l) => /^(before|backfill|live) /.test(l)).map((l) => { const [k, n, c] = l.split(' '); return [k, { n: Number(n), calls: c ? Number(c) : null }]; }));
 let bad = 0;
 const ok = (what, cond) => { console.log(`${cond ? 'ok  ' : 'FAIL'}  ${what}`); if (!cond) bad++; };
 ok(`a backfill's blocks add no inverter read (${got.before.n} then ${got.backfill.n})`, got.backfill.n === got.before.n);
@@ -36,4 +50,8 @@ ok(`a live inverter's blocks add one (${got.backfill.n} then ${got.live.n})`, go
 // the alarm as judged (job-check CALLS_PER_INVERTER_DAY): the test's 8,000 calls on its one live inverter
 const added = (got.live.calls - got.before.calls) / (got.live.n - got.before.n);
 ok(`8,000 calls on the one inverter read stay over 7,200 a day: ${added}`, added > 7200);
+const s50 = JSON.parse(extra.slow50 ?? 'null'), s51 = JSON.parse(extra.slow51 ?? 'null');
+ok(`SOLAR-870: a 50 s poll run, no timeout: nothing counted (${extra.slow50})`, s50?.poll_over_50 === 0 && s50?.timeouts === 0 && s50?.poll_max_s === 50);
+ok(`SOLAR-870: a 51 s poll run and two noted statement timeouts counted (${extra.slow51})`, s51?.poll_over_50 === 1 && s51?.timeouts === 2);
+ok(`SOLAR-870: both failing capacity checks go in the admin@ check email (${extra.mail})`, extra.mail === 'capacity:inverters,capacity:slow');
 process.exit(bad ? 1 : 0);
