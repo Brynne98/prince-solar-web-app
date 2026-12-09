@@ -234,6 +234,8 @@ begin
   perform pg_temp.done(q, 429, 10);
   update msg.push_sends set not_before = now() where id = (pg_temp.send(q, d1)).id;
   n := pg_temp.take();
+  perform pg_temp.ok('D9 ... the 429 retry leased before the expiry',
+    pg_temp.taken(q) = array[d1] and (pg_temp.send(q, d1)).status = 'sending', row_to_json(pg_temp.send(q, d1))::text);
   update msg.push_sends set claimed_until = now() - interval '1 second' where id = (pg_temp.send(q, d1)).id;
   update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;
   n := pg_temp.take();
