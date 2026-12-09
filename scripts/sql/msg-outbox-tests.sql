@@ -228,6 +228,16 @@ begin
   s := pg_temp.send(q, d1);
   perform pg_temp.ok('D9 ... over a minute past the expiry: failed "too old"',
     s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
+  -- a first send made but not leased (the take's limit), its event now 30 s past expiry: no grace
+  q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down4');
+  n := pg_temp.take();
+  update msg.push_sends set status = 'queued', claim = null, claimed_until = null, tries = 0
+   where id = (pg_temp.send(q, d1)).id;
+  update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;
+  n := pg_temp.take();
+  s := pg_temp.send(q, d1);
+  perform pg_temp.ok('D9 ... a first send never tried, 30 s past expiry: failed "too old", not leased',
+    pg_temp.taken(q) = '{}' and s.status = 'failed' and s.last_error = 'too old', row_to_json(s)::text);
   -- the grace is for retries only: a first send past its expiry is dropped
   q := pg_temp.ev(u, pg_temp.pid(990065909), 'grid_down', 'd9:down3');
   update msg.outbox set expires_at = now() - interval '30 seconds' where id = (pg_temp.ob(q)).id;

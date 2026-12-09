@@ -15,12 +15,12 @@ begin
    where s.status = 'sending' and s.claimed_until < now();
 
   -- 2. sends whose device was removed, then sends past their event's expiry and its grace for a
-  -- retry the gate held a run (private.push_grace, SOLAR-869)
+  -- retry the gate held a run (private.push_grace: retries only, SOLAR-869)
   update msg.push_sends s set status = 'gone', last_error = 'device removed', updated_at = now()
    where s.status = 'queued' and s.sub_id is null;
   update msg.push_sends s set status = 'failed', last_error = 'too old', updated_at = now()
     from msg.outbox o
-   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at + private.push_grace() <= now();
+   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at + private.push_grace(s.last_code) <= now();
 
   -- 3. settle rows with nothing left open
   perform msg.push_settle(array(
@@ -72,7 +72,7 @@ begin
            tries = s.tries + 1, updated_at = now()
      where s.id in (select s2.id from msg.push_sends s2
                       join msg.outbox o2 on o2.id = s2.outbox_id
-                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at + private.push_grace() > now()
+                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at + private.push_grace(s2.last_code) > now()
                        and s2.sub_id is not null
                      order by o2.lane = 'urgent' desc, s2.not_before, s2.id
                      limit p_limit

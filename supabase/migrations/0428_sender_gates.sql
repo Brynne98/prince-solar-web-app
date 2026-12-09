@@ -8,19 +8,19 @@
 --   function is called only when it gave an email, and takes the same pending one.
 begin;
 
-CREATE OR REPLACE FUNCTION private.push_grace()
+CREATE OR REPLACE FUNCTION private.push_grace(p_last_code integer)
  RETURNS interval
  LANGUAGE sql
  IMMUTABLE
  SET search_path TO ''
 AS $function$
-  -- SOLAR-869: how long past its event's expiry a pop-up retry may still go. notify-push runs only
+  -- SOLAR-869: how long past its event's expiry a pop-up send may still go. notify-push runs only
   -- when a look finds work, so a retry planned (msg_push_done) before the expiry but due a few
-  -- seconds after a look waits a run: one run, a minute. Retries only: a first send keeps the
-  -- expiry itself (msg.push_guard)
-  select interval '1 minute'
+  -- seconds after a look waits a run: one run, a minute. Only a send with an answer on record
+  -- (last_code) is a retry; a first send, or one whose lease ran out unanswered, keeps the expiry
+  select case when p_last_code is null then interval '0' else interval '1 minute' end
 $function$;
-revoke all on function private.push_grace() from public, anon, authenticated;
+revoke all on function private.push_grace(integer) from public, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION private.push_due()
  RETURNS boolean
@@ -36,7 +36,7 @@ AS $function$
   select exists (select 1 from msg.push_sends s where s.status = 'sending' and s.claimed_until < now() + interval '5 seconds')
   -- 2 and 5. a queued send whose device went, whose event expired, or that is due
       or exists (select 1 from msg.push_sends s join msg.outbox o on o.id = s.outbox_id
-                  where s.status = 'queued' and (s.sub_id is null or o.expires_at + private.push_grace() <= now() + interval '5 seconds'
+                  where s.status = 'queued' and (s.sub_id is null or o.expires_at + private.push_grace(s.last_code) <= now() + interval '5 seconds'
                                                    or s.not_before <= now() + interval '5 seconds'))
   -- 3. a row with nothing left open, to settle
       or exists (select 1 from msg.outbox o
@@ -206,12 +206,12 @@ begin
    where s.status = 'sending' and s.claimed_until < now();
 
   -- 2. sends whose device was removed, then sends past their event's expiry and its grace for a
-  -- retry the gate held a run (private.push_grace, SOLAR-869)
+  -- retry the gate held a run (private.push_grace: retries only, SOLAR-869)
   update msg.push_sends s set status = 'gone', last_error = 'device removed', updated_at = now()
    where s.status = 'queued' and s.sub_id is null;
   update msg.push_sends s set status = 'failed', last_error = 'too old', updated_at = now()
     from msg.outbox o
-   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at + private.push_grace() <= now();
+   where o.id = s.outbox_id and s.status = 'queued' and o.expires_at + private.push_grace(s.last_code) <= now();
 
   -- 3. settle rows with nothing left open
   perform msg.push_settle(array(
@@ -263,7 +263,7 @@ begin
            tries = s.tries + 1, updated_at = now()
      where s.id in (select s2.id from msg.push_sends s2
                       join msg.outbox o2 on o2.id = s2.outbox_id
-                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at + private.push_grace() > now()
+                     where s2.status = 'queued' and s2.not_before <= now() and o2.expires_at + private.push_grace(s2.last_code) > now()
                        and s2.sub_id is not null
                      order by o2.lane = 'urgent' desc, s2.not_before, s2.id
                      limit p_limit
