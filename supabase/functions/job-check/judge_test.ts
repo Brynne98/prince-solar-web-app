@@ -238,6 +238,6 @@ Deno.test("capacity (SOLAR-870): mails at its bar, quiet below it, keeps its sta
   eq(pick(cap({ timeouts: 1 }), "capacity:slow")?.failing, true, "one statement timeout");
   eq(pick(cap({ poll_over_50: 1, poll_max_s: 50.1 }), "capacity:slow")?.failing, true, "one poll run over 50 s");
   eq(pick(cap({ poll_unlogged: 1 }), "capacity:slow")?.failing, true, "one poll run that never ended");
-  eq(pick(cap(null), "capacity:slow")?.failing, null, "not read (before 0429)");
-  eq(pick(cap(null), "capacity:inverters")?.failing, null, "not read (before 0429)");
+  eq(pick(cap(null), "capacity:slow")?.failing, null, "not read (before 0430)");
+  eq(pick(cap(null), "capacity:inverters")?.failing, null, "not read (before 0430)");
 });
