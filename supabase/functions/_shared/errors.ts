@@ -7,6 +7,7 @@
 // in a message are masked. A failed send is ignored: the error still goes to the
 // Supabase log as before.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isFakePlant, isTestUser } from "./gate.ts";
 
 const POSTHOG_KEY = "phc_nSjRSg8gz7TMY2vis42JcKchyia6FpwYJqFrV5CKSu3v";
@@ -131,11 +132,12 @@ let served = "edge";
 // job, a crash, a run's 500) is not noted again, or the burst email (E1) would mail it a second time.
 export const isStatementTimeout = (e: unknown) =>
   /canceling statement due to statement timeout/.test(e instanceof Error ? e.message : String(e));
-let timeoutsNoted = 0;
+// the statement timeouts noted by each background run (serve below), by the run's own async context
+const runTimeouts = new AsyncLocalStorage<{ n: number }>();
 
 export function noteError(kind: string, e: unknown,
   at: { user?: string | null; plant?: number | string | null; day?: string; ref?: string; hourly?: boolean } = {}) {
-  if (kind === "statement_timeout") timeoutsNoted++;
+  if (kind === "statement_timeout") { const r = runTimeouts.getStore(); if (r) r.n++; }
   else if (isStatementTimeout(e)) return;
   const n = notes.get(kind) ?? { e, count: 0, user: at.user ?? null, plants: new Set<number>(), days: [], ref: at.ref, hourly: !!at.hourly };
   n.count++;
@@ -244,11 +246,12 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
       const mark = fn === "poll" ? null : { p_id: crypto.randomUUID(), p_fn: fn, ...taskOf(body), p_started: new Date().toISOString() };
       if (mark) runMark("fn_run_start", mark);
       let status = 0;
-      const timeoutsBefore = timeoutsNoted;
-      const work = run(fn, handler, copy).then((res) => {
+      const timeouts = { n: 0 };
+      const work = runTimeouts.run(timeouts, () => run(fn, handler, copy)).then((res) => {
         status = res.status;
-        // a run a statement timeout failed: that timeout is noted already (SOLAR-870)
-        if (res.status >= 400 && timeoutsNoted === timeoutsBefore) {
+        // a run a statement timeout failed: that timeout is noted already (SOLAR-870); only this
+        // run's own timeouts count, not another request's in the same worker
+        if (res.status >= 400 && timeouts.n === 0) {
           console.error(`${fn}: answered ${res.status} in the background`);
           noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
         }
@@ -286,7 +289,11 @@ async function runMark(rpcName: string, args: Record<string, unknown>): Promise<
       method: "POST", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(2000), body: JSON.stringify(args),
     });
-    await r.body?.cancel();
+    // a mark the statement timeout cut is noted for the capacity watch (SOLAR-870)
+    const body = r.ok ? (await r.body?.cancel(), null) : await r.json().catch(() => null);
+    if (body?.code === "57014" && isStatementTimeout(String(body.message))) {
+      noteError("statement_timeout", new Error(`${rpcName}: ${body.message}`), { hourly: true });
+    }
     return r.ok;
   } catch { return false; }
 }

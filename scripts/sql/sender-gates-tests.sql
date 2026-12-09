@@ -113,9 +113,11 @@ begin
   create or replace function public.email_sweep() returns jsonb language plpgsql as $f$
   begin raise exception 'canceling statement due to statement timeout' using errcode = 'query_canceled'; end $f$;
   c := pg_temp.job('notify-email');
-  select count(*) into n from private.error_notes where fn = 'notify-email' and kind = 'email_sweep_failed';
-  perform pg_temp.ok('N7 email_sweep cancelled: noted, and the job still calls notify-email',
-    c = 'notify-email' and n = 2, format('calls %s, notes %s', c, n));
+  -- SOLAR-870: noted as statement_timeout (the capacity watch), not as a sweep failure (E1)
+  select count(*) filter (where kind = 'email_sweep_failed') * 10 + count(*) filter (where kind = 'statement_timeout')
+    into n from private.error_notes where fn = 'notify-email';
+  perform pg_temp.ok('N7 email_sweep cancelled: noted as statement_timeout, and the job still calls notify-email',
+    c = 'notify-email' and n = 11, format('calls %s, sweep notes x10 + timeout notes %s', c, n));
 end $$;
 
 -- the failure note is best effort: a note that fails too still leaves the call

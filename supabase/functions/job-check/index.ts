@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { heartbeat } from "../_shared/heartbeat.ts";
 import { db } from "../_shared/db.ts";
 import { denyUnlessServer } from "../_shared/server.ts";
-import { noteError, serve } from "../_shared/errors.ts";
+import { isStatementTimeout, noteError, serve } from "../_shared/errors.ts";
 
 // prev_status: the run before the last (SOLAR-711)
 type Job = { job: string; schedule: string; active: boolean; last_start: string | null; last_status: string | null;
@@ -38,6 +38,7 @@ type Inputs = {
   mail_due?: string | null;
   /** job_check_costs() (SOLAR-794 C); null when not read */
   costs?: Costs | null;
+  costs_timed_out?: boolean;   // SOLAR-870: job_check_costs cut by the statement timeout
   /** job_check_index_fix() (SOLAR-855): inverter_history's indexes and their last rebuild; null when not read */
   index_fix?: IndexFix[] | null;
 };
@@ -240,6 +241,8 @@ export function judge(i: Inputs): Verdict[] {
   if (i.history) out.push({ name: "history-queue", job: "history", failing: i.history.stuck,
                             detail: { waiting: i.history.waiting, last_step_at: i.history.last_step_at } });
   if (i.costs) out.push(...judgeCosts(i.costs, now));
+  // SOLAR-870: the capacity read itself cut by the statement timeout is a capacity sign too
+  else if (i.costs_timed_out) out.push({ name: "capacity:slow", job: "poll", failing: true, detail: { job_check_costs: "statement timeout" } });
   // SOLAR-855: an index left invalid (a rebuild cut short), or oversized with no rebuild to come this week.
   // While a rebuild runs, its own _ccnew/_ccold copy is invalid: not a fault until that rebuild is closed.
   const rebuilding = (i.index_fix ?? []).filter((x) => x.open).map((x) => `${x.idx}_cc`);
@@ -348,6 +351,7 @@ if (import.meta.main) serve("job-check", async (req) => {
     return null;
   }) as Inputs["history"];
   i.costs = await rpc("job_check_costs").catch((e) => {
+    i.costs_timed_out = isStatementTimeout(e);
     noteError("job_check_costs", e, { hourly: true });
     return null;
   }) as Inputs["costs"];

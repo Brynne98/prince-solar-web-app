@@ -7,14 +7,9 @@
 // the reader to the Notifications section instead. verify_jwt is off for this function.
 // The app's unsubscribe.html (SOLAR-552) posts here from its button, so the answers
 // can be read from that page (CORS).
-import { createClient } from "jsr:@supabase/supabase-js@2.118.0";
 import { serve } from "../_shared/errors.ts";
-
-const db = createClient(
-  Deno.env.get("SUPABASE_URL")!,
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-  { auth: { persistSession: false } },
-);
+// the shared client: a statement timeout here is noted for the capacity watch too (SOLAR-870)
+import { db } from "../_shared/db.ts";
 const SETTINGS = "https://app.princesolarhub.co.za/?tab=account&section=notifications";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

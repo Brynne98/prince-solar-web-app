@@ -231,6 +231,9 @@ Deno.test("capacity (SOLAR-870): mails at its bar, quiet below it, keeps its sta
   const cap = (o: Record<string, unknown> | null) => judge({ ...base, costs: costs({ capacity: o && { ...costs().capacity, ...o } }) } as any);
   eq(pick(cap({ inverters: 639 }), "capacity:inverters")?.failing, false, "639 inverters");
   eq(pick(cap({ inverters: 640 }), "capacity:inverters")?.failing, true, "640 inverters");
+  // the capacity read itself timed out: capacity:slow fails; another failure of it keeps the state
+  eq(pick(judge({ ...base, costs: null, costs_timed_out: true } as any), "capacity:slow")?.failing, true, "job_check_costs timed out");
+  eq(pick(judge({ ...base, costs: null } as any), "capacity:slow"), undefined, "job_check_costs failed otherwise");
   eq(pick(cap({ poll_max_s: 50 }), "capacity:slow")?.failing, false, "a 50 s poll run, no timeout");
   eq(pick(cap({ timeouts: 1 }), "capacity:slow")?.failing, true, "one statement timeout");
   eq(pick(cap({ poll_over_50: 1, poll_max_s: 50.1 }), "capacity:slow")?.failing, true, "one poll run over 50 s");

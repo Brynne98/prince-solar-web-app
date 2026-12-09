@@ -106,7 +106,8 @@ Deno.test({ name: "a background run marks its start (function, task, shard) and 
 } });
 
 // SOLAR-870: a run a statement timeout failed answers 500; the timeout is noted, the run's failure is
-// not noted again (it would open a second email, E1); a run that failed for another reason still is
+// not noted again (it would open a second email, E1); a run that failed for another reason still is,
+// also while another request in the same worker notes a timeout of its own
 Deno.test({ name: "a run a statement timeout failed is noted once, as statement_timeout", sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const db = Deno.env.get("SUPABASE_URL") ?? "http://127.0.0.1:9";
   Deno.env.set("SUPABASE_URL", db);
@@ -119,20 +120,22 @@ Deno.test({ name: "a run a statement timeout failed is noted once, as statement_
     return real(input, init);
   }) as typeof fetch;
   const { noteError } = await import("./errors.ts");
-  let timeout = true;
-  const server = serve("timeout_test", () => {
-    if (timeout) noteError("statement_timeout", new Error("poll_jobs_v2: canceling statement due to statement timeout"));
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const server = serve("timeout_test", async (req) => {
+    const { mode } = await req.json();
+    if (mode === "timeout500") { noteError("statement_timeout", new Error("poll_jobs_v2: canceling statement due to statement timeout")); return new Response("{}", { status: 500 }); }
+    if (mode === "timeout200") { await sleep(50); noteError("statement_timeout", new Error("x: canceling statement due to statement timeout")); await sleep(300); return new Response("{}"); }
+    await sleep(200);
     return new Response("{}", { status: 500 });
   }) as Deno.HttpServer<Deno.NetAddr>;
+  const call = async (mode: string) => { const r = await real(`http://127.0.0.1:${server.addr.port}/`, { method: "POST", headers: fromServer, body: JSON.stringify({ mode }) }); await r.body?.cancel(); };
   try {
-    const url = `http://127.0.0.1:${server.addr.port}/`;
-    for (const t of [true, false]) {
-      timeout = t;
-      const r = await real(url, { method: "POST", headers: fromServer, body: "{}" });
-      await r.body?.cancel();
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    assertEquals([...kinds].sort(), ["statement_timeout", "timeout_test_run_failed"]);
+    await call("timeout500"); await sleep(300);
+    assertEquals([...kinds].sort(), ["statement_timeout"]);
+    // a plain failure while another run notes a timeout: still noted
+    kinds.length = 0;
+    await Promise.all([call("timeout200"), call("plain500")]); await sleep(700);
+    assert(kinds.includes("timeout_test_run_failed"), `noted: ${kinds}`);
   } finally {
     globalThis.fetch = real;
     await server.shutdown();
