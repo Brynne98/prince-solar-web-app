@@ -40,7 +40,8 @@ begin
     ('job-check',            '2-59/5 * * * *',     $c$select pg_sleep(30); select private.call_fn('job-check', '{}', 30000)$c$),
     ('reader-watch',         '* * * * *',          $c$call private.reader_watch_minute()$c$),
     ('notify-email',         '* * * * *',          $c$select private.call_fn('notify-email', '{}', 55000)$c$),
-    ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000)$c$),
+    -- SOLAR-869: called only when it has work (private.push_due)
+    ('notify-push',          '* * * * *',          $c$select private.call_fn('notify-push', '{}', 55000) where private.push_due()$c$),
     ('purge-cron-log',       '45 4 * * *',         $c$delete from cron.job_run_details where end_time < now() - make_interval(days => 3)$c$),
     -- SOLAR-757: error reports over 364 days
     ('client-errors-trim', '48 4 * * *',         $c$call private.client_errors_trim()$c$),

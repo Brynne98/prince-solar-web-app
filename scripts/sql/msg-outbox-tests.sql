@@ -59,12 +59,20 @@ $$;
 
 -- each take's rows, kept for the done calls
 create temp table t_take as select * from public.msg_push_take(0) limit 0;
+-- every take also checks the notify-push gate (private.push_due, SOLAR-869): when it says no
+-- work, the take returns nothing and changes nothing
+create temp table t_gate (due boolean, n int, same boolean);
+create function pg_temp.push_state() returns text language sql as $$
+  select md5(coalesce((select string_agg(o::text, ',' order by o.id) from msg.outbox o where o.channel = 'push'), '')
+          || coalesce((select string_agg(p::text, ',' order by p.id) from msg.push_sends p), ''))
+$$;
 create function pg_temp.take() returns int language plpgsql as $$
-declare n int;
+declare n int; d boolean := private.push_due(); h text := pg_temp.push_state();
 begin
   truncate t_take;
   insert into t_take select * from public.msg_push_take(1000);
   get diagnostics n = row_count;
+  insert into t_gate values (d, n, h = pg_temp.push_state());
   return n;
 end $$;
 -- the sends of one event in the last take, as device ids
@@ -461,6 +469,16 @@ begin
     -- and the 18 billing kinds, urgent lane, since SOLAR-682
     and (select count(*) from t_routes where channel = 'email' and route = 'outbox' and lane = 'urgent') = 34
     and (select count(*) from t_routes where route <> 'outbox') = 0);
+end $$;
+
+-- ---------------------------------------------------------------------------
+do $$ begin
+  perform pg_temp.ok('P1 push gate: every take it called no work returned nothing and changed nothing (SOLAR-869)',
+    not exists (select 1 from t_gate where not due and (n > 0 or not same)),
+    (select string_agg(format('n=%s same=%s', n, same), '; ') from t_gate where not due and (n > 0 or not same)));
+  perform pg_temp.ok('P2 push gate: seen both ways (work found, and none)',
+    exists (select 1 from t_gate where due and n > 0) and exists (select 1 from t_gate where not due),
+    (select format('due+rows %s, not due %s', count(*) filter (where due and n > 0), count(*) filter (where not due)) from t_gate));
 end $$;
 
 -- ---------------------------------------------------------------------------
