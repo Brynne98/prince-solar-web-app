@@ -39,6 +39,8 @@ AS $function$
                union all select 'relinked', timestamptz '2026-11-07 00:00+02') f
               group by f.kind)
   select jsonb_build_object(
+    -- the mark of the rows these lists are made of, read in this same query (SOLAR-867)
+    'mark', public.api_alerts_mark(),
     'more', (select count(*) from e) > greatest(1, least(p_limit, 200)),
     'unread', (select count(*) from a where not is_read),
     'items', coalesce((select jsonb_agg(jsonb_build_object(

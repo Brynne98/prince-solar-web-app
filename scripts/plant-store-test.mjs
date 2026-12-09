@@ -44,8 +44,8 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
     snapshot: async () => { asks.snapshot++; const p = plantAsked; await null; return { ...reading(env.now()), plant: p }; },
     day: async () => { asks.day++; return { date: '2026-11-29', points: [] }; },
     notifs: async () => { asks.notifs++; return { unread: 0, items: [] }; },
-    // as data.jsx: the lists only when the mark moved since the last lists
-    notifsMark: async () => { asks.mark++; if (!markMoved) return null; markMoved = false; return io.notifs(); },
+    // as data.jsx: the lists only when the snapshot's mark moved since the last lists
+    notifsMark: async (snap) => { asks.mark++; assert.ok(snap?.lastReading, 'after the minute\'s snapshot'); if (!markMoved) return null; markMoved = false; return io.notifs(); },
     states: async () => { asks.states++; return [{ id: 1, state: { status: 'live' } }]; },
     isStale: (e) => !!e?.stale, sending: (s) => !!s?.lastReading && !s.state?.faded,
     thin: () => false, setDay() {}, emptyDay: (d) => ({ date: d, points: [] }), saved() {},

@@ -5,8 +5,8 @@ CREATE OR REPLACE FUNCTION public.api_alerts_mark()
  SET search_path TO ''
 AS $function$
   -- SOLAR-867: what the bell's two lists (api_alerts, api_notifications) are made of, in one short
-  -- mark: the app asks this each minute and the lists only when it changes. A new row, a row read,
-  -- a row skipped, a plant renamed or a plant gone each change it
+  -- mark, sent with the minute's api_overview and with api_alerts: the app asks the lists only when
+  -- it moved. A new row, a row read, a row skipped, a plant renamed or a plant gone each move it
   select count(*) || ':' || coalesce(max(q.id), 0) || ':' || count(q.read_at) || ':'
          || count(*) filter (where q.status = 'skipped') || ':'
          || md5(coalesce(string_agg(distinct pu.plant_id || '=' || coalesce(pu.plant_name, ''), ','), ''))

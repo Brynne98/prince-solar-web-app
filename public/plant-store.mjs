@@ -109,8 +109,8 @@ export function watchRelease(clock, io) {
   return clock.on(b => { if (b.kind === 'wake' || b.fifth) check(); });
 }
 
-// io: snapshot(), day(), notifs(), states() (promises); notifsMark() (the alerts if their mark
-// changed since the last notifs(), else null); isStale(e); sending(snap) (readings not faded);
+// io: snapshot(), day(), notifs(), states() (promises); notifsMark(snap) (the alerts if the mark
+// the minute's snapshot brought moved since the last notifs(), else null); isStale(e); sending(snap) (readings not faded);
 // thin(state) (today has no line yet:
 // ask its series each minute); setDay(day) (the plant's day, told as the page turns to it);
 // emptyDay(day) (that day's empty series, D2); saved(snap); now (the server's time), setTimeout,
@@ -157,7 +157,8 @@ export function createPlantStore(io, clock) {
       checkDay();
     });
     const [live, day, notifs, states] = await Promise.all([liveAsk, ask(w.day, io.day),
-      w.notifs ? ask(1, io.notifs) : ask(w.mark, io.notifsMark), ask(w.states, io.states)]);
+      w.notifs ? ask(1, io.notifs) : ask(w.mark, () => (liveAsk || Promise.resolve({})).then(r => io.notifsMark(r.v))),
+      ask(w.states, io.states)]);
     if (w.spin) { const el = io.now() - t0; io.setTimeout(() => { if (mine === life) set({ busy: s.busy - 1 }); }, Math.ceil(el / 800) * 800 - el); }
     // the plant changed while it ran: none of it is this plant's, and the new plant's updates
     // did not wait for it

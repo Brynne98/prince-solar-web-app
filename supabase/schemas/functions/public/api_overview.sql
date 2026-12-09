@@ -34,5 +34,7 @@ begin
       'forecastAvailable', v_plant = public.calibration_plant()),
     -- History's progress (SOLAR-686 H16)
     'sync', history.progress(v_plant),
+    -- the bell's mark (SOLAR-867): the app asks the alert lists only when it moved
+    'alertsMark', public.api_alerts_mark(),
     'state', (select n.answer from plants.now n where n.plant = v_plant));
 end $function$;

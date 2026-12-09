@@ -288,6 +288,8 @@ async function fetchSnapshot() {
     state: st,
     updated: new Date(api.generatedAt || serverClock.now()),
     lastReading: api.lastTs ? new Date(api.lastTs * 1000) : null,
+    // the bell's mark: the minute asks the alert lists only when it moved (SOLAR-867)
+    alertsMark: api.alertsMark ?? null,
     plant: api.plant || { id: null, name: 'My plant' },
     aggregate: agg,
     config: api.config || null,
@@ -486,11 +488,9 @@ const saveEmailPref = (userId, kind, on) => saveFlag('email_prefs', 'email_pref_
 // The alerts of the last 30 days, {pinned, items, unread} (0124, SOLAR-244).
 // The bell: the billing notices, and the last 30 days of alerts (api_alerts, SOLAR-411): a start and its "back" are two rows (0166, SOLAR-431). unread counts rows,
 // and the notices not yet seen (0173, SOLAR-465).
-// notifsMark: the alerts' mark (api_alerts_mark, SOLAR-867) asked just before the last lists, so a
-// row saved between the two is in the lists and changes the next mark (asked again, never missed)
+// notifsMark: the alerts' mark (api_alerts_mark, SOLAR-867) as api_alerts read it with its rows
 let notifsMark = null;
 async function fetchNotifications() {
-  const m = await must(sb.rpc('api_alerts_mark'));
   const [n, a] = await Promise.all([must(sb.rpc('api_notifications')),
     must(sb.rpc('api_alerts', { p_from: new Date(serverClock.now() - 30 * 86400000).toISOString() }))]);
   // api_alerts sends each alert's facts; the words come from the text catalog, as the pop-up's
@@ -503,14 +503,15 @@ async function fetchNotifications() {
   // api_alerts sends rows newest-written first; a row shows when it happened (at), which can
   // be earlier (a grid cut found after a gap), so the list sorts by that (SOLAR-617).
   const items = worded.sort((x, y) => (y.at - x.at) || (y.id - x.id));
-  notifsMark = m;
+  notifsMark = a.mark ?? null;
   return { pinned: n.pinned, items,
     unread: items.filter(it => !it.read).length + n.pinned.filter(p => !p.read).length };
 }
-// The minute's ask (SOLAR-867): the lists only when the mark moved, else null (nothing changed).
-async function fetchNotificationsIfChanged() {
-  const m = await must(sb.rpc('api_alerts_mark'));
-  return m === notifsMark ? null : fetchNotifications();
+// The minute's ask (SOLAR-867): the lists only when the mark the minute's snapshot brought moved,
+// else null (nothing changed). No snapshot or no mark in it: the lists, as before.
+async function fetchNotificationsIfChanged(snap) {
+  const m = snap?.alertsMark;
+  return m != null && m === notifsMark ? null : fetchNotifications();
 }
 // ids: alert ids, and billing notices' keys (strings, 0173). null marks every one read.
 async function readNotifications(ids) {
