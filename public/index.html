@@ -367,6 +367,7 @@
   .hs-acts { display: flex; gap: var(--sp-sm); flex: none; }
   /* both answers one height, whatever their kind */
   .hs-acts > button { height: 34px; padding: 0 var(--sp-md); display: inline-flex; align-items: center; white-space: nowrap; }
+  .hs-acts > .ghost-btn { color: var(--text); }
   /* spins for as long as a snapshot fetch is in flight (app.jsx holds it ≥ 800 ms) */
   .refresh.busy .ico { animation: spin .8s linear infinite; }
   @media (prefers-reduced-motion: reduce) { .refresh.busy .ico { animation: none; opacity: .5; } }
