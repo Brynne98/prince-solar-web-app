@@ -76,12 +76,13 @@ function plantStatus(snap, now = serverClock.now()) {
   const reason = st.reason ? REASON_WORD(st) : null;
   // the status line's second part (SOLAR-872, words signed 9 Dec): how old, which inverters, what is shown
   const age = (t) => fmtAgo(t, now).replace(' ago', '');
-  const quiet = (snap.inverters || []).filter(i => i.status === 'offline' && i.readAt);
+  // per-inverter reading times (seconds) are in the plant state; snap.inverters is Equipment's
+  const quiet = Object.values(st.inverters || {}).filter(i => i && i.state === 'not_reporting' && i.readAt);
   const detail = cut || waiting || none || st.reason === 'plant_gone' || code === 'paused' ? null
     : failed ? 'Showing ' + fmtTime(last)
     : code === 'offline' && !reason ? 'Last reading ' + readAgo(last.getTime(), now)
     : code === 'delayed' && !reason && d.notReporting > 0 && d.total > 1
-      ? d.notReporting + ' of ' + d.total + ' inverters' + (quiet.length ? ', ' + age(new Date(Math.min(...quiet.map(i => i.readAt)))) : '')
+      ? d.notReporting + ' of ' + d.total + ' inverters' + (quiet.length ? ', ' + age(new Date(Math.min(...quiet.map(i => i.readAt)) * 1000)) : '')
     : code === 'live' && !reason ? 'Updated ' + fmtAgo(last, now)
     : status === 'loading' ? null
     : age(last);
@@ -565,22 +566,24 @@ function BillCards({ notices, tab }) {
 // The strip under the header (SOLAR-872): one line the owner must act on, or the grid off, on
 // every page. One at a time, the first that applies: the sign-in stopped (Reconnect), the plant
 // gone from the brand (Open Plants), the server's two grid questions (plants.now_build), then an
-// outage. A viewing admin (view) gets the words without the buttons.
+// outage. A viewing admin (view) gets the words without the buttons. The questions show on data
+// pages only (ask): answering reloads the plant, which would wipe unsaved Plant settings edits.
 // G3: the grid on for 7 days straight while "Uses the grid" is off: Turn on sets the setting,
 // Keep off keeps it off and the question does not come back.
 // SOLAR-796: the grid off for a day: I switched it off (Uses the grid off, off-grid at once) or
 // Power cut (it stays Grid off until the server asks again).
-function HeadStrip({ snap, plantId, view, onDone, onReconnect, onPlants }) {
-  const [gone, setGone] = useState(false);
+function HeadStrip({ snap, plantId, view, ask, onDone, onReconnect, onPlants }) {
+  const [gone, setGone] = useState(null);   // the plant whose question was answered
   const st = snap?.state || {}, g = st.grid || {};
   // answered: hidden until the server asks again (a later outage, or 7 days on)
-  useEffect(() => { if (!g.askBack && !g.askOff) setGone(false); }, [g.askBack, g.askOff]);
+  useEffect(() => { if (!g.askBack && !g.askOff) setGone(null); }, [g.askBack, g.askOff]);
   if (!snap) return null;
   const answer = (patch, props) => {
-    setGone(true);
-    savePlantConfig(plantId, patch)
+    const pid = plantId;
+    setGone(pid);
+    savePlantConfig(pid, patch)
       .then(() => { window.track('grid_ask_answered_done', props); onDone(); })
-      .catch(() => { setGone(false); toast('Couldn’t save. Try again.', { error: true }); });
+      .catch(() => { setGone(x => x === pid ? null : x); toast('Couldn’t save. Try again.', { error: true }); });
   };
   const later = (props) => answer({ grid_ask_at: new Date().toISOString() }, props);
   const go = (kind, fn) => () => { window.track('head_strip_action_done', { kind }); fn(); };
@@ -588,15 +591,14 @@ function HeadStrip({ snap, plantId, view, onDone, onReconnect, onPlants }) {
     ? { tone: 'bad', icon: 'alert', text: `${st.brand || 'Your inverter cloud'} stopped accepting your sign-in. Reconnect to get new readings.`, acts: [['Reconnect', go('reconnect', onReconnect)]] }
     : st.reason === 'plant_gone'
     ? { tone: 'bad', icon: 'alert', text: `This plant is no longer on your ${st.brand || 'inverter cloud'} account, so readings stopped.`, acts: [['Open Plants', go('plants', onPlants)]] }
-    : !gone && g.askOff
+    : ask && gone !== plantId && g.askOff
     ? { tone: 'warn', icon: 'plugOff', text: 'The grid has been off for a day. Did you switch it off, or is it a power cut?',
         acts: [['Power cut', () => later({ ask: 'off', on: true })], ['I switched it off', () => answer({ has_grid: false }, { ask: 'off', on: false })]] }
-    : !gone && g.askBack && g.askBackDays != null
+    : ask && gone !== plantId && g.askBack && g.askBackDays != null
     ? { tone: 'info', icon: 'plug', text: `The grid has been on for ${g.askBackDays} days. Turn Uses the grid back on? Grid emails start again.`,
         acts: [['Keep off', () => later({ ask: 'back', on: false })], ['Turn on', () => answer({ has_grid: true }, { ask: 'back', on: true })]] }
     : g.gridOff
-    ? { tone: 'warn', icon: 'plugOff', text: (g.since ? 'Grid off since ' + readAgo(g.since * 1000) + '.' : 'Grid off.')
-        + (snap.features?.hasBattery === false ? '' : ' Solar and battery are running your home.') }
+    ? { tone: 'warn', icon: 'plugOff', text: (g.since ? 'Grid off since ' + readAgo(g.since * 1000) + '.' : 'Grid off.') }
     : null;
   if (!s) return null;
   const acts = view ? [] : s.acts || [];
@@ -1815,7 +1817,7 @@ function App({ links }) {
   const Page = snap && { live: pages.LiveTab, solar: pages.SolarTab, home: pages.HomeTab, grid: pages.GridTab, inverters: pages.InvertersTab }[tab];
   return (
     <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
-      strip={<HeadStrip snap={snap} plantId={plantId} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
+      strip={<HeadStrip snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
         onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => openSettings('connection')} onPlants={() => openSettings('connection')} />}
       head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} />{bell}</>
         : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err ? 'Connection error' : 'Connecting to SunSynk…'} />}

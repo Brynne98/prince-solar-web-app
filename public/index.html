@@ -354,9 +354,9 @@
   .refresh-delayed { color: var(--warn); border-color: rgba(var(--warn-rgb),0.45); }
   .refresh-offline { color: var(--bad); border-color: rgba(var(--bad-rgb),0.5); }
   /* the strip under the header (HeadStrip, SOLAR-872): something to act on, or the grid off.
-     Same side padding as the header; under it while the page scrolls */
+     Same side padding as the header; scrolls with the page so it never covers a scroll target */
   .head-strip { --pad: max(var(--sp-2xl), calc((100% - var(--sb, 0px) - 1360px) / 2 + var(--sp-2xl)));
-    position: sticky; top: var(--stick); z-index: 4; display: flex; align-items: center; gap: var(--sp-md);
+    display: flex; align-items: center; gap: var(--sp-md);
     padding: var(--sp-sm) calc(var(--pad) + var(--sb, 0px)) var(--sp-sm) var(--pad); font-size: var(--fs-md); line-height: 1.35;
     background: var(--panel-2); border-bottom: 1px solid var(--line); }
   .head-strip.bad { background: color-mix(in srgb, var(--bad) 9%, var(--bg)); }
