@@ -81,8 +81,9 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // carry them. Both start PostHog on that id, so signing up joins the visit to the user.
   var SOURCE = 'synsynk.source', TAGS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
   // The app is the page with #root (config.js runs after it is parsed); any other page is the website.
-  var app = !!document.getElementById('root'), source = null;
+  var app = false, source = null;
   try {
+    app = !!document.getElementById('root');
     var store = app ? localStorage : sessionStorage, q = new URLSearchParams(location.search), got = {};
     TAGS.concat(['land', 'ref', 'aid']).forEach(function (k) { var v = q.get(k); if (v) got[k] = v.slice(0, 100); });
     source = JSON.parse(store.getItem(SOURCE) || 'null');
