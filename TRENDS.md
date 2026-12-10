@@ -14,8 +14,8 @@ Two views, switched at the top: **Battery** (the default) and **Energy**.
   power came from: solar, battery, grid. RPC `api_trends_segments(p_days)`, removed in
   migration 0074.
 - **Usual mix by hour.** 24 stacked hourly bars of the same split, with the typical charge
-  % as a line. RPC `api_trends_by_hour(p_days)`, still used by Live (typical charge) and
-  Battery ("If the grid goes off").
+  % as a line. RPC `api_trends_by_hour(p_days)`, still used by Live only: the usual charge per quarter
+  hour, median of the last whole days (SOLAR-905).
 
 **Energy view**, Line or Bar, and Daily / Monthly / Seasonal:
 

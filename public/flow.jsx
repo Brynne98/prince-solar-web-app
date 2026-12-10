@@ -35,7 +35,7 @@ function flowAlpha(color, a) {
 // The share rows' tooltips (SOLAR-891)
 const FLOW_TIP = { sun: 'Where your solar power is going now.', home: "Where your home's power is coming from now." };
 
-function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting, loginCut, shares = true }) {
+function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalAt, features, wall, silentSince, pausedSince, waiting, loginCut, shares = true }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
   const C = COLORS, T = COLORS_TEXT;
@@ -53,10 +53,9 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const gridImport = !gridOff && agg.gridPower > 0 ? agg.gridPower : 0;
   // Export shows whatever the tariff, as SunSynk's own flow does (SOLAR-38).
   const gridExport = !gridOff && agg.gridPower < 0 ? -agg.gridPower : 0;
-  const hh = (h) => String(h).padStart(2, '0') + ':00';
-  // The usual charge at this hour is hover text on the battery's charge %.
+  // The usual charge at this quarter hour (its start, HH:MM) is hover text on the battery's charge %.
   const usualTitle = typicalSoc != null
-    ? 'Usually ' + typicalSoc + '% at ' + (typicalHour != null ? hh(typicalHour) : 'this hour')
+    ? 'Usually ' + typicalSoc + '% at ' + typicalAt
     : undefined;
 
   // battInfo arrives as "3h 40m to empty" / "1h 55m to full" / "Set pack size"; no time while idle

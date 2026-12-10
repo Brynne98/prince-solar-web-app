@@ -12,7 +12,7 @@ import { checkSession } from './auth.jsx';
 import { reloadAccount, withTimeout } from './link.jsx';
 import { plantDateStr, serverClock } from './plant-day.mjs';
 import { sb } from './sb.js';
-const TYPICAL_DAYS = 7; // Live "usually N%" and Battery's "if the grid goes off".
+const TYPICAL_DAYS = 7; // Live "usually N%" (SOLAR-905: per quarter hour, median of whole days).
 const BATT_MAX_KW = 5.0; // charge/discharge ceiling per inverter (display only)
 
 // ---- transport -------------------------------------------------------------
@@ -418,7 +418,7 @@ async function fetchInverterHistory(date, rk) {
   return { inverters: api.inverters || [], outRuns: api.outRuns || [] };
 }
 
-// ---- /api/trends -> hour-of-day profile from the local log -----------------
+// ---- /api/trends/by-hour -> usual charge per quarter hour (SOLAR-905) -------
 // The profile barely moves within the hour; Live asks again when it opens.
 async function fetchHourly(days, rk) {
   const n = days || TYPICAL_DAYS;

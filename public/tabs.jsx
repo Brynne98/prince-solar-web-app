@@ -146,10 +146,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const hasBatt = feat.hasBattery !== false;
   const hasGrid = feat.hasGrid !== false;
   const tz = snap.config?.timezone;
-  // Typical charge at this hour, from complete days over the last week
-  // (same default window as Trends). Fetched on mount / manual refresh —
-  // the 24-hour profile barely moves, and the live snapshot tick (60s) is
-  // enough to roll the displayed hour at :00.
+  // Usual charge at this quarter hour: the median of the last week's whole days (SOLAR-905).
+  // Fetched on mount / manual refresh; the profile barely moves, and the live snapshot tick
+  // (60s) rolls the quarter shown.
   const [hourly, setHourly] = React.useState(null);
   React.useEffect(() => {
     let alive = true;
@@ -157,10 +156,11 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
     return () => { alive = false; };
   }, [refreshKey]);
   const hourNow = plantHour(tz, snap.updated);
-  const typicalRow = (hourly && hourly.hours || []).find((h) => Number(h.hour) === hourNow);
+  const quarterNow = Math.floor(Number((fmtPlantTime(snap.updated, tz) || '').split(':')[1]) / 15) * 15;
+  const typicalRow = (hourly && hourly.hours || []).find((h) => Number(h.hour) === hourNow && Number(h.minute) === quarterNow);
   const typicalSoc = typicalRow && typicalRow.soc != null && Number.isFinite(Number(typicalRow.soc))
     ? Math.round(Number(typicalRow.soc)) : null;
-  const typicalHour = typicalSoc != null ? hourNow : null;
+  const typicalAt = typicalSoc != null ? String(hourNow).padStart(2, '0') + ':' + String(quarterNow).padStart(2, '0') : null;
   // ---- battery runtime estimate (at current draw, down to the configured reserve) ----
   // Pack figures come from app_config via the snapshot, so these agree with the
   // phone alerts by construction. The literals are only a pre-first-fetch fallback.
@@ -416,7 +416,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
               <FsEnterIcon /><span>Fullscreen</span>
             </button>
           }>POWER FLOW</SectionTitle>}
-          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} shares={snap.config?.showShares !== false} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null} loginCut={cut}
+          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalAt={typicalAt} features={feat} wall={wall} shares={snap.config?.showShares !== false} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null} loginCut={cut}
             pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime()) : null} />
         </Card>
       </div>

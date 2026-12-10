@@ -703,9 +703,9 @@ export type Database = {
 "poll_run_started":
 { Args: { "p_recall"?: boolean,"p_shard": number,"p_shards"?: number,"p_ts": number }; Returns: boolean
                            },
-"q_by_hour":
+"q_by_quarter":
 { Args: { "p_days"?: number,"p_plant": number }; Returns: {
-              "hour": number,"samples": number,"soc": number
+              "days": number,"hour": number,"minute": number,"soc": number
             }[]
                            },
 "q_day_agg":
