@@ -1898,7 +1898,7 @@ end $$;
 -- Reads are one lookup: the plant menu and the overview carry the stored answer
 -- ---------------------------------------------------------------------------------------------
 do $$
-declare p bigint := pg_temp.plant('990705020'); u uuid; s jsonb; m jsonb;
+declare p bigint := pg_temp.plant('990705020'); u uuid; s jsonb; m jsonb; off jsonb;
 begin
   perform pg_temp.st(p);
   u := (select user_id from plants.logins where id = pg_temp.login(p));
@@ -1906,7 +1906,12 @@ begin
   set local role authenticated;
   s := public.api_overview(p);
   m := public.api_plant_states();
+  -- SOLAR-891: Live's share rows, on until the owner switches them off in Settings
+  perform public.api_plant_settings_set(p, '{"show_shares": false}');
+  off := public.api_overview(p);
   reset role;
+  perform pg_temp.ok('SOLAR-891 share rows on by default, off once the owner saves it off',
+    (s->'config'->>'showShares')::boolean and not (off->'config'->>'showShares')::boolean, s->>'config');
   perform pg_temp.ok('the overview carries the stored answer', s->'state'->>'status' is not null, s->>'state');
   perform pg_temp.ok('SOLAR-716 the overview sends no inverter list and no watts of its own', not (s ? 'inverters') and not (s ? 'totals'), s::text);
   perform pg_temp.ok('the plant menu carries it too', m->0->'state'->>'status' is not null, m::text);
