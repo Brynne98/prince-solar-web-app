@@ -836,7 +836,8 @@
   .mflow { display: flex; flex-direction: column; }
   /* on a tablet the stacked layout keeps a phone-ish width instead of stretching the tiles across the card */
   @media (min-width: 601px) { .mflow { width: 100%; max-width: 620px; margin: 0 auto; } }
-  .mflow-sources { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-sm); }
+  .mflow-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-sm); }
+  .mflow-sources.one { grid-template-columns: minmax(0, 1fr); width: calc((100% - var(--sp-sm)) / 2); margin-inline: auto; }
   /* a tile: the box with today's figures under a rule instead of beside it */
   .mflow .fbox { display: flex; flex-direction: column; border-radius: var(--r-lg); }
   .mflow .fbox-now { padding: var(--sp-md) var(--sp-md) var(--sp-md); flex: 1; }

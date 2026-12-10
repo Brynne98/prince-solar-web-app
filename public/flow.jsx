@@ -244,8 +244,10 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
         </svg>
       );
     };
+    // a lone tile (no grid, no battery) keeps the half width it has beside its partner,
+    // centred under the inverter (SOLAR-908)
     const tiles = row => (
-      <div className="mflow-sources" style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }}>{row.map(box)}</div>
+      <div className={'mflow-sources' + (row.length === 1 ? ' one' : '')}>{row.map(box)}</div>
     );
 
     return (
