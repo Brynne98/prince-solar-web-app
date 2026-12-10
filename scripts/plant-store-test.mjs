@@ -197,6 +197,7 @@ await test('SOLAR-901: a hole filled in asks today\'s series that minute, not at
   assert.equal(t.asks.day - a.day, 2, 'all filled: the series asked');
   await t.env.advance(50000); // past minute 4's ask, before the 5th
   assert.equal(t.asks.day - a.day, 2, 'no hole: no more asks');
+  assert.equal(t.asks.snapshot - a.snapshot, 4, 'the series alone: one snapshot per minute, none extra');
 });
 
 await test('every minute: the alerts\' mark, the alerts only when it moved (SOLAR-727, SOLAR-867)', async () => {

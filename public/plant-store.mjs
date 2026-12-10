@@ -32,6 +32,8 @@ const WHAT = {
   // every 5th minute: today's series too
   fifth: { live: 1, minute: 1, day: 1, mark: 1 },
   retry: { live: 1 },
+  // the series alone: a minute's retry (later) stays as it is
+  series: { day: 1, now: 1 },
   notifs: { notifs: 1, now: 1 },
   states: { states: 1, now: 1 },
 };
@@ -171,8 +173,10 @@ export function createPlantStore(io, clock) {
     running = false;
     const patch = {};
     // SOLAR-901: a hole of today's no longer all there (a refill filled it): today's series again now,
-    // not at the 5th minute. A hole that only grew asks nothing
-    const filled = live?.v && !w.day && holeFilled(s.snap?.state?.gaps, live.v.state?.gaps);
+    // not at the 5th minute, even after one asked beside this snapshot (it may have read before the
+    // refill landed). A hole that only grew asks nothing, nor does the plant's midnight
+    const was = s.snap?.state;
+    const filled = live?.v && was?.day === live.v.state?.day && holeFilled(was?.gaps, live.v.state?.gaps);
     const failed = live?.e && !io.isStale(live.e);
     if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; heard = io.now(); io.saved(live.v); }
     else if (failed) { fails += 1; if (w.spin || fails >= 2) patch.err = live.e.message || 'failed'; }
@@ -197,7 +201,7 @@ export function createPlantStore(io, clock) {
       checkDay();
     } else if (failed && fails <= 3) later(10000); // a tablet waking: wifi may still be on its way
     updates.forEach(f => f(w));
-    if (filled) request('retry', { day: 1, now: 1 });
+    if (filled) request('series');
     if (want && !merge) merge = io.setTimeout(run, 0);
   }
 
