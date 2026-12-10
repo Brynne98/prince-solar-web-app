@@ -9,8 +9,9 @@ AS $function$
   -- The battery counts only while discharging (home) or charging (sun), the grid only while it
   -- imports (home) or exports (sun) and is not off; solar gives the home whatever is left, never more
   -- than it makes, and when the readings add up to more than solar made all three shrink alike
-  -- (SOLAR-55). Each part over 5 W gets a whole %, rounded down, the missing points to the largest
-  -- remainders (ties: the first), so the shown parts total 100 (SOLAR-57). [[key, %], ...] in order.
+  -- (SOLAR-55). Each part above 0 W gets a whole %, rounded down, the missing points to the largest
+  -- remainders (ties: the first), so the shown parts total 100 (SOLAR-57); no watt cut, however
+  -- small the part (SOLAR-906). [[key, %], ...] in order.
   with w as (
     select greatest(0, coalesce((p_live->>'pv')::float8, 0)) as pv, coalesce((p_live->>'load')::float8, 0) as load,
            coalesce(abs((p_live->>'batt')::float8), 0) as batt,
@@ -31,7 +32,7 @@ AS $function$
     union all
     select 'home', x.i, x.key, x.v from s, lateral (values (1, 'solar', greatest(0, least(s.pv, s.load - s.batt_in - s.grid_in))), (2, 'battery', s.batt_in), (3, 'grid', s.grid_in)) x(i, key, v)),
   shown as (
-    select p.bar, p.i, p.key, p.v / sum(p.v) over (partition by p.bar) * 100 as ex from parts p where p.v > 5),
+    select p.bar, p.i, p.key, p.v / sum(p.v) over (partition by p.bar) * 100 as ex from parts p where p.v > 0),
   dn as (
     select d.*, floor(d.ex) as fl, 100 - sum(floor(d.ex)) over (partition by d.bar) as lft,
            row_number() over (partition by d.bar order by d.ex - floor(d.ex) desc, d.i) as rk

@@ -18,9 +18,7 @@ begin
                    -- SOLAR-884: the export rate and the Exported tiles' switch
                    'tariff_export', 'show_export',
                    -- SOLAR-862: the low battery alert's level (null: off)
-                   'battery_alert_pct',
-                   -- SOLAR-891: Live's share rows switch
-                   'show_shares');
+                   'battery_alert_pct');
   if bad is not null then
     raise exception 'not a plant setting: %', bad using errcode = '22023';
   end if;

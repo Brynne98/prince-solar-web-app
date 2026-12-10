@@ -17,7 +17,8 @@ const q = (sql) => {
 };
 const lit = (o) => `'${JSON.stringify(o ?? {}).replace(/'/g, "''")}'::jsonb`;
 
-// the app's own working before SOLAR-885 (flow.jsx PowerFlow and splitFoot, v0.78.96), the reference
+// the app's own working before SOLAR-885 (flow.jsx PowerFlow and splitFoot, v0.78.96), the reference;
+// every part above 0 W counts since SOLAR-906
 function appShares(live, { batt = true, grid = true, gridOff = false, dir = 'idle' } = {}) {
   const agg = { pvNow: live.pv ?? null, loadNow: live.load ?? null, battPower: live.batt != null ? Math.abs(live.batt) : null, gridPower: live.grid ?? null };
   const off = grid && gridOff;
@@ -31,7 +32,7 @@ function appShares(live, { batt = true, grid = true, gridOff = false, dir = 'idl
   const sunOut = sunToHome + sunToBatt + gridExport;
   const sunScale = sunOut > agg.pvNow ? agg.pvNow / sunOut : 1;
   const foot = (parts) => {
-    const on = parts.filter(p => p[1] > 5);
+    const on = parts.filter(p => p[1] > 0); // SOLAR-906: no watt cut (was > 5 W)
     const total = on.reduce((a, p) => a + p[1], 0);
     const exact = on.map(p => p[1] / total * 100);
     const pct = exact.map(Math.floor);
@@ -58,7 +59,7 @@ const named = [
   ['nothing read', {}, {}],
   ['solar read below 0, nothing else', { pv: -1, load: 0, batt: 0, grid: 0 }, {}],
   ['solar read below 0', { pv: -3, load: 500, batt: 200, grid: -300 }, { dir: 'charging' }],
-  ['5 W parts left out', { pv: 1004, load: 1000, batt: 5, grid: -4 }, { dir: 'charging' }],
+  ['parts of 5 W and less count', { pv: 1004, load: 1000, batt: 5, grid: -4 }, { dir: 'charging' }],
   ['fractions', { pv: 1234.5, load: 333.3, batt: 456.7, grid: -444.5 }, { dir: 'charging' }],
 ];
 const rnd = (n) => Math.round(Math.random() * n * 10) / 10;
@@ -69,6 +70,11 @@ const random = Array.from({ length: 400 }, (_, i) => [`random ${i}`,
 const cases = [...named, ...random];
 const rows = cases.map(([, live, o], i) => `(${i}, ${lit(live)}, ${o.batt !== false}, ${o.grid !== false}, ${!!o.gridOff}, '${o.dir || 'idle'}')`).join(',\n');
 const got = JSON.parse(q(`select json_agg(plants.flow_shares(l, b, g, f, d) order by i) from (values ${rows}) v(i, l, b, g, f, d)`));
+// SOLAR-906: a tiny home's sources, each its share however small
+const tiny = JSON.parse(q(`select json_agg(plants.flow_shares(l, true, true, false, 'idle') order by i) from (values
+  (1, '{"pv": 5, "load": 10, "batt": 0, "grid": 5}'::jsonb), (2, '{"pv": 4, "load": 10, "batt": 0, "grid": 6}'::jsonb)) v(i, l)`));
+eq('SOLAR-906 5 W solar + 5 W grid', tiny[0].home, [['solar', 50], ['grid', 50]]);
+eq('SOLAR-906 4 W solar + 6 W grid', tiny[1].home, [['solar', 40], ['grid', 60]]);
 cases.forEach(([name, live, o], i) => {
   const want = appShares(live, o);
   eq(name, got[i], want);

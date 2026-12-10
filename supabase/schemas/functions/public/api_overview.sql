@@ -31,9 +31,7 @@ begin
       'geometrySource', c.geometry_source,
       'batteryBanks', c.battery_banks, 'hasBattery', c.has_battery, 'hasGrid', c.has_grid, 'featuresSource', c.features_source,
       'battPositiveMeans', c.batt_positive_means, 'battSignSource', c.batt_sign_source,
-      'forecastAvailable', v_plant = public.calibration_plant(),
-      -- SOLAR-891: the owner's switch for Live's Solar and Home share rows, on by default
-      'showShares', coalesce((select s.show_shares from plants.settings s where s.plant_id = v_plant), true)),
+      'forecastAvailable', v_plant = public.calibration_plant()),
     -- History's progress (SOLAR-686 H16)
     'sync', history.progress(v_plant),
     -- the bell's mark (SOLAR-867): the app asks the alert lists only when it moved

@@ -138,6 +138,9 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       homeWord(900, [['solar', 48], ['battery', 48], ['grid', 4]]), homeWord(900, [['solar', 5]])],
       [null, 'Not using power', null, 'All from the battery', 'All from the grid', 'Mostly from solar', 'From solar and the battery',
         'From the grid, solar and the battery', 'From solar and the battery', 'From solar']);
+    // SOLAR-906: a 10 W home, its parts as the server now shares them (no 5 W cut)
+    eq('Tiny home lines', [homeWord(10, [['solar', 50], ['grid', 50]]), homeWord(10, [['solar', 40], ['grid', 60]])],
+      ['From solar and the grid', 'Mostly from the grid']);
     // SOLAR-904: Solar and Home's line from the biggest share; the battery's under its %, then the grid's
     eq('Power flow state lines', flowEls.filter(e => e.props.className === 'fbox-state').map(flat), ['Mostly powering the house', 'Add battery size to see this', 'Not known yet', 'All from solar']);
     const tile = (T, label) => { const p = tab(T).find(e => e.props.label === label).props; return p.value + p.unit; };
