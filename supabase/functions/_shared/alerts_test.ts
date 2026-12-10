@@ -14,6 +14,8 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   ["batt_hot", {"at": 1764000000, "since": 1763999000, "tempC": 46.5, "limitC": 45}, "Battery hot", "46.5 °C. Notices start above 45 °C.", "18:00", ["Prince Home", "Battery hot. 46.5 °C. Notices start above 45 °C."]],
   ["batt_hot_back", {"at": 1764000000, "since": 1763996400, "tempC": 42}, "Battery cooled", "Down to 42 °C. Hot for 1h.", "18:00", ["Prince Home", "Battery cooled. Down to 42 °C. Hot for 1h."]],
   ["bank_drift", {"banks": [{"name": "Inv A", "chargePct": 70}, {"name": "Inv B", "chargePct": 52}], "since": 1764000000}, "Batteries uneven", "Charged to 70% and 52%, 18 points apart.", "18:00", ["Prince Home", "Batteries uneven. Charged to 70% and 52%, 18 points apart."]],
+  ["battery_low", {"at": 1764000000, "chargePct": 28, "levelPct": 30, "reservePct": 20, "toEmpty": 100}, "Battery low", "28%, below your 30%. About 1h 40m left.", "18:00", ["Prince Home", "Battery low. 28%, below your 30%. About 1h 40m left."]],
+  ["battery_low", {"at": 1764000000, "chargePct": 28, "levelPct": 30, "reservePct": 20, "toEmpty": null}, "Battery low", "28%, below your 30%.", "18:00", ["Prince Home", "Battery low. 28%, below your 30%."]],
   ["bank_drift_back", {"at": 1764000000, "banks": [{"name": "Inv A", "chargePct": 61}, {"name": "Inv B", "chargePct": 58}], "since": 1763997000}, "Batteries even", "Charged to 61% and 58%. Uneven for 50 min.", "18:00", ["Prince Home", "Batteries even. Charged to 61% and 58%. Uneven for 50 min."]],
   ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2512082438"}, "Panels stopped", "String 3 on Inverter 2512082438 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 on Inverter 2512082438 stopped."]],
   ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Inverter 2512082438"}, "Panels back", "Strings 1 and 2 on Inverter 2512082438 back after 2h 10m.", "18:00", ["Prince Home", "Panels back. Strings 1 and 2 on Inverter 2512082438 back after 2h 10m."]],
@@ -41,7 +43,7 @@ Deno.test("alert list and pop-up: the words SQL wrote, per kind", () => {
     assertEquals(alertPush(kind, t, "Prince Home", 2, "Deye"), { title: push[0], body: push[1] }, kind);
   }
   // every alert kind is covered
-  assertEquals(new Set(ROWS.map((r) => r[0])).size, 16);
+  assertEquals(new Set(ROWS.map((r) => r[0])).size, 17);
 });
 
 // SOLAR-731: the brand is the row's (data.brandName); a row without one reads "Inverter cloud"
@@ -72,6 +74,7 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
     [{ kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m" }, "Grid back at Prince Home", "grid"],
     [{ kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45 }, "Battery hot at Prince Home", "battery"],
     [{ kind: "bank_drift", banks: [{ name: "A", chargePct: 70 }, { name: "B", chargePct: 50 }] }, "Batteries charging unevenly at Prince Home", "battery"],
+    [{ kind: "battery_low", at: "18:42", chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" }, "Battery at 28% at Prince Home", "battery"],
     [{ kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: "11:40" }, "Panels stopped producing at Prince Home", "panel"],
     [{ kind: "string_back", string: "String 3", inverter: "Inverter 1", since: "11:40", at: "12:00", lasted: "20 min" }, "Panels producing again at Prince Home", "panel"],
     [{ kind: "logger_stale", since: "08:15" }, "No readings from Prince Home", "reading"],

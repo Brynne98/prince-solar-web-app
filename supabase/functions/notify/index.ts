@@ -23,7 +23,7 @@ import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
 import { energyParts } from "../_shared/figures.ts";
 import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
 export { EMAIL_READY };
-import { alertLine, alertPush, brandOf, clock as hhmm, lasted, mail as accountMail, type MailInput } from "../_shared/text.ts";
+import { alertLine, alertPush, brandOf, clock as hhmm, lasted, minutesText, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
@@ -266,6 +266,8 @@ export async function build(r: Row): Promise<Email | null> {
     // Kept in the app's bell, no email (SOLAR-415).
     case "batt_hot_back": case "bank_drift_back": return null;
     case "bank_drift": return ev({ kind: "bank_drift", banks: d.banks }, null);
+    case "battery_low": return ev({ kind: "battery_low", at: hhmm(d.at, tz), chargePct: d.chargePct, levelPct: d.levelPct,
+      reservePct: d.reservePct ?? undefined, left: d.toEmpty == null ? undefined : minutesText(d.toEmpty) }, d.at);
     case "string_back": return ev({ kind: "string_back", string: d.string, inverter: d.inverter, since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at) }, d.at);
     case "string_dead": return ev({ kind: "string_dead", string: d.string, inverter: d.inverter, since: hhmm(d.since, tz) }, d.since);
     case "logger_stale": {
@@ -696,6 +698,7 @@ async function renderAll(plantId: number, today?: string) {
     ["grid-down-in-gap", { kind: "grid_down", from: hhmm(now - 3720, p.tz), at: hhmm(now - 240, p.tz), chargePct: 62 }],
     ["grid-back", { kind: "grid_back", since: hhmm(now - 5580, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 5580, now), chargePct: 41 }],
     ["battery-hot", { kind: "batt_hot", at: hhmm(now, p.tz), tempC: 47, limitC: 45, hotDays: 3 }],
+    ["battery-low", { kind: "battery_low", at: hhmm(now, p.tz), chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" }],
     ["batteries-uneven", { kind: "bank_drift", banks: [{ name: "Inverter 1", chargePct: 72 }, { name: "Inverter 2", chargePct: 60 }] }],
     ["panels-stopped", { kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 1200, p.tz) }],
     ["panels-back", { kind: "string_back", string: "String 3", inverter: "Inverter 1", since: hhmm(now - 7800, p.tz), at: hhmm(now, p.tz), lasted: lasted(now - 7800, now) }],

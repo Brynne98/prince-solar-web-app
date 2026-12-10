@@ -5,7 +5,7 @@ CREATE OR REPLACE FUNCTION private.email_switch(p_kind text)
 AS $function$
   select case
     when p_kind in ('grid_down', 'grid_back') then 'grid'
-    when p_kind in ('batt_hot', 'batt_hot_back', 'bank_drift', 'bank_drift_back') then 'battery'
+    when p_kind in ('batt_hot', 'batt_hot_back', 'bank_drift', 'bank_drift_back', 'battery_low') then 'battery'
     when p_kind in ('string_dead', 'string_back') then 'panels'
     when p_kind in ('logger_stale', 'logger_back') then 'readings'
     when p_kind in ('brand_down', 'brand_back') then 'brand'

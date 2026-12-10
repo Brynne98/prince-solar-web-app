@@ -9,7 +9,7 @@
 // Shown in Settings -> About. Bumped on every deploy; semver, so patch for fixes,
 // minor for features, major for a rewrite. Lives here rather than in the JSX so it sits
 // with the other deploy-time config and loads before anything renders.
-window.APP_VERSION = 'v0.78.102';
+window.APP_VERSION = 'v0.78.108';
 // Shown in Settings → About and on error screens.
 window.SUPPORT_EMAIL = 'hello@princesolarhub.co.za';
 // Google sign-in client (Google Cloud project prince-solar, "Supabase web"). Public by design.
@@ -74,11 +74,67 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // Database and server error text: quoted values, bracketed values and long numbers out, 80 characters.
   var mask = function (s) { return scrub(s).replace(/"[^"]*"|'[^']*'|\([^)]*\)/g, '…').replace(/\d{4,}/g, '#').slice(0, 80); };
   try { uid = JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) {}
+  // Where a new owner came from (SOLAR-861). The website keeps the first page of the visit,
+  // the site that sent them (host only) and the link's utm_* tags for the open tab, with an
+  // anonymous id of its own, and welcome-track.js adds them to every link into the app. The
+  // app keeps them once, signed out, until the first payment; sign_up_done and plan_start_done
+  // carry them. Both start PostHog on that id, so signing up joins the visit to the user.
+  var SOURCE = 'synsynk.source', TAGS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+  var CARRY = TAGS.concat(['land', 'ref', 'aid']);
+  // The app is the page with #root (config.js runs after it is parsed); any other page is the website.
+  var app = false, source = null;
+  // The app reads the store each time: another tab may have claimed or dropped it since.
+  var readSource = function () { try { return JSON.parse((app ? localStorage : sessionStorage).getItem(SOURCE) || 'null'); } catch (e) { return null; } };
+  var saveSource = function (s) { try { if (s) localStorage.setItem(SOURCE, JSON.stringify(s)); else localStorage.removeItem(SOURCE); } catch (e) {} };
+  var myId = function () { try { return JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) { return null; } };
+  try {
+    app = !!document.getElementById('root');
+    var q = new URLSearchParams(location.search), got = {};
+    // The website takes only the tags from its address. Never an email address (a mailer can
+    // put one in a tag); the id only in its own shape.
+    (app ? CARRY : TAGS).forEach(function (k) {
+      var v = q.get(k);
+      if (v && v.indexOf('@') < 0 && (k !== 'aid' || /^[0-9a-f-]{36}$/.test(v))) got[k] = v.slice(0, 100);
+    });
+    source = readSource();
+    if (!source && !app) {
+      var from = document.referrer ? new URL(document.referrer).hostname : '';
+      source = Object.assign(got, { land: location.pathname, aid: crypto.randomUUID() },
+        from && !/(^|\.)princesolarhub\.co(m|\.za)$/.test(from) ? { ref: from } : {});
+      sessionStorage.setItem(SOURCE, JSON.stringify(source));
+    } else if (app && !uid && Object.keys(got).length) saveSource(source = got);   // signed out: the newest arrival wins
+    if (app && CARRY.some(function (k) { return q.has(k); })) {   // read: the address drops them, so a copied link doesn't carry them on
+      var u = new URL(location.href);
+      CARRY.forEach(function (k) { u.searchParams.delete(k); });
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+  } catch (e) {}
+  window.siteSource = function () { return source; };
+  // Read now: identifyUser takes aid out of the store, maybe before PostHog has loaded.
+  var bootAid = source && source.aid;
+  // The props sign_up_done and plan_start_done carry, and sign-up sets once on the person.
+  // Sign-up (claim = the new user id) makes the source that user's; a payment gets it only
+  // for that same user, so a second account on this browser never takes the first one's.
+  window.signupSource = function (claim) {
+    var s = app && readSource(), who = claim || myId();
+    if (!s || !who || (s.user ? s.user !== who : !claim)) return {};
+    if (claim && !s.user) { s.user = claim; saveSource(s); }
+    var o = { landing_page: s.land || null, referrer_domain: s.ref || null }, first = {};
+    TAGS.forEach(function (k) { o[k] = s[k] || null; });
+    for (var k in o) first['first_' + k] = o[k];
+    return Object.assign(o, { $set_once: first });
+  };
+  // After the first payment: drops this user's source. unclaimed: after a sign-in that wasn't
+  // a sign-up, drops a source nobody claimed, so the next new account can't take it.
+  window.dropSignupSource = function (unclaimed) {
+    var s = app && readSource();
+    if (s && (unclaimed ? !s.user : s.user === myId())) saveSource(null);
+  };
   var start = function () {
     var p = window.posthog;
     if (ph || !p || !p.init) return;
     p.init(window.POSTHOG_KEY, {
-      bootstrap: uid ? { distinctID: uid, isIdentifiedID: true } : {},
+      bootstrap: uid ? { distinctID: uid, isIdentifiedID: true } : bootAid ? { distinctID: bootAid } : {},
       api_host: 'https://eu.i.posthog.com',
       persistence: 'memory',
       autocapture: false, rageclick: false, capture_pageview: false, capture_pageleave: false,
@@ -90,7 +146,8 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
       before_send: function (ev) {
         try {
           var p = ev.properties || {};
-          [p, p.$set, p.$set_once, ev.$set, ev.$set_once].forEach(function (o) { for (var k in o) o[k] = bare(o[k]); });
+          // an email anywhere in a text value is masked too: PostHog copies utm_* from the address (SOLAR-861)
+          [p, p.$set, p.$set_once, ev.$set, ev.$set_once].forEach(function (o) { for (var k in o) if (typeof o[k] === 'string') o[k] = scrub(bare(o[k])); });
           if (ev.event === '$exception') p.$exception_list.forEach(function (x) { x.value = scrub(x.value); });
         } catch (e) {}
         return ev;
@@ -123,6 +180,9 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
     } catch (e) {}
   };
   window.identifyUser = function (id) {
+    // that anonymous id now belongs to this user: a later visitor on this device gets a new one
+    var s = id && app && readSource();
+    if (s && s.aid) { delete s.aid; saveSource(s); }
     send(function (p) { if (!id) p.reset(); else if (id !== p.get_distinct_id()) p.identify(id); });
   };
   // A crash in someone's browser is otherwise invisible. Each message once per page

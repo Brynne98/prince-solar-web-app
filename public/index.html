@@ -1152,8 +1152,12 @@
   .sset .toggle-hint { font-size: var(--fs-sm); }   /* hints are 13px or more (SOLAR-14) */
   /* On this browser: pop-ups on or off here (SOLAR-244) */
   .notif-sub { font-size: var(--fs-sm); color: var(--dim); font-weight: 500; margin: var(--sp-lg) 0 0; }
-  .notif-push { border-top: 1px solid var(--line); margin-top: var(--sp-lg); padding-top: var(--sp-lg); }
-  .notif-push .notif-sub { margin-top: 0; }
+  /* Low battery: one level per plant (SOLAR-862), set off as On this browser is */
+  .notif-push, .notif-low { border-top: 1px solid var(--line); margin-top: var(--sp-lg); padding-top: var(--sp-lg); }
+  :is(.notif-push, .notif-low) .notif-sub { margin-top: 0; }
+  /* one width for every plant's level; the menu, wider for its tick, opens to the left */
+  .notif-low .pick { width: 8.5rem; }
+  .notif-low .pick-menu { left: auto; width: 10.5rem; }
   .notif-push.ios .switch, .notif-push.asking .switch { opacity: .35; }
   .notif-note { margin: var(--sp-2xs) 0 var(--sp-xs); padding: var(--sp-sm) var(--sp-md); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.5;
     border: 1px solid var(--line-2); background: var(--panel-2); color: var(--note-text); }
@@ -1319,7 +1323,7 @@
   .settings-page > .save-bar { order: 1; }
 
   /* No rules inside Settings cards: space alone sets rows apart (SOLAR-250) */
-  .settings-page :is(.conn-row, .notif-push) { border-top: none; }
+  .settings-page :is(.conn-row, .notif-push, .notif-low) { border-top: none; }
   .settings-page #settings-system .conn-row.sset-row { border-top: none; padding: 0; }
   .settings-page #settings-system .conn-row.sset-row + .conn-row.sset-row { margin-top: var(--sp-4xl); }
   .settings-page #settings-system .conn-row.sset-row:first-child { padding-top: 0; }
@@ -1332,7 +1336,7 @@
   .settings-page .sset-cards > .sset.conn-row { padding: var(--sp-lg) var(--sp-lg); border-top: 1px solid var(--line); }
   .sset-cards .conn-status::before, .plan-name .conn-status::before { display: none; }   /* the word alone, no dot */
   @media (max-width: 900px) { .settings-page .sset-cards > .sset.conn-row { padding: var(--sp-md) var(--sp-lg); } }
-  .settings-page .notif-push { padding-top: var(--sp-sm); }
+  .settings-page :is(.notif-push, .notif-low) { padding-top: var(--sp-sm); }
   /* Every Settings row: a switch or button lines up with the top of its name (SOLAR-250) */
   .settings-page .conn-actions { align-self: flex-start; }
   .settings-page #settings-actions .conn-row:not(:has(form)) { align-items: flex-start; }

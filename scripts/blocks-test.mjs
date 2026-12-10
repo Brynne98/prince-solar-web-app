@@ -69,7 +69,7 @@
 //  56. a slot with a rest block: its peak is never below its average
 //  57. ... a refill of one minute, then the other four: the summed block takes all five
 //  58. ... every inverter's stored block covers 300 s, no plant grid stored, one feed minute of grid only: its grid is
-//      kept and the inverter's block still counts
+//      kept and the inverter's block still counts; marked as the feed's (plant_5m.feed_s), not a scale slot (SOLAR-888)
 //  59. ... a summed block of one minute there before, inverter and grid stored for 300 s: a refill of five takes it to five
 //  60. ... off grid, the inverter's stored block 300 s, a summed block of two minutes, this build sees the inverter 240 s and
 //      the same two feed minutes: the summed block gives way, the inverter's 300 Wh counts
@@ -80,6 +80,8 @@
 //  63. SOLAR-887: the feed's scale slots (public.q_day_agg): 'poller' the slots read live; 'history' also those
 //      from the brand's history alone, not one with a plant block (the feed's rest or summed minutes) or one an
 //      inverter misses
+//  64. SOLAR-888: every block whose rest holds grid marked as the feed's; none marked without the feed's minutes
+//  65. SOLAR-888: an equal-length rebuild whose grid is all the feed's keeps the measured grid stored
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -87,7 +89,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 67 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 68 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -885,6 +887,9 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   const g = pblocks(Q).find((x) => x.ts === H) || {};
   check(restOf(Q).length === 0 && g.covered_s === 60 && near(g.bought_wh, 100 / 60, 0.01) && sums(Q, H, H + 300).startsWith('100.00 '),
     '58. a grid-only feed minute: its grid kept, the inverter\'s 100 Wh still counts', [restOf(Q), g, sums(Q, H, H + 300)]);
+  // SOLAR-888: that grid is marked as the feed's, and the feed's scale slots skip it
+  const src = ['poller', 'history'].map((x) => must(sql(`select count(*) from public.q_day_agg(${Q}, '${DAY}', '${x}')`), 'q_day_agg'));
+  check(g.feed_s === 60 && src.join() === '0,0', "58b. the feed's grid marked (60 s), not a scale slot", [g.feed_s, src]);
 }
 
 // 59. one inverter's stored block and the plant's grid cover 300 s, a summed block of one minute there before; the feed's five minutes at 600 W
@@ -954,6 +959,37 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   const got = [hm(`'poller'`), hm(`'history'`), hm('null')];
   check(got[0] === '12:05' && got[1] === '12:00 12:05' && got[2] === '12:00 12:05 12:10 12:15 12:20',
     "63. the feed's scale slots: live only; history without a plant block or a missing inverter; all", got);
+}
+
+// 65. SOLAR-888: the inverter's stored block 180 s and the plant's grid 180 s measured; its history now covers 300 s
+// of solar with no grid, the feed's 10:00-10:02 with grid: a rebuild as long, all of it the feed's, keeps the measured grid
+{
+  const Q = P + 67;
+  must(sql(`select plants.spans_seen(${Q}, 'b790s67', ${H - 600}, ${H + 600});
+    insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s67', 180, 180, 60, 0, 0);
+    insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s) values (${Q}, ${H}, 180, 10, 0, 0, 0);
+    set session_replication_role = replica;
+    insert into public.inverter_history (plant_id, sn, ts, pv_w) values ${[0, 60, 120, 180, 240].map((d) => `(${Q}, 'b790s67', ${H + d}, 1200)`).join(',')}`), 'stored');
+  feed(Q, [0, 60, 120].map((d) => ({ ts: H + d, grid: 100 })));
+  build(Q, H, H + 300);
+  const i = must(sql(`select covered_s from plants.inverter_5m where plant_id = ${Q} and ts = ${H} and sn = 'b790s67'`), 'inv');
+  const g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(i === '300' && g.covered_s === 180 && near(g.bought_wh, 10, 0.01) && g.feed_s === 0,
+    "65. an equal-length rebuild of the feed's grid keeps the measured grid", [i, g]);
+}
+
+// SOLAR-888: across every plant above, a block whose rest holds grid has its plant grid marked as the feed's;
+// a block marked has the feed's minutes stored beside it (a rest or summed block), case 58 apart
+{
+  const x = must(sql(`select count(*) filter (where r.ts is not null) || ' ' || count(*) filter (where r.ts is not null and g.feed_s = 0)
+      || ' ' || count(*) filter (where g.feed_s > 0 and g.plant_id <> ${P + 61}
+                                   and not exists (select 1 from plants.inverter_5m z where z.plant_id = g.plant_id and z.ts = g.ts and z.sn = ''))
+    from plants.plant_5m g
+    left join plants.inverter_5m r on r.plant_id = g.plant_id and r.ts = g.ts and r.sn = '' and r.rest
+          and (r.grid_pos_wh is not null or r.grid_neg_wh is not null)
+   where g.plant_id between ${P} and ${P + 99}`), 'feed marks');
+  const [withRest, unmarked, stray] = x.split(' ').map(Number);
+  check(withRest > 0 && unmarked === 0 && stray === 0, "64. every block whose rest holds grid marked as the feed's; none marked without the feed", x);
 }
 
 clean();

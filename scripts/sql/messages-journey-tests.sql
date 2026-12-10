@@ -44,12 +44,12 @@ $$;
 -- ---------------------------------------------------------------------------
 do $$
 declare
-  alerts text[] := '{grid_down,grid_back,logger_stale,logger_back,brand_down,brand_back,needs_relink,relinked,string_dead,string_back,batt_hot,batt_hot_back,bank_drift,bank_drift_back,share_down,share_back}';
+  alerts text[] := '{grid_down,grid_back,logger_stale,logger_back,brand_down,brand_back,needs_relink,relinked,string_dead,string_back,batt_hot,batt_hot_back,bank_drift,bank_drift_back,share_down,share_back,battery_low}';
   email_only text[] := '{welcome,need_a_hand,add_plant_reminder,history,report_week,report_month,report_year,share_removed,plant_off_login,account_deleted,feedback}';
   billing text[] := '{receipt,payment_failed,payment_due,payment_reminder,card_update,card_expiring,card_changed,refund,change_booked,change_undone,renewal_soon,plan_ended,trial_ends_soon,trial_ended,free_ends_soon,free_ended,history_delete_soon,history_deleted}';
 begin
   perform pg_temp.ok('K1 every alert: email and pop-up (A1-A10), the shared plant''s too (3A)',
-    (select count(*) from msg.kinds where kind = any (alerts) and route = 'outbox') = 32);
+    (select count(*) from msg.kinds where kind = any (alerts) and route = 'outbox') = 34);
   perform pg_temp.ok('K2 account emails: email only (B1-B8)',
     (select count(*) from msg.kinds where kind = any (email_only) and channel = 'email') = cardinality(email_only)
     and not exists (select 1 from msg.kinds where kind = any (email_only) and channel = 'push'));

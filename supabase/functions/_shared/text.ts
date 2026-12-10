@@ -959,6 +959,12 @@ export function alertLine(r: AlertRow): AlertLine | null {
       body = pcts.length >= 2 ? cat(charged, ", ", String(Math.max(...pcts) - Math.min(...pcts)), " points apart.") : null;
       break;
     case "bank_drift_back": title = "Batteries even"; body = cat(charged, ". Uneven for ", took, "."); break;
+    // SOLAR-862: the charge under the owner's level; time left only when Live had one
+    case "battery_low":
+      title = "Battery low";
+      body = cat(jtext(d.chargePct), "%, below your ", jtext(d.levelPct), "%.",
+                 num2(d.toEmpty) == null ? "" : ` About ${minutesText(num2(d.toEmpty)!)} left.`);
+      break;
     case "string_dead":
       title = "Panels stopped";
       body = cat(onInv(strs), " stopped.");
@@ -1016,6 +1022,8 @@ export type PlantEvent =
   | { kind: "grid_back"; since: string; at: string; lasted?: string; chargePct?: number }
   | { kind: "batt_hot"; at: string; tempC: number; limitC?: number; hotDays?: number }
   | { kind: "bank_drift"; banks: { name: string; chargePct: number }[] }
+  // SOLAR-862: left: time to the reserve as Live showed it ("1h 40m"), none when Live had none
+  | { kind: "battery_low"; at: string; chargePct: number; levelPct: number; reservePct?: number; left?: string }
   | { kind: "string_dead"; string: string; inverter: string; since: string }
   | { kind: "string_back"; string: string; inverter: string; since: string; at: string; lasted: string }
   | { kind: "logger_stale"; since: string; inverter?: string; inverters?: { name: string; last: string | null }[] }
@@ -1085,6 +1093,11 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         hero: { label: "Gap", value: `${Math.max(...pcts) - Math.min(...pcts)}%`, tone: "warn", sub: "for over an hour" },
         rows: e.banks.map((b) => [b.name, `${b.chargePct}%`, "batt"] as [string, string, "batt"]) } }]);
     }
+    case "battery_low":
+      return alert(`Battery at ${e.chargePct}% at ${plant}`, "live", "battery", [
+        { lead: `Your battery dropped below ${e.levelPct}% at ${e.at} ${on}.` +
+            (e.left ? ` About ${e.left} left before it reaches the ${e.reservePct ?? 20}% reserve.` : "") },
+        { box: { hero: { label: "Battery", value: `${e.chargePct}%`, tone: "warn" } } }]);
     // "Inverter 2508290475, string 2", as the app names it (SOLAR-348)
     case "string_dead":
       return alert(`Panels stopped producing at ${plant}`, "inverters", "panel", [{ box: {

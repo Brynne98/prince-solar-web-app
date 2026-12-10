@@ -476,8 +476,8 @@ begin
     and has_function_privilege('service_role', 'public.msg_email_done(uuid, jsonb)', 'execute')
     and not has_function_privilege('anon', 'public.msg_email_take(int, text)', 'execute')
     and not has_function_privilege('authenticated', 'public.msg_email_done(uuid, jsonb)', 'execute'));
-  perform pg_temp.ok('S2 every alert kind, share_down and share_back (0265), and the 18 billing kinds (SOLAR-682) route email to the outbox, urgent lane',
-    (select count(*) from msg.kinds where channel = 'email' and route = 'outbox' and lane = 'urgent') = 34);
+  perform pg_temp.ok('S2 every alert kind, share_down and share_back (0265), battery_low (SOLAR-862) and the 18 billing kinds (SOLAR-682) route email to the outbox, urgent lane',
+    (select count(*) from msg.kinds where channel = 'email' and route = 'outbox' and lane = 'urgent') = 35);
 end $$;
 
 -- ---------------------------------------------------------------------------

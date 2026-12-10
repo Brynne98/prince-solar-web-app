@@ -17,6 +17,8 @@ begin
                    'battery_groups', 'system_kwp', 'panel_groups', 'has_grid', 'grid_ask_at',
                    -- SOLAR-884: the export rate and the Exported tiles' switch
                    'tariff_export', 'show_export',
+                   -- SOLAR-862: the low battery alert's level (null: off)
+                   'battery_alert_pct',
                    -- SOLAR-891: Live's share rows switch
                    'show_shares');
   if bad is not null then

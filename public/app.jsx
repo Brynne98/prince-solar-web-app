@@ -726,7 +726,7 @@ function NoticeRows({ pinned, onAct }) {
 const ACCOUNT_ALERT = /^(brand_|needs_relink|relinked)/;
 const ALERT_ICON = (it) => it.kind.startsWith('grid_') ? 'grid'
   : it.kind.startsWith('string_') ? 'panel'
-  : /^(batt_|bank_)/.test(it.kind) ? 'battery'
+  : /^(batt_|bank_|battery_)/.test(it.kind) ? 'battery'
   : it.kind.startsWith('brand_') ? 'plug'
   : it.kind === 'needs_relink' || it.kind === 'relinked' ? 'account'
   : it.data?.inverter ? 'inverters' : 'live';

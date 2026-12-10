@@ -43,6 +43,8 @@ export type AccountResult = {
   apiCalls: number;
   /** ms after the minute that poll_commit_v2 answered: when the readings became visible */
   commitMs?: number;
+  /** ms after the minute that readAccount returned (brand reads done, row built); commitMs - fetchMs is our save (SOLAR-886) */
+  fetchMs?: number;
   error?: string;
   needsRelink?: boolean;
   signInFailed?: boolean;
@@ -129,6 +131,7 @@ export type ReadOptions = {
 /** Read one login's plants for one minute and save it with poll_commit_v2. */
 export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): Promise<AccountResult> {
   const read = await readAccount(acc, jobs, ts);
+  read.result.fetchMs = Date.now() - ts * 1000;
   if (!read.row) return read.result;
   const r = read.row;
   // The whole minute in one transaction (migration 0030): readings and strings
@@ -144,6 +147,7 @@ export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): P
   // a late run's retry would push its run log past the next run's start.
   const committed = await commit().catch((e) =>
     (e as { code?: string })?.code === "57014" && Date.now() < (ts + 60) * 1000 ? commit() : Promise.reject(e));
+  read.result.commitMs = Date.now() - ts * 1000;
   // SOLAR-727: the alert step for the plants just saved, at once, any minute it missed first
   // (alerts_now). private.alerts_minute is only the catch-up now. Its failure loses no readings.
   if (committed.plants?.length) {
@@ -280,7 +284,6 @@ export async function readAccount(acc: Account, jobs: PlantJob[], ts: number, op
   return { result, row, finish: (committed) => afterCommit(committed) };
 
   async function afterCommit(committed: Committed): Promise<AccountResult> {
-    result.commitMs = Date.now() - ts * 1000;
     if (committed.refused?.length) result.refused = committed.refused;
     result.readings = committed.readings;
     result.strings = committed.strings;

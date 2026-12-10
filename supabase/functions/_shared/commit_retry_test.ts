@@ -2,7 +2,7 @@
 // stored once; any other save error is not repeated. The save is a fake that keeps rows by
 // inverter and minute, as poll_commit_v2 does (readings replaced per minute).
 // deno test -A --node-modules-dir=none _shared/commit_retry_test.ts
-import { assertEquals, assertRejects } from "jsr:@std/assert@1";
+import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { useDb } from "./db.ts";
 import { pollAccount } from "./poller.ts";
 import { type Account, brandForUsername } from "./brands/index.ts";
@@ -45,6 +45,8 @@ test("a statement timeout, then a good save: tried twice, the minute stored once
   assertEquals(saves, 2);
   assertEquals(r.error, undefined);
   assertEquals(r.readings, 1);
+  // SOLAR-886: the brand reads end before the save answers
+  assert(r.fetchMs! <= r.commitMs!);
   assertEquals([...stored.keys()], [`mock:F6005A|${ts}`]);
 });
 
