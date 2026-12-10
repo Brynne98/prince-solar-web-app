@@ -587,8 +587,10 @@ const totalTile = (accent) => (label, v, sub, none, info) => {
 // The row above the figure tiles while the plant shows export: Grid's Imported | Exported
 // switch, and the same height left empty on Solar and Home, so every card below sits in the
 // same place on all three tabs (SOLAR-889)
+// The empty row holds a hidden copy of the switch, so its height matches at every width.
+const GRID_VIEWS = [{ value: 'imp', label: 'Imported' }, { value: 'exp', label: 'Exported' }];
 const TileSwitchRow = ({ snap, children }) => snap.state?.grid?.exports
-  ? <div className="tile-switch-row">{children}</div> : null;
+  ? <div className="tile-switch-row">{children || <div aria-hidden="true" style={{ visibility: 'hidden' }}><Segmented size="sm" options={GRID_VIEWS} value="imp" onChange={() => {}} /></div>}</div> : null;
 
 // ---------------------------------------------------------------- PANELS
 // Is every panel string doing its usual share? (SOLAR-51, mocked with all ten states first.)
@@ -1266,8 +1268,8 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   return (
     <div className="stack solar-tab">
       <TileSwitchRow snap={snap}>
-        <Segmented size="sm" label="Show on the tiles" options={[{ value: 'imp', label: 'Imported' }, { value: 'exp', label: 'Exported' }]}
-          value={shown} onChange={v => { setTileView(v); window.track('grid_view_done', { view: v === 'exp' ? 'exported' : 'imported' }); }} />
+        <Segmented size="sm" label="Show on the tiles" options={GRID_VIEWS}
+          value={shown} onChange={v => { if (v === shown) return; setTileView(v); window.track('grid_view_done', { view: v === 'exp' ? 'exported' : 'imported' }); }} />
       </TileSwitchRow>
       <div className="solar-stats">
         <StatTile label="GRID NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.grid} sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : nowSub} />
