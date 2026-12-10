@@ -10,7 +10,7 @@
 // width: upright is stacked, sideways is wide (SOLAR-550).
 import React from 'react';
 import { useChartSize } from './chart.jsx';
-import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts, gridWord, battWord, solarWord, homeWord, SharePie } from './components.jsx';
+import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts, gridWord, battWord, solarWord, homeWord } from './components.jsx';
 export function useFlowMobile(wall) {
   const q = wall ? '(orientation:portrait)' : '(max-width:900px)';
   const [mobile, setMobile] = React.useState(
@@ -32,10 +32,7 @@ function flowAlpha(color, a) {
   return `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
 }
 
-// The share rows' tooltips (SOLAR-891)
-const FLOW_TIP = { sun: 'Where your solar power is going now.', home: "Where your home's power is coming from now." };
-
-function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting, loginCut, shares = true }) {
+function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting, loginCut }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
   const C = COLORS, T = COLORS_TEXT;
@@ -77,12 +74,8 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
     : battRow.k || battRow.v ? <>{battRow.k}{battRow.v && <b>{battRow.v}</b>}</> : null;
 
   const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
-  // Where solar is going and where the home's power comes from, each part's % (the server's,
-  // plants.flow_shares, SOLAR-885): SharePie's [label, %, colour]
-  const PART = { solar: ['Solar', C.pv], home: ['Home', C.load], battery: ['Battery', C.batt], grid: ['Grid', C.grid] };
-  const ring = (k) => (agg.shares?.[k] || []).map(([key, pct]) => [PART[key][0], pct, PART[key][1]]);
-  // a line under the watts, so a box isn't bare with the share ring off or empty (SOLAR-904);
-  // none on a paused plant, as for the battery
+  // A line under Solar and Home's watts from the biggest of the server's shares now
+  // (plants.flow_shares, SOLAR-885); no share ring or bar (SOLAR-904). None on a paused plant, as for the battery
   const said = (word) => pausedSince ? null : word;
 
   // Today's figures (day: periodFigs' today), in a column of their own on desktop and under a rule
@@ -91,7 +84,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow,
-      state: said(solarWord(agg.pvNow, agg.shares?.sun)), split: shares && ring('sun'), tip: FLOW_TIP.sun,
+      state: said(solarWord(agg.pvNow, agg.shares?.sun)),
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
@@ -109,14 +102,14 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow,
-      state: said(homeWord(agg.shares?.home)), split: shares && ring('home'), tip: FLOW_TIP.home,
+      state: said(homeWord(agg.shares?.home)),
       today: today(['Used', day?.load]) },
   };
-  // A silent plant: each box shows a dash, with no state, share, charge (nor the battery
+  // A silent plant: each box shows a dash, with no state, charge (nor the battery
   // icon's fill) or grid chip, and no line runs: none of it is known now. Today's figures
   // stay, as at the last reading (SOLAR-557; a dead login, SOLAR-386).
   if (blank) Object.values(nodes).forEach(n => n && Object.assign(n, {
-    w: 0, dash: true, state: null, split: null, charge: null, known: false, off: false, reverse: false }));
+    w: 0, dash: true, state: null, charge: null, known: false, off: false, reverse: false }));
 
   const CEIL = 8000;
   const pw = w => fmtPowerParts(w);
@@ -145,7 +138,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   };
 
   // The box, the same on desktop and phone: icon and name, the figure, a state line, a foot
-  // (share ring, standing battery or grid on/off), then today's figures. Tinted and outlined in
+  // (standing battery or grid on/off), then today's figures. Tinted and outlined in
   // its colour while power moves, faint when idle, dashed once the grid has gone.
   const box = n => {
     const active = n.w > 0;
@@ -159,8 +152,6 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
           </div>
           <div className="fbox-val" style={{ color: active ? n.color : 'var(--muted)' }}>{v}<span className="u">{u}</span></div>
           {n.state && n.charge == null && <div className="fbox-state">{n.state}</div>}
-          {/* each share's line on hover or tap, unless the viewer turned them off in Settings > Appearance (SOLAR-891) */}
-          {n.split?.length > 0 && <Tip as="div" className="fbox-foot" text={n.tip}><SharePie pct parts={n.split} word={n.label} /></Tip>}
           {n.charge != null && (
             // a standing battery filled to the charge, the % beside it and the state under it;
             // "usually" stays the %'s tooltip (SOLAR-904)

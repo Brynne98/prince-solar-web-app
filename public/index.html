@@ -842,10 +842,6 @@
   .mflow .fbox-batt { gap: var(--sp-sm); }
   .mflow .fbox-batt-icon div { width: 26px; height: 44px; }
   .mflow .fbox-batt-pct { font-size: var(--fs-xl); }
-  .mflow .pie.pie-sm { width: 46px; height: 46px; }
-  .mflow .pie-wrap.sm { gap: var(--sp-sm); }
-  .mflow .pie-legend > div { font-size: var(--fs-2xs); }
-  .mflow .pie-legend b { font-size: var(--fs-xs); }
   /* two rows tall even with one (Made, Used), so side-by-side boxes keep their bars and rules level */
   .mflow .fbox-today { border-top: 1px solid var(--line); padding: var(--sp-sm) var(--sp-md) var(--sp-sm); gap: var(--sp-2xs); min-height: 80px; }
   .mflow :is(.fbox-today-h, .fbox-label) { font-size: var(--fs-sm); }
@@ -997,15 +993,6 @@
   .pie-figs span:not(.u) { font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; }
   .pie-figs b { font: 700 var(--fs-2xl) var(--display); line-height: 1; white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pie-figs b .u { font-size: var(--fs-sm); margin-left: var(--sp-2xs); opacity: 0.85; }
-  /* the power flow's small ring of shares now, a % legend beside it (SOLAR-904) */
-  .pie-wrap.sm { flex: none; flex-wrap: nowrap; justify-content: flex-start; gap: var(--sp-md); }
-  .pie.pie-sm { width: 60px; height: 60px; }
-  .pie.pie-sm circle { stroke-width: 26; }
-  .pie-legend { flex: 1; min-width: 0; max-width: 170px; display: grid; gap: var(--sp-2xs); }
-  .pie-legend > div { display: flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
-  .pie-legend i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-  .pie-legend span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .pie-legend b { flex: none; margin-left: auto; font: 600 var(--fs-sm) var(--display); color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .solar-note { margin: 0 0 var(--sp-sm); font-size: var(--fs-md); color: var(--muted); max-width: 60ch; }
   .solar-note:last-child { margin-bottom: 0; }   /* a note that ends its card adds no space under it (SOLAR-284) */
   /* Equipment (SOLAR-75): one headline, a coral-edged card per problem, then Simple (a tile
