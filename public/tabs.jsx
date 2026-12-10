@@ -1264,7 +1264,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 
       <Card id="grid-day" className="grid-day">
         {/* the right line is always there (blank today) so the date bar under it never shifts on a phone */}
-        <SectionTitle right={day && !noReadings && !view.isToday && peak ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
+        <SectionTitle right={day && !noReadings && !view.isToday && peak && shownTotal >= 0.05 ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
           {titled('GRID', chart ? chart.word : dayWord)}
           <InfoDot text={GRID_DAY_INFO} />
         </SectionTitle>
