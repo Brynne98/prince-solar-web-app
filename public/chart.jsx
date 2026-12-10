@@ -787,9 +787,10 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     const p = pts[hover]; if (!p || p.pv == null) return null;
     const px = m.l + (hover / DAY_LAST) * innerW;
     // A phone has no room for the box beside the line, so only the time sits on top of it: the
-    // chips above already show each hovered value (SOLAR-921)
+    // chips above already show each hovered value (SOLAR-921). Kept over the plot (about 52 px
+    // wide), clear of the kW caption and the 100% label at the day's ends
     if (mobile) return (
-      <div className="chart-tip chart-tip-time" style={{ left: Math.max(24, Math.min(width - 24, px)), top: m.t - 22 }}>
+      <div className="chart-tip chart-tip-time" style={{ left: Math.max(m.l + 26, Math.min(m.l + innerW - 26, px)), top: m.t - 22 }}>
         <div className="tip-time">{HM(p.t)}</div>
       </div>
     );
