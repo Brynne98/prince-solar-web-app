@@ -144,7 +144,7 @@ begin
   -- when the charge drops below it, again only after it climbs back to the level + 5, so a charge
   -- hovering at the line sends once. A minute over 15 min old moves the state but sends nothing. Time
   -- left: Live's, to the reserve, when Live has one (plants.now_build); none is guessed here.
-  select c.battery_alert_pct, c.battery_reserve_pct into lvl, reserve from public.plant_config c where c.plant_id = p_plant;
+  select c.battery_alert_pct, c.battery_reserve_pct into lvl, reserve from plants.settings c where c.plant_id = p_plant;
   if lvl is null or not coalesce((f->>'has_batt')::boolean, false) then
     s.batt_low := false;
   else
