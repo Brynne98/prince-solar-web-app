@@ -60,8 +60,12 @@ jobs:
         with:
           version: 3.3.0
       - run: npm ci   # figures-across draws the screens with the app's own code (vite)
+      - name: Keep the stack's ports out of the ephemeral range
+        # Linux hands out 32768-60999 for outgoing connections; one landing on 553xx while the
+        # images pull makes supabase start fail on "address already in use" (main run 48656864076).
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="61000 65535"
       - name: Fresh local database from every migration
-        run: supabase start -x studio,imgproxy,vector,logflare,supavisor,storage-api,realtime,postgres-meta,edge-runtime
+        run: supabase start -x studio,imgproxy,vector,logflare,supavisor,storage-api,realtime,postgres-meta,edge-runtime,mailpit
       - name: SQL state tests, part ${{ matrix.part }} of 4
         env:
           STATE_DB_URL: postgresql://postgres:postgres@127.0.0.1:55322/postgres
@@ -89,6 +93,10 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 3.3.0
+      - name: Keep the stack's ports out of the ephemeral range
+        # Linux hands out 32768-60999 for outgoing connections; one landing on 553xx while the
+        # images pull makes supabase start fail on "address already in use" (main run 48656864076).
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="61000 65535"
       - name: Start local staging
         run: STAGING_DIR="$RUNNER_TEMP/staging" scripts/staging-local.sh
       - name: Sign up, link a fake plant, cron calls only this stack
