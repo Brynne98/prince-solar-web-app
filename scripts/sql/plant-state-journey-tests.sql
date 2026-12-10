@@ -2000,6 +2000,27 @@ begin
   perform pg_temp.ok('SOLAR-899 ... Delayed (1 of 2)', s->>'status' = 'delayed', s->>'status');
 end $$;
 do $$
+declare p bigint := pg_temp.plant('990705896'); l uuid; r0 bigint := extract(epoch from now())::bigint / 60 * 60; s jsonb;
+begin
+  -- the master reads once after the reconnect, then goes quiet; a 15-minute logger's slave (900 s
+  -- hold) would wait longer than the master stays reporting: it waits for nobody then
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'DM'); perform pg_temp.inv(p, 'DS');
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  update plants.logins set status = 'ok', last_try = 'ok', last_try_at = now(), last_ok_at = now() where id = l;
+  insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts)
+  values (p, 'DM', r0 - 7200, r0 - 7200), (p, 'DS', r0 - 7200, r0 - 7200);
+  insert into plants.inverter_holds (plant_id, sn, live_s, history_s) values (p, 'DM', 120, 360), (p, 'DS', 900, 360);
+  perform pg_temp.rd(p, 'DM', r0 + 60, r0 + 50);
+  for i in 1 .. 17 loop
+    perform pg_temp.rd(p, 'DS', r0 + i * 60, r0 - 7200);
+  end loop;
+  s := pg_temp.st(p, r0 + 1020);
+  perform pg_temp.ok('SOLAR-899 the master quiet again: the slave does not wait', s->'inverters'->'DS'->>'state' = 'not_reporting'
+    and s->'inverters'->'DM'->>'state' = 'not_reporting', s->>'inverters');
+  perform pg_temp.ok('SOLAR-899 ... Delayed, faded', s->>'status' = 'delayed' and (s->>'faded')::boolean, s::text);
+end $$;
+do $$
 declare p bigint := pg_temp.plant('990705897'); l uuid; r0 bigint := extract(epoch from now())::bigint / 60 * 60; s jsonb;
 begin
   -- nothing read since the reconnect: no inverter waits, the plant says Reconnected as before

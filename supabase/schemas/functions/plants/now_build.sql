@@ -146,7 +146,8 @@ begin
     -- SOLAR-899: right after a reconnect, an inverter with nothing new since it (a slave uploads every
     -- 5 min) waits, its quiet clock from the reconnect, while another has read since; decided after
     -- the loop. Its old upload is not "not reporting" yet; one that stays silent is, by the same rule.
-    rc_new := rc_new or (rc is not null and inv.seen >= rc);
+    -- the one that read since must still be reporting: one that went quiet again waits for nobody
+    rc_new := rc_new or (rc is not null and inv.seen >= rc and st <> 'not_reporting');
     if st = 'not_reporting' and rc is not null and coalesce(inv.seen, 0) < rc and plants.quiet(rc, now_s, rh) is null then
       st := 'waiting'; w_n := w_n + 1;
       if q = 'offline' then w_dead := w_dead + 1; end if;
