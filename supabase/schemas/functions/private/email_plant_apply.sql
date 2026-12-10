@@ -12,6 +12,9 @@ declare
   spread numeric := (f->>'spread')::numeric;
   k text;
   off jsonb;                                                                     -- 0164
+  lvl int;                                                                       -- SOLAR-862
+  reserve double precision;
+  soc int;
 begin
   insert into private.plant_alert_state (plant_id) values (p_plant) on conflict do nothing;
   select * into s from private.plant_alert_state where plant_id = p_plant for update;
@@ -137,6 +140,27 @@ begin
     s.drift := false; s.drift_run_start := null; s.drift_clear_at := null;
   end if;
 
+  -- SOLAR-862: low battery at the owner's level (plant_config.battery_alert_pct; null: off). Sent once
+  -- when the charge drops below it, again only after it climbs back to the level + 5, so a charge
+  -- hovering at the line sends once. A minute over 15 min old moves the state but sends nothing. Time
+  -- left: Live's, to the reserve, when Live has one (plants.now_build); none is guessed here.
+  select c.battery_alert_pct, c.battery_reserve_pct into lvl, reserve from public.plant_config c where c.plant_id = p_plant;
+  if lvl is null or not coalesce((f->>'has_batt')::boolean, false) then
+    s.batt_low := false;
+  else
+    soc := public.soc_at(p_plant, p_ts);
+    if soc is not null and not s.batt_low and soc < lvl then
+      s.batt_low := true;
+      if p_ts > extract(epoch from now()) - 900 then
+        perform private.email_enqueue_plant(p_plant, 'battery_low', 'battery_low:' || p_plant || ':' || p_ts,
+          jsonb_build_object('at', p_ts, 'chargePct', soc, 'levelPct', lvl, 'reservePct', reserve,
+            'toEmpty', (select (n.answer->'battery'->>'toEmpty')::int from plants.now n where n.plant = p_plant)));
+      end if;
+    elsif soc is not null and s.batt_low and soc >= lvl + 5 then
+      s.batt_low := false;
+    end if;
+  end if;
+
   s.stepped_ts := p_ts;
   update private.plant_alert_state set
     grid_on = s.grid_on, grid_since = s.grid_since, grid_off_key = s.grid_off_key,
@@ -145,6 +169,7 @@ begin
     hot = s.hot, hot_since = s.hot_since, hot_temp = s.hot_temp, hot_at = s.hot_at, hot_sent_at = s.hot_sent_at, hot_n = s.hot_n,
     hot_run_n = s.hot_run_n, hot_clear_at = s.hot_clear_at,
     drift = s.drift, drift_run_start = s.drift_run_start, drift_since = s.drift_since, drift_banks = s.drift_banks,
-    drift_sent_at = s.drift_sent_at, drift_n = s.drift_n, drift_clear_at = s.drift_clear_at, stepped_ts = s.stepped_ts
+    drift_sent_at = s.drift_sent_at, drift_n = s.drift_n, drift_clear_at = s.drift_clear_at, stepped_ts = s.stepped_ts,
+    batt_low = s.batt_low
   where plant_id = p_plant;
 end $function$;
