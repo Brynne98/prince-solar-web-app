@@ -950,11 +950,15 @@ function periodTrend(pf, period, key, word, invert) {
 // the live one runs to two on a phone ("30% of your 15.9 kW of panels", "40% from solar right
 // now"); Solar without a panel size says "Set panel capacity", one line: the tab remembers which.
 const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
-function EnergySkeleton({ tab }) {
+function EnergySkeleton({ tab, cfg, plant }) {
   const word = tab.toUpperCase(), grid = tab === 'grid';
+  // an exporting plant's switch row, held from its last cards or its settings, as the Overview's (SOLAR-889)
+  const saved = plant != null && ovCardsRead(plant);
+  const exports = saved ? saved.includes('exp') : !!cfg?.exports;
   const two = tab === 'home' || (tab === 'solar' && (() => { try { return localStorage.getItem('synsynk.kwpSet') !== '0'; } catch (e) { return true; } })());
   return (
     <div className="stack solar-tab">
+      <TileSwitchRow snap={{ state: { grid: { exports } } }} />
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
           .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
@@ -1956,7 +1960,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
 // The shape to hold while the first snapshot is on its way. Trends and Settings never wait
 // on one — App draws those for real — so they have no skeleton here.
 function TabSkeleton({ tab, cfg, plant }) {
-  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} />
+  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} cfg={cfg} plant={plant} />
     : tab === 'inverters' ? <InvertersSkeleton />
     : <LiveSkeleton cfg={cfg} plant={plant} />;
 }
