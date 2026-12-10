@@ -584,6 +584,12 @@ const totalTile = (accent) => (label, v, sub, none, info) => {
     sub={none && v == null ? WAITING : noToday ? 'No readings today' : PAST_TODAY.includes(label) && histLoading() ? HIST_LOADING : sub || NBSP} />;
 };
 
+// The row above the figure tiles while the plant shows export: Grid's Imported | Exported
+// switch, and the same height left empty on Solar and Home, so every card below sits in the
+// same place on all three tabs (SOLAR-889)
+const TileSwitchRow = ({ snap, children }) => snap.state?.grid?.exports
+  ? <div className="tile-switch-row">{children}</div> : null;
+
 // ---------------------------------------------------------------- PANELS
 // Is every panel string doing its usual share? (SOLAR-51, mocked with all ten states first.)
 // Each string's share of the solar is steady day to day, so a string well below its usual
@@ -1025,6 +1031,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
 
   return (
     <div className="stack solar-tab">
+      <TileSwitchRow snap={snap} />
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? (a.pvPct != null ? <><b>{a.pvPct}%</b> of your {kwp} kW of panels</> : NBSP)
@@ -1110,6 +1117,7 @@ function HomeTab({ snap, today, refreshKey }) {
 
   return (
     <div className="stack solar-tab">
+      <TileSwitchRow snap={snap} />
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
@@ -1189,9 +1197,13 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // ---- totals: what was bought ----
   // Today is the logger's own integral, as Live's Imported tile uses: one inverter's CT on a
   // two-inverter plant reads nothing, so the inverters' own counters undercount.
-  const tot = periodFig(pf, 'imp');
+  // Imported | Exported above the tiles, only while the plant shows export (SOLAR-889): Exported
+  // swaps the period tiles to what was sent out and its trend. Earned stays on the Overview only (Brynne)
+  const [tileView, setTileView] = React.useState('imp');
+  const shown = sells ? tileView : 'imp';
+  const tot = periodFig(pf, shown);
   const tile = totalTile(CC.grid);
-  const trend = (k, word) => periodTrend(pf, k, 'imp', word, true);
+  const trend = (k, word) => periodTrend(pf, k, shown, word, shown === 'imp');
   // no sign: the line under it says which way; any power out is exporting, as Live's Grid box
   // says (no deadband, SOLAR-628; SOLAR-791)
   const [nowN, nowU] = fmtGridPowerParts(a.gridPower);
@@ -1253,13 +1265,18 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 
   return (
     <div className="stack solar-tab">
+      <TileSwitchRow snap={snap}>
+        <Segmented size="sm" label="Show on the tiles" options={[{ value: 'imp', label: 'Imported' }, { value: 'exp', label: 'Exported' }]}
+          value={shown} onChange={v => { setTileView(v); window.track('grid_view_done', { view: v === 'exp' ? 'exported' : 'imported' }); }} />
+      </TileSwitchRow>
       <div className="solar-stats">
         <StatTile label="GRID NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.grid} sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : nowSub} />
-        {tile('TODAY', tot.today, sells ? <>Exported <b>{fmtKwh(pf.today?.exp ?? null)}</b></> : todayPeak ? <>Peak <b>{fmtPower(todayPeak.grid)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
+        {tile('TODAY', tot.today, shown === 'exp' ? trend('today', 'yesterday')
+          : sells ? <>Exported <b>{fmtKwh(pf.today?.exp ?? null)}</b></> : todayPeak ? <>Peak <b>{fmtPower(todayPeak.grid)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year, trend('year', 'last year'))}
-        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, 'imp'))}
+        {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, shown))}
       </div>
 
       <Card id="grid-day" className="grid-day">
