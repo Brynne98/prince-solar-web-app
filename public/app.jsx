@@ -264,8 +264,8 @@ export function StatusPill({ id }) {
   // loading history: said in words, so the % is not read as the battery's; a problem's word wins
   const loading = p != null && (s.status === 'live' || s.status === 'loading');
   return (
-    // a stopped login reads grey here: the red is the header's and the strip's (SOLAR-899)
-    <span className={'pm-state status-' + (loading || a.reason === 'login_refused' ? 'loading' : s.tone)}>
+    // a stopped login reads red here too: another plant's is seen only in this menu (SOLAR-899)
+    <span className={'pm-state status-' + (loading ? 'loading' : s.tone)}>
       {loading ? <><span className="sync-arc" aria-hidden="true" />Loading history<span className="mono pm-pct">{Math.round(100 * p)}%</span></> : s.word}
       {/* the last reading's time only when it is old (SOLAR-558) */}
       {s.status === 'delayed' && s.old && s.last && <span className="mono pm-pct">{fmtTime(s.last, a.tz || (mine ? plantNow.tz : null))}</span>}
