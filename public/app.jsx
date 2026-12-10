@@ -619,7 +619,7 @@ function BillCards({ notices, tab }) {
 // Keep off keeps it off and the question does not come back.
 // SOLAR-796: the grid off for a day: I switched it off (Uses the grid off, off-grid at once) or
 // Power cut (it stays Grid off until the server asks again).
-function HeadStrip({ snap, plantId, view, ask, shareCut, onDone, onReconnect, onPlants }) {
+function HeadStrip({ snap, plantId, view, ask, ownCut, onDone, onReconnect, onPlants }) {
   const [gone, setGone] = useState(null);   // the plant whose question was answered
   const st = snap?.state || {}, g = st.grid || {};
   // answered: hidden until the server asks again (a later outage, or 7 days on)
@@ -641,10 +641,10 @@ function HeadStrip({ snap, plantId, view, ask, shareCut, onDone, onReconnect, on
   const cutAt = cutLast && readAgo(cutLast.getTime()) !== '—' ? readAgo(cutLast.getTime()) : null;
   const s = st.reason === 'login_refused'
     ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d\d:\d\d$/.test(cutAt) ? ' at ' : cutAt.startsWith('yesterday') ? ' ' : ' on ') + cutAt : ''),
-        // SOLAR-925: a shared plant comes through our own login, so the owner has nothing to reconnect
-        // (words as the share_down email's, text.ts)
-        body: shareCut ? 'Readings start again on their own. We fill in what we missed.' : 'Reconnect to restart readings. We fill in what we missed.',
-        acts: shareCut ? [] : [['Reconnect', go('reconnect', onReconnect)]] }
+        // SOLAR-925: Reconnect only for an own login Settings can reconnect; a shared plant comes through
+        // our own login, so the owner has nothing to do (words as the share_down email's, text.ts)
+        body: ownCut ? 'Reconnect to restart readings. We fill in what we missed.' : 'Readings start again on their own. We fill in what we missed.',
+        acts: ownCut ? [['Reconnect', go('reconnect', onReconnect)]] : [] }
     : st.reason === 'plant_gone'
     ? { tone: 'bad', icon: 'alert', title: `This plant is no longer on your ${st.brand || 'inverter cloud'} account`, body: 'Readings stopped.', acts: [['Open Plants', go('plants', onPlants)]] }
     : ask && gone !== plantId && g.askOff
@@ -1614,11 +1614,9 @@ function App({ links }) {
   const [tab, setTab] = useState(() => savedTab(t => pageOk(TABS, t)));
   // the working logins a plant is read through
   const loginsFor = (id) => links.accounts.filter(a => a.status !== 'disabled' && (a.plants || []).some(p => String(p.plant_id) === String(id)));
-  // SOLAR-925: the plant's refused logins are only our share login (none of the owner's own is refused)
-  const shareCut = (id) => {
-    const cut = loginsFor(id).filter(a => a.status === 'needs_reconnect');
-    return cut.length > 0 && cut.every(a => a.kind === 'share');
-  };
+  // SOLAR-925: one of the owner's own logins that lists the plant is refused, so Settings has a form to
+  // reconnect it. Not for our share login, and not while the logins still read ok (an older read)
+  const ownCut = (id) => loginsFor(id).some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   // every login of the plant refused: the server's reason (SOLAR-705 R3). Nothing is fetched,
   // so its history load is not "in progress" (SOLAR-373).
   const loginCut = rawSnap?.state?.reason === 'login_refused';
@@ -1886,7 +1884,7 @@ function App({ links }) {
   return (
     <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
       strip={<HeadStrip snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
-        shareCut={shareCut(plantId)}
+        ownCut={ownCut(plantId)}
         onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => { askReconnect(); openSettings('connection'); }} onPlants={() => openSettings('connection')} />}
       head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} />{bell}</>
         : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err || slow ? lastPlantName() : <SkelLine w={140} h={16} />} />}
