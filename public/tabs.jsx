@@ -911,6 +911,13 @@ function scrollToDay(id) {
   card && card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
 }
 
+// On a phone, a day picked with ‹ › or the calendar brings the day's graph to the top, so the graph
+// and Where it went / came from under it fit one screen while the days are stepped through (SOLAR-916)
+const dayBarPick = (pick, id) => ({ ...pick, setDate: d => {
+  pick.setDate(d);
+  if (window.matchMedia('(max-width: 599px)').matches) scrollToDay(id);
+} });
+
 const titled = (title, word) => <>{title} · <span style={{ color: 'var(--text)' }}>{word}</span></>;
 
 // A tab's week, month or year trend for one figure: the server's (D4), as on Live's overview.
@@ -1029,7 +1036,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         <SectionTitle right={day && !noReadings && !view.isToday && peak ? <>Peak <b>{fmtPower(peak.pv)}</b> at <b>{HM(peak.t)}</b></> : !pick.isToday ? RIGHT_HOLD : null}>
           {titled('SOLAR', dayWord)}
         </SectionTitle>
-        <DateBar pick={pick} earliest={earliest} />
+        <DateBar pick={dayBarPick(pick, 'solar-day')} earliest={earliest} />
         {!day ? <PlotSkeleton heights={[220, 300]} />
           : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="pv" color={CC.pv} label="Solar" sums={['Made']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.')} /></div>}
       </Card>
@@ -1110,7 +1117,7 @@ function HomeTab({ snap, today, refreshKey }) {
         <SectionTitle right={day && !noReadings && !view.isToday && peak ? <>Peak <b>{fmtPower(peak.load)}</b> at <b>{HM(peak.t)}</b></> : !pick.isToday ? RIGHT_HOLD : null}>
           {titled('HOME', dayWord)}
         </SectionTitle>
-        <DateBar pick={pick} earliest={earliest} />
+        <DateBar pick={dayBarPick(pick, 'home-day')} earliest={earliest} />
         {!day ? <PlotSkeleton heights={[220, 300]} />
           : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="load" color={CC.load} label="Home" sums={['Used']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || 'No home readings for this day.'} /></div>}
       </Card>
@@ -1252,7 +1259,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
           {titled('GRID', chart ? chart.word : dayWord)}
           <InfoDot text={GRID_DAY_INFO} />
         </SectionTitle>
-        <DateBar pick={pick} earliest={earliest}>
+        <DateBar pick={dayBarPick(pick, 'grid-day')} earliest={earliest}>
           <OutagePill mins={outageMin} what="Grid" />
         </DateBar>
         {/* waits for the grid-off answers too, so no 0 W line shows where the band will be */}
