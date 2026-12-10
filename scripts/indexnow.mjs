@@ -16,9 +16,9 @@ export function indexNowBody(sitemapXml) {
 export async function pingIndexNow(sitemapPath, send = fetch) {
   try {
     const body = indexNowBody(fs.readFileSync(sitemapPath, 'utf8'));
-    const r = await send(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(body) });
+    const r = await send(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
     return `IndexNow: ${[200, 202].includes(r.status) ? 'sent' : 'REFUSED'} ${r.status}, ${body.urlList.length} urls`;
   } catch (e) {
-    return `IndexNow: not sent (${e.message})`;
+    return `IndexNow: not sent (${String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 120)})`;
   }
 }
