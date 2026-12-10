@@ -74,7 +74,8 @@ function plantStatus(snap, now = serverClock.now()) {
   // row, which moves every minute while an old upload is read again (SOLAR-707 R3, SOLAR-806)
   const d = st.detail || {};
   const last = d.lastAt ? new Date(d.lastAt * 1000) : snap.lastReading || snap.updated;
-  const waiting = st.reason === 'reconnected';
+  // a failed ask says Couldn't refresh, not a reading in a minute (SOLAR-899)
+  const waiting = st.reason === 'reconnected' && !snap.fetchFailed;
   // the last ask failed: said on every status line, the header's and fullscreen's (SOLAR-603)
   const failed = !!snap.fetchFailed && !cut && !waiting;
   const status = code === 'setting_up' || code === 'no_reading' ? 'loading' : code;
@@ -115,6 +116,7 @@ function WallStatus({ snap }) {
   return (
     <div className={'wall-status status-' + s.tone}>
       {/* the word already names the silent inverter: no detail to repeat it */}
+      {s.waiting && <span className="sync-arc" aria-hidden="true" />}
       <StatusBits word={s.word}>{!s.named && s.detail && <span className="status-detail">{s.detail}</span>}</StatusBits>
     </div>
   );
@@ -796,7 +798,8 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
   const st = snap.state || {};
   // a refill queued or running (D5); the first 60 days' import says Loading history instead
   const refill = sync == null && !!st.fetching;
-  const more = sync != null ? <><span className="sync-arc" aria-hidden="true" />Loading history <span className="mono">{pct}%</span></>
+  // a fresh reconnect's first reading comes first; history and gap fills wait for it (SOLAR-899)
+  const more = s.waiting ? s.detail : sync != null ? <><span className="sync-arc" aria-hidden="true" />Loading history <span className="mono">{pct}%</span></>
     : refill ? <><span className="sync-arc" aria-hidden="true" />Filling in gaps</>
     : s.detail;
   return (

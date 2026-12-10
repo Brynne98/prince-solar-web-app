@@ -584,14 +584,13 @@ const totalTile = (accent) => (label, v, sub, none, info) => {
     sub={none && v == null ? WAITING : noToday ? 'No readings today' : PAST_TODAY.includes(label) && histLoading() ? HIST_LOADING : sub || NBSP} />;
 };
 
-// The row above the figure tiles, the Overview's own head (SOLAR-922): the tab's word, then Grid's
+// The row above the figure tiles, the Overview's own head (SOLAR-922) with no title (Brynne): Grid's
 // Imported | Exported switch where the Overview's periods sit, always (SOLAR-889; Show export is the
 // Overview's only). Solar and Home hold a hidden copy of the switch, so the tiles on all three tabs
-// start where the Overview's cards do, at every width.
+// start at the same height, at every width.
 const GRID_VIEWS = [{ value: 'imp', label: 'Imported' }, { value: 'exp', label: 'Exported' }];
-const TileSwitchRow = ({ word, children }) => (
+const TileSwitchRow = ({ children }) => (
   <div className="overview-head">
-    <SectionTitle>{word}</SectionTitle>
     {children || <div aria-hidden="true" style={{ visibility: 'hidden' }}><Segmented size="sm" options={GRID_VIEWS} value="imp" onChange={() => {}} /></div>}
   </div>
 );
@@ -959,7 +958,7 @@ function EnergySkeleton({ tab }) {
   const two = tab === 'home' || (tab === 'solar' && (() => { try { return localStorage.getItem('synsynk.kwpSet') !== '0'; } catch (e) { return true; } })());
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow word={word} />
+      <TileSwitchRow />
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
           .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
@@ -1040,7 +1039,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow word="SOLAR" />
+      <TileSwitchRow />
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? (a.pvPct != null ? <><b>{a.pvPct}%</b> of your {kwp} kW of panels</> : NBSP)
@@ -1126,7 +1125,7 @@ function HomeTab({ snap, today, refreshKey }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow word="HOME" />
+      <TileSwitchRow />
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
@@ -1273,7 +1272,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow word="GRID">
+      <TileSwitchRow>
         <Segmented size="sm" label="Show on the tiles" options={GRID_VIEWS}
           value={shown} onChange={v => { if (v === shown) return; setTileView(v); window.track('grid_view_done', { view: v === 'exp' ? 'exported' : 'imported' }); }} />
       </TileSwitchRow>
