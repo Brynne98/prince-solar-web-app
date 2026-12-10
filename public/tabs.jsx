@@ -1050,7 +1050,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
       </div>
 
       <Card id="solar-day">
-        <SectionTitle right={day && !noReadings && !view.isToday && peak ? <>Peak <b>{fmtPower(peak.pv)}</b> at <b>{HM(peak.t)}</b></> : !pick.isToday ? RIGHT_HOLD : null}>
+        <SectionTitle right={day && !noReadings && peak ? <>Peak <b>{fmtPower(peak.pv)}</b> at <b>{HM(peak.t)}</b></> : RIGHT_HOLD}>
           {titled('SOLAR', dayWord)}
         </SectionTitle>
         <DateBar pick={dayBarPick(pick, 'solar-day')} earliest={earliest} />
@@ -1135,7 +1135,7 @@ function HomeTab({ snap, today, refreshKey }) {
       </div>
 
       <Card id="home-day">
-        <SectionTitle right={day && !noReadings && !view.isToday && peak ? <>Peak <b>{fmtPower(peak.load)}</b> at <b>{HM(peak.t)}</b></> : !pick.isToday ? RIGHT_HOLD : null}>
+        <SectionTitle right={day && !noReadings && peak ? <>Peak <b>{fmtPower(peak.load)}</b> at <b>{HM(peak.t)}</b></> : RIGHT_HOLD}>
           {titled('HOME', dayWord)}
         </SectionTitle>
         <DateBar pick={dayBarPick(pick, 'home-day')} earliest={earliest} />
@@ -1286,8 +1286,8 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
       </div>
 
       <Card id="grid-day" className="grid-day">
-        {/* the right line is always there (blank today) so the date bar under it never shifts on a phone */}
-        <SectionTitle right={day && !noReadings && !view.isToday && peak && shownTotal >= 0.05 && !chartFaded ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
+        {/* the right line is always there (blank when there's no peak) so the date bar under it never shifts on a phone */}
+        <SectionTitle right={day && !noReadings && peak && shownTotal >= 0.05 && !chartFaded ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
           {titled('GRID', chart ? chart.word : dayWord)}
           <InfoDot text={GRID_DAY_INFO} />
         </SectionTitle>
