@@ -526,7 +526,8 @@ begin
     pv_max_w = excluded.pv_max_w, pv_max_s = excluded.pv_max_s, load_max_w = excluded.load_max_w, load_max_s = excluded.load_max_s,
     grid_max_w = excluded.grid_max_w, grid_max_s = excluded.grid_max_s, feed_s = excluded.feed_s
    where o.ts >= keep or excluded.covered_s > o.covered_s
-      or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s)
+      -- (as long, never more of it the feed's: a measured grid stays, SOLAR-888)
+      or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s and excluded.feed_s <= o.feed_s)
       -- the grid of a summed block that gave way here, or became a rest block: the inverters' now (and the rest's)
       or o.ts in (select ts from bdel) or o.ts in (select c.blk from conv c)
   returning 1
