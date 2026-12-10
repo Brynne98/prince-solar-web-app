@@ -21,6 +21,8 @@ AS $function$
    where p_source is null or p_source not in ('poller', 'history')
       or ((case when p_source = 'poller' then not s.est
                 else not exists (select 1 from plants.inverter_5m r where r.plant_id = p_plant and r.ts = s.ts and r.sn = '') end)
+          -- (nor a slot whose plant grid came from the feed in part, SOLAR-888)
+          and not exists (select 1 from plants.plant_5m g where g.plant_id = p_plant and g.ts = s.ts and g.feed_s > 0)
           and not exists (select 1 from plants.block_inverters(p_plant, s.ts, s.ts + 300) i
                            where not exists (select 1 from plants.inverter_5m k
                                               where k.plant_id = p_plant and k.ts = s.ts and k.sn = i.sn and k.covered_s > 0)))

@@ -434,9 +434,10 @@ begin
       soc_last = excluded.soc_last, built_at = now()
   ),
   opins as (
-    insert into plants.plant_5m as g (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s)
-    select p_plant, o.blk, o.gcov, o.gpos, o.gneg, 0, 0 from ogrid o order by 2
-    on conflict (plant_id, ts) do update set covered_s = excluded.covered_s, bought_wh = excluded.bought_wh, sold_wh = excluded.sold_wh
+    insert into plants.plant_5m as g (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, feed_s)
+    select p_plant, o.blk, o.gcov, o.gpos, o.gneg, 0, 0, o.gcov from ogrid o order by 2
+    on conflict (plant_id, ts) do update set covered_s = excluded.covered_s, bought_wh = excluded.bought_wh, sold_wh = excluded.sold_wh,
+      feed_s = excluded.feed_s
   ),
   -- a rest block with nothing left (the inverters cover the feed's minutes now): gone, where this
   -- build sees the feed's minutes or the raw readings are complete
@@ -465,6 +466,7 @@ begin
     except select o.blk from ofm o where o.own_g > o.grid_s and o.own_g >= o.gcov
   ),
   -- the plant's grid per block: the moments every inverter knows it, and the feed's minutes for the rest
+  -- (their seconds: plants.plant_5m.feed_s, SOLAR-888)
   mb as (
     select m.t - m.t % 300 as blk,
            coalesce(sum(m.dur) filter (where m.all_in), 0) as covered_s,
@@ -485,13 +487,14 @@ begin
   rg as (select r.blk, r.gcov, r.grid_pos_wh as gpos, r.grid_neg_wh as gneg from rest r where r.gcov > 0),
   pins as (
   insert into plants.plant_5m as o (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, off_from, off_to,
-                                    pv_max_w, pv_max_s, load_max_w, load_max_s, grid_max_w, grid_max_s)
+                                    pv_max_w, pv_max_s, load_max_w, load_max_s, grid_max_w, grid_max_s, feed_s)
   select p_plant, coalesce(x.blk, rg.blk),
          (coalesce(x.covered_s, 0) + coalesce(rg.gcov, 0))::smallint,
          (case when x.bought_wh is null and rg.gpos is null then null else coalesce(x.bought_wh, 0) + coalesce(rg.gpos, 0) end)::real,
          (case when x.sold_wh is null and rg.gneg is null then null else coalesce(x.sold_wh, 0) + coalesce(rg.gneg, 0) end)::real,
          coalesce(x.voted_s, 0)::smallint, coalesce(x.grid_off_s, 0)::smallint, x.off_from::smallint, x.off_to::smallint,
-         x.pv_max_w, x.pv_max_s::smallint, x.load_max_w, x.load_max_s::smallint, x.grid_max_w, x.grid_max_s::smallint
+         x.pv_max_w, x.pv_max_s::smallint, x.load_max_w, x.load_max_s::smallint, x.grid_max_w, x.grid_max_s::smallint,
+         coalesce(rg.gcov, 0)::smallint
     from mb x full join rg on rg.blk = x.blk
    where coalesce(x.blk, rg.blk) not in (select ts from held)
    order by 2
@@ -499,7 +502,7 @@ begin
     covered_s = excluded.covered_s, bought_wh = excluded.bought_wh, sold_wh = excluded.sold_wh,
     voted_s = excluded.voted_s, grid_off_s = excluded.grid_off_s, off_from = excluded.off_from, off_to = excluded.off_to,
     pv_max_w = excluded.pv_max_w, pv_max_s = excluded.pv_max_s, load_max_w = excluded.load_max_w, load_max_s = excluded.load_max_s,
-    grid_max_w = excluded.grid_max_w, grid_max_s = excluded.grid_max_s
+    grid_max_w = excluded.grid_max_w, grid_max_s = excluded.grid_max_s, feed_s = excluded.feed_s
    where o.ts >= keep or excluded.covered_s > o.covered_s
       or (excluded.covered_s = o.covered_s and excluded.voted_s >= o.voted_s)
       -- the grid of a summed block that gave way here, or became a rest block: the inverters' now (and the rest's)
