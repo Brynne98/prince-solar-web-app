@@ -3066,7 +3066,7 @@ const NOTIF_CHANNELS = [
 const notifGroups = (brand) => [
   { label: 'Alerts', rows: [
     ['grid', 'Grid'],
-    ['battery', 'Battery', 'Hot or uneven'],
+    ['battery', 'Battery', 'Hot, uneven or low'],
     ['panels', 'Panels', 'A string stops'],
     ['readings', 'Readings', 'No data for 60 min'],
     ['brand', brand, brand + ' is down']] },
@@ -3078,7 +3078,10 @@ const notifGroups = (brand) => [
 // Rows outside a group, shown open, and outside All. reminders: every email that offers a
 // plan, the one its Unsubscribe link turns off (SOLAR-569).
 const NOTIF_SINGLE = [['reminders', 'Offers and reminders', 'About your plan']];
-function NotificationsSection({ userId, head }) {
+// Low battery (SOLAR-862): a level per plant, in plant_config (battery_alert_pct, null: off). The
+// alert goes by the Battery row's switches. Steps of 5.
+const LOW_OPTS = [{ value: 'off', label: 'Off' }, ...Array.from({ length: 17 }, (_, i) => 10 + i * 5).map(v => ({ value: v, label: 'Below ' + v + '%' }))];
+function NotificationsSection({ userId, head, me, onPlantSaved }) {
   const { useState, useEffect } = React;
   // "<brand> is down": each brand of the user's plants once, from their answers; none read yet: the header's word
   const ds = usePlantStore();
@@ -3109,6 +3112,23 @@ function NotificationsSection({ userId, head }) {
     setPush('asking');
     try { setPush(await (was === 'on' ? pushTurnOff() : pushTurnOn())); }
     catch { setPush(was); toast('Couldn’t turn pop-ups ' + (was === 'on' ? 'off' : 'on') + '. Try again.', { error: true }); }
+  };
+  // Low battery: plants with a battery, not an admin's view of others'; the level as picked here
+  // until me reloads with it
+  const battPlants = (me?.plants || []).filter(p => !p.view && p.config?.has_battery !== false);
+  const [low, setLow] = useState({});
+  const lowOf = (p) => (p.id in low ? low[p.id] : p.config?.battery_alert_pct) ?? 'off';
+  const pickLow = async (p, v) => {
+    const was = lowOf(p);
+    setLow(s => ({ ...s, [p.id]: v }));
+    try {
+      await savePlantConfig(p.id, { battery_alert_pct: v === 'off' ? null : v });
+      window.track('battery_alert_level_done', { on: v !== 'off', level: v === 'off' ? null : v });
+      onPlantSaved && onPlantSaved();
+    } catch {
+      setLow(s => ({ ...s, [p.id]: was }));
+      toast('Couldn’t save low battery for ' + plantLabel(p) + '. Try again.', { error: true });
+    }
   };
   // While this browser's pop-ups aren't on, the Pop-up column reads off and can't be changed.
   const idle = (ch) => ch.id === 'push' && push !== 'on';
@@ -3183,6 +3203,15 @@ function NotificationsSection({ userId, head }) {
             </div>
           ))}
           {NOTIF_SINGLE.map(row)}
+        </div>
+      )}
+      {!failed && battPlants.length > 0 && (
+        <div className="notif-low">
+          <div className="notif-sub">Low battery</div>
+          {battPlants.map(p => (
+            <SettingRow key={p.id} label={plantLabel(p)}
+                        action={<PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS} onPick={(v) => pickLow(p, v)} />} />
+          ))}
         </div>
       )}
       {/* This browser's pop-up state is still being read: its row, with the switch shimmering */}
@@ -3260,7 +3289,7 @@ function SettingsArea({ page, onPage, me, plantId, onPlantConfigSaved, links, fl
         <div className="set-main">
           <button type="button" className="back-link set-back" onClick={() => onPage('prefs')}><Icon id="back" />Settings</button>
           {shown === 'account' && <AccountPage user={user} acct={acct} plants={onPlants} plantId={plantId} ready={!!me} onBilling={(section) => onPage('billing', section)} />}
-          {shown === 'notifications' && <div className="settings-page"><NotificationsSection userId={user?.id} head /></div>}
+          {shown === 'notifications' && <div className="settings-page"><NotificationsSection userId={user?.id} head me={me} onPlantSaved={onPlantConfigSaved} /></div>}
           {shown === 'plants' && links && (
             <div className="settings-page">
               <SunSynkConnectionSection head onChanged={onPlantConfigSaved} links={links} acct={acct} />

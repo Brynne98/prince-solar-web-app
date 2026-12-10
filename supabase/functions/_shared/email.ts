@@ -592,6 +592,7 @@ export function report(r: Report): Email {
 //  batt_hot_back 15 min at 43 C or below, after a batt_hot (0151)
 //  bank_drift    charge 10 points or more apart between inverters' own batteries for an hour
 //  bank_drift_back  under 8 points apart for 15 min, after a bank_drift (0151)
+//  battery_low   charge below the owner's level; once until it climbs to the level + 5 (SOLAR-862, 0436)
 //  string_dead   a string dead for 12 samples while another string on the plant makes
 //                over 200 W; every used string on one inverter is one email, "Strings 1 and 2" (0231)
 //  string_back   voltage for 15 min with no dead sample, after a string_dead (0151)

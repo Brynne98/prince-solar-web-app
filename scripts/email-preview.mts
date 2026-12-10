@@ -100,6 +100,7 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "event-grid-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m", chargePct: 41 })],
   "event-battery-hot": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 3 })],
   "event-battery-hot-first": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 1 })],
+  "event-battery-low": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "battery_low", at: "18:42", chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" })],
   "event-banks-drift": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "bank_drift", banks: [{ name: "Inverter 2508290475", chargePct: 72 }, { name: "Inverter 2508290476", chargePct: 60 }] })],
   "event-string-dead": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_dead", string: "String 3", inverter: "Inverter 2508290476", since: "11:40" })],
   "event-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 2508290475", last: "08:15" }] })],

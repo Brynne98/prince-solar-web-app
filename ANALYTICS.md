@@ -91,6 +91,7 @@ Web (`public/*.jsx`):
 | `notification_opened` | A pop-up is tapped (`source`: `push`). It opens Live. The bell's rows open nothing since SOLAR-727 (`bell` until then, SOLAR-598). `alerts_page_opened`, `alerts_filter_done`, `alerts_read_all_done` went with the full Notifications page in SOLAR-598 |
 | `alerts_unread_filter_done` | The bell's Unread switch is turned (`on`: true or false, SOLAR-727) |
 | `email_pref_change_done`, `push_pref_change_done`, `push_enabled_done`, `push_disabled_done` | Notification settings |
+| `battery_alert_level_done` | A plant's low battery level picked in Notifications (`on`: false for Off, `level`: the % picked, or null). The setting, never a reading (SOLAR-862) |
 | `account_delete_done` | Account deleted |
 
 Showcase (`public/welcome-track.js`, princesolarhub.co.za, SOLAR-472), no person:
