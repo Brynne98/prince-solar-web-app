@@ -1148,6 +1148,9 @@
   /* Low battery: one level per plant (SOLAR-862), set off as On this browser is */
   .notif-push, .notif-low { border-top: 1px solid var(--line); margin-top: var(--sp-lg); padding-top: var(--sp-lg); }
   :is(.notif-push, .notif-low) .notif-sub { margin-top: 0; }
+  /* one width for every plant's level; the menu, wider for its tick, opens to the left */
+  .notif-low .pick { width: 8.5rem; }
+  .notif-low .pick-menu { left: auto; width: 10.5rem; }
   .notif-push.ios .switch, .notif-push.asking .switch { opacity: .35; }
   .notif-note { margin: var(--sp-2xs) 0 var(--sp-xs); padding: var(--sp-sm) var(--sp-md); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.5;
     border: 1px solid var(--line-2); background: var(--panel-2); color: var(--note-text); }
