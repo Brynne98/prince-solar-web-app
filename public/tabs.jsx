@@ -584,13 +584,17 @@ const totalTile = (accent) => (label, v, sub, none, info) => {
     sub={none && v == null ? WAITING : noToday ? 'No readings today' : PAST_TODAY.includes(label) && histLoading() ? HIST_LOADING : sub || NBSP} />;
 };
 
-// The row above the figure tiles while the plant shows export: Grid's Imported | Exported
-// switch, and the same height left empty on Solar and Home, so every card below sits in the
-// same place on all three tabs (SOLAR-889)
-// The empty row holds a hidden copy of the switch, so its height matches at every width.
+// The row above the figure tiles, the Overview's own head (SOLAR-922): the tab's word, then Grid's
+// Imported | Exported switch where the Overview's periods sit, always (SOLAR-889; Show export is the
+// Overview's only). Solar and Home hold a hidden copy of the switch, so the tiles on all three tabs
+// start where the Overview's cards do, at every width.
 const GRID_VIEWS = [{ value: 'imp', label: 'Imported' }, { value: 'exp', label: 'Exported' }];
-const TileSwitchRow = ({ snap, children }) => snap.state?.grid?.exports
-  ? <div className="tile-switch-row">{children || <div aria-hidden="true" style={{ visibility: 'hidden' }}><Segmented size="sm" options={GRID_VIEWS} value="imp" onChange={() => {}} /></div>}</div> : null;
+const TileSwitchRow = ({ word, children }) => (
+  <div className="overview-head">
+    <SectionTitle>{word}</SectionTitle>
+    {children || <div aria-hidden="true" style={{ visibility: 'hidden' }}><Segmented size="sm" options={GRID_VIEWS} value="imp" onChange={() => {}} /></div>}
+  </div>
+);
 
 // ---------------------------------------------------------------- PANELS
 // Is every panel string doing its usual share? (SOLAR-51, mocked with all ten states first.)
@@ -950,15 +954,12 @@ function periodTrend(pf, period, key, word, invert) {
 // the live one runs to two on a phone ("30% of your 15.9 kW of panels", "40% from solar right
 // now"); Solar without a panel size says "Set panel capacity", one line: the tab remembers which.
 const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
-function EnergySkeleton({ tab, cfg, plant }) {
+function EnergySkeleton({ tab }) {
   const word = tab.toUpperCase(), grid = tab === 'grid';
-  // an exporting plant's switch row, held from its last cards or its settings, as the Overview's (SOLAR-889)
-  const saved = plant != null && ovCardsRead(plant);
-  const exports = saved ? saved.includes('exp') : !!cfg?.exports;
   const two = tab === 'home' || (tab === 'solar' && (() => { try { return localStorage.getItem('synsynk.kwpSet') !== '0'; } catch (e) { return true; } })());
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow snap={{ state: { grid: { exports } } }} />
+      <TileSwitchRow word={word} />
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
           .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
@@ -1039,7 +1040,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow snap={snap} />
+      <TileSwitchRow word="SOLAR" />
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? (a.pvPct != null ? <><b>{a.pvPct}%</b> of your {kwp} kW of panels</> : NBSP)
@@ -1125,7 +1126,7 @@ function HomeTab({ snap, today, refreshKey }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow snap={snap} />
+      <TileSwitchRow word="HOME" />
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
@@ -1205,10 +1206,9 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // ---- totals: what was bought ----
   // Today is the logger's own integral, as Live's Imported tile uses: one inverter's CT on a
   // two-inverter plant reads nothing, so the inverters' own counters undercount.
-  // Imported | Exported above the tiles, only while the plant shows export (SOLAR-889): Exported
-  // swaps the period tiles to what was sent out and its trend. Earned stays on the Overview only (Brynne)
-  const [tileView, setTileView] = React.useState('imp');
-  const shown = sells ? tileView : 'imp';
+  // Imported | Exported above the tiles, always (SOLAR-889, SOLAR-922): Exported swaps the period
+  // tiles to what was sent out and its trend. Earned stays on the Overview only (Brynne)
+  const [shown, setTileView] = React.useState('imp');
   const tot = periodFig(pf, shown);
   const tile = totalTile(CC.grid);
   const trend = (k, word) => periodTrend(pf, k, shown, word, shown === 'imp');
@@ -1273,7 +1273,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow snap={snap}>
+      <TileSwitchRow word="GRID">
         <Segmented size="sm" label="Show on the tiles" options={GRID_VIEWS}
           value={shown} onChange={v => { if (v === shown) return; setTileView(v); window.track('grid_view_done', { view: v === 'exp' ? 'exported' : 'imported' }); }} />
       </TileSwitchRow>
@@ -1962,7 +1962,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
 // The shape to hold while the first snapshot is on its way. Trends and Settings never wait
 // on one — App draws those for real — so they have no skeleton here.
 function TabSkeleton({ tab, cfg, plant }) {
-  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} cfg={cfg} plant={plant} />
+  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} />
     : tab === 'inverters' ? <InvertersSkeleton />
     : <LiveSkeleton cfg={cfg} plant={plant} />;
 }

@@ -962,7 +962,8 @@
   .seg-block { display: flex; } .seg-block .seg-btn { flex: 1; }
   .seg-sm .seg-btn { padding: var(--sp-2xs) var(--sp-md); font-size: var(--fs-sm); }
   /* Grid's Imported | Exported on the right; Solar and Home keep the same row empty (SOLAR-889) */
-  .tile-switch-row { display: flex; justify-content: flex-end; }
+  /* the tabs' tile head is the Overview's: its 16 px under the head, not the stack's gap (SOLAR-922) */
+  .solar-tab > .overview-head { margin-bottom: calc(var(--sp-lg) - var(--sp-xl)); }
   .seg-btn:hover:not(:disabled) { color: var(--text); } .seg-btn:disabled { cursor: default; } .seg-btn.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(var(--shade-rgb),0.3); }
   .ghost-btn { background: none; border: 1px solid var(--line-2); color: var(--muted); padding: var(--sp-sm) var(--sp-lg); border-radius: var(--r-md); font-size: var(--fs-sm); transition: var(--dur-fast) var(--ease-out); }
   .ghost-btn:hover { color: var(--text); } .ghost-btn.active { border-color: var(--focus); color: var(--text); }
@@ -1640,6 +1641,7 @@
     .solar-tab :is(#solar-day, #home-day, .grid-day) > .section-title .section-right { font-size: var(--fs-xs); }
     /* one 12 px gap between every card on Solar, Home and Grid, as between the figure tiles */
     .solar-tab.stack, .solar-row { gap: var(--sp-md); }
+    .solar-tab > .overview-head { margin-bottom: calc(var(--sp-lg) - var(--sp-md)); }
     .pie { width: 120px; height: 120px; }
     .pie-wrap { gap: var(--sp-xl); }
     .pie-figs { gap: var(--sp-lg); }
