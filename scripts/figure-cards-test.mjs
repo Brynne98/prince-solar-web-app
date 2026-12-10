@@ -81,6 +81,17 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     eq(name + ': a quiet plant has no readings today', tiles(T, turned({ status: 'offline' })).TODAY, '— none');
   }
   eq('Grid off: used today 0.0', tiles(GridTab, turned({ grid: false }))['USED TODAY'], '0.0 kWh');
+  // THIS YEAR carries the server's year trend for its own figure, as THIS MONTH does; Home and
+  // Grid read a rise as bad; none when the server has none (SOLAR-910)
+  for (const [T, name, pct, inv] of [[SolarTab, 'Solar', 11, false], [HomeTab, 'Home', 22, true], [GridTab, 'Grid', 33, true]]) {
+    const sub = (s) => draw(T, s).find(e => e.props?.label === 'THIS YEAR')?.props.sub;
+    const yr = snapOf({ today: day });
+    yr.state.figures.year.trend = { pv: { ...up, pct: 11 }, load: { ...up, pct: 22 }, imp: { ...up, pct: 33 } };
+    const [badge, words] = sub(yr)?.props?.children || [];
+    eq(name + ': THIS YEAR has its own year trend', [badge?.props.t.pct, !!badge?.props.invert, words], [pct, inv, ' vs last year']);
+    const none = snapOf({ today: day }); none.state.figures.year.trend = { none: true };
+    eq(name + ': ... none when nothing to compare', typeof sub(none), 'string');
+  }
   // SOLAR-800: Where it went and the best days are the server's, drawn as sent
   {
     const split = { solar: [['Home', 20.1], ['Battery', 14.7], ['Not measured', 0.2]], home: [['Solar', 20.1], ['Battery', 8.9]],
@@ -183,6 +194,8 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   const off = snapOf({ grid: false, today: { ...day, imp: 0, independence: 100 } });
   eq('Grid off: independence the server\'s', tiles(GridTab, off).INDEPENDENCE, '100.0%');
   eq('... no Imported card', 'Imported' in cards(off), false);
+  // a week that imported, grid switched off now: still no Imported card (SOLAR-909)
+  eq('... nor on a week that imported', 'Imported' in cards(off, 'week'), false);
   // the new day's answer, no reading in it yet: the server's 0, and no badge on it
   eq('the new answer without a reading: 0, no badge', cards(snapOf({ today: wait() })), zero);
   eq('... the week\'s badge is the new answer\'s', cards(snapOf({ today: wait() }), 'week').Made, '101.7kWh badge');
