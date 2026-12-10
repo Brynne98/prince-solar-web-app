@@ -37,6 +37,8 @@ const WHAT = {
 };
 // The answer has no today yet and the plant is sending: its figures are on their way (SOLAR-348)
 export const todayBehind = (st) => (st.figures?.today == null || !!st.figures.today.waiting) && (st.status === 'live' || st.status === 'delayed');
+// A hole of the last answer's (state.gaps, { from, to } in s) that the new answer's holes no longer cover
+const holeFilled = (was, now) => (was || []).some(g => !(now || []).some(h => h.from <= g.from && h.to >= g.to));
 const join = (a, b) => {
   const o = { ...a };
   for (const k in b) o[k] = a[k] || b[k];
@@ -168,6 +170,9 @@ export function createPlantStore(io, clock) {
     if (my !== gen) return;
     running = false;
     const patch = {};
+    // SOLAR-901: a hole of today's no longer all there (a refill filled it): today's series again now,
+    // not at the 5th minute. A hole that only grew asks nothing
+    const filled = live?.v && !w.day && holeFilled(s.snap?.state?.gaps, live.v.state?.gaps);
     const failed = live?.e && !io.isStale(live.e);
     if (live?.v) { patch.snap = live.v; patch.err = null; fails = 0; heard = io.now(); io.saved(live.v); }
     else if (failed) { fails += 1; if (w.spin || fails >= 2) patch.err = live.e.message || 'failed'; }
@@ -192,6 +197,7 @@ export function createPlantStore(io, clock) {
       checkDay();
     } else if (failed && fails <= 3) later(10000); // a tablet waking: wifi may still be on its way
     updates.forEach(f => f(w));
+    if (filled) request('retry', { day: 1, now: 1 });
     if (want && !merge) merge = io.setTimeout(run, 0);
   }
 

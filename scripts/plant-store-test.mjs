@@ -37,8 +37,8 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   const env = fakeTime(start);
   const asks = { snapshot: 0, day: 0, notifs: 0, states: 0, mark: 0 };
   let mark = 0, hold = null;
-  let plantAsked = null;
-  const reading = (t) => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: null },
+  let plantAsked = null, gaps = [];
+  const reading = (t) => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: null, gaps },
     lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
   const io = {
     snapshot: async () => { asks.snapshot++; const p = plantAsked, h = hold; hold = null; await (h || null); return { ...reading(env.now()), plant: p }; },
@@ -56,7 +56,7 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   let commits = 0;
   const seen = [];
   store.subscribe(() => { commits++; seen.push(store.get()); });
-  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; }, moveMark: () => { mark += 1; },
+  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; }, setGaps: (g) => { gaps = g; }, moveMark: () => { mark += 1; },
     // the next snapshot waits until the returned function is called
     holdSnap: () => { let go; hold = new Promise(r => { go = r; }); return go; } };
 }
@@ -177,6 +177,26 @@ await test('every 5th minute: series too', async () => {
   const a = { ...t.asks };
   await t.env.advance(60000 + 50000);
   assert.equal(t.asks.day - a.day, 1);
+});
+
+await test('SOLAR-901: a hole filled in asks today\'s series that minute, not at the 5th', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 1, 0));
+  const at = Date.UTC(2026, 10, 29, 9, 0, 0) / 1000;
+  t.setGaps([{ from: at, to: at + 600, state: 'fetching' }]);
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  const a = { ...t.asks };
+  t.setGaps([{ from: at, to: at + 660, state: 'fetching' }]);
+  await t.env.advance(60000); // minute 2: the hole grew, nothing filled
+  assert.equal(t.asks.day - a.day, 0, 'a growing hole asks no series');
+  t.setGaps([{ from: at + 300, to: at + 660, state: 'fetching' }]);
+  await t.env.advance(60000); // minute 3: part of it filled
+  assert.equal(t.asks.day - a.day, 1, 'part filled: the series asked');
+  t.setGaps([]);
+  await t.env.advance(60000); // minute 4: all of it filled
+  assert.equal(t.asks.day - a.day, 2, 'all filled: the series asked');
+  await t.env.advance(50000); // past minute 4's ask, before the 5th
+  assert.equal(t.asks.day - a.day, 2, 'no hole: no more asks');
 });
 
 await test('every minute: the alerts\' mark, the alerts only when it moved (SOLAR-727, SOLAR-867)', async () => {
