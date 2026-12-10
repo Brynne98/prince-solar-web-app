@@ -81,6 +81,13 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     eq(name + ': a quiet plant has no readings today', tiles(T, turned({ status: 'offline' })).TODAY, '— none');
   }
   eq('Grid off: used today 0.0', tiles(GridTab, turned({ grid: false }))['USED TODAY'], '0.0 kWh');
+  // THIS YEAR carries the server's year trend, as THIS MONTH does; none when the server has none (SOLAR-910)
+  for (const [T, name] of [[SolarTab, 'Solar'], [HomeTab, 'Home'], [GridTab, 'Grid']]) {
+    const sub = (s) => typeof draw(T, s).find(e => e.props?.label === 'THIS YEAR')?.props.sub === 'object';
+    eq(name + ': THIS YEAR has its trend', sub(snapOf({ today: day })), true);
+    const none = snapOf({ today: day }); none.state.figures.year.trend = { none: true };
+    eq(name + ': ... none when nothing to compare', sub(none), false);
+  }
   // SOLAR-800: Where it went and the best days are the server's, drawn as sent
   {
     const split = { solar: [['Home', 20.1], ['Battery', 14.7], ['Not measured', 0.2]], home: [['Solar', 20.1], ['Battery', 8.9]],

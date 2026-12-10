@@ -1010,7 +1010,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
-        {tile('THIS YEAR', tot.year)}
+        {tile('THIS YEAR', tot.year, trend('year', 'last year'))}
         {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, 'pv'))}
       </div>
 
@@ -1091,7 +1091,7 @@ function HomeTab({ snap, today, refreshKey }) {
         {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.load)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
-        {tile('THIS YEAR', tot.year)}
+        {tile('THIS YEAR', tot.year, trend('year', 'last year'))}
         {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, 'load'))}
       </div>
 
@@ -1231,7 +1231,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         {tile('TODAY', tot.today, sells ? <>Exported <b>{fmtKwh(pf.today?.exp ?? null)}</b></> : todayPeak ? <>Peak <b>{fmtPower(todayPeak.grid)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
-        {tile('THIS YEAR', tot.year)}
+        {tile('THIS YEAR', tot.year, trend('year', 'last year'))}
         {tile('LIFETIME', tot.lifetime, ...lifetimeLines(pf, earliest, 'imp'))}
       </div>
 
