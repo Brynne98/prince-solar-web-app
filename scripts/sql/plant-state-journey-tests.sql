@@ -2021,6 +2021,27 @@ begin
   perform pg_temp.ok('SOLAR-899 ... Delayed, faded', s->>'status' = 'delayed' and (s->>'faded')::boolean, s::text);
 end $$;
 do $$
+declare p bigint := pg_temp.plant('990705895'); l uuid; l2 uuid := gen_random_uuid(); r0 bigint := extract(epoch from now())::bigint / 60 * 60; s jsonb;
+begin
+  -- a second login reconnects while the first kept reading: a slave dead for two hours stays not reporting
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'EM'); perform pg_temp.inv(p, 'ES');
+  insert into plants.logins (id, account, user_id, brand, kind, username, status, linked_at, last_try, last_try_at, last_ok_at)
+  select l2, x.account, x.user_id, x.brand, 'login', 'second', 'needs_reconnect', now() - interval '1 day', 'ok', now(), now()
+    from plants.logins x where x.id = l;
+  insert into plants.login_plants (login, plant, last_seen_at, linked_at) values (l2, p, now(), now());
+  update plants.logins set status = 'ok' where id = l2;
+  insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts)
+  values (p, 'EM', r0 - 7200, r0 - 7200), (p, 'ES', r0 - 7200, r0 - 7200);
+  for i in 1 .. 3 loop
+    perform pg_temp.rd(p, 'EM', r0 + i * 60, r0 + i * 60 - 10);
+    perform pg_temp.rd(p, 'ES', r0 + i * 60, r0 - 7200);
+  end loop;
+  s := pg_temp.st(p, r0 + 180);
+  perform pg_temp.ok('SOLAR-899 another login kept reading: the dead slave does not wait', s->'inverters'->'ES'->>'state' = 'not_reporting', s->>'inverters');
+  perform pg_temp.ok('SOLAR-899 ... Delayed', s->>'status' = 'delayed', s->>'status');
+end $$;
+do $$
 declare p bigint := pg_temp.plant('990705897'); l uuid; r0 bigint := extract(epoch from now())::bigint / 60 * 60; s jsonb;
 begin
   -- nothing read since the reconnect: no inverter waits, the plant says Reconnected as before

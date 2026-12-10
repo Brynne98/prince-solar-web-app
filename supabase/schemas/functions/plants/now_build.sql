@@ -67,9 +67,12 @@ begin
   -- minute summed (one left out of it, SOLAR-296, adds nothing), each rounded first; one shared
   -- pack's charge from the first inverter by order (every one reads the same BMS), else the mean
   -- of the ones that read one. Carried rows count, as the poll keeps them (carry/skip).
-  select extract(epoch from max(l.reconnected_at))::bigint into rc
+  -- only when every login reading the plant reconnected in the last hour (one that kept reading has
+  -- the inverters' real clock), from the first of them, to its poll minute (a reading's ts)
+  select case when bool_and(coalesce(l.reconnected_at > p_at - interval '1 hour' and l.reconnected_at <= p_at, false))
+              then extract(epoch from min(l.reconnected_at))::bigint / 60 * 60 end into rc
     from plants.login_plants lp join plants.logins l on l.id = lp.login
-   where lp.plant = p_plant and lp.gone_at is null and l.status = 'ok' and l.reconnected_at > p_at - interval '1 hour';
+   where lp.plant = p_plant and lp.gone_at is null and l.status = 'ok';
   for inv in
     select y.*,
            sum(round(y.pv_w)) filter (where y.ts = y.top) over () as l_pv,
