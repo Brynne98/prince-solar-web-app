@@ -128,6 +128,7 @@ begin
   delete from billing.account_events where after::text like '%letgo749%' or after::text like '%Zebra749%' or before::text like '%letgo749%';
   delete from billing.subscriptions where account in (select a.id from billing.accounts a join auth.users u on u.id = a.user_id where u.email like '%@letgo749.test');
   delete from public.email_queue where to_email like '%@letgo749.test';
+  delete from private.admin_snapshot where at = '2000-01-01';
   delete from plants.logins where username like 'letgo749-%';
   delete from auth.users where email like '%@letgo749.test';
   delete from plants.plants where id = any (ps);
@@ -203,7 +204,7 @@ select pg_temp.ok('U every user id column goes with the person or is kept on pur
            and not exists (select 1 from pg_constraint x join pg_attribute a on a.attrelid = x.conrelid and a.attnum = any (x.conkey)
                             where x.contype = 'f' and x.conrelid = k.oid and a.attname = c.column_name
                               and x.confrelid in ('auth.users'::regclass, 'billing.accounts'::regclass)
-                              and x.confdeltype in ('c', 'n'))) x
+                              and x.confdeltype in ('c', 'n') and x.convalidated)) x
  where x.t not in ('msg.outbox.user_id',                 -- goes with its email_queue row, which goes with the person
                    -- staff: who made or cancelled a link, and the staff log, append only
                    'billing.plan_links.created_by', 'billing.plan_links.cancelled_by', 'private.admin_actions.actor');
@@ -222,6 +223,8 @@ insert into private.plan_link_misses (user_id) values (pg_temp.uid('a1'));
 insert into public.client_errors (user_id, message) values (pg_temp.uid('a1'), 'letgo749 error');
 insert into public.email_queue (user_id, to_email, kind, key) values (pg_temp.uid('a1'), 'a1@letgo749.test', 'welcome', 'letgo749-a1-welcome');
 insert into private.test_users (user_id) values (pg_temp.uid('a1'));
+insert into private.admin_snapshot (at, db_bytes, data) values ('2000-01-01', 0, jsonb_build_object('quiet', jsonb_build_object('n', 2, 'rows',
+  jsonb_build_array(jsonb_build_object('user', pg_temp.uid('a1'), 'plant', 'letgo749-a1x'), jsonb_build_object('user', 'letgo749-other')))));
 -- a setting the person changed on a plant another account keeps (SOLAR-749, 10 Dec): the change stays, the id goes
 select pg_temp.mk('a1b');   -- linked with no stored token: A1 counts the tokens left
 select plants.link_login(pg_temp.acct('a1b'), 'sunsynk', 'letgo749-a1b', '[{"vendor_id": "letgo749-a1k", "name": "Zebra749 a1k"}]') \g /dev/null
@@ -270,6 +273,9 @@ select pg_temp.ok('A1 ... once it settles, the person''s id and email are in no 
 select pg_temp.ok('A1 ... its feedback and error text: feedback gone, the error kept without the person', pg_temp.scan('Zebra749 feedback') = '{}'
   and (select user_id is null from public.client_errors where message = 'letgo749 error'));
 delete from public.client_errors where message = 'letgo749 error';
+select pg_temp.ok('A1 ... the staff snapshot keeps its other quiet plants', (select data->'quiet' from private.admin_snapshot where at = '2000-01-01')
+  = '{"n": 2, "rows": [{"user": "letgo749-other"}]}');
+delete from private.admin_snapshot where at = '2000-01-01';
 select pg_temp.ok('A1 ... the change on the plant another account keeps stays, without the person',
   (select count(*) = 1 and bool_and(changed_by is null) from public.config_changes where plant_id = pg_temp.pid('a1k') and field = 'tariff_import' and new_value = '7.49'));
 select pg_temp.ok('A1 ... no token left',not exists (select 1 from vault.decrypted_secrets s where s.decrypted_secret = 'letgo749-refresh'));

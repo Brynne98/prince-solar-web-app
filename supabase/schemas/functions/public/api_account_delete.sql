@@ -33,6 +33,11 @@ begin
   insert into public.email_queue (to_email, kind, key, priority)
   select email, 'account_deleted', 'account_deleted:' || uid, 1 from auth.users where id = uid and email is not null
   on conflict do nothing;
+  -- the staff page's snapshots list quiet plants by person, for 8 days (SOLAR-749)
+  update private.admin_snapshot s
+     set data = jsonb_set(s.data, '{quiet,rows}', (select coalesce(jsonb_agg(r), '[]') from jsonb_array_elements(s.data->'quiet'->'rows') r
+                                                     where r->>'user' is distinct from uid::text))
+   where s.data->'quiet'->'rows' @> jsonb_build_array(jsonb_build_object('user', uid));
   delete from public.profiles where user_id = uid;
   delete from auth.users where id = uid;
   return jsonb_build_object('deleted', true, 'plantsRemoved', coalesce(cardinality(orphans), 0));
