@@ -57,7 +57,7 @@ export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's rea
 const STATUS_WORD = { live: 'Live', delayed: 'Delayed', offline: 'Offline', setting_up: 'Setting up', no_reading: 'Waiting for first reading', paused: 'Paused' };
 const REASON_WORD = (st) => ({
   login_refused: 'Disconnected', // SOLAR-893: one pair everywhere, Disconnected / Reconnect
-  reconnected: 'Reconnected',
+  reconnected: 'Reconnecting', // SOLAR-899: with the spinner and 'First reading in about a minute'
   plant_gone: 'Plant removed',
   brand_down: (st.brand || 'Inverter cloud') + ' down',
   our_side: 'Couldn’t refresh',
@@ -84,7 +84,9 @@ function plantStatus(snap, now = serverClock.now()) {
   const age = (t) => fmtAgo(t, now).replace(' ago', '');
   // per-inverter reading times (seconds) are in the plant state; snap.inverters is Equipment's
   const quiet = Object.values(st.inverters || {}).filter(i => i && i.state === 'not_reporting' && i.readAt);
-  const detail = cut || waiting || none || st.reason === 'plant_gone' || code === 'paused' ? null
+  const detail = cut ? null
+    : waiting ? 'First reading in about a minute'
+    : none || st.reason === 'plant_gone' || code === 'paused' ? null
     : failed ? 'Showing ' + fmtTime(last)
     : code === 'offline' && !reason ? 'Last reading ' + readAgo(last.getTime(), now)
     : code === 'delayed' && !reason && d.notReporting > 0 && d.total > 1
@@ -801,7 +803,7 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
     <>
       {/* no hover box: the line already says how old the reading is (SOLAR-876) */}
       <div className={'status status-' + tone} role="status">
-        {s.none && <span className="sync-arc" aria-hidden="true" />}
+        {(s.none || s.waiting) && <span className="sync-arc" aria-hidden="true" />}
         <StatusBits word={word} />
         {more && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>{more}</span>}
       </div>

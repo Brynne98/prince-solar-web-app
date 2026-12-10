@@ -1925,7 +1925,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const n = issues.length;
   // no problem found, but the plant isn't live: say what the header says, not that all is well (SOLAR-601)
   const late = n === 0 && (st.ps.status === 'delayed' || st.ps.status === 'offline');
-  const head = st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnected' : late ? 'No new reading yet'
+  const head = st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnecting' : late ? 'No new reading yet'
     : n === 0 ? 'Everything is working' : n === 1 ? '1 thing needs a look' : n + ' things need a look';
 
   return (
