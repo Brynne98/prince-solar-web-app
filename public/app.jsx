@@ -1616,7 +1616,9 @@ function App({ links }) {
   const loginsFor = (id) => links.accounts.filter(a => a.status !== 'disabled' && (a.plants || []).some(p => String(p.plant_id) === String(id)));
   // SOLAR-925: one of the owner's own logins that lists the plant is refused, so Settings has a form to
   // reconnect it. Not for our share login, and not while the logins still read ok (an older read)
-  const ownCut = (id) => loginsFor(id).some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
+  // or one that no longer lists it (share_gone)
+  const ownCut = (id) => links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share'
+    && (a.plants || []).some(p => String(p.plant_id) === String(id) && !p.share_gone));
   // every login of the plant refused: the server's reason (SOLAR-705 R3). Nothing is fetched,
   // so its history load is not "in progress" (SOLAR-373).
   const loginCut = rawSnap?.state?.reason === 'login_refused';
