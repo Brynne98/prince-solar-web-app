@@ -6,7 +6,7 @@
 import { browser, drawTab, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayTurned, withInverters, PowerFlow, solarWord, homeWord, EqPanelsCard, EqBatteryCard, equipmentState, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab } = await loadApp();
+const { dayTurned, withInverters, PowerFlow, solarWord, homeWord, EqPanelsCard, EqBatteryCard, equipmentState, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, TabSkeleton } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -211,6 +211,26 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   // a week that imported, grid switched off now: still no Imported card (SOLAR-909)
   eq('... nor on a week that imported', 'Imported' in cards(off, 'week'), false);
   eq('... and no Grid card in its place', Object.keys(cards(off, 'week')), ['Made', 'Home', 'Saved', 'Independence']);
+  // SOLAR-912: the loading row draws the cards LiveTab last drew for the plant, Saved's link too
+  {
+    const store = {};
+    const ls = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
+    const flat = (el, out = []) => { if (Array.isArray(el)) el.forEach(c => flat(c, out)); else if (el?.props) { out.push(el); flat(el.props.children, out); } return out; };
+    const skel = (cfg) => { globalThis.localStorage = ls; const el = TabSkeleton({ tab: 'live', cfg }); return flat(el.type(el.props)).filter(e => e.type === MiniStat).map(e => e.props.label + (e.props.loading ? '' : ' ask')); };
+    const live = (snap) => {
+      globalThis.reactStub = { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useEffect: (f) => { try { f(); } catch (e) {} }, useLayoutEffect() {},
+        useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
+      globalThis.localStorage = ls;
+      try { LiveTab({ snap, today: null, refreshKey: 0, onOpenSettings() {} }); } finally { delete globalThis.reactStub; }
+    };
+    const was = plantNow.plant;
+    plantNow.plant = 912;
+    const cfg = { usesGrid: true, tariff_import: 3, exports: false };
+    eq('loading row, plant not drawn yet: from its settings', skel(cfg), ['Made', 'Home', 'Imported', 'Saved', 'Independence']);
+    live(snapOf({ grid: false, rate: 0, today: { ...day, imp: 0 } }));
+    eq('... once drawn with the grid off and no rate: the same cards', skel(cfg), ['Made', 'Home', 'Saved ask', 'Independence']);
+    plantNow.plant = was;
+  }
   // the new day's answer, no reading in it yet: the server's 0, and no badge on it
   eq('the new answer without a reading: 0, no badge', cards(snapOf({ today: wait() })), zero);
   eq('... the week\'s badge is the new answer\'s', cards(snapOf({ today: wait() }), 'week').Made, '101.7kWh badge');

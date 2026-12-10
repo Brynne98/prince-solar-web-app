@@ -89,15 +89,19 @@ function skelVal(w) {
   return <Skeleton w={w} h={19} r={5} style={{ display: 'inline-block', verticalAlign: 'top', marginTop: 3 }} />;
 }
 
-// cfg: the plant's saved settings from api_me, so the row holds the cards LiveTab will draw
+// The Overview's cards as LiveTab last drew them for each plant (SOLAR-912), so its loading row
+// holds the same cards: 'imp' Imported, 'ask' Saved with no rate (its link, no figure), 'exp'
+// Exported, 'earned' Earned. Made, Home, Saved and Independence always show.
+const OV_CARDS_KEY = 'synsynk.ovCards';
+const ovCardsRead = (plant) => { try { return (JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {})[plant] || null; } catch (e) { return null; } };
+const ovCardsSave = (plant, cards) => { try { const all = JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {}; all[plant] = cards; localStorage.setItem(OV_CARDS_KEY, JSON.stringify(all)); } catch (e) {} };
+// cfg: the plant's saved settings from api_me: the guess for a plant not drawn on this browser yet
 const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, in place of its figure, also in its skeleton
 function LiveSkeleton({ cfg }) {
-  // the server's (api_me, SOLAR-804)
-  const grid = cfg?.usesGrid !== false;
-  const exp = !!cfg?.exports;
-  // Saved needs the import rate; an export rate alone still asks for it (SOLAR-911)
-  const rateSet = cfg ? cfg.tariff_import > 0
-    : (() => { try { return localStorage.getItem('synsynk.rateSet') !== '0'; } catch (e) { return true; } })();
+  // the server's (api_me, SOLAR-804); Saved needs the import rate, an export rate alone still asks (SOLAR-911)
+  const has = ovCardsRead(plantNow.plant) || (cfg ? [cfg.usesGrid !== false && 'imp', !(cfg.tariff_import > 0) && 'ask',
+    !!cfg.exports && 'exp', !!cfg.exports && cfg.tariff_export > 0 && 'earned'].filter(Boolean) : ['imp']);
+  const ask = has.includes('ask');
   return (
     <div className="live-grid">
       <div className="overview-section">
@@ -111,12 +115,12 @@ function LiveSkeleton({ cfg }) {
         <div className="today-strip">
           <MiniStat loading label="Made" info={OV_INFO.made} />
           <MiniStat loading label="Home" info={OV_INFO.home} />
-          {grid && <MiniStat loading label="Imported" info={OV_INFO.imp} />}
+          {has.includes('imp') && <MiniStat loading label="Imported" info={OV_INFO.imp} />}
           {/* no rate: the live card's "Add your rate" line alone, so the row lands at its height (SOLAR-429) */}
-          <MiniStat loading={rateSet} label="Saved" info={OV_INFO.saved}
-            sub={rateSet ? undefined : <button type="button" className="mini-link" disabled>{RATE_ASK}</button>} />
-          {exp && <MiniStat loading label="Exported" info={OV_INFO.exp} />}
-          {exp && cfg?.tariff_export > 0 && <MiniStat loading label="Earned" info={OV_INFO.earned} />}
+          <MiniStat loading={!ask} label="Saved" info={OV_INFO.saved}
+            sub={ask ? <button type="button" className="mini-link" disabled>{RATE_ASK}</button> : undefined} />
+          {has.includes('exp') && <MiniStat loading label="Exported" info={OV_INFO.exp} />}
+          {has.includes('earned') && <MiniStat loading label="Earned" info={OV_INFO.earned} />}
           <MiniStat loading label="Independence" info={OV_INFO.suff} />
         </div>
       </div>
@@ -317,8 +321,6 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const pending = period !== 'today' && !fig;
   const rate = snap.config?.tariffImport ?? 0;
   const rateExp = snap.config?.tariffExport ?? 0;
-  // remembered for the skeleton, which draws before the plant's settings arrive
-  React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 ? '1' : '0'); } catch (e) {} }, [rate]);
   // stored import even when the grid is off now: a period still holds the times it was on (SOLAR-418);
   // today on a plant with no grid reads 0 (D3, the server's: plants.now_build, SOLAR-799)
   const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = fig?.imp ?? null, pExp = fig?.exp ?? null;
@@ -375,6 +377,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // only with an export rate, worked out on the server (plants.now_figures)
   const earnedT = rateExp > 0 && <MiniStat key="earned" loading={pending} label="Earned" color="var(--money)" value={fmtMoneySmart(fig?.earned ?? null)}
         trend={tEarned} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nEarned} info={OV_INFO.earned} />;
+  // the cards drawn, kept for the loading row's next open (SOLAR-912)
+  const ovCards = [showImp && 'imp', !(rate > 0) && 'ask', showExport && 'exp', showExport && !!earnedT && 'earned'].filter(Boolean).join();
+  React.useEffect(() => { if (plantNow.plant != null) ovCardsSave(plantNow.plant, ovCards.split(',').filter(Boolean)); }, [ovCards, plantNow.plant]);
   const strip = (
     <div className="today-strip" data-today={period === 'today' || undefined}>
       {madeT}{homeT}{impT}{savedT}
