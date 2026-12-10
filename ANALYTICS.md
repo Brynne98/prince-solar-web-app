@@ -145,7 +145,8 @@ server ones too (`plants_linked_done`, `plan_started_done`), splits by source in
 How: `config.js` keeps them in `sessionStorage` on the website (`synsynk.source`, with an
 anonymous id `aid`), `welcome-track.js` adds them as query keys (`utm_*`, `land`, `ref`, `aid`)
 to every link into the app, and the app keeps them in `localStorage` (signed out only, first
-wins) until `plan_start_done` sends them. Both sites start PostHog on `aid`, so `identify()`
+wins) until `plan_start_done` sends them. Sign-up claims them for that user; a payment
+sends them only for the same user. A value with `@` in it is dropped, never sent. Both sites start PostHog on `aid`, so `identify()`
 at sign-up joins the website visit to the user. A link straight into the app with `utm_*`
 works too.
 

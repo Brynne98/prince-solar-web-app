@@ -85,7 +85,9 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   try {
     app = !!document.getElementById('root');
     var store = app ? localStorage : sessionStorage, q = new URLSearchParams(location.search), got = {};
-    TAGS.concat(['land', 'ref', 'aid']).forEach(function (k) { var v = q.get(k); if (v) got[k] = v.slice(0, 100); });
+    // never an email address (a mailer can put one in a tag); the id only in its own shape
+    TAGS.concat(['land', 'ref']).forEach(function (k) { var v = q.get(k); if (v && v.indexOf('@') < 0) got[k] = v.slice(0, 100); });
+    if (/^[0-9a-f-]{36}$/.test(q.get('aid') || '')) got.aid = q.get('aid');
     source = JSON.parse(store.getItem(SOURCE) || 'null');
     if (!source && !app) {
       var from = document.referrer ? new URL(document.referrer).hostname : '';
@@ -100,9 +102,17 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
     }
   } catch (e) {}
   window.siteSource = function () { return source; };
+  // Read now: identifyUser takes aid out of the store, maybe before PostHog has loaded.
+  var bootAid = source && source.aid;
   // The props sign_up_done and plan_start_done carry, and sign-up sets once on the person.
-  window.signupSource = function () {
+  // Sign-up (claim = the new user id) makes the source that user's; a payment gets it only
+  // for that same user, so a second account on this browser never takes the first one's.
+  window.signupSource = function (claim) {
     if (!source || !app) return {};
+    var me = claim;
+    if (!me) try { me = JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) {}
+    if (!me || (source.user ? source.user !== me : !claim)) return {};
+    if (claim && !source.user) try { source.user = claim; localStorage.setItem(SOURCE, JSON.stringify(source)); } catch (e) {}
     var o = { landing_page: source.land || null, referrer_domain: source.ref || null }, first = {};
     TAGS.forEach(function (k) { o[k] = source[k] || null; });
     for (var k in o) first['first_' + k] = o[k];
@@ -113,7 +123,7 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
     var p = window.posthog;
     if (ph || !p || !p.init) return;
     p.init(window.POSTHOG_KEY, {
-      bootstrap: uid ? { distinctID: uid, isIdentifiedID: true } : source && source.aid ? { distinctID: source.aid } : {},
+      bootstrap: uid ? { distinctID: uid, isIdentifiedID: true } : bootAid ? { distinctID: bootAid } : {},
       api_host: 'https://eu.i.posthog.com',
       persistence: 'memory',
       autocapture: false, rageclick: false, capture_pageview: false, capture_pageleave: false,
