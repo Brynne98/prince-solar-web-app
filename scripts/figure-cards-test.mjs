@@ -196,6 +196,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   eq('... no Imported card', 'Imported' in cards(off), false);
   // a week that imported, grid switched off now: still no Imported card (SOLAR-909)
   eq('... nor on a week that imported', 'Imported' in cards(off, 'week'), false);
+  eq('... and no Grid card in its place', Object.keys(cards(off, 'week')), ['Made', 'Home', 'Saved', 'Independence']);
   // the new day's answer, no reading in it yet: the server's 0, and no badge on it
   eq('the new answer without a reading: 0, no badge', cards(snapOf({ today: wait() })), zero);
   eq('... the week\'s badge is the new answer\'s', cards(snapOf({ today: wait() }), 'week').Made, '101.7kWh badge');

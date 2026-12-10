@@ -29,7 +29,6 @@ const OV_INFO = {
   suff: 'How much of what your home used didn’t come from the grid.',
   exp: 'Sent to the grid, paid at your feed-in rate.',
   imp: 'What you bought from the grid.',
-  grid: 'No grid connection. Everything the home uses comes from solar and the battery.',
   saved: 'An estimate: what your home used that didn’t come from the grid, at your electricity rate.',
   earned: 'What you were paid for what you sent to the grid, at your export rate.',
 };
@@ -111,7 +110,7 @@ function LiveSkeleton({ cfg }) {
         <div className="today-strip">
           <MiniStat loading label="Made" info={OV_INFO.made} />
           <MiniStat loading label="Home" info={OV_INFO.home} />
-          {grid ? <MiniStat loading label="Imported" info={OV_INFO.imp} /> : <MiniStat loading label="Grid" info={OV_INFO.grid} />}
+          {grid && <MiniStat loading label="Imported" info={OV_INFO.imp} />}
           {/* no rate: the live card's "Add your rate" line, so the row lands at its height (SOLAR-429) */}
           <MiniStat loading label="Saved" info={OV_INFO.saved}
             sub={rateSet ? undefined : <button type="button" className="mini-link" disabled>{RATE_ASK}</button>} />
@@ -328,7 +327,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const pSaved = fig?.saved ?? null;
   // Exported and Earned only when the owner turns them on in Settings (SOLAR-884)
   const showExport = !!snap.state?.grid?.exports;   // the server's (SOLAR-804)
-  // grid switched off by the owner: Grid Off on every period, even one that imported (SOLAR-909)
+  // grid switched off by the owner: no grid card on any period, even one that imported (SOLAR-909)
   const showImp = hasGrid;
   // The trend against the period before: today against yesterday up to the same plant minute,
   // week, month and year their whole finished days (SOLAR-793); the server's, in the period's
@@ -361,10 +360,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const suffT = <MiniStat key="suff" loading={pending} label="Independence" value={pctParts(fig?.independence)} color={CC.soc} trend={tSuff} trendVs={cmpVs} trendNote={nSuff}
         info={OV_INFO.suff} />;
   const impT = showImp
-    ? <MiniStat key="imp" loading={pending} label="Imported" value={fmtEnergyParts(pImp, fig?.unit)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
-        info={OV_INFO.imp} />
-    : <MiniStat key="imp" loading={pending} label="Grid" value="Off" color={CC.grid}
-        info={OV_INFO.grid} />;
+    && <MiniStat key="imp" loading={pending} label="Imported" value={fmtEnergyParts(pImp, fig?.unit)} color={CC.grid} trend={tImp} trendInvert trendVs={cmpVs} trendNote={nImp}
+        info={OV_INFO.imp} />;
   const expT = <MiniStat key="exp" loading={pending} label="Exported" value={fmtEnergyParts(pExp, fig?.unit)} color={CC.grid}
         trend={tExp} trendVs={cmpVs} trendNote={nExp} info={OV_INFO.exp} />;
   const savedT = <MiniStat key="saved" loading={pending} label="Saved" color="var(--money)"
