@@ -964,7 +964,7 @@
   .seg-btn { background: none; border: none; color: var(--muted); padding: var(--sp-sm) var(--sp-lg); border-radius: var(--r-md); font-size: var(--fs-sm); font-weight: 500; transition: var(--dur-fast) var(--ease-out); }
   .seg-block { display: flex; } .seg-block .seg-btn { flex: 1; }
   .seg-sm .seg-btn { padding: var(--sp-2xs) var(--sp-md); font-size: var(--fs-sm); }
-  /* Grid's Imported | Exported on the right; Solar and Home keep the same row empty (SOLAR-889) */
+  /* Grid's Imported | Exported on the right; Solar and Home have no row (SOLAR-889, SOLAR-927) */
   /* the tabs' tile head is the Overview's: its 16 px under the head, not the stack's gap (SOLAR-922) */
   .solar-tab > .overview-head { justify-content: flex-end; margin-bottom: calc(var(--sp-lg) - var(--sp-xl)); }
   .seg-btn:hover:not(:disabled) { color: var(--text); } .seg-btn:disabled { cursor: default; } .seg-btn.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(var(--shade-rgb),0.3); }
