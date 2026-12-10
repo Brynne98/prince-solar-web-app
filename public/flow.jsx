@@ -70,7 +70,8 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   // nothing to say is no line, not an empty one that lifts the % (SOLAR-904)
   const battState = battRow.on
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
-    : battRow.k || battRow.v ? <>{battRow.k}{battRow.v && <b>{battRow.v}</b>}</> : null;
+    // a phone breaks only between the grey words and the white time, never inside "Empty in" (SOLAR-914)
+    : battRow.k || battRow.v ? <>{battRow.v ? <span className="fbox-k">{battRow.k}</span> : battRow.k}{battRow.v && <>{mobile ? ' ' : null}<b>{battRow.v}</b></>}</> : null;
 
   const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
   // A line under Solar and Home's watts from the biggest of the server's shares now
