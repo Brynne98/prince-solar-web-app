@@ -9,6 +9,7 @@
 //   4. frontend  built from a clean copy of the commit; source maps to PostHog (key from the
 //                macOS keychain), never published; wrangler pages deploy; live version and no
 //                public .map checked
+//   5. IndexNow  sitemap urls pinged to Bing and the others (SOLAR-860); one log line, never a stop
 // Logins are this Mac's own: the Supabase CLI (keychain) and wrangler. No key is read from a file.
 // The frontend is built in a plain copy of the commit (git archive), so this checkout is untouched.
 // The PostHog key: security add-generic-password -s prince-solar-posthog-cli -a admin -w
@@ -19,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pingIndexNow } from './indexnow.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GH_REPO = 'Brynne98/prince-solar-web-app';
@@ -120,4 +122,5 @@ for (const f of built) {
   const s = (await fetch(`${APP}/build/${f}.map`)).status;
   if (s !== 404) fail(`build/${f}.map answers ${s}`);
 }
+console.log(await pingIndexNow(path.join(REPO, 'public/sitemap.xml')));
 console.log(`\nRELEASED ${version} (${sha.slice(0, 7)}): ${FRONTEND_ONLY ? 'frontend only' : 'database, functions, frontend'}; ${built.length} scripts, no public map`);
