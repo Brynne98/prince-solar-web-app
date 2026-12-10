@@ -526,10 +526,10 @@ begin
     and not has_function_privilege('authenticated', 'public.job_check_msg()', 'execute'));
   perform pg_temp.ok('S2 msg schema closed to the API roles',
     not has_schema_privilege('anon', 'msg', 'usage') and not has_schema_privilege('authenticated', 'msg', 'usage'));
-  perform pg_temp.ok('S3 every alert kind routes pop-ups and emails (0262) to the outbox; share_down/back too (0265, 3A 0295)',
-    (select count(*) from t_routes where channel = 'push' and route = 'outbox') = 16
+  perform pg_temp.ok('S3 every alert kind routes pop-ups and emails (0262) to the outbox; share_down/back too (0265, 3A 0295), battery_low (SOLAR-862)',
+    (select count(*) from t_routes where channel = 'push' and route = 'outbox') = 17
     -- and the 18 billing kinds, urgent lane, since SOLAR-682
-    and (select count(*) from t_routes where channel = 'email' and route = 'outbox' and lane = 'urgent') = 34
+    and (select count(*) from t_routes where channel = 'email' and route = 'outbox' and lane = 'urgent') = 35
     and (select count(*) from t_routes where route <> 'outbox') = 0);
 end $$;
 
