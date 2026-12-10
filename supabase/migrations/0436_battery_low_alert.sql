@@ -1,11 +1,11 @@
 -- SOLAR-862: low battery alert at a level the owner picks.
---   plant_config.battery_alert_pct (new): the plant's level, 5 to 95 in steps of 5; null = off (the
+--   plant_config.battery_alert_pct (new): the plant's level, 10 to 90 in steps of 5 (the app's picker); null = off (the
 --     default). Set through api_plant_settings_set, read by the app in api_me's config.
 --   kind battery_low (new): an email and a pop-up, under the Battery switch, in the bell.
 --   email_plant_apply (cron alerts, every minute): once when the charge (public.soc_at) drops below the
---     level; again only after it climbs back to the level + 5. A minute over 15 min old moves the state
---     but sends nothing (a catch-up after a stall): with no readings at all nothing is sent; the "no
---     readings" alert covers that.
+--     level; again only after it climbs back to the level + 5. Only a minute in the last 15 with a reading
+--     read this time counts: a catch-up after a stall or a quiet logger sends nothing and moves nothing;
+--     the "no readings" alert covers that.
 --   plant_alert_state.batt_low (new): below the level, sent; cleared at the level + 5 or with the level off.
 -- Release order: this migration, then the functions (the words), then the app. Until the functions
 -- are out a battery_low email or pop-up is tried again until they are; no level is set until the app is out.
@@ -16,7 +16,7 @@ begin;
 set local lock_timeout = '5s';
 
 alter table public.plant_config add column battery_alert_pct smallint
-  constraint plant_config_battery_alert_pct_ok check (battery_alert_pct between 5 and 95 and battery_alert_pct % 5 = 0);
+  constraint plant_config_battery_alert_pct_ok check (battery_alert_pct between 10 and 90 and battery_alert_pct % 5 = 0);
 -- the view is select *, fixed at its making: made again to carry the new column
 create or replace view plants.settings as select * from public.plant_config;
 
@@ -206,20 +206,23 @@ begin
 
   -- SOLAR-862: low battery at the owner's level (plant_config.battery_alert_pct; null: off). Sent once
   -- when the charge drops below it, again only after it climbs back to the level + 5, so a charge
-  -- hovering at the line sends once. A minute over 15 min old moves the state but sends nothing. Time
-  -- left: Live's, to the reserve, when Live has one (plants.now_build); none is guessed here.
+  -- hovering at the line sends once. Read only from this minute's own readings, with one read this
+  -- time (not carried from an older upload), and only for a minute in the last 15: an older one (a
+  -- catch-up) or a quiet logger neither sends nor moves the state. Time left: Live's, to the reserve,
+  -- when Live was built within 3 min of this minute (plants.now_build); none is guessed here.
   select c.battery_alert_pct, c.battery_reserve_pct into lvl, reserve from plants.settings c where c.plant_id = p_plant;
   if lvl is null or not coalesce((f->>'has_batt')::boolean, false) then
     s.batt_low := false;
-  else
-    soc := public.soc_at(p_plant, p_ts);
+  elsif p_ts > extract(epoch from now()) - 900 then
+    select round(avg(r.batt_soc) filter (where r.batt_soc > 0)::numeric)::int into soc
+      from public.readings r where r.plant_id = p_plant and r.ts = p_ts
+    having bool_or(not r.carried);
     if soc is not null and not s.batt_low and soc < lvl then
       s.batt_low := true;
-      if p_ts > extract(epoch from now()) - 900 then
-        perform private.email_enqueue_plant(p_plant, 'battery_low', 'battery_low:' || p_plant || ':' || p_ts,
-          jsonb_build_object('at', p_ts, 'chargePct', soc, 'levelPct', lvl, 'reservePct', reserve,
-            'toEmpty', (select (n.answer->'battery'->>'toEmpty')::int from plants.now n where n.plant = p_plant)));
-      end if;
+      perform private.email_enqueue_plant(p_plant, 'battery_low', 'battery_low:' || p_plant || ':' || p_ts,
+        jsonb_build_object('at', p_ts, 'chargePct', soc, 'levelPct', lvl, 'reservePct', reserve,
+          'toEmpty', (select (n.answer->'battery'->>'toEmpty')::int from plants.now n
+                       where n.plant = p_plant and abs(extract(epoch from n.built_at) - p_ts) <= 180)));
     elsif soc is not null and s.batt_low and soc >= lvl + 5 then
       s.batt_low := false;
     end if;

@@ -142,20 +142,23 @@ begin
 
   -- SOLAR-862: low battery at the owner's level (plant_config.battery_alert_pct; null: off). Sent once
   -- when the charge drops below it, again only after it climbs back to the level + 5, so a charge
-  -- hovering at the line sends once. A minute over 15 min old moves the state but sends nothing. Time
-  -- left: Live's, to the reserve, when Live has one (plants.now_build); none is guessed here.
+  -- hovering at the line sends once. Read only from this minute's own readings, with one read this
+  -- time (not carried from an older upload), and only for a minute in the last 15: an older one (a
+  -- catch-up) or a quiet logger neither sends nor moves the state. Time left: Live's, to the reserve,
+  -- when Live was built within 3 min of this minute (plants.now_build); none is guessed here.
   select c.battery_alert_pct, c.battery_reserve_pct into lvl, reserve from plants.settings c where c.plant_id = p_plant;
   if lvl is null or not coalesce((f->>'has_batt')::boolean, false) then
     s.batt_low := false;
-  else
-    soc := public.soc_at(p_plant, p_ts);
+  elsif p_ts > extract(epoch from now()) - 900 then
+    select round(avg(r.batt_soc) filter (where r.batt_soc > 0)::numeric)::int into soc
+      from public.readings r where r.plant_id = p_plant and r.ts = p_ts
+    having bool_or(not r.carried);
     if soc is not null and not s.batt_low and soc < lvl then
       s.batt_low := true;
-      if p_ts > extract(epoch from now()) - 900 then
-        perform private.email_enqueue_plant(p_plant, 'battery_low', 'battery_low:' || p_plant || ':' || p_ts,
-          jsonb_build_object('at', p_ts, 'chargePct', soc, 'levelPct', lvl, 'reservePct', reserve,
-            'toEmpty', (select (n.answer->'battery'->>'toEmpty')::int from plants.now n where n.plant = p_plant)));
-      end if;
+      perform private.email_enqueue_plant(p_plant, 'battery_low', 'battery_low:' || p_plant || ':' || p_ts,
+        jsonb_build_object('at', p_ts, 'chargePct', soc, 'levelPct', lvl, 'reservePct', reserve,
+          'toEmpty', (select (n.answer->'battery'->>'toEmpty')::int from plants.now n
+                       where n.plant = p_plant and abs(extract(epoch from n.built_at) - p_ts) <= 180)));
     elsif soc is not null and s.batt_low and soc >= lvl + 5 then
       s.batt_low := false;
     end if;

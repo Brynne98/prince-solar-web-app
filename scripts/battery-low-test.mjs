@@ -6,7 +6,9 @@
 //   2. hovering 31, 28, 30, 34: nothing more
 //   3. 35 (level + 5) re-arms; 29 again: one more alert
 //   4. level off: nothing at 20; on again below it: one alert
-//   5. a minute over 15 min old (a catch-up) crossing the level: state moves, nothing sent
+//   5. a minute over 15 min old (a catch-up) below the level: nothing sent, state kept, so a fresh
+//      minute below it still sends
+//   6. a minute with only carried readings (an older upload held over) below the level: nothing
 // The rows are made first and removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -72,13 +74,22 @@ must(`update public.plant_config set battery_alert_pct = 30 where plant_id = ${P
 step(21);
 check(sent() === 3, '4. on again while below it: one alert');
 
-// a catch-up minute 20 min old, after a re-arm: crosses, sends nothing, stays low
+// a catch-up minute 20 min old, after a re-arm: sends nothing and moves nothing; a fresh minute then sends
 must(`update private.plant_alert_state set batt_low = false, stepped_ts = null where plant_id = ${P};
   delete from public.readings where plant_id = ${P};`, 're-arm');
 const old = ts - 1200 - 840;
 step(25, old);
 const low = must(`select batt_low from private.plant_alert_state where plant_id = ${P}`, 'state');
-check(sent() === 3 && low === 't', `5. a 20-min-old minute below the level: nothing sent, marked low (${low})`);
+check(sent() === 3 && low === 'f', `5. a 20-min-old minute below the level: nothing sent, still armed (${low})`);
+step(25);
+check(sent() === 4, '5. then a fresh minute below it: one alert');
+
+// only carried readings this minute, after a re-arm: nothing
+must(`update private.plant_alert_state set batt_low = false where plant_id = ${P}`, 're-arm 2');
+must(`insert into public.readings (plant_id, sn, ts, carried, batt_soc) values (${P}, '9862X', ${ts}, true, 20);
+  select private.email_plant_apply(${P}, ${ts}, '{"has_batt": true, "shared": false}')`, 'carried');
+ts += 60;
+check(sent() === 4, '6. carried readings only: nothing');
 
 clean();
 process.exit(failed ? 1 : 0);
