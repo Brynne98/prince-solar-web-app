@@ -9,7 +9,7 @@ import { BusyButton, LockIcon, Segmented, Skeleton, SkelLine, Switch, Tip, dayTe
 import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
-import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, takeReconnectAsk, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
+import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, reconnectAsked, reconnectDone, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
@@ -1399,7 +1399,8 @@ function Setup({ links, acct }) {
   const connect = () => { if (isSettings(tab)) setTab('live'); setConnecting(true); };
   useEscape(connecting, () => setConnecting(false));
   // An email's Add your plant (?add=plant, link.jsx): the form, as the card's button opens it.
-  useEffect(() => { if (takeAddAsk() || takeReconnectAsk()) connect(); }, []);
+  // Reconnect only when this screen is the relink one: a passing Setup must not use up the ask
+  useEffect(() => { if (takeAddAsk()) connect(); else if (relink && reconnectAsked()) { reconnectDone(); connect(); } }, []);
   // An email's ?section= opens its Settings page here too, as in App; Plant settings waits for a plant.
   useEffect(() => {
     const url = new URL(location.href), section = URL_SECTION[url.searchParams.get('section')];

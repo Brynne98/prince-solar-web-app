@@ -621,10 +621,12 @@ export const takeWantPlan = () => {
 // section with Add plant open; whichever opens it takes it out of the address, so it opens once.
 export const addAsked = () => new URLSearchParams(location.search).get('add') === 'plant';
 export const takeAddAsk = () => { const r = addAsked(); if (r) dropFromAddress(['add']); return r; };
-// Reconnect (an email's ?reconnect=1, or the header's button): Plants opens the stopped login's form (SOLAR-893)
+// Reconnect (an email's ?reconnect=1, or the header's button): Plants opens the stopped login's form (SOLAR-893).
+// Kept until that form closes: Settings can mount twice while the account loads, and the first goes.
 let reconnectAsk = new URLSearchParams(location.search).has('reconnect');
 export const askReconnect = () => { reconnectAsk = true; };
-export const takeReconnectAsk = () => { const r = reconnectAsk; reconnectAsk = false; if (r) dropFromAddress(['reconnect']); return r; };
+export const reconnectAsked = () => reconnectAsk;
+export const reconnectDone = () => { if (reconnectAsk) dropFromAddress(['reconnect']); reconnectAsk = false; };
 
 // The same moment on the Connect screen and inside Settings; one wording for both.
 const NO_PLANT_TEXT = 'has no plant shared with it yet. Your login is saved.';

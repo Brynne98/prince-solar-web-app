@@ -13,7 +13,7 @@ import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, empt
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
-import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, takeReconnectAsk, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
+import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, reconnectAsked, reconnectDone, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
 
 
@@ -2420,12 +2420,15 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const [mode, setMode] = useState(() => (addAsked() ? 'add' : null));
   React.useEffect(() => { if (mode === 'add') takeAddAsk(); }, []);
   const live = accounts.filter(a => a.status !== 'disabled');
-  // Reconnect asked (email or header, SOLAR-893): the first stopped login's form, once the logins are in
+  // Reconnect asked (email or header, SOLAR-893): the stopped login of the plant on screen (else the
+  // first stopped one) opens its form, once the logins are in
+  const ds = usePlantStore();
   React.useEffect(() => {
-    if (!live.length) return;
-    const dead = live.find(a => a.status === 'needs_reconnect' && a.kind !== 'share');
-    if (takeReconnectAsk() && dead) setMode(dead.account_id);
-  }, [live.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!live.length || ds.plant == null) return;
+    const stopped = live.filter(a => a.status === 'needs_reconnect' && a.kind !== 'share');
+    const dead = stopped.find(a => (a.plants || []).some(p => String(p.plant_id) === String(ds.plant))) || stopped[0];
+    if (reconnectAsked() && dead) setMode(dead.account_id);
+  }, [live.length, ds.plant]); // eslint-disable-line react-hooks/exhaustive-deps
   // A failed read with nothing listed says nothing about the logins; "No login connected"
   // would be a guess. Try again re-reads.
   const unread = !!error && !live.length;
@@ -2441,7 +2444,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const changed = async (linked) => {
     const wasAdding = mode === 'add';
     const readError = await refresh();
-    setMode(null); onChanged && onChanged(linked, wasAdding);
+    setMode(null); reconnectDone(); onChanged && onChanged(linked, wasAdding);
     if (readError) { toast('Connected. Reload the page to see it here.'); return; }
     const paused = new Set((linked?.paused || []).map(Number));
     const on = (linked?.plants || []).filter(p => !paused.has(Number(p.id)));
@@ -2498,7 +2501,6 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const allPlants = [...new Map(live.flatMap(a => a.plants || []).map(p => [p.plant_id, p])).values()];
   const stateOf = (id) => acct?.plants.find(x => x.plant === Number(id));
   // the brand's name for "<brand> down", from a plant's answer (the screen's plant's, else the menu's)
-  const ds = usePlantStore();
   const brandOf = (ps) => ps.map(p => String(ds.plant) === String(p.plant_id) ? ds.snap?.state?.brand : ds.states?.[p.plant_id]?.state?.brand).find(Boolean);
   const [choosing, setChoosing] = useState(false);
   // How each running plant is doing, in the plant menu's words (StatusPill), asked again as the logins change
@@ -2574,7 +2576,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
                 </div>
                 {mode === acc.account_id && (
                   <LinkDialog title={ok ? 'Change SunSynk password' : 'Reconnect'} relink changing={ok}
-                    initialUsername={acc.username} onLinked={changed} onCancel={() => setMode(null)} />
+                    initialUsername={acc.username} onLinked={changed} onCancel={() => { setMode(null); reconnectDone(); }} />
                 )}
                 {confirming === acc.account_id && (
                   <ConfirmCard modal
