@@ -84,7 +84,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow,
-      state: said(solarWord(agg.pvNow, agg.shares?.sun)),
+      state: said(solarWord(agg.pvNow, agg.shares?.sun, agg.night)),
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
@@ -102,7 +102,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow,
-      state: said(homeWord(agg.shares?.home)),
+      state: said(homeWord(agg.loadNow, agg.shares?.home)),
       today: today(['Used', day?.load]) },
   };
   // A silent plant: each box shows a dash, with no state, charge (nor the battery

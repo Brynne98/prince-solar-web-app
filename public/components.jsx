@@ -39,13 +39,33 @@ const gridWord = (w) => w > 0 ? 'Importing' : w < 0 ? 'Exporting' : null;
 // The battery's state in one set of words, the power flow's and Equipment's (SOLAR-803): the
 // server's direction (agg.battState), no reading Not known.
 const battWord = (state) => ({ charging: 'Charging', discharging: 'Powering the house', idle: 'Resting' })[state] || 'Not known';
-// What solar is doing and where the home's power comes from, in one set of words (SOLAR-904):
-// the biggest of the server's shares now (plants.flow_shares) names it. Under 5 W solar is not
-// making power; making power with no share is just that. No reading, no line.
-const SUN_WORD = { home: 'Powering the house', battery: 'Charging the battery', grid: 'Sending to grid' };
-const topShare = (parts) => (parts || []).reduce((a, p) => !a || p[1] > a[1] ? p : a, null)?.[0];
-const solarWord = (w, parts) => w == null ? null : w < 5 ? 'Not making power' : SUN_WORD[topShare(parts)] || 'Making power';
-const homeWord = (parts) => topShare(parts) ? 'Mostly from ' + topShare(parts) : null;
+// What solar is doing and where the home's power comes from, in one set of words (SOLAR-904),
+// from the server's shares now (plants.flow_shares, [[part, %], ...]). No reading, no line.
+// Solar: under 5 W, Sun is down at night (the server's, 18:00-06:00), else Not making power;
+// 95% or more to one place names it, less is Mostly; making power with no shares yet, Making power.
+// Home: under 5 W Not using power; 95% or more from one source All from, over half Mostly from,
+// else each source over 5%, biggest first.
+const SUN_WORD = { home: 'powering the house', battery: 'charging the battery', grid: 'sending to the grid' };
+const FROM_WORD = { solar: 'solar', battery: 'the battery', grid: 'the grid' };
+const byShare = (parts) => [...(parts || [])].sort((a, b) => b[1] - a[1]);
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+const solarWord = (w, parts, night) => {
+  if (w == null) return null;
+  if (w < 5) return night ? 'Sun is down' : 'Not making power';
+  const [top] = byShare(parts);
+  if (!top || !SUN_WORD[top[0]]) return 'Making power';
+  return top[1] >= 95 ? capital(SUN_WORD[top[0]]) : 'Mostly ' + SUN_WORD[top[0]];
+};
+const homeWord = (w, parts) => {
+  if (w == null) return null;
+  if (w < 5) return 'Not using power';
+  const from = byShare(parts).filter(p => FROM_WORD[p[0]]);
+  if (!from.length) return null;
+  if (from[0][1] >= 95) return 'All from ' + FROM_WORD[from[0][0]];
+  if (from[0][1] > 50) return 'Mostly from ' + FROM_WORD[from[0][0]];
+  const names = from.filter(p => p[1] > 5).map(p => FROM_WORD[p[0]]);
+  return 'From ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]);
+};
 const fmtGridPowerParts = (w) => fmtPowerParts(w == null ? w : Math.abs(w));
 const fmtGridPower = (w) => [gridWord(w), fmtPower(w == null ? w : Math.abs(w))].filter(Boolean).join(' ');
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
