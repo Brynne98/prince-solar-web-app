@@ -93,7 +93,7 @@ function skelVal(w) {
 // holds the same cards: 'imp' Imported, 'ask' Saved with no rate (its link, no figure), 'exp'
 // Exported, 'earned' Earned. Made, Home, Saved and Independence always show.
 const OV_CARDS_KEY = 'synsynk.ovCards';
-const ovCardsRead = (plant) => { try { return (JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {})[plant] || null; } catch (e) { return null; } };
+const ovCardsRead = (plant) => { try { const v = (JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {})[plant]; return Array.isArray(v) ? v : null; } catch (e) { return null; } };
 const ovCardsSave = (plant, cards) => { try { const all = JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {}; all[plant] = cards; localStorage.setItem(OV_CARDS_KEY, JSON.stringify(all)); } catch (e) {} };
 // cfg: the plant's saved settings from api_me: the guess for a plant not drawn on this browser yet
 const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, in place of its figure, also in its skeleton
