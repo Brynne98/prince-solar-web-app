@@ -218,6 +218,11 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     const cmp = MiniStat(made.props).props.children[0].props.children.props.text.props.children[1];
     eq('(?) comparison: a rule, when, the figure then', [cmp.props.className, cmp.props.children.map(c => [c.props.className, c.props.children])],
       ['ib-cmp', [['ib-when', 'Last week up to Sun'], ['ib-val', '2.0 kWh']]]);
+    // a no-trend message stays one grey line (Neon)
+    const n = snapOf({ today: day }); n.state.figures.week.trend = { none: true, why: 'first-day' };
+    const nm = draw(LiveTab, n, 'week').find(e => e.type === MiniStat && e.props.label === 'Made');
+    const line = MiniStat(nm.props).props.children[0].props.children.props.text.props.children[1];
+    eq('(?) no trend: one grey line', [line.props.className, line.props.children], ['ib-note', 'No whole day this week yet. Trend shows from tomorrow.']);
   }
   // SOLAR-912: the loading row draws the cards LiveTab last drew for the plant, Saved's link too
   {
