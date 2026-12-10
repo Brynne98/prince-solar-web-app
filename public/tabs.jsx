@@ -2596,7 +2596,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 const EXPORT_RATE = { title: 'Export rate', how: 'Paid per kWh sent to the grid.' };
 const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported, and Earned once a rate is set.' };
 // SOLAR-891: Live's Solar and Home share rows (where solar goes, where the home's power comes from)
-const SHOW_SHARES = { title: 'Show power shares', how: "Where solar goes and where the home's power comes from, on Live." };
+const SHOW_SHARES = { title: 'Show where power goes', how: "Adds where solar goes and where the home's power comes from, on Live." };
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
@@ -2677,7 +2677,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     if (patch.tariff_export !== (cfg.tariff_export ?? 0)) said.push('export rate ' + moneySymbol() + patch.tariff_export.toFixed(2) + ' a unit');
     if (patch.show_export !== !!cfg.show_export) said.push(patch.show_export ? 'export shown' : 'export hidden');
     const sharesMoved = 'show_shares' in patch;
-    if (sharesMoved) said.push(patch.show_shares ? 'power shares shown' : 'power shares hidden');
+    if (sharesMoved) said.push(patch.show_shares ? 'where power goes shown' : 'where power goes hidden');
     if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
     if (battMoved) said.push(patch.battery_kwh == null ? 'no battery size' : 'battery ' + num(patch.battery_kwh) + ' kWh');
