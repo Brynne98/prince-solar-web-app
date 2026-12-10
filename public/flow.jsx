@@ -169,7 +169,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
           </div>
           <div className="fbox-val" style={{ color: active ? n.color : 'var(--muted)' }}>{v}<span className="u">{u}</span></div>
           {n.state && <div className="fbox-state">{n.state}</div>}
-          {n.split && splitFoot(n.split, n.tip)}
+          {n.split?.length > 0 && splitFoot(n.split, n.tip)}
           {n.charge != null && (
             // a battery filled to the charge, the % in it; "usually" stays in the tooltip (SOLAR-891)
             <Tip as="div" className="fbox-foot fbox-charge" text={usualTitle}>
