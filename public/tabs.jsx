@@ -1488,7 +1488,7 @@ export function equipmentState(snap, health, now, invT = {}) {
 
   // one line for every stopped string (SOLAR-805)
   const stoppedLine = stopped.map(stoppedWord).join(' · ');
-  return { a, tz, hasBatt, hasGrid, invs, quiet, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
+  return { a, tz, hasBatt, hasGrid, invs, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
 }
 
@@ -1580,7 +1580,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   const warm = temps.find(t => t.warmest) || null;
   const hot = temps.some(t => t.hot != null);
   // the house's use, as Live and Home show it; output_w also counts what goes to the grid (SOLAR-675)
-  const out = st.invs.filter(i => !st.quiet.includes(i)).reduce((s, i) => s + (i.load || 0), 0);
+  const out = st.invs.filter(i => !st.old.includes(i)).reduce((s, i) => s + (i.load || 0), 0);
   // no temperature yet today (it comes every six hours): the power to the house is the figure, not a dash (SOLAR-407)
   const outParts = !warm && !st.allQuiet && !st.ps.none ? fmtPowerParts(out) : null;
   const heatVals = Array.from({ length: DAY_LAST + 1 }, (_, i) => {
@@ -1627,7 +1627,7 @@ function EqTable({ invs, st, now, rows }) {
       <table>
         {many && (
           <thead><tr><th />{invs.map(inv => {
-            const down = st.quiet.includes(inv); // its column reads dashes; the Inverters card says why
+            const down = st.old.includes(inv); // its column reads dashes; the Inverters card says why
             return <th key={inv.sn} scope="col" className={down ? 'down' : undefined}>{invName(inv)}</th>;
           })}</tr></thead>
         )}
@@ -1671,7 +1671,7 @@ function EqPanelsCard({ st, snap, health, now }) {
   const v = st.verdict;
   const hi = (health && health.inverters) || [];
   const invs = snap.inverters;
-  const down = inv => st.quiet.includes(inv);
+  const down = inv => st.old.includes(inv); // figures from before a reconnect are not now (SOLAR-899)
   const nos = [...new Set(invs.flatMap(inv => {
     const h = hi.find(x => x.sn === inv.sn);
     return (h ? h.strings.map(s => s.no) : []).concat((inv.strings || []).map(s => s.no));
@@ -1780,10 +1780,11 @@ function EqBatteryCard({ st, snap, now }) {
 function EqInvertersCard({ st, now }) {
   const invs = st.invs;
   const down = inv => st.quiet.includes(inv);
+  const stale = inv => st.old.includes(inv); // live figures only from a reading taken now (SOLAR-899)
   const rows = [
     ['State', invs.map(inv => st.ps.none ? { v: 'No reading yet' } : down(inv) ? { v: 'Not reporting', cls: 'warn', sub: inv.readAt ? 'Since ' + readAgo(inv.readAt, now) : null }
       : { v: 'On', sub: 'Read ' + eqReadAt(inv, now) })],
-    ['To the house now', invs.map(inv => ({ v: down(inv) || inv.waiting ? '—' : fmtPower(inv.load) }))],
+    ['To the house now', invs.map(inv => ({ v: stale(inv) ? '—' : fmtPower(inv.load) }))],
     ['Temperature', invs.map(inv => {
       const t = st.invT[inv.sn];
       if (!t) return { v: '—' };
@@ -1800,7 +1801,7 @@ function EqInvertersCard({ st, now }) {
     ...each('Serial number', inv => inv.sn),
     ...each('Wi-Fi dongle', inv => inv.gsn !== '—' ? inv.gsn : null),
     ...each('Screen firmware', inv => inv.hmi !== '—' ? inv.hmi : null),
-    ...each('Output voltage', inv => down(inv) ? null : inv.phases.map(p => eqVolts(p.volt)).filter(Boolean).join(' · ') || null),
+    ...each('Output voltage', inv => stale(inv) ? null : inv.phases.map(p => eqVolts(p.volt)).filter(Boolean).join(' · ') || null),
     ...each('Unused panel inputs', inv => inv.unusedInputs > 0 ? String(inv.unusedInputs) : null),
   ];
   return (
@@ -1815,7 +1816,7 @@ function EqInvertersCard({ st, now }) {
 // The grid as each inverter sees it now; the day's story is the chart below.
 function EqGridCard({ st }) {
   const { a } = st;
-  const live = st.invs.filter(inv => !st.quiet.includes(inv));
+  const live = st.invs.filter(inv => !st.old.includes(inv));
   const volts = inv => inv.gridVolts.map(eqVolts).filter(Boolean).join(' · ') || eqVolts(inv.gridVolt) || '—';
   const rows = [['Grid', st.allQuiet || a.gridPresent == null ? '—' : a.gridPresent ? 'On' : 'Off', a.gridPresent === false]];
   if (live.length === 1) rows.push(['Voltage', volts(live[0])]);
