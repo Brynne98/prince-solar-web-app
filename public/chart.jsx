@@ -235,6 +235,11 @@ export const GapHatch = () => (
     <line x1="0" y1="0" x2="0" y2="7" stroke="rgba(var(--ink-rgb),0.07)" strokeWidth="3" />
   </pattern>
 );
+/** Today's holes a refill is fetching, or that the brand no longer has (the server's, D5), as
+ *  [from, to, state] in 5-minute buckets of the plant day; none for any other day. Striped with no
+ *  word on every day graph: the pattern says it (SOLAR-900). */
+export const heldGaps = (day) => plantNow.gapDay && plantNow.gapDay === day ? (plantNow.gaps || []).map(g => [Math.max(0, Math.floor((g.from - plantNow.dayStart) / 300)),
+  Math.min(DAY_LAST, Math.ceil((g.to - plantNow.dayStart) / 300)), g.state]).filter(g => g[1] > g[0]) : [];
 /** Tooltip left edge: beside the crosshair, flipped near the right edge, never off either end. */
 export const tipLeftFor = (px, width, tipW = 190, gap = 16) =>
   Math.max(8, Math.min(width - tipW - 8, px + gap + tipW <= width - 8 ? px + gap : px - gap - tipW));
@@ -677,9 +682,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     const socD = vis.soc ? seriesPath(0, pts.length - 1, x, at('soc', ysoc)) : '';
 
     const gaps = gapRuns(0, lastIdx, i => pts[i].pv == null);
-    // today's holes a refill is fetching, or that the brand no longer has (the server's, D5)
-    const held = isToday && plantNow.gapDay === todayStr ? (plantNow.gaps || []).map(g => [Math.max(0, Math.floor((g.from - plantNow.dayStart) / 300)),
-      Math.min(DAY_LAST, Math.ceil((g.to - plantNow.dayStart) / 300)), g.state]).filter(g => g[1] > g[0]) : [];
+    const held = isToday ? heldGaps(todayStr) : [];
 
     // axes
     const xticks = xTicksFor(mobile);
@@ -708,7 +711,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
         {held.map(([a, b, st]) => (
           <g key={'held' + a}>
             <rect x={x(a)} y={m.t} width={x(b) - x(a)} height={innerH} fill="url(#gaphatch)" />
-            <text x={(x(a) + x(b)) / 2} y={m.t + 12} textAnchor="middle" className="ax">{st === 'lost' ? 'Lost' : 'Fetching'}</text>
+            {st === 'lost' && <text x={(x(a) + x(b)) / 2} y={m.t + 12} textAnchor="middle" className="ax">Lost</text>}
           </g>
         ))}
         {/* left axis: power (kW) */}

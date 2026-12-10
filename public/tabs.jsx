@@ -7,7 +7,7 @@
 import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
@@ -648,7 +648,7 @@ export function panelsVerdict(h, snap, now) {
 // and the hover and drag totals still give its real size (SOLAR-72).
 // `outages` (Grid): runs of 5-minute buckets the grid was down, shaded as on Equipment's supply chart.
 // `blank`: today before its first reading, the empty day's axes instead of `empty` in words (SOLAR-769).
-function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, importScale, outages, blank }) {
+function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, importScale, outages, blank, day }) {
   const [ref, width, height] = useChartSize([220, 300]);
   const [hover, setHover] = React.useState(null);
   const [sel, setSel] = React.useState(null);    // [i0, i1] the selected range
@@ -724,6 +724,8 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
         onPointerLeave={() => { setHover(null); onUp(); }}>
         <defs><GapHatch /></defs>
         {gaps.map(([a, b]) => <rect key={'gap' + a} x={x(a)} y={m.t} width={x(b) - x(a)} height={innerH} fill="url(#gaphatch)" />)}
+        {/* today's holes being fetched, striped as Live's (SOLAR-900) */}
+        {heldGaps(day).map(([a, b]) => <rect key={'held' + a} x={xt5(a * 5)} y={m.t} width={xt5(b * 5) - xt5(a * 5)} height={innerH} fill="url(#gaphatch)" />)}
         {(outages || []).map(([a, b]) => (
           <rect key={'o' + a} x={xt5(Math.max(t0, a * 5 - 2.5))} y={m.t} width={Math.max(2, xt5(Math.min(t1, b * 5 + 2.5)) - xt5(Math.max(t0, a * 5 - 2.5)))} height={innerH} fill="var(--bad)" fillOpacity="0.18" />
         ))}
@@ -1056,7 +1058,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         </SectionTitle>
         <DateBar pick={dayBarPick(pick, 'solar-day')} earliest={earliest} />
         {!day ? <PlotSkeleton heights={[220, 300]} />
-          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="pv" color={CC.pv} label="Solar" sums={['Made']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.')} /></div>}
+          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="pv" color={CC.pv} label="Solar" day={view.date} sums={['Made']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.')} /></div>}
       </Card>
 
       {/* Where it went beside the 30 days, under the day it describes (SOLAR-332): a hollow
@@ -1140,7 +1142,7 @@ function HomeTab({ snap, today, refreshKey }) {
         </SectionTitle>
         <DateBar pick={dayBarPick(pick, 'home-day')} earliest={earliest} />
         {!day ? <PlotSkeleton heights={[220, 300]} />
-          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="load" color={CC.load} label="Home" sums={['Used']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || 'No home readings for this day.'} /></div>}
+          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="load" color={CC.load} label="Home" day={view.date} sums={['Used']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || 'No home readings for this day.'} /></div>}
       </Card>
 
       <div className="solar-row">
@@ -1296,7 +1298,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         {/* waits for the grid-off answers too, so no 0 W line shows where the band will be */}
         {!chart ? <PlotSkeleton heights={[220, 300]} />
           : <div aria-busy={chartFaded || undefined} data-today={dim['data-today']} style={{ ...dim.style, opacity: chartFaded ? 0.45 : 1 }}>
-              <DayLineChart key={chart.date} points={chart.points} field="grid" color={CC.grid} label="Grid"
+              <DayLineChart key={chart.date} points={chart.points} field="grid" color={CC.grid} label="Grid" day={chart.date}
                 sums={['Imported', 'Exported']} importScale outages={chart.outages} blank={chart.blank} empty={chart.noReadings || 'No grid readings for this day.'} /></div>}
       </Card>
 
