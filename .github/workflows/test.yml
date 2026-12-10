@@ -2,7 +2,9 @@
 # are not all green (F2).
 #   node:  npm test (app tests and the guardrails in scripts/reuse-check.mjs)
 #   deno:  every supabase/functions/**/*_test.ts
-#   sql:   npm run test:state on a fresh local Supabase built from every migration
+#   sql:   npm run test:state on a fresh local Supabase built from every migration, split into
+#          4 parallel parts (scripts/state-shard.mjs); the job named sql fails if any part failed
+#          (release.mjs reads that name). SOLAR-923.
 name: Tests
 
 on:
@@ -40,25 +42,40 @@ jobs:
           node-version: 24
       - run: npm run test:deno
 
-  sql:
+  sql-part:
+    name: sql ${{ matrix.part }}/4
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
       - uses: supabase/setup-cli@v1
         with:
           version: 3.3.0
       - run: npm ci   # figures-across draws the screens with the app's own code (vite)
       - name: Fresh local database from every migration
         run: supabase start -x studio,imgproxy,vector,logflare,supavisor,storage-api,realtime,postgres-meta,edge-runtime
-      - name: SQL state tests
+      - name: SQL state tests, part ${{ matrix.part }} of 4
         env:
           STATE_DB_URL: postgresql://postgres:postgres@127.0.0.1:55322/postgres
           PSQL: psql
-        run: npm run test:state
+          RACE_REPEAT: 4   # billing-lock-order races 5 and 6: 20 times in the nightly run
+        run: node scripts/state-shard.mjs ${{ matrix.part }} 4
+
+  sql:
+    needs: sql-part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.sql-part.result }}" = success
 
   staging:
     # Local staging (F10, F11): cron on and calling this stack's own functions, the fake SunSynk.

@@ -18,6 +18,8 @@ const run = (q) => new Promise((done) => {
   p.stdin.end(`set statement_timeout = '20s';\n${q}`);
 });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// races 5 and 6 run 20 times; CI on every push sets RACE_REPEAT=4, the nightly run keeps 20 (SOLAR-923)
+const REPEAT = Number(process.env.RACE_REPEAT) || 20;
 const must = (r, what) => { if (r.status !== 0) { console.error(`${what} failed:`, r.stderr); clean(); process.exit(1); } return r.stdout.trim(); };
 
 // lo/hi: account ids in a known order (billing.run takes accounts in id order)
@@ -120,11 +122,11 @@ const races = [
     second: tx(`select plants.list_seen('${share}', '[]'::jsonb, now(), 'sync');`),
     secondAt: 300 },
   // SOLAR-681 R19: one lock order for every writer, logins then accounts then plants
-  { name: '5. poll save vs remove of the same login', repeat: 20,
+  { name: '5. poll save vs remove of the same login', repeat: REPEAT,
     gate: `select 1 from billing.accounts where id = '${a1}' for update;`,
     first: tx(`select plants.remove_login('${a1}', '${l1}');`),
     second: tx(poll(l1)) },
-  { name: '6. relink vs poll save vs a broken mark', repeat: 20,
+  { name: '6. relink vs poll save vs a broken mark', repeat: REPEAT,
     gate: `select 1 from plants.plants where id = ${P2} for update;`,
     first: tx(reconnect),
     // two transactions in turn on one connection, as the poller sends them (one RPC each: poller.ts,

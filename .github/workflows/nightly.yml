@@ -1,5 +1,6 @@
 # Long tests, once a night, not on every push (SOLAR-679 F4). A red run emails the repo owner.
-# Today: the poller v3 equivalence test (random accounts over 50 days, about 2.5 minutes).
+# Today: the poller v3 equivalence test (random accounts over 50 days, about 2.5 minutes) and the
+# billing lock-order races at 20 repeats (about 2 minutes).
 # The old billing simulator is gone (SOLAR-683): scripts/sql/billing-state-tests.sql runs its
 # journeys on every push.
 name: Nightly long tests
@@ -23,5 +24,14 @@ jobs:
           version: 3.3.0
       - name: Fresh local database from every migration
         run: supabase start -x studio,imgproxy,vector,logflare,supavisor,storage-api,realtime,postgres-meta,edge-runtime
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Lock-order races, 20 times each (every push runs 4; SOLAR-923)
+        env:
+          STATE_DB_URL: postgresql://postgres:postgres@127.0.0.1:55322/postgres
+          PSQL: psql
+        run: node scripts/billing-lock-order-test.mjs
       - name: Poller v3 equivalence (0268)
+        if: success() || failure()
         run: psql -X -v ON_ERROR_STOP=1 postgresql://postgres:postgres@127.0.0.1:55322/postgres -f scripts/sql/poller-v3-tests.sql
