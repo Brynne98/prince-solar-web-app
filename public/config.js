@@ -80,7 +80,8 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // app keeps them once, signed out, until the first payment; sign_up_done and plan_start_done
   // carry them. Both start PostHog on that id, so signing up joins the visit to the user.
   var SOURCE = 'synsynk.source', TAGS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
-  var app = /^app\./.test(location.hostname), source = null;
+  // The app is the page with #root (config.js runs after it is parsed); any other page is the website.
+  var app = !!document.getElementById('root'), source = null;
   try {
     var store = app ? localStorage : sessionStorage, q = new URLSearchParams(location.search), got = {};
     TAGS.concat(['land', 'ref', 'aid']).forEach(function (k) { var v = q.get(k); if (v) got[k] = v.slice(0, 100); });
@@ -91,6 +92,11 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
         from && !/(^|\.)princesolarhub\.co(m|\.za)$/.test(from) ? { ref: from } : {});
       store.setItem(SOURCE, JSON.stringify(source));
     } else if (!source && !uid && Object.keys(got).length) store.setItem(SOURCE, JSON.stringify(source = got));
+    if (app && Object.keys(got).length) {   // read: the address drops them, so a copied link doesn't carry them on
+      var u = new URL(location.href);
+      for (var k in got) u.searchParams.delete(k);
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
   } catch (e) {}
   window.siteSource = function () { return source; };
   // The props sign_up_done and plan_start_done carry, and sign-up sets once on the person.
