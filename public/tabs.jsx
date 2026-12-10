@@ -1455,7 +1455,7 @@ export function equipmentState(snap, health, now, invT = {}) {
   });
   const stoppedWord = x => (invs.length > 1 ? invName(x.inv) + ', string ' : 'String ') + x.no + ' stopped at ' + x.at;
   stopped.forEach(x => issues.push({ title: stoppedWord(x), todo: 'Check its breaker or isolator.' }));
-  if (verdict && verdict.state === 'alert') verdict.alerts.filter(x => !stopped.some(y => y.inv.sn === x.inv.sn && y.no === x.no)).forEach(x => issues.push({
+  if (verdict && verdict.state === 'alert') verdict.alerts.filter(x => !old.includes(x.inv) && !stopped.some(y => y.inv.sn === x.inv.sn && y.no === x.no)).forEach(x => issues.push({
     string: x.kind,
     title: invName(x.inv) + ', string ' + x.no + (x.kind === 'nothing' ? ' made nothing today' : ' is making less than usual'),
     todo: x.kind === 'nothing' ? 'Check its breaker or isolator.' : 'Check for shade, dirt or a tripped breaker.' }));
@@ -1783,7 +1783,7 @@ function EqInvertersCard({ st, now }) {
   const rows = [
     ['State', invs.map(inv => st.ps.none ? { v: 'No reading yet' } : down(inv) ? { v: 'Not reporting', cls: 'warn', sub: inv.readAt ? 'Since ' + readAgo(inv.readAt, now) : null }
       : { v: 'On', sub: 'Read ' + eqReadAt(inv, now) })],
-    ['To the house now', invs.map(inv => ({ v: down(inv) ? '—' : fmtPower(inv.load) }))],
+    ['To the house now', invs.map(inv => ({ v: down(inv) || inv.waiting ? '—' : fmtPower(inv.load) }))],
     ['Temperature', invs.map(inv => {
       const t = st.invT[inv.sn];
       if (!t) return { v: '—' };
