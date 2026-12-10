@@ -6,13 +6,16 @@ CREATE OR REPLACE FUNCTION public.q_by_quarter(p_plant bigint, p_days integer DE
 AS $function$
   -- Live's usual charge (SOLAR-905; was q_by_hour, the mean over the clock hour): for each quarter
   -- hour of the plant's day, each whole day's mean charge in it, then the median of those days, so
-  -- one cloudy day is one vote. At most 7 days, and only whole days count (all 24 hours seen). The
-  -- plant's 5-minute slots (plants.block_slots, the blocks' one read), one sample each.
+  -- one cloudy day is one vote. The last 7 whole local days, today not counted (at most 7; was a
+  -- rolling 7 x 24 h, so 6 days, and today once its 23:00 hour had a reading); a day counts only with
+  -- all 24 hours seen. The plant's 5-minute slots (plants.block_slots, the blocks' one read).
   with pz as (select public.plant_tz(p_plant) as tz),
-  since as (select (extract(epoch from now())::bigint - least(p_days, 7) * 86400) as t),
+  today as (select (now() at time zone (select tz from pz))::date as d),
+  win as (select extract(epoch from ((today.d - least(p_days, 7))::timestamp at time zone (select tz from pz)))::bigint as t0,
+                 extract(epoch from (today.d::timestamp at time zone (select tz from pz)))::bigint as t1
+            from today),
   sl as (select (to_timestamp(k.ts) at time zone (select tz from pz)) as lt, k.soc
-           from since, plants.block_slots(p_plant, since.t - since.t % 300, extract(epoch from now())::bigint) k
-          where k.ts + 300 > since.t),   -- the slot the window starts in counts
+           from win, plants.block_slots(p_plant, win.t0, win.t1) k),
   whole as (select sl.lt::date as d from sl group by 1 having count(distinct extract(hour from sl.lt)) >= 24),
   per_day as (
     select sl.lt::date as d, extract(hour from sl.lt)::int as h, (extract(minute from sl.lt)::int / 15) * 15 as m,
