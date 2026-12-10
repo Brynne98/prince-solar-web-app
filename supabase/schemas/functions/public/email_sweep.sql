@@ -154,7 +154,12 @@ begin
         from (select distinct on (x.plant) x.plant, x.lane from billing.reading_routes_set(now()) x
                order by x.plant, x.via_share, x.since, x.lane) k
         join plants.login_info a on a.id = k.lane
-       where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes';
+       where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes'
+         -- SOLAR-902: nor for 60 min (plants.quiet's window) after the login that reads it came back.
+         -- The plant's "reconnected" ends at the first reading, but a slave inverter uploads every
+         -- 5 min, so its gap from the refused time read as quiet. A gap that starts after the
+         -- reconnect can't reach 60 min inside this window. While refused, the login isn't 'ok' here.
+         and a.id <> all (coalesce((select array_agg(lb.login) from plants.logins_back(now() - interval '60 minutes') lb), '{}'));
     end if;
     -- planned only then: the checks read the day parts of readings, and planning them costs (SOLAR-774).
     -- w.since is never over 3,900 s back: the fixed bound only keeps the older days out of the plan
