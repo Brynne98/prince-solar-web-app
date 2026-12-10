@@ -199,13 +199,14 @@ select pg_temp.ok('U every user id column goes with the person or is kept on pur
   from (select c.table_schema || '.' || c.table_name || '.' || c.column_name as t
           from information_schema.columns c join pg_class k on k.relname = c.table_name and k.relnamespace = to_regnamespace(c.table_schema)
          where c.table_schema in ('billing', 'history', 'msg', 'plants', 'private', 'public') and c.data_type = 'uuid'
-           and c.column_name ~ '(user|_by$)' and k.relkind in ('r', 'p') and not k.relispartition
+           and c.column_name ~ '(user|_by$|actor)' and k.relkind in ('r', 'p') and not k.relispartition
            and not exists (select 1 from pg_constraint x join pg_attribute a on a.attrelid = x.conrelid and a.attnum = any (x.conkey)
                             where x.contype = 'f' and x.conrelid = k.oid and a.attname = c.column_name
                               and x.confrelid in ('auth.users'::regclass, 'billing.accounts'::regclass)
                               and x.confdeltype in ('c', 'n'))) x
  where x.t not in ('msg.outbox.user_id',                 -- goes with its email_queue row, which goes with the person
-                   'billing.plan_links.created_by', 'billing.plan_links.cancelled_by');   -- staff who made or cancelled a link
+                   -- staff: who made or cancelled a link, and the staff log, append only
+                   'billing.plan_links.created_by', 'billing.plan_links.cancelled_by', 'private.admin_actions.actor');
 -- A1 account deleted: a chosen plant and a locked one, nobody else on them
 select pg_temp.mk('a1'), pg_temp.link('a1', '{a1x,a1y}'), pg_temp.choose('a1', '{a1x}');
 select pg_temp.fill('a1x'), pg_temp.fill('a1y', false);
