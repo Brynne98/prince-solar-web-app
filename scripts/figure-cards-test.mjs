@@ -6,7 +6,7 @@
 import { browser, drawTab, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayTurned, withInverters, PowerFlow, SharePie, EqPanelsCard, EqBatteryCard, equipmentState, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab } = await loadApp();
+const { dayTurned, withInverters, PowerFlow, solarWord, homeWord, EqPanelsCard, EqBatteryCard, equipmentState, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -126,12 +126,20 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     const live = draw(LiveTab, s), mini = Object.fromEntries(live.filter(e => e.type === MiniStat).map(({ props: p }) => [p.label, text(p.value)]));
     const flow = Object.fromEntries(render(PowerFlow, live.find(e => e.type === PowerFlow).props)
       .filter(e => e.type === 'div' && e.props.className === 'fbox-today').flatMap(e => e.props.children[1].map(r => [flat(r.props.children[0]), flat(r.props.children[1])])));
-    // SOLAR-885: the share rings print the server's % as sent, nothing worked out here (a ring since SOLAR-904)
     const flowEls = render(PowerFlow, live.find(e => e.type === PowerFlow).props);
-    eq('Power flow share rings, the server\'s', flowEls.filter(e => e.type === SharePie && e.props.pct)
-      .map(e => render(SharePie, e.props).find(x => x.props.className === 'pie-legend').props.children.map(flat)), [['Home67%', 'Battery33%'], ['Solar100%']]);
+    // SOLAR-904: every Solar and Home line, by case
+    eq('Solar lines', [solarWord(null, []), solarWord(0, [], true), solarWord(3, [], false), solarWord(800, null),
+      solarWord(800, [['home', 100]]), solarWord(800, [['battery', 96], ['home', 4]]), solarWord(800, [['grid', 97], ['home', 3]]),
+      solarWord(800, [['home', 60], ['battery', 40]]), solarWord(800, [['battery', 50], ['home', 30], ['grid', 20]]), solarWord(12, [['home', 100]], true)],
+      [null, 'Sun is down', 'Not making power', 'Making power', 'Powering the house', 'Charging the battery', 'Sending to the grid',
+        'Mostly powering the house', 'Mostly charging the battery', 'Powering the house']);
+    eq('Home lines', [homeWord(null, []), homeWord(2, []), homeWord(900, null), homeWord(900, [['battery', 100]]), homeWord(900, [['grid', 96], ['solar', 4]]),
+      homeWord(900, [['solar', 70], ['grid', 30]]), homeWord(900, [['solar', 50], ['battery', 50]]), homeWord(900, [['grid', 40], ['solar', 35], ['battery', 25]]),
+      homeWord(900, [['solar', 48], ['battery', 48], ['grid', 4]]), homeWord(900, [['solar', 5]])],
+      [null, 'Not using power', null, 'All from the battery', 'All from the grid', 'Mostly from solar', 'From solar and the battery',
+        'From the grid, solar and the battery', 'From solar and the battery', 'From solar']);
     // SOLAR-904: Solar and Home's line from the biggest share; the battery's under its %, then the grid's
-    eq('Power flow state lines', flowEls.filter(e => e.props.className === 'fbox-state').map(flat), ['Powering the house', 'Add battery size to see this', 'Not known yet', 'Mostly from solar']);
+    eq('Power flow state lines', flowEls.filter(e => e.props.className === 'fbox-state').map(flat), ['Mostly powering the house', 'Add battery size to see this', 'Not known yet', 'All from solar']);
     const tile = (T, label) => { const p = tab(T).find(e => e.props.label === label).props; return p.value + p.unit; };
     const pie = (T, word) => { const e = tab(T).find(x => x.props?.word === word && 'parts' in x.props); return flat(render(e.type, e.props).find(x => x.props.className === 'pie-num')); };
     const st = equipmentState(s, null, now);

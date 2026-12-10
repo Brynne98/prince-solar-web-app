@@ -39,13 +39,33 @@ const gridWord = (w) => w > 0 ? 'Importing' : w < 0 ? 'Exporting' : null;
 // The battery's state in one set of words, the power flow's and Equipment's (SOLAR-803): the
 // server's direction (agg.battState), no reading Not known.
 const battWord = (state) => ({ charging: 'Charging', discharging: 'Powering the house', idle: 'Resting' })[state] || 'Not known';
-// What solar is doing and where the home's power comes from, in one set of words (SOLAR-904):
-// the biggest of the server's shares now (plants.flow_shares) names it. Under 5 W solar is not
-// making power; making power with no share is just that. No reading, no line.
-const SUN_WORD = { home: 'Powering the house', battery: 'Charging the battery', grid: 'Sending to grid' };
-const topShare = (parts) => (parts || []).reduce((a, p) => !a || p[1] > a[1] ? p : a, null)?.[0];
-const solarWord = (w, parts) => w == null ? null : w < 5 ? 'Not making power' : SUN_WORD[topShare(parts)] || 'Making power';
-const homeWord = (parts) => topShare(parts) ? 'Mostly from ' + topShare(parts) : null;
+// What solar is doing and where the home's power comes from, in one set of words (SOLAR-904),
+// from the server's shares now (plants.flow_shares, [[part, %], ...]). No reading, no line.
+// Solar: under 5 W, Sun is down at night (the server's, 18:00-06:00), else Not making power;
+// 95% or more to one place names it, less is Mostly; making power with no shares yet, Making power.
+// Home: under 5 W Not using power; 95% or more from one source All from, over half Mostly from,
+// else each source over 5%, biggest first.
+const SUN_WORD = { home: 'powering the house', battery: 'charging the battery', grid: 'sending to the grid' };
+const FROM_WORD = { solar: 'solar', battery: 'the battery', grid: 'the grid' };
+const byShare = (parts) => [...(parts || [])].sort((a, b) => b[1] - a[1]);
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+const solarWord = (w, parts, night) => {
+  if (w == null) return null;
+  if (w < 5) return night ? 'Sun is down' : 'Not making power';
+  const [top] = byShare(parts);
+  if (!top || !SUN_WORD[top[0]]) return 'Making power';
+  return top[1] >= 95 ? capital(SUN_WORD[top[0]]) : 'Mostly ' + SUN_WORD[top[0]];
+};
+const homeWord = (w, parts) => {
+  if (w == null) return null;
+  if (w < 5) return 'Not using power';
+  const from = byShare(parts).filter(p => FROM_WORD[p[0]]);
+  if (!from.length) return null;
+  if (from[0][1] >= 95) return 'All from ' + FROM_WORD[from[0][0]];
+  if (from[0][1] > 50) return 'Mostly from ' + FROM_WORD[from[0][0]];
+  const over = from.filter(p => p[1] > 5), names = (over.length ? over : from.slice(0, 1)).map(p => FROM_WORD[p[0]]);
+  return 'From ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]);
+};
 const fmtGridPowerParts = (w) => fmtPowerParts(w == null ? w : Math.abs(w));
 const fmtGridPower = (w) => [gridWord(w), fmtPower(w == null ? w : Math.abs(w))].filter(Boolean).join(' ');
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
@@ -276,41 +296,35 @@ function SectionTitle({ children, right }) {
 // ([name, kWh, colour]) with their sum in the middle, and each part's kWh beside it.
 // empty: the note for a day with nothing to share out. The ring stays, bare, with the note in its
 // middle, and the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844).
-// pct: the power flow's small ring of shares now ([name, %, colour]), no middle, a % legend beside it (SOLAR-904).
-function SharePie({ parts, word, empty, whole, pct }) {
+function SharePie({ parts, word, empty, whole }) {
   // whole: [the day total the bar shows, the page's colour]. A day with that total but no
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
   // Required: without it the ring's total would be a sum here, not the server's. Loud, not wrong (SOLAR-842).
-  if (!whole && !pct) throw new Error('SharePie needs whole');
-  const only = !pct && empty && whole[0] >= 0.05 ? whole : null;
-  if (empty && !pct) parts = only ? [['', only[0], only[1]]] : parts.map(([l, , c]) => [l, 0, c]);
-  // the server's total (day_shares' total; its rows add up to it), never a sum here (SOLAR-715);
-  // the flow's shares total 100 (plants.flow_shares, SOLAR-57)
-  const total = pct ? 100 : whole[0];
+  if (!whole) throw new Error('SharePie needs whole');
+  const only = empty && whole[0] >= 0.05 ? whole : null;
+  if (empty) parts = only ? [['', only[0], only[1]]] : parts.map(([l, , c]) => [l, 0, c]);
+  // the server's total (day_shares' total; its rows add up to it), never a sum here (SOLAR-715)
+  const total = whole[0];
   const R = 61, C = 2 * Math.PI * R, gap = parts.filter(d => d[1] > 0).length > 1 ? 3 : 0;
   const bare = empty && !only;
   const [n, u] = fmtEnergyParts(total);
-  const label = pct ? word + ': ' + parts.map(d => d[0] + ' ' + d[1] + '%').join(', ')
-    : (bare ? empty + ' ' : '') + word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '));
+  const label = (bare ? empty + ' ' : '') + word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '));
   let at = 0;
   return (
-    <div className={'pie-wrap' + (only ? ' whole' : '') + (pct ? ' sm' : '')}>
-      <svg className={'pie' + (pct ? ' pie-sm' : '')} viewBox="0 0 150 150" role="img" aria-label={label}>
+    <div className={'pie-wrap' + (only ? ' whole' : '')}>
+      <svg className="pie" viewBox="0 0 150 150" role="img" aria-label={label}>
         <circle className="pie-track" cx="75" cy="75" r={R} />
         {parts.map(([l, v, c]) => {
           const len = total > 0 ? v / total * C : 0;
-          // the flow's 1% share still shows as a sliver, as the old bar's 6 px segment did
-          const arc = <circle key={l} cx="75" cy="75" r={R} stroke={c} strokeDasharray={Math.max(pct && v > 0 ? 8 : 0, len - gap) + ' ' + C} strokeDashoffset={-at} transform="rotate(-90 75 75)" />;
+          const arc = <circle key={l} cx="75" cy="75" r={R} stroke={c} strokeDasharray={Math.max(0, len - gap) + ' ' + C} strokeDashoffset={-at} transform="rotate(-90 75 75)" />;
           at += len;
           return arc;
         })}
-        {pct ? null : bare ? <foreignObject x="31" y="47" width="88" height="56"><div className="pie-note">{empty}</div></foreignObject>
+        {bare ? <foreignObject x="31" y="47" width="88" height="56"><div className="pie-note">{empty}</div></foreignObject>
           : <><text x="75" y="74" className="pie-num">{n}<tspan className="pie-u" dx="3">{u}</tspan></text>
             <text x="75" y="94" className="pie-word">{word}</text></>}
       </svg>
-      {pct ? <div className="pie-legend" aria-hidden="true">
-        {parts.map(([l, v, c]) => <div key={l}><i style={{ background: c }} /><span>{l}</span><b>{v}%</b></div>)}
-      </div> : only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
+      {only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
         {parts.map(([l, v, c]) => {
           const [a, b] = fmtEnergyParts(v);
           return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
