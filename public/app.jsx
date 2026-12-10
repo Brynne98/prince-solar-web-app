@@ -1666,6 +1666,10 @@ function App({ links }) {
   const [switchBlocked, setSwitchBlocked] = useState(0);
 
   useEffect(() => { window.track('screen_viewed', { stage: 'dashboard', screen: tab }); }, [tab]);
+  // SOLAR-898: leaving Plants with a Reconnect form still open drops the ask, so coming back opens
+  // nothing. On the page change, not on the form's unmount: Settings can mount twice as the account loads
+  const wasTab = useRef(tab);
+  useEffect(() => { if (wasTab.current === 'plants' && tab !== 'plants') reconnectDone(); wasTab.current = tab; }, [tab]);
   // Back from Paystack's card page without paying, on a page outside Settings (which checks it itself).
   useEffect(() => { if (!isSettings(tab)) billingReturn(); }, []);
 
