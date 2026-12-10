@@ -81,6 +81,7 @@
 //      from the brand's history alone, not one with a plant block (the feed's rest or summed minutes) or one an
 //      inverter misses
 //  64. SOLAR-888: every block whose rest holds grid marked as the feed's; none marked without the feed's minutes
+//  65. SOLAR-888: an equal-length rebuild whose grid is all the feed's keeps the measured grid stored
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -88,7 +89,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 67 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 68 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -958,6 +959,23 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   const got = [hm(`'poller'`), hm(`'history'`), hm('null')];
   check(got[0] === '12:05' && got[1] === '12:00 12:05' && got[2] === '12:00 12:05 12:10 12:15 12:20',
     "63. the feed's scale slots: live only; history without a plant block or a missing inverter; all", got);
+}
+
+// 65. SOLAR-888: the inverter's stored block 180 s and the plant's grid 180 s measured; its history now covers 300 s
+// of solar with no grid, the feed's 10:00-10:02 with grid: a rebuild as long, all of it the feed's, keeps the measured grid
+{
+  const Q = P + 67;
+  must(sql(`select plants.spans_seen(${Q}, 'b790s67', ${H - 600}, ${H + 600});
+    insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, voted_s, grid_off_s) values (${Q}, ${H}, 'b790s67', 180, 180, 60, 0, 0);
+    insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s) values (${Q}, ${H}, 180, 10, 0, 0, 0);
+    set session_replication_role = replica;
+    insert into public.inverter_history (plant_id, sn, ts, pv_w) values ${[0, 60, 120, 180, 240].map((d) => `(${Q}, 'b790s67', ${H + d}, 1200)`).join(',')}`), 'stored');
+  feed(Q, [0, 60, 120].map((d) => ({ ts: H + d, grid: 100 })));
+  build(Q, H, H + 300);
+  const i = must(sql(`select covered_s from plants.inverter_5m where plant_id = ${Q} and ts = ${H} and sn = 'b790s67'`), 'inv');
+  const g = pblocks(Q).find((x) => x.ts === H) || {};
+  check(i === '300' && g.covered_s === 180 && near(g.bought_wh, 10, 0.01) && g.feed_s === 0,
+    "65. an equal-length rebuild of the feed's grid keeps the measured grid", [i, g]);
 }
 
 // SOLAR-888: across every plant above, a block whose rest holds grid has its plant grid marked as the feed's;
