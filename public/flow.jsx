@@ -32,6 +32,11 @@ function flowAlpha(color, a) {
   return `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
 }
 
+// The share rows' lines, and the viewer's switch for them, kept on this device (SOLAR-891)
+const FLOW_TIP = { sun: 'Where your solar power is going now.', home: "Where your home's power is coming from now." };
+const FLOW_TIPS_KEY = 'synsynk.flowTips';
+function flowTipsOn() { try { return localStorage.getItem(FLOW_TIPS_KEY) !== '0'; } catch (e) { return true; } }
+
 function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
@@ -84,7 +89,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow, icon: 'sun',
-      split: bar('sun'),
+      split: bar('sun'), tip: FLOW_TIP.sun,
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
@@ -103,7 +108,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow, icon: 'home',
-      split: bar('home'),
+      split: bar('home'), tip: FLOW_TIP.home,
       today: today(['Used', day?.load]) },
   };
   // A silent plant: each box shows a dash, with no state, share, charge (nor the battery
@@ -178,15 +183,16 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
 
   // A share bar: one segment per part over 5 W, each named with its % under it (totals 100, SOLAR-57).
   // shares above the bar, so the bar sits on the box's bottom line like the battery's
-  const splitFoot = on => (
-    <div className="fbox-foot">
+  // its line on hover or tap, unless the viewer turned them off in Settings > Appearance (SOLAR-891)
+  const splitFoot = (on, tip) => (
+    <Tip as="div" className="fbox-foot" text={flowTipsOn() ? tip : null}>
       {on.length > 0 && (
         <div className="fbox-split">
           {on.map(p => <span key={p[0]}><em>{p[0]}</em><b style={{ color: p[3] }}>{p[2]}%</b></span>)}
         </div>
       )}
       <div className="fbox-bar">{on.map(p => <i key={p[0]} style={{ flexGrow: p[2], background: p[1] }} />)}</div>
-    </div>
+    </Tip>
   );
 
   // The box, the same on desktop and phone: icon and name, the figure, a state line, a foot
@@ -205,12 +211,14 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
           </div>
           <div className="fbox-val" style={{ color: active ? n.color : 'var(--muted)' }}>{v}<span className="u">{u}</span></div>
           {n.state && <div className="fbox-state">{n.state}</div>}
-          {n.split && splitFoot(n.split)}
+          {n.split && splitFoot(n.split, n.tip)}
           {n.charge != null && (
-            // the charge on a row above the bar, so the bar sits on the same line as Solar's and Home's
+            // a battery filled to the charge, the % in it; "usually" stays in the tooltip (SOLAR-891)
             <Tip as="div" className="fbox-foot fbox-charge" text={usualTitle}>
-              <div className="fbox-charge-row"><em>Charge</em><b style={{ color: n.color }}>{n.charge}%</b></div>
-              <div className="fbox-bar"><i style={{ width: Math.max(0, Math.min(100, n.charge)) + '%', background: n.color }} /></div>
+              <div className="fbox-cell">
+                <div className="fbox-cell-body"><i style={{ width: Math.max(0, Math.min(100, n.charge)) + '%' }} /><b>{n.charge}%</b></div>
+                <span className="fbox-cell-nub" />
+              </div>
             </Tip>
           )}
           {/* mains there or gone: a status, never green-tinted like solar's power */}
@@ -374,4 +382,4 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   );
 }
 
-export { PowerFlow };
+export { PowerFlow, flowTipsOn, FLOW_TIPS_KEY };

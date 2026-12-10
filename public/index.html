@@ -788,10 +788,16 @@
   .fbox-split { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-3xs) var(--sp-sm); margin-bottom: var(--sp-sm); }
   .fbox-split span { display: flex; flex-direction: column; gap: var(--sp-3xs); }
   .fbox-split span:last-child:not(:first-child) { align-items: flex-end; }
-  .fbox-split em, .fbox-charge em, .fbox-today span, .fbox-today-h { font: 500 var(--fs-2xs) var(--display); font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+  .fbox-split em, .fbox-today span { font: 500 var(--fs-2xs) var(--display); font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
   .fbox-split b { font: 600 var(--fs-sm) var(--display); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
-  .fbox-charge-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-sm); margin-bottom: var(--sp-xs); }
-  .fbox-charge b { font: 700 var(--fs-xl) var(--display); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
+  /* the charge as a battery: an outline filled to the charge, the % at its end (SOLAR-891) */
+  .fbox-cell { display: flex; align-items: center; gap: var(--sp-3xs); }
+  .fbox-cell-body { flex: 1; position: relative; height: 30px; box-sizing: border-box; padding: var(--sp-3xs); border-radius: var(--r-md);
+    border: 1.5px solid color-mix(in srgb, var(--batt) 55%, transparent); }
+  .fbox-cell-body i { display: block; height: 100%; border-radius: var(--r-sm); background: color-mix(in srgb, var(--batt) 35%, transparent); }
+  .fbox-cell-body b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: var(--sp-sm);
+    font: 700 var(--fs-lg) var(--display); color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
+  .fbox-cell-nub { flex: none; width: 4px; height: 12px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: color-mix(in srgb, var(--batt) 55%, transparent); }
   /* mains there or gone: a green dot, or a hollow grey one */
   .fbox-grid { display: flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
   .fbox-grid i { background: var(--ok); }
@@ -799,6 +805,8 @@
   .fbox-grid.off { color: var(--bad); font-weight: 600; }
   .fbox-grid.off i { background: var(--bad); box-shadow: 0 0 0 3px rgba(var(--bad-rgb),0.16); }
   .fbox-today { display: flex; flex-direction: column; gap: var(--sp-md); }
+  /* a title over today's figures, not one more grey row (SOLAR-891) */
+  .fbox-today-h { font: 600 var(--fs-md) var(--display); color: var(--text); white-space: nowrap; }
   .fbox-today > div:not(.fbox-today-h) { display: flex; flex-direction: column; gap: var(--sp-2xs); }
   .fbox-today b { font: 600 var(--fs-xl) var(--display); color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .fbox-today b .u { font: 500 var(--fs-2xs) var(--display); letter-spacing: 0; text-transform: none; color: var(--muted); margin-left: var(--sp-2xs); }
@@ -837,15 +845,16 @@
   .mflow .fbox-val .u { font-size: var(--fs-md); margin-left: var(--sp-2xs); }
   .mflow .fbox-state { font-size: var(--fs-xs); margin-top: var(--sp-sm); white-space: normal; }
   .mflow .fbox-state b { font-size: var(--fs-xs); margin-left: var(--sp-2xs); white-space: nowrap; }
-  .mflow .fbox-charge b { font-size: var(--fs-lg); }
+  .mflow .fbox-cell-body { height: 26px; }
+  .mflow .fbox-cell-body b { font-size: var(--fs-md); }
   .mflow .fbox-split span { flex-direction: row; align-items: baseline; gap: var(--sp-2xs); }
   .mflow .fbox-split span:last-child:not(:first-child) { align-items: baseline; }
   .mflow .fbox-split { justify-content: flex-start; }
   .mflow .fbox-split em { font-size: var(--fs-2xs); }
   .mflow .fbox-split b { font-size: var(--fs-xs); }
   /* two rows tall even with one (Made, Used), so side-by-side boxes keep their bars and rules level */
-  .mflow .fbox-today { border-top: 1px solid var(--line); padding: var(--sp-sm) var(--sp-md) var(--sp-sm); gap: var(--sp-2xs); min-height: 60px; }
-  .mflow .fbox-today-h { display: none; }
+  .mflow .fbox-today { border-top: 1px solid var(--line); padding: var(--sp-sm) var(--sp-md) var(--sp-sm); gap: var(--sp-2xs); min-height: 80px; }
+  .mflow .fbox-today-h { font-size: var(--fs-sm); }
   .mflow .fbox-today > div:not(.fbox-today-h) { flex-direction: row; justify-content: space-between; align-items: baseline; gap: var(--sp-2xs); }
   /* tighter tracking: "Discharged 12.0 kWh" ran 5px past the box edge at 375px wide */
   .mflow .fbox-today span { font-size: var(--fs-2xs); letter-spacing: 0.04em; }
