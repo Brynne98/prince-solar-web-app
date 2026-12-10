@@ -783,21 +783,16 @@
   .fbox-state b { font: 600 var(--fs-sm) var(--display); color: var(--text); margin-left: var(--sp-2xs); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* the foot sits on the box's bottom edge whatever is above it */
   .fbox-foot { margin-top: auto; padding-top: var(--sp-sm); }
-  .fbox-bar { display: flex; gap: var(--sp-3xs); height: 5px; border-radius: var(--r-pill); overflow: hidden; background: rgba(var(--ink-rgb),0.08); }
-  .fbox-bar i { display: block; height: 100%; border-radius: var(--r-pill); min-width: 6px; }   /* a 1% share still reads as a segment */
-  .fbox-split { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-3xs) var(--sp-sm); margin-bottom: var(--sp-sm); }
-  .fbox-split span { display: flex; flex-direction: column; gap: var(--sp-3xs); }
-  .fbox-split span:last-child:not(:first-child) { align-items: flex-end; }
-  .fbox-split em, .fbox-today span { font: 500 var(--fs-2xs) var(--display); font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
-  .fbox-split b { font: 600 var(--fs-sm) var(--display); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
-  /* the charge as a battery: an outline filled to the charge, the % at its end (SOLAR-891) */
-  .fbox-cell { display: flex; align-items: center; gap: var(--sp-3xs); }
-  .fbox-cell-body { flex: 1; position: relative; height: 30px; box-sizing: border-box; padding: var(--sp-3xs); border-radius: var(--r-md);
-    border: 1.5px solid color-mix(in srgb, var(--batt) 55%, transparent); }
-  .fbox-cell-body i { display: block; height: 100%; border-radius: var(--r-sm); background: color-mix(in srgb, var(--batt) 35%, transparent); }
-  .fbox-cell-body b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: var(--sp-sm);
-    font: 700 var(--fs-lg) var(--display); color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
-  .fbox-cell-nub { flex: none; width: 4px; height: 12px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: color-mix(in srgb, var(--batt) 55%, transparent); }
+  .fbox-today span { font: 500 var(--fs-2xs) var(--display); font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+  /* the charge as a standing battery filled to it, the % beside it and the state under (SOLAR-904) */
+  .fbox-batt { display: flex; align-items: flex-end; gap: var(--sp-md); }
+  .fbox-batt-icon { flex: none; display: flex; flex-direction: column; align-items: center; }
+  .fbox-batt-icon span { width: 14px; height: 4px; border-radius: var(--r-xs) var(--r-xs) 0 0; background: color-mix(in srgb, var(--batt) 55%, transparent); }
+  .fbox-batt-icon div { width: 34px; height: 58px; box-sizing: border-box; padding: var(--sp-3xs); border-radius: var(--r-md);
+    border: 1.5px solid color-mix(in srgb, var(--batt) 55%, transparent); display: flex; flex-direction: column; justify-content: flex-end; }
+  .fbox-batt-icon i { display: block; border-radius: var(--r-sm); background: var(--batt); }
+  .fbox-batt-pct { font: 700 var(--fs-2xl) var(--display); line-height: 1; color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
+  .fbox-batt .fbox-state { margin-top: var(--sp-2xs); }
   /* mains there or gone: a green dot, or a hollow grey one */
   .fbox-grid { display: flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
   .fbox-grid i { background: var(--ok); }
@@ -843,13 +838,13 @@
   .mflow .fbox-val .u { font-size: var(--fs-md); margin-left: var(--sp-2xs); }
   .mflow .fbox-state { font-size: var(--fs-xs); margin-top: var(--sp-sm); white-space: normal; }
   .mflow .fbox-state b { font-size: var(--fs-xs); margin-left: var(--sp-2xs); white-space: nowrap; }
-  .mflow .fbox-cell-body { height: 26px; }
-  .mflow .fbox-cell-body b { font-size: var(--fs-md); }
-  .mflow .fbox-split span { flex-direction: row; align-items: baseline; gap: var(--sp-2xs); }
-  .mflow .fbox-split span:last-child:not(:first-child) { align-items: baseline; }
-  .mflow .fbox-split { justify-content: flex-start; }
-  .mflow .fbox-split em { font-size: var(--fs-2xs); }
-  .mflow .fbox-split b { font-size: var(--fs-xs); }
+  .mflow .fbox-batt { gap: var(--sp-sm); }
+  .mflow .fbox-batt-icon div { width: 26px; height: 44px; }
+  .mflow .fbox-batt-pct { font-size: var(--fs-xl); }
+  .mflow .pie.pie-sm { width: 46px; height: 46px; }
+  .mflow .pie-wrap.sm { gap: var(--sp-sm); }
+  .mflow .pie-legend > div { font-size: var(--fs-2xs); }
+  .mflow .pie-legend b { font-size: var(--fs-xs); }
   /* two rows tall even with one (Made, Used), so side-by-side boxes keep their bars and rules level */
   .mflow .fbox-today { border-top: 1px solid var(--line); padding: var(--sp-sm) var(--sp-md) var(--sp-sm); gap: var(--sp-2xs); min-height: 80px; }
   .mflow :is(.fbox-today-h, .fbox-label) { font-size: var(--fs-sm); }
@@ -1001,6 +996,14 @@
   .pie-figs span:not(.u) { font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; }
   .pie-figs b { font: 700 var(--fs-2xl) var(--display); line-height: 1; white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pie-figs b .u { font-size: var(--fs-sm); margin-left: var(--sp-2xs); opacity: 0.85; }
+  /* the power flow's small ring of shares now, a % legend beside it (SOLAR-904) */
+  .pie-wrap.sm { flex: none; flex-wrap: nowrap; justify-content: flex-start; gap: var(--sp-md); }
+  .pie.pie-sm { width: 60px; height: 60px; }
+  .pie.pie-sm circle { stroke-width: 26; }
+  .pie-legend { flex: 1; min-width: 0; max-width: 170px; display: grid; gap: var(--sp-2xs); }
+  .pie-legend > div { display: flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+  .pie-legend i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+  .pie-legend b { margin-left: auto; font: 600 var(--fs-sm) var(--display); color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .solar-note { margin: 0 0 var(--sp-sm); font-size: var(--fs-md); color: var(--muted); max-width: 60ch; }
   .solar-note:last-child { margin-bottom: 0; }   /* a note that ends its card adds no space under it (SOLAR-284) */
   /* Equipment (SOLAR-75): one headline, a coral-edged card per problem, then Simple (a tile

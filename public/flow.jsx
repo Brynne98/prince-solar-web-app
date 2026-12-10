@@ -10,7 +10,7 @@
 // width: upright is stacked, sideways is wide (SOLAR-550).
 import React from 'react';
 import { useChartSize } from './chart.jsx';
-import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts, gridWord, battWord } from './components.jsx';
+import { COLORS, COLORS_TEXT, Tip, fmtEnergyParts, fmtPower, fmtPowerParts, gridWord, battWord, solarWord, homeWord, SharePie } from './components.jsx';
 export function useFlowMobile(wall) {
   const q = wall ? '(orientation:portrait)' : '(max-width:900px)';
   const [mobile, setMobile] = React.useState(
@@ -77,9 +77,12 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
 
   const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
   // Where solar is going and where the home's power comes from, each part's % (the server's,
-  // plants.flow_shares, SOLAR-885): [label, colour, %, text colour]
-  const PART = { solar: ['Solar', C.pv, T.pv], home: ['Home', C.load, T.load], battery: ['Battery', C.batt, T.batt], grid: ['Grid', C.grid, T.grid] };
-  const bar = (k) => (agg.shares?.[k] || []).map(([key, pct]) => [PART[key][0], PART[key][1], pct, PART[key][2]]);
+  // plants.flow_shares, SOLAR-885): SharePie's [label, %, colour]
+  const PART = { solar: ['Solar', C.pv], home: ['Home', C.load], battery: ['Battery', C.batt], grid: ['Grid', C.grid] };
+  const ring = (k) => (agg.shares?.[k] || []).map(([key, pct]) => [PART[key][0], pct, PART[key][1]]);
+  // a line under the watts, so a box isn't bare with the share ring off or empty (SOLAR-904);
+  // none on a paused plant, as for the battery
+  const said = (word) => pausedSince ? null : word;
 
   // Today's figures (day: periodFigs' today), in a column of their own on desktop and under a rule
   // on a phone. Every row always shows, 0 until the day's figures arrive, so no box changes shape (SOLAR-707 R2, R3).
@@ -87,7 +90,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow,
-      split: shares && bar('sun'), tip: FLOW_TIP.sun,
+      state: said(solarWord(agg.pvNow, agg.shares?.sun)), split: shares && ring('sun'), tip: FLOW_TIP.sun,
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
@@ -105,7 +108,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow,
-      split: shares && bar('home'), tip: FLOW_TIP.home,
+      state: said(homeWord(agg.shares?.home)), split: shares && ring('home'), tip: FLOW_TIP.home,
       today: today(['Used', day?.load]) },
   };
   // A silent plant: each box shows a dash, with no state, share, charge (nor the battery
@@ -140,22 +143,8 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
     );
   };
 
-  // A share bar: one segment per part over 5 W, each named with its % under it (totals 100, SOLAR-57).
-  // shares above the bar, so the bar sits on the box's bottom line like the battery's
-  // its line on hover or tap, unless the viewer turned them off in Settings > Appearance (SOLAR-891)
-  const splitFoot = (on, tip) => (
-    <Tip as="div" className="fbox-foot" text={tip}>
-      {on.length > 0 && (
-        <div className="fbox-split">
-          {on.map(p => <span key={p[0]}><em>{p[0]}</em><b style={{ color: p[3] }}>{p[2]}%</b></span>)}
-        </div>
-      )}
-      <div className="fbox-bar">{on.map(p => <i key={p[0]} style={{ flexGrow: p[2], background: p[1] }} />)}</div>
-    </Tip>
-  );
-
   // The box, the same on desktop and phone: icon and name, the figure, a state line, a foot
-  // (share bar, charge strip or grid on/off), then today's figures. Tinted and outlined in
+  // (share ring, standing battery or grid on/off), then today's figures. Tinted and outlined in
   // its colour while power moves, faint when idle, dashed once the grid has gone.
   const box = n => {
     const active = n.w > 0;
@@ -168,16 +157,19 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
             <span className="fbox-label">{n.label}</span>
           </div>
           <div className="fbox-val" style={{ color: active ? n.color : 'var(--muted)' }}>{v}<span className="u">{u}</span></div>
-          {n.state && <div className="fbox-state">{n.state}</div>}
-          {n.split?.length > 0 && splitFoot(n.split, n.tip)}
+          {n.state && n.charge == null && <div className="fbox-state">{n.state}</div>}
+          {/* each share's line on hover or tap, unless the viewer turned them off in Settings > Appearance (SOLAR-891) */}
+          {n.split?.length > 0 && <Tip as="div" className="fbox-foot" text={n.tip}><SharePie pct parts={n.split} word={n.label} /></Tip>}
           {n.charge != null && (
-            // a battery filled to the charge, the % in it; "usually" stays in the tooltip (SOLAR-891)
-            <Tip as="div" className="fbox-foot fbox-charge" text={usualTitle}>
-              <div className="fbox-cell">
-                <div className="fbox-cell-body"><i style={{ width: Math.max(0, Math.min(100, n.charge)) + '%' }} /><b>{n.charge}%</b></div>
-                <span className="fbox-cell-nub" />
+            // a standing battery filled to the charge, the % beside it and the state under it;
+            // "usually" stays the %'s tooltip (SOLAR-904)
+            <div className="fbox-foot fbox-batt">
+              <div className="fbox-batt-icon" aria-hidden="true"><span /><div><i style={{ height: Math.max(0, Math.min(100, n.charge)) + '%' }} /></div></div>
+              <div>
+                <Tip as="div" className="fbox-batt-pct" text={usualTitle}>{n.charge}%</Tip>
+                {n.state && <div className="fbox-state">{n.state}</div>}
               </div>
-            </Tip>
+            </div>
           )}
           {/* mains there or gone: a status, never green-tinted like solar's power */}
           {n.known && !n.idle && <div className={'fbox-foot fbox-grid' + (n.off ? ' off' : '')}><i />{n.off ? 'Grid off' : 'Grid on'}</div>}

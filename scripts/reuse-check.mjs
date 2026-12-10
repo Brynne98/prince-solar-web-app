@@ -108,6 +108,9 @@ const rules = [
   // SOLAR-800: Where it went and the best day are the server's (plants.day_shares, plants.best_day)
   [/\b(dayShares|dayTotals|bestDay|shownFlows|dayRow)\b/,
     'Where it went or a best day worked out in the app: use split and figures.best (plants.day_shares, plants.best_day, SOLAR-800)'],
+  // SOLAR-904: one ring of shares, a day's kWh or the flow's % now; one set of state words
+  [/<circle[^>]*strokeDashoffset/, 'a ring of parts made again: use SharePie (components.jsx)', 'components.jsx'],
+  [/['"](Powering the house|Charging the battery|Sending to grid|Not making power|Mostly from )['"]/, 'a power-flow state word made again: use battWord, solarWord or homeWord (components.jsx)', 'components.jsx'],
 ];
 const icons = [...read('app.jsx').matchAll(/^\s+\w+: '(<path d="[^"]+"\/>)/gm)].map(m => m[1].match(/d="([^"]+)"/)[1]);
 for (const f of jsx) {

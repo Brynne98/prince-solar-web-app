@@ -39,6 +39,13 @@ const gridWord = (w) => w > 0 ? 'Importing' : w < 0 ? 'Exporting' : null;
 // The battery's state in one set of words, the power flow's and Equipment's (SOLAR-803): the
 // server's direction (agg.battState), no reading Not known.
 const battWord = (state) => ({ charging: 'Charging', discharging: 'Powering the house', idle: 'Resting' })[state] || 'Not known';
+// What solar is doing and where the home's power comes from, in one set of words (SOLAR-904):
+// the biggest of the server's shares now (plants.flow_shares) names it. Under 5 W solar is not
+// making power; making power with no share is just that.
+const SUN_WORD = { home: 'Powering the house', battery: 'Charging the battery', grid: 'Sending to grid' };
+const topShare = (parts) => (parts || []).reduce((a, p) => !a || p[1] > a[1] ? p : a, null)?.[0];
+const solarWord = (w, parts) => !(w >= 5) ? 'Not making power' : SUN_WORD[topShare(parts)] || 'Making power';
+const homeWord = (parts) => topShare(parts) ? 'Mostly from ' + topShare(parts) : null;
 const fmtGridPowerParts = (w) => fmtPowerParts(w == null ? w : Math.abs(w));
 const fmtGridPower = (w) => [gridWord(w), fmtPower(w == null ? w : Math.abs(w))].filter(Boolean).join(' ');
 // The hour it is AT THE PLANT, not on the viewer's device. An owner abroad, or a
@@ -265,10 +272,57 @@ function SectionTitle({ children, right }) {
 }
 
 // The lock beside a locked plant's name (Plants, the plant menu).
+// Where a day's energy went or came from (SOLAR-332): a hollow pie of its parts
+// ([name, kWh, colour]) with their sum in the middle, and each part's kWh beside it.
+// empty: the note for a day with nothing to share out. The ring stays, bare, with the note in its
+// middle, and the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844).
+// pct: the power flow's small ring of shares now ([name, %, colour]), no middle, a % legend beside it (SOLAR-904).
+function SharePie({ parts, word, empty, whole, pct }) {
+  // whole: [the day total the bar shows, the page's colour]. A day with that total but no
+  // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
+  // Required: without it the ring's total would be a sum here, not the server's. Loud, not wrong (SOLAR-842).
+  if (!whole && !pct) throw new Error('SharePie needs whole');
+  const only = !pct && empty && whole[0] >= 0.05 ? whole : null;
+  if (empty && !pct) parts = only ? [['', only[0], only[1]]] : parts.map(([l, , c]) => [l, 0, c]);
+  // the server's total (day_shares' total; its rows add up to it), never a sum here (SOLAR-715);
+  // the flow's shares total 100 (plants.flow_shares, SOLAR-57)
+  const total = pct ? 100 : whole[0];
+  const R = 61, C = 2 * Math.PI * R, gap = parts.filter(d => d[1] > 0).length > 1 ? 3 : 0;
+  const bare = empty && !only;
+  const [n, u] = fmtEnergyParts(total);
+  const label = pct ? word + ': ' + parts.map(d => d[0] + ' ' + d[1] + '%').join(', ')
+    : (bare ? empty + ' ' : '') + word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '));
+  let at = 0;
+  return (
+    <div className={'pie-wrap' + (only ? ' whole' : '') + (pct ? ' sm' : '')}>
+      <svg className={'pie' + (pct ? ' pie-sm' : '')} viewBox="0 0 150 150" role="img" aria-label={label}>
+        <circle className="pie-track" cx="75" cy="75" r={R} />
+        {parts.map(([l, v, c]) => {
+          const len = total > 0 ? v / total * C : 0;
+          const arc = <circle key={l} cx="75" cy="75" r={R} stroke={c} strokeDasharray={Math.max(0, len - gap) + ' ' + C} strokeDashoffset={-at} transform="rotate(-90 75 75)" />;
+          at += len;
+          return arc;
+        })}
+        {pct ? null : bare ? <foreignObject x="31" y="47" width="88" height="56"><div className="pie-note">{empty}</div></foreignObject>
+          : <><text x="75" y="74" className="pie-num">{n}<tspan className="pie-u" dx="3">{u}</tspan></text>
+            <text x="75" y="94" className="pie-word">{word}</text></>}
+      </svg>
+      {pct ? <div className="pie-legend" aria-hidden="true">
+        {parts.map(([l, v, c]) => <div key={l}><i style={{ background: c }} />{l}<b>{v}%</b></div>)}
+      </div> : only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
+        {parts.map(([l, v, c]) => {
+          const [a, b] = fmtEnergyParts(v);
+          return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
+        })}
+      </div>}
+    </div>
+  );
+}
+
 const LockIcon = () => (
   <svg className="lock-ico ico ico-sm" viewBox="0 0 16 16" aria-hidden="true">
     <rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor" stroke="none" />
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, battWord, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };
+export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, battWord, solarWord, homeWord, SharePie, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };

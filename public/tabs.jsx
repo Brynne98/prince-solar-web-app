@@ -8,7 +8,7 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
@@ -546,46 +546,6 @@ const WIW_INFO = {
   home: 'The house uses solar first, then the battery, then the grid. The inverters use some energy themselves, so this can differ from Solar and the battery figures.',
   grid: 'Imported power goes to the house first, then the battery. Power sent out came from solar first, then the battery. Worked out from the readings, so it can come in a little under Today.',
 };
-// Where a day's energy went or came from (SOLAR-332): a hollow pie of its parts
-// ([name, kWh, colour]) with their sum in the middle, and each part's kWh beside it.
-// empty: the note for a day with nothing to share out. The ring stays, bare, with the note in its
-// middle, and the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844).
-function SharePie({ parts, word, empty, whole }) {
-  // whole: [the day total the bar shows, the page's colour]. A day with that total but no
-  // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
-  // Required: without it the ring's total would be a sum here, not the server's. Loud, not wrong (SOLAR-842).
-  if (!whole) throw new Error('SharePie needs whole');
-  const only = empty && whole[0] >= 0.05 ? whole : null;
-  if (empty) parts = only ? [['', only[0], only[1]]] : parts.map(([l, , c]) => [l, 0, c]);
-  // the server's total (day_shares' total; its rows add up to it), never a sum here (SOLAR-715)
-  const total = whole[0];
-  const R = 61, C = 2 * Math.PI * R, gap = parts.filter(d => d[1] > 0).length > 1 ? 3 : 0;
-  const bare = empty && !only;
-  const [n, u] = fmtEnergyParts(total);
-  let at = 0;
-  return (
-    <div className={'pie-wrap' + (only ? ' whole' : '')}>
-      <svg className="pie" viewBox="0 0 150 150" role="img" aria-label={(bare ? empty + ' ' : '') + word + ' ' + fmtKwh(total) + (only ? '' : ': ' + parts.map(d => d[0] + ' ' + fmtKwh(d[1])).join(', '))}>
-        <circle className="pie-track" cx="75" cy="75" r={R} />
-        {parts.map(([l, v, c]) => {
-          const len = total > 0 ? v / total * C : 0;
-          const arc = <circle key={l} cx="75" cy="75" r={R} stroke={c} strokeDasharray={Math.max(0, len - gap) + ' ' + C} strokeDashoffset={-at} transform="rotate(-90 75 75)" />;
-          at += len;
-          return arc;
-        })}
-        {bare ? <foreignObject x="31" y="47" width="88" height="56"><div className="pie-note">{empty}</div></foreignObject>
-          : <><text x="75" y="74" className="pie-num">{n}<tspan className="pie-u" dx="3">{u}</tspan></text>
-            <text x="75" y="94" className="pie-word">{word}</text></>}
-      </svg>
-      {only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
-        {parts.map(([l, v, c]) => {
-          const [a, b] = fmtEnergyParts(v);
-          return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
-        })}
-      </div>}
-    </div>
-  );
-}
 // A part of a page whose answer failed, with a way to ask again
 function LoadFailed({ onRetry }) {
   return <div className="solar-note">Couldn’t load. <button type="button" className="mini-link" onClick={onRetry}>Try again</button></div>;

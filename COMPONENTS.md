@@ -32,6 +32,7 @@ Look and feel (sizes, colours, radii) is in `DESIGN.md`. This file is about code
 | `LegendChip` | A chart series chip that turns a series on and off. |
 | `SectionTitle` | A heading with something on the `right`. |
 | `Tip` | Hover or tap help on any element. Use instead of `title=`. |
+| `SharePie` | A hollow pie of a day's parts with their sum in the middle and each part's kWh beside it. `splitRows` gives the parts: the card's usual rows always, 0.0 when the day has none (SOLAR-844). `empty`: a note for a day with nothing to share, in the bare ring's middle; the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844). `pct`: the power flow's small ring of shares now, [name, %, colour], no middle, a % legend beside it (SOLAR-904). The only ring of parts. |
 | `InfoDot` | The small (i) with a `Tip`. |
 | `TipRow` | One line in a chart tooltip: `color`, `label`, value as children; `sq` for a square key. |
 | `Meter` | A thin progress bar: `pct`, `color`. |
@@ -46,6 +47,7 @@ Formatting and dates (also `components.jsx`). The plant's today is `plantToday()
 | `fmtPower`, `fmtPowerParts` | W/kW text, or `[number, unit]`. |
 | `fmtGridPower`, `fmtGridPowerParts`, `gridWord` | Grid watts with no sign (SOLAR-791): `Importing`/`Exporting` by the sign, none at zero; `fmtGridPower` puts the word first (tooltips). |
 | `battWord` | The battery's state in words, from the server's direction: Charging, Powering the house, Resting, Not known. The power flow and Equipment (SOLAR-803). |
+| `solarWord`, `homeWord` | The power flow's line under Solar and Home's watts, from the biggest share now (plants.flow_shares): Powering the house, Charging the battery, Sending to grid; under 5 W Not making power, no share Making power; Mostly from solar/battery/grid (SOLAR-904). |
 | `fmtKwh`, `fmtEnergySmart`, `fmtEnergyParts` | kWh text, or `[number, unit]`: "123.4 kWh", from 1,000 "9,950 kWh", from 10,000 "12.3 MWh"; one function with the emails: `energyParts` in `supabase/functions/_shared/figures.ts`. The server rounds the same way (`plants.shown_kwh`) before it works out saved, independence and trends. |
 | `fmtMoneySmart`, `moneySymbol` | Money in the plant's currency: "R123.40", from 1,000 "R9,950", from 10,000 "R12.3k"; one function with the emails: `moneyText` in `figures.ts`; the server rounds the same way (`plants.shown_money`). A trend's words (`TrendBadge`, the emails' trend line): `changeWords` there (SOLAR-794). |
 | `pctParts` (`figures.ts`) | Independence as shown, one decimal, `["70.4", "%"]`; the app and the emails (SOLAR-794). |
@@ -217,7 +219,6 @@ and the sign-in screens already call it; it drops refusals and offline).
 | Name | Use it for |
 |---|---|
 | `MiniStat` | A small stat with trend, info and `loading`. |
-| `SharePie` | A hollow pie of a day's parts with their sum in the middle and each part's kWh beside it. `splitRows` gives the parts: the card's usual rows always, 0.0 when the day has none (SOLAR-844). `empty`: a note for a day with nothing to share, in the bare ring's middle; the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844). |
 | `DaysPanel` | The per-day bars with retry and the free-week lock. |
 | `LoadFailed` | "Couldn’t load. Try again" for a part of a page whose answer failed (DaysPanel, Equipment). |
 | `TabSkeleton` | A whole tab while it loads. |
