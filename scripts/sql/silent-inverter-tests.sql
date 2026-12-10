@@ -227,6 +227,15 @@ begin
   update public.readings set batt_temp_c = 30 where plant_id = p and sn = 'M555';
   perform pg_temp.eq('SOLAR-802 separate packs, one reads none: sensor not reading',
     (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, true);
+  -- SOLAR-899: that one waiting since a reconnect: its old row raises no "sensor off"; its old heat no "hot"
+  update plants.now set answer = jsonb_set(answer, '{inverters,S555,state}', '"waiting"') where plant = p;
+  perform pg_temp.eq('SOLAR-899 a pack waiting since a reconnect: no sensor off from its old row',
+    (public.api_equipment(p)->'battery'->>'sensorOff')::boolean, false);
+  update public.readings set batt_temp_c = 70 where plant_id = p and sn = 'S555';
+  b := public.api_equipment(p)->'battery';
+  perform pg_temp.eq('SOLAR-899 ... nor hot from its old row', (b->>'temp')::numeric || ' ' || (b->>'tempWord'), '30 ' || plants.batt_temp_word(30));
+  update plants.now set answer = jsonb_set(answer, '{inverters,S555,state}', '"on_time"') where plant = p;
+  perform pg_temp.eq('SOLAR-899 ... reporting again: judged', (public.api_equipment(p)->'battery'->>'temp')::numeric, 70::numeric);
 end $$;
 
 -- the window lookup for an inverter silent since yesterday, timed: under 5 ms is the aim,
