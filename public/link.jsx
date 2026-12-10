@@ -622,12 +622,16 @@ export const takeWantPlan = () => {
 export const addAsked = () => new URLSearchParams(location.search).get('add') === 'plant';
 export const takeAddAsk = () => { const r = addAsked(); if (r) dropFromAddress(['add']); return r; };
 // Reconnect (an email's ?reconnect=1, or the header's button): Plants opens the form of the plant on
-// screen's stopped login (SOLAR-893). Kept until that form closes, or Plants finds nothing to open:
-// Settings can mount twice while the account loads, and the first goes. The address is read when
-// asked, as signing in puts an email's link back only then (auth.jsx).
+// screen's stopped login (SOLAR-893). Kept until that form closes, Plants finds nothing to open, or
+// the owner leaves Plants (SOLAR-898): Settings can mount twice while the account loads, and the first goes.
+// The address is read when asked, as signing in puts an email's link back only then (auth.jsx), and
+// taken out of it at once, so no page in the browser's history keeps it for Back or Forward (SOLAR-898).
 let reconnectAsk = false;
 export const askReconnect = () => { reconnectAsk = true; window.dispatchEvent(new Event('ps-reconnect')); };
-export const reconnectAsked = () => reconnectAsk || new URLSearchParams(location.search).has('reconnect');
+export const reconnectAsked = () => {
+  if (new URLSearchParams(location.search).has('reconnect')) { reconnectAsk = true; dropFromAddress(['reconnect']); }
+  return reconnectAsk;
+};
 export const reconnectDone = () => { dropFromAddress(['reconnect']); reconnectAsk = false; };
 
 // The same moment on the Connect screen and inside Settings; one wording for both.

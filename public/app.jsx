@@ -1722,6 +1722,8 @@ function App({ links }) {
       // The address names its plant (?plant=, from an email or a reload); one that isn't the
       // user's falls back quietly. An email's Reconnect button adds section=logins: open
       // Account on the logins, as the in-app Reconnect does.
+      // an email's Reconnect: taken out of the address before the page changes, so no history entry keeps it (SOLAR-898)
+      reconnectAsked();
       const url = new URL(location.href);
       const linked = Number(url.searchParams.get('plant'));
       // A report or alert footer adds section=notifications: open Notifications.
