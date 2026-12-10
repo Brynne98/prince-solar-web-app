@@ -1003,7 +1003,8 @@
   .pie-legend { flex: 1; min-width: 0; max-width: 170px; display: grid; gap: var(--sp-2xs); }
   .pie-legend > div { display: flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
   .pie-legend i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-  .pie-legend b { margin-left: auto; font: 600 var(--fs-sm) var(--display); color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
+  .pie-legend span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .pie-legend b { flex: none; margin-left: auto; font: 600 var(--fs-sm) var(--display); color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .solar-note { margin: 0 0 var(--sp-sm); font-size: var(--fs-md); color: var(--muted); max-width: 60ch; }
   .solar-note:last-child { margin-bottom: 0; }   /* a note that ends its card adds no space under it (SOLAR-284) */
   /* Equipment (SOLAR-75): one headline, a coral-edged card per problem, then Simple (a tile

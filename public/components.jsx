@@ -41,10 +41,10 @@ const gridWord = (w) => w > 0 ? 'Importing' : w < 0 ? 'Exporting' : null;
 const battWord = (state) => ({ charging: 'Charging', discharging: 'Powering the house', idle: 'Resting' })[state] || 'Not known';
 // What solar is doing and where the home's power comes from, in one set of words (SOLAR-904):
 // the biggest of the server's shares now (plants.flow_shares) names it. Under 5 W solar is not
-// making power; making power with no share is just that.
+// making power; making power with no share is just that. No reading, no line.
 const SUN_WORD = { home: 'Powering the house', battery: 'Charging the battery', grid: 'Sending to grid' };
 const topShare = (parts) => (parts || []).reduce((a, p) => !a || p[1] > a[1] ? p : a, null)?.[0];
-const solarWord = (w, parts) => !(w >= 5) ? 'Not making power' : SUN_WORD[topShare(parts)] || 'Making power';
+const solarWord = (w, parts) => w == null ? null : w < 5 ? 'Not making power' : SUN_WORD[topShare(parts)] || 'Making power';
 const homeWord = (parts) => topShare(parts) ? 'Mostly from ' + topShare(parts) : null;
 const fmtGridPowerParts = (w) => fmtPowerParts(w == null ? w : Math.abs(w));
 const fmtGridPower = (w) => [gridWord(w), fmtPower(w == null ? w : Math.abs(w))].filter(Boolean).join(' ');
@@ -299,7 +299,8 @@ function SharePie({ parts, word, empty, whole, pct }) {
         <circle className="pie-track" cx="75" cy="75" r={R} />
         {parts.map(([l, v, c]) => {
           const len = total > 0 ? v / total * C : 0;
-          const arc = <circle key={l} cx="75" cy="75" r={R} stroke={c} strokeDasharray={Math.max(0, len - gap) + ' ' + C} strokeDashoffset={-at} transform="rotate(-90 75 75)" />;
+          // the flow's 1% share still shows as a sliver, as the old bar's 6 px segment did
+          const arc = <circle key={l} cx="75" cy="75" r={R} stroke={c} strokeDasharray={Math.max(pct && v > 0 ? 8 : 0, len - gap) + ' ' + C} strokeDashoffset={-at} transform="rotate(-90 75 75)" />;
           at += len;
           return arc;
         })}
@@ -308,7 +309,7 @@ function SharePie({ parts, word, empty, whole, pct }) {
             <text x="75" y="94" className="pie-word">{word}</text></>}
       </svg>
       {pct ? <div className="pie-legend" aria-hidden="true">
-        {parts.map(([l, v, c]) => <div key={l}><i style={{ background: c }} />{l}<b>{v}%</b></div>)}
+        {parts.map(([l, v, c]) => <div key={l}><i style={{ background: c }} /><span>{l}</span><b>{v}%</b></div>)}
       </div> : only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
         {parts.map(([l, v, c]) => {
           const [a, b] = fmtEnergyParts(v);
