@@ -136,6 +136,8 @@ function mapInverter(s, st) {
     model: s.model || '—',
     status: st && st.state !== 'not_reporting' ? 'online' : 'offline',
     late: !!st && st.state === 'late',
+    // after a reconnect, no upload yet while another inverter has one (0442, SOLAR-899): online, its figures old
+    waiting: !!st && st.state === 'waiting',
     soft: s.soft || '—',
     hmi: s.hmi || '—',
     gsn: s.gsn || '—',

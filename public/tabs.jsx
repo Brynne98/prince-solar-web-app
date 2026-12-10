@@ -1423,6 +1423,8 @@ export function equipmentState(snap, health, now, invT = {}) {
   // an inverter not reporting: no upload for 15 min, the server's word (SOLAR-705 R1)
   const quiet = invs.filter(inv => inv.status === 'offline');
   const allQuiet = quiet.length > 0 && quiet.length === invs.length;
+  // figures from before a reconnect too: no string or battery verdict from them (SOLAR-899)
+  const old = invs.filter(inv => inv.status === 'offline' || inv.waiting);
   // the plant's last reading is the header's, so every screen gives one time (SOLAR-600)
   const ps = plantStatus(snap, now);
   const lastAt = ps.last ? ps.last.getTime() : null;
@@ -1449,7 +1451,7 @@ export function equipmentState(snap, health, now, invT = {}) {
   // strings stopped right now, of the inverters still reporting: the alert step's (deadSince, SOLAR-805)
   const stopped = !health ? [] : (health.inverters || []).flatMap(hi => {
     const inv = invs.find(x => x.sn === hi.sn);
-    return !inv || quiet.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
+    return !inv || old.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
   });
   const stoppedWord = x => (invs.length > 1 ? invName(x.inv) + ', string ' : 'String ') + x.no + ' stopped at ' + x.at;
   stopped.forEach(x => issues.push({ title: stoppedWord(x), todo: 'Check its breaker or isolator.' }));
@@ -1459,7 +1461,7 @@ export function equipmentState(snap, health, now, invT = {}) {
     todo: x.kind === 'nothing' ? 'Check its breaker or isolator.' : 'Check for shade, dirt or a tripped breaker.' }));
   // Battery checks read only inverters still reporting; a stale reading proves nothing.
   const withBatt = invs.filter(i => i.numberOfBatteries > 0 || i.battSoc > 0);
-  const liveBatt = withBatt.filter(i => !quiet.includes(i));
+  const liveBatt = withBatt.filter(i => !old.includes(i));
   const battStale = hasBatt && withBatt.length > 0 && !liveBatt.length;
   const battAt = battStale ? Math.max(0, ...withBatt.map(i => i.readAt || 0)) || null : null;
   // the hottest pack read now and its word: the server's (SOLAR-794, SOLAR-802)
@@ -1890,7 +1892,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   useUpdates((w) => { if (w.wake || Date.now() - healthAt.current >= 600000) loadHealth(); });
   // its state names the inverters not reporting and night as the plant's answer did: asked again
   // when those change, so Panels never disagrees with the rest of the page (SOLAR-817)
-  const quietKey = Object.entries(plant?.state?.inverters || {}).filter(([, v]) => v.state === 'not_reporting').map(([sn]) => sn).sort().join()
+  const quietKey = Object.entries(plant?.state?.inverters || {}).filter(([, v]) => v.state === 'not_reporting' || v.state === 'waiting').map(([sn]) => sn).sort().join()
     + '|' + !!plant?.aggregate?.night;
   const quietSeen = React.useRef(quietKey);
   React.useEffect(() => { if (quietSeen.current !== quietKey) { quietSeen.current = quietKey; loadHealth(); } }, [quietKey]);
