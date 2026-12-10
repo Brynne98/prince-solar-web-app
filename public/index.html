@@ -940,6 +940,9 @@
 
   .chart-tip { position: absolute; pointer-events: none;
     border-radius: var(--r-md); padding: var(--sp-sm) var(--sp-md); min-width: 168px; white-space: nowrap; z-index: 5; }
+  /* phone Live graph: only the time, centred on the line (SOLAR-921) */
+  .chart-tip-time { min-width: 0; padding: var(--sp-3xs) var(--sp-sm); transform: translateX(-50%); }
+  .chart-tip-time .tip-time { margin: 0; }
   .tip-time { font: 600 var(--fs-xs) var(--display); color: var(--text); margin-bottom: var(--sp-sm); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .tip-row { display: flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-xs); margin: var(--sp-2xs) 0; }
   .tip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }

@@ -14,7 +14,7 @@
 // (and the page) creep larger on every interaction — so we never do that.
 import React from 'react';
 import { usePopover } from './app.jsx';
-import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtGridPower, fmtKwh, fmtPower, shiftDate } from './components.jsx';
+import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtKwh, fmtPower, shiftDate } from './components.jsx';
 import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
 export function useChartSize(heights) {
@@ -639,7 +639,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     if (!cur) return (loading || (isToday && !dayData)) ? <span style={{ visibility: 'hidden' }}>{k === 'soc' ? '00%' : '000 W'}</span> : null;
     if (k === 'soc') return cur.soc != null ? cur.soc + '%' : null;
     const v = cur[k];
-    // grid with no sign and no word: too narrow on a phone; the line, Power flow and the tip say which way (SOLAR-791)
+    // grid with no sign and no word: too narrow on a phone; the line and Power flow say which way (SOLAR-791)
     return v != null ? fmtPower(k === 'grid' ? Math.abs(v) : v) : null;
   };
 
@@ -786,6 +786,13 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     if (sel || drag || hover == null || !hasData) return null;  // range mode suppresses the point tooltip
     const p = pts[hover]; if (!p || p.pv == null) return null;
     const px = m.l + (hover / DAY_LAST) * innerW;
+    // A phone has no room for the box beside the line, so only the time sits on top of it: the
+    // chips above already show each hovered value (SOLAR-921)
+    if (mobile) return (
+      <div className="chart-tip chart-tip-time" style={{ left: Math.max(24, Math.min(width - 24, px)), top: m.t - 22 }}>
+        <div className="tip-time">{HM(p.t)}</div>
+      </div>
+    );
     // Sit beside the crosshair rather than in a far corner — on a wide screen the old
     // fixed corner meant reading a value a whole screen-width from the point it
     // described. Flips to the other side of the cursor near the right edge, and is
@@ -794,7 +801,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     const rows = [
       ['Solar', p.pv, C.pv, 'W'],
       ['Battery', p.batt, C.batt, 'W'], // + = the house is using it, − = charging
-      ['Grid', p.grid, C.grid, 'G'], // no sign, the word says which way (SOLAR-791)
+      ['Grid', p.grid == null ? null : Math.abs(p.grid), C.grid, 'W'], // no sign and no word, as the chips: the line says which way (SOLAR-921)
       ['Home', p.load, C.load, 'W'],
       ['Charge', p.soc, C.soc, '%'],
     ].filter((r, i) => has(['pv', 'batt', 'grid', 'load', 'soc'][i]));
@@ -804,7 +811,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
             marks them in the data if that ever wants surfacing again */}
         <div className="tip-time">{HM(p.t)}</div>
         {rows.map(([l, v, c, u]) => (
-          <TipRow key={l} color={c} label={l}>{u === 'W' ? fmtPower(v) : u === 'G' ? fmtGridPower(v) : v + ' ' + u}</TipRow>
+          <TipRow key={l} color={c} label={l}>{u === 'W' ? fmtPower(v) : v + ' ' + u}</TipRow>
         ))}
       </div>
     );
