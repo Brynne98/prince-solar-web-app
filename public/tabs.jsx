@@ -1928,7 +1928,8 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   // no problem found, but the plant isn't live: say what the header says, not that all is well (SOLAR-601)
   const late = n === 0 && (st.ps.status === 'delayed' || st.ps.status === 'offline');
   // a stopped login: said plainly in grey; the red and Reconnect are the strip's at the top (SOLAR-899)
-  const cut = !!snap.loginCut && n === 0;
+  // stays the heading even with an alert from its last figures; the alerts still list below
+  const cut = !!snap.loginCut;
   const head = cut ? 'Disconnected' : st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnecting' : late ? 'No new reading yet'
     : n === 0 ? 'Everything is working' : n === 1 ? '1 thing needs a look' : n + ' things need a look';
 
@@ -1942,7 +1943,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
       {/* the one place that says whether things are OK */}
       <section className="eq-status" aria-label="Status">
         {/* red, as the problem cards under it are (SOLAR-407) */}
-        <div className={'eq-head ' + (n ? 'bad' : cut || st.ps.waiting || st.ps.none ? 'wait' : late ? 'warn' : 'ok')}>{head}</div>
+        <div className={'eq-head ' + (cut ? 'wait' : n ? 'bad' : st.ps.waiting || st.ps.none ? 'wait' : late ? 'warn' : 'ok')}>{head}</div>
         {n === 0 && st.ps.none && <div className="eq-head-sub">Waiting for the first reading.</div>}
         {n === 0 && st.lastAt && <div className="eq-head-sub">{st.ps.waiting ? 'Waiting for the first reading. ' : ''}Last reading {fmtAgo(new Date(st.lastAt), now)}</div>}
       </section>
