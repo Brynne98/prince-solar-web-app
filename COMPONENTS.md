@@ -85,7 +85,7 @@ The per-minute reading of a login, for any host that runs the poller (SOLAR-656)
 
 | Name | Use it for |
 |---|---|
-| `SUNSYNK_CODES`, `sunsynkCode(code)` (`_shared/brands/sunsynk/codes.ts`) | Every SunSynk fault code (F01-F64): SunSynk's name, plain words, a safe owner check, and the manual pages it came from (SOLAR-863). The one list for the app, fault emails and help pages. |
+| `SUNSYNK_CODES`, `sunsynkCode(code, group?)` (`_shared/brands/sunsynk/codes.ts`) | Every SunSynk fault and warning code (F01-F87, W01-W32), with the meaning per model group (hv, lv3, max, lp) where a manual says something else: SunSynk's name, plain words, a safe owner check, and the manual pages it came from (SOLAR-863). The one list for the app, fault emails and help pages. |
 | `pollAccount(acc, jobs, ts)` | Read every inverter of a login's plants for one minute and save it (`poll_commit_v2`). `fetchInverter`, `readingRow`, `carryAllowed`, `canCarry`, `uploadNotDue`, `wantEndpoints`, `fetchInto`, `bankTodayTemps` are its steps. |
 | `readAccount(acc, jobs, ts, opts)` | The read half of `pollAccount`: the row to save (`CommitRow`, `poll_commit_v2`'s arguments) and `finish(committed)` for what follows the save. `opts.cached` takes inverters read for many logins at once; `opts.lead: false` leaves the list refresh and plant sync to another read of the login. |
 | `accountFailed(acc, jobs, e)`, `emailOutcome(result)` | A login whose read or save threw (marked, noted), and how a login's minute counts for `email_poll_step`. |

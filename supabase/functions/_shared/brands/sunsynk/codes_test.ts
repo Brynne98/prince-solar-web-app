@@ -5,8 +5,8 @@ import { SUNSYNK_CODES, SUNSYNK_MANUALS, sunsynkCode } from "./codes.ts";
 const pad = (n: number) => String(n).padStart(2, "0");
 const meanings = () => SUNSYNK_CODES.flatMap((c) => [{ ...c, at: c.code }, ...(c.other ?? []).map((o) => ({ ...o, at: `${c.code}/${o.group}` }))]);
 
-Deno.test("every code F01-F64, W01-W10, W31, W32 once, each meaning with a manual", () => {
-  const want = [...Array.from({ length: 64 }, (_, i) => `F${pad(i + 1)}`), ...Array.from({ length: 10 }, (_, i) => `W${pad(i + 1)}`), "W31", "W32"];
+Deno.test("every code F01-F87, W01-W10, W31, W32 once, each meaning with a manual", () => {
+  const want = [...Array.from({ length: 87 }, (_, i) => `F${pad(i + 1)}`), ...Array.from({ length: 10 }, (_, i) => `W${pad(i + 1)}`), "W31", "W32"];
   assertEquals(SUNSYNK_CODES.map((c) => c.code), want);
   for (const m of meanings()) {
     assert(m.name.trim() && m.says.trim(), m.at);
@@ -39,4 +39,21 @@ Deno.test("a model group gets its own meaning, others the usual one", () => {
   assertEquals(sunsynkCode("F60", "lp")?.name, "Smoke alarm");
   assertEquals(sunsynkCode("F60", "lp")?.code, "F60");
   assertEquals(sunsynkCode("F01", "hv")?.name, "DC_Inversed_Failure");
+  assertEquals(sunsynkCode("F07", "lv3")?.name, "DC_START_Failure");
+  assertEquals(sunsynkCode("F46", "lv3")?.name, "Backup Battery Fault");
+  assertEquals(sunsynkCode("F46", "hv")?.name, "AC_UV_UnderVolt_Fault");
+  assertEquals(sunsynkCode("F33", "max")?.name, "LOAD short circuit");
+  assertEquals(sunsynkCode("F33", "max")?.code, "F33");
+  assertEquals(sunsynkCode("F62", "hv")?.name, "DRMs0_stop");
+});
+
+Deno.test("codes above F64 are Maximus only, from its manual", () => {
+  const max = SUNSYNK_MANUALS.findIndex((u) => u.includes("Maximus"));
+  assert(max >= 0);
+  for (let n = 65; n <= 87; n++) {
+    const c = sunsynkCode(`F${n}`);
+    assert(c, `F${n} missing`);
+    assertEquals(c.src.every(([i]) => i === max), true, `F${n} has a source besides Maximus`);
+  }
+  assertEquals(sunsynkCode("F77")?.name, "GEN voltage abnormal");
 });
