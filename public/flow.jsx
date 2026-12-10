@@ -32,12 +32,10 @@ function flowAlpha(color, a) {
   return `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
 }
 
-// The share rows' lines, and the viewer's switch for them, kept on this device (SOLAR-891)
+// The share rows' tooltips (SOLAR-891)
 const FLOW_TIP = { sun: 'Where your solar power is going now.', home: "Where your home's power is coming from now." };
-const FLOW_TIPS_KEY = 'synsynk.flowTips';
-function flowTipsOn() { try { return localStorage.getItem(FLOW_TIPS_KEY) !== '0'; } catch (e) { return true; } }
 
-function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting }) {
+function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting, shares = true }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
   const C = COLORS, T = COLORS_TEXT;
@@ -89,7 +87,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
     pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow,
-      split: bar('sun'), tip: FLOW_TIP.sun,
+      split: shares && bar('sun'), tip: FLOW_TIP.sun,
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
@@ -107,7 +105,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
     home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow,
-      split: bar('home'), tip: FLOW_TIP.home,
+      split: shares && bar('home'), tip: FLOW_TIP.home,
       today: today(['Used', day?.load]) },
   };
   // A silent plant: each box shows a dash, with no state, share, charge (nor the battery
@@ -146,7 +144,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   // shares above the bar, so the bar sits on the box's bottom line like the battery's
   // its line on hover or tap, unless the viewer turned them off in Settings > Appearance (SOLAR-891)
   const splitFoot = (on, tip) => (
-    <Tip as="div" className="fbox-foot" text={flowTipsOn() ? tip : null}>
+    <Tip as="div" className="fbox-foot" text={tip}>
       {on.length > 0 && (
         <div className="fbox-split">
           {on.map(p => <span key={p[0]}><em>{p[0]}</em><b style={{ color: p[3] }}>{p[2]}%</b></span>)}
@@ -339,4 +337,4 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   );
 }
 
-export { PowerFlow, flowTipsOn, FLOW_TIPS_KEY };
+export { PowerFlow };

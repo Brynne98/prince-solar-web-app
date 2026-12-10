@@ -416,7 +416,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
               <FsEnterIcon /><span>Fullscreen</span>
             </button>
           }>POWER FLOW</SectionTitle>}
-          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null}
+          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} shares={snap.config?.showShares !== false} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null}
             pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime()) : null} />
         </Card>
       </div>
@@ -2595,6 +2595,8 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 // SOLAR-884: Settings' export rows (wording drafts, to control)
 const EXPORT_RATE = { title: 'Export rate', how: 'Paid per kWh sent to the grid.' };
 const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported, and Earned once a rate is set.' };
+// SOLAR-891: Live's Solar and Home share rows (where solar goes, where the home's power comes from)
+const SHOW_SHARES = { title: 'Show power shares', how: "Where solar goes and where the home's power comes from, on Live." };
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
@@ -2604,7 +2606,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const fromCfg = (c) => {
     const t = cfgFields(c);
     // SOLAR-884: the export rate opens empty at R0; the overview's Exported switch as saved
-    return { rate: t.rate, expRate: c?.tariff_export > 0 ? String(c.tariff_export) : '', showExp: !!c?.show_export,
+    return { rate: t.rate, expRate: c?.tariff_export > 0 ? String(c.tariff_export) : '', showExp: !!c?.show_export, shares: c?.show_shares !== false,
       grid: (c || {}).usesGrid !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
       pMode: t.groups ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
   };
@@ -2631,6 +2633,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     tariff_import: f.rate === '' ? 0 : n(f.rate),
     tariff_export: f.expRate === '' ? 0 : n(f.expRate),
     show_export: f.showExp,
+    show_shares: f.shares,
     battery_reserve_pct: f.res === '' ? (cfg.battery_reserve_pct ?? 20) : n(f.res),
     ...sumPatch('size', batt, f.bMode),
     ...sumPatch('panels', pan, f.pMode),
@@ -2644,7 +2647,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const battMoved = patch.battery_kwh !== (cfg.battery_kwh ?? null) || groupsOf(patch.battery_groups) !== groupsOf(cfg.battery_groups);
   const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch
     || patch.tariff_import !== (cfg.tariff_import ?? 0) || battMoved
-    || patch.tariff_export !== (cfg.tariff_export ?? 0) || patch.show_export !== !!cfg.show_export
+    || patch.tariff_export !== (cfg.tariff_export ?? 0) || patch.show_export !== !!cfg.show_export || patch.show_shares !== (cfg.show_shares !== false)
     || patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) || patch.system_kwp !== (cfg.system_kwp ?? null)
     || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups);
   // App holds the plant still while there are unsaved changes; a switch asked for meanwhile
@@ -2672,6 +2675,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate ' + moneySymbol() + patch.tariff_import.toFixed(2) + ' a unit');
     if (patch.tariff_export !== (cfg.tariff_export ?? 0)) said.push('export rate ' + moneySymbol() + patch.tariff_export.toFixed(2) + ' a unit');
     if (patch.show_export !== !!cfg.show_export) said.push(patch.show_export ? 'export shown' : 'export hidden');
+    const sharesMoved = patch.show_shares !== (cfg.show_shares !== false);
+    if (sharesMoved) said.push(patch.show_shares ? 'power shares shown' : 'power shares hidden');
     if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
     if (battMoved) said.push(patch.battery_kwh == null ? 'no battery size' : 'battery ' + num(patch.battery_kwh) + ' kWh');
@@ -2684,6 +2689,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     try { await savePlantConfig(plant.id, send); }
     catch (e) { toast('Couldn’t save. Try again.', { error: true }); setBusy(false); return; }
     setTried(false);
+    if (sharesMoved) window.track('flow_shares_changed', { on: patch.show_shares });
     // Saving… holds until the reload closes the bar, so the toast takes its place
     await Promise.resolve(onSaved && onSaved()).catch(() => {});
     toast(said.length ? 'Saved: ' + said.join(', ') + '.' : 'Saved.');
@@ -2708,6 +2714,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
         {row(STEPS.rate.title, STEPS.rate.how)}
         {row(EXPORT_RATE.title, EXPORT_RATE.how)}
         <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one" action={<Switch loading />} />
+        <SettingRow className="sset-row" label={SHOW_SHARES.title} note={SHOW_SHARES.how} actionClass="conn-actions sset-one" action={<Switch loading />} />
         {['grid', 'size', 'reserve', 'panels'].map(k => <React.Fragment key={k}>{row(STEPS[k].title, STEPS[k].how, k === 'size' || k === 'panels')}</React.Fragment>)}
       </SettingsSection>
     );
@@ -2733,6 +2740,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
           </>} />
         <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one"
           action={<Switch on={f.showExp} onChange={set('showExp')} label={SHOW_EXPORT.title} />} />
+        <SettingRow className="sset-row" label={SHOW_SHARES.title} note={SHOW_SHARES.how} actionClass="conn-actions sset-one"
+          action={<Switch on={f.shares} onChange={set('shares')} label={SHOW_SHARES.title} />} />
         <SettingRow className="sset-row" label={STEPS.grid.title} note={STEPS.grid.how} actionClass="conn-actions sset-one"
           action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />
         <SettingRow className="sset-row" label={STEPS.size.title} note={STEPS.size.how} actionClass="sset-sum"

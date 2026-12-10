@@ -16,7 +16,9 @@ begin
    where k not in ('tariff_import', 'battery_reserve_pct', 'battery_reserve_confirmed', 'battery_kwh',
                    'battery_groups', 'system_kwp', 'panel_groups', 'has_grid', 'grid_ask_at',
                    -- SOLAR-884: the export rate and the Exported tiles' switch
-                   'tariff_export', 'show_export');
+                   'tariff_export', 'show_export',
+                   -- SOLAR-891: Live's share rows switch
+                   'show_shares');
   if bad is not null then
     raise exception 'not a plant setting: %', bad using errcode = '22023';
   end if;

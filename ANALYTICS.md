@@ -79,6 +79,7 @@ Web (`public/*.jsx`):
 | `past_day_viewed` | A past day picked on a chart (once per page load) |
 | `wall_view_opened` | Full-screen power flow opened |
 | `theme_changed` | Theme picked |
+| `flow_shares_changed` | Power shares on Live switched on or off in Settings (`on`) |
 | `data_download_done` | CSV downloaded |
 | `plan_page_shown`, `offer_pick_done`, `checkout_opened`, `pay_review_done`, `upgrade_done` | Choosing and paying for a plan |
 | `downgrade_done`, `plan_change_undone`, `extra_plants_done`, `yearly_switch_done` | Plan changes (`downgrade_done`: `plan`, `drop`, `interval` (SOLAR-675); `yearly_switch_done`: `plan`, `interval`: the same plan, sent when yearly is paid (beside `upgrade_done`) or monthly is booked (SOLAR-761); `extra_plants_done` not sent since SOLAR-641) |
