@@ -63,6 +63,10 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     eq('... drawn as label and link only', [rows(cut), cut.props.sub.props.children], [['mini-label', 'mini-sub'], 'Add your rate to see this']);
     const wk = snapOf({ rate: 0, today: day }); wk.state.figures.week = null;
     eq('... no shimmer while the week loads', saved(wk, 'week').props.loading, false);
+    // no trend words in its (?) either: there is no figure to compare (Neon)
+    const tip = (el) => MiniStat(el.props).props.children[0].props.children.props.text;
+    const nt = snapOf({ rate: 0, today: day }); nt.state.figures.week.trend = { none: true, why: 'first-day' };
+    eq('... its (?) without trend words', tip(saved(nt, 'week')), saved(nt, 'week').props.info);
   }
   for (const [w, o] of [['a quiet plant', { status: 'offline' }], ['a paused plant', { status: 'paused' }], ['a refused login', { cut: true }]]) {
     eq(w + ': dashes, not 0', cards(turned(o)), dash);

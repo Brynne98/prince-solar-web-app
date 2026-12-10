@@ -469,8 +469,8 @@ const unitSplit = (v) => (Array.isArray(v) && v[1] ? <>{v[0]}<span className={'m
 // label and the sub alone, no figure or trend line (Saved with no rate)
 function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInvert, trendVs, trendDeltaFmt, trendNote, loading }) {
   const arrow = !loading && trend != null && !trend.none;
-  const note = !loading && trendNote;
   const bare = !loading && value == null && sub;
+  const note = !loading && !bare && trendNote;
   return (
     <Card className="mini-stat">
       <div className="mini-label">
