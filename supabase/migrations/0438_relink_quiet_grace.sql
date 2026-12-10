@@ -3,14 +3,20 @@
 -- the slave (it uploads every 5 min; last upload 10:55, from before the refusal), then "Inverter back"
 -- 3 s later. The plant's "reconnected" reason (private.readings_said_elsewhere) ends at the first
 -- reading. Now email_sweep's no-readings check (plant and inverter) leaves out a plant for 60 min
--- (plants.quiet's window) after the login that reads it came back. A gap that starts after the
+-- (plants.quiet's window) after the login that reads it (own or share) came back; plants.login_info
+-- (the owner's view of plants.logins) gains reconnected_at for that. A gap that starts after the
 -- reconnect can't reach 60 min inside that window, so only the refused time is muted; an inverter still
 -- quiet then alerts at reconnect + 60 min. No stale set, so no "back" either. Only the reading login
 -- counts: another login on the plant coming back mutes nothing. Send-time guards are unchanged.
--- Going back: email_sweep as 0415 left it.
+-- Going back: email_sweep as 0415 left it (the view's extra column can stay).
 
 begin;
 set local lock_timeout = '5s';
+
+create or replace view plants.login_info as
+  select id, account, user_id, brand, kind, username, status, linked_at, last_ok_at, last_error, last_try_at, last_try,
+         vendor_n, reconnected_at
+    from plants.logins;
 
 CREATE OR REPLACE FUNCTION public.email_sweep()
  RETURNS jsonb
@@ -169,11 +175,12 @@ begin
                order by x.plant, x.via_share, x.since, x.lane) k
         join plants.login_info a on a.id = k.lane
        where a.status = 'ok' and a.last_try = 'ok' and a.last_try_at > now() - interval '3 minutes'
-         -- SOLAR-902: nor for 60 min (plants.quiet's window) after the login that reads it came back.
-         -- The plant's "reconnected" ends at the first reading, but a slave inverter uploads every
-         -- 5 min, so its gap from the refused time read as quiet. A gap that starts after the
-         -- reconnect can't reach 60 min inside this window. While refused, the login isn't 'ok' here.
-         and a.id <> all (coalesce((select array_agg(lb.login) from plants.logins_back(now() - interval '60 minutes') lb), '{}'));
+         -- SOLAR-902: nor for 60 min (plants.quiet's window) after the login that reads it (own or
+         -- share) came back. The plant's "reconnected" ends at the first reading, but a slave inverter
+         -- uploads every 5 min, so its gap from the refused time read as quiet. A gap that starts
+         -- after the reconnect can't reach 60 min inside this window. While refused, the login isn't
+         -- 'ok' here.
+         and not coalesce(a.reconnected_at > now() - interval '60 minutes', false);
     end if;
     -- planned only then: the checks read the day parts of readings, and planning them costs (SOLAR-774).
     -- w.since is never over 3,900 s back: the fixed bound only keeps the older days out of the plan

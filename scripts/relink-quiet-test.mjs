@@ -78,11 +78,12 @@ try {
     sweep();
     check(`${shape}: another login on the plant back 2 min ago, reading login fine: one notice`, count('logger_stale') === 1, String(count('logger_stale')));
   }
-  // 10 Dec in order: refused, back 2 min ago, the slave's next upload lands and the step runs: no
-  // "quiet" and no "back" for the gap
+  // 10 Dec in order, one state throughout: refused, signed in again (the logins trigger stamps
+  // reconnected_at), the slave's next upload lands and the step runs: no "quiet" and no "back"
   state('inverter', 'needs_reconnect', null);
   sweep();
-  state('inverter', 'ok', 2);
+  must(`update plants.logins set status = 'ok', last_try_at = now() where username = 'relink902'`, 'sign in again');
+  check('the trigger stamped the reconnect', must(`select reconnected_at > now() - interval '1 minute' from plants.logins where username = 'relink902'`, 'stamp') === 't');
   sweep();
   const MIN = `(select max(new_ts) from private.plant_alert_state where plant_id = ${P}) + 60`;
   must(`insert into public.readings (plant_id, sn, ts, carried, device_time, status)
