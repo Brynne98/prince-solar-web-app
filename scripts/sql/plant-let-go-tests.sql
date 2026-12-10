@@ -193,6 +193,19 @@ select billing.delete_due() \g /dev/null
 call private.history_delete_run();
 select pg_temp.ok('A0 ... on again: settings gone', pg_temp.settings_gone('b0x'), pg_temp.left_of('b0x')::text);
 
+-- U every column holding a person's id goes with the person (a link to auth.users that deletes the
+-- row or clears the id), or is one we keep on purpose: a new one fails here until put on one side
+select pg_temp.ok('U every user id column goes with the person or is kept on purpose', count(*) = 0, string_agg(t, ', '))
+  from (select c.table_schema || '.' || c.table_name || '.' || c.column_name as t
+          from information_schema.columns c join pg_class k on k.relname = c.table_name and k.relnamespace = to_regnamespace(c.table_schema)
+         where c.table_schema in ('billing', 'history', 'msg', 'plants', 'private', 'public') and c.data_type = 'uuid'
+           and c.column_name ~ '(user|_by$)' and k.relkind in ('r', 'p') and not k.relispartition
+           and not exists (select 1 from pg_constraint x join pg_attribute a on a.attrelid = x.conrelid and a.attnum = any (x.conkey)
+                            where x.contype = 'f' and x.conrelid = k.oid and a.attname = c.column_name
+                              and x.confrelid in ('auth.users'::regclass, 'billing.accounts'::regclass)
+                              and x.confdeltype in ('c', 'n'))) x
+ where x.t not in ('msg.outbox.user_id',                 -- goes with its email_queue row, which goes with the person
+                   'billing.plan_links.created_by', 'billing.plan_links.cancelled_by');   -- staff who made or cancelled a link
 -- A1 account deleted: a chosen plant and a locked one, nobody else on them
 select pg_temp.mk('a1'), pg_temp.link('a1', '{a1x,a1y}'), pg_temp.choose('a1', '{a1x}');
 select pg_temp.fill('a1x'), pg_temp.fill('a1y', false);
@@ -207,6 +220,12 @@ insert into private.link_attempts (user_id) values (pg_temp.uid('a1'));
 insert into private.plan_link_misses (user_id) values (pg_temp.uid('a1'));
 insert into public.client_errors (user_id, message) values (pg_temp.uid('a1'), 'letgo749 error');
 insert into public.email_queue (user_id, to_email, kind, key) values (pg_temp.uid('a1'), 'a1@letgo749.test', 'welcome', 'letgo749-a1-welcome');
+insert into private.test_users (user_id) values (pg_temp.uid('a1'));
+-- a setting the person changed on a plant another account keeps (SOLAR-749, 10 Dec): the change stays, the id goes
+select pg_temp.mk('a1b');   -- linked with no stored token: A1 counts the tokens left
+select plants.link_login(pg_temp.acct('a1b'), 'sunsynk', 'letgo749-a1b', '[{"vendor_id": "letgo749-a1k", "name": "Zebra749 a1k"}]') \g /dev/null
+select pg_temp.choose('a1b', '{a1k}');
+insert into public.config_changes (plant_id, field, new_value, changed_by) values (pg_temp.pid('a1k'), 'tariff_import', '7.49', pg_temp.uid('a1'));
 select pg_temp.ok('A1 before: the account''s id is in 10 tables or more', (select count(*) >= 10 from jsonb_object_keys(pg_temp.scan(pg_temp.uid('a1')::text))),
   pg_temp.scan(pg_temp.uid('a1')::text)::text);
 create temp table t_a1 as select pg_temp.uid('a1') as uid, pg_temp.acct('a1') as acct;
@@ -250,6 +269,8 @@ select pg_temp.ok('A1 ... once it settles, the person''s id and email are in no 
 select pg_temp.ok('A1 ... its feedback and error text: feedback gone, the error kept without the person', pg_temp.scan('Zebra749 feedback') = '{}'
   and (select user_id is null from public.client_errors where message = 'letgo749 error'));
 delete from public.client_errors where message = 'letgo749 error';
+select pg_temp.ok('A1 ... the change on the plant another account keeps stays, without the person',
+  (select count(*) = 1 and bool_and(changed_by is null) from public.config_changes where plant_id = pg_temp.pid('a1k') and field = 'tariff_import' and new_value = '7.49'));
 select pg_temp.ok('A1 ... no token left',not exists (select 1 from vault.decrypted_secrets s where s.decrypted_secret = 'letgo749-refresh'));
 
 -- A2 the last login removed: a chosen plant and a locked one
