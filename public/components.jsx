@@ -63,7 +63,7 @@ const homeWord = (w, parts) => {
   if (!from.length) return null;
   if (from[0][1] >= 95) return 'All from ' + FROM_WORD[from[0][0]];
   if (from[0][1] > 50) return 'Mostly from ' + FROM_WORD[from[0][0]];
-  const names = from.filter(p => p[1] > 5).map(p => FROM_WORD[p[0]]);
+  const over = from.filter(p => p[1] > 5), names = (over.length ? over : from.slice(0, 1)).map(p => FROM_WORD[p[0]]);
   return 'From ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]);
 };
 const fmtGridPowerParts = (w) => fmtPowerParts(w == null ? w : Math.abs(w));

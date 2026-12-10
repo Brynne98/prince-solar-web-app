@@ -781,7 +781,7 @@
   .fbox-val .u { font-size: var(--fs-lg); font-weight: 500; margin-left: var(--sp-2xs); opacity: 0.85; }
   /* wraps: Home's "From the grid, solar and the battery" is two lines in a narrow box (SOLAR-904) */
   .fbox-state { font-size: var(--fs-sm); font-weight: 500; color: var(--muted); margin-top: var(--sp-sm); text-wrap: pretty; }
-  .fbox-state b { font: 600 var(--fs-sm) var(--display); color: var(--text); margin-left: var(--sp-2xs); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
+  .fbox-state b { font: 600 var(--fs-sm) var(--display); color: var(--text); margin-left: var(--sp-2xs); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* the foot sits on the box's bottom edge whatever is above it */
   .fbox-foot { margin-top: auto; padding-top: var(--sp-sm); }
   .fbox-today span { font: 500 var(--fs-2xs) var(--display); font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
@@ -819,6 +819,11 @@
   .pflow.narrow .fbox-today { padding: var(--sp-lg) var(--sp-lg) var(--sp-lg); }
   .pflow.narrow .fbox-val { font-size: var(--fs-2xl); }
   .pflow.narrow .fbox-val .u { font-size: var(--fs-md); }
+  /* a narrow box keeps the battery's three lines inside its 176 px: the phone's battery and type (SOLAR-904) */
+  .pflow.narrow .fbox-batt { gap: var(--sp-sm); }
+  .pflow.narrow .fbox-batt-icon div { width: 26px; height: 42px; }
+  .pflow.narrow .fbox-batt-pct { font-size: var(--fs-xl); }
+  .pflow.narrow .fbox-batt .fbox-state, .pflow.narrow .fbox-batt .fbox-state b { font-size: var(--fs-xs); }
   .pflow-lane { position: relative; }
   .pflow-lane svg { display: block; overflow: visible; }
   .pflow-inv-label { position: absolute; left: 0; right: 0; text-align: center; font: 700 var(--fs-2xs) var(--display); letter-spacing: 0.14em; color: var(--text); }
@@ -838,8 +843,8 @@
   .mflow .fbox-head { gap: var(--sp-sm); }
   .mflow .fbox-val { font-size: var(--fs-2xl); margin-top: var(--sp-sm); }
   .mflow .fbox-val .u { font-size: var(--fs-md); margin-left: var(--sp-2xs); }
-  .mflow .fbox-state { font-size: var(--fs-xs); margin-top: var(--sp-sm); white-space: normal; }
-  .mflow .fbox-state b { font-size: var(--fs-xs); margin-left: var(--sp-2xs); white-space: nowrap; }
+  .mflow .fbox-state { font-size: var(--fs-xs); margin-top: var(--sp-sm); }
+  .mflow .fbox-state b { font-size: var(--fs-xs); margin-left: var(--sp-2xs); }
   .mflow .fbox-batt { gap: var(--sp-sm); }
   /* on a phone the battery stands as tall as the % and the line under it, top to bottom (SOLAR-904) */
   .mflow .fbox-batt { align-items: stretch; }

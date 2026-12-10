@@ -2564,7 +2564,6 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 // SOLAR-884: Settings' export rows (wording drafts, to control)
 const EXPORT_RATE = { title: 'Export rate', how: 'Paid per kWh sent to the grid.' };
 const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported, and Earned once a rate is set.' };
-// SOLAR-891: Live's Solar and Home share rows (where solar goes, where the home's power comes from)
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
