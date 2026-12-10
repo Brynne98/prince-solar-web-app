@@ -864,7 +864,9 @@ function useShownDay(pick, today, refreshKey, rev, todaySplit) {
   if (ready) shownRef.current = ready;
   const view = ready || shownRef.current || { isToday: pick.isToday, date: pick.date, data: null };
   // data-today: old readings grey today's day and leave history in colour (SOLAR-386)
-  const dim = { 'aria-busy': !ready, 'data-today': view.isToday || undefined, style: { opacity: ready ? 1 : 0.45, transition: 'opacity var(--dur-fast) var(--ease-out)' } };
+  const mark = { 'aria-busy': !ready, 'data-today': view.isToday || undefined };
+  const fade = { opacity: ready ? 1 : 0.45, transition: 'opacity var(--dur-fast) var(--ease-out)' };
+  const dim = { ...mark, style: fade };
   const day = view.data;
   // Where it went for the day on screen, as the server rounds it (plants.day_shares, SOLAR-800):
   // today's with the plant's answer (todaySplit), a past day's with its reply. While a picked day
@@ -872,7 +874,7 @@ function useShownDay(pick, today, refreshKey, rev, todaySplit) {
   const isNow = view.isToday && view.date === pick.todayStr;
   const split = (isNow ? todaySplit : day && day.date === view.date ? day.split : null) || null;
   // a today held past the plant's midnight, while a picked day loads, is yesterday by name
-  return { view, dim, day, split, points: (day && day.points) || [], dayWord: isNow ? 'today' : dayText(view.date) };
+  return { view, dim, mark, fade, day, split, points: (day && day.points) || [], dayWord: isNow ? 'today' : dayText(view.date) };
 }
 
 // A day with nothing to draw, in words, or null. `approx` means no 5-minute readings (before
@@ -911,12 +913,13 @@ function scrollToDay(id) {
   card && card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
 }
 
-// On a phone, a day picked with ‹ › or the calendar brings the day's graph to the top, so the graph
-// and Where it went / came from under it fit one screen while the days are stepped through (SOLAR-916)
+// A day picked with ‹ › or the calendar brings the day's graph to the top (or as high as the page
+// goes), so the graph and Where it went / came from under it share a screen while the days are
+// stepped through; every width, as Brynne asked (SOLAR-916)
 const dayBarPick = (pick, id) => ({ ...pick, setDate: d => {
   if (d === pick.date) return; // the day already shown: nothing changes, nothing moves
   pick.setDate(d);
-  if (window.matchMedia('(max-width: 599px)').matches) scrollToDay(id);
+  scrollToDay(id);
 } });
 
 const titled = (title, word) => <>{title} · <span style={{ color: 'var(--text)' }}>{word}</span></>;
@@ -990,7 +993,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
 
   // ---- the day on the chart ----
   const pick = useDayPicker(earliest, plantToday); // the plant's date, as the totals and bars use
-  const { view, dim, day, split, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev, pf.today?.split);
+  const { view, dim, mark, fade, day, split, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev, pf.today?.split);
   // A past day with most of 06:00–18:00 missing and no solar in what is there is a logging gap
   const daytime = points.slice(72, 216);
   const gapDay = !view.isToday && daytime.length > 0 && !points.some(p => p.pv != null && p.pv > 20)
@@ -1045,10 +1048,13 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
       {/* Where it went beside the 30 days, under the day it describes (SOLAR-332): a hollow
           pie of the day's solar with each part's kWh beside it, in its own colour. */}
       <div className="solar-row">
-        <Card className="wiw" {...dim}>
+        {/* the card stays put while a day loads; only what is in it fades, as on the graph (SOLAR-917) */}
+        <Card className="wiw" {...mark}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.solar} /></SectionTitle>
-          {!day ? <WiwBodySkeleton />
-            : <SharePie parts={dests} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
+          <div className="wiw-body" style={fade}>
+            {!day ? <WiwBodySkeleton />
+              : <SharePie parts={dests} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
+          </div>
         </Card>
         <Card>
           <SectionTitle right={best && best.pv > 0 ? <>Best <b>{fmtKwh(best.pv)}</b> on {dayText(best.date)}</> : RIGHT_HOLD}>
@@ -1089,7 +1095,7 @@ function HomeTab({ snap, today, refreshKey }) {
   // ---- the day on the chart ----
   const daily = useFigDays(pf);
   const pick = useDayPicker(earliest, plantToday);
-  const { view, dim, day, split, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev, pf.today?.split);
+  const { view, dim, mark, fade, day, split, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev, pf.today?.split);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = peakOf(day);
 
@@ -1124,10 +1130,12 @@ function HomeTab({ snap, today, refreshKey }) {
       </Card>
 
       <div className="solar-row">
-        <Card className="wiw" {...dim}>
+        <Card className="wiw" {...mark}>
           <SectionTitle>{titled('WHERE IT CAME FROM', dayWord)}<InfoDot text={WIW_INFO.home} /></SectionTitle>
-          {!day ? <WiwBodySkeleton />
-            : <SharePie parts={srcs} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
+          <div className="wiw-body" style={fade}>
+            {!day ? <WiwBodySkeleton />
+              : <SharePie parts={srcs} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
+          </div>
         </Card>
         <Card>
           <SectionTitle right={most && most.load > 0 ? <>Most <b>{fmtKwh(most.load)}</b> on {dayText(most.date)}</> : RIGHT_HOLD}>
@@ -1199,7 +1207,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 
   // ---- the day on the chart: grid power signed, + bought and − exported ----
   const pick = useDayPicker(earliest, plantToday);
-  const { view, dim, day, split, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev, pf.today?.split);
+  const { view, dim, mark, fade, day, split, points, dayWord } = useShownDay(pick, today, refreshKey, snap.state.dayRev, pf.today?.split);
   const noReadings = dayProblem(view, day, points, silent);
   const peak = importPeak(day);
   // grid-down runs for the day: the server's minutes (api_grid_today, SOLAR-705 G2), as
@@ -1271,13 +1279,15 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
       </Card>
 
       <div className="solar-row">
-        <Card className="wiw" {...dim}>
+        <Card className="wiw" {...mark}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.grid} /></SectionTitle>
-          {!day ? <WiwBodySkeleton />
-            : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
-          {day && !day.failed && sentOut >= 0.05 && (
-            <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
-          )}
+          <div className="wiw-body" style={fade}>
+            {!day ? <WiwBodySkeleton />
+              : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
+            {day && !day.failed && sentOut >= 0.05 && (
+              <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
+            )}
+          </div>
         </Card>
         <Card>
           <SectionTitle right={most && most.imp > 0 ? <>Most <b>{fmtKwh(most.imp)}</b> on {dayText(most.date)}</> : RIGHT_HOLD}>

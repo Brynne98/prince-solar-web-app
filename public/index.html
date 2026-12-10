@@ -982,7 +982,8 @@
   .tip-hint { font-size: var(--fs-sm); color: var(--dim); margin-top: var(--sp-xs); }
   /* Where it went, beside the 30 days (SOLAR-332): a hollow pie with the day's sum in its
      middle and each part's kWh beside it. The card stretches to the row; the pie sits centred. */
-  .solar-tab .wiw { display: flex; flex-direction: column; }
+  .solar-tab .wiw, .wiw-body { display: flex; flex-direction: column; }
+  .wiw-body { flex: 1; }
   .solar-tab .wiw .section-title { flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--sp-2xs) var(--sp-md); margin-bottom: var(--sp-lg); }
   /* the figures drop under the pie when the card is too narrow for both side by side */
   .pie-wrap { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--sp-2xl); }
