@@ -53,8 +53,17 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   eq('... the week keeps last night\'s', cards(turned(), 'week').Made, '101.7kWh');
   eq('... Delayed too', cards(turned({ status: 'delayed' })), zero);
   // no rate: the server sends no Saved (plants.day_ratios); the card has no figure, only its
-  // "Set your rate" line, so it stays short (SOLAR-807, SOLAR-911)
+  // "Add your rate" line, so it stays short (SOLAR-807, SOLAR-911)
   eq('... no rate: Saved has no figure', cards(turned({ rate: 0 })).Saved, 'null');
+  {
+    // drawn: label and the "Add your rate" link only, no figure or trend row, not even while a period loads
+    const saved = (s, period) => draw(LiveTab, s, period).find(e => e.type === MiniStat && e.props.label === 'Saved');
+    const rows = (el) => [].concat(MiniStat(el.props).props.children).filter(Boolean).map(c => c.props.className);
+    const cut = saved(turned({ rate: 0 }));
+    eq('... drawn as label and link only', [rows(cut), cut.props.sub.props.children], [['mini-label', 'mini-sub'], 'Add your rate to see this']);
+    const wk = snapOf({ rate: 0, today: day }); wk.state.figures.week = null;
+    eq('... no shimmer while the week loads', saved(wk, 'week').props.loading, false);
+  }
   for (const [w, o] of [['a quiet plant', { status: 'offline' }], ['a paused plant', { status: 'paused' }], ['a refused login', { cut: true }]]) {
     eq(w + ': dashes, not 0', cards(turned(o)), dash);
   }

@@ -90,12 +90,13 @@ function skelVal(w) {
 }
 
 // cfg: the plant's saved settings from api_me, so the row holds the cards LiveTab will draw
-const RATE_ASK = 'Set your rate'; // Saved's line with no rate set, in place of its figure, also in its skeleton
+const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, in place of its figure, also in its skeleton
 function LiveSkeleton({ cfg }) {
   // the server's (api_me, SOLAR-804)
   const grid = cfg?.usesGrid !== false;
   const exp = !!cfg?.exports;
-  const rateSet = cfg ? cfg.tariff_import > 0 || cfg.tariff_export > 0
+  // Saved needs the import rate; an export rate alone still asks for it (SOLAR-911)
+  const rateSet = cfg ? cfg.tariff_import > 0
     : (() => { try { return localStorage.getItem('synsynk.rateSet') !== '0'; } catch (e) { return true; } })();
   return (
     <div className="live-grid">
@@ -111,7 +112,7 @@ function LiveSkeleton({ cfg }) {
           <MiniStat loading label="Made" info={OV_INFO.made} />
           <MiniStat loading label="Home" info={OV_INFO.home} />
           {grid && <MiniStat loading label="Imported" info={OV_INFO.imp} />}
-          {/* no rate: the live card's "Set your rate" line alone, so the row lands at its height (SOLAR-429) */}
+          {/* no rate: the live card's "Add your rate" line alone, so the row lands at its height (SOLAR-429) */}
           <MiniStat loading={rateSet} label="Saved" info={OV_INFO.saved}
             sub={rateSet ? undefined : <button type="button" className="mini-link" disabled>{RATE_ASK}</button>} />
           {exp && <MiniStat loading label="Exported" info={OV_INFO.exp} />}
@@ -317,7 +318,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const rate = snap.config?.tariffImport ?? 0;
   const rateExp = snap.config?.tariffExport ?? 0;
   // remembered for the skeleton, which draws before the plant's settings arrive
-  React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 || rateExp > 0 ? '1' : '0'); } catch (e) {} }, [rate, rateExp]);
+  React.useEffect(() => { try { localStorage.setItem('synsynk.rateSet', rate > 0 ? '1' : '0'); } catch (e) {} }, [rate]);
   // stored import even when the grid is off now: a period still holds the times it was on (SOLAR-418);
   // today on a plant with no grid reads 0 (D3, the server's: plants.now_build, SOLAR-799)
   const pPv = fig?.pv ?? null, pLoad = fig?.load ?? null, pImp = fig?.imp ?? null, pExp = fig?.exp ?? null;
@@ -364,7 +365,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
         info={OV_INFO.imp} />;
   const expT = <MiniStat key="exp" loading={pending} label="Exported" value={fmtEnergyParts(pExp, fig?.unit)} color={CC.grid}
         trend={tExp} trendVs={cmpVs} trendNote={nExp} info={OV_INFO.exp} />;
-  const savedT = <MiniStat key="saved" loading={pending} label="Saved" color="var(--money)"
+  const savedT = <MiniStat key="saved" loading={pending && rate > 0} label="Saved" color="var(--money)"
         value={rate > 0 ? fmtMoneySmart(pSaved) : null}
         trend={tSaved} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nSaved}
         // no rate yet: no figure, only the line that opens Settings on Tariff, so the card stays short
