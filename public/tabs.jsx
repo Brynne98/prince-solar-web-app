@@ -1437,8 +1437,8 @@ export function equipmentState(snap, health, now, invT = {}) {
   // The whole plant gone quiet is one problem, not one per inverter. With the grid down at
   // the last reading the router has likely lost power too, so that comes first.
   // a stopped login is the cause, not the inverters (SOLAR-602); a fresh reconnect is waiting for its first reading (SOLAR-606)
-  if (snap.loginCut) issues.push({ title: 'SunSynk disconnected', since: since(lastAt), todo: 'Reconnect to restart readings.' });
-  else if (ps.waiting) {}
+  // the strip at the top says it, with Reconnect: no second card here (SOLAR-899)
+  if (snap.loginCut || ps.waiting) {}
   else if (allQuiet) {
     const check = invs.length === 1 ? 'check the inverter is on and its Wi-Fi dongle shows a light.' : 'check the inverters are on and each Wi-Fi dongle shows a light.';
     issues.push({ title: 'Nothing is reporting', since: since(lastAt),
@@ -1927,7 +1927,9 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const n = issues.length;
   // no problem found, but the plant isn't live: say what the header says, not that all is well (SOLAR-601)
   const late = n === 0 && (st.ps.status === 'delayed' || st.ps.status === 'offline');
-  const head = st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnecting' : late ? 'No new reading yet'
+  // a stopped login: said plainly in grey; the red and Reconnect are the strip's at the top (SOLAR-899)
+  const cut = !!snap.loginCut && n === 0;
+  const head = cut ? 'Disconnected' : st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnecting' : late ? 'No new reading yet'
     : n === 0 ? 'Everything is working' : n === 1 ? '1 thing needs a look' : n + ' things need a look';
 
   return (
@@ -1940,7 +1942,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
       {/* the one place that says whether things are OK */}
       <section className="eq-status" aria-label="Status">
         {/* red, as the problem cards under it are (SOLAR-407) */}
-        <div className={'eq-head ' + (n ? 'bad' : st.ps.waiting || st.ps.none ? 'wait' : late ? 'warn' : 'ok')}>{head}</div>
+        <div className={'eq-head ' + (n ? 'bad' : cut || st.ps.waiting || st.ps.none ? 'wait' : late ? 'warn' : 'ok')}>{head}</div>
         {n === 0 && st.ps.none && <div className="eq-head-sub">Waiting for the first reading.</div>}
         {n === 0 && st.lastAt && <div className="eq-head-sub">{st.ps.waiting ? 'Waiting for the first reading. ' : ''}Last reading {fmtAgo(new Date(st.lastAt), now)}</div>}
       </section>
@@ -3299,10 +3301,9 @@ function SettingsArea({ page, onPage, me, plantId, onPlantConfigSaved, links, fl
   // With no plan nothing is read, so none.
   const onPlants = acct?.state === 'ended' ? [] : plants.filter(p => !p.paused).map(p => ({ id: Number(p.plant_id), name: p.plant_name,
     tz: (me?.plants || []).find(m => m.id === Number(p.plant_id))?.config?.timezone || null }));
-  // A dead login marks Plants, as a failed payment marks Billing.
-  const relink = live.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
-  // a payment the bank is still answering needs nothing from the owner: no dot
-  const dot = { billing: (acct?.state === 'past_due' && acct.past_due_reason !== 'checking') || !!acct?.must_choose, plants: relink };
+  // a payment the bank is still answering needs nothing from the owner: no dot. A dead login has
+  // none either: the login's own row in Plants is red (SOLAR-899)
+  const dot = { billing: (acct?.state === 'past_due' && acct.past_due_reason !== 'checking') || !!acct?.must_choose };
   const shown = page === 'prefs' ? 'account' : page === 'plans' ? planFrom : page;
   const plans = (from) => { setPlanFrom(from); onPage('plans'); };
   return (
@@ -3314,7 +3315,7 @@ function SettingsArea({ page, onPage, me, plantId, onPlantConfigSaved, links, fl
           <div className="set-nav-list">{SETTINGS_NAV.map(([id, label, note]) => (
             <button key={id} type="button" aria-current={shown === id ? 'page' : undefined} onClick={() => onPage(id)}>
               <span className="set-nav-text"><span>{label}</span><small className="set-nav-note">{note}</small></span>
-              {dot[id] && <span className="dot" aria-label={id === 'billing' ? AT.accountAlert(acct, false) || 'Choose plants' : 'Reconnect a login'} />}
+              {dot[id] && <span className="dot" aria-label={AT.accountAlert(acct, false) || 'Choose plants'} />}
               <Icon id="next" className="set-chev" />
             </button>
           ))}</div>

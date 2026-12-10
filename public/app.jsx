@@ -264,7 +264,8 @@ export function StatusPill({ id }) {
   // loading history: said in words, so the % is not read as the battery's; a problem's word wins
   const loading = p != null && (s.status === 'live' || s.status === 'loading');
   return (
-    <span className={'pm-state status-' + (loading ? 'loading' : s.tone)}>
+    // a stopped login reads grey here: the red is the header's and the strip's (SOLAR-899)
+    <span className={'pm-state status-' + (loading || a.reason === 'login_refused' ? 'loading' : s.tone)}>
       {loading ? <><span className="sync-arc" aria-hidden="true" />Loading history<span className="mono pm-pct">{Math.round(100 * p)}%</span></> : s.word}
       {/* the last reading's time only when it is old (SOLAR-558) */}
       {s.status === 'delayed' && s.old && s.last && <span className="mono pm-pct">{fmtTime(s.last, a.tz || (mine ? plantNow.tz : null))}</span>}
@@ -1844,8 +1845,8 @@ function App({ links }) {
   const multi = (me?.plants || []).filter(p => !p.view).length > 1;
   const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpen={loadNotifs} onSeen={readNotifs}
                          onSettings={() => openSettings('notifications')} />;
-  const loginDead = links.accounts.some(a => a.status === 'needs_reconnect' && a.kind !== 'share');
-  const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, loginDead), onSettings: () => go('prefs'), active: isSettings(tab) };
+  // a dead login is said in red once, at the top with its Reconnect: no account dot too (SOLAR-899)
+  const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, false), onSettings: () => go('prefs'), active: isSettings(tab) };
   const plantMenu = <PlantMenu me={me} plantId={plantId} onPlant={switchPlant} fallback={snap?.plant?.name}
                                accounts={links.accounts} onStopped={() => openSettings('connection')} onManage={() => openSettings('connection')}
                                deleting={(acct?.plants || []).filter(p => p.deleting).map(p => p.plant)} />;
