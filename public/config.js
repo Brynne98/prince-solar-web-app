@@ -84,9 +84,9 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // The app is the page with #root (config.js runs after it is parsed); any other page is the website.
   var app = false, source = null;
   // The app reads the store each time: another tab may have claimed or dropped it since.
-  var load = function () { try { return JSON.parse((app ? localStorage : sessionStorage).getItem(SOURCE) || 'null'); } catch (e) { return null; } };
-  var save = function (s) { try { if (s) localStorage.setItem(SOURCE, JSON.stringify(s)); else localStorage.removeItem(SOURCE); } catch (e) {} };
-  var me = function () { try { return JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) { return null; } };
+  var readSource = function () { try { return JSON.parse((app ? localStorage : sessionStorage).getItem(SOURCE) || 'null'); } catch (e) { return null; } };
+  var saveSource = function (s) { try { if (s) localStorage.setItem(SOURCE, JSON.stringify(s)); else localStorage.removeItem(SOURCE); } catch (e) {} };
+  var myId = function () { try { return JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) { return null; } };
   try {
     app = !!document.getElementById('root');
     var q = new URLSearchParams(location.search), got = {};
@@ -96,13 +96,13 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
       var v = q.get(k);
       if (v && v.indexOf('@') < 0 && (k !== 'aid' || /^[0-9a-f-]{36}$/.test(v))) got[k] = v.slice(0, 100);
     });
-    source = load();
+    source = readSource();
     if (!source && !app) {
       var from = document.referrer ? new URL(document.referrer).hostname : '';
       source = Object.assign(got, { land: location.pathname, aid: crypto.randomUUID() },
         from && !/(^|\.)princesolarhub\.co(m|\.za)$/.test(from) ? { ref: from } : {});
       sessionStorage.setItem(SOURCE, JSON.stringify(source));
-    } else if (app && !uid && Object.keys(got).length) save(source = got);   // signed out: the newest arrival wins
+    } else if (app && !uid && Object.keys(got).length) saveSource(source = got);   // signed out: the newest arrival wins
     if (app && CARRY.some(function (k) { return q.has(k); })) {   // read: the address drops them, so a copied link doesn't carry them on
       var u = new URL(location.href);
       CARRY.forEach(function (k) { u.searchParams.delete(k); });
@@ -116,9 +116,9 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // Sign-up (claim = the new user id) makes the source that user's; a payment gets it only
   // for that same user, so a second account on this browser never takes the first one's.
   window.signupSource = function (claim) {
-    var s = app && load(), who = claim || me();
+    var s = app && readSource(), who = claim || myId();
     if (!s || !who || (s.user ? s.user !== who : !claim)) return {};
-    if (claim && !s.user) { s.user = claim; save(s); }
+    if (claim && !s.user) { s.user = claim; saveSource(s); }
     var o = { landing_page: s.land || null, referrer_domain: s.ref || null }, first = {};
     TAGS.forEach(function (k) { o[k] = s[k] || null; });
     for (var k in o) first['first_' + k] = o[k];
@@ -127,8 +127,8 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // After the first payment: drops this user's source. unclaimed: after a sign-in that wasn't
   // a sign-up, drops a source nobody claimed, so the next new account can't take it.
   window.dropSignupSource = function (unclaimed) {
-    var s = app && load();
-    if (s && (unclaimed ? !s.user : s.user === me())) save(null);
+    var s = app && readSource();
+    if (s && (unclaimed ? !s.user : s.user === myId())) saveSource(null);
   };
   var start = function () {
     var p = window.posthog;
@@ -181,8 +181,8 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   };
   window.identifyUser = function (id) {
     // that anonymous id now belongs to this user: a later visitor on this device gets a new one
-    var s = id && app && load();
-    if (s && s.aid) { delete s.aid; save(s); }
+    var s = id && app && readSource();
+    if (s && s.aid) { delete s.aid; saveSource(s); }
     send(function (p) { if (!id) p.reset(); else if (id !== p.get_distinct_id()) p.identify(id); });
   };
   // A crash in someone's browser is otherwise invisible. Each message once per page
