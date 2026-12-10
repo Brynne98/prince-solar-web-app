@@ -484,7 +484,7 @@ disputes never arrive. Left for launch, in this order (SOLAR-756), each on Brynn
    `supabase db query --linked -f scripts/sql/go-live-tester-cleanup.sql`.
    That is the dry run: it lists each account. The top of the file says how to run it for real (SOLAR-750).
    It refuses while a test account's plan runs (+test2's cancelled plan ends 10 Dec 2026).
-3. Sign-in redirect list (Dashboard → Authentication → URL Configuration → Redirect URLs): keep only
+3. DONE 10 Dec 2026 (SOLAR-756). Sign-in redirect list (Dashboard → Authentication → URL Configuration → Redirect URLs): keep only
    `https://app.princesolarhub.co.za/**` and `https://admin.princesolarhub.co.za/**`. Take off
    `http://localhost:3003/**`, `https://app.princesolarhub.com/**` and `https://admin.princesolarhub.com/**`
    (.com 301s to .co.za since SOLAR-190). Site URL stays `https://app.princesolarhub.co.za`.
