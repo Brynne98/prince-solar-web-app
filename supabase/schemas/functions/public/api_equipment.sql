@@ -193,11 +193,12 @@ begin
   bk as (select bi.reading, b.no, b.soc, b.t from bi cross join lateral (values (1, bi.soc, bi.t), (2, bi.soc2, bi.t2)) b(no, soc, t)
           where b.no = 1 or bi.has2),
   -- a shared pack's rows under the inverter that reads its sensor (the slaves read -100); one whose
-  -- answer came back empty this minute is likely it; else the first
+  -- answer came back empty this minute is likely it; else the first. Picked among the inverters
+  -- reading now: a stopped one's old row does not win it (SOLAR-926); none reading, among all
   pk as (
     select bi.* from bi, sh where not sh.shared
     union all
-    (select bi.* from bi, sh where sh.shared order by bi.t is null, bi.t is null and bi.soc is not null, bi.ord, bi.sn limit 1)
+    (select bi.* from bi, sh where sh.shared order by not bi.reading, bi.t is null, bi.t is null and bi.soc is not null, bi.ord, bi.sn limit 1)
   ),
   -- the hottest pack read now (SOLAR-794's word), a second bank's too
   -- (each bank only with its own charge read)

@@ -236,6 +236,21 @@ begin
   perform pg_temp.eq('SOLAR-899 ... nor hot from its old row', (b->>'temp')::numeric || ' ' || (b->>'tempWord'), '30 ' || plants.batt_temp_word(30));
   update plants.now set answer = jsonb_set(answer, '{inverters,S555,state}', '"on_time"') where plant = p;
   perform pg_temp.eq('SOLAR-899 ... reporting again: judged', (public.api_equipment(p)->'battery'->>'temp')::numeric, 70::numeric);
+  -- SOLAR-926: a shared pack; the master reads -100 now, the slave's old row has a temperature but it
+  -- is waiting since a reconnect: the pack's rows go under the master, the size stays as it was
+  update public.plant_config set battery_banks = 'shared' where plant_id = p;
+  update public.readings set batt_temp_c = -100 where plant_id = p and sn = 'M555';
+  b := public.api_equipment(p)->'battery';
+  perform pg_temp.eq('SOLAR-926 shared pack, both reading: under the slave that reads the sensor', b->'packSns', '["S555"]'::jsonb);
+  update plants.now set answer = jsonb_set(answer, '{inverters,S555,state}', '"waiting"') where plant = p;
+  perform pg_temp.eq('SOLAR-926 the slave waiting: its old row does not win the pick',
+    (public.api_equipment(p)->'battery') - 'temp' - 'tempWord' - 'sensorOff', (b - 'temp' - 'tempWord' - 'sensorOff') || '{"packSns": ["M555"]}'::jsonb);
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"not_reporting"') where plant = p;
+  perform pg_temp.eq('SOLAR-926 none reading: the last known pick and size',
+    (public.api_equipment(p)->'battery') - 'temp' - 'tempWord' - 'sensorOff', b - 'temp' - 'tempWord' - 'sensorOff');
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"on_time"') where plant = p;
+  update plants.now set answer = jsonb_set(answer, '{inverters,S555,state}', '"on_time"') where plant = p;
+  update public.plant_config set battery_banks = 'per-inverter' where plant_id = p;
 end $$;
 
 -- the window lookup for an inverter silent since yesterday, timed: under 5 ms is the aim,
