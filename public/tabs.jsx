@@ -2633,12 +2633,13 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     tariff_import: f.rate === '' ? 0 : n(f.rate),
     tariff_export: f.expRate === '' ? 0 : n(f.expRate),
     show_export: f.showExp,
-    show_shares: f.shares,
     battery_reserve_pct: f.res === '' ? (cfg.battery_reserve_pct ?? 20) : n(f.res),
     ...sumPatch('size', batt, f.bMode),
     ...sumPatch('panels', pan, f.pMode),
     // only a change is the owner's answer; untouched, the 24 h rule keeps deciding (G3)
     ...(f.grid !== (cfg.usesGrid !== false) ? { has_grid: f.grid } : {}),
+    // sent only when switched, so a save from another open tab leaves it as it is (SOLAR-891)
+    ...(f.shares !== (cfg.show_shares !== false) ? { show_shares: f.shares } : {}),
   };
   const bad = { rate: !rateOk, expRate: !expRateOk, res: !resOk, batt: !batt.ok, pan: !pan.ok };
   // Numbers are compared as numbers, not as typed: 12.60 over a stored 12.6 is not a change.
@@ -2647,7 +2648,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const battMoved = patch.battery_kwh !== (cfg.battery_kwh ?? null) || groupsOf(patch.battery_groups) !== groupsOf(cfg.battery_groups);
   const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch
     || patch.tariff_import !== (cfg.tariff_import ?? 0) || battMoved
-    || patch.tariff_export !== (cfg.tariff_export ?? 0) || patch.show_export !== !!cfg.show_export || patch.show_shares !== (cfg.show_shares !== false)
+    || patch.tariff_export !== (cfg.tariff_export ?? 0) || patch.show_export !== !!cfg.show_export || 'show_shares' in patch
     || patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) || patch.system_kwp !== (cfg.system_kwp ?? null)
     || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups);
   // App holds the plant still while there are unsaved changes; a switch asked for meanwhile
@@ -2675,7 +2676,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate ' + moneySymbol() + patch.tariff_import.toFixed(2) + ' a unit');
     if (patch.tariff_export !== (cfg.tariff_export ?? 0)) said.push('export rate ' + moneySymbol() + patch.tariff_export.toFixed(2) + ' a unit');
     if (patch.show_export !== !!cfg.show_export) said.push(patch.show_export ? 'export shown' : 'export hidden');
-    const sharesMoved = patch.show_shares !== (cfg.show_shares !== false);
+    const sharesMoved = 'show_shares' in patch;
     if (sharesMoved) said.push(patch.show_shares ? 'power shares shown' : 'power shares hidden');
     if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');

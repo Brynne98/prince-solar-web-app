@@ -2,6 +2,8 @@
 -- home's power comes from), per plant, on by default; set through api_plant_settings_set and sent
 -- in api_overview's config.
 begin;
+-- the column add takes a full lock: give up rather than queue Live reads behind a long transaction
+set local lock_timeout = '10s';
 
 alter table public.plant_config add column show_shares boolean not null default true;
 -- the view is select *, fixed at its making: made again to carry the new column
