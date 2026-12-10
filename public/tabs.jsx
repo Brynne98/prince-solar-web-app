@@ -2420,15 +2420,16 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const [mode, setMode] = useState(() => (addAsked() ? 'add' : null));
   React.useEffect(() => { if (mode === 'add') takeAddAsk(); }, []);
   const live = accounts.filter(a => a.status !== 'disabled');
-  // Reconnect asked (email or header, SOLAR-893): the stopped login of the plant on screen (else the
-  // first stopped one) opens its form, once the logins are in
+  // Reconnect asked (email or header, SOLAR-893): the plant on screen's stopped login opens its form,
+  // once the logins are in; a login that works again opens nothing. The header asks again while here.
   const ds = usePlantStore();
+  const [asks, setAsks] = useState(0);
+  React.useEffect(() => { const on = () => setAsks(n => n + 1); window.addEventListener('ps-reconnect', on); return () => window.removeEventListener('ps-reconnect', on); }, []);
+  const mine = live.find(a => (a.plants || []).some(p => String(p.plant_id) === String(ds.plant)) && a.kind !== 'share');
   React.useEffect(() => {
-    if (!live.length || ds.plant == null) return;
-    const stopped = live.filter(a => a.status === 'needs_reconnect' && a.kind !== 'share');
-    const dead = stopped.find(a => (a.plants || []).some(p => String(p.plant_id) === String(ds.plant))) || stopped[0];
-    if (reconnectAsked() && dead) setMode(dead.account_id);
-  }, [live.length, ds.plant]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!live.length || ds.plant == null || !reconnectAsked()) return;
+    if (mine?.status === 'needs_reconnect') setMode(mine.account_id); else reconnectDone();
+  }, [live.length, ds.plant, mine?.status, asks]); // eslint-disable-line react-hooks/exhaustive-deps
   // A failed read with nothing listed says nothing about the logins; "No login connected"
   // would be a guess. Try again re-reads.
   const unread = !!error && !live.length;

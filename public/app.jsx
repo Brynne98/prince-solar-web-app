@@ -1399,13 +1399,17 @@ function Setup({ links, acct }) {
   const connect = () => { if (isSettings(tab)) setTab('live'); setConnecting(true); };
   useEscape(connecting, () => setConnecting(false));
   // An email's Add your plant (?add=plant, link.jsx): the form, as the card's button opens it.
-  // Reconnect only when this screen is the relink one: a passing Setup must not use up the ask
-  useEffect(() => { if (takeAddAsk()) connect(); else if (relink && reconnectAsked()) { reconnectDone(); connect(); } }, []);
+  useEffect(() => { if (takeAddAsk()) connect(); }, []);
   // An email's ?section= opens its Settings page here too, as in App; Plant settings waits for a plant.
   useEffect(() => {
     const url = new URL(location.href), section = URL_SECTION[url.searchParams.get('section')];
+    // Reconnect (SOLAR-893) on the relink screen: its own form, and the section must not move the page
+    // from under it. Only on that screen, so a passing Setup does not use up the ask.
+    const reconnect = relink && reconnectAsked();
+    if (reconnect) { reconnectDone(); connect(); }
     if (!url.searchParams.has('section')) return;
     url.searchParams.delete('section'); history.replaceState(history.state, '', url);
+    if (reconnect) return;
     if (section && SECTION_PAGE[section] !== 'system') { setFlash(section); writeTab(SECTION_PAGE[section], null, true); setTab(SECTION_PAGE[section]); }
   }, []);
   useEffect(() => { window.track('screen_viewed', { stage: 'setup', screen: connecting ? 'connect' : tab }); }, [tab, connecting]);

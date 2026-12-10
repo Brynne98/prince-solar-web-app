@@ -632,7 +632,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   // silent plant's today shows a dash, as Power flow does: its last watts aren't now (SOLAR-893).
   const cur = (hover != null && pts[hover] && pts[hover].pv != null) ? pts[hover] : (real.length ? real[real.length - 1] : null);
   const chipVal = (k) => {
-    if (silent && isToday && hover == null) return '—';
+    if (silent && isToday && cur !== pts[hover]) return '—'; // the last reading isn't now; a hovered one is
     // still fetching: keep the value slot so the chips (and the row wrap) hold their size
     // at a typical reading's width, unseen: on a phone the chips wrap by their width (SOLAR-221)
     if (!cur) return (loading || (isToday && !dayData)) ? <span style={{ visibility: 'hidden' }}>{k === 'soc' ? '00%' : '000 W'}</span> : null;

@@ -76,10 +76,10 @@ export const dropFromAddress = (keys, hash = false) => {
 export const resetAsked = () => resetPending;
 export const takeResetAsk = () => { const r = resetPending; resetPending = false; return r; };
 
-// An email's link to a page (SOLAR-473): ?tab, ?section, ?plant, ?pay, ?add. Signing in with
+// An email's link to a page (SOLAR-473): ?tab, ?section, ?plant, ?pay, ?add, ?reconnect (SOLAR-893). Signing in with
 // Google or an emailed link comes back to the bare address, so the link is kept a day and
 // put back in the address once signed in, once; the pages then read and clear it as usual.
-const DEEP_KEYS = ['tab', 'section', 'plant', 'pay', 'add'], DEEP_STORE = 'ps.deepLink';
+const DEEP_KEYS = ['tab', 'section', 'plant', 'pay', 'add', 'reconnect'], DEEP_STORE = 'ps.deepLink';
 (() => {
   const q = new URLSearchParams(location.search), keep = new URLSearchParams();
   DEEP_KEYS.forEach(k => { if (q.has(k)) keep.set(k, q.get(k)); });
@@ -138,7 +138,7 @@ export function useSession() {
         localStorage.removeItem('synsynk.tab');
         localStorage.removeItem('ps.plantName'); // the next person never sees this one's plant name (SOLAR-874)
         // a link opened here stays in it for the next person (SOLAR-768)
-        dropFromAddress(['tab', 'plant', 'section', 'pay', 'add'], !planToken());
+        dropFromAddress(['tab', 'plant', 'section', 'pay', 'add', 'reconnect'], !planToken());
         setState({ loading: false, session: null, recovering: false });
       }
       else setState(s => ({ ...s, loading: false, session: session || null }));
