@@ -90,7 +90,7 @@ function skelVal(w) {
 }
 
 // cfg: the plant's saved settings from api_me, so the row holds the cards LiveTab will draw
-const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, also in its skeleton
+const RATE_ASK = 'Set your rate'; // Saved's line with no rate set, in place of its figure, also in its skeleton
 function LiveSkeleton({ cfg }) {
   // the server's (api_me, SOLAR-804)
   const grid = cfg?.usesGrid !== false;
@@ -111,8 +111,8 @@ function LiveSkeleton({ cfg }) {
           <MiniStat loading label="Made" info={OV_INFO.made} />
           <MiniStat loading label="Home" info={OV_INFO.home} />
           {grid && <MiniStat loading label="Imported" info={OV_INFO.imp} />}
-          {/* no rate: the live card's "Add your rate" line, so the row lands at its height (SOLAR-429) */}
-          <MiniStat loading label="Saved" info={OV_INFO.saved}
+          {/* no rate: the live card's "Set your rate" line alone, so the row lands at its height (SOLAR-429) */}
+          <MiniStat loading={rateSet} label="Saved" info={OV_INFO.saved}
             sub={rateSet ? undefined : <button type="button" className="mini-link" disabled>{RATE_ASK}</button>} />
           {exp && <MiniStat loading label="Exported" info={OV_INFO.exp} />}
           {exp && cfg?.tariff_export > 0 && <MiniStat loading label="Earned" info={OV_INFO.earned} />}
@@ -365,9 +365,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const expT = <MiniStat key="exp" loading={pending} label="Exported" value={fmtEnergyParts(pExp, fig?.unit)} color={CC.grid}
         trend={tExp} trendVs={cmpVs} trendNote={nExp} info={OV_INFO.exp} />;
   const savedT = <MiniStat key="saved" loading={pending} label="Saved" color="var(--money)"
-        value={fmtMoneySmart(pSaved)}
+        value={rate > 0 ? fmtMoneySmart(pSaved) : null}
         trend={tSaved} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nSaved}
-        // no rate yet: the line under the dash opens Settings on Tariff
+        // no rate yet: no figure, only the line that opens Settings on Tariff, so the card stays short
         sub={!(rate > 0) ? <button type="button" className="mini-link" onClick={() => onOpenSettings('tariff')}>{RATE_ASK}</button> : undefined}
         info={OV_INFO.saved} />;
   // SOLAR-884: Exported and Earned only with the owner's switch on (the server's exports); Earned
@@ -464,10 +464,12 @@ function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
 // value: text, or [number, unit] (fmtEnergyParts) for the number, then a smaller unit, so the figure reads first
 const unitSplit = (v) => (Array.isArray(v) && v[1] ? <>{v[0]}<span className={'mv-unit' + (v[1] === '%' ? ' pct' : '')}>{v[1]}</span></> : Array.isArray(v) ? v[0] : v);
 // trendVs: the short words after the trend, "vs yesterday". trendNote: the (?)'s second line,
-// when the trend compares with or why there is none (SOLAR-713)
+// when the trend compares with or why there is none (SOLAR-713). value null with a sub: the
+// label and the sub alone, no figure or trend line (Saved with no rate)
 function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInvert, trendVs, trendDeltaFmt, trendNote, loading }) {
   const arrow = !loading && trend != null && !trend.none;
   const note = !loading && trendNote;
+  const bare = !loading && value == null && sub;
   return (
     <Card className="mini-stat">
       <div className="mini-label">
@@ -478,12 +480,12 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
       </div>
       {/* a shimmer beats an em-dash: switching to Week/Month refetches, and "—" reads as
           "no data" rather than "fetching" */}
-      {loading
+      {bare ? null : loading
         ? <div className="mini-value mono" style={{ position: 'relative' }}>{NBSP}<Skeleton w="70%" h="auto" style={{ position: 'absolute', top: 0, bottom: 0, left: 0 }} /></div>
         : <div className="mini-value mono" style={{ color }}><span className="mv-num">{unitSplit(value)}</span></div>}
       {/* the trend line always keeps its height, empty while loading or with nothing to
           compare, so switching period doesn't make the row jump (SOLAR-429) */}
-      <div className="mini-trend">{arrow ? <><TrendBadge t={trend} unit={trendUnit} invert={trendInvert} deltaFmt={trendDeltaFmt} />{trendVs}</> : NBSP}</div>
+      {!bare && <div className="mini-trend">{arrow ? <><TrendBadge t={trend} unit={trendUnit} invert={trendInvert} deltaFmt={trendDeltaFmt} />{trendVs}</> : NBSP}</div>}
       {sub && <div className="mini-sub">{sub}</div>}
     </Card>
   );

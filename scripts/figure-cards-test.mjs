@@ -52,8 +52,9 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   eq('midnight passed, the answer still yesterday\'s: 0 at once, no badge', cards(turned()), zero);
   eq('... the week keeps last night\'s', cards(turned(), 'week').Made, '101.7kWh');
   eq('... Delayed too', cards(turned({ status: 'delayed' })), zero);
-  // no rate: the server sends no Saved (plants.day_ratios), so it stays a dash (SOLAR-807)
-  eq('... no rate: Saved stays a dash', cards(turned({ rate: 0 })).Saved, '—');
+  // no rate: the server sends no Saved (plants.day_ratios); the card has no figure, only its
+  // "Set your rate" line, so it stays short (SOLAR-807, SOLAR-911)
+  eq('... no rate: Saved has no figure', cards(turned({ rate: 0 })).Saved, 'null');
   for (const [w, o] of [['a quiet plant', { status: 'offline' }], ['a paused plant', { status: 'paused' }], ['a refused login', { cut: true }]]) {
     eq(w + ': dashes, not 0', cards(turned(o)), dash);
   }
