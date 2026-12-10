@@ -586,8 +586,8 @@ const totalTile = (accent) => (label, v, sub, none, info) => {
 
 // The row above the figure tiles, the Overview's own head (SOLAR-922) with no title (Brynne): Grid's
 // Imported | Exported switch where the Overview's periods sit, always (SOLAR-889; Show export is the
-// Overview's only). Solar and Home hold a hidden copy of the switch, so the tiles on all three tabs
-// start at the same height, at every width.
+// Overview's only). Solar and Home have no row: their tiles start at the top (Brynne, 11 Dec); Grid's
+// skeleton holds a hidden copy of the switch so its tiles don't jump when it loads.
 const GRID_VIEWS = [{ value: 'imp', label: 'Imported' }, { value: 'exp', label: 'Exported' }];
 const TileSwitchRow = ({ children }) => (
   <div className="overview-head">
@@ -958,7 +958,7 @@ function EnergySkeleton({ tab }) {
   const two = tab === 'home' || (tab === 'solar' && (() => { try { return localStorage.getItem('synsynk.kwpSet') !== '0'; } catch (e) { return true; } })());
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow />
+      {grid && <TileSwitchRow />}
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
           .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
@@ -1039,7 +1039,6 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow />
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? (a.pvPct != null ? <><b>{a.pvPct}%</b> of your {kwp} kW of panels</> : NBSP)
@@ -1125,7 +1124,6 @@ function HomeTab({ snap, today, refreshKey }) {
 
   return (
     <div className="stack solar-tab">
-      <TileSwitchRow />
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
