@@ -1,11 +1,24 @@
 -- SOLAR-888: the plant's grid taken from the plant feed is marked, so the history day step's scale
 -- sources skip it (a later q_day_agg read took it for a measured grid).
---   plants.plant_5m    + feed_s: seconds of the block's grid from the feed (0: none; rows before this: 0)
+--   plants.plant_5m    + feed_s: seconds of the block's grid from the feed (0: none), rows before this marked below
 --   plants.blocks_build  writes feed_s (the rest block's grid, and a summed grid of the feed's minutes)
 --   public.q_day_agg     'poller' and 'history' skip a slot with feed_s > 0
 begin;
 
+set local lock_timeout = '5s';
+
 alter table plants.plant_5m add column if not exists feed_s smallint not null default 0;
+
+-- rows before this: a grid with no moment every inverter knew it (no grid peak) is the feed's or a summed
+-- block's, all of it; a grid beside a rest block's grid is the feed's in part (the rest's own seconds,
+-- at least 1: a mark, its length not kept)
+update plants.plant_5m g set feed_s = g.covered_s
+ where g.covered_s > 0 and g.grid_max_w is null and g.feed_s = 0;
+update plants.plant_5m g set feed_s = greatest(least(r.covered_s, g.covered_s), 1)
+  from plants.inverter_5m r
+ where r.plant_id = g.plant_id and r.ts = g.ts and r.sn = '' and r.rest
+   and (r.grid_pos_wh is not null or r.grid_neg_wh is not null)
+   and g.covered_s > 0 and g.feed_s = 0;
 
 CREATE OR REPLACE FUNCTION plants.blocks_build(p_plant bigint, p_from bigint, p_to bigint)
  RETURNS integer
