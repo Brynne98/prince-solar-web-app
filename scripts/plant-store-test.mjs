@@ -37,8 +37,8 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   const env = fakeTime(start);
   const asks = { snapshot: 0, day: 0, notifs: 0, states: 0, mark: 0 };
   let mark = 0, hold = null;
-  let plantAsked = null, gaps = [];
-  const reading = (t) => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: '2026-11-29', nextMidnight: null, gaps },
+  let plantAsked = null, gaps = [], today = '2026-11-29';
+  const reading = (t) => ({ state: { status: 'live', figures: { today: { pv: 1 } }, day: today, nextMidnight: null, gaps },
     lastReading: new Date(Math.floor(t / 60000) * 60000), updated: new Date(t), plant: plantAsked });
   const io = {
     snapshot: async () => { asks.snapshot++; const p = plantAsked, h = hold; hold = null; await (h || null); return { ...reading(env.now()), plant: p }; },
@@ -56,7 +56,7 @@ function setup(start = Date.UTC(2026, 10, 29, 10, 3, 0)) {
   let commits = 0;
   const seen = [];
   store.subscribe(() => { commits++; seen.push(store.get()); });
-  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; }, setGaps: (g) => { gaps = g; }, moveMark: () => { mark += 1; },
+  return { env, asks, io, store, clock, commits: () => commits, seen: () => seen, setPlantAsked: (p) => { plantAsked = p; }, setGaps: (g) => { gaps = g; }, setToday: (d) => { today = d; }, moveMark: () => { mark += 1; },
     // the next snapshot waits until the returned function is called
     holdSnap: () => { let go; hold = new Promise(r => { go = r; }); return go; } };
 }
@@ -198,6 +198,12 @@ await test('SOLAR-901: a hole filled in asks today\'s series that minute, not at
   await t.env.advance(50000); // past minute 4's ask, before the 5th
   assert.equal(t.asks.day - a.day, 2, 'no hole: no more asks');
   assert.equal(t.asks.snapshot - a.snapshot, 4, 'the series alone: one snapshot per minute, none extra');
+  t.setGaps([{ from: at, to: at + 300, state: 'lost' }]);
+  await t.env.advance(60000);
+  const b = t.asks.day;
+  t.setGaps([]); t.setToday('2026-11-30');
+  await t.env.advance(60000); // the next answer is the next day's: yesterday's hole is not a refill
+  assert.equal(t.asks.day - b, 0, 'no series: not a refill');
 });
 
 await test('every minute: the alerts\' mark, the alerts only when it moved (SOLAR-727, SOLAR-867)', async () => {
