@@ -438,7 +438,8 @@
   "private.admin_snapshot": {
    "part": "system",
    "writers": [
-    "supabase/schemas/functions/private/admin_snapshot_take.sql"
+    "supabase/schemas/functions/private/admin_snapshot_take.sql",
+    "supabase/schemas/functions/public/api_account_delete.sql"
    ]
   },
   "private.admins": {
