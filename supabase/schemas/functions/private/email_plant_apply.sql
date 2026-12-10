@@ -142,23 +142,28 @@ begin
 
   -- SOLAR-862: low battery at the owner's level (plant_config.battery_alert_pct; null: off). Sent once
   -- when the charge drops below it, again only after it climbs back to the level + 5, so a charge
-  -- hovering at the line sends once. Read only from this minute's own readings, with one read this
-  -- time (not carried from an older upload), and only for a minute in the last 15: an older one (a
-  -- catch-up) or a quiet logger neither sends nor moves the state. Time left: Live's, to the reserve,
-  -- when Live was built within 3 min of this minute (plants.now_build); none is guessed here.
+  -- hovering at the line sends once. Read only from this minute's own readings that were read this
+  -- time (not carried) from an upload made in the last 15 min (the poller re-reads an old upload
+  -- uncarried during an outage), only for a minute in the last 15 and with the logger not stale: an
+  -- older minute (a catch-up) or a quiet logger neither sends nor moves the state. Time left: Live's,
+  -- to the reserve, when Live was built within 3 min of this minute at the same charge and above the
+  -- reserve (plants.now_build); none is guessed here.
   select c.battery_alert_pct, c.battery_reserve_pct into lvl, reserve from plants.settings c where c.plant_id = p_plant;
   if lvl is null or not coalesce((f->>'has_batt')::boolean, false) then
     s.batt_low := false;
-  elsif p_ts > extract(epoch from now()) - 900 then
-    select round(avg(r.batt_soc) filter (where r.batt_soc > 0)::numeric)::int into soc
-      from public.readings r where r.plant_id = p_plant and r.ts = p_ts
-    having bool_or(not r.carried);
+  elsif p_ts > extract(epoch from now()) - 900 and not s.stale then
+    select round(avg(r.batt_soc)::numeric)::int into soc
+      from public.readings r
+     where r.plant_id = p_plant and r.ts = p_ts and not r.carried and r.batt_soc > 0
+       and private.device_ts(r.device_time) at time zone plants.tz(p_plant) > to_timestamp(p_ts - 900);
     if soc is not null and not s.batt_low and soc < lvl then
       s.batt_low := true;
       perform private.email_enqueue_plant(p_plant, 'battery_low', 'battery_low:' || p_plant || ':' || p_ts,
         jsonb_build_object('at', p_ts, 'chargePct', soc, 'levelPct', lvl, 'reservePct', reserve,
           'toEmpty', (select (n.answer->'battery'->>'toEmpty')::int from plants.now n
-                       where n.plant = p_plant and abs(extract(epoch from n.built_at) - p_ts) <= 180)));
+                       where n.plant = p_plant and abs(extract(epoch from n.built_at) - p_ts) <= 180
+                         and (n.answer->'battery'->>'toEmpty')::int > 0 and soc > coalesce(reserve, 0)
+                         and abs((n.answer->'battery'->>'soc')::numeric - soc) <= 1)));
     elsif soc is not null and s.batt_low and soc >= lvl + 5 then
       s.batt_low := false;
     end if;

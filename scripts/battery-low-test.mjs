@@ -9,6 +9,7 @@
 //   5. a minute over 15 min old (a catch-up) below the level: nothing sent, state kept, so a fresh
 //      minute below it still sends
 //   6. a minute with only carried readings (an older upload held over) below the level: nothing
+//   7. a minute read this time but from an upload 20 min old (an outage re-read) below it: nothing
 // The rows are made first and removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql } from './local-db.mjs';
 
@@ -45,8 +46,10 @@ update public.plant_config set battery_alert_pct = 30, has_battery = true where 
 
 // minutes from 14 min ago, one per step
 let ts = Number(must(`select floor(extract(epoch from now()) / 60)::bigint * 60 - 840`, 'now'));
-const step = (soc, at = ts) => {
-  must(`insert into public.readings (plant_id, sn, ts, carried, batt_soc) values (${P}, '9862X', ${at}, false, ${soc});
+// device_time: the upload's own time, plant-local text as the poller writes it (default: the minute)
+const dt = (e) => `to_char(to_timestamp(${e}) at time zone plants.tz(${P}), 'YYYY-MM-DD HH24:MI:SS')`;
+const step = (soc, at = ts, up = at) => {
+  must(`insert into public.readings (plant_id, sn, ts, carried, batt_soc, device_time) values (${P}, '9862X', ${at}, false, ${soc}, ${dt(up)});
     select private.email_plant_apply(${P}, ${at}, '{"has_batt": true, "shared": false}')`, `step ${soc}`);
   if (at === ts) ts += 60;
 };
@@ -86,10 +89,14 @@ check(sent() === 4, '5. then a fresh minute below it: one alert');
 
 // only carried readings this minute, after a re-arm: nothing
 must(`update private.plant_alert_state set batt_low = false where plant_id = ${P}`, 're-arm 2');
-must(`insert into public.readings (plant_id, sn, ts, carried, batt_soc) values (${P}, '9862X', ${ts}, true, 20);
+must(`insert into public.readings (plant_id, sn, ts, carried, batt_soc, device_time) values (${P}, '9862X', ${ts}, true, 20, ${dt(ts)});
   select private.email_plant_apply(${P}, ${ts}, '{"has_batt": true, "shared": false}')`, 'carried');
 ts += 60;
 check(sent() === 4, '6. carried readings only: nothing');
+
+// read this time, but the upload is 20 min old (the poller re-reads an old upload during an outage): nothing
+step(20, ts, ts - 1200);
+check(sent() === 4, '7. an upload 20 min old, read again: nothing');
 
 clean();
 process.exit(failed ? 1 : 0);

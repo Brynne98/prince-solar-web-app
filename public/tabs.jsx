@@ -3119,18 +3119,22 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
   const [low, setLow] = useState({});
   const lowOf = (p) => (p.id in low ? low[p.id] : p.config?.battery_alert_pct) ?? 'off';
   // the last pick per plant: an older save that fails late doesn't undo a newer pick
+  // and a failure goes back to the last level saved, not to a pick that failed too
   const lowTry = React.useRef({});
+  const lowSaved = React.useRef({});
   const pickLow = async (p, v) => {
-    const was = lowOf(p), n = (lowTry.current[p.id] || 0) + 1;
+    const n = (lowTry.current[p.id] || 0) + 1;
     lowTry.current[p.id] = n;
     setLow(s => ({ ...s, [p.id]: v }));
     try {
       await savePlantConfig(p.id, { battery_alert_pct: v === 'off' ? null : v });
+      lowSaved.current[p.id] = v;
       window.track('battery_alert_level_done', { on: v !== 'off', level: v === 'off' ? null : v });
       onPlantSaved && onPlantSaved();
     } catch {
       if (lowTry.current[p.id] !== n) return;
-      setLow(s => ({ ...s, [p.id]: was }));
+      const back = p.id in lowSaved.current ? lowSaved.current[p.id] : (p.config?.battery_alert_pct ?? 'off');
+      setLow(s => ({ ...s, [p.id]: back }));
       toast('Couldn’t save low battery for ' + plantLabel(p) + '. Try again.', { error: true });
     }
   };
