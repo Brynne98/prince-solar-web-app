@@ -1421,10 +1421,11 @@ export function equipmentState(snap, health, now, invT = {}) {
   const hasBatt = feat.hasBattery !== false, hasGrid = feat.hasGrid !== false;
   const invs = snap.inverters;
   // an inverter not reporting: no upload for 15 min, the server's word (SOLAR-705 R1)
-  const quiet = invs.filter(inv => inv.status === 'offline');
+  // a stopped login: no new figures come for any of them, though the server still calls them online for 15 min (SOLAR-899)
+  const quiet = snap.loginCut ? invs : invs.filter(inv => inv.status === 'offline');
   const allQuiet = quiet.length > 0 && quiet.length === invs.length;
   // figures from before a reconnect too: no string or battery verdict from them (SOLAR-899)
-  const old = invs.filter(inv => inv.status === 'offline' || inv.waiting);
+  const old = invs.filter(inv => quiet.includes(inv) || inv.waiting);
   // the plant's last reading is the header's, so every screen gives one time (SOLAR-600)
   const ps = plantStatus(snap, now);
   const lastAt = ps.last ? ps.last.getTime() : null;
@@ -1945,7 +1946,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
         {/* red, as the problem cards under it are (SOLAR-407) */}
         <div className={'eq-head ' + (cut ? 'wait' : n ? 'bad' : st.ps.waiting || st.ps.none ? 'wait' : late ? 'warn' : 'ok')}>{head}</div>
         {n === 0 && st.ps.none && <div className="eq-head-sub">Waiting for the first reading.</div>}
-        {n === 0 && st.lastAt && <div className="eq-head-sub">{st.ps.waiting ? 'Waiting for the first reading. ' : ''}Last reading {fmtAgo(new Date(st.lastAt), now)}</div>}
+        {n === 0 && st.lastAt && (!cut || snap.lastReading) && <div className="eq-head-sub">{st.ps.waiting ? 'Waiting for the first reading. ' : ''}Last reading {fmtAgo(new Date(st.lastAt), now)}</div>}
       </section>
       {n > 0 && (
         <div className="eq-problems">
