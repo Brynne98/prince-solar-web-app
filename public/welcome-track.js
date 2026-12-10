@@ -18,13 +18,15 @@
     sections.forEach((s) => io.observe(s));
   }
   // Every link into the app takes where this visit came from with it (config.js, SOLAR-861).
-  document.addEventListener('click', (e) => {
+  const carry = (e) => {
     const a = e.target.closest('a[href^="https://app.princesolarhub.co.za"]'), src = window.siteSource?.();
     if (!a || !src) return;
     const u = new URL(a.href);
     for (const k in src) u.searchParams.set(k, src[k]);
     a.href = u.href;
-  }, true);
+  };
+  document.addEventListener('click', carry, true);
+  document.addEventListener('auxclick', carry, true);   // middle click: a new tab
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a.btn, a.signin');
     if (!a) return;

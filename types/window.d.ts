@@ -18,7 +18,7 @@ declare global {
     identifyUser(id: string | null): void;
     siteSource(): Record<string, string> | null;
     signupSource(claim?: string): Record<string, unknown>;
-    dropSignupSource(): void;
+    dropSignupSource(unclaimed?: boolean): void;
     reportClientError(err: unknown, props?: Record<string, unknown>): string | null;
     reportServerError(name: string, error: unknown, status?: number): string | null;
     lastErrorId?: { id: string; at: number };

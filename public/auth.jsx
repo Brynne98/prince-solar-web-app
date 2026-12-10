@@ -127,6 +127,7 @@ export function useSession() {
         };
         if (Math.abs(last - Date.parse(u.email_confirmed_at || u.created_at)) < 60000 && Date.now() - last < 60000)
           navigator.locks ? navigator.locks.request(key, once) : once();
+        else window.dropSignupSource(true);   // an existing account: a source left unclaimed is no one's (SOLAR-861)
       }
       if (event === 'SIGNED_OUT') window.identifyUser(null);
       if (!alive) return;
