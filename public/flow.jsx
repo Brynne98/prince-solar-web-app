@@ -88,18 +88,17 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const today = (...rows) => rows.map(([k, v]) => [k, v ?? 0]);
   const flows = blank ? { pv: 0, bat: 0, home: 0 } : { pv: agg.pvNow, bat: agg.battPower, home: agg.loadNow };
   const nodes = {
-    pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow, icon: 'sun',
+    pv: { key: 'pv', label: 'Solar', color: C.pv, w: agg.pvNow,
       split: bar('sun'), tip: FLOW_TIP.sun,
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
     // (Full in, Empty in) says which way it flows (SOLAR-91).
     bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: agg.battPower,
-      icon: 'battery', soc: agg.battSoc, reverse: charging, state: battState, charge: agg.battSoc,
+      reverse: charging, state: battState, charge: agg.battSoc,
       today: today(['Charged', day?.chg], ['Discharged', day?.dischg]) },
     // flows both ways: an export runs the animation back towards the grid (SOLAR-41); the
     // watts print with no sign, the state word says which way (SOLAR-791)
     grid: hasGrid && { key: 'grid', label: 'Grid', color: C.grid, w: gridExport > 0 ? gridExport : gridImport,
-      icon: 'bolt',
       reverse: gridExport > 0, off: gridOff, known: gridKnown,
       // on and idle is one line, so the Grid on foot below goes (SOLAR-91); off is the red
       // Grid off foot alone, so it is not said twice; no voltage read yet is Not known yet,
@@ -107,7 +106,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       state: gridOff ? null : gridWord(gridImport - gridExport) || (gridKnown ? 'On, not in use' : 'Not known yet'),
       idle: gridKnown && !gridOff && !gridExport && !gridImport,
       today: today(['Imported', day?.imp], ['Exported', day?.exp]) },
-    home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow, icon: 'home',
+    home: { key: 'home', label: 'Home', color: C.load, w: agg.loadNow,
       split: bar('home'), tip: FLOW_TIP.home,
       today: today(['Used', day?.load]) },
   };
@@ -115,7 +114,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   // icon's fill) or grid chip, and no line runs: none of it is known now. Today's figures
   // stay, as at the last reading (SOLAR-557; a dead login, SOLAR-386).
   if (blank) Object.values(nodes).forEach(n => n && Object.assign(n, {
-    w: 0, dash: true, state: null, split: null, charge: null, soc: null, known: false, off: false, reverse: false }));
+    w: 0, dash: true, state: null, split: null, charge: null, known: false, off: false, reverse: false }));
 
   const CEIL = 8000;
   const pw = w => fmtPowerParts(w);
@@ -139,44 +138,6 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
             strokeDasharray="2 13" strokeLinecap="round" vectorEffect={ve}
             style={{ animation: `flow calc(${dur}s * var(--flow-slow, 1)) linear infinite ${reverse ? 'reverse' : 'normal'}` }} />
         )}
-      </g>
-    );
-  };
-
-  // node icons (kept simple & monoline), drawn round 0,0
-  const icon = (type, color, active, soc, off) => {
-    const o = active ? 1 : 0.5;
-    if (type === 'sun') {
-      const rays = [];
-      for (let a = 0; a < 360; a += 45) {
-        const r = a * Math.PI / 180;
-        rays.push(<line key={a} x1={Math.cos(r) * 6.5} y1={Math.sin(r) * 6.5} x2={Math.cos(r) * 9} y2={Math.sin(r) * 9} />);
-      }
-      return <g stroke={color} opacity={o}><circle r="4.2" fill={active ? color : 'none'} fillOpacity={active ? 0.45 : 0} />{rays}</g>;
-    }
-    if (type === 'battery') {
-      const lvl = Math.max(0, Math.min(1, (soc || 0) / 100));
-      return (
-        <g opacity={o}>
-          <rect x={-9.5} y={-6.5} width="16" height="13" rx="3.2" stroke={color} />
-          <rect x={7} y={-3} width="3" height="6" rx="1.4" fill={color} stroke="none" />
-          <rect x={-7.3} y={-4.1} width={lvl * 12} height="8.2" rx="1.6" fill={color} stroke="none" />
-        </g>
-      );
-    }
-    if (type === 'bolt') {
-      return (
-        <g>
-          <path d="M 2 -8 L -5 1.5 L -0.5 1.5 L -1.5 8 L 5.5 -2 L 1 -2 Z" fill={color} fillOpacity={active ? 0.22 : 0} stroke={color} opacity={o} />
-          {/* mains gone: a slash through the bolt */}
-          {off && <line x1={-8} y1={-8} x2={8} y2={8} stroke="var(--muted)" />}
-        </g>
-      );
-    }
-    return (
-      <g opacity={o}>
-        <path d="M -8 8 L -8 -2 L 0 -10 L 8 -2 L 8 8 Z" fill={active ? color : 'none'} fillOpacity={active ? 0.18 : 0} stroke={color} />
-        <rect x={-2.2} y={1} width="4.4" height="4.4" rx="0.6" stroke={color} />
       </g>
     );
   };
@@ -206,7 +167,6 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
         style={{ borderColor: flowAlpha(n.color, active ? 0.6 : 0.22), background: active ? flowAlpha(n.color, 0.07) : undefined }}>
         <div className="fbox-now">
           <div className="fbox-head">
-            <svg className="ico" viewBox="-11 -11 22 22" aria-hidden="true">{icon(n.icon, n.color, active, n.soc, n.off)}</svg>
             <span className="fbox-label">{n.label}</span>
           </div>
           <div className="fbox-val" style={{ color: active ? n.color : 'var(--muted)' }}>{v}<span className="u">{u}</span></div>

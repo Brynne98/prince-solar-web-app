@@ -775,8 +775,8 @@
   .fbox.off { border-style: dashed; }
   .fbox-now { display: flex; flex-direction: column; min-width: 0; }
   .fbox-head { display: flex; align-items: center; gap: var(--sp-sm); }
-  .fbox-head svg { flex: none; }
-  .fbox-label { font: 500 var(--fs-xs) var(--display); letter-spacing: 0.1em; color: var(--muted); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* the box's name as a title, like Today under it; no icon (SOLAR-891) */
+  .fbox-label { font: 600 var(--fs-md) var(--display); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fbox-val { font: 600 var(--fs-3xl) var(--display); line-height: 1; margin-top: var(--sp-md); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .fbox-val .u { font-size: var(--fs-lg); font-weight: 500; margin-left: var(--sp-2xs); opacity: 0.85; }
   .fbox-state { font-size: var(--fs-sm); font-weight: 500; color: var(--muted); margin-top: var(--sp-sm); white-space: nowrap; }
@@ -839,8 +839,6 @@
   .mflow .fbox { display: flex; flex-direction: column; border-radius: var(--r-lg); }
   .mflow .fbox-now { padding: var(--sp-md) var(--sp-md) var(--sp-md); flex: 1; }
   .mflow .fbox-head { gap: var(--sp-sm); }
-  /* under 360 px a tile is narrow: the name needs the room more than the icon does */
-  @media (max-width: 359px) { .mflow .fbox-head svg { display: none; } }
   .mflow .fbox-val { font-size: var(--fs-2xl); margin-top: var(--sp-sm); }
   .mflow .fbox-val .u { font-size: var(--fs-md); margin-left: var(--sp-2xs); }
   .mflow .fbox-state { font-size: var(--fs-xs); margin-top: var(--sp-sm); white-space: normal; }
@@ -854,7 +852,7 @@
   .mflow .fbox-split b { font-size: var(--fs-xs); }
   /* two rows tall even with one (Made, Used), so side-by-side boxes keep their bars and rules level */
   .mflow .fbox-today { border-top: 1px solid var(--line); padding: var(--sp-sm) var(--sp-md) var(--sp-sm); gap: var(--sp-2xs); min-height: 80px; }
-  .mflow .fbox-today-h { font-size: var(--fs-sm); }
+  .mflow :is(.fbox-today-h, .fbox-label) { font-size: var(--fs-sm); }
   .mflow .fbox-today > div:not(.fbox-today-h) { flex-direction: row; justify-content: space-between; align-items: baseline; gap: var(--sp-2xs); }
   /* tighter tracking: "Discharged 12.0 kWh" ran 5px past the box edge at 375px wide */
   .mflow .fbox-today span { font-size: var(--fs-2xs); letter-spacing: 0.04em; }
