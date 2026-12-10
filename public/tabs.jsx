@@ -156,7 +156,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
     return () => { alive = false; };
   }, [refreshKey]);
   const hourNow = plantHour(tz, snap.updated);
-  const quarterNow = Math.floor(Number((fmtPlantTime(snap.updated, tz) || '').split(':')[1]) / 15) * 15;
+  const quarterNow = Math.floor(Number((/:(\d\d)/.exec(fmtPlantTime(snap.updated, tz) || '') || [])[1]) / 15) * 15;   // "09:45" or "09:45 AM"
   const typicalRow = (hourly && hourly.hours || []).find((h) => Number(h.hour) === hourNow && Number(h.minute) === quarterNow);
   const typicalSoc = typicalRow && typicalRow.soc != null && Number.isFinite(Number(typicalRow.soc))
     ? Math.round(Number(typicalRow.soc)) : null;
