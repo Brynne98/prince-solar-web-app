@@ -788,10 +788,13 @@
   /* the charge as a standing battery filled to it, the % beside it and the state under (SOLAR-904) */
   .fbox-batt { display: flex; align-items: flex-end; gap: var(--sp-md); }
   .fbox-batt-icon { flex: none; display: flex; flex-direction: column; align-items: center; }
-  .fbox-batt-icon span { width: 14px; height: 4px; border-radius: var(--r-xs) var(--r-xs) 0 0; background: color-mix(in srgb, var(--batt) 55%, transparent); }
-  .fbox-batt-icon div { width: 34px; height: 58px; box-sizing: border-box; padding: var(--sp-3xs); border-radius: var(--r-md);
-    border: 1.5px solid color-mix(in srgb, var(--batt) 55%, transparent); display: flex; flex-direction: column; justify-content: flex-end; }
-  .fbox-batt-icon i { display: block; border-radius: var(--r-sm); background: var(--batt); }
+  /* a 2 px outline and the same 3 px gap on every side of the fill: the fill's corners are the
+     outline's less that inset, so the gap stays even round the bend (SOLAR-924) */
+  .fbox-batt-icon { --bi-line: 2px; --bi-gap: 3px; }
+  .fbox-batt-icon span { width: 14px; height: 4px; border-radius: var(--r-xs) var(--r-xs) 0 0; background: color-mix(in srgb, var(--batt) 70%, transparent); }
+  .fbox-batt-icon div { width: 34px; height: 58px; box-sizing: border-box; padding: var(--bi-gap); border-radius: var(--r-md);
+    border: var(--bi-line) solid color-mix(in srgb, var(--batt) 70%, transparent); display: flex; flex-direction: column; justify-content: flex-end; }
+  .fbox-batt-icon i { display: block; border-radius: calc(var(--r-md) - var(--bi-line) - var(--bi-gap)); background: var(--batt); }
   .fbox-batt-pct { font: 700 var(--fs-2xl) var(--display); line-height: 1; color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* above the %'s 44 px tap pad on a phone, so Add battery size takes its own tap */
   .fbox-batt .fbox-state { margin-top: var(--sp-2xs); position: relative; z-index: 1; }
