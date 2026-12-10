@@ -211,6 +211,14 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   // a week that imported, grid switched off now: still no Imported card (SOLAR-909)
   eq('... nor on a week that imported', 'Imported' in cards(off, 'week'), false);
   eq('... and no Grid card in its place', Object.keys(cards(off, 'week')), ['Made', 'Home', 'Saved', 'Independence']);
+  // SOLAR-913: a comparison in the (?) is when, then the figure then, each on its own line under a rule
+  {
+    const s = snapOf({ today: day }); s.state.figures.week.trend = { ...tr, to: '2026-11-29' };
+    const made = draw(LiveTab, s, 'week').find(e => e.type === MiniStat && e.props.label === 'Made');
+    const cmp = MiniStat(made.props).props.children[0].props.children.props.text.props.children[1];
+    eq('(?) comparison: a rule, when, the figure then', [cmp.props.className, cmp.props.children.map(c => [c.props.className, c.props.children])],
+      ['ib-cmp', [['ib-when', made.props.trendNote[0]], ['ib-val', '2.0 kWh']]]);
+  }
   // SOLAR-912: the loading row draws the cards LiveTab last drew for the plant, Saved's link too
   {
     const store = {};

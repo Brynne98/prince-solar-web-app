@@ -1557,6 +1557,10 @@
   .info-dot:hover .info-bubble, .info-dot:focus .info-bubble { display: block; opacity: 1; visibility: visible; transform: translateX(calc(-50% + var(--shift, 0px))) translateY(0); }
   .info-dot:hover .info-bubble, .info-dot:focus .info-bubble, .tip:hover > .info-bubble, .tip:focus > .info-bubble { transition-duration: var(--dur-base); transition-timing-function: var(--ease-out); }
   .info-bubble .ib-note { display: block; margin-top: var(--sp-xs); color: var(--muted); }
+  /* the Overview's comparison (SOLAR-913): a rule, when in small grey, the figure then on its own line */
+  .info-bubble .ib-cmp { display: block; margin-top: var(--sp-sm); padding-top: var(--sp-sm); border-top: 1px solid var(--line-2); }
+  .info-bubble .ib-when { display: block; color: var(--dim); font-size: var(--fs-xs); }
+  .info-bubble .ib-val { display: block; color: var(--text); font-weight: 500; }
   .info-dot.below .info-bubble { bottom: auto; top: calc(100% + 9px); }
   .info-dot.below .info-bubble::after { top: auto; bottom: calc(100% - 5px); border-width: 1px 0 0 1px; }
   /* Tip: the same bubble over a figure or a word, fixed to the window at --tx/--ty (placeTip) */

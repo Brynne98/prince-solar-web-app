@@ -346,7 +346,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // the server's (trends are worked out every 5 minutes, the figures every minute), or why
   // there is no trend
   const when = trendWhen(period, tr, tz);
-  const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : when + ': ' + fmt(t.prev);
+  // a comparison is [when, figure then]: the (?) draws them on two lines under a rule (SOLAR-913)
+  const note = (t, fmt) => !t || !when ? null : t.none ? when : t.prev == null ? null : [when, fmt(t.prev)];
   const kwh = (v) => fmtEnergyParts(v).join(' ');
   // Lifetime: from the inverters' own counters, the words the Solar, Home and Grid Lifetime tiles
   // use; from the day rows, from when (SOLAR-795)
@@ -472,7 +473,7 @@ function TrendBadge({ t, unit = '%', invert, deltaFmt }) {
 }
 // value: text, or [number, unit] (fmtEnergyParts) for the number, then a smaller unit, so the figure reads first
 const unitSplit = (v) => (Array.isArray(v) && v[1] ? <>{v[0]}<span className={'mv-unit' + (v[1] === '%' ? ' pct' : '')}>{v[1]}</span></> : Array.isArray(v) ? v[0] : v);
-// trendVs: the short words after the trend, "vs yesterday". trendNote: the (?)'s second line,
+// trendVs: the short words after the trend, "vs yesterday". trendNote: the (?)'s second line, or [when, figure then],
 // when the trend compares with or why there is none (SOLAR-713). value null with a sub: the
 // label and the sub alone, no figure or trend line (Saved with no rate)
 function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInvert, trendVs, trendDeltaFmt, trendNote, loading }) {
@@ -484,7 +485,9 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
       <div className="mini-label">
         {/* the whole label opens the (?)'s bubble, so a phone, which has no room for the
             dot, still opens it with a tap (SOLAR-348) */}
-        <Tip className="ml-text" text={info && (note ? <>{info}<span className="ib-note">{note}</span></> : info)}>
+        <Tip className="ml-text" text={info && (!note ? info : Array.isArray(note)
+          ? <>{info}<span className="ib-cmp"><span className="ib-when">{note[0]}</span><span className="ib-val">{note[1]}</span></span></>
+          : <>{info}<span className="ib-note">{note}</span></>)}>
           {label}{info && <InfoDot bare />}</Tip>
       </div>
       {/* a shimmer beats an em-dash: switching to Week/Month refetches, and "—" reads as
