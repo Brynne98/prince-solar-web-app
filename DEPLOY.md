@@ -3,7 +3,7 @@
 Production ships only through `npm run release` (`scripts/release.mjs`, SOLAR-679 F2, F3), run
 from Brynne's Mac on his say-so. Decided 2026-11-26: he is the only developer, so no production
 key lives in GitHub; GitHub runs the tests only. Revisit when more developers join. The script
-takes one commit through four stages and stops at the first failure:
+takes one commit through five stages and stops at the first failure:
 
 1. **Checks**: on `main`, clean tree, HEAD equals `origin/main`, and every GitHub check for that
    commit green (node, deno, sql, staging).
@@ -14,6 +14,8 @@ takes one commit through four stages and stops at the first failure:
 4. **Frontend**: built from a clean copy of the commit with content-named files and source
    maps; the maps go to PostHog and are deleted; `wrangler pages deploy`; then the live
    `config.js` must show the version and every `/build/*.js.map` must answer 404 (F19).
+5. **IndexNow** (SOLAR-860): the sitemap's URLs are POSTed to `api.indexnow.org` (`scripts/indexnow.mjs`;
+   the key is public, in `public/<key>.txt`). One log line; a failure warns and never stops the release.
 
 Backend before frontend: new UI must never call an RPC that isn't there yet. Migrations and
 functions stay backward-compatible with the frontend still live.
