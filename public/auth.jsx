@@ -123,7 +123,7 @@ export function useSession() {
         const once = () => {
           if (localStorage.getItem(key)) return;
           localStorage.setItem(key, '1');
-          window.track('sign_up_done', { method: u.app_metadata?.provider });
+          window.track('sign_up_done', { method: u.app_metadata?.provider, ...window.signupSource() });
         };
         if (Math.abs(last - Date.parse(u.email_confirmed_at || u.created_at)) < 60000 && Date.now() - last < 60000)
           navigator.locks ? navigator.locks.request(key, once) : once();

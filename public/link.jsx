@@ -402,7 +402,8 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
       window.track('plan_booked_done', { plan, period: interval });
       location.assign(planUrl('&billing=booked'));
     } else if (r.status === 'applied') {
-      window.track(q.kind === 'upgrade' ? 'upgrade_done' : 'plan_start_done', { plan, period: interval });
+      if (q.kind === 'upgrade') window.track('upgrade_done', { plan, period: interval });
+      else { window.track('plan_start_done', { plan, period: interval, ...window.signupSource() }); window.dropSignupSource(); }
       if (paidEvent) window.track(paidEvent.name, paidEvent.props);
       billingPaid();
     } else if (r.status === 'refund') toast(AT.pay.refund, { error: true });
@@ -571,7 +572,8 @@ async function payResult(v, paidEvent = null, polled = false) {
     if (paidEvent) window.track(paidEvent.name, paidEvent.props);
     if (kind === 'renewal') renewalPaid(v.reference, v);
     else if (kind === 'owed') window.track('owed_paid_done', {});   // money taken back, paid (SOLAR-683)
-    else window.track(kind === 'upgrade' ? 'upgrade_done' : 'plan_start_done', {});
+    else if (kind === 'upgrade') window.track('upgrade_done', {});
+    else { window.track('plan_start_done', window.signupSource()); window.dropSignupSource(); }
     freshAccount().catch(() => {});   // Billing's red note goes
     return paidNow(AT.paidText(v));
   }

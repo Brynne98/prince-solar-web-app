@@ -74,11 +74,39 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
   // Database and server error text: quoted values, bracketed values and long numbers out, 80 characters.
   var mask = function (s) { return scrub(s).replace(/"[^"]*"|'[^']*'|\([^)]*\)/g, '…').replace(/\d{4,}/g, '#').slice(0, 80); };
   try { uid = JSON.parse(localStorage.getItem('synsynk.auth')).user.id; } catch (e) {}
+  // Where a new owner came from (SOLAR-861). The website keeps the first page of the visit,
+  // the site that sent them (host only) and the link's utm_* tags for the open tab, with an
+  // anonymous id of its own, and welcome-track.js adds them to every link into the app. The
+  // app keeps them once, signed out, until the first payment; sign_up_done and plan_start_done
+  // carry them. Both start PostHog on that id, so signing up joins the visit to the user.
+  var SOURCE = 'synsynk.source', TAGS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+  var app = /^app\./.test(location.hostname), source = null;
+  try {
+    var store = app ? localStorage : sessionStorage, q = new URLSearchParams(location.search), got = {};
+    TAGS.concat(['land', 'ref', 'aid']).forEach(function (k) { var v = q.get(k); if (v) got[k] = v.slice(0, 100); });
+    source = JSON.parse(store.getItem(SOURCE) || 'null');
+    if (!source && !app) {
+      var from = document.referrer ? new URL(document.referrer).hostname : '';
+      source = Object.assign(got, { land: location.pathname, aid: crypto.randomUUID() },
+        from && !/(^|\.)princesolarhub\.co(m|\.za)$/.test(from) ? { ref: from } : {});
+      store.setItem(SOURCE, JSON.stringify(source));
+    } else if (!source && !uid && Object.keys(got).length) store.setItem(SOURCE, JSON.stringify(source = got));
+  } catch (e) {}
+  window.siteSource = function () { return source; };
+  // The props sign_up_done and plan_start_done carry, and sign-up sets once on the person.
+  window.signupSource = function () {
+    if (!source || !app) return {};
+    var o = { landing_page: source.land || null, referrer_domain: source.ref || null }, first = {};
+    TAGS.forEach(function (k) { o[k] = source[k] || null; });
+    for (var k in o) first['first_' + k] = o[k];
+    return Object.assign(o, { $set_once: first });
+  };
+  window.dropSignupSource = function () { source = null; try { localStorage.removeItem(SOURCE); } catch (e) {} };
   var start = function () {
     var p = window.posthog;
     if (ph || !p || !p.init) return;
     p.init(window.POSTHOG_KEY, {
-      bootstrap: uid ? { distinctID: uid, isIdentifiedID: true } : {},
+      bootstrap: uid ? { distinctID: uid, isIdentifiedID: true } : source && source.aid ? { distinctID: source.aid } : {},
       api_host: 'https://eu.i.posthog.com',
       persistence: 'memory',
       autocapture: false, rageclick: false, capture_pageview: false, capture_pageleave: false,
@@ -123,6 +151,8 @@ try { POSTHOG_SRC = document.currentScript.dataset.posthog; } catch (e) {}
     } catch (e) {}
   };
   window.identifyUser = function (id) {
+    // that anonymous id now belongs to this user: a later visitor on this device gets a new one
+    if (id && source && source.aid) try { delete source.aid; localStorage.setItem(SOURCE, JSON.stringify(source)); } catch (e) {}
     send(function (p) { if (!id) p.reset(); else if (id !== p.get_distinct_id()) p.identify(id); });
   };
   // A crash in someone's browser is otherwise invisible. Each message once per page

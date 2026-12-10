@@ -41,7 +41,7 @@ Web (`public/*.jsx`):
 |---|---|
 | `screen_viewed` | A screen or tab opens (`screen`: the page id; Settings is `prefs`, `account`, `notifications`, `plants`, `billing`, `plans` since SOLAR-513) |
 | `app_reloaded_for_update` | An app left open across a release reloaded itself into the new one (`from`, `to`: versions; `ok`: false when the page still loaded the old one). Sent after the reload (SOLAR-709) |
-| `sign_up_done` | First sign-in of a new account (`method`) |
+| `sign_up_done` | First sign-in of a new account (`method`, plus where they came from, below) |
 | `sign_in_done` | Signed in (`method`: `password`, `google`) |
 | `sign_out_done` | Signed out |
 | `email_resend_done` | Confirm or reset email sent again |
@@ -64,7 +64,7 @@ Web (`public/*.jsx`):
 | `plan_link_opened` | A sign-up link opened (`status`: open, used, cancelled, expired, unknown; `plan`, `months`, `signed_in`). Never the token (SOLAR-768) |
 | `plan_link_claimed_done` | A sign-up link used (`plan`, `months`; `started`: an inverter was linked already; `how`: `sign_up` or `asked`) (SOLAR-768) |
 | `plan_link_refused_done` | A sign-up link not usable on that account (`result`: e.g. `paid`, `used`, `expired`) (SOLAR-768) |
-| `plan_start_done` | A first plan or a restart paid (`plan`, `period`) (SOLAR-641; an upgrade stays `upgrade_done`) |
+| `plan_start_done` | A first plan or a restart paid (`plan`, `period`; the first one also where they came from, below) (SOLAR-641; an upgrade stays `upgrade_done`) |
 | `renewal_paid_done` | An unpaid renewal paid by the owner, on Paystack's page (`plan`, `period`); once per payment, also when the webhook settled it first (SOLAR-644) |
 | `owed_paid_done` | Money the owner's bank took back (a lost dispute), paid again by the owner on Paystack's page (SOLAR-683) |
 | `plan_cancel_done` | Cancel plan booked (`plan`; `first`: a first charge after a free plan never paid, so it ended at once, SOLAR-767) (SOLAR-641) |
@@ -133,6 +133,30 @@ with `kinds` (kind, waiting, oldest).
 day partitions for fewer than 6 UTC days from today (made 7 ahead), with `days_covered`.
 `error-mail` (SOLAR-758): a failing check's email has waited over 15 minutes unsent; it fails
 Better Stack's heartbeat instead of being mailed.
+
+### Where a signup came from (SOLAR-861)
+
+`sign_up_done` and the first `plan_start_done` carry `utm_source`, `utm_medium`,
+`utm_campaign`, `utm_content`, `utm_term`, `landing_page` (first website page of the visit,
+path only) and `referrer_domain` (the site that sent them, host only; null for none or our
+own). Sign-up also sets them once on the person as `first_<name>`, so every later event,
+server ones too (`plants_linked_done`, `plan_started_done`), splits by source in a funnel.
+
+How: `config.js` keeps them in `sessionStorage` on the website (`synsynk.source`, with an
+anonymous id `aid`), `welcome-track.js` adds them as query keys (`utm_*`, `land`, `ref`, `aid`)
+to every link into the app, and the app keeps them in `localStorage` (signed out only, first
+wins) until `plan_start_done` sends them. Both sites start PostHog on `aid`, so `identify()`
+at sign-up joins the website visit to the user. A link straight into the app with `utm_*`
+works too.
+
+Funnel: `screen_viewed` (stage `website`) → `sign_up_done` → `plants_linked_done` →
+`plan_started_done`, broken down by person property `first_utm_source` (or
+`first_referrer_domain` for untagged visits).
+
+Tag every link we place ourselves: `utm_source` = where it sits (`qr`, `poster`, `magazine`,
+`facebook`, `google_ads`), `utm_campaign` = which one, lower case with `_`, e.g.
+`https://princesolarhub.co.za/?utm_source=magazine&utm_campaign=estate_2026_12`. Emails go
+to people already signed up, so they stay untagged.
 
 Not sent on purpose: menu opens, hovers, day arrows after the first, chart series toggles.
 
