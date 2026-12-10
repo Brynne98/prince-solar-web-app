@@ -792,7 +792,8 @@
     border: 1.5px solid color-mix(in srgb, var(--batt) 55%, transparent); display: flex; flex-direction: column; justify-content: flex-end; }
   .fbox-batt-icon i { display: block; border-radius: var(--r-sm); background: var(--batt); }
   .fbox-batt-pct { font: 700 var(--fs-2xl) var(--display); line-height: 1; color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
-  .fbox-batt .fbox-state { margin-top: var(--sp-2xs); }
+  /* above the %'s 44 px tap pad on a phone, so Add battery size takes its own tap */
+  .fbox-batt .fbox-state { margin-top: var(--sp-2xs); position: relative; z-index: 1; }
   /* mains there or gone: a green dot, or a hollow grey one */
   .fbox-grid { display: flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
   .fbox-grid i { background: var(--ok); }

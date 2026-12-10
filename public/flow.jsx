@@ -71,9 +71,10 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
     // The direction is the server's, by the brand's sign with no threshold; no reading: Not known (B1)
     return { k: battWord(agg.battState), v: '' };
   })();
+  // nothing to say is no line, not an empty one that lifts the % (SOLAR-904)
   const battState = battRow.on
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
-    : <>{battRow.k}{battRow.v && <b>{battRow.v}</b>}</>;
+    : battRow.k || battRow.v ? <>{battRow.k}{battRow.v && <b>{battRow.v}</b>}</> : null;
 
   const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
   // Where solar is going and where the home's power comes from, each part's % (the server's,
