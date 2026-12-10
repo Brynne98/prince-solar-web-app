@@ -3,8 +3,6 @@
 -- SOLAR-907: the share rows' switch (SOLAR-891, 0437) went with the rows in v0.78.114: its column,
 -- api_overview's showShares and api_plant_settings_set's key go.
 begin;
--- the column drop takes a full lock: give up rather than queue Live reads behind a long transaction
-set local lock_timeout = '10s';
 
 CREATE OR REPLACE FUNCTION plants.flow_shares(p_live jsonb, p_batt boolean, p_grid boolean, p_grid_off boolean, p_dir text)
  RETURNS jsonb
@@ -19,7 +17,8 @@ AS $function$
   -- than it makes, and when the readings add up to more than solar made all three shrink alike
   -- (SOLAR-55). Each part above 0 W gets a whole %, rounded down, the missing points to the largest
   -- remainders (ties: the first), so the shown parts total 100 (SOLAR-57); no watt cut, however
-  -- small the part (SOLAR-906). [[key, %], ...] in order.
+  -- small the part (SOLAR-906). Under a millionth of a watt is float8 leftover from the
+  -- subtractions (10.3 - 10 - 0.3), not power. [[key, %], ...] in order.
   with w as (
     select greatest(0, coalesce((p_live->>'pv')::float8, 0)) as pv, coalesce((p_live->>'load')::float8, 0) as load,
            coalesce(abs((p_live->>'batt')::float8), 0) as batt,
@@ -40,7 +39,7 @@ AS $function$
     union all
     select 'home', x.i, x.key, x.v from s, lateral (values (1, 'solar', greatest(0, least(s.pv, s.load - s.batt_in - s.grid_in))), (2, 'battery', s.batt_in), (3, 'grid', s.grid_in)) x(i, key, v)),
   shown as (
-    select p.bar, p.i, p.key, p.v / sum(p.v) over (partition by p.bar) * 100 as ex from parts p where p.v > 0),
+    select p.bar, p.i, p.key, p.v / sum(p.v) over (partition by p.bar) * 100 as ex from parts p where p.v > 1e-6),
   dn as (
     select d.*, floor(d.ex) as fl, 100 - sum(floor(d.ex)) over (partition by d.bar) as lft,
            row_number() over (partition by d.bar order by d.ex - floor(d.ex) desc, d.i) as rk
@@ -50,12 +49,6 @@ AS $function$
     'home', coalesce((select jsonb_agg(jsonb_build_array(dn.key, (dn.fl + case when dn.rk <= dn.lft then 1 else 0 end)::int) order by dn.i) from dn where dn.bar = 'home'), '[]'::jsonb));
 $function$;
 
-
--- the view is select *, fixed at its making: dropped to let the column go, made again without it
-drop view plants.settings;
-alter table public.plant_config drop column show_shares;
-create view plants.settings as select * from public.plant_config;
-revoke all on plants.settings from public, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.api_plant_settings_set(p_plant bigint, p_patch jsonb)
  RETURNS jsonb
@@ -143,4 +136,23 @@ begin
 end $function$;
 
 
+commit;
+
+-- SOLAR-907: the view is select *, fixed at its making: dropped to let the column go, made again
+-- without it. A reader call that waits on the view while it is swapped would fail, so the swap
+-- runs in the quiet part of a minute, in its own few-millisecond transaction, as 0291 did: the
+-- reader's groups read their job list (through plants.settings) in its first seconds, the page
+-- asks from 12 s. A hosted project only: a local stack has no reader running.
+do $$ begin
+  if coalesce((select v.decrypted_secret from vault.decrypted_secrets v where v.name = 'functions_url'), '') like '%.supabase.co%' then
+    while extract(second from clock_timestamp()) not between 45 and 52 loop perform pg_sleep(0.5); end loop;
+  end if;
+end $$;
+begin;
+-- give up rather than queue Live reads behind a long transaction
+set local lock_timeout = '5s';
+drop view plants.settings;
+alter table public.plant_config drop column show_shares;
+create view plants.settings as select * from public.plant_config;
+revoke all on plants.settings from public, anon, authenticated;
 commit;

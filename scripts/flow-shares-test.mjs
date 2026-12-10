@@ -32,7 +32,7 @@ function appShares(live, { batt = true, grid = true, gridOff = false, dir = 'idl
   const sunOut = sunToHome + sunToBatt + gridExport;
   const sunScale = sunOut > agg.pvNow ? agg.pvNow / sunOut : 1;
   const foot = (parts) => {
-    const on = parts.filter(p => p[1] > 0); // SOLAR-906: no watt cut (was > 5 W)
+    const on = parts.filter(p => p[1] > 1e-6); // SOLAR-906: no watt cut (was > 5 W); float leftovers out
     const total = on.reduce((a, p) => a + p[1], 0);
     const exact = on.map(p => p[1] / total * 100);
     const pct = exact.map(Math.floor);
@@ -73,8 +73,10 @@ const got = JSON.parse(q(`select json_agg(plants.flow_shares(l, b, g, f, d) orde
 // SOLAR-906: a tiny home's sources, each its share however small
 const tiny = JSON.parse(q(`select json_agg(plants.flow_shares(l, true, true, false, 'idle') order by i) from (values
   (1, '{"pv": 5, "load": 10, "batt": 0, "grid": 5}'::jsonb), (2, '{"pv": 4, "load": 10, "batt": 0, "grid": 6}'::jsonb)) v(i, l)`));
+const noise = JSON.parse(q(`select plants.flow_shares('{"pv": 500, "load": 10.3, "batt": -10, "grid": 0.3}'::jsonb, true, true, false, 'discharging')`));
 eq('SOLAR-906 5 W solar + 5 W grid', tiny[0].home, [['solar', 50], ['grid', 50]]);
 eq('SOLAR-906 4 W solar + 6 W grid', tiny[1].home, [['solar', 40], ['grid', 60]]);
+eq('SOLAR-906 float leftover is no part', noise.home, [['battery', 97], ['grid', 3]]);
 cases.forEach(([name, live, o], i) => {
   const want = appShares(live, o);
   eq(name, got[i], want);
