@@ -328,8 +328,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const pSaved = fig?.saved ?? null;
   // Exported and Earned only when the owner turns them on in Settings (SOLAR-884)
   const showExport = !!snap.state?.grid?.exports;   // the server's (SOLAR-804)
-  // grid off now, but a period that imported still shows how much (SOLAR-420)
-  const showImp = hasGrid || pImp > 0;
+  // grid switched off by the owner: Grid Off on every period, even one that imported (SOLAR-909)
+  const showImp = hasGrid;
   // The trend against the period before: today against yesterday up to the same plant minute,
   // week, month and year their whole finished days (SOLAR-793); the server's, in the period's
   // figures (D4). { none } when too little to compare. The card then shows no trend line; its (?)
