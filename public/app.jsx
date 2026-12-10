@@ -630,10 +630,12 @@ function HeadStrip({ snap, plantId, view, ask, onDone, onReconnect, onPlants }) 
   const later = (props) => answer({ grid_ask_at: new Date().toISOString() }, props);
   const go = (kind, fn) => () => { window.track('head_strip_action_done', { kind }); fn(); };
   const brand = st.brand || 'Your inverter cloud';
-  // SOLAR-893: when it stopped and that the gap gets filled; "at" only before a bare time
-  const cutAt = st.reason === 'login_refused' && plantStatus(snap).last ? readAgo(plantStatus(snap).last.getTime()) : null;
+  // SOLAR-893: when it stopped and that the gap gets filled: "at 12:58", "yesterday 12:58", "on 8 Dec, 12:58";
+  // no zone ("—"): no time
+  const cutLast = st.reason === 'login_refused' ? plantStatus(snap).last : null;
+  const cutAt = cutLast && readAgo(cutLast.getTime()) !== '—' ? readAgo(cutLast.getTime()) : null;
   const s = st.reason === 'login_refused'
-    ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d/.test(cutAt) ? ' at ' : ' ') + cutAt : ''), body: 'Reconnect to restart readings. We fill in what we missed.', acts: [['Reconnect', go('reconnect', onReconnect)]] }
+    ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d\d:\d\d$/.test(cutAt) ? ' at ' : cutAt.startsWith('yesterday') ? ' ' : ' on ') + cutAt : ''), body: 'Reconnect to restart readings. We fill in what we missed.', acts: [['Reconnect', go('reconnect', onReconnect)]] }
     : st.reason === 'plant_gone'
     ? { tone: 'bad', icon: 'alert', title: `This plant is no longer on your ${st.brand || 'inverter cloud'} account`, body: 'Readings stopped.', acts: [['Open Plants', go('plants', onPlants)]] }
     : ask && gone !== plantId && g.askOff
