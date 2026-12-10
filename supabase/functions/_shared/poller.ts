@@ -43,6 +43,8 @@ export type AccountResult = {
   apiCalls: number;
   /** ms after the minute that poll_commit_v2 answered: when the readings became visible */
   commitMs?: number;
+  /** ms after the minute that the brand reads ended; commitMs - fetchMs is our save (SOLAR-886) */
+  fetchMs?: number;
   error?: string;
   needsRelink?: boolean;
   signInFailed?: boolean;
@@ -129,6 +131,7 @@ export type ReadOptions = {
 /** Read one login's plants for one minute and save it with poll_commit_v2. */
 export async function pollAccount(acc: Account, jobs: PlantJob[], ts: number): Promise<AccountResult> {
   const read = await readAccount(acc, jobs, ts);
+  read.result.fetchMs = Date.now() - ts * 1000;
   if (!read.row) return read.result;
   const r = read.row;
   // The whole minute in one transaction (migration 0030): readings and strings

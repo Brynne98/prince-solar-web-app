@@ -74,7 +74,7 @@ async function logRun(spec: ShardSpec, ts: number, t: RunTimes, results: Account
       finished_ms: Date.now(), plants: t.plants,
       inverters: results.reduce((n, r) => n + r.inverters, 0),
       logins: results.map((r) => ({
-        account: r.account, commit_ms: r.commitMs ?? null, plants: r.plants.length,
+        account: r.account, commit_ms: r.commitMs ?? null, fetch_ms: r.fetchMs ?? null, plants: r.plants.length,
         inverters: r.inverters, error: r.error?.slice(0, 300) ?? null,
       })),
       error: error ?? (failed ? `${failed} of ${results.length} logins failed` : null),
