@@ -614,7 +614,8 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
 
   const toggle = k => setVis(v => ({ ...v, [k]: !v[k] }));
 
-  const m = { l: mobile ? 32 : 38, r: mobile ? 36 : 42, t: 24, b: 34 };
+  // the right margin holds the charge axis: "100%" is ~31 px wide, 10 px off the plot (SOLAR-915)
+  const m = { l: mobile ? 32 : 38, r: 42, t: 24, b: 34 };
   const innerW = Math.max(40, width - m.l - m.r);
   const innerH = height - m.t - m.b;
 
