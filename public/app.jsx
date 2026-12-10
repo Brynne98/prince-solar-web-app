@@ -643,8 +643,8 @@ function HeadStrip({ snap, plantId, view, ask, shareCut, onDone, onReconnect, on
     ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d\d:\d\d$/.test(cutAt) ? ' at ' : cutAt.startsWith('yesterday') ? ' ' : ' on ') + cutAt : ''),
         // SOLAR-925: a shared plant comes through our own login, so the owner has nothing to reconnect
         // (words as the share_down email's, text.ts)
-        ...(shareCut ? { body: 'Readings start again on their own. We fill in what we missed.' }
-          : { body: 'Reconnect to restart readings. We fill in what we missed.', acts: [['Reconnect', go('reconnect', onReconnect)]] }) }
+        body: shareCut ? 'Readings start again on their own. We fill in what we missed.' : 'Reconnect to restart readings. We fill in what we missed.',
+        acts: shareCut ? [] : [['Reconnect', go('reconnect', onReconnect)]] }
     : st.reason === 'plant_gone'
     ? { tone: 'bad', icon: 'alert', title: `This plant is no longer on your ${st.brand || 'inverter cloud'} account`, body: 'Readings stopped.', acts: [['Open Plants', go('plants', onPlants)]] }
     : ask && gone !== plantId && g.askOff
