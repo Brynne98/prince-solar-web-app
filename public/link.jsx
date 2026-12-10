@@ -621,6 +621,10 @@ export const takeWantPlan = () => {
 // section with Add plant open; whichever opens it takes it out of the address, so it opens once.
 export const addAsked = () => new URLSearchParams(location.search).get('add') === 'plant';
 export const takeAddAsk = () => { const r = addAsked(); if (r) dropFromAddress(['add']); return r; };
+// Reconnect (an email's ?reconnect=1, or the header's button): Plants opens the stopped login's form (SOLAR-893)
+let reconnectAsk = new URLSearchParams(location.search).has('reconnect');
+export const askReconnect = () => { reconnectAsk = true; };
+export const takeReconnectAsk = () => { const r = reconnectAsk; reconnectAsk = false; if (r) dropFromAddress(['reconnect']); return r; };
 
 // The same moment on the Connect screen and inside Settings; one wording for both.
 const NO_PLANT_TEXT = 'has no plant shared with it yet. Your login is saved.';
@@ -990,7 +994,7 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
       ) : (<>
         {/* changing: a new SunSynk password for a login that still works, so nothing stopped */}
         {!changing && <p className="sset-note">{relink
-          ? 'SunSynk stopped accepting your login. Your history is safe.'
+          ? 'SunSynk disconnected. Your history is safe.'
           : 'Use the login from the SunSynk Connect app.'}</p>}
         {/* In Account the two fields share one line, as they did before (SOLAR-97); a phone
             stacks them. On the Connect card they stack. */}

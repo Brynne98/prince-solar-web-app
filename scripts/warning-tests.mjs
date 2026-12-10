@@ -109,7 +109,7 @@ test('Offline dates from the last upload the server counts, not the newest row (
 });
 test('the reason takes the word when it says more: the login stopped', async () => {
   const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'offline'; st.reason = 'login_refused'; });
-  eq(ctx.plantStatus(s, at(s)).word, 'Sign-in stopped');
+  eq(ctx.plantStatus(s, at(s)).word, 'Disconnected');
 });
 test('the brand down names the brand', async () => {
   const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'delayed'; st.reason = 'brand_down'; st.brand = 'SunSynk'; });
@@ -119,11 +119,11 @@ test('the brand down names the brand', async () => {
 test('a refused login shows at once, while the readings are still fresh (SOLAR-736)', async () => {
   const s = await snap('overview-two-shared-grid', (a, i, st) => { st.status = 'live'; st.reason = 'login_refused'; st.faded = true; });
   const p = ctx.plantStatus(s, at(s));
-  eq([p.word, p.tone, p.faded], ['Sign-in stopped', 'offline', true]);
+  eq([p.word, p.tone, p.faded], ['Disconnected', 'offline', true]);
 });
 test('the login line says what the plant says (SOLAR-697)', async () => {
   eq([ctx.loginWord('needs_reconnect', 'SunSynk'), ctx.loginWord('not_answering', 'SunSynk'), ctx.loginWord('not_answering', 'Test plants'), ctx.loginWord('ok', 'SunSynk')],
-     [['Sign-in stopped', 'bad'], ['SunSynk down', 'warn'], ['Test plants down', 'warn'], undefined]);
+     [['Disconnected', 'bad'], ['SunSynk down', 'warn'], ['Test plants down', 'warn'], undefined]);
 });
 
 // ---- Equipment --------------------------------------------------------------------------

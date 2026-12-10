@@ -9,7 +9,7 @@ import { BusyButton, LockIcon, Segmented, Skeleton, SkelLine, Switch, Tip, dayTe
 import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
-import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
+import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, takeReconnectAsk, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
@@ -56,7 +56,7 @@ export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's rea
 // The browser's own failed ask is the one thing worked out here (Couldn't refresh).
 const STATUS_WORD = { live: 'Live', delayed: 'Delayed', offline: 'Offline', setting_up: 'Setting up', no_reading: 'Waiting for first reading', paused: 'Paused' };
 const REASON_WORD = (st) => ({
-  login_refused: 'Sign-in stopped',
+  login_refused: 'Disconnected', // SOLAR-893: one pair everywhere, Disconnected / Reconnect
   reconnected: 'Reconnected',
   plant_gone: 'Plant removed',
   brand_down: (st.brand || 'Inverter cloud') + ' down',
@@ -630,8 +630,10 @@ function HeadStrip({ snap, plantId, view, ask, onDone, onReconnect, onPlants }) 
   const later = (props) => answer({ grid_ask_at: new Date().toISOString() }, props);
   const go = (kind, fn) => () => { window.track('head_strip_action_done', { kind }); fn(); };
   const brand = st.brand || 'Your inverter cloud';
+  // SOLAR-893: when it stopped and that the gap gets filled; "at" only before a bare time
+  const cutAt = st.reason === 'login_refused' && plantStatus(snap).last ? readAgo(plantStatus(snap).last.getTime()) : null;
   const s = st.reason === 'login_refused'
-    ? { tone: 'bad', icon: 'alert', title: `${brand} stopped accepting your sign-in`, body: 'Reconnect to get new readings.', acts: [['Reconnect', go('reconnect', onReconnect)]] }
+    ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d/.test(cutAt) ? ' at ' : ' ') + cutAt : ''), body: 'Reconnect to restart readings. We fill in what we missed.', acts: [['Reconnect', go('reconnect', onReconnect)]] }
     : st.reason === 'plant_gone'
     ? { tone: 'bad', icon: 'alert', title: `This plant is no longer on your ${st.brand || 'inverter cloud'} account`, body: 'Readings stopped.', acts: [['Open Plants', go('plants', onPlants)]] }
     : ask && gone !== plantId && g.askOff
@@ -1397,7 +1399,7 @@ function Setup({ links, acct }) {
   const connect = () => { if (isSettings(tab)) setTab('live'); setConnecting(true); };
   useEscape(connecting, () => setConnecting(false));
   // An email's Add your plant (?add=plant, link.jsx): the form, as the card's button opens it.
-  useEffect(() => { if (takeAddAsk()) connect(); }, []);
+  useEffect(() => { if (takeAddAsk() || takeReconnectAsk()) connect(); }, []);
   // An email's ?section= opens its Settings page here too, as in App; Plant settings waits for a plant.
   useEffect(() => {
     const url = new URL(location.href), section = URL_SECTION[url.searchParams.get('section')];
@@ -1862,7 +1864,7 @@ function App({ links }) {
   return (
     <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
       strip={<HeadStrip snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
-        onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => openSettings('connection')} onPlants={() => openSettings('connection')} />}
+        onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => { askReconnect(); openSettings('connection'); }} onPlants={() => openSettings('connection')} />}
       head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} />{bell}</>
         : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err || slow ? lastPlantName() : <SkelLine w={140} h={16} />} />}
           <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err || slow} /><NotifBell disabled /></>}>

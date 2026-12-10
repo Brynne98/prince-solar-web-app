@@ -611,7 +611,7 @@ export function alertEmail(m: AlertMail, plantId: number): Email {
     if ("note" in x) return { note: esc(x.note) };
     if ("heading" in x) return x;
     if ("button" in x) return { button: { label: x.button.label,
-      href: x.button.page === "logins" ? LOGINS : `${APP}/?tab=${x.button.page}&plant=${plantId}` } };
+      href: x.button.page === "logins" ? LOGINS : x.button.page === "reconnect" ? `${LOGINS}&reconnect=1` : `${APP}/?tab=${x.button.page}&plant=${plantId}` } };
     return { box: { hero: x.box.hero, steps: x.box.steps,
       rows: x.box.rows?.map(([l, v, t]): [string, string] => [l, t === "batt" ? `<span style="color:${C.batt}">${esc(v)}</span>` : esc(v)]) } };
   });
