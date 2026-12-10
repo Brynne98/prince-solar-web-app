@@ -963,8 +963,10 @@ function EnergySkeleton({ tab, cfg, plant }) {
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
           .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
       </div>
-      <Card className={grid ? 'grid-day' : undefined}>
-        <SectionTitle right={grid ? NBSP : undefined}>{titled(word, 'today')}{grid && <InfoDot text={GRID_DAY_INFO} />}</SectionTitle>
+      {/* the day card's id, so its title row is styled as the loaded one's; the peak's blank line
+          on all three, as the loaded title always holds one (SOLAR-919) */}
+      <Card id={tab + '-day'} className={grid ? 'grid-day' : undefined}>
+        <SectionTitle right={NBSP}>{titled(word, 'today')}{grid && <InfoDot text={GRID_DAY_INFO} />}</SectionTitle>
         <DayChartSkeleton />
       </Card>
       <div className="solar-row">
