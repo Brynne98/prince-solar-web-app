@@ -193,13 +193,10 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
     );
   };
 
+  // the inverter: a box with a display and a dial (coolicons "inverter", MIT; SOLAR-891)
   const inverterMark = (
-    <g strokeLinecap="round">
-      <line x1={0} y1={-20} x2={0} y2={20} stroke="var(--text)" strokeOpacity="0.16" strokeWidth="1.2" />
-      <line x1={-24} y1={-4} x2={-8} y2={-4} stroke="var(--soc)" strokeWidth="2.2" />
-      <line x1={-22} y1={4} x2={-10} y2={4} stroke="var(--soc)" strokeWidth="2.2" strokeDasharray="3 3" />
-      <path d="M 7 3 q 5 -11 9.5 0 q 4.5 11 9.5 0" stroke={C.pv} strokeWidth="2.2" fill="none" />
-    </g>
+    <path transform="scale(1.5) translate(-12 -12)" fill="none" stroke="var(--text)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
+      d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Zm5 12h6m-7-6V8a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3a5 5 0 0 1-8 0" />
   );
   const invLabel = 'INVERTER' + (inverters > 1 ? 'S' : '');
 
