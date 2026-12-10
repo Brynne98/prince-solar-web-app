@@ -137,7 +137,7 @@ begin
     select r.sn,
            jsonb_build_object(
              'sn', r.sn, 'alias', coalesce(m.alias, r.sn), 'model', m.model, 'status', r.status, 'gsn', m.gsn,
-             -- on_time, late or not_reporting, from the plant's answer the battery checks below read (SOLAR-802)
+             -- on_time, late, waiting (SOLAR-899) or not_reporting, from the plant's answer the battery checks below read (SOLAR-802)
              'state', coalesce((select a.st->r.sn->>'state' from a), 'not_reporting'),
              'soft', m.soft_ver, 'hmi', m.hmi_ver, 'commType', m.comm_type,
              -- when the inverter took this reading, epoch seconds; a 5-minute logger can be minutes behind (0075)
@@ -183,7 +183,8 @@ begin
            r.batt2_soc is not null as two, r.batt2_soc as soc2,
            -- reports a second bank at all (a charge, volts or a temperature): it takes part in that bank's sensor check
            coalesce(r.batt2_soc, r.batt2_voltage_v, r.batt2_temp_c) is not null as has2,
-           coalesce((select a.st->r.sn->>'state' from a), 'not_reporting') <> 'not_reporting' as reading
+           -- one waiting since a reconnect (SOLAR-899) holds its old reading: not judged
+           coalesce((select a.st->r.sn->>'state' from a), 'not_reporting') not in ('not_reporting', 'waiting') as reading
       from r left join plants.meta_info m on m.sn = r.sn
      where coalesce(m.number_of_batteries, 1) > 0 or r.batt_soc > 0
   ),

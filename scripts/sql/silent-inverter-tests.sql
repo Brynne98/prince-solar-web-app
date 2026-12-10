@@ -183,6 +183,15 @@ begin
   -- the master not reporting: the hottest is the slave's
   update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"not_reporting"') where plant = p;
   perform pg_temp.eq('SOLAR-802 a pack not reporting is not the hottest', (public.api_equipment(p)->'battery'->>'temp')::numeric, 28::numeric);
+  -- SOLAR-899: one waiting for its first upload since a reconnect holds its old reading: not judged
+  -- either, its strings not checked; the page still lists it as reading (only not_reporting is offline)
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"waiting"') where plant = p;
+  perform pg_temp.eq('SOLAR-899 a pack waiting since a reconnect is not the hottest', (public.api_equipment(p)->'battery'->>'temp')::numeric, 28::numeric);
+  perform pg_temp.eq('SOLAR-899 its state reaches the page', (select i->>'state' from jsonb_array_elements(public.api_equipment(p)->'inverters') i where i->>'sn' = 'M555'), 'waiting');
+  perform pg_temp.eq('SOLAR-899 its strings are not checked', public.api_string_health(p)->'silent', '["M555"]'::jsonb);
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"on_time"') where plant = p;
+  perform pg_temp.eq('SOLAR-899 ... on time: checked', public.api_string_health(p)->'silent', '[]'::jsonb);
+  update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"not_reporting"') where plant = p;
   -- the slave's second bank at 50 C: the hottest, with its own word
   update public.readings set batt2_soc = 80, batt2_temp_c = 50 where plant_id = p and sn = 'S555';
   b := public.api_equipment(p)->'battery';

@@ -109,7 +109,8 @@ AS $function$
     'silent', coalesce((select jsonb_agg(i.sn order by i.sn) from plants.inverter_info i
                          left join plants.now n on n.plant = i.plant_id
                         where i.plant_id = (select id from pl)
-                          and coalesce(n.answer->'inverters'->i.sn->>'state', 'not_reporting') = 'not_reporting'
+                          -- one waiting for its first upload since a reconnect (SOLAR-899): its strings are not today's
+                          and coalesce(n.answer->'inverters'->i.sn->>'state', 'not_reporting') in ('not_reporting', 'waiting')
                           and exists (select 1 from public.readings r where r.sn = i.sn and r.plant_id = i.plant_id
                                          and r.ts > (select nw from t) - 2 * 86400)), '[]'::jsonb),
     'night', (select (n.answer->>'night')::boolean from plants.now n where n.plant = (select id from pl)),

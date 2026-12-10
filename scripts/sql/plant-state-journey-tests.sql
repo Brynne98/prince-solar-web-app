@@ -1948,6 +1948,76 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- SOLAR-899: right after a reconnect. Times from the transaction's now(), the reconnect's time
+-- (the logins trigger stamps reconnected_at with now()).
+-- ---------------------------------------------------------------------------------------------
+do $$
+declare p bigint := pg_temp.plant('990705899'); l uuid; r0 bigint := extract(epoch from now())::bigint / 60 * 60; s jsonb;
+begin
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'A1');
+  perform pg_temp.rd(p, 'A1', r0 - 7200, r0 - 7200);
+  -- signed out for two hours, then reconnected; the first try after it fails on our side (a 504)
+  update plants.logins set status = 'needs_reconnect', last_ok_at = now() - interval '2 hours', last_try_at = now() - interval '2 hours' where id = l;
+  update plants.logins set status = 'ok', last_try = 'ours', last_try_at = now() where id = l;
+  perform pg_temp.ok('SOLAR-899 one failure of ours inside 3 min of a reconnect: Reconnected, not Couldn''t refresh',
+    plants.login_word(l, now() + interval '60 seconds') = 'reconnected', plants.login_word(l, now() + interval '60 seconds'));
+  s := pg_temp.st(p, r0 + 60);
+  perform pg_temp.ok('SOLAR-899 ... the plant says Reconnected', s->>'reason' = 'reconnected', s->>'reason');
+  perform pg_temp.ok('SOLAR-899 failing on our side 3 min after the reconnect: Couldn''t refresh',
+    plants.login_word(l, now() + interval '200 seconds') = 'couldnt_refresh', plants.login_word(l, now() + interval '200 seconds'));
+  update plants.logins set last_try = 'vendor' where id = l;
+  perform pg_temp.ok('SOLAR-899 SunSynk failing under 10 min after a reconnect: not SunSynk down',
+    plants.login_word(l, now() + interval '300 seconds') = 'reconnected', plants.login_word(l, now() + interval '300 seconds'));
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705898'); l uuid; r0 bigint := extract(epoch from now())::bigint / 60 * 60; s jsonb;
+begin
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'BM'); perform pg_temp.inv(p, 'BS');
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  update plants.logins set status = 'ok', last_try = 'ok', last_try_at = now(), last_ok_at = now() where id = l;
+  -- the alert step has both uploads from before the sign-in stopped, two hours ago
+  insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts)
+  values (p, 'BM', r0 - 7200, r0 - 7200), (p, 'BS', r0 - 7200, r0 - 7200);
+  -- the master uploads at once; the slave's rows carry its old upload (it uploads every 5 min)
+  for i in 1 .. 3 loop
+    perform pg_temp.rd(p, 'BM', r0 + i * 60, r0 + i * 60 - 10);
+    perform pg_temp.rd(p, 'BS', r0 + i * 60, r0 - 7200);
+  end loop;
+  s := pg_temp.st(p, r0 + 180);
+  perform pg_temp.ok('SOLAR-899 the slave silent 3 min after a reconnect: Live', s->>'status' = 'live', s::text);
+  perform pg_temp.ok('SOLAR-899 ... the slave waits, not "not reporting" (no 1 of 2)', s->'inverters'->'BS'->>'state' = 'waiting', s->>'inverters');
+  perform pg_temp.ok('SOLAR-899 ... no reason, not faded', s->>'reason' is null and not (s->>'faded')::boolean, s::text);
+  perform pg_temp.ok('SOLAR-899 ... built again when the wait ends', (select due_at from plants.now where plant = p) <= pg_temp.at(r0 + 901), (select due_at from plants.now where plant = p)::text);
+  -- still silent 15 min after the reconnect: not reporting, Delayed, as before
+  for i in 4 .. 16 loop
+    perform pg_temp.rd(p, 'BM', r0 + i * 60, r0 + i * 60 - 10);
+    perform pg_temp.rd(p, 'BS', r0 + i * 60, r0 - 7200);
+  end loop;
+  s := pg_temp.st(p, r0 + 960);
+  perform pg_temp.ok('SOLAR-899 the slave still silent 15 min after: not reporting', s->'inverters'->'BS'->>'state' = 'not_reporting', s->>'inverters');
+  perform pg_temp.ok('SOLAR-899 ... Delayed (1 of 2)', s->>'status' = 'delayed', s->>'status');
+end $$;
+do $$
+declare p bigint := pg_temp.plant('990705897'); l uuid; r0 bigint := extract(epoch from now())::bigint / 60 * 60; s jsonb;
+begin
+  -- nothing read since the reconnect: no inverter waits, the plant says Reconnected as before
+  l := pg_temp.login(p);
+  perform pg_temp.inv(p, 'CM'); perform pg_temp.inv(p, 'CS');
+  update plants.logins set status = 'needs_reconnect' where id = l;
+  update plants.logins set status = 'ok', last_try = 'ok', last_try_at = now(), last_ok_at = now() where id = l;
+  insert into private.inverter_alert_state (plant_id, sn, last_dev, new_ts)
+  values (p, 'CM', r0 - 7200, r0 - 7200), (p, 'CS', r0 - 7200, r0 - 7200);
+  perform pg_temp.rd(p, 'CM', r0 - 7200, r0 - 7200);
+  perform pg_temp.rd(p, 'CS', r0 - 7200, r0 - 7200);
+  s := pg_temp.st(p, r0 + 120);
+  perform pg_temp.ok('SOLAR-899 nothing new since the reconnect: no inverter waits', s->'inverters'->'CS'->>'state' = 'not_reporting'
+    and s->'inverters'->'CM'->>'state' = 'not_reporting', s->>'inverters');
+  perform pg_temp.ok('SOLAR-899 ... Reconnected', s->>'reason' = 'reconnected', s::text);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
 do $$
 declare bad text;
 begin

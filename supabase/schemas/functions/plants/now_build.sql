@@ -24,6 +24,8 @@ declare
   st text; rh int; age bigint; holds jsonb;
   status text; reason text; login text;
   words text[]; n_links int; all_gone boolean; last_try timestamptz;
+  -- SOLAR-899: the plant's newest reconnect in the last hour; inverters waiting for their first upload since
+  rc bigint; rc_new boolean := false; w_n int := 0; w_dead int := 0; w_due bigint;
   g_ts bigint; g_on boolean; g_now text; kind text; uses boolean; ask boolean := false; ask_off boolean := false; since bigint;
   -- G3: the grid on this many days while "Uses the grid" is off asks to turn it back on (the app says it, SOLAR-808)
   back_days int := 7; lv jsonb;
@@ -65,6 +67,9 @@ begin
   -- minute summed (one left out of it, SOLAR-296, adds nothing), each rounded first; one shared
   -- pack's charge from the first inverter by order (every one reads the same BMS), else the mean
   -- of the ones that read one. Carried rows count, as the poll keeps them (carry/skip).
+  select extract(epoch from max(l.reconnected_at))::bigint into rc
+    from plants.login_plants lp join plants.logins l on l.id = lp.login
+   where lp.plant = p_plant and lp.gone_at is null and l.status = 'ok' and l.reconnected_at > p_at - interval '1 hour';
   for inv in
     select y.*,
            sum(round(y.pv_w)) filter (where y.ts = y.top) over () as l_pv,
@@ -138,8 +143,17 @@ begin
     age := now_s - inv.seen;
     q := plants.quiet(coalesce(inv.seen, 0), now_s, rh);
     st := case when q is not null then 'not_reporting' when age > rh then 'late' else 'on_time' end;
+    -- SOLAR-899: right after a reconnect, an inverter with nothing new since it (a slave uploads every
+    -- 5 min) waits, its quiet clock from the reconnect, while another has read since; decided after
+    -- the loop. Its old upload is not "not reporting" yet; one that stays silent is, by the same rule.
+    rc_new := rc_new or (rc is not null and inv.seen >= rc);
+    if st = 'not_reporting' and rc is not null and coalesce(inv.seen, 0) < rc and plants.quiet(rc, now_s, rh) is null then
+      st := 'waiting'; w_n := w_n + 1;
+      if q = 'offline' then w_dead := w_dead + 1; end if;
+      w_due := least(w_due, rc + greatest(900, rh + 180));
+    end if;
     if st = 'not_reporting' then n_off := n_off + 1; elsif st = 'late' then n_late := n_late + 1; end if;
-    if q = 'offline' then n_dead := n_dead + 1; end if;
+    if q = 'offline' and st <> 'waiting' then n_dead := n_dead + 1; end if;
     -- the alert step's upload when its clock rules, not the raw sample it set aside
     if by_step then inv.dev := inv.a_dev; end if;
     last_dev := greatest(last_dev, least(inv.dev, inv.seen));   -- a clock ahead: never a time to come
@@ -147,7 +161,7 @@ begin
     turn_ok := turn_ok or plants.quiet(coalesce(inv.seen, 0), nxt, rh) is null;
     -- the grid's voltage (SOLAR-804): the first reporting inverter whose newest reading, in the last
     -- 15 min, has the grid on (public.grid_live); one not reporting may repeat an old upload
-    if volt is null and st <> 'not_reporting' and inv.ts > now_s - 900 and public.grid_live(inv.gv) then
+    if volt is null and st not in ('not_reporting', 'waiting') and inv.ts > now_s - 900 and public.grid_live(inv.gv) then
       volt := round(inv.gv);
     end if;
     if st = 'on_time' then due := least(due, inv.seen + rh + 1);
@@ -158,6 +172,16 @@ begin
       'batt', case when inv.batt_w is null then 'unknown' when inv.batt_w > 0 then 'charging'
                    when inv.batt_w < 0 then 'discharging' else 'idle' end));
   end loop;
+  -- SOLAR-899: nothing new read since the reconnect: the waiting ones are not reporting, as before
+  -- (the login says Reconnected); else the answer is built again when their wait ends
+  if w_n > 0 and rc_new then
+    due := least(due, w_due);
+  elsif w_n > 0 then
+    n_off := n_off + w_n; n_dead := n_dead + w_dead;
+    select jsonb_object_agg(e.key, case when e.value->>'state' = 'waiting'
+                                        then jsonb_set(e.value, '{state}', '"not_reporting"') else e.value end)
+      into invs from jsonb_each(invs) e;
+  end if;
 
   -- R2
   n.first_read := coalesce(o.first_read, false) or plants.has_reading(p_plant, now_s);
