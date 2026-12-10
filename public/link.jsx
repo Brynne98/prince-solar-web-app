@@ -621,6 +621,14 @@ export const takeWantPlan = () => {
 // section with Add plant open; whichever opens it takes it out of the address, so it opens once.
 export const addAsked = () => new URLSearchParams(location.search).get('add') === 'plant';
 export const takeAddAsk = () => { const r = addAsked(); if (r) dropFromAddress(['add']); return r; };
+// Reconnect (an email's ?reconnect=1, or the header's button): Plants opens the form of the plant on
+// screen's stopped login (SOLAR-893). Kept until that form closes, or Plants finds nothing to open:
+// Settings can mount twice while the account loads, and the first goes. The address is read when
+// asked, as signing in puts an email's link back only then (auth.jsx).
+let reconnectAsk = false;
+export const askReconnect = () => { reconnectAsk = true; window.dispatchEvent(new Event('ps-reconnect')); };
+export const reconnectAsked = () => reconnectAsk || new URLSearchParams(location.search).has('reconnect');
+export const reconnectDone = () => { dropFromAddress(['reconnect']); reconnectAsk = false; };
 
 // The same moment on the Connect screen and inside Settings; one wording for both.
 const NO_PLANT_TEXT = 'has no plant shared with it yet. Your login is saved.';
@@ -990,7 +998,7 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
       ) : (<>
         {/* changing: a new SunSynk password for a login that still works, so nothing stopped */}
         {!changing && <p className="sset-note">{relink
-          ? 'SunSynk stopped accepting your login. Your history is safe.'
+          ? 'SunSynk disconnected. Your history is safe.'
           : 'Use the login from the SunSynk Connect app.'}</p>}
         {/* In Account the two fields share one line, as they did before (SOLAR-97); a phone
             stacks them. On the Connect card they stack. */}

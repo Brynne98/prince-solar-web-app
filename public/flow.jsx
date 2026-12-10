@@ -35,7 +35,7 @@ function flowAlpha(color, a) {
 // The share rows' tooltips (SOLAR-891)
 const FLOW_TIP = { sun: 'Where your solar power is going now.', home: "Where your home's power is coming from now." };
 
-function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting, shares = true }) {
+function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalHour, features, wall, silentSince, pausedSince, waiting, loginCut, shares = true }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
   const C = COLORS, T = COLORS_TEXT;
@@ -289,7 +289,8 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   // A silent plant's last figures aren't happening now. The header says since when;
   // fullscreen covers the header, so only there does the card say it.
   if (waiting) narrative = null;
-  else if (silentSince) narrative = wall ? <>No readings since {silentSince}.</> : null;
+  // a disconnected login: the header says Disconnected, not when, so the card does (SOLAR-893)
+  else if (silentSince) narrative = wall ? <>No readings since {silentSince}.</> : loginCut ? <>Last reading {silentSince}.</> : null;
   // Stale (SOLAR-386): the last figures stay (the page greys them); the header says since when.
   else if (pausedSince) narrative = wall ? <>Last reading {pausedSince}.</> : null;
   else if (gridOff) {

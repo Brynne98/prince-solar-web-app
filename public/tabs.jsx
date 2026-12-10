@@ -13,7 +13,7 @@ import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, empt
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
-import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
+import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, reconnectAsked, reconnectDone, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
 import { sb } from './sb.js';
 
 
@@ -416,7 +416,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
               <FsEnterIcon /><span>Fullscreen</span>
             </button>
           }>POWER FLOW</SectionTitle>}
-          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} shares={snap.config?.showShares !== false} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null}
+          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalHour={typicalHour} features={feat} wall={wall} shares={snap.config?.showShares !== false} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null} loginCut={cut}
             pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime()) : null} />
         </Card>
       </div>
@@ -1422,7 +1422,7 @@ export function equipmentState(snap, health, now, invT = {}) {
   // The whole plant gone quiet is one problem, not one per inverter. With the grid down at
   // the last reading the router has likely lost power too, so that comes first.
   // a stopped login is the cause, not the inverters (SOLAR-602); a fresh reconnect is waiting for its first reading (SOLAR-606)
-  if (snap.loginCut) issues.push({ title: 'Your SunSynk login stopped', since: since(lastAt), todo: 'Reconnect it to get readings again.' });
+  if (snap.loginCut) issues.push({ title: 'SunSynk disconnected', since: since(lastAt), todo: 'Reconnect to restart readings.' });
   else if (ps.waiting) {}
   else if (allQuiet) {
     const check = invs.length === 1 ? 'check the inverter is on and its Wi-Fi dongle shows a light.' : 'check the inverters are on and each Wi-Fi dongle shows a light.';
@@ -2420,6 +2420,16 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const [mode, setMode] = useState(() => (addAsked() ? 'add' : null));
   React.useEffect(() => { if (mode === 'add') takeAddAsk(); }, []);
   const live = accounts.filter(a => a.status !== 'disabled');
+  // Reconnect asked (email or header, SOLAR-893): the plant on screen's stopped login opens its form,
+  // once the logins are in; a login that works again opens nothing. The header asks again while here.
+  const ds = usePlantStore();
+  const [asks, setAsks] = useState(0);
+  React.useEffect(() => { const on = () => setAsks(n => n + 1); window.addEventListener('ps-reconnect', on); return () => window.removeEventListener('ps-reconnect', on); }, []);
+  const mine = live.find(a => (a.plants || []).some(p => String(p.plant_id) === String(ds.plant)) && a.kind !== 'share');
+  React.useEffect(() => {
+    if (!live.length || ds.plant == null || !reconnectAsked()) return;
+    if (mine?.status === 'needs_reconnect') setMode(mine.account_id); else reconnectDone();
+  }, [live.length, ds.plant, mine?.status, asks]); // eslint-disable-line react-hooks/exhaustive-deps
   // A failed read with nothing listed says nothing about the logins; "No login connected"
   // would be a guess. Try again re-reads.
   const unread = !!error && !live.length;
@@ -2435,7 +2445,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const changed = async (linked) => {
     const wasAdding = mode === 'add';
     const readError = await refresh();
-    setMode(null); onChanged && onChanged(linked, wasAdding);
+    setMode(null); reconnectDone(); onChanged && onChanged(linked, wasAdding);
     if (readError) { toast('Connected. Reload the page to see it here.'); return; }
     const paused = new Set((linked?.paused || []).map(Number));
     const on = (linked?.plants || []).filter(p => !paused.has(Number(p.id)));
@@ -2492,7 +2502,6 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const allPlants = [...new Map(live.flatMap(a => a.plants || []).map(p => [p.plant_id, p])).values()];
   const stateOf = (id) => acct?.plants.find(x => x.plant === Number(id));
   // the brand's name for "<brand> down", from a plant's answer (the screen's plant's, else the menu's)
-  const ds = usePlantStore();
   const brandOf = (ps) => ps.map(p => String(ds.plant) === String(p.plant_id) ? ds.snap?.state?.brand : ds.states?.[p.plant_id]?.state?.brand).find(Boolean);
   const [choosing, setChoosing] = useState(false);
   // How each running plant is doing, in the plant menu's words (StatusPill), asked again as the logins change
@@ -2509,7 +2518,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
         {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : 'Not in SunSynk'}</span>
           : kept ? <span className="pm-state status-delayed">{kept}</span>
           : tag === AT.lockedWord || tag === AT.planNeeded ? <span className="pm-state"><LockIcon />{tag}</span>
-          : tag ? <span className={'pm-state' + (tag === 'Sign-in stopped' ? ' status-offline' : '')}>{tag}</span>
+          : tag ? <span className="pm-state">{tag}</span>
           /* a login that stopped says so once, on its own line above */
           : !ok && !shared ? null
           : <StatusPill id={p.plant_id} />}
@@ -2568,7 +2577,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
                 </div>
                 {mode === acc.account_id && (
                   <LinkDialog title={ok ? 'Change SunSynk password' : 'Reconnect'} relink changing={ok}
-                    initialUsername={acc.username} onLinked={changed} onCancel={() => setMode(null)} />
+                    initialUsername={acc.username} onLinked={changed} onCancel={() => { setMode(null); reconnectDone(); }} />
                 )}
                 {confirming === acc.account_id && (
                   <ConfirmCard modal

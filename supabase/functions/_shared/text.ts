@@ -504,9 +504,9 @@ function stopConfirm(going: PlantState[], coming: PlantState[], inNames: string)
   return { title: `Stop reading ${names(going.map(plantName))}?`, lines, button: gone.length ? "Stop and delete" : "Stop reading", danger: gone.length > 0 };
 }
 
-/** A plant's word on the Plants page. A refused login: the header's words, not a button's (SOLAR-697). */
+/** A plant's word on the Plants page. A refused login says Disconnected once, on its login line (SOLAR-893). */
 export const plantTag = (s: AccountState, p: PlantState): string | null =>
-  p.deleting ? deletingWord : p.needs_reconnect ? "Sign-in stopped" : p.chosen && p.read_now ? null : p.chosen ? (s.state === "ended" ? "Not read" : null)
+  p.deleting ? deletingWord : p.chosen && p.read_now ? null : p.chosen ? (s.state === "ended" ? "Not read" : null)
     : p.week_used_elsewhere ? planNeeded : lockedWord;
 /** A plant's "kept until", only when it has a delete date. */
 export const plantKept = (s: AccountState, p: PlantState) =>
@@ -981,15 +981,15 @@ export function alertLine(r: AlertRow): AlertLine | null {
     case "brand_down": title = `${brandOf(d)} down`; body = null; break;
     case "brand_back": title = `${brandOf(d)} back`; body = cat("Down for ", took, "."); break;
     case "needs_relink":
-      title = `${brandOf(d)} sign-in stopped`;
-      body = plants.length >= 2 ? cat("Covers ", names(plants), ". Sign in again in Settings.") : "Sign in again in Settings.";
+      title = `${brandOf(d)} disconnected`;
+      body = plants.length >= 2 ? cat("Covers ", names(plants), ". Reconnect in Settings.") : "Reconnect in Settings.";
       break;
     case "relinked":
-      title = `${brandOf(d)} signed in`;
+      title = `${brandOf(d)} reconnected`;
       // 1A (SOLAR-682): sent once a plant reads again, named when the login has more than one
       body = d.plant != null && num("at") != null
         ? (plants.length >= 2 || plants[0] !== jtext(d.plant) ? `Readings from ${jtext(d.plant)} are back.` : "Readings are back.")
-        : plants.length >= 2 ? cat(names(plants), " were signed out for ", took, ".") : cat("Signed out for ", took, ".");
+        : plants.length >= 2 ? cat(names(plants), " were disconnected for ", took, ".") : cat("Disconnected for ", took, ".");
       break;
     // 3A (SOLAR-682): the shared plant's pop-up and list line, as its own readings alert
     case "share_down": title = "No readings"; body = null; break;
@@ -1056,7 +1056,7 @@ export type AlertPart =
   | { lead: string } | { note: string } | { heading: string }
   | { box: { hero?: { label: string; value: string; tone?: "bad" | "warn"; sub?: string };
       rows?: [label: string, value: string, tone?: "batt"][]; steps?: [when: string, what: string][] } }
-  | { button: { label: string; page: keyof typeof pageNames | "logins" } };
+  | { button: { label: string; page: keyof typeof pageNames | "logins" | "reconnect" } };
 export type AlertMail = { subject: string; title: string; parts: AlertPart[]; footer: string | null };
 
 const openPage = (page: "live" | "grid" | "inverters"): AlertPart => ({ button: { label: `Open ${pageNames[page]}`, page } });
@@ -1140,11 +1140,11 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
   const note = (subject: string, title: string, parts: AlertPart[]): AlertMail => ({ subject, title, parts, footer: null });
   switch (e.kind) {
     case "needs_relink":
-      return note(`Sign in to ${brand} again for ${plants}`, `Sign in to ${brand} again`, [
+      return note(`${brand} disconnected: ${plants}`, `${brand} disconnected`, [
         { lead: `${brand} asked for your login again.` },
         { box: { hero: e.at ? { label: "No readings since", value: e.at, sub: on } : undefined, rows: [["Plants", plants]] } },
-        { lead: "After you sign in, we get what we can of the missed readings." },
-        { button: { label: `Sign in to ${brand}`, page: "logins" } }]);
+        { lead: "Reconnect to restart readings. We fill in what we missed." },
+        { button: { label: "Reconnect", page: "reconnect" } }]);
     case "share_removed":
       return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
         { lead: `Your plant is no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading it. Your history is safe.` },

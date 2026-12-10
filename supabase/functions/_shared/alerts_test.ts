@@ -24,12 +24,12 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   ["logger_back", {"at": 1764000000, "since": 1763993580, "inverter": "2504193036"}, "Inverter back", "Inverter 2504193036 sending again after 1h 47m.", "18:00", ["Prince Home", "Inverter back. Inverter 2504193036 sending again after 1h 47m."]],
   ["brand_down", {"brandName": "Deye", "since": 1764000000}, "Deye down", null, "18:00", ["Deye", "Deye down"]],
   ["brand_back", {"brandName": "Deye", "at": 1764000000, "since": 1763998500}, "Deye back", "Down for 25 min.", "18:00", ["Deye", "Deye back. Down for 25 min."]],
-  ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home"]}, "Deye sign-in stopped", "Sign in again in Settings.", "18:00", ["Deye", "Deye sign-in stopped. Sign in again in Settings."]],
-  ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "Deye sign-in stopped", "Covers Home, Gran and Shop. Sign in again in Settings.", "18:00", ["Deye", "Deye sign-in stopped. Covers Home, Gran and Shop. Sign in again in Settings."]],
-  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "Deye signed in", "Home and Gran were signed out for 2h.", "18:00", ["Deye", "Deye signed in. Home and Gran were signed out for 2h."]],
+  ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home"]}, "Deye disconnected", "Reconnect in Settings.", "18:00", ["Deye", "Deye disconnected. Reconnect in Settings."]],
+  ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "Deye disconnected", "Covers Home, Gran and Shop. Reconnect in Settings.", "18:00", ["Deye", "Deye disconnected. Covers Home, Gran and Shop. Reconnect in Settings."]],
+  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "Deye reconnected", "Home and Gran were disconnected for 2h.", "18:00", ["Deye", "Deye reconnected. Home and Gran were disconnected for 2h."]],
   // 1A (SOLAR-682): sent once a plant reads again, naming it when the login has more than one
-  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "Deye signed in", "Readings are back.", "18:00", ["Deye", "Deye signed in. Readings are back."]],
-  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "Deye signed in", "Readings from Gran are back.", "18:00", ["Deye", "Deye signed in. Readings from Gran are back."]],
+  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "Deye reconnected", "Readings are back.", "18:00", ["Deye", "Deye reconnected. Readings are back."]],
+  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "Deye reconnected", "Readings from Gran are back.", "18:00", ["Deye", "Deye reconnected. Readings from Gran are back."]],
   // 3A (SOLAR-682): the shared plant's pop-up
   ["share_down", {"since": 1764000000, "plants": ["Home"]}, "No readings", null, "18:00", ["Prince Home", "No readings"]],
   ["share_back", {"at": 1764000000, "since": 1763993580, "plants": ["Home"]}, "Readings back", "Nothing came in for 1h 47m.", "18:00", ["Prince Home", "Readings back. Nothing came in for 1h 47m."]],
@@ -81,7 +81,7 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
     [{ kind: "logger_back", since: "08:15", at: "09:00", lasted: "45 min", inverter: "Inverter 9" }, "Readings back from Inverter 9", "reading"],
     [{ kind: "brand_down", since: "09:10" }, "Deye is down", "Deye"],
     [{ kind: "brand_back", since: "09:10", at: "10:00", lasted: "50 min" }, "Deye is back", "Deye"],
-    [{ kind: "needs_relink", plants: ["A", "B", "C", "D"] }, "Sign in to Deye again for A, B, C and 1 more", null],
+    [{ kind: "needs_relink", plants: ["A", "B", "C", "D"] }, "Deye disconnected: A, B, C and 1 more", null],
     [{ kind: "relinked", plants: ["A"], at: "09:00", lasted: "2h" }, "Deye reconnected for A", null],
   ];
   for (const [e, subject, what] of cases) {
