@@ -97,9 +97,10 @@ const ovCardsRead = (plant) => { try { return (JSON.parse(localStorage.getItem(O
 const ovCardsSave = (plant, cards) => { try { const all = JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {}; all[plant] = cards; localStorage.setItem(OV_CARDS_KEY, JSON.stringify(all)); } catch (e) {} };
 // cfg: the plant's saved settings from api_me: the guess for a plant not drawn on this browser yet
 const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, in place of its figure, also in its skeleton
-function LiveSkeleton({ cfg }) {
+// plant: the plant about to draw (App's pick, or on a reload the one last open)
+function LiveSkeleton({ cfg, plant }) {
   // the server's (api_me, SOLAR-804); Saved needs the import rate, an export rate alone still asks (SOLAR-911)
-  const has = ovCardsRead(plantNow.plant) || (cfg ? [cfg.usesGrid !== false && 'imp', !(cfg.tariff_import > 0) && 'ask',
+  const has = (plant != null && ovCardsRead(plant)) || (cfg ? [cfg.usesGrid !== false && 'imp', !(cfg.tariff_import > 0) && 'ask',
     !!cfg.exports && 'exp', !!cfg.exports && cfg.tariff_export > 0 && 'earned'].filter(Boolean) : ['imp']);
   const ask = has.includes('ask');
   return (
@@ -379,7 +380,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
         trend={tEarned} trendDeltaFmt={fmtMoneySmart} trendVs={cmpVs} trendNote={nEarned} info={OV_INFO.earned} />;
   // the cards drawn, kept for the loading row's next open (SOLAR-912)
   const ovCards = [showImp && 'imp', !(rate > 0) && 'ask', showExport && 'exp', showExport && !!earnedT && 'earned'].filter(Boolean).join();
-  React.useEffect(() => { if (plantNow.plant != null) ovCardsSave(plantNow.plant, ovCards.split(',').filter(Boolean)); }, [ovCards, plantNow.plant]);
+  // keyed by the answer's own plant, so a switch mid-draw can't file one plant's cards under another
+  const ovPlant = snap.plant?.id ?? null;
+  React.useEffect(() => { if (ovPlant != null) ovCardsSave(ovPlant, ovCards.split(',').filter(Boolean)); }, [ovCards, ovPlant]);
   const strip = (
     <div className="today-strip" data-today={period === 'today' || undefined}>
       {madeT}{homeT}{impT}{savedT}
@@ -1912,10 +1915,10 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
 
 // The shape to hold while the first snapshot is on its way. Trends and Settings never wait
 // on one — App draws those for real — so they have no skeleton here.
-function TabSkeleton({ tab, cfg }) {
+function TabSkeleton({ tab, cfg, plant }) {
   return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} />
     : tab === 'inverters' ? <InvertersSkeleton />
-    : <LiveSkeleton cfg={cfg} />;
+    : <LiveSkeleton cfg={cfg} plant={plant} />;
 }
 
 // ---------------------------------------------------------------- SETTINGS / ACCOUNT

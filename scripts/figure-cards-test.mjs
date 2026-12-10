@@ -216,20 +216,21 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     const store = {};
     const ls = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
     const flat = (el, out = []) => { if (Array.isArray(el)) el.forEach(c => flat(c, out)); else if (el?.props) { out.push(el); flat(el.props.children, out); } return out; };
-    const skel = (cfg) => { globalThis.localStorage = ls; const el = TabSkeleton({ tab: 'live', cfg }); return flat(el.type(el.props)).filter(e => e.type === MiniStat).map(e => e.props.label + (e.props.loading ? '' : ' ask')); };
+    const skel = (cfg, plant = 912) => { globalThis.localStorage = ls; const el = TabSkeleton({ tab: 'live', cfg, plant }); return flat(el.type(el.props)).filter(e => e.type === MiniStat).map(e => e.props.label + (e.props.loading ? '' : ' ask')); };
     const live = (snap) => {
       globalThis.reactStub = { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useEffect: (f) => { try { f(); } catch (e) {} }, useLayoutEffect() {},
         useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
       globalThis.localStorage = ls;
       try { LiveTab({ snap, today: null, refreshKey: 0, onOpenSettings() {} }); } finally { delete globalThis.reactStub; }
     };
-    const was = plantNow.plant;
-    plantNow.plant = 912;
     const cfg = { usesGrid: true, tariff_import: 3, exports: false };
     eq('loading row, plant not drawn yet: from its settings', skel(cfg), ['Made', 'Home', 'Imported', 'Saved', 'Independence']);
-    live(snapOf({ grid: false, rate: 0, today: { ...day, imp: 0 } }));
+    // filed under the answer's own plant, whatever plant is picked when the effect runs (Sol)
+    plantNow.plant = 913;
+    live({ ...snapOf({ grid: false, rate: 0, today: { ...day, imp: 0 } }), plant: { id: 912 } });
+    plantNow.plant = null;
     eq('... once drawn with the grid off and no rate: the same cards', skel(cfg), ['Made', 'Home', 'Saved ask', 'Independence']);
-    plantNow.plant = was;
+    eq('... another plant keeps its own guess', skel(cfg, 913), ['Made', 'Home', 'Imported', 'Saved', 'Independence']);
   }
   // the new day's answer, no reading in it yet: the server's 0, and no badge on it
   eq('the new answer without a reading: 0, no badge', cards(snapOf({ today: wait() })), zero);

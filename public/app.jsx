@@ -1339,7 +1339,7 @@ function BootShell() {
     <Frame tabs={TABS} tab={tab} busy account={{ user, plantCount: null, onSettings: () => {} }}
       head={<><PlantMenu fallback={slow ? lastPlantName() : <SkelLine w={140} h={16} />} /><HeaderStatus idleWord="Connecting" err={slow} /><NotifBell disabled /></>}>
       {/* TabSkeleton is in tabs.js, which loads after sign-in (SOLAR-143) */}
-      {!isSettings(tab) && tab !== 'system' && pages.TabSkeleton && <pages.TabSkeleton tab={tab} />}
+      {!isSettings(tab) && tab !== 'system' && pages.TabSkeleton && <pages.TabSkeleton tab={tab} plant={Number(new URL(location.href).searchParams.get('plant')) || lastPlant().i} />}
     </Frame>
   );
 }
@@ -1878,7 +1878,7 @@ function App({ links }) {
       <BillCards notices={cards} tab={tab} />
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
-        {dataPage && !snap && <pages.TabSkeleton tab={tab} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
+        {dataPage && !snap && <pages.TabSkeleton tab={tab} plant={plantId} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
         {Page && <Page snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
       </div>
     </Frame>
