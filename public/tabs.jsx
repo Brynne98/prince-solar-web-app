@@ -914,6 +914,7 @@ function scrollToDay(id) {
 // On a phone, a day picked with ‹ › or the calendar brings the day's graph to the top, so the graph
 // and Where it went / came from under it fit one screen while the days are stepped through (SOLAR-916)
 const dayBarPick = (pick, id) => ({ ...pick, setDate: d => {
+  if (d === pick.date) return; // the day already shown: nothing changes, nothing moves
   pick.setDate(d);
   if (window.matchMedia('(max-width: 599px)').matches) scrollToDay(id);
 } });
