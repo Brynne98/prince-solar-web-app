@@ -1,7 +1,8 @@
 -- SOLAR-926: a shared pack's rows are listed under the inverter that reads its sensor, picked on each
 -- inverter's newest row. A stopped one (waiting since a reconnect, or not reporting) could win that
 -- pick on its old row. Now the inverters reading now go first; none reading: all, as before. Size and
--- pack count still count every battery inverter: the batteries are still there when one stops.
+-- pack count still count every battery inverter: the batteries are still there when one stops. A shared
+-- pack's second bank counts from any inverter's row, so a new pick does not change the count.
 
 CREATE OR REPLACE FUNCTION public.api_equipment(p_plant bigint DEFAULT NULL::bigint)
  RETURNS jsonb
@@ -215,7 +216,9 @@ begin
     'battery', jsonb_build_object(
       'modules', coalesce((select case when sh.shared then max(bi.nb) else sum(bi.nb) end from bi, sh group by sh.shared), 0),
       'ah', round(coalesce((select case when sh.shared then max(bi.ah) else sum(bi.ah) end from bi, sh group by sh.shared), 0)::numeric),
-      'packs', coalesce((select sum(case when pk.two then 2 else 1 end) from pk), 0),
+      -- a shared pack's second bank from any inverter's row, not only the picked one's (SOLAR-926)
+      'packs', coalesce((select case when sh.shared then case when bool_or(bi.two) then 2 else 1 end
+                                     else sum(case when bi.two then 2 else 1 end) end from bi, sh group by sh.shared), 0),
       'packSns', coalesce((select jsonb_agg(pk.sn order by pk.ord, pk.sn) from pk), '[]'::jsonb),
       'temp', (select round(hp.t::numeric) from hp), 'tempWord', (select hp.word from hp),
       -- a sensor not reading, judged bank by bank on the inverters reading now with that bank's charge

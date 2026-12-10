@@ -240,7 +240,10 @@ begin
   -- is waiting since a reconnect: the pack's rows go under the master, the size stays as it was
   update public.plant_config set battery_banks = 'shared' where plant_id = p;
   update public.readings set batt_temp_c = -100 where plant_id = p and sn = 'M555';
+  -- the slave reads the pack's second bank too: two packs, whichever inverter the rows go under
+  update public.readings set batt2_soc = 80 where plant_id = p and sn = 'S555';
   b := public.api_equipment(p)->'battery';
+  perform pg_temp.eq('SOLAR-926 shared pack with a second bank: two packs', (b->>'packs')::int, 2);
   perform pg_temp.eq('SOLAR-926 shared pack, both reading: under the slave that reads the sensor', b->'packSns', '["S555"]'::jsonb);
   update plants.now set answer = jsonb_set(answer, '{inverters,S555,state}', '"waiting"') where plant = p;
   perform pg_temp.eq('SOLAR-926 the slave waiting: its old row does not win the pick',
@@ -250,6 +253,7 @@ begin
     (public.api_equipment(p)->'battery') - 'temp' - 'tempWord' - 'sensorOff', b - 'temp' - 'tempWord' - 'sensorOff');
   update plants.now set answer = jsonb_set(answer, '{inverters,M555,state}', '"on_time"') where plant = p;
   update plants.now set answer = jsonb_set(answer, '{inverters,S555,state}', '"on_time"') where plant = p;
+  update public.readings set batt2_soc = null where plant_id = p and sn = 'S555';
   update public.plant_config set battery_banks = 'per-inverter' where plant_id = p;
 end $$;
 
