@@ -15,7 +15,7 @@ AS $function$
   -- mean. est: no second of the slot read live (the brand's history only). The peaks: the slot's top
   -- moment with every inverter known, and when (plants.plant_5m); a slot without one (history summed
   -- into blocks) its average, at its start. A top stored with no time (blocks made from the old
-  -- 5-minute rows, before 2026-11-01) is at its slot's start too (SOLAR-932). A slot with nothing
+  -- 5-minute rows, the last on 2026-12-01) is at its slot's start too (SOLAR-932). A slot with nothing
   -- covered is not returned.
   -- No search_path and no security definer, so the callers' queries take it in
   -- A slot with a rest block (the plant feed's share where not every inverter read, SOLAR-811): its
@@ -52,4 +52,3 @@ AS $function$
     from b left join plants.plant_5m g on g.plant_id = p_plant and g.ts = b.ts
     cross join lateral (select (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0) as grid_w) y
 $function$;
-
