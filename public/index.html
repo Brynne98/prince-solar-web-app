@@ -1979,9 +1979,10 @@
   .fs-item.cur { background: rgba(var(--accent-rgb),0.1); }
   .fs-item.done { color: var(--dim); }
   /* a done step's line draws across when it is ticked; rows already done load with it drawn (SOLAR-260) */
-  .fs-name { background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1px; transition: background-size var(--dur-slow) var(--ease-out); }
-  .fs-item.done .fs-name { background-size: 100% 1px; }
-  @media (prefers-reduced-motion: reduce) { .fs-name { transition: none; } }
+  /* the strike on an inline span, cloned per line, so a name on two lines is struck on both (SOLAR-943) */
+  .fs-name > span { background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-size var(--dur-slow) var(--ease-out); }
+  .fs-item.done .fs-name > span { background-size: 100% 1px; }
+  @media (prefers-reduced-motion: reduce) { .fs-name > span { transition: none; } }
   .fs-fold { flex: 1; display: flex; align-items: center; gap: var(--sp-sm); min-height: 32px; margin: calc(-1 * var(--sp-2xs)) 0; padding: 0; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
   .fs-fold .fs-n { margin-left: auto; }
   .fs-fold .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--muted); transform: rotate(180deg); transition: transform var(--dur-base) var(--ease-out); }

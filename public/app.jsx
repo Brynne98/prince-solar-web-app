@@ -1105,7 +1105,7 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
           <button type="button" className="fs-x" aria-label="Hide" onClick={hide}><Icon id="close" /></button></div>
         <ul className="fs-list">
           {!fold && STEPS_DONE.map(t => (
-            <li key={t}><div className="fs-item done"><span className="fs-tick"><Icon id="tick" /></span><span className="fs-name">{t}</span></div></li>
+            <li key={t}><div className="fs-item done"><span className="fs-tick"><Icon id="tick" /></span><span className="fs-name"><span>{t}</span></span></div></li>
           ))}
           {fs.steps.map(s => {
             const here = open ? s.id === stepId : s.id === nextId;
@@ -1115,7 +1115,7 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
                 <button type="button" className={'fs-item' + (s.done ? ' done' : '') + (here ? ' cur' : '')}
                         aria-expanded={open && s.id === stepId} onClick={() => pick(s.id)}>
                   <span className="fs-tick">{s.done && <Icon id="tick" />}</span>
-                  <span className="fs-name">{STEPS[s.id].title}</span>
+                  <span className="fs-name"><span>{STEPS[s.id].title}</span></span>
                   <Icon id="next" />
                 </button>
               </li>
