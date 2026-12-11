@@ -1055,6 +1055,7 @@
   .eq-fig .u { font-size: var(--fs-xl); opacity: 0.85; }
   .eq-fig-sub { margin-top: var(--sp-sm); font-size: var(--fs-sm); color: var(--muted); }
   .eq-tile.stale .eq-fig { color: var(--muted); }   /* an old reading greys out; faded colour fell under 4.5:1 (SOLAR-343) */
+  .eq-tile.stale .eq-spark svg { filter: grayscale(1); opacity: 0.6; }   /* its small graph too: coloured looks live (SOLAR-936, pick 4) */
   .eq-spark { margin-top: auto; padding-top: var(--sp-lg); height: 72px; }
   @media (max-width: 599px) {
     .eq-fig { margin-top: var(--sp-md); font-size: var(--fs-3xl); }

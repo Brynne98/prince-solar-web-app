@@ -233,6 +233,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `EqTable` | A table with a column per inverter: row label, then one cell each (`v`, `sub`, `cls`). Equipment's cards (SOLAR-392). |
 | `EqSpark` | A small day chart in a tile: `vals` as `[minute, value]`, `lo`/`hi`, a `stroke` (with `fill` for an area) or `heat` for the temperature shading, `outages` shaded red (SOLAR-397). |
 | `EqMore` | Rows folded under "More detail" (a native `details`); rows with no value are left out. |
+| `invName(inv, order)`, `invRole(model)` | An inverter's name: the owner's alias, else "Inverter 1/2" by its place in `order` (the plant's serials); its parallel role (M1, S2) as Main, Second. Equipment's cards and its day charts (SOLAR-936). |
 | `scaleParts`, `totalTile`, `changePct`, `PERIODS` | Shared maths and pieces behind the Solar, Home and Grid tabs. |
 
 ## Edge function sending (`supabase/functions/_shared`)

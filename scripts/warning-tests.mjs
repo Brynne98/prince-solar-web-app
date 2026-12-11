@@ -151,7 +151,7 @@ test('battery the server calls hot is hot, with its °C; one it does not is not'
 });
 test('inverter not reporting: header and Equipment both name it', async () => {
   const s = await snap('overview-three-shared-offgrid', (a, i, st) => { quiet(st, 'S2'); st.status = 'delayed'; });
-  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters, 2 min', ['Inverter S2 isn’t reporting']]);
+  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters, 2 min', ['Inverter 2 isn’t reporting']]); // named by its place, second of three
 });
 // Recorded 2026-10-29 05:17 on 538820: a battery answer came back empty (0 V, 0 %, 0 °C)
 // between normal minutes at 76 % and 25.8 °C. The poller now stores its live fields as
@@ -172,7 +172,7 @@ test('empty battery answer on a plant with one battery inverter shows no charge,
 
 test('Equipment takes who is reporting from its own answer (SOLAR-802)', async () => {
   const s = await snap('overview-three-shared-offgrid', (a, i) => { i.S2.state = 'not_reporting'; });
-  eq(issues(ctx.equipmentState(s, null, at(s))), ['Inverter S2 isn’t reporting']);
+  eq(issues(ctx.equipmentState(s, null, at(s))), ['Inverter 2 isn’t reporting']);
 });
 
 // ---- Panels -----------------------------------------------------------------------------
@@ -204,11 +204,16 @@ test('panels: a string the alert step says stopped is named with its plant time,
   // 08:00 UTC is 10:00 at the plant (Africa/Harare); deadSince is in seconds
   const dead = (h, sn) => { h.inverters.find(i => i.sn === sn).strings[0].deadSince = 1796544000; return h; };
   const st = ctx.equipmentState(s, dead(health('normal'), 'M1'), at(s));
-  const name = ctx.invName(s.inverters.find(i => i.sn === 'M1'));
+  const name = ctx.invName(s.inverters.find(i => i.sn === 'M1'), s.inverters.map(i => i.sn));
   const q = await snap('overview-two-shared-grid', (a, i, x) => quiet(x, 'S1'));
   eq([st.stopped.map(x => x.inv.sn + ' ' + x.no), st.stoppedLine, issues(st).filter(t => /stopped/.test(t)),
       ctx.equipmentState(q, dead(health('silent', null, { silent: ['S1'] }), 'S1'), at(q)).stopped.length],
-     [['M1 2'], name + ', string 2 stopped at 10:00', [name + ', string 2 stopped at 10:00'], 0]);
+     [['M1 2'], name + ', panels on string 2 stopped at 10:00', [name + ', panels on string 2 stopped at 10:00'], 0]);
+});
+test('SunSynk\'s parallel role in words; a model name is not a role (SOLAR-936, pick 5)', async () => {
+  eq(['M1', 'S2', 'S3', 'SUNSYNK-5K-SG04LP1', null].map(ctx.invRole), ['Main', 'Second', 'Third', null, null]);
+  eq([ctx.invName({ sn: 'B', alias: 'B' }, ['A', 'B']), ctx.invName({ sn: 'B', alias: 'Garage' }, ['A', 'B']), ctx.invName({ sn: 'C', alias: 'C' }, ['A', 'B'])],
+     ['Inverter 2', 'Garage', 'Inverter C']);
 });
 test('panels: a stopped string shown after the check counts as not working and leaves the alert\'s comparison alone (SOLAR-805)', async () => {
   const s = await snap('overview-two-shared-grid');

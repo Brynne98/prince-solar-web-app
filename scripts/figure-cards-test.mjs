@@ -174,8 +174,18 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     const eqEls = render(EqPanelsCard, { st, snap: s, health: null, now });
     const eqRows = Object.fromEntries(eqEls.find(e => e.props.rows).props.rows.map(([l, cells]) => [l, cells.map(c => c && c.v)]));
     const batt = render(EqBatteryCard, { st, snap: s, now });
-    const row = batt.find(e => Array.isArray(e.props.children) && flat(e.props.children[0]) === 'In · out today');
-    const inOut = row && flat(row.props.children.slice(1));
+    // SOLAR-700 Equipment 9: a string the check doesn't list (no power in 15 days) is not a row; with no check, every one is
+    {
+      // String 1 wired to nothing (4 V, 0 A), String 2 making power, on each inverter
+      const s2 = { ...s, inverters: s.inverters.map(i => ({ ...i, strings: [{ no: 1, v: 4, i: 0, today: 0 }, { no: 2, v: 237, i: 16.2, today: 8.9 }] })) };
+      const st2 = equipmentState(s2, null, now);
+      const labels = (h) => render(EqPanelsCard, { st: st2, snap: s2, health: h, now }).find(e => e.props.rows).props.rows.map(r => r[0]).filter(l => /^String/.test(l));
+      const h = { state: 'normal', inverters: s2.inverters.map(i => ({ sn: i.sn, strings: [{ no: 2, todayKwh: 8.9 }] })) };
+      eq('Unused string hidden', [labels(null), labels(h)], [['String 1', 'String 2'], ['String 2']]);
+    }
+    // a row each since SOLAR-700 Equipment 6
+    const battRow = (l) => { const row = batt.find(e => Array.isArray(e.props.children) && flat(e.props.children[0]) === l); return row && flat(row.props.children.slice(1)); };
+    const inOut = { chg: battRow('Charged today'), dis: battRow('Used today') };
     eq('Made, every card', { overview: mini.Made, flow: flow.Made, solarToday: tile(SolarTab, 'TODAY'), whereItWent: pie(SolarTab, 'Made'),
       equipment: st.pvParts.join(''), equipmentRow: eqRows.Today[0] }, { overview: kw(36.14), flow: kw(36.14), solarToday: kw(36.14), whereItWent: kw(36.1),
       equipment: kw(36.14), equipmentRow: fmtKwh(36.1) });
@@ -202,7 +212,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       }
     }
     eq('Exported, Charged, Discharged', { flowExp: flow.Exported, flowChg: flow.Charged, flowDis: flow.Discharged, equipment: inOut },
-      { flowExp: kw(1.55), flowChg: kw(14.73), flowDis: kw(8.94), equipment: fmtEnergyParts(14.73)[0] + ' · ' + fmtEnergyParts(8.94).join(' ') });
+      { flowExp: kw(1.55), flowChg: kw(14.73), flowDis: kw(8.94), equipment: { chg: fmtKwh(14.73), dis: fmtKwh(8.94) } });
   }
   // no grid: today's import is 0 and its independence the server's (SOLAR-799)
   const off = snapOf({ grid: false, today: { ...day, imp: 0, independence: 100 } });

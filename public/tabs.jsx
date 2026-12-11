@@ -8,7 +8,7 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
@@ -601,9 +601,16 @@ const TileSwitchRow = ({ children }) => (
 // "check" badge (which lit on empty inputs floating near 1.5 V) are gone.
 // Which strings fall short, and the check's stage, are the server's (api_string_health, SOLAR-794).
 
-export function invName(inv) {
-  return inv.alias && inv.alias !== inv.sn ? inv.alias : 'Inverter ' + inv.sn;
+// An owner's own name for it, else its place in the plant's list, as the brand orders it: Inverter 1, 2
+// (SOLAR-936, pick 5); the serial only when the list doesn't hold it. `order`: the plant's serials.
+export function invName(inv, order) {
+  if (inv.alias && inv.alias !== inv.sn) return inv.alias;
+  const k = order ? order.indexOf(inv.sn) : -1;
+  return 'Inverter ' + (k >= 0 ? k + 1 : inv.sn);
 }
+// The brand's parallel role (model M1, S2, S3: main and its second, third unit), in words
+const ROLE_NTH = ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth'];
+export const invRole = (model) => { const m = /^([MS])(\d)$/.exec(model || ''); return m ? (m[1] === 'M' ? 'Main' : ROLE_NTH[+m[2]]) : null; };
 
 // The verdict from api_string_health plus the snapshot: which state, the alerts, and per
 // inverter what its line says. The state, the inverters not reporting and night are the server's
@@ -627,7 +634,7 @@ export function panelsVerdict(h, snap, now) {
     const n = bySn[inv.sn].strings.length;
     const quiet = silent.includes(inv);
     return {
-      sn: inv.sn, name: invName(inv), kwh: quiet ? null : inv.pvToday,
+      sn: inv.sn, name: invName(inv, snap.inverters.map(i => i.sn)), kwh: quiet ? null : inv.pvToday,
       sub: quiet ? (inv.readAt ? 'No readings since ' + readAgo(inv.readAt, now) : 'No readings')
         : broken[inv.sn] ? (n - broken[inv.sn]) + ' of ' + n + ' strings working'
         : n + (n === 1 ? ' string' : ' strings'),
@@ -1419,6 +1426,8 @@ export function equipmentState(snap, health, now, invT = {}) {
   const tz = (snap.config || {}).timezone;
   const hasBatt = feat.hasBattery !== false, hasGrid = feat.hasGrid !== false;
   const invs = snap.inverters;
+  const order = invs.map(i => i.sn);
+  const name = inv => invName(inv, order);
   // an inverter not reporting: no upload for 15 min, the server's word (SOLAR-705 R1)
   // a stopped login: no new figures come for any of them, though the server still calls them online for 15 min (SOLAR-899)
   const quiet = snap.loginCut ? invs : invs.filter(inv => inv.status === 'offline');
@@ -1443,22 +1452,22 @@ export function equipmentState(snap, health, now, invT = {}) {
     const check = invs.length === 1 ? 'check the inverter is on and its Wi-Fi dongle shows a light.' : 'check the inverters are on and each Wi-Fi dongle shows a light.';
     issues.push({ title: 'Nothing is reporting', since: since(lastAt),
       todo: hasGrid && a.gridPresent === false
-        ? 'The grid was off at the last reading, so your Wi-Fi may be off too. If the power is back, ' + check
+        ? 'The grid was off at the last reading. If the power is back, ' + check
         : check[0].toUpperCase() + check.slice(1) });
   } else {
-    quiet.forEach(inv => issues.push({ title: invName(inv) + ' isn’t reporting', since: since(inv.readAt), todo: 'Check it is on and its Wi-Fi dongle shows a light.' }));
+    quiet.forEach(inv => issues.push({ title: name(inv) + ' isn’t reporting', since: since(inv.readAt), todo: 'Check it is on and its Wi-Fi dongle shows a light.' }));
   }
   // strings stopped right now, of the inverters still reporting: the alert step's (deadSince, SOLAR-805)
   const stopped = !health ? [] : (health.inverters || []).flatMap(hi => {
     const inv = invs.find(x => x.sn === hi.sn);
     return !inv || old.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
   });
-  const stoppedWord = x => (invs.length > 1 ? invName(x.inv) + ', string ' : 'String ') + x.no + ' stopped at ' + x.at;
-  stopped.forEach(x => issues.push({ title: stoppedWord(x), todo: 'Check its breaker or isolator.' }));
+  const stoppedWord = x => (invs.length > 1 ? name(x.inv) + ', panels on string ' : 'Panels on string ') + x.no + ' stopped at ' + x.at;
+  stopped.forEach(x => issues.push({ title: stoppedWord(x), todo: PANEL_SWITCH }));
   if (verdict && verdict.state === 'alert') verdict.alerts.filter(x => !old.includes(x.inv) && !stopped.some(y => y.inv.sn === x.inv.sn && y.no === x.no)).forEach(x => issues.push({
     string: x.kind,
-    title: invName(x.inv) + ', string ' + x.no + (x.kind === 'nothing' ? ' made nothing today' : ' is making less than usual'),
-    todo: x.kind === 'nothing' ? 'Check its breaker or isolator.' : 'Check for shade, dirt or a tripped breaker.' }));
+    title: name(x.inv) + ', string ' + x.no + (x.kind === 'nothing' ? ' made nothing today' : ' is making less than usual'),
+    todo: x.kind === 'nothing' ? PANEL_SWITCH : 'Check for shade, dirt or a tripped breaker.' }));
   // Battery checks read only inverters still reporting; a stale reading proves nothing.
   const withBatt = invs.filter(i => i.numberOfBatteries > 0 || i.battSoc > 0);
   const liveBatt = withBatt.filter(i => !old.includes(i));
@@ -1473,7 +1482,7 @@ export function equipmentState(snap, health, now, invT = {}) {
   invs.forEach(inv => {
     const t = invT[inv.sn];
     if (!t) return;
-    if (t.hot != null) issues.push({ title: invName(inv) + ' is hot, ' + t.hot + ' °C', since: 'At ' + HM(t.at),
+    if (t.hot != null) issues.push({ title: name(inv) + ' is hot, ' + t.hot + ' °C', since: 'At ' + HM(t.at),
       todo: 'Make sure air can move around it and it is out of direct sun.' });
   });
   if (badSensor) issues.push({ title: 'A battery temperature sensor isn’t reading', todo: 'Mention it at the battery’s next service.' });
@@ -1484,21 +1493,24 @@ export function equipmentState(snap, health, now, invT = {}) {
   const td = periodFigs(snap).today;
   const oldDay = allQuiet && td?.pv == null;
   const pvParts = oldDay ? ['—', ''] : fmtEnergyParts(td?.pv ?? null);
-  const pvSub = oldDay ? 'No readings today' : allQuiet ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
+  // offline: the red card says since when, once (SOLAR-936, pick 4)
+  const pvSub = oldDay ? 'No readings today' : night && !allQuiet ? 'made today' : 'so far today';
 
   // one line for every stopped string (SOLAR-805)
   const stoppedLine = stopped.map(stoppedWord).join(' · ');
-  return { a, tz, hasBatt, hasGrid, invs, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
+  return { a, tz, hasBatt, hasGrid, invs, name, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
 }
 
+// what to check when panels give nothing, in an owner's words (SOLAR-936, pick 7)
+const PANEL_SWITCH = 'Check the panel switch next to the inverter is on.';
 // Simple names no strings: every string problem folds into one card about the panels.
 function simpleIssues(issues) {
   const strs = issues.filter(x => x.string);
   if (!strs.length) return issues;
   const nothing = strs.every(x => x.string === 'nothing');
   const one = { title: nothing ? 'Some panels made nothing today' : 'Some panels are making less than usual',
-    todo: nothing ? 'Check the breaker or isolator for your panels.' : 'Check for shade, dirt or a tripped breaker.', since: nothing ? '' : 'Today' };
+    todo: nothing ? PANEL_SWITCH : 'Check for shade, dirt or a tripped breaker.', since: nothing ? '' : 'Today' };
   let placed = false;
   return issues.flatMap(x => !x.string ? [x] : placed ? [] : (placed = true, [one]));
 }
@@ -1557,7 +1569,8 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   const NONE = ['stale', 'No reading yet'];
   const pvState = st.ps.none ? NONE : st.allQuiet ? QUIET
     : st.stopped.length ? ['warn', 'Needs a look']
-    : st.quiet.length ? ['stale', 'Not all reporting']
+    // one quiet: the same words and colour as the Inverters tile (SOLAR-936, pick 3)
+    : st.quiet.length ? ['warn', (st.invs.length - st.quiet.length) + ' of ' + st.invs.length + ' reporting']
     : alerts.length ? ['warn', 'Needs a look']
     : st.night ? ['ok', 'Resting for the night']
     : ['ok', 'Working'];
@@ -1572,12 +1585,14 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // ---- inverters: the warmest one now, and the warmest of them through the day ----
   const n = st.invs.length, live = n - st.quiet.length;
   // before the first reading nothing is known to be on (SOLAR-622)
-  const invState = st.ps.none ? NONE : !st.quiet.length ? ['ok', n === 1 ? 'On' : n === 2 ? 'Both on' : 'All on']
+  // "reporting", as "Not reporting" and "1 of 2 reporting" say it; the grid keeps "On" (SOLAR-936, pick 2)
+  const invState = st.ps.none ? NONE : !st.quiet.length ? ['ok', n === 1 ? 'Reporting' : n === 2 ? 'Both reporting' : 'All reporting']
     : st.allQuiet ? QUIET
     : ['warn', live + ' of ' + n + ' reporting'];
   const temps = Object.values(st.invT);
   // the warmest inverter now: the server's, picked before its degrees were rounded (SOLAR-802)
-  const warm = temps.find(t => t.warmest) || null;
+  const warmSn = Object.keys(st.invT).find(sn => st.invT[sn].warmest);
+  const warm = warmSn ? st.invT[warmSn] : null;
   const hot = temps.some(t => t.hot != null);
   // the house's use, as Live and Home show it; output_w also counts what goes to the grid (SOLAR-675)
   const out = st.invs.filter(i => !st.old.includes(i)).reduce((s, i) => s + (i.load || 0), 0);
@@ -1605,10 +1620,12 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
         sub={battSub} spark={pts.some(p => p.soc != null) && <EqSpark vals={pts.map(p => [p.t, p.soc])} lo={0} hi={100} stroke={CC.batt} />} />}
       <EqTile label={n === 1 ? 'Inverter' : 'Inverters'} state={hot && !st.allQuiet ? ['warn', 'Running hot'] : invState}
         value={warm ? warm.ac : outParts ? outParts[0] : '—'} unit={warm ? ' °C' : outParts ? outParts[1] : null} stale={st.allQuiet}
-        sub={outParts ? 'to the house now' : [warm && (n > 1 ? 'warmest at ' : 'at ') + HM(warm.at), !st.allQuiet && !st.ps.none && fmtPower(out) + ' to the house'].filter(Boolean).join(' · ')}
+        // which inverter and when, nothing else (SOLAR-936, pick 8)
+        sub={outParts ? 'to the house now' : warm ? (n > 1 ? st.name(st.invs.find(i => i.sn === warmSn) || { sn: warmSn }) + ' at ' : 'at ') + HM(warm.at) : null}
         spark={heatVals.some(v => v[1] != null) && <EqSpark vals={heatVals} lo={30} hi={70} heat={rows[0]?.hot?.ac} />} />
       {st.hasGrid && <EqTile label="Grid" state={gridState} value={volt ? Math.round(volt) : '—'} unit={volt ? ' V' : null} color={CC.grid} stale={st.allQuiet || !volt}
-        sub={gb.length ? (offMin ? 'Off ' + fmtDuration(offMin) + ' today' : 'No outage today') : null}
+        // nothing reporting: no outage is known either way (SOLAR-936, pick 4)
+        sub={gb.length && !st.allQuiet ? (offMin ? 'Off ' + fmtDuration(offMin) + ' today' : 'No outage today') : null}
         spark={vVals.some(v => v[1] != null) && <EqSpark vals={vVals} lo={215} hi={255} stroke={CC.grid} outages={outages} />} />}
     </div>
   );
@@ -1628,7 +1645,7 @@ function EqTable({ invs, st, now, rows }) {
         {many && (
           <thead><tr><th />{invs.map(inv => {
             const down = st.old.includes(inv); // its column reads dashes; the Inverters card says why
-            return <th key={inv.sn} scope="col" className={down ? 'down' : undefined}>{invName(inv)}</th>;
+            return <th key={inv.sn} scope="col" className={down ? 'down' : undefined}>{st.name(inv)}</th>;
           })}</tr></thead>
         )}
         <tbody>
@@ -1672,9 +1689,12 @@ function EqPanelsCard({ st, snap, health, now }) {
   const hi = (health && health.inverters) || [];
   const invs = snap.inverters;
   const down = inv => st.old.includes(inv); // figures from before a reconnect are not now (SOLAR-899)
+  // the check lists every string with power in its 15 days, and one stopped since (api_string_health):
+  // with its answer here, a string it doesn't list is an input nothing is wired to, not shown (SOLAR-936, pick 9)
+  const used = health && health.inverters ? (inv, no) => !!hi.find(x => x.sn === inv.sn)?.strings.some(s => s.no === no) : () => true;
   const nos = [...new Set(invs.flatMap(inv => {
     const h = hi.find(x => x.sn === inv.sn);
-    return (h ? h.strings.map(s => s.no) : []).concat((inv.strings || []).map(s => s.no));
+    return (h ? h.strings.map(s => s.no) : []).concat((inv.strings || []).map(s => s.no).filter(no => used(inv, no)));
   }))].sort((x, y) => x - y);
   const compared = v && (v.state === 'normal' || v.state === 'alert' || v.state === 'resting');
   const stringCell = (inv, no) => {
@@ -1683,7 +1703,7 @@ function EqPanelsCard({ st, snap, health, now }) {
     const live = (inv.strings || []).find(s => s.no === no);
     // today's kWh is the server's, from the string's 5-minute blocks (SOLAR-802): the inverter
     // list's, or the string check's (today's only) when the newest upload left the string out
-    if (!hs && !live) return null;
+    if (!hs && !live || !used(inv, no)) return null;
     if (down(inv)) return { v: '—' };
     const stop = st.stopped.find(x => x.inv.sn === inv.sn && x.no === no);
     // a flagged string shows the check's own kWh, so a string that started since never reads
@@ -1737,13 +1757,12 @@ function EqBatteryCard({ st, snap, now }) {
     if (st.badSensor) rows.push(['Temperature', 'Sensor not reading', true]);
     else if (st.battTemp != null) rows.push(['Temperature', st.battTemp + ' °C' + (st.battWord ? ', ' + st.battWord : ''), st.hot]);
   }
-  if (!st.battStale) rows.push(['In · out today', kwhPair(periodFigs(snap).today?.chg ?? null, periodFigs(snap).today?.dischg ?? null, ' · ')]);
-  // each figure keeps its unit on its line when the row wraps (SOLAR-411)
-  const nb = s => String(s).replace(/ /g, NBSP);
-  // the Lifetime figures, when both are the inverters' own counters (SOLAR-795)
+  // a row each, named: "13.7 · 7.1" was easy to read the wrong way round (SOLAR-936, pick 6)
   const life = periodFigs(snap);
-  if (counted(life, 'chg') && counted(life, 'dischg') && life.lifetime.chg > 0)
-    rows.push(['In · out since installed', nb(fmtEnergySmart(life.lifetime.chg)) + ' · ' + nb(fmtEnergySmart(life.lifetime.dischg))]);
+  if (!st.battStale) rows.push(['Charged today', fmtKwh(life.today?.chg ?? null)], ['Used today', fmtKwh(life.today?.dischg ?? null)]);
+  // the Lifetime figures, when both are the inverters' own counters (SOLAR-795), under More detail
+  const lifeRows = counted(life, 'chg') && counted(life, 'dischg') && life.lifetime.chg > 0
+    ? [['Charged since installed', fmtEnergySmart(life.lifetime.chg)], ['Used since installed', fmtEnergySmart(life.lifetime.dischg)]] : [];
   // modules, packs, Ah and whose pack rows to show (a shared pack's under the inverter that reads
   // its sensor; a second bank a pack of its own): the server's (SOLAR-802)
   const eb = snap.eqBattery || {};
@@ -1752,9 +1771,9 @@ function EqBatteryCard({ st, snap, now }) {
   const packInvs = (eb.packSns || []).map(sn => snap.inverters.find(i => i.sn === sn)).filter(Boolean);
   // the big % is the first bank's: with one inverter's two banks it says so and gives the other
   const bank2 = packInvs.length === 1 && packInvs[0].bank2;
-  const more = [];
+  const more = [...lifeRows];
   packInvs.forEach((inv, k, all) => {
-    const name = all.length > 1 ? invName(inv) + ', pack' : 'Pack';
+    const name = all.length > 1 ? st.name(inv) + ', pack' : 'Pack';
     more.push([inv.bank2 ? name + ' 1' : name, packLine(inv.battSoc, inv.battVolt, inv.battTemp)]);
     if (inv.bank2) more.push([name + ' 2', packLine(inv.bank2.soc, inv.bank2.voltage, inv.bank2.temperature)]);
   });
@@ -1783,20 +1802,22 @@ function EqInvertersCard({ st, now }) {
   const stale = inv => st.old.includes(inv); // live figures only from a reading taken now (SOLAR-899)
   const rows = [
     ['State', invs.map(inv => st.ps.none ? { v: 'No reading yet' } : down(inv) ? { v: 'Not reporting', cls: 'warn', sub: inv.readAt ? 'Since ' + readAgo(inv.readAt, now) : null }
-      : { v: 'On', sub: 'Read ' + eqReadAt(inv, now) })],
+      : { v: 'Reporting', sub: 'Read ' + eqReadAt(inv, now) })],
     ['To the house now', invs.map(inv => ({ v: stale(inv) ? '—' : fmtPower(inv.load) }))],
     ['Temperature', invs.map(inv => {
       const t = st.invT[inv.sn];
       if (!t) return { v: '—' };
       return { v: t.ac + ' °C', cls: t.hot != null ? 'bad' : undefined,
-        sub: (t.dc != null ? 'DC side ' + t.dc + ' °C, ' : '') + 'at ' + HM(t.at) };
+        sub: (t.dc != null ? 'panel side ' + t.dc + ' °C, ' : '') + 'at ' + HM(t.at) };
     })],
     ['Home use today', invs.map(inv => ({ v: down(inv) && st.pvParts[0] === '—' ? '—' : fmtKwh(inv.loadToday) }))],
-    ['Model', invs.map(inv => ({ v: inv.model, cls: 'wrap' }))],
+    // the brand's M1 / S2 as Main / Second; one inverter has no role to name (SOLAR-936, pick 5)
+    ...(invs.every(inv => invRole(inv.model)) ? (invs.length > 1 ? [['Role', invs.map(inv => ({ v: invRole(inv.model) }))]] : [])
+      : [['Model', invs.map(inv => ({ v: inv.model, cls: 'wrap' }))]]),
     ['Firmware', invs.map(inv => ({ v: inv.soft }))],
   ];
   // per inverter when there are several, so each row says whose it is
-  const each = (label, f) => invs.map(inv => [invs.length > 1 ? invName(inv) + ', ' + label.toLowerCase() : label, f(inv)]);
+  const each = (label, f) => invs.map(inv => [invs.length > 1 ? st.name(inv) + ', ' + label.toLowerCase() : label, f(inv)]);
   const more = [
     ...each('Serial number', inv => inv.sn),
     ...each('Wi-Fi dongle', inv => inv.gsn !== '—' ? inv.gsn : null),
@@ -1820,15 +1841,17 @@ function EqGridCard({ st }) {
   const volts = inv => inv.gridVolts.map(eqVolts).filter(Boolean).join(' · ') || eqVolts(inv.gridVolt) || '—';
   const rows = [['Grid', st.allQuiet || a.gridPresent == null ? '—' : a.gridPresent ? 'On' : 'Off', !st.allQuiet && a.gridPresent === false]];
   if (live.length === 1) rows.push(['Voltage', volts(live[0])]);
-  else live.forEach(inv => rows.push([invName(inv) + ', voltage', volts(inv)]));
+  else live.forEach(inv => rows.push([st.name(inv) + ', voltage', volts(inv)]));
   rows.push(['Frequency', !st.allQuiet && a.gridFreq > 0 ? a.gridFreq.toFixed(2) + ' Hz' : '—']);
-  if (!st.allQuiet && a.gridPf > 0) rows.push(['Power factor', a.gridPf.toFixed(2)]);
+  // an installer's figure, folded away (SOLAR-936, pick 11)
+  const more = [['Power factor', !st.allQuiet && a.gridPf > 0 ? a.gridPf.toFixed(2) : null]];
   return (
     <Card className="eq-card">
       <SectionTitle>GRID SUPPLY</SectionTitle>
       <dl className="eq-rows">
         {rows.map(([l, val, bad]) => <div key={l}><dt>{l}</dt><dd className={'mono' + (bad ? ' bad' : '')}>{val}</dd></div>)}
       </dl>
+      <EqMore rows={more} />
     </Card>
   );
 }
@@ -1847,16 +1870,15 @@ function EquipmentDetailed({ st, snap, health, now, refreshKey }) {
       {/* inverter temperatures over a day (SunSynk history; nothing live reports them) */}
       <Card className="chart-card">
         <SectionTitle>TEMPERATURE</SectionTitle>
-        <InverterHistoryChart kind="temp" refreshKey={refreshKey} />
+        <InverterHistoryChart kind="temp" refreshKey={refreshKey} order={st.invs.map(i => i.sn)} />
       </Card>
-      {/* The supply over a day: voltage at each inverter's AC terminal and the grid's frequency,
-          from SunSynk's history (two months back). A blackout shows as a shaded band; the
-          terminal keeps reading the inverter's own 230 V then, so only the 0 Hz gives it away.
-          Off-grid, the inverter's own output takes its place. */}
+      {/* The supply over a day: voltage at each inverter's AC terminal, from SunSynk's history
+          (two months back). A blackout shows as a shaded band, the grid's own off minutes.
+          Off-grid, the inverter's own output and its frequency take its place. */}
       <Card className="chart-card">
         {/* not "Grid supply" again: the card above has that name (SOLAR-407) */}
         <SectionTitle>{st.hasGrid ? 'VOLTAGE' : 'OUTPUT'}</SectionTitle>
-        <InverterHistoryChart kind={st.hasGrid ? 'ac' : 'output'} refreshKey={refreshKey} />
+        <InverterHistoryChart kind={st.hasGrid ? 'ac' : 'output'} refreshKey={refreshKey} order={st.invs.map(i => i.sn)} />
       </Card>
     </>
   );
@@ -1925,12 +1947,13 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const simple = view === 'simple';
   const issues = simple ? simpleIssues(st.issues) : st.issues;
   const n = issues.length;
-  // no problem found, but the plant isn't live: say what the header says, not that all is well (SOLAR-601)
-  const late = n === 0 && (st.ps.status === 'delayed' || st.ps.status === 'offline');
+  // no problem found, or nothing reporting at all, and the plant isn't live: the header's own word in its
+  // colour, not that all is well (SOLAR-601) nor a second word for the same state (SOLAR-936, pick 1)
+  const late = (n === 0 || st.allQuiet) && (st.ps.status === 'delayed' || st.ps.status === 'offline');
   // a stopped login: said plainly in grey; the red and Reconnect are the strip's at the top (SOLAR-899)
   // stays the heading even with an alert from its last figures; the alerts still list below
   const cut = !!snap.loginCut;
-  const head = cut ? 'Disconnected' : st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnecting' : late ? 'No new reading yet'
+  const head = cut ? 'Disconnected' : st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnecting' : late ? st.ps.word
     : n === 0 ? 'Everything is working' : n === 1 ? '1 thing needs a look' : n + ' things need a look';
 
   return (
@@ -1943,7 +1966,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
       {/* the one place that says whether things are OK */}
       <section className="eq-status" aria-label="Status">
         {/* red, as the problem cards under it are (SOLAR-407) */}
-        <div className={'eq-head ' + (cut ? 'wait' : n ? 'bad' : st.ps.waiting || st.ps.none ? 'wait' : late ? 'warn' : 'ok')}>{head}</div>
+        <div className={'eq-head ' + (cut || n === 0 && (st.ps.waiting || st.ps.none) ? 'wait' : late ? { delayed: 'warn', offline: 'bad' }[st.ps.tone] || 'wait' : n ? 'bad' : 'ok')}>{head}</div>
         {n === 0 && st.ps.none && <div className="eq-head-sub">Waiting for the first reading.</div>}
         {n === 0 && st.lastAt && (!cut || snap.lastReading) && <div className="eq-head-sub">{st.ps.waiting ? 'Waiting for the first reading. ' : ''}Last reading {fmtAgo(new Date(st.lastAt), now)}</div>}
       </section>

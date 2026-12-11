@@ -343,7 +343,8 @@ function ChartShell({ today, bar, chips, plotRef, height, plot, loading, empty, 
 export function OutageTipRow({ span, what }) {
   return span ? <TipRow sq color="var(--bad)" label={what + ' off'}>{span}</TipRow> : null;
 }
-function InverterHistoryChart({ kind, refreshKey, dayPick }) {
+// order: the plant's serials, so each inverter is named and coloured as the cards above it (SOLAR-936, pick 5)
+function InverterHistoryChart({ kind, refreshKey, dayPick, order }) {
   const C = COLORS;
   const earliest = shiftDate(plantToday(), -DAY_FLOOR_DAYS);
   const ownPick = useDayPicker(earliest);
@@ -380,8 +381,13 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
 
   const isTemp = kind === 'temp';
   const fKey = kind === 'output' ? ['fmin', 'fmax'] : ['gmin', 'gmax'];
-  const has = (i, p) => isTemp ? (p.ac != null || (p.dc != null && !i.dcFlat)) : (p.v != null || p[fKey[0]] != null);
-  const shown = (invs || []).filter(i => i.points && i.points.some(p => has(i, p)));
+  // the grid's voltage graph draws the inverters' volts only; its frequency is a row in Grid supply (SOLAR-936, pick 10)
+  const withF = kind === 'output';
+  const has = (i, p) => isTemp ? (p.ac != null || (p.dc != null && !i.dcFlat)) : (p.v != null || (withF && p[fKey[0]] != null));
+  const at = i => order ? (order.indexOf(i.sn) + 1 || order.length + 1) : 0;
+  const shown = (invs || []).filter(i => i.points && i.points.some(p => has(i, p))).sort((x, y) => at(x) - at(y));
+  // a plant of one inverter needs no name on its lines
+  const many = order ? order.length > 1 : shown.length > 1;
   const nInv = shown.length;
 
   // the axis is always the whole day; today draws up to the last bucket with data
@@ -389,7 +395,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   shown.forEach(i => i.points.forEach((p, k) => { if (has(i, p) && k > lastData) lastData = k; }));
   const lastIdx = isToday ? Math.max(1, lastData) : DAY_LAST;
 
-  const m = { l: mobile ? 34 : 42, r: isTemp ? (mobile ? 12 : 16) : (mobile ? 40 : 46), t: 24, b: 34 };
+  const m = { l: mobile ? 34 : 42, r: !withF ? (mobile ? 12 : 16) : (mobile ? 40 : 46), t: 24, b: 34 };
   const innerW = Math.max(40, width - m.l - m.r);
   const innerH = height - m.t - m.b;
   const x = i => m.l + (i / DAY_LAST) * innerW;
@@ -409,7 +415,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
       if (p[fKey[1]] != null && p[fKey[1]] > 10) fhi = Math.max(fhi, p[fKey[1]]);
     }
   }));
-  const hasV = isFinite(lo), hasF = isFinite(flo);
+  const hasV = isFinite(lo), hasF = withF && isFinite(flo);
   const ys = fitScale(lo, hi, 5);
   const fs = fitScale(flo, fhi, 0.1);
   const y = v => m.t + innerH - ((v - ys.lo) / (ys.hi - ys.lo)) * innerH;
@@ -442,11 +448,13 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
   const fmtHz = v => (v == null ? null : v.toFixed(2) + ' Hz');
   const lagNote = lastData >= 0 && (isToday || lastData < 287) ? `to ${HM(lastData * 5)}` : null;
   const color = k => INV_COLORS[k % INV_COLORS.length];
-  const name = inv => invName({ sn: inv.sn, alias: inv.alias }); // as the cards above call it
+  // AC and DC sensors in an owner's words, with whose they are (SOLAR-936, pick 10)
+  const tempLabel = (inv, side) => many ? name(inv) + ' · ' + side : side[0].toUpperCase() + side.slice(1);
+  const name = inv => invName({ sn: inv.sn, alias: inv.alias }, order); // as the cards above call it
   const freqLabel = kind === 'output' ? 'Frequency' : 'Grid frequency';
   // frequency chip and line: one series across inverters (grid) or per inverter (output);
   // drawn from the first inverter that actually carries it
-  const fInv = shown.find(i => i.points.some(p => p[fKey[0]] != null)) || null;
+  const fInv = withF && shown.find(i => i.points.some(p => p[fKey[0]] != null)) || null;
   const fVal = fInv ? valAt(fInv, fKey[1]) : null;
   const fColor = kind === 'output' ? 'var(--muted)' : C.grid;
 
@@ -467,10 +475,10 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
     shown.forEach((inv, k) => {
       const p = inv.points[hp] || {};
       if (isTemp) {
-        rows.push([nInv > 1 ? name(inv) : 'AC side', fmtC(p.ac), color(k)]);
-        if (!inv.dcFlat) rows.push([(nInv > 1 ? name(inv) + ', ' : '') + 'DC side', fmtC(p.dc), color(k)]);
+        rows.push([tempLabel(inv, 'inside'), fmtC(p.ac), color(k)]);
+        if (!inv.dcFlat) rows.push([tempLabel(inv, 'panel side'), fmtC(p.dc), color(k)]);
       } else {
-        rows.push([nInv > 1 ? name(inv) : 'Voltage', p.vmin != null ? `${Math.round(p.vmin)}–${Math.round(p.vmax)} V` : null, color(k)]);
+        rows.push([many ? name(inv) : 'Voltage', p.vmin != null ? `${Math.round(p.vmin)}–${Math.round(p.vmax)} V` : null, color(k)]);
       }
     });
     if (!isTemp && fInv) { const p = fInv.points[hp] || {}; rows.push([freqLabel, p[fKey[0]] != null ? `${p[fKey[0]].toFixed(2)}–${p[fKey[1]].toFixed(2)} Hz` : null, fColor]); }
@@ -501,10 +509,10 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
     ? (lagNote || outageMin > 0) && <div className="hv-datebar">{notes}</div>
     : <DateBar pick={pick} earliest={earliest}>{notes}</DateBar>;
   const chips = [
-    ...shown.map((inv, k) => ({ key: inv.sn, color: color(k), label: nInv > 1 ? name(inv) : (isTemp ? 'AC side' : 'Voltage'),
+    ...shown.map((inv, k) => ({ key: inv.sn, color: color(k), label: isTemp ? tempLabel(inv, 'inside') : many ? name(inv) : 'Voltage',
       value: isTemp ? fmtC(valAt(inv, 'ac')) : fmtV(valAt(inv, 'v')) })),
     ...(isTemp ? shown.filter(i => !i.dcFlat).map(inv => ({ key: inv.sn + 'dc', color: color(shown.indexOf(inv)),
-      label: (nInv > 1 ? name(inv) + ', ' : '') + 'DC side', value: fmtC(valAt(inv, 'dc')) })) : []),
+      label: tempLabel(inv, 'panel side'), value: fmtC(valAt(inv, 'dc')) })) : []),
     ...(!isTemp && fInv ? [{ key: 'f', color: fColor, label: freqLabel, value: fmtHz(fVal) }] : []),
   ];
   // today before the first six-hourly fetch: a short note, not a chart-high empty box (SOLAR-411)
@@ -563,8 +571,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
               </g>
             )}
             {xticks.map(t => (
-              // the temperature graph has no right scale, so its 24:00 ends at the edge, as the day graphs' does
-              <text key={'gx' + t} x={x(t / 5)} y={m.t + innerH + 22} textAnchor={isTemp && t === 1440 ? 'end' : 'middle'} className="ax">{HM(t)}</text>
+              // with no right scale (temperature, voltage) its 24:00 ends at the edge, as the day graphs' does
+              <text key={'gx' + t} x={x(t / 5)} y={m.t + innerH + 22} textAnchor={!withF && t === 1440 ? 'end' : 'middle'} className="ax">{HM(t)}</text>
             ))}
             {hp != null && <line x1={x(hp)} x2={x(hp)} y1={m.t - 8} y2={m.t + innerH} stroke="rgba(var(--ink-rgb),0.25)" />}
           </svg>
