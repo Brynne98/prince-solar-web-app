@@ -3187,8 +3187,8 @@ const notifGroups = (brand) => [
     ['grid', 'Grid'],
     ['battery', 'Battery', 'Hot, uneven or low'],
     ['panels', 'Panels', 'A string stops'],
-    ['readings', 'Readings', 'No data for 60 min'],
-    ['brand', brand, brand + ' is down']] },
+    ['readings', 'No readings', 'For 60 minutes'],
+    ['brand', brand, brand.includes(' and ') ? 'A cloud is down' : 'Its cloud is down']] },
   { label: 'Reports', rows: [
     ['weekly', 'Weekly'],
     ['monthly', 'Monthly'],
@@ -3287,21 +3287,24 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
       {NOTIF_CHANNELS.map(ch => cell(ch, kind, label))}
     </div>
   );
-  // Alerts and Reports fold open to their rows, as before SOLAR-402
-  const [open, setOpen] = useState({});
+  // Alerts and Reports fold open to their rows, as before SOLAR-402; open on a laptop, closed on a phone (SOLAR-947)
+  const [open, setOpen] = useState(() => window.matchMedia('(max-width: 599px)').matches ? {} : { Alerts: true, Reports: true });
   const cols = { '--notif-cols': NOTIF_CHANNELS.length };
-  // This browser's switch, in the Pop-up column
-  const pushRow = (sw) => (
-    <div className="notif-row">
-      <span className="toggle-text">
-        <span className="toggle-label">Pop-ups</span>
-      </span>
-      {NOTIF_CHANNELS.map(ch => ch.id === 'push' ? <React.Fragment key={ch.id}>{sw}</React.Fragment> : <span key={ch.id} />)}
-    </div>
-  );
   return (
     <SettingsSection id="notifications" title="Notifications" head={head}
                      note="Every alert also stays under the bell.">
+      {/* This browser's pop-ups, above the table, so the greyed Pop-up column has its reason and its switch in view (SOLAR-947) */}
+      {push && push !== 'on' && (
+        <div className={'notif-note notif-top' + (push === 'blocked' ? ' warn' : '')}>
+          <span>{push === 'blocked' ? <>Pop-ups are blocked. Allow notifications for {location.host} in your browser’s site settings, then tap <b>Turn on</b>.</>
+            : push === 'ios' ? <>On iPhone, pop-ups need the app on your Home Screen. In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. iOS 16.4 or later.</>
+            : push === 'none' ? 'This browser can’t show pop-ups.'
+            : 'Pop-ups are off on this browser.'}</span>
+          {(push === 'off' || push === 'blocked' || push === 'asking') && (
+            <button type="button" className="ghost-btn" onClick={togglePush} disabled={push === 'asking'}>Turn on</button>
+          )}
+        </div>
+      )}
       {failed ? (
         <SettingRow label="Couldn’t load your notification settings" action={<button type="button" className="ghost-btn" onClick={load}>Try again</button>} />
       ) : (
@@ -3334,31 +3337,16 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
       )}
       {!failed && battPlants.length > 0 && (
         <div className="notif-low">
-          <div className="notif-sub">Low battery</div>
+          <div className="notif-sub">Low battery alert</div>
           {battPlants.map(p => (
             <SettingRow key={p.id} label={plantLabel(p)}
                         action={<PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS} onPick={(v) => pickLow(p, v)} />} />
           ))}
         </div>
       )}
-      {/* This browser's pop-up state is still being read: its row, with the switch shimmering */}
-      {push === null && (
-        <div className="notif-push" style={cols} aria-hidden="true">
-          <div className="notif-sub">On this browser</div>
-          {pushRow(<Switch loading />)}
-        </div>
-      )}
-      {push && push !== 'none' && (
-        <div className={'notif-push ' + push} style={cols}>
-          <div className="notif-sub">On this browser</div>
-          {pushRow(<Switch on={push === 'on'} label="Pop-ups on this browser"
-                                  onChange={() => push !== 'asking' && push !== 'ios' && togglePush()} />)}
-          {push === 'blocked' && (
-            <p className="notif-note warn">Pop-ups are blocked. Allow notifications for {location.host} in your browser’s site settings, then turn this on.</p>
-          )}
-          {push === 'ios' && (
-            <p className="notif-note">On iPhone, pop-ups need the app on your Home Screen. In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. iOS 16.4 or later.</p>
-          )}
+      {push === 'on' && (
+        <div className="notif-push">
+          <SettingRow label="Pop-ups on this browser" action={<button type="button" className="ghost-btn" onClick={togglePush}>Turn off</button>} />
         </div>
       )}
     </SettingsSection>

@@ -1181,7 +1181,10 @@
   /* one width for every plant's level; the menu, wider for its tick, opens to the left */
   .notif-low .pick { width: 8.5rem; }
   .notif-low .pick-menu { left: auto; width: 10.5rem; }
-  .notif-push.ios .switch, .notif-push.asking .switch { opacity: .35; }
+  .notif-low .conn-row { align-items: center; }   /* each plant's name level with its pick list (SOLAR-947) */
+  /* pop-ups off on this browser: the note above the table, its button on the right (SOLAR-947) */
+  .notif-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-md); margin: 0 0 var(--sp-md); }
+  .notif-top .ghost-btn { flex: none; }
   .notif-note { margin: var(--sp-2xs) 0 var(--sp-xs); padding: var(--sp-sm) var(--sp-md); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.5;
     border: 1px solid var(--line-2); background: var(--panel-2); color: var(--note-text); }
   .notif-note.warn { border-color: rgba(var(--warn-rgb),0.35); background: rgba(var(--warn-rgb),0.07); color: var(--warn-text); }
