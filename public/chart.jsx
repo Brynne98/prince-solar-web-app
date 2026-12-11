@@ -343,8 +343,9 @@ function ChartShell({ today, bar, chips, plotRef, height, plot, loading, empty, 
 export function OutageTipRow({ span, what }) {
   return span ? <TipRow sq color="var(--bad)" label={what + ' off'}>{span}</TipRow> : null;
 }
-// order: the plant's serials, so each inverter is named and coloured as the cards above it (SOLAR-936, pick 5)
-function InverterHistoryChart({ kind, refreshKey, dayPick, order }) {
+// plantInvs: the plant's inverters, so each is named and coloured as the cards above it (SOLAR-936, pick 5)
+function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
+  const order = plantInvs && plantInvs.map(i => i.sn);
   const C = COLORS;
   const earliest = shiftDate(plantToday(), -DAY_FLOOR_DAYS);
   const ownPick = useDayPicker(earliest);
@@ -450,7 +451,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, order }) {
   const color = k => INV_COLORS[k % INV_COLORS.length];
   // AC and DC sensors in an owner's words, with whose they are (SOLAR-936, pick 10)
   const tempLabel = (inv, side) => many ? name(inv) + ' · ' + side : side[0].toUpperCase() + side.slice(1);
-  const name = inv => invName({ sn: inv.sn, alias: inv.alias }, order); // as the cards above call it
+  const name = inv => invName((plantInvs || []).find(i => i.sn === inv.sn) || inv); // as the cards above call it
   const freqLabel = kind === 'output' ? 'Frequency' : 'Grid frequency';
   // frequency chip and line: one series across inverters (grid) or per inverter (output);
   // drawn from the first inverter that actually carries it

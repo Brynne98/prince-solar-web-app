@@ -17,9 +17,13 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   ["battery_low", {"at": 1764000000, "chargePct": 28, "levelPct": 30, "reservePct": 20, "toEmpty": 100}, "Battery low", "28%, below your 30%. About 1h 40m left.", "18:00", ["Prince Home", "Battery low. 28%, below your 30%. About 1h 40m left."]],
   ["battery_low", {"at": 1764000000, "chargePct": 28, "levelPct": 30, "reservePct": 20, "toEmpty": null}, "Battery low", "28%, below your 30%.", "18:00", ["Prince Home", "Battery low. 28%, below your 30%."]],
   ["bank_drift_back", {"at": 1764000000, "banks": [{"name": "Inv A", "chargePct": 61}, {"name": "Inv B", "chargePct": 58}], "since": 1763997000}, "Batteries even", "Charged to 61% and 58%. Uneven for 50 min.", "18:00", ["Prince Home", "Batteries even. Charged to 61% and 58%. Uneven for 50 min."]],
-  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2512082438"}, "Panels stopped", "String 3 on Inverter 2512082438 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 on Inverter 2512082438 stopped."]],
+  // SOLAR-937: the inverter as Equipment names it; a one-inverter plant's string alert names none
+  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2"}, "Panels stopped", "String 3 on Inverter 2 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 on Inverter 2 stopped."]],
+  ["string_dead", {"since": 1764000000, "string": "String 3"}, "Panels stopped", "String 3 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 stopped."]],
+  ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Garage"}, "Panels back", "Strings 1 and 2 on Garage back after 2h 10m.", "18:00", ["Prince Home", "Panels back. Strings 1 and 2 on Garage back after 2h 10m."]],
   ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Inverter 2512082438"}, "Panels back", "Strings 1 and 2 on Inverter 2512082438 back after 2h 10m.", "18:00", ["Prince Home", "Panels back. Strings 1 and 2 on Inverter 2512082438 back after 2h 10m."]],
   ["logger_stale", {"since": 1764000000}, "No readings", null, "18:00", ["Prince Home", "No readings"]],
+  ["logger_stale", {"since": 1764000000, "inverter": "Inverter 2"}, "Inverter quiet", "Inverter 2 stopped sending.", "18:00", ["Prince Home", "Inverter quiet. Inverter 2 stopped sending."]],
   ["logger_stale", {"since": 1764000000, "inverter": "2504193036"}, "Inverter quiet", "Inverter 2504193036 stopped sending.", "18:00", ["Prince Home", "Inverter quiet. Inverter 2504193036 stopped sending."]],
   ["logger_back", {"at": 1764000000, "since": 1763993580, "inverter": "2504193036"}, "Inverter back", "Inverter 2504193036 sending again after 1h 47m.", "18:00", ["Prince Home", "Inverter back. Inverter 2504193036 sending again after 1h 47m."]],
   ["brand_down", {"brandName": "Deye", "since": 1764000000}, "Deye down", null, "18:00", ["Deye", "Deye down"]],
@@ -100,4 +104,12 @@ Deno.test("reconnected email: names the login, and the plant reading again when 
   // the login's only plant changed during the outage: the one reading again is named
   assertEquals(rows({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "C" }),
     [["Login", "me@x.co"], ["Plants", "A"], ["Reading again", "C"]]);
+});
+
+// SOLAR-937: the email's Inverter row names it as Equipment does; a one-inverter plant's has none
+Deno.test("alert email: string alerts' Inverter row", () => {
+  const rows = (inverter?: string) => (alertMail({ kind: "string_dead", string: "String 3", inverter, since: "11:40" }, "Home", "Deye")
+    .parts.find((x: any) => x.box) as any).box.rows;
+  assertEquals([rows("Inverter 2"), rows("Garage"), rows(undefined)],
+    [[["Inverter", "2"], ["Other strings", "Producing"]], [["Inverter", "Garage"], ["Other strings", "Producing"]], [["Other strings", "Producing"]]]);
 });

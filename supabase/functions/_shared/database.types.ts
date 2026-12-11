@@ -459,7 +459,7 @@ export type Database = {
                            },
 "email_plant_inverters":
 { Args: { "p_plant": number }; Returns: {
-              "last_dev": number,"sn": string
+              "last_dev": number,"name": string,"sn": string
             }[]
                            },
 "email_poll_step":

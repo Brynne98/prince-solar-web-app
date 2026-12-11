@@ -601,13 +601,9 @@ const TileSwitchRow = ({ children }) => (
 // "check" badge (which lit on empty inputs floating near 1.5 V) are gone.
 // Which strings fall short, and the check's stage, are the server's (api_string_health, SOLAR-794).
 
-// An owner's own name for it, else its place in the plant's list, as the brand orders it: Inverter 1, 2
-// (SOLAR-936, pick 5); the serial only when the list doesn't hold it. `order`: the plant's serials.
-export function invName(inv, order) {
-  if (inv.alias && inv.alias !== inv.sn) return inv.alias;
-  const k = order ? order.indexOf(inv.sn) : -1;
-  return 'Inverter ' + (k >= 0 ? k + 1 : inv.sn);
-}
+// The server's name for it (private.inv_name, SOLAR-937): the owner's own, else Inverter 1, 2 in the
+// plant's list order (SOLAR-936, pick 5), as alerts name it too; the serial when the answer has none.
+export const invName = inv => inv.name || inv.sn;
 // The brand's parallel role (its model field: M1 main, S2, S3 the second, third unit), in words
 export const invRole = (model) => ({ M1: 'Main', S2: 'Second', S3: 'Third', S4: 'Fourth' })[model] || null;
 
@@ -635,7 +631,7 @@ export function panelsVerdict(h, snap, now) {
     const n = bySn[inv.sn].strings.length;
     const quiet = silent.includes(inv);
     return {
-      sn: inv.sn, name: invName(inv, snap.inverters.map(i => i.sn)), kwh: quiet ? null : inv.pvToday,
+      sn: inv.sn, name: invName(inv), kwh: quiet ? null : inv.pvToday,
       sub: quiet ? (inv.readAt ? 'No readings since ' + readAgo(inv.readAt, now) : 'No readings')
         : broken[inv.sn] ? (n - broken[inv.sn]) + ' of ' + n + ' strings working'
         : n + (n === 1 ? ' string' : ' strings'),
@@ -1427,8 +1423,7 @@ export function equipmentState(snap, health, now, invT = {}) {
   const tz = (snap.config || {}).timezone;
   const hasBatt = feat.hasBattery !== false, hasGrid = feat.hasGrid !== false;
   const invs = snap.inverters;
-  const order = invs.map(i => i.sn);
-  const name = inv => invName(inv, order);
+  const name = invName;
   // an inverter not reporting: no upload for 15 min, the server's word (SOLAR-705 R1)
   // a stopped login: no new figures come for any of them, though the server still calls them online for 15 min (SOLAR-899)
   const quiet = snap.loginCut ? invs : invs.filter(inv => inv.status === 'offline');
@@ -1499,7 +1494,7 @@ export function equipmentState(snap, health, now, invT = {}) {
 
   // one line for every stopped string (SOLAR-805)
   const stoppedLine = stopped.map(stoppedWord).join(' · ');
-  return { a, tz, hasBatt, hasGrid, invs, order, name, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
+  return { a, tz, hasBatt, hasGrid, invs, name, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
 }
 
@@ -1869,7 +1864,7 @@ function EquipmentDetailed({ st, snap, health, now, refreshKey }) {
       {/* inverter temperatures over a day (SunSynk history; nothing live reports them) */}
       <Card className="chart-card">
         <SectionTitle>TEMPERATURE</SectionTitle>
-        <InverterHistoryChart kind="temp" refreshKey={refreshKey} order={st.order} />
+        <InverterHistoryChart kind="temp" refreshKey={refreshKey} plantInvs={st.invs} />
       </Card>
       {/* The supply over a day: voltage at each inverter's AC terminal, from SunSynk's history
           (two months back). A blackout shows as a shaded band, the grid's own off minutes.
@@ -1877,7 +1872,7 @@ function EquipmentDetailed({ st, snap, health, now, refreshKey }) {
       <Card className="chart-card">
         {/* not "Grid supply" again: the card above has that name (SOLAR-407) */}
         <SectionTitle>{st.hasGrid ? 'VOLTAGE' : 'OUTPUT'}</SectionTitle>
-        <InverterHistoryChart kind={st.hasGrid ? 'ac' : 'output'} refreshKey={refreshKey} order={st.order} />
+        <InverterHistoryChart kind={st.hasGrid ? 'ac' : 'output'} refreshKey={refreshKey} plantInvs={st.invs} />
       </Card>
     </>
   );

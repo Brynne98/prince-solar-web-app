@@ -939,7 +939,8 @@ export function alertLine(r: AlertRow): AlertLine | null {
   const pcts = Array.isArray(d.banks) ? d.banks.map((b: any) => num2(b?.chargePct)).filter((x: number | null) => x != null) as number[] : [];
   const charged = pcts.length ? `Charged to ${names(pcts.map((p) => `${p}%`))}` : null;
   const strs = jtext(d.string);
-  const onInv = (s: string | null) => cat(s, " on ", jtext(d.inverter));
+  // a one-inverter plant's string alert names no inverter (SOLAR-937)
+  const onInv = (s: string | null) => d.inverter == null ? s : cat(s, " on ", jtext(d.inverter));
   switch (r.kind) {
     case "grid_down":
       title = "Grid off";
@@ -1024,8 +1025,8 @@ export type PlantEvent =
   | { kind: "bank_drift"; banks: { name: string; chargePct: number }[] }
   // SOLAR-862: left: time to the reserve as Live showed it ("1h 40m"), none when Live had none
   | { kind: "battery_low"; at: string; chargePct: number; levelPct: number; reservePct?: number; left?: string }
-  | { kind: "string_dead"; string: string; inverter: string; since: string }
-  | { kind: "string_back"; string: string; inverter: string; since: string; at: string; lasted: string }
+  | { kind: "string_dead"; string: string; inverter?: string; since: string }
+  | { kind: "string_back"; string: string; inverter?: string; since: string; at: string; lasted: string }
   | { kind: "logger_stale"; since: string; inverter?: string; inverters?: { name: string; last: string | null }[] }
   | { kind: "logger_back"; since: string; at: string; lasted: string; inverter?: string };
 // A brand login stopped working (needs_relink) or works again (relinked), SOLAR-380: one
@@ -1071,6 +1072,7 @@ const andList = (a: string[]) => names(a.length > 3 ? [...a.slice(0, 3), `${a.le
 /** The email for one alert or login event. plant: the plant's name; brand: its brand's (plants.brand_name). */
 export function alertMail(e: AlertEvent, plant: string, brand: string, on = "today"): AlertMail {
   const span = (from: string, to: string) => `${from} to ${to} ${on}`;
+  const invRow = (inv?: string): [string, string][] => inv ? [["Inverter", inv.replace(/^Inverter /, "")]] : [];
   const footer = (what: string) => `You get ${what} alerts for ${plant}. Turn them off in notification settings.`;
   const alert = (title: string, page: "live" | "grid" | "inverters", what: string, parts: AlertPart[]): AlertMail =>
     ({ subject: title, title, parts: [...parts, openPage(page)], footer: footer(what) });
@@ -1098,15 +1100,15 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         { lead: `Your battery dropped below ${e.levelPct}% at ${e.at} ${on}.` +
             (e.left ? ` About ${e.left} left before it reaches the ${e.reservePct ?? 20}% reserve.` : "") },
         { box: { hero: { label: "Battery", value: `${e.chargePct}%`, tone: "warn" } } }]);
-    // "Inverter 2508290475, string 2", as the app names it (SOLAR-348)
+    // the inverter as the app names it: "Inverter 2" or the owner's name (SOLAR-937); none on a one-inverter plant
     case "string_dead":
       return alert(`Panels stopped producing at ${plant}`, "inverters", "panel", [{ box: {
         hero: { label: e.string, value: "No power", tone: "bad", sub: `since ${e.since} ${on}` },
-        rows: [["Inverter", e.inverter.replace(/^Inverter /, "")], ["Other strings", "Producing"]] } }]);
+        rows: [...invRow(e.inverter), ["Other strings", "Producing"]] } }]);
     case "string_back":
       return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ box: {
         hero: { label: `${e.string} off for`, value: e.lasted, sub: span(e.since, e.at) },
-        rows: [["Inverter", e.inverter.replace(/^Inverter /, "")]] } }]);
+        rows: invRow(e.inverter) } }]);
     case "logger_stale": {
       // The title names the inverter, so its row would say it twice (SOLAR-560). The whole
       // plant lists each inverter's last time only when there's more than one.

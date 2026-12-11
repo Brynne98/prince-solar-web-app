@@ -136,7 +136,7 @@ begin
   inv as (
     select r.sn,
            jsonb_build_object(
-             'sn', r.sn, 'alias', coalesce(m.alias, r.sn), 'model', m.model, 'status', r.status, 'gsn', m.gsn,
+             'sn', r.sn, 'alias', coalesce(m.alias, r.sn), 'name', private.inv_name(v_plant, r.sn), 'model', m.model, 'status', r.status, 'gsn', m.gsn,
              -- on_time, late, waiting (SOLAR-899) or not_reporting, from the plant's answer the battery checks below read (SOLAR-802)
              'state', coalesce((select a.st->r.sn->>'state' from a), 'not_reporting'),
              'soft', m.soft_ver, 'hmi', m.hmi_ver, 'commType', m.comm_type,

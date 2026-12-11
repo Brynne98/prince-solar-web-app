@@ -191,11 +191,10 @@ begin
     -- One inverter quiet while another on the plant still reports (0119), so the plant's steps go on
     -- and stepped_ts is the clock. An inverter no longer on the plant is left alone.
     for r in
-      select i.plant_id, i.sn, i.last_dev, coalesce(nullif(m.alias, ''), 'Inverter ' || i.sn) as inverter
+      select i.plant_id, i.sn, i.last_dev, private.inv_name(i.plant_id, i.sn) as inverter
         from private.inverter_alert_state i
         join private.plant_alert_state s on s.plant_id = i.plant_id
         join unnest(rd_plant) as t(plant) on t.plant = i.plant_id
-        left join plants.meta_info m on m.sn = i.sn
        cross join lateral (select s.stepped_ts - 3600 as since) w   -- plants.quiet's 60 min
        where not i.stale and plants.quiet(coalesce(i.new_ts, i.last_dev), s.stepped_ts) = 'offline'
          and s.stepped_ts > now_s - 180              -- poll not running is ours, not the inverter's

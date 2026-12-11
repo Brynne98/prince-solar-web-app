@@ -133,6 +133,7 @@ function mapInverter(s, st) {
   const out = {
     sn: s.sn,
     alias: s.alias || s.sn,
+    name: s.name || null,
     model: s.model || '—',
     status: st && st.state !== 'not_reporting' ? 'online' : 'offline',
     late: !!st && st.state === 'late',

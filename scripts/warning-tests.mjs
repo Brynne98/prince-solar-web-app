@@ -54,6 +54,8 @@ async function snap(name, edit = () => {}) {
   const sensorOff = read.length > 0 && ((api.config || {}).batteryBanks === 'shared'
     ? read.length === live.length && !read.some(i => tc(i) != null) : read.some(i => tc(i) == null));
   const battery = { temp: top ? tc(top) : null, tempWord: top ? top.battery.tempWord ?? null : null, sensorOff };
+  // each inverter's name is the server's too (private.inv_name, scripts/inv-name-test.mjs): the owner's, else its place
+  api.inverters.forEach((i, k) => { i.name ??= i.alias && i.alias !== i.sn ? i.alias : 'Inverter ' + (k + 1); });
   return ctx.withInverters(await ctx.fetchSnapshot(), { inverters: api.inverters, battery });
 }
 const at = s => new Date(s.updated).getTime(); // judge as of the recorded answer
@@ -205,7 +207,7 @@ test('panels: a string the alert step says stopped is named with its plant time,
   // 08:00 UTC is 10:00 at the plant (Africa/Harare); deadSince is in seconds
   const dead = (h, sn) => { h.inverters.find(i => i.sn === sn).strings[0].deadSince = 1796544000; return h; };
   const st = ctx.equipmentState(s, dead(health('normal'), 'M1'), at(s));
-  const name = ctx.invName(s.inverters.find(i => i.sn === 'M1'), s.inverters.map(i => i.sn));
+  const name = ctx.invName(s.inverters.find(i => i.sn === 'M1'));
   const q = await snap('overview-two-shared-grid', (a, i, x) => quiet(x, 'S1'));
   eq([st.stopped.map(x => x.inv.sn + ' ' + x.no), st.stoppedLine, issues(st).filter(t => /stopped/.test(t)),
       ctx.equipmentState(q, dead(health('silent', null, { silent: ['S1'] }), 'S1'), at(q)).stopped.length],
@@ -213,8 +215,8 @@ test('panels: a string the alert step says stopped is named with its plant time,
 });
 test('SunSynk\'s parallel role in words; a model name is not a role (SOLAR-936, pick 5)', async () => {
   eq(['M1', 'S2', 'S3', 'SUNSYNK-5K-SG04LP1', null].map(ctx.invRole), ['Main', 'Second', 'Third', null, null]);
-  eq([ctx.invName({ sn: 'B', alias: 'B' }, ['A', 'B']), ctx.invName({ sn: 'B', alias: 'Garage' }, ['A', 'B']), ctx.invName({ sn: 'C', alias: 'C' }, ['A', 'B'])],
-     ['Inverter 2', 'Garage', 'Inverter C']);
+  // the name is the server's (SOLAR-937); an answer without one shows the serial
+  eq([ctx.invName({ sn: 'B', alias: 'B', name: 'Inverter 2' }), ctx.invName({ sn: 'C', alias: 'C' })], ['Inverter 2', 'C']);
 });
 test('panels: a stopped string shown after the check counts as not working and leaves the alert\'s comparison alone (SOLAR-805)', async () => {
   const s = await snap('overview-two-shared-grid');

@@ -80,7 +80,7 @@ begin
                      where a.plant_id = i.plant_id and a.sn = i.sn and a.made_power and not a.dead)
     )
     select d.plant_id, d.sn, d.no, d.since, d.in_open, w.first_no, w.nos,
-           coalesce(nullif(m.alias, ''), 'Inverter ' || d.sn) as inverter
+           private.inv_name(d.plant_id, d.sn, false) as inverter
       from due d left join whole w on w.plant_id = d.plant_id and w.sn = d.sn
       left join plants.meta_info m on m.sn = d.sn
      order by d.plant_id, m.ord nulls last, d.sn, d.no
@@ -112,7 +112,7 @@ begin
     select a.plant_id, a.sn, a.no, a.dead_since, a.clear_at, a.group_no,
            (select array_agg(g.no order by g.no) from private.string_alert_state g
              where g.plant_id = a.plant_id and g.sn = a.sn and g.group_no = a.no) as nos,
-           coalesce(nullif(m.alias, ''), 'Inverter ' || a.sn) as inverter
+           private.inv_name(a.plant_id, a.sn, false) as inverter
       from private.string_alert_state a left join plants.meta_info m on m.sn = a.sn
      where a.plant_id = any (todo) and a.dead and a.clear_at is not null and a.last_alive = p_ts
        -- an email's holder waits until every string in it is back (0231)
@@ -168,7 +168,7 @@ begin
       if r.stale then
         perform private.email_enqueue_plant(r.plant_id, 'logger_back', 'logger_back:' || substr(r.stale_key, 14),
           jsonb_build_object('since', regexp_replace(r.stale_key, '^.*:', '')::bigint, 'at', r.dev,
-                             'inverter', coalesce((select nullif(m.alias, '') from plants.meta_info m where m.sn = r.sn), 'Inverter ' || r.sn)),
+                             'inverter', private.inv_name(r.plant_id, r.sn)),
           r.stale_key);
       end if;
       update private.inverter_alert_state a
