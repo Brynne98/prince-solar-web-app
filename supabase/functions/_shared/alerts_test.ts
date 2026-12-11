@@ -37,6 +37,7 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1764000000 - 33233 * 60}, "Deye reconnected", "Disconnected for 23d 2h.", "18:00", ["Deye", "Deye reconnected. Disconnected for 23d 2h."]],
   ["grid_back", {"at": 1764000000, "since": 1764000000 - 2880 * 60}, "Grid back", "Off for 2d.", "18:00", ["Prince Home", "Grid back. Off for 2d."]],
   ["grid_back", {"at": 1764000000, "since": 1764000000 - 1439 * 60}, "Grid back", "Off for 23h 59m.", "18:00", ["Prince Home", "Grid back. Off for 23h 59m."]],
+  ["grid_back", {"at": 1764000000, "since": 1764000000 - 1440 * 60}, "Grid back", "Off for 24h.", "18:00", ["Prince Home", "Grid back. Off for 24h."]],
   // 1A (SOLAR-682): sent once a plant reads again, naming it when the login has more than one
   ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "Deye reconnected", "Readings are back.", "18:00", ["Deye", "Deye reconnected. Readings are back."]],
   ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "Deye reconnected", "Readings from Gran are back.", "18:00", ["Deye", "Deye reconnected. Readings from Gran are back."]],

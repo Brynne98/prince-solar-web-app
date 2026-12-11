@@ -907,10 +907,10 @@ const isoDay = (epoch: number, tz: string) => {
 };
 /** How long something lasted, as the app writes it: 45 min, 1h 33m, 2h. */
 /** Whole minutes as "12 min" / "2h 33m" / "23d 2h": the one way a length of time reads, in app and mail (R23).
- *  From a day, days and whole hours (SOLAR-944). */
+ *  Past a day, days and whole hours (SOLAR-944); a whole day off today stays "24h". */
 export const minutesText = (m: number): string => {
   if (m < 60) return `${m} min`;
-  if (m < 1440) return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
+  if (m <= 1440) return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
   const h = Math.round(m / 60), d = Math.floor(h / 24);
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 };
