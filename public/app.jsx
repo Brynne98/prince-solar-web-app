@@ -222,13 +222,13 @@ export function MenuList({ className, label, children }) {
   return <div className={'menu ' + className} role="menu" aria-label={label} ref={ref} onKeyDown={keys}>{children}</div>;
 }
 // A choice in a form: a field-sized button that opens a MenuList, the chosen row ticked.
-// The app's own, never the browser's <select>, so it looks the same everywhere.
-export function PickMenu({ id, label, value, options, onPick }) {
+// The app's own, never the browser's <select>, so it looks the same everywhere. disabled: greyed, won't open.
+export function PickMenu({ id, label, value, options, onPick, disabled }) {
   const [open, setOpen, ref] = usePopover();
   const cur = options.find(o => o.value === value);
   return (
     <div className="pick" ref={ref}>
-      <button type="button" id={id} className="fs-in pick-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button type="button" id={id} className="fs-in pick-btn" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(o => !o)}>
         <span className="pick-val">{cur ? cur.label : ''}</span><Icon id="chevron" />
       </button>
       {open && (

@@ -3197,45 +3197,39 @@ function FirstStepsSection({ me, plantId, onSaved }) {
   );
 }
 
-// Notifications (SOLAR-402): one row per alert or report, one switch per way it can reach
-// the user. A new way (a phone app, WhatsApp) is one more entry in NOTIF_CHANNELS: its
-// switches table, the kinds it carries, and its fetch and save. The switches only stop
-// that channel: every alert stays in the Notifications list (api_alerts). A tap saves at
-// once and flips back if the save fails. "Reconnect needed" and account and billing
-// emails have no switch. The footer of every report and alert email opens this
-// (section=notifications).
+// Notifications (SOLAR-402, rebuilt in SOLAR-952): one switch per alert or report. It goes to
+// every way that carries it: email always, a pop-up where pop-ups are on (pop-ups carry alerts
+// only). A new way (a phone app, WhatsApp) is one more entry in NOTIF_CHANNELS: the kinds it
+// carries, its fetch and save. The switches only stop sending: every alert stays under the bell
+// (api_alerts). A tap saves at once and flips back if a save fails. "Reconnect needed" and
+// account and billing emails have no switch. The footer of every report and alert email opens
+// this (section=notifications).
 const NOTIF_CHANNELS = [
-  { id: 'email', label: 'Email', noun: 'email', kinds: EMAIL_KINDS, fetch: fetchEmailPrefs, save: saveEmailPref },
+  { id: 'email', kinds: EMAIL_KINDS, fetch: fetchEmailPrefs, save: saveEmailPref },
   // push_prefs are the account's: they apply on every device with pop-ups on
-  { id: 'push', label: 'Pop-up', noun: 'pop-up', kinds: PUSH_KINDS, fetch: fetchPushPrefs, save: savePushPref },
+  { id: 'push', kinds: PUSH_KINDS, fetch: fetchPushPrefs, save: savePushPref },
 ];
 // brand: the brands of the user's plants, as their answers name them (SOLAR-731)
-const notifGroups = (brand) => [
-  { label: 'Alerts', rows: [
-    ['grid', 'Grid'],
-    ['battery', 'Battery', 'Hot, uneven or low'],
-    ['panels', 'Panels', 'A string stops'],
-    ['readings', 'No readings', 'For 60 minutes'],
-    ['brand', brand, brand === 'Inverter cloud' ? 'Is down' : brand.includes(' and ') ? 'A cloud is down' : 'Its cloud is down']] },
-  { label: 'Reports', rows: [
-    ['weekly', 'Weekly'],
-    ['monthly', 'Monthly'],
-    ['yearly', 'Yearly']] },
-];
-// Rows outside a group, shown open, and outside All. reminders: every email that offers a
-// plan, the one its Unsubscribe link turns off (SOLAR-569).
-const NOTIF_SINGLE = [['reminders', 'Offers and reminders', 'About your plan']];
-// Low battery (SOLAR-862): a level per plant, in plant_config (battery_alert_pct, null: off). The
-// alert goes by the Battery row's switches. Steps of 5.
+const notifAlerts = (brand) => [
+  ['grid', 'Grid', 'Goes off or comes back'],
+  ['battery', 'Battery', 'Too hot, charging unevenly or running low'],
+  ['panels', 'Panels', 'A string stops'],
+  ['readings', 'No readings', 'For an hour'],
+  ['brand', brand, brand.includes(' and ') ? 'An online service is down' : 'Its online service is down']];
+const NOTIF_REPORTS = [['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly']];
+// reminders: every email that offers a plan, the one its Unsubscribe link turns off (SOLAR-569)
+const NOTIF_US = [['reminders', 'Offers and reminders']];
+// Low battery (SOLAR-862): a level per plant, in plant_config (battery_alert_pct, null: off),
+// under the Battery switch, which sends it. Steps of 5.
 const LOW_OPTS = [{ value: 'off', label: 'Off' }, ...Array.from({ length: 17 }, (_, i) => 10 + i * 5).map(v => ({ value: v, label: 'Below ' + v + '%' }))];
-function NotificationsSection({ userId, head, me, onPlantSaved }) {
+function NotificationsSection({ userId, me, onPlantSaved }) {
   const { useState, useEffect } = React;
-  // "<brand> is down": each brand of the user's plants once, from their answers; none read yet: the header's word
+  // "<brand> is down": each brand of the user's plants once, from their answers; none read yet: "Inverter cloud"
   const ds = usePlantStore();
   useEffect(() => { requestStates(); }, []);
   const brands = [...new Set([ds.snap?.state?.brand, ...Object.values(ds.states || {}).map(x => x?.state?.brand)].filter(Boolean))];
-  const NOTIF_GROUPS = notifGroups(brands.length ? brands.join(' and ') : 'Inverter cloud');
-  // each channel's switches, by channel id; null while on its way
+  const alerts = notifAlerts(brands.length ? brands.join(' and ') : 'Inverter cloud');
+  // each channel's switches, by channel id; missing while on its way
   const [prefs, setPrefs] = useState({});
   const [failed, setFailed] = useState(false);
   // Pop-ups on this browser (SOLAR-244)
@@ -3246,21 +3240,25 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
   };
   useEffect(() => { if (userId) load(); }, [userId]);
   useEffect(() => { pushState().then(setPush).catch(() => setPush('off')); }, []);
-  // A save that works shows nothing more than the switch; one that fails names it in the
-  // red toast (SOLAR-166).
-  const flip = async (ch, kind, on, name) => {
+  const ready = NOTIF_CHANNELS.every(ch => prefs[ch.id]);
+  const carriers = (kind) => NOTIF_CHANNELS.filter(ch => ch.kinds.includes(kind));
+  // on while any way that carries it is on; a tap sets them all. A save that works shows nothing
+  // more than the switch; one that fails flips that way back and names it in the red toast (SOLAR-166).
+  const isOn = (kind) => carriers(kind).some(ch => prefs[ch.id]?.[kind]);
+  const flip = (kind, on, name) => carriers(kind).forEach(async (ch) => {
     const set = (v) => setPrefs(s => ({ ...s, [ch.id]: { ...s[ch.id], [kind]: v } }));
+    if (prefs[ch.id][kind] === on) return;
     set(on);
     try { await ch.save(userId, kind, on); }
     catch { set(!on); toast('Couldn’t save ' + name + '. Try again.', { error: true }); }
-  };
-  // the note above the table keeps what it said while a Turn on or Turn off is under way
+  });
+  // the pop-ups row keeps what it said while a Turn on or Turn off is under way
   const shown = React.useRef(null);
   if (push !== 'asking' && push !== 'stopping') shown.current = push;
-  const note = push === 'stopping' ? 'on' : shown.current;
+  const state = shown.current;
   const togglePush = async () => {
     const was = push;
-    setPush(was === 'on' ? 'stopping' : 'asking');   // stopping: the Turn off row stays, greyed, until it's done
+    setPush(was === 'on' ? 'stopping' : 'asking');
     try { setPush(await (was === 'on' ? pushTurnOff() : pushTurnOn())); }
     catch { setPush(was); toast('Couldn’t turn pop-ups ' + (was === 'on' ? 'off' : 'on') + '. Try again.', { error: true }); }
   };
@@ -3289,99 +3287,60 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
       toast('Couldn’t save low battery for ' + plantLabel(p) + '. Try again.', { error: true });
     }
   };
-  // While this browser's pop-ups aren't on, the Pop-up column reads off and can't be changed.
-  const idle = (ch) => ch.id === 'push' && push !== 'on';
-  // One switch per channel; an empty cell where the channel doesn't carry this kind.
-  const cell = (ch, kind, label) => {
-    if (!ch.kinds.includes(kind)) return <span key={ch.id} />;
-    const p = prefs[ch.id];
-    return <Switch key={ch.id} loading={!p || (ch.id === 'push' && push === null)} on={!idle(ch) && (!p || p[kind])}
-                          disabled={idle(ch)} label={label + ' ' + ch.noun}
-                          onChange={(on) => p && flip(ch, kind, on, label + ' ' + ch.noun)} />;
-  };
-  // A switch over several kinds (All, a group): on while any is on, and sets them all.
-  const setCell = (ch, kinds, label) => {
-    kinds = kinds.filter(k => ch.kinds.includes(k));
-    if (!kinds.length) return <span key={ch.id} />;
-    const p = prefs[ch.id];
-    const anyOn = !p || kinds.some(k => p[k]);
-    const name = label + ' ' + ch.noun + 's';
-    return <Switch key={ch.id} loading={!p || (ch.id === 'push' && push === null)} on={!idle(ch) && anyOn}
-                          disabled={idle(ch)} label={name}
-                          onChange={() => p && kinds.forEach(k => { if (p[k] === anyOn) flip(ch, k, !anyOn, name.toLowerCase()); })} />;
-  };
-  const row = ([kind, label, hint]) => (
-    <div key={kind} className="notif-row">
-      <span className="toggle-text">
-        <span className="toggle-label">{label}</span>
-        {hint && <span className="toggle-hint">{hint}</span>}
-      </span>
-      {NOTIF_CHANNELS.map(ch => cell(ch, kind, label))}
+  // r: [kind, label, hint?]
+  const row = (r) => { const [kind, label, hint] = r; return (
+    <SettingRow key={kind} label={label} note={hint}
+      action={<Switch loading={!ready} on={isOn(kind)} label={label} onChange={(on) => flip(kind, on, label.toLowerCase())} />} />
+  ); };
+  // under Battery, indented: a level per plant under one "Low battery" line; one plant needs no
+  // name. Battery off: the levels stay, dimmed, with how to get them back.
+  const battOff = ready && !isOn('battery');
+  const pick = (p, label) => <PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS}
+                                       disabled={battOff} onPick={(v) => pickLow(p, v)} />;
+  const lowRows = battPlants.length > 0 && (
+    <div className={'notif-lows' + (battOff ? ' off' : '')}>
+      {battPlants.length > 1 && <div className="notif-sub">Low battery</div>}
+      {battPlants.map(p => <SettingRow key={p.id} label={battPlants.length > 1 ? plantLabel(p) : 'Low battery'} action={pick(p)} />)}
+      {battOff && <p className="notif-off-note">Turn on Battery to get low battery alerts.</p>}
     </div>
   );
-  // Alerts and Reports fold open to their rows, as before SOLAR-402; open on a laptop, closed on a phone (SOLAR-947)
-  const [open, setOpen] = useState(() => window.matchMedia('(max-width: 599px)').matches ? {} : { Alerts: true, Reports: true });
-  const cols = { '--notif-cols': NOTIF_CHANNELS.length };
-  return (
-    <SettingsSection id="notifications" title="Notifications" head={head}
-                     note="Every alert also stays under the bell.">
-      {/* This browser's pop-ups, above the table, so the greyed Pop-up column has its reason and its switch in view (SOLAR-947) */}
-      {note && note !== 'on' && (
-        <div className={'notif-note notif-top' + (note === 'blocked' ? ' warn' : '')}>
-          <span>{note === 'blocked' ? <>Pop-ups are blocked. Allow notifications for {location.host} in your browser’s site settings, then tap <b>Turn on</b>.</>
-            : note === 'ios' ? <>On iPhone, pop-ups need the app on your Home Screen. In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. iOS 16.4 or later.</>
-            : note === 'none' ? 'This browser can’t show pop-ups.'
-            : 'Pop-ups are off on this browser.'}</span>
-          {(note === 'off' || note === 'blocked') && (
-            <button type="button" className="ghost-btn" onClick={togglePush} disabled={push === 'asking'}>Turn on</button>
-          )}
-        </div>
-      )}
-      {failed ? (
-        <SettingRow label="Couldn’t load your notification settings" action={<button type="button" className="ghost-btn" onClick={load}>Try again</button>} />
-      ) : (
-        <div className="notif-table" style={cols}>
-          <div className="notif-row notif-cols" aria-hidden="true">
-            <span />
-            {NOTIF_CHANNELS.map(ch => <span key={ch.id} className="notif-col">{ch.label}</span>)}
-          </div>
-          <div className="notif-row">
-            <span className="toggle-text"><span className="toggle-label">All alerts and reports</span></span>
-            {NOTIF_CHANNELS.map(ch => setCell(ch, NOTIF_GROUPS.flatMap(g => g.rows.map(([k]) => k)), 'All'))}
-          </div>
-          {NOTIF_GROUPS.map(g => (
-            <div key={g.label} className="notif-group">
-              <div className="notif-row">
-                <button type="button" className="notif-open" aria-expanded={!!open[g.label]} aria-controls={'notif-' + g.label}
-                        onClick={() => setOpen(o => ({ ...o, [g.label]: !o[g.label] }))}>
-                  <Icon id="next" />
-                  <span className="toggle-label">{g.label}</span>
-                </button>
-                {NOTIF_CHANNELS.map(ch => setCell(ch, g.rows.map(([k]) => k), g.label))}
-              </div>
-              <div id={'notif-' + g.label} className="notif-rows" role="group" aria-label={g.label} hidden={!open[g.label]}>
-                {g.rows.map(row)}
-              </div>
-            </div>
-          ))}
-          {NOTIF_SINGLE.map(row)}
-        </div>
-      )}
-      {!failed && battPlants.length > 0 && (
-        <div className="notif-low">
-          <div className="notif-sub">Low battery alert</div>
-          {battPlants.map(p => (
-            <SettingRow key={p.id} label={plantLabel(p)}
-                        action={<PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS} onPick={(v) => pickLow(p, v)} />} />
-          ))}
-        </div>
-      )}
-      {(push === 'on' || push === 'stopping') && (
-        <div className="notif-push">
-          <SettingRow label="Pop-ups on this browser" action={<button type="button" className="ghost-btn" onClick={togglePush} disabled={push === 'stopping'}>Turn off</button>} />
-        </div>
-      )}
+  const popNote = state === 'on' ? 'On for alerts.'
+    : state === 'blocked' ? <>Your browser is blocking notifications. Allow them in site settings, then tap <b>Turn on</b>.</>
+    : state === 'ios' ? <>In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open the app from there to turn on pop-ups.<span className="notif-fine">iOS 16.4 or later.</span></>
+    : state === 'none' ? 'This browser can’t show pop-ups.'
+    : 'Off for alerts.';
+  const popups = (
+    <SettingsSection id="popups" title="Pop-ups on this browser">
+      <SettingRow className={state === 'blocked' || state === 'ios' ? 'notif-stack' : ''} label={state === null ? <SkelLine w={160} /> : popNote}
+        action={state === null ? <Skeleton className="skel-btn" w={104} h="" r={9} />
+          : (state === 'on' || state === 'off' || state === 'blocked') &&
+            <button type="button" className="ghost-btn" onClick={togglePush} disabled={push === 'asking' || push === 'stopping'}>{state === 'on' ? 'Turn off' : 'Turn on'}</button>} />
     </SettingsSection>
+  );
+  return (
+    <>
+      <div className="page-head">
+        <h1>Notifications</h1>
+        <p>You can always find your alerts under the bell.</p>
+      </div>
+      {failed ? (<>
+        <SettingsSection id="notifications" title="Alerts">
+          <SettingRow label="Couldn’t load your notification settings" action={<button type="button" className="ghost-btn" onClick={load}>Try again</button>} />
+        </SettingsSection>
+        {popups}
+      </>) : (<>
+        <SettingsSection id="notifications" title="Alerts" note="By email and, if turned on, by pop-up.">
+          {alerts.map(a => a[0] === 'battery' ? <React.Fragment key="battery">{row(a)}{lowRows}</React.Fragment> : row(a))}
+        </SettingsSection>
+        {popups}
+        <SettingsSection id="reports" title="Reports" note="By email only.">
+          {NOTIF_REPORTS.map(row)}
+        </SettingsSection>
+        <SettingsSection id="plan-emails" title="Plan emails">
+          {NOTIF_US.map(row)}
+        </SettingsSection>
+      </>)}
+    </>
   );
 }
 
@@ -3435,7 +3394,7 @@ function SettingsArea({ page, onPage, me, plantId, onPlantConfigSaved, links, fl
         <div className="set-main">
           <button type="button" className="back-link set-back" onClick={() => onPage('prefs')}><Icon id="back" />Settings</button>
           {shown === 'account' && <AccountPage user={user} acct={acct} plants={onPlants} plantId={plantId} ready={!!me} onBilling={(section) => onPage('billing', section)} />}
-          {shown === 'notifications' && <div className="settings-page"><NotificationsSection userId={user?.id} head me={me} onPlantSaved={onPlantConfigSaved} /></div>}
+          {shown === 'notifications' && <div className="settings-page"><NotificationsSection userId={user?.id} me={me} onPlantSaved={onPlantConfigSaved} /></div>}
           {shown === 'plants' && links && (
             <div className="settings-page">
               <SunSynkConnectionSection head onChanged={onPlantConfigSaved} links={links} acct={acct} />

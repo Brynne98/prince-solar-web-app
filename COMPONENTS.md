@@ -181,7 +181,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `useExit(on)` | `[shown, leaving]`: keeps a closing pop-up on screen for `--dur-fast` so its CSS can play it out. |
 | `useSlow(waiting, ms)`, `lastPlantName()` | True once `waiting` has held 10 s; the plant last on screen here, by name, else the app's (header while the server can't be reached, SOLAR-874). |
 | `motionMs(name)` | A `--dur-*` step in ms; 0 under reduced motion. |
-| `MenuList`, `PickMenu` | A dropdown menu; `PickMenu` is the replacement for `<select>`. |
+| `MenuList`, `PickMenu` | A dropdown menu; `PickMenu` is the replacement for `<select>` (`disabled`: greyed, won't open). |
 | `Sheet` | A phone bottom sheet. |
 | `StatusBits` | The word of a status pill; no dot (SOLAR-556). |
 | `fmtAgo`, `readAgo`, `useNow` | "5 min ago", "Read 2 h ago", a ticking clock. |
