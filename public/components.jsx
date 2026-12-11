@@ -291,13 +291,22 @@ function SectionTitle({ children, right }) {
 
 }
 
+// The rows beside a SharePie (and its skeleton), centred in room for `slots` rows: a hidden copy
+// of that many rows sits in the same grid cell, so the card keeps one height from day to day,
+// with or without Not measured (SOLAR-928). A plain call, not a component, so tests see the rows.
+const pieRows = (slots, rows) => (
+  <div className="pie-rows" aria-hidden="true">
+    <div className="pie-figs">{rows}</div>
+    {slots > rows.length && <div className="pie-figs pie-room">{Array.from({ length: slots }, (_, i) => <div key={i}><span>{'\u00a0'}</span><b>0</b></div>)}</div>}
+  </div>
+);
+
 // The lock beside a locked plant's name (Plants, the plant menu).
 // Where a day's energy went or came from (SOLAR-332): a hollow pie of its parts
 // ([name, kWh, colour]) with their sum in the middle, and each part's kWh beside it.
 // empty: the note for a day with nothing to share out. The ring stays, bare, with the note in its
 // middle, and the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844).
-// slots: the most rows the card can ever list; fewer rows leave blank rows under them, so the card
-// keeps one height from day to day, with or without Not measured (SOLAR-928).
+// slots: the most rows the card can ever list (pieRows).
 function SharePie({ parts, word, empty, whole, slots = 0 }) {
   // whole: [the day total the bar shows, the page's colour]. A day with that total but no
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
@@ -326,12 +335,10 @@ function SharePie({ parts, word, empty, whole, slots = 0 }) {
           : <><text x="75" y="74" className="pie-num">{n}<tspan className="pie-u" dx="3">{u}</tspan></text>
             <text x="75" y="94" className="pie-word">{word}</text></>}
       </svg>
-      {only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
-        {[...parts.map(([l, v, c]) => {
-          const [a, b] = fmtEnergyParts(v);
-          return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
-        }), ...Array.from({ length: Math.max(0, slots - parts.length) }, (_, i) => <div key={'blank' + i} style={{ visibility: 'hidden' }}><span>{' '}</span><b>0</b></div>)]}
-      </div>}
+      {only ? <div className="solar-note">{empty}</div> : pieRows(slots, parts.map(([l, v, c]) => {
+        const [a, b] = fmtEnergyParts(v);
+        return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
+      }))}
     </div>
   );
 }
@@ -342,4 +349,4 @@ const LockIcon = () => (
     <path d="M5.25 7V5.1a2.75 2.75 0 0 1 5.5 0V7" />
   </svg>
 );
-export { LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, battWord, solarWord, homeWord, SharePie, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };
+export { pieRows, LockIcon, COLORS, COLORS_TEXT, fmtPower, fmtPowerParts, fmtGridPower, fmtGridPowerParts, gridWord, battWord, solarWord, homeWord, SharePie, plantDateStr, shiftDate, dayText, fmtDuration, plantLabel, fmtKwh, fmtTime, plantHour, fmtPlantTime, Card, StatTile, Segmented, Switch, Toggle, LegendChip, SectionTitle, InfoDot, Tip, Skeleton, SkelLine, BusyButton, TipRow, Meter, fmtEnergySmart, fmtEnergyParts, fmtMoneySmart, moneySymbol };

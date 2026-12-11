@@ -190,7 +190,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       const at = (T, word, sn) => {
         const e = draw((p) => T({ ...p, today: { date: '2026-12-03', approx: false, peak: null, points: [] } }), sn).find(x => x.props?.word === word && 'parts' in x.props);
         const els = render(e.type, e.props);
-        return { rows: (els.find(x => x.props.className === 'pie-figs')?.props.children || []).filter(r => r.props.style?.visibility !== 'hidden').map(r => r.props.children[0].props.children), note: flat(els.find(x => x.props.className === 'pie-note')) };
+        return { rows: (els.find(x => x.props.className === 'pie-figs')?.props.children || []).map(r => r.props.children[0].props.children), note: flat(els.find(x => x.props.className === 'pie-note')) };
       };
       const eve = snapOf({ today: { ...day, split: { solar: [['Home', 4.8], ['Battery', 8.1]], home: [['Solar', 4.8], ['Battery', 11.6], ['Grid', 4.5]], grid: [['Home', 4.5]],
         out: [], total: { solar: 12.9, home: 20.9, grid: 4.5, out: 0 } } } });

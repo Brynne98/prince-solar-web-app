@@ -17,18 +17,22 @@ import { usePopover } from './app.jsx';
 import { COLORS, LegendChip, Skeleton, Tip, TipRow, dayText, fmtDuration, fmtKwh, fmtPower, shiftDate } from './components.jsx';
 import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fetchGridToday, fetchInverterHistory, plantNow, plantToday } from './data.jsx';
 import { invName } from './tabs.jsx';
-export function useChartSize(heights) {
+// fill: the chart takes the height its box is given, never less than the breakpoint's, for a chart
+// in a card stretched to its row (the 30 days beside Where it went, SOLAR-928). The box gets its
+// height from the page, not from the chart (fillBox), so there is no feedback.
+export function useChartSize(heights, fill) {
   const ref = React.useRef(null);
   const [w, setW] = React.useState(360);
+  const [boxH, setBoxH] = React.useState(0);
   React.useLayoutEffect(() => {
     const el = ref.current; if (!el) return;
-    const ro = new ResizeObserver(es => { for (const e of es) setW(Math.max(260, Math.round(e.contentRect.width))); });
-    ro.observe(el); setW(Math.max(260, Math.round(el.clientWidth)));
+    const ro = new ResizeObserver(es => { for (const e of es) { setW(Math.max(260, Math.round(e.contentRect.width))); if (fill) setBoxH(Math.round(e.contentRect.height)); } });
+    ro.observe(el); setW(Math.max(260, Math.round(el.clientWidth))); if (fill) setBoxH(Math.round(el.clientHeight));
     return () => ro.disconnect();
   }, []);
   const h = heights || [360, 620];
   const height = w < 560 ? h[0] : h[1]; // fixed per breakpoint — no feedback
-  return [ref, w, height];
+  return [ref, w, fill ? Math.max(height, boxH) : height, height];
 }
 
 export const HM = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;

@@ -32,7 +32,7 @@ Look and feel (sizes, colours, radii) is in `DESIGN.md`. This file is about code
 | `LegendChip` | A chart series chip that turns a series on and off. |
 | `SectionTitle` | A heading with something on the `right`. |
 | `Tip` | Hover or tap help on any element. Use instead of `title=`. |
-| `SharePie` | A hollow pie of a day's parts with their sum in the middle and each part's kWh beside it. `splitRows` gives the parts: the card's usual rows always, 0.0 when the day has none (SOLAR-844). `empty`: a note for a day with nothing to share, in the bare ring's middle; the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844). The only ring of parts. |
+| `SharePie` | A hollow pie of a day's parts with their sum in the middle and each part's kWh beside it. `splitRows` gives the parts: the card's usual rows always, 0.0 when the day has none (SOLAR-844). `empty`: a note for a day with nothing to share, in the bare ring's middle; the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844). `slots` (`splitSlots`): the most rows the card can list; `pieRows` centres the rows in that room, so a day without Not measured keeps the card's height (SOLAR-928). The only ring of parts. |
 | `InfoDot` | The small (i) with a `Tip`. |
 | `TipRow` | One line in a chart tooltip: `color`, `label`, value as children; `sq` for a square key. |
 | `Meter` | A thin progress bar: `pct`, `color`. |
@@ -204,7 +204,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 
 | Name | Use it for |
 |---|---|
-| `useChartSize` | A chart's width that follows its box. |
+| `useChartSize` | A chart's width that follows its box. `fill`: its height too, never under the breakpoint's (the 30 days filling a card stretched to its row, SOLAR-928). |
 | `useDayPicker`, `DateBar` | The day arrows and calendar above a day chart. |
 | `CalendarPop`, `CalIcon` | The calendar. Use instead of a date input. |
 | `dayFace(s)` | "Today", "Yesterday" or the date. |

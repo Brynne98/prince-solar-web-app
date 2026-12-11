@@ -8,7 +8,7 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, fmtTime,  moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
@@ -78,10 +78,7 @@ function WiwBodySkeleton({ slots = 2 }) {
   return (
     <div className="pie-wrap" aria-hidden="true">
       <svg className="pie" viewBox="0 0 150 150"><circle className="pie-track" cx="75" cy="75" r="61" /></svg>
-      <div className="pie-figs">
-        {[0, 1].map(i => <div key={i}><span>{NBSP}</span><b><Skeleton w="4.5em" h="1em" r={6} style={{ display: 'inline-block', verticalAlign: 'top' }} /></b></div>)}
-        {Array.from({ length: Math.max(0, slots - 2) }, (_, i) => <div key={'blank' + i} style={{ visibility: 'hidden' }}><span>{NBSP}</span><b>0</b></div>)}
-      </div>
+      {pieRows(slots, [0, 1].map(i => <div key={i}><span>{NBSP}</span><b><Skeleton w="4.5em" h="1em" r={6} style={{ display: 'inline-block', verticalAlign: 'top' }} /></b></div>))}
     </div>
   );
 }
@@ -800,7 +797,7 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
 // above, whose day is outlined here.
 // `rgb` is `color` as "r,g,b", for the lighter fills.
 function DaysBars({ rows, field, color, rgb, word, label, today, best, selected, earliest, onPick }) {
-  const [ref, width, height] = useChartSize([170, 220]);
+  const [ref, width, height, minH] = useChartSize([170, 220], true);
   const [hover, setHover] = React.useState(null);
   const mobile = width < 560;
   const m = { l: 30, r: 4, t: 22, b: 24 };
@@ -826,9 +823,9 @@ function DaysBars({ rows, field, color, rgb, word, label, today, best, selected,
     && midX - textW(midText) / 2 >= startX + textW(startText) + 12
     && midX + textW(midText) / 2 <= endX - textW(endText) - 12;
   return (
-    <div className="chart-area" ref={ref} style={{ position: 'relative', height }}>
+    <div className="chart-area days-fill" ref={ref} style={{ position: 'relative', minHeight: minH }}>
       <svg width={width} height={height} className="chart-svg" role="img" aria-label={label}
-        style={{ cursor: h && can(h) ? 'pointer' : 'default' }}
+        style={{ position: 'absolute', top: 0, left: 0, cursor: h && can(h) ? 'pointer' : 'default' }}
         onPointerMove={e => setHover(idxAt(e.clientX, e.currentTarget))}
         onPointerDown={e => setHover(idxAt(e.clientX, e.currentTarget))}
         onPointerLeave={() => setHover(null)}
@@ -1079,7 +1076,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
               : <SharePie parts={dests} slots={splitSlots('solar', snap.features)} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
           </div>
         </Card>
-        <Card>
+        <Card className="days-card">
           <SectionTitle right={best && best.pv > 0 ? <>Best <b>{fmtKwh(best.pv)}</b> on {dayText(best.date)}</> : RIGHT_HOLD}>
             {titled('SOLAR', 'last 30 days')}
           </SectionTitle>
@@ -1160,7 +1157,7 @@ function HomeTab({ snap, today, refreshKey }) {
               : <SharePie parts={srcs} slots={splitSlots('home', snap.features)} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
           </div>
         </Card>
-        <Card>
+        <Card className="days-card">
           <SectionTitle right={most && most.load > 0 ? <>Most <b>{fmtKwh(most.load)}</b> on {dayText(most.date)}</> : RIGHT_HOLD}>
             {titled('HOME', 'last 30 days')}
           </SectionTitle>
@@ -1321,7 +1318,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
               : snap.features?.hasGrid !== false && <p className="wiw-out" aria-hidden="true" style={{ visibility: 'hidden' }}>{NBSP}</p>}
           </div>
         </Card>
-        <Card>
+        <Card className="days-card">
           <SectionTitle right={most && most.imp > 0 ? <>Most <b>{fmtKwh(most.imp)}</b> on {dayText(most.date)}</> : RIGHT_HOLD}>
             {titled('GRID', 'last 30 days')}
           </SectionTitle>
