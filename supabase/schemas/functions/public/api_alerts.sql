@@ -66,7 +66,10 @@ AS $function$
                      else s.data end
                      -- SOLAR-944: a row written before SOLAR-937 holds the bare serial: the name inv_name
                      -- gives the new rows (string alerts: none on a one-inverter plant)
+                     -- (a known serial only: an owner's alias of digits stays as written)
                      || case when s.data->>'inverter' ~ '^[0-9]+$'
+                              and (exists (select 1 from plants.inverter_info i where i.sn = s.data->>'inverter')
+                                   or exists (select 1 from plants.meta_info m where m.sn = s.data->>'inverter'))
                              then jsonb_build_object('inverter', private.inv_name(s.plant_id, s.data->>'inverter', s.kind not like 'string\_%'))
                              else '{}'::jsonb end
                      -- SOLAR-731: the plant's brand, for the words
