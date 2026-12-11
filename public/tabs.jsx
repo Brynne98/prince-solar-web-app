@@ -1170,7 +1170,7 @@ function HomeTab({ snap, today, refreshKey }) {
         </SectionTitle>
         <DateBar pick={dayBarPick(pick, 'home-day')} earliest={earliest} />
         {!day ? <PlotSkeleton heights={[220, 300]} />
-          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="load" color={CC.load} label="Home" day={view.date} sums={['Used']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || 'No home readings for this day.'} /></div>}
+          : <div {...dim}><DayLineChart key={pick.date} points={noReadings ? [] : points} field="load" color={CC.load} label="Home" day={view.date} sums={['Used']} blank={view.isToday && !points.length && !noReadings} empty={noReadings || (view.isToday ? 'Nothing used yet today.' : 'No home readings for this day.')} /></div>}
       </Card>
 
       <div className="solar-row">
@@ -1178,7 +1178,7 @@ function HomeTab({ snap, today, refreshKey }) {
           <SectionTitle>{titled('WHERE IT CAME FROM', dayWord)}<InfoDot text={WIW_INFO.home} /></SectionTitle>
           <div className="wiw-body" style={fade}>
             {!day ? <WiwBodySkeleton slots={splitSlots('home', snap.features)} />
-              : <SharePie parts={srcs} slots={splitSlots('home', snap.features)} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
+              : <SharePie parts={srcs} slots={splitSlots('home', snap.features)} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'Nothing used yet today.' : 'No home readings for this day.'))} />}
           </div>
         </Card>
         <Card className="days-card">
@@ -1334,7 +1334,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.grid} /></SectionTitle>
           <div className="wiw-body" style={fade}>
             {!day ? <WiwBodySkeleton slots={splitSlots('grid', snap.features)} />
-              : <SharePie parts={dests} slots={splitSlots('grid', snap.features)} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
+              : <SharePie parts={dests} slots={splitSlots('grid', snap.features)} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'Nothing imported yet today.' : !points.some(p => p.grid != null) ? 'No grid readings for this day.' : 'Nothing imported on this day.'))} />}
             {/* a plant with a grid keeps this line's room on days with nothing sent out, so the card
                 doesn't change height from day to day (SOLAR-928) */}
             {(day && !day.failed && sentOut >= 0.05) ? <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
@@ -1443,9 +1443,11 @@ function InvertersSkeleton({ shape = shapeOf(null) }) {
 // Equipment's list after a failed ask (SOLAR-827): the plant's last list stays; with none yet for
 // this plant, false (the tab says it couldn't load)
 export const listAfterFail = (cur, p) => cur && cur.p === p && cur.l ? cur : { p, l: false };
-function invTemps(rows) {
-  return Object.fromEntries((rows || []).filter(r => r.temp).map(r => [r.sn, r.temp]));
+// y: yesterday's last, kept on screen until today's first comes in (SOLAR-946)
+function invTemps(rows, y) {
+  return Object.fromEntries((rows || []).filter(r => r.temp).map(r => [r.sn, y ? { ...r.temp, y } : r.temp]));
 }
+const tempAt = (t) => 'at ' + HM(t.at) + (t.y ? ' yesterday' : '');
 
 // A login's state in Settings (R4): the plant reason it stands for, worded as the plant's header
 // words it (REASON_WORD), and its tone; OK shows nothing (SOLAR-697)
@@ -1654,7 +1656,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
       <EqTile label={n === 1 ? 'Inverter' : 'Inverters'} state={hot && !st.allQuiet ? ['warn', 'Running hot'] : invState}
         value={warm ? warm.ac : outParts ? outParts[0] : '—'} unit={warm ? ' °C' : outParts ? outParts[1] : null} stale={st.allQuiet}
         // which inverter and when, nothing else (SOLAR-936, pick 8)
-        sub={outParts ? 'to the house now' : warm ? (n > 1 ? st.name(st.invs.find(i => i.sn === warmSn) || { sn: warmSn }) + ' at ' : 'at ') + HM(warm.at) : null}
+        sub={outParts ? 'to the house now' : warm ? (n > 1 ? st.name(st.invs.find(i => i.sn === warmSn) || { sn: warmSn }) + ' ' : '') + tempAt(warm) : null}
         spark={heatVals.some(v => v[1] != null) && <EqSpark vals={heatVals} lo={30} hi={70} heat={rows[0]?.hot?.ac} />} />
       {st.hasGrid && <EqTile label="Grid" state={gridState} value={volt ? Math.round(volt) : '—'} unit={volt ? ' V' : null} color={volt ? CC.grid : 'var(--muted)'} stale={st.allQuiet}
         // nothing reporting: "no outage" is not known; one already measured stays (SOLAR-936, pick 4)
@@ -1845,7 +1847,7 @@ function EqInvertersCard({ st, now }) {
       const t = st.invT[inv.sn];
       if (!t) return { v: '—' };
       return { v: t.ac + ' °C', cls: t.hot != null ? 'bad' : undefined,
-        sub: (t.dc != null ? 'panel side ' + t.dc + ' °C, ' : '') + 'at ' + HM(t.at) };
+        sub: (t.dc != null ? 'panel side ' + t.dc + ' °C, ' : '') + tempAt(t) };
     })],
     ['Home use today', invs.map(inv => ({ v: down(inv) && st.pvParts[0] === '—' ? '—' : fmtKwh(inv.loadToday) }))],
     // the brand's M1 / S2 as Main / Second; one inverter has no role to name (SOLAR-936, pick 5)
@@ -1960,11 +1962,17 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   // (each with its day, so the plant's midnight never shows yesterday's as today's, SOLAR-769)
   const [histGot, setHist] = React.useState(null);
   const hist = histGot && histGot.day === plantDayNow() ? histGot.rows : null;
+  // no temperature yet today (it comes every six hours): yesterday's last stays, with its day (SOLAR-946)
+  const [prevGot, setPrev] = React.useState(null);
   const [gridGot, setGridDay] = React.useState(null); // today's grid from our own readings (SOLAR-398)
   React.useEffect(() => {
     let alive = true;
     const day = plantDayNow();
-    fetchInverterHistory(day, refreshKey).then(r => { if (alive) setHist({ day, rows: r.inverters }); }).catch(() => {});
+    fetchInverterHistory(day, refreshKey).then(r => {
+      if (!alive) return;
+      setHist({ day, rows: r.inverters });
+      if (!r.inverters.some(x => x.temp)) fetchInverterHistory(shiftDate(day, -1)).then(y => { if (alive) setPrev({ day, rows: y.inverters }); }).catch(() => {});
+    }).catch(() => {});
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
   }, [refreshKey, plantDayNow(), plantNow.gridKey]);
@@ -1973,7 +1981,8 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const pickView = (v) => { setView(v); try { localStorage.setItem('synsynk.eqView', v); } catch (e) {} };
 
   const gridDay = gridGot && gridGot.day === plantDayNow() ? gridGot : null;
-  const temps = React.useMemo(() => invTemps(hist), [hist]);
+  const prev = prevGot && prevGot.day === plantDayNow() ? prevGot.rows : null;
+  const temps = React.useMemo(() => hist && hist.some(r => r.temp) ? invTemps(hist) : invTemps(prev, true), [hist, prev]);
   const mine = list && list.p === window.CURRENT_PLANT ? list.l : null;
   const snap = React.useMemo(() => !mine ? null : withInverters(plant, mine), [plant, mine]);
   // the string check only for the plant's today (its answer says its day, SOLAR-802)
