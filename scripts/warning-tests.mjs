@@ -54,8 +54,11 @@ async function snap(name, edit = () => {}) {
   const sensorOff = read.length > 0 && ((api.config || {}).batteryBanks === 'shared'
     ? read.length === live.length && !read.some(i => tc(i) != null) : read.some(i => tc(i) == null));
   const battery = { temp: top ? tc(top) : null, tempWord: top ? top.battery.tempWord ?? null : null, sensorOff };
-  // each inverter's name is the server's too (private.inv_name, scripts/inv-name-test.mjs): the owner's, else its place
-  api.inverters.forEach((i, k) => { i.name ??= i.alias && i.alias !== i.sn ? i.alias : 'Inverter ' + (k + 1); });
+  // each inverter's name and place are the server's too (private.inv_list, scripts/inv-name-test.mjs): main first
+  // when every model is a role (SOLAR-938), else the list's order; the owner's name, else Inverter k
+  const roles = api.inverters.every(i => /^(M1|S[2-4])$/.test(i.model || ''));
+  (roles ? [...api.inverters].sort((x, y) => x.model[1] - y.model[1]) : api.inverters)
+    .forEach((i, k) => { i.k ??= k + 1; i.name ??= i.alias && i.alias !== i.sn ? i.alias : 'Inverter ' + (k + 1); });
   return ctx.withInverters(await ctx.fetchSnapshot(), { inverters: api.inverters, battery });
 }
 const at = s => new Date(s.updated).getTime(); // judge as of the recorded answer

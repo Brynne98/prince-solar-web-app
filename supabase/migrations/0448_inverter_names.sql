@@ -200,7 +200,7 @@ begin
   inv as (
     select r.sn,
            jsonb_build_object(
-             'sn', r.sn, 'alias', coalesce(m.alias, r.sn), 'name', private.inv_name(v_plant, r.sn), 'model', m.model, 'status', r.status, 'gsn', m.gsn,
+             'sn', r.sn, 'alias', coalesce(m.alias, r.sn), 'name', l.name, 'k', l.k, 'model', m.model, 'status', r.status, 'gsn', m.gsn,
              -- on_time, late, waiting (SOLAR-899) or not_reporting, from the plant's answer the battery checks below read (SOLAR-802)
              'state', coalesce((select a.st->r.sn->>'state' from a), 'not_reporting'),
              'soft', m.soft_ver, 'hmi', m.hmi_ver, 'commType', m.comm_type,
@@ -236,7 +236,7 @@ begin
              'output', jsonb_build_object('power', round(r.output_w), 'voltage', r.output_volt_v, 'frequency', r.output_freq_hz,
                'voltages', (select jsonb_agg(v) from unnest(array[r.output_volt_v, r.output_volt_l2_v, r.output_volt_l3_v]) v where v is not null))) as snap,
            coalesce(m.ord, 9999) as ord
-      from r left join plants.meta_info m on m.sn = r.sn left join st on st.sn = r.sn left join st5 on st5.sn = r.sn left join tp on tp.sn = r.sn
+      from r left join plants.meta_info m on m.sn = r.sn left join private.inv_list(v_plant) l on l.sn = r.sn left join st on st.sn = r.sn left join st5 on st5.sn = r.sn left join tp on tp.sn = r.sn
   ),
   -- the inverters with a battery (a module count, else a charge read), in list order; reading: not
   -- "not reporting" by the plant's answer (plants.now, SOLAR-705 R1)
@@ -403,7 +403,7 @@ begin
       if spread >= 10 then
         s.drift_run_start := coalesce(s.drift_run_start, p_ts);
         s.drift_clear_at := null;
-        s.drift_banks := (select jsonb_agg(jsonb_build_object('name', private.inv_name(p_plant, r.sn),
+        s.drift_banks := (select jsonb_agg(jsonb_build_object('name', coalesce(l.name, private.inv_name(p_plant, r.sn)),
                                                               'chargePct', round(r.batt_soc)::int) order by l.k nulls last, r.sn)
                             from public.readings r left join private.inv_list(p_plant) l on l.sn = r.sn
                            where r.plant_id = p_plant and r.ts = p_ts and r.batt_soc between 1 and 100);
@@ -419,7 +419,7 @@ begin
           if true then                            -- SOLAR-727: no 15 min wait
             perform private.email_enqueue_plant(p_plant, 'bank_drift_back', 'bank_drift_back:' || p_plant || ':' || s.drift_since,
               jsonb_build_object('since', s.drift_since, 'at', s.drift_clear_at,
-                'banks', (select jsonb_agg(jsonb_build_object('name', private.inv_name(p_plant, r.sn),
+                'banks', (select jsonb_agg(jsonb_build_object('name', coalesce(l.name, private.inv_name(p_plant, r.sn)),
                                                               'chargePct', round(r.batt_soc)::int) order by l.k nulls last, r.sn)
                             from public.readings r left join private.inv_list(p_plant) l on l.sn = r.sn
                            where r.plant_id = p_plant and r.ts = p_ts and r.batt_soc between 1 and 100)),

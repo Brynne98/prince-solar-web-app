@@ -134,6 +134,7 @@ function mapInverter(s, st) {
     sn: s.sn,
     alias: s.alias || s.sn,
     name: s.name || null,
+    k: s.k ?? null,   // its place in the plant's list, as it is named (private.inv_list)
     model: s.model || '—',
     status: st && st.state !== 'not_reporting' ? 'online' : 'offline',
     late: !!st && st.state === 'late',
@@ -248,9 +249,9 @@ function withInverters(snap, got) {
   const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
   const gf = invs.find((x) => x.gridFreq > 0);
   const r1 = (v) => Math.round(v * 10) / 10; // 1-decimal (kills float-sum artifacts like 18.29999)
-  // shown main first when every inverter's parallel role is known (model M1, S2, S3, as invRole names them):
-  // Inverter 1 is the main (SOLAR-938); the figures above keep the server's order
-  const shown = invs.every(i => /^(M1|S[2-4])$/.test(i.model)) ? [...invs].sort((x, y) => x.model[1] - y.model[1]) : invs;
+  // shown in the server's naming order, so Inverter 1 is first: main first when every inverter's parallel
+  // role is known (private.inv_list, SOLAR-938, SOLAR-937); the figures above keep the list's order
+  const shown = [...invs].sort((x, y) => (x.k ?? Infinity) - (y.k ?? Infinity));
   return { ...snap, inverters: shown, eqBattery: (got && got.battery) || null, aggregate: { ...snap.aggregate,
     battVoltage: withVolts.length ? r1(withVolts.reduce((a, x) => a + Number(x.battVolt), 0) / withVolts.length) : 0,
     battCurrent: r1(sum((x) => x.battCurrent)),

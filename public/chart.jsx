@@ -451,7 +451,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
   const color = k => INV_COLORS[k % INV_COLORS.length];
   // AC and DC sensors in an owner's words, with whose they are (SOLAR-936, pick 10)
   const tempLabel = (inv, side) => many ? name(inv) + ' · ' + side : side[0].toUpperCase() + side.slice(1);
-  const name = inv => invName((plantInvs || []).find(i => i.sn === inv.sn) || inv); // as the cards above call it
+  // as the cards above call it; one no longer listed there: its own name from the history, else its serial
+  const name = inv => { const p = (plantInvs || []).find(i => i.sn === inv.sn); return p ? invName(p) : inv.alias || inv.sn; };
   const freqLabel = kind === 'output' ? 'Frequency' : 'Grid frequency';
   // frequency chip and line: one series across inverters (grid) or per inverter (output);
   // drawn from the first inverter that actually carries it
