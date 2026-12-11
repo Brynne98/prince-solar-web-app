@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION plants.now_save_soon(p_plant bigint)
+CREATE OR REPLACE FUNCTION plants.now_save_soon(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false)
  RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -7,7 +7,7 @@ AS $function$
 declare lt text := current_setting('lock_timeout');
 begin
   if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text)) then
-    perform plants.now_save(p_plant);
+    perform plants.now_save(p_plant, p_at, p_full);
     return;
   end if;
   begin
