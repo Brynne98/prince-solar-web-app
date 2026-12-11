@@ -3079,7 +3079,7 @@ function DownloadSection({ plants, plantId, ready }) {
       {bad && <p className="sset-err" id="dl-err" role="alert">{bad}</p>}
       <div className="conn-form-actions">
         {/* api_me hasn't answered yet, so the plants it may read aren't known: the button's place shimmers */}
-        {!known ? <Skeleton className="skel-btn" w={128} h="" r={9} style={{ flex: 'none' }} />
+        {!known ? <Skeleton className="skel-btn" w={152} h="" r={9} style={{ flex: 'none' }} />
           : <BusyButton className="save-btn" onClick={submit} busy={busy} busyText="Preparing…">Download</BusyButton>}
       </div>
     </SettingsSection>
@@ -3490,7 +3490,7 @@ function AccountPage({ user, acct, plants, plantId, ready, onBilling }) {
         {email && providers.includes('email') && <PasswordRow email={email} />}
         {/* the session is still being read: the row a password account had last time, held */}
         {!user && hadPassword() && (
-          <SettingRow hidden label="Change password" note="Signs out your other devices." action={<Skeleton className="skel-btn" w={128} h="" r={9} />} />
+          <SettingRow hidden label="Change password" note="Signs out your other devices." action={<Skeleton className="skel-btn" w={152} h="" r={9} />} />
         )}
         <SettingRow label="Sign out" note="On this device." action={<SignOutButton className="ghost-btn" />} />
       </SettingsSection>
