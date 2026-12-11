@@ -231,7 +231,7 @@ export function PickMenu({ id, label, value, options, onPick, disabled }) {
       <button type="button" id={id} className="fs-in pick-btn" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(o => !o)}>
         <span className="pick-val">{cur ? cur.label : ''}</span><Icon id="chevron" />
       </button>
-      {open && (
+      {open && !disabled && (
         <MenuList className="pick-menu" label={label}>
           {options.map(o => (
             <button key={o.value} type="button" role="menuitemradio" aria-checked={o.value === value}

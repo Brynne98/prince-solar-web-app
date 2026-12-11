@@ -3232,25 +3232,40 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
   // each channel's switches, by channel id; missing while on its way
   const [prefs, setPrefs] = useState({});
   const [failed, setFailed] = useState(false);
+  // per channel and kind (and per plant for low battery): saves go one after another, so they
+  // land in the order tapped; the last value saved; the number of the latest tap
+  const queue = React.useRef({});
+  const inTurn = (key, fn) => (queue.current[key] = (queue.current[key] || Promise.resolve()).catch(() => {}).then(fn));
+  const saved = React.useRef({});
+  const tries = React.useRef({});
   // Pop-ups on this browser (SOLAR-244)
   const [push, setPush] = useState(null); // on | off | blocked | ios | none | asking | stopping
   const load = () => {
     setFailed(false);
+    setPrefs({});
+    saved.current = {};
     NOTIF_CHANNELS.forEach(ch => ch.fetch(userId).then(p => setPrefs(s => ({ ...s, [ch.id]: p }))).catch(() => setFailed(true)));
   };
   useEffect(() => { if (userId) load(); }, [userId]);
   useEffect(() => { pushState().then(setPush).catch(() => setPush('off')); }, []);
-  const ready = NOTIF_CHANNELS.every(ch => prefs[ch.id]);
   const carriers = (kind) => NOTIF_CHANNELS.filter(ch => ch.kinds.includes(kind));
+  // a row is ready once every way that carries it has loaded (Reports don't wait for pop-ups)
+  const ready = (kind) => carriers(kind).every(ch => prefs[ch.id]);
   // on while any way that carries it is on; a tap sets them all. A save that works shows nothing
-  // more than the switch; one that fails flips that way back and names it in the red toast (SOLAR-166).
+  // more than the switch; one that fails, if it was the latest tap, puts that way back to its
+  // last saved value and names it in the red toast (SOLAR-166).
   const isOn = (kind) => carriers(kind).some(ch => prefs[ch.id]?.[kind]);
-  const flip = (kind, on, name) => carriers(kind).forEach(async (ch) => {
+  const flip = (kind, on, name) => carriers(kind).forEach((ch) => {
+    const key = ch.id + ':' + kind;
     const set = (v) => setPrefs(s => ({ ...s, [ch.id]: { ...s[ch.id], [kind]: v } }));
-    if (prefs[ch.id][kind] === on) return;
+    if (!(key in saved.current)) saved.current[key] = !!prefs[ch.id][kind];
+    const n = tries.current[key] = (tries.current[key] || 0) + 1;
     set(on);
-    try { await ch.save(userId, kind, on); }
-    catch { set(!on); toast('Couldn’t save ' + name + '. Try again.', { error: true }); }
+    inTurn(key, () => ch.save(userId, kind, on)).then(() => { saved.current[key] = on; }, () => {
+      if (tries.current[key] !== n) return;
+      set(saved.current[key]);
+      toast('Couldn’t save ' + name + '. Try again.', { error: true });
+    });
   });
   // the pop-ups row keeps what it said while a Turn on or Turn off is under way
   const shown = React.useRef(null);
@@ -3276,7 +3291,7 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
     lowTry.current[p.id] = n;
     setLow(s => ({ ...s, [p.id]: v }));
     try {
-      await savePlantConfig(p.id, { battery_alert_pct: v === 'off' ? null : v });
+      await inTurn('low:' + p.id, () => savePlantConfig(p.id, { battery_alert_pct: v === 'off' ? null : v }));
       lowSaved.current[p.id] = v;
       window.track('battery_alert_level_done', { on: v !== 'off', level: v === 'off' ? null : v });
       onPlantSaved && onPlantSaved();
@@ -3290,11 +3305,11 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
   // r: [kind, label, hint?]
   const row = (r) => { const [kind, label, hint] = r; return (
     <SettingRow key={kind} label={label} note={hint}
-      action={<Switch loading={!ready} on={isOn(kind)} label={label} onChange={(on) => flip(kind, on, label.toLowerCase())} />} />
+      action={<Switch loading={!ready(kind)} on={isOn(kind)} label={label} onChange={(on) => flip(kind, on, label.toLowerCase())} />} />
   ); };
   // under Battery, indented: a level per plant under one "Low battery" line; one plant needs no
   // name. Battery off: the levels stay, dimmed, with how to get them back.
-  const battOff = ready && !isOn('battery');
+  const battOff = ready('battery') && !isOn('battery');
   const pick = (p, label) => <PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS}
                                        disabled={battOff} onPick={(v) => pickLow(p, v)} />;
   const lowRows = battPlants.length > 0 && (
