@@ -955,19 +955,16 @@ function periodTrend(pf, period, key, word, invert) {
 
 // Solar, Home and Grid while their first answer is on its way: six tiles, the day's chart, the
 // last 30 days' bars and where the day went. Solar's PANELS is left out: a plant may report no
-// strings at all, and the card sits below the fold anyway. The first tile holds two lines where
-// the live one runs to two on a phone ("30% of your 15.9 kW of panels", "40% from solar right
-// now"); Solar without a panel size says "Set panel capacity", one line: the tab remembers which.
+// strings at all, and the card sits below the fold anyway.
 const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
 function EnergySkeleton({ tab }) {
   const word = tab.toUpperCase(), grid = tab === 'grid';
-  const two = tab === 'home' || (tab === 'solar' && (() => { try { return localStorage.getItem('synsynk.kwpSet') !== '0'; } catch (e) { return true; } })());
   return (
     <div className="stack solar-tab">
       {grid && <TileSwitchRow />}
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map((l, i) => <StatTile key={l} label={l} loading sub={i === 0 && two ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
+          .map(l => <StatTile key={l} label={l} loading sub={NBSP} />)}
       </div>
       {/* the day card's id, so its title row is styled as the loaded one's; the peak's blank line
           on all three, as the loaded title always holds one (SOLAR-919) */}
@@ -989,7 +986,7 @@ function EnergySkeleton({ tab }) {
   );
 }
 
-function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
+function SolarTab({ snap, today, refreshKey }) {
   const a = snap.aggregate;
   const pf = periodFigs(snap);
   const cfg = snap.config || {};
@@ -1004,8 +1001,6 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
   // the totals, and a row whose tiles had none yet was 29px short until they did.
   const tile = totalTile(CC.pv);
   const trend = (k, word) => periodTrend(pf, k, 'pv', word);
-  const kwp = cfg.systemKwp;
-  React.useEffect(() => { try { localStorage.setItem('synsynk.kwpSet', kwp > 0 ? '1' : '0'); } catch (e) {} }, [kwp]);
   const [nowN, nowU] = fmtPowerParts(a.pvNow);
 
   // ---- last 30 days (also the day totals Where it went scales to) ----
@@ -1047,8 +1042,7 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
     <div className="stack solar-tab">
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
-          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : kwp > 0 ? (a.pvPct != null ? <><b>{a.pvPct}%</b> of your {kwp} kW of panels</> : NBSP)
-            : <button type="button" className="mini-link" onClick={() => onOpenSettings('plant')}>Add your panels to see this</button>} />
+          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : NBSP} />
         {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
@@ -1108,7 +1102,6 @@ function HomeTab({ snap, today, refreshKey }) {
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
   const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
-  const solarNow = a.homeSolarPct; // the server's (SOLAR-808)
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
   const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
 
@@ -1132,7 +1125,7 @@ function HomeTab({ snap, today, refreshKey }) {
     <div className="stack solar-tab">
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
-          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : solarNow != null ? <><b>{solarNow}%</b> from solar right now</> : NBSP} />
+          sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : NBSP} />
         {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.load)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}

@@ -222,8 +222,6 @@ function aggregate(st) {
     // night at the plant (18:00-06:00, no solar over 20 W): the server's (SOLAR-817)
     night: !!st.night,
     // the solar's share of the panels' size and the home's share from solar, in % (SOLAR-808)
-    pvPct: live.pvPct ?? null,
-    homeSolarPct: live.homeSolarPct ?? null,
     // Power flow's share bars, [[part, %], ...] (plants.flow_shares, SOLAR-885)
     shares: live.shares ?? null,
     // the kWh the battery holds at that charge (SOLAR-802)
