@@ -608,9 +608,8 @@ export function invName(inv, order) {
   const k = order ? order.indexOf(inv.sn) : -1;
   return 'Inverter ' + (k >= 0 ? k + 1 : inv.sn);
 }
-// The brand's parallel role (model M1, S2, S3: main and its second, third unit), in words
-const ROLE_NTH = ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth'];
-export const invRole = (model) => { const m = /^([MS])(\d)$/.exec(model || ''); return m ? (m[1] === 'M' ? 'Main' : ROLE_NTH[+m[2]]) : null; };
+// The brand's parallel role (its model field: M1 main, S2, S3 the second, third unit), in words
+export const invRole = (model) => ({ M1: 'Main', S2: 'Second', S3: 'Third', S4: 'Fourth' })[model] || null;
 
 // The verdict from api_string_health plus the snapshot: which state, the alerts, and per
 // inverter what its line says. The state, the inverters not reporting and night are the server's
@@ -1498,7 +1497,7 @@ export function equipmentState(snap, health, now, invT = {}) {
 
   // one line for every stopped string (SOLAR-805)
   const stoppedLine = stopped.map(stoppedWord).join(' · ');
-  return { a, tz, hasBatt, hasGrid, invs, name, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
+  return { a, tz, hasBatt, hasGrid, invs, order, name, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
 }
 
@@ -1591,8 +1590,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
     : ['warn', live + ' of ' + n + ' reporting'];
   const temps = Object.values(st.invT);
   // the warmest inverter now: the server's, picked before its degrees were rounded (SOLAR-802)
-  const warmSn = Object.keys(st.invT).find(sn => st.invT[sn].warmest);
-  const warm = warmSn ? st.invT[warmSn] : null;
+  const [warmSn, warm] = Object.entries(st.invT).find(([, t]) => t.warmest) || [];
   const hot = temps.some(t => t.hot != null);
   // the house's use, as Live and Home show it; output_w also counts what goes to the grid (SOLAR-675)
   const out = st.invs.filter(i => !st.old.includes(i)).reduce((s, i) => s + (i.load || 0), 0);
@@ -1761,7 +1759,7 @@ function EqBatteryCard({ st, snap, now }) {
   const life = periodFigs(snap);
   if (!st.battStale) rows.push(['Charged today', fmtKwh(life.today?.chg ?? null)], ['Used today', fmtKwh(life.today?.dischg ?? null)]);
   // the Lifetime figures, when both are the inverters' own counters (SOLAR-795), under More detail
-  const lifeRows = counted(life, 'chg') && counted(life, 'dischg') && life.lifetime.chg > 0
+  const more = counted(life, 'chg') && counted(life, 'dischg') && life.lifetime.chg > 0
     ? [['Charged since installed', fmtEnergySmart(life.lifetime.chg)], ['Used since installed', fmtEnergySmart(life.lifetime.dischg)]] : [];
   // modules, packs, Ah and whose pack rows to show (a shared pack's under the inverter that reads
   // its sensor; a second bank a pack of its own): the server's (SOLAR-802)
@@ -1771,7 +1769,6 @@ function EqBatteryCard({ st, snap, now }) {
   const packInvs = (eb.packSns || []).map(sn => snap.inverters.find(i => i.sn === sn)).filter(Boolean);
   // the big % is the first bank's: with one inverter's two banks it says so and gives the other
   const bank2 = packInvs.length === 1 && packInvs[0].bank2;
-  const more = [...lifeRows];
   packInvs.forEach((inv, k, all) => {
     const name = all.length > 1 ? st.name(inv) + ', pack' : 'Pack';
     more.push([inv.bank2 ? name + ' 1' : name, packLine(inv.battSoc, inv.battVolt, inv.battTemp)]);
@@ -1870,7 +1867,7 @@ function EquipmentDetailed({ st, snap, health, now, refreshKey }) {
       {/* inverter temperatures over a day (SunSynk history; nothing live reports them) */}
       <Card className="chart-card">
         <SectionTitle>TEMPERATURE</SectionTitle>
-        <InverterHistoryChart kind="temp" refreshKey={refreshKey} order={st.invs.map(i => i.sn)} />
+        <InverterHistoryChart kind="temp" refreshKey={refreshKey} order={st.order} />
       </Card>
       {/* The supply over a day: voltage at each inverter's AC terminal, from SunSynk's history
           (two months back). A blackout shows as a shaded band, the grid's own off minutes.
@@ -1878,7 +1875,7 @@ function EquipmentDetailed({ st, snap, health, now, refreshKey }) {
       <Card className="chart-card">
         {/* not "Grid supply" again: the card above has that name (SOLAR-407) */}
         <SectionTitle>{st.hasGrid ? 'VOLTAGE' : 'OUTPUT'}</SectionTitle>
-        <InverterHistoryChart kind={st.hasGrid ? 'ac' : 'output'} refreshKey={refreshKey} order={st.invs.map(i => i.sn)} />
+        <InverterHistoryChart kind={st.hasGrid ? 'ac' : 'output'} refreshKey={refreshKey} order={st.order} />
       </Card>
     </>
   );
