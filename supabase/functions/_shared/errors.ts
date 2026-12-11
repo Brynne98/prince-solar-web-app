@@ -79,7 +79,8 @@ function send(fn: string, e: unknown, userId: string | null, handled: boolean, p
 // error_mail_take (error-alert) decides from the counts which email admin@ gets.
 // old_app: from a cached copy of the web app older than this release (SOLAR-711): counted, never mailed
 // on its own.
-type Count = { fn: string; kind: string; n: number; crashed?: boolean; old_app?: boolean; sample: string };
+// blip: a network blip (isNetworkBlip), mailed only when it repeats (SOLAR-711).
+type Count = { fn: string; kind: string; n: number; crashed?: boolean; old_app?: boolean; blip?: boolean; sample: string };
 const sample = (e: unknown) => scrub(e instanceof Error ? e.message : String(e)).slice(0, 300);
 async function count(rows: Count[]): Promise<void> {
   const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -92,9 +93,11 @@ async function count(rows: Count[]): Promise<void> {
 
 export async function reportError(fn: string, e: unknown, userId: string | null = null, oldApp = false): Promise<void> {
   const err = e instanceof Error ? e : new Error(String(e));
+  const blip = isNetworkBlip(e);
+  if (blip) { const r = runTimeouts.getStore(); if (r) r.blips++; }
   await Promise.all([send(fn, e, userId, false, oldApp ? { old_app: true } : {}),
     // a crash a statement timeout caused: counted once already, as statement_timeout (SOLAR-870)
-    isStatementTimeout(e) ? undefined : count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp, old_app: oldApp, sample: sample(e) }])]);
+    isStatementTimeout(e) ? undefined : count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp && !blip, old_app: oldApp, blip, sample: sample(e) }])]);
 }
 
 // "v0.74.2" older than these functions' release? A newer one is current: a frontend-only release
@@ -132,13 +135,21 @@ let served = "edge";
 // job, a crash, a run's 500) is not noted again, or the burst email (E1) would mail it a second time.
 export const isStatementTimeout = (e: unknown) =>
   /canceling statement due to statement timeout/.test(e instanceof Error ? e.message : String(e));
-// the statement timeouts noted by each background run (serve below), by the run's own async context
-const runTimeouts = new AsyncLocalStorage<{ n: number }>();
+// SOLAR-711: a call that never reached the other end or lost its connection ("connection reset"). It
+// usually clears on the next run, so it is mailed only when it repeats (error_mail_take, 0445); the
+// daily summary still counts it.
+export const isNetworkBlip = (e: unknown) =>
+  /error sending request|connection reset|connection closed before message completed|broken pipe/i
+    .test(e instanceof Error ? e.message : String(e));
+// the statement timeouts and network blips noted by each background run (serve below), by the run's own
+// async context
+const runTimeouts = new AsyncLocalStorage<{ n: number; blips: number }>();
 
 export function noteError(kind: string, e: unknown,
   at: { user?: string | null; plant?: number | string | null; day?: string; ref?: string; hourly?: boolean } = {}) {
   if (kind === "statement_timeout") { const r = runTimeouts.getStore(); if (r) r.n++; }
   else if (isStatementTimeout(e)) return;
+  else if (isNetworkBlip(e)) { const r = runTimeouts.getStore(); if (r) r.blips++; }
   const n = notes.get(kind) ?? { e, count: 0, user: at.user ?? null, plants: new Set<number>(), days: [], ref: at.ref, hourly: !!at.hourly };
   n.count++;
   if (at.plant != null && Number.isSafeInteger(Number(at.plant))) n.plants.add(Number(at.plant));
@@ -187,7 +198,7 @@ export async function flushErrors(fn = served): Promise<void> {
   });
   notes.clear();
   if (!batch.length) return;
-  await count(batch.map(([kind, n]) => ({ fn, kind, n: n.count, sample: sample(n.e) })));
+  await count(batch.map(([kind, n]) => ({ fn, kind, n: n.count, blip: isNetworkBlip(n.e), sample: sample(n.e) })));
   const keyOf = (kind: string) => `error_sent:${fn}:${kind}`;
   const gate = await sentWithinHour(batch.filter(([, n]) => n.hourly).map(([k]) => keyOf(k)));
   const due = batch.filter(([k, n]) => !n.hourly || !gate.recent.has(keyOf(k)));
@@ -246,12 +257,13 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
       const mark = fn === "poll" ? null : { p_id: crypto.randomUUID(), p_fn: fn, ...taskOf(body), p_started: new Date().toISOString() };
       if (mark) runMark("fn_run_start", mark);
       let status = 0;
-      const timeouts = { n: 0 };
+      const timeouts = { n: 0, blips: 0 };
       const work = runTimeouts.run(timeouts, () => run(fn, handler, copy)).then((res) => {
         status = res.status;
         // a run a statement timeout failed: that timeout is noted already (SOLAR-870); only this
-        // run's own timeouts count, not another request's in the same worker
-        if (res.status >= 400 && timeouts.n === 0) {
+        // run's own timeouts count, not another request's in the same worker. A network blip the same
+        // (SOLAR-711): noted already, mailed only when it repeats.
+        if (res.status >= 400 && timeouts.n === 0 && timeouts.blips === 0) {
           console.error(`${fn}: answered ${res.status} in the background`);
           noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
         }

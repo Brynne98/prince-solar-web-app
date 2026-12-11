@@ -141,3 +141,39 @@ Deno.test({ name: "a run a statement timeout failed is noted once, as statement_
     await server.shutdown();
   }
 } });
+
+// SOLAR-711: a run a network blip crashed is noted once, as a blip that is not a crash, so it mails
+// only when it repeats (error_mail_take, 0445); the run's 500 is not noted again
+Deno.test({ name: "a run a connection reset crashed is noted once, as a blip", sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const db = Deno.env.get("SUPABASE_URL") ?? "http://127.0.0.1:9";
+  Deno.env.set("SUPABASE_URL", db);
+  const notes: { kind: string; crashed?: boolean; blip?: boolean }[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input instanceof Request ? input.url : input);
+    if (u.startsWith(db) && u.endsWith("/rpc/error_notes_add")) notes.push(...JSON.parse(String(init?.body)).p_notes);
+    if (u.startsWith(db) || u.includes("posthog")) return new Response("null", { status: 200 });
+    return real(input, init);
+  }) as typeof fetch;
+  const reset = "history_jobs take: TypeError: error sending request from 10.32.80.49:56932 for https://x.supabase.co/rest/v1/rpc/history_jobs (104.18.38.10:443): client error (SendRequest): connection error: connection reset";
+  const { reportError } = await import("./errors.ts");
+  // as history does: a step's crash reported, the run answers 500
+  const server = serve("blip_test", async (req) => {
+    const { mode } = await req.json();
+    await reportError("blip_test", mode === "reset" ? new Error(reset) : new TypeError("Cannot read properties of null (reading 'split')"));
+    return new Response("{}", { status: 500 });
+  }) as Deno.HttpServer<Deno.NetAddr>;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const call = async (mode: string) => { const r = await real(`http://127.0.0.1:${server.addr.port}/`, { method: "POST", headers: fromServer, body: JSON.stringify({ mode }) }); await r.body?.cancel(); };
+  try {
+    await call("reset"); await sleep(300);
+    assertEquals(notes.map((n) => [n.kind, n.crashed, n.blip]), [["crash:Error", false, true]]);
+    // a real crash: a crash as before, and its run's 500 noted too
+    notes.length = 0;
+    await call("bug"); await sleep(300);
+    assertEquals(notes.map((n) => [n.kind, n.crashed, !!n.blip]).sort(), [["blip_test_run_failed", undefined, false], ["crash:TypeError", true, false]]);
+  } finally {
+    globalThis.fetch = real;
+    await server.shutdown();
+  }
+} });
