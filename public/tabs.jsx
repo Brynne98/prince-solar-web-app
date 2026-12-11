@@ -1621,7 +1621,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
         // which inverter and when, nothing else (SOLAR-936, pick 8)
         sub={outParts ? 'to the house now' : warm ? (n > 1 ? st.name(st.invs.find(i => i.sn === warmSn) || { sn: warmSn }) + ' at ' : 'at ') + HM(warm.at) : null}
         spark={heatVals.some(v => v[1] != null) && <EqSpark vals={heatVals} lo={30} hi={70} heat={rows[0]?.hot?.ac} />} />
-      {st.hasGrid && <EqTile label="Grid" state={gridState} value={volt ? Math.round(volt) : '—'} unit={volt ? ' V' : null} color={CC.grid} stale={st.allQuiet || !volt}
+      {st.hasGrid && <EqTile label="Grid" state={gridState} value={volt ? Math.round(volt) : '—'} unit={volt ? ' V' : null} color={volt ? CC.grid : 'var(--muted)'} stale={st.allQuiet}
         // nothing reporting: "no outage" is not known; one already measured stays (SOLAR-936, pick 4)
         sub={gb.length ? (offMin ? 'Off ' + fmtDuration(offMin) + ' today' : st.allQuiet ? null : 'No outage today') : null}
         spark={vVals.some(v => v[1] != null) && <EqSpark vals={vVals} lo={215} hi={255} stroke={CC.grid} outages={outages} />} />}
