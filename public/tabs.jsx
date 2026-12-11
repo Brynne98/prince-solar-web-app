@@ -1425,9 +1425,6 @@ export function equipmentState(snap, health, now, invT = {}) {
   const allQuiet = quiet.length > 0 && quiet.length === invs.length;
   // figures from before a reconnect too: no string or battery verdict from them (SOLAR-899)
   const old = invs.filter(inv => quiet.includes(inv) || inv.waiting);
-  // every inverter's figures from before now: quiet, or waiting for its first reading after a
-  // reconnect; the tiles then show them as of the last reading (SOLAR-933)
-  const allOld = old.length > 0 && old.length === invs.length;
   // the plant's last reading is the header's, so every screen gives one time (SOLAR-600)
   const ps = plantStatus(snap, now);
   const lastAt = ps.last ? ps.last.getTime() : null;
@@ -1485,13 +1482,13 @@ export function equipmentState(snap, health, now, invT = {}) {
   // Today's solar: as of the last reading when the plant is quiet, none when that was another
   // day (the server sends none for today then, D2).
   const td = periodFigs(snap).today;
-  const oldDay = allOld && td?.pv == null;
+  const oldDay = allQuiet && td?.pv == null;
   const pvParts = oldDay ? ['—', ''] : fmtEnergyParts(td?.pv ?? null);
-  const pvSub = oldDay ? 'No readings today' : allOld ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
+  const pvSub = oldDay ? 'No readings today' : allQuiet ? 'today, by ' + fmtTime(new Date(lastAt)) : night ? 'made today' : 'so far today';
 
   // one line for every stopped string (SOLAR-805)
   const stoppedLine = stopped.map(stoppedWord).join(' · ');
-  return { a, tz, hasBatt, hasGrid, invs, quiet, old, allQuiet, allOld, lastAt, ps, verdict, night, issues, invT, state: snap.state,
+  return { a, tz, hasBatt, hasGrid, invs, quiet, old, allQuiet, lastAt, ps, verdict, night, issues, invT, state: snap.state,
     withBatt, battStale, battAt, battTemp, battWord, badSensor, hot, shared: feat.banks === 'shared', pvParts, pvSub, stopped, stoppedLine };
 }
 
@@ -1551,15 +1548,14 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   const { a, verdict } = st;
   const last = t => t ? 'Last reading ' + readAgo(t, now) : 'Not reporting';
   // the whole plant quiet: the problem card above says since when, so each tile says it once, plainly (SOLAR-407)
-  // waiting after a reconnect: as of the last reading, as the battery tile says (SOLAR-933)
-  const QUIET = st.allQuiet ? ['stale', 'Not reporting'] : ['stale', last(st.lastAt)];
+  const QUIET = ['stale', 'Not reporting'];
   const alerts = verdict && verdict.state === 'alert' ? verdict.alerts : [];
   const pts = (today && today.points) || [];
   const rows = (hist || []).filter(r => r.points && r.points.length);
   // ---- solar panels ----
   // before the first reading nothing is known: each tile says so (SOLAR-622)
   const NONE = ['stale', 'No reading yet'];
-  const pvState = st.ps.none ? NONE : st.allOld ? QUIET
+  const pvState = st.ps.none ? NONE : st.allQuiet ? QUIET
     : st.stopped.length ? ['warn', 'Needs a look']
     : st.quiet.length ? ['stale', 'Not all reporting']
     : alerts.length ? ['warn', 'Needs a look']
@@ -1576,8 +1572,8 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // ---- inverters: the warmest one now, and the warmest of them through the day ----
   const n = st.invs.length, live = n - st.quiet.length;
   // before the first reading nothing is known to be on (SOLAR-622)
-  const invState = st.ps.none ? NONE : st.allOld ? QUIET
-    : !st.quiet.length ? ['ok', n === 1 ? 'On' : n === 2 ? 'Both on' : 'All on']
+  const invState = st.ps.none ? NONE : !st.quiet.length ? ['ok', n === 1 ? 'On' : n === 2 ? 'Both on' : 'All on']
+    : st.allQuiet ? QUIET
     : ['warn', live + ' of ' + n + ' reporting'];
   const temps = Object.values(st.invT);
   // the warmest inverter now: the server's, picked before its degrees were rounded (SOLAR-802)
@@ -1586,7 +1582,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // the house's use, as Live and Home show it; output_w also counts what goes to the grid (SOLAR-675)
   const out = st.invs.filter(i => !st.old.includes(i)).reduce((s, i) => s + (i.load || 0), 0);
   // no temperature yet today (it comes every six hours): the power to the house is the figure, not a dash (SOLAR-407)
-  const outParts = !warm && !st.allOld && !st.ps.none ? fmtPowerParts(out) : null;
+  const outParts = !warm && !st.allQuiet && !st.ps.none ? fmtPowerParts(out) : null;
   const heatVals = Array.from({ length: DAY_LAST + 1 }, (_, i) => {
     const vs = rows.map(r => r.points[i] && r.points[i].ac).filter(v => v != null);
     return [i * 5, vs.length ? Math.max(...vs) : null];
@@ -1597,21 +1593,21 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // the band is the server's minutes, as on the Grid tab (SOLAR-421, G2)
   const outages = (gridDay && gridDay.offRuns) || [];
   const offMin = gridOffMinutes(gridDay) || 0;
-  const gridState = st.allOld ? QUIET : a.gridPresent == null ? ['stale', 'Not known']
+  const gridState = st.allQuiet ? QUIET : a.gridPresent == null ? ['stale', 'Not known']
     : a.gridPresent ? ['ok', 'On'] : ['warn', 'Off'];
   const vVals = gb.map(b => [b.i * 5, b.v]);
   return (
     <div className="eq-tiles">
-      <EqTile label="Solar panels" state={pvState} value={st.pvParts[0]} unit={st.pvParts[1]} color={CC.pv} stale={st.allOld}
-        sub={st.allOld ? st.pvSub : st.stoppedLine || st.pvSub + (a.pvNow > 0 ? ' · now ' + fmtPower(a.pvNow) : '')}
+      <EqTile label="Solar panels" state={pvState} value={st.pvParts[0]} unit={st.pvParts[1]} color={CC.pv} stale={st.allQuiet}
+        sub={st.allQuiet ? st.pvSub : st.stoppedLine || st.pvSub + (a.pvNow > 0 ? ' · now ' + fmtPower(a.pvNow) : '')}
         spark={pvVals.length > 1 && <EqSpark vals={pvVals} lo={0} hi={pvMax} stroke={CC.pv} fill={CC.pv} />} />
-      {st.hasBatt && <EqTile label="Battery" state={battState} value={a.battSoc ?? '—'} unit={a.battSoc != null ? '%' : null} color={CC.batt} stale={st.battStale || st.allOld}
+      {st.hasBatt && <EqTile label="Battery" state={battState} value={a.battSoc ?? '—'} unit={a.battSoc != null ? '%' : null} color={CC.batt} stale={st.battStale || st.allQuiet}
         sub={battSub} spark={pts.some(p => p.soc != null) && <EqSpark vals={pts.map(p => [p.t, p.soc])} lo={0} hi={100} stroke={CC.batt} />} />}
-      <EqTile label={n === 1 ? 'Inverter' : 'Inverters'} state={hot && !st.allOld ? ['warn', 'Running hot'] : invState}
-        value={warm ? warm.ac : outParts ? outParts[0] : '—'} unit={warm ? ' °C' : outParts ? outParts[1] : null} stale={st.allOld}
-        sub={outParts ? 'to the house now' : [warm && (n > 1 ? 'warmest at ' : 'at ') + HM(warm.at), !st.allOld && !st.ps.none && fmtPower(out) + ' to the house'].filter(Boolean).join(' · ')}
+      <EqTile label={n === 1 ? 'Inverter' : 'Inverters'} state={hot && !st.allQuiet ? ['warn', 'Running hot'] : invState}
+        value={warm ? warm.ac : outParts ? outParts[0] : '—'} unit={warm ? ' °C' : outParts ? outParts[1] : null} stale={st.allQuiet}
+        sub={outParts ? 'to the house now' : [warm && (n > 1 ? 'warmest at ' : 'at ') + HM(warm.at), !st.allQuiet && !st.ps.none && fmtPower(out) + ' to the house'].filter(Boolean).join(' · ')}
         spark={heatVals.some(v => v[1] != null) && <EqSpark vals={heatVals} lo={30} hi={70} heat={rows[0]?.hot?.ac} />} />
-      {st.hasGrid && <EqTile label="Grid" state={gridState} value={volt ? Math.round(volt) : '—'} unit={volt ? ' V' : null} color={CC.grid} stale={st.allOld || !volt}
+      {st.hasGrid && <EqTile label="Grid" state={gridState} value={volt ? Math.round(volt) : '—'} unit={volt ? ' V' : null} color={CC.grid} stale={st.allQuiet || !volt}
         sub={gb.length ? (offMin ? 'Off ' + fmtDuration(offMin) + ' today' : 'No outage today') : null}
         spark={vVals.some(v => v[1] != null) && <EqSpark vals={vVals} lo={215} hi={255} stroke={CC.grid} outages={outages} />} />}
     </div>
@@ -1716,8 +1712,8 @@ function EqPanelsCard({ st, snap, health, now }) {
   ];
   return (
     <Card className="eq-card">
-      <SectionTitle right={st.allOld ? NBSP : <>Now <b>{fmtPower(st.a.pvNow)}</b></>}>SOLAR PANELS</SectionTitle>
-      <div className={'eq-big mono' + (st.allOld ? ' stale' : '')} style={st.allOld ? undefined : { color: CC.pv }}>{st.pvParts[0]}{st.pvParts[1] && <span className="u">{st.pvParts[1]}</span>}</div>
+      <SectionTitle right={st.allQuiet ? NBSP : <>Now <b>{fmtPower(st.a.pvNow)}</b></>}>SOLAR PANELS</SectionTitle>
+      <div className={'eq-big mono' + (st.allQuiet ? ' stale' : '')} style={st.allQuiet ? undefined : { color: CC.pv }}>{st.pvParts[0]}{st.pvParts[1] && <span className="u">{st.pvParts[1]}</span>}</div>
       <div className="eq-big-sub">{st.pvSub}</div>
       <EqTable invs={invs} st={st} now={now} rows={rows} />
       {note && <div className="eq-note">{note}</div>}
@@ -1822,11 +1818,11 @@ function EqGridCard({ st }) {
   const { a } = st;
   const live = st.invs.filter(inv => !st.old.includes(inv));
   const volts = inv => inv.gridVolts.map(eqVolts).filter(Boolean).join(' · ') || eqVolts(inv.gridVolt) || '—';
-  const rows = [['Grid', st.allOld || a.gridPresent == null ? '—' : a.gridPresent ? 'On' : 'Off', a.gridPresent === false]];
+  const rows = [['Grid', st.allQuiet || a.gridPresent == null ? '—' : a.gridPresent ? 'On' : 'Off', a.gridPresent === false]];
   if (live.length === 1) rows.push(['Voltage', volts(live[0])]);
   else live.forEach(inv => rows.push([invName(inv) + ', voltage', volts(inv)]));
-  rows.push(['Frequency', !st.allOld && a.gridFreq > 0 ? a.gridFreq.toFixed(2) + ' Hz' : '—']);
-  if (!st.allOld && a.gridPf > 0) rows.push(['Power factor', a.gridPf.toFixed(2)]);
+  rows.push(['Frequency', !st.allQuiet && a.gridFreq > 0 ? a.gridFreq.toFixed(2) + ' Hz' : '—']);
+  if (!st.allQuiet && a.gridPf > 0) rows.push(['Power factor', a.gridPf.toFixed(2)]);
   return (
     <Card className="eq-card">
       <SectionTitle>GRID SUPPLY</SectionTitle>
