@@ -3188,7 +3188,7 @@ const notifGroups = (brand) => [
     ['battery', 'Battery', 'Hot, uneven or low'],
     ['panels', 'Panels', 'A string stops'],
     ['readings', 'No readings', 'For 60 minutes'],
-    ['brand', brand, brand.includes(' and ') ? 'A cloud is down' : 'Its cloud is down']] },
+    ['brand', brand, brand === 'Inverter cloud' ? 'Is down' : brand.includes(' and ') ? 'A cloud is down' : 'Its cloud is down']] },
   { label: 'Reports', rows: [
     ['weekly', 'Weekly'],
     ['monthly', 'Monthly'],
@@ -3226,6 +3226,10 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
     try { await ch.save(userId, kind, on); }
     catch { set(!on); toast('Couldn’t save ' + name + '. Try again.', { error: true }); }
   };
+  // the note above the table keeps what it said while a Turn on or Turn off is under way
+  const shown = React.useRef(null);
+  if (push !== 'asking' && push !== 'stopping') shown.current = push;
+  const note = push === 'stopping' ? 'on' : shown.current;
   const togglePush = async () => {
     const was = push;
     setPush(was === 'on' ? 'stopping' : 'asking');   // stopping: the Turn off row stays, greyed, until it's done
@@ -3294,13 +3298,13 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
     <SettingsSection id="notifications" title="Notifications" head={head}
                      note="Every alert also stays under the bell.">
       {/* This browser's pop-ups, above the table, so the greyed Pop-up column has its reason and its switch in view (SOLAR-947) */}
-      {push && push !== 'on' && push !== 'stopping' && (
-        <div className={'notif-note notif-top' + (push === 'blocked' ? ' warn' : '')}>
-          <span>{push === 'blocked' ? <>Pop-ups are blocked. Allow notifications for {location.host} in your browser’s site settings, then tap <b>Turn on</b>.</>
-            : push === 'ios' ? <>On iPhone, pop-ups need the app on your Home Screen. In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. iOS 16.4 or later.</>
-            : push === 'none' ? 'This browser can’t show pop-ups.'
+      {note && note !== 'on' && (
+        <div className={'notif-note notif-top' + (note === 'blocked' ? ' warn' : '')}>
+          <span>{note === 'blocked' ? <>Pop-ups are blocked. Allow notifications for {location.host} in your browser’s site settings, then tap <b>Turn on</b>.</>
+            : note === 'ios' ? <>On iPhone, pop-ups need the app on your Home Screen. In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. iOS 16.4 or later.</>
+            : note === 'none' ? 'This browser can’t show pop-ups.'
             : 'Pop-ups are off on this browser.'}</span>
-          {(push === 'off' || push === 'blocked' || push === 'asking') && (
+          {(note === 'off' || note === 'blocked') && (
             <button type="button" className="ghost-btn" onClick={togglePush} disabled={push === 'asking'}>Turn on</button>
           )}
         </div>
