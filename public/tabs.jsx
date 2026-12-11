@@ -615,12 +615,14 @@ export const invRole = (model) => ({ M1: 'Main', S2: 'Second', S3: 'Third', S4: 
 // inverter what its line says. The state, the inverters not reporting and night are the server's
 // (plants.string_check, SOLAR-817); this only words them. Pure, so every state can be checked
 // without a screen.
+// the string check's inverters in the page's order (SOLAR-938), so its alerts read Inverter 1 before 2
+const inPageOrder = (h, invs) => invs.map(i => (h.inverters || []).find(x => x.sn === i.sn)).filter(Boolean);
 export function panelsVerdict(h, snap, now) {
   const bySn = Object.fromEntries((h.inverters || []).map(i => [i.sn, i]));
   const silent = snap.inverters.filter(inv => (h.silent || []).includes(inv.sn));
   const alerts = [];
   const broken = {};
-  (h.inverters || []).forEach(hi => hi.strings.forEach(st => {
+  inPageOrder(h, snap.inverters).forEach(hi => hi.strings.forEach(st => {
     // a stopped string is broken; one shown after the check (no shares) is not one it compared
     if (st.deadSince || st.alert === 'nothing') broken[hi.sn] = (broken[hi.sn] || 0) + 1;
     if (!st.alert) return;
@@ -1457,7 +1459,7 @@ export function equipmentState(snap, health, now, invT = {}) {
     quiet.forEach(inv => issues.push({ title: name(inv) + ' isn’t reporting', since: since(inv.readAt), todo: 'Check it is on and its Wi-Fi dongle shows a light.' }));
   }
   // strings stopped right now, of the inverters still reporting: the alert step's (deadSince, SOLAR-805)
-  const stopped = !health ? [] : (health.inverters || []).flatMap(hi => {
+  const stopped = !health ? [] : inPageOrder(health, invs).flatMap(hi => {
     const inv = invs.find(x => x.sn === hi.sn);
     return !inv || old.includes(inv) ? [] : hi.strings.filter(x => x.deadSince).map(x => ({ inv, no: x.no, at: fmtPlantTime(new Date(x.deadSince * 1000), tz) }));
   });
