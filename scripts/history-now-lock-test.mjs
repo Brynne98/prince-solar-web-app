@@ -82,6 +82,7 @@ try {
       await b.done;
       check(s.code === 0 && /banked=1/.test(s.out), `bank: went through${s.code ? ` (${first(s)})` : ''}`);
       check(ms < 2000, `bank: did not wait for the build (${ms} ms)`);
+      check(must(`select count(*) from plants.feed_minute where plant_id = ${P}`, 'banked') === '30', 'bank: its 30 minutes are kept');
       check(due(), 'bank: the plant is due now');
     } finally { await b.stop(); await s.stop(); }
   }

@@ -401,7 +401,7 @@
    "writers": [
     "supabase/schemas/functions/plants/bump.sql",
     "supabase/schemas/functions/plants/now_save.sql",
-    "supabase/schemas/functions/plants/now_save_soon.sql",
+    "supabase/schemas/functions/plants/now_due.sql",
     "supabase/schemas/functions/plants/purge.sql",
     "supabase/schemas/functions/public/poll_commit_v2.sql"
    ]

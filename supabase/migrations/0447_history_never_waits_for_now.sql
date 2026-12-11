@@ -1,18 +1,19 @@
 -- SOLAR-935: two History writes waited for a plant's build lock ('plants.now', plants.now_save)
 -- while holding rows (found in review of SOLAR-934, shown by scripts/history-now-lock-test.mjs):
--- - history.step_done (a refill day's end) held the day's row and waited: with a build waiting for
---   the plant's row and a login removal holding that row and waiting for the day, "deadlock detected".
+-- - history.step_done (a refill day's end) held the day's row and built the answer: waiting for the
+--   lock, or a build waiting for the plant's row, while a login removal held that row and waited for
+--   the day, was "deadlock detected". It now only marks the plant due; the job builds it in the minute.
 -- - plants.now_banked (history.bank_minutes) waited under the bank's 5 s lock_timeout: a build
---   holding the lock that long rolled the refill's minutes back.
--- Both now use plants.now_save_soon (SOLAR-934): build when the lock is free, else mark the plant due
--- now. now_save_soon takes the build's time and p_full for them.
--- Going back: step_done and now_banked as 0446's base left them, now_save_soon(bigint) as 0446.
+--   holding the lock that long rolled the refill's minutes back. It now tries the lock; busy, the
+--   plant is due now, and that next build sums today again (a block behind its kept sums was built
+--   since, plants.now_build).
+-- plants.now_due is the mark, out of plants.now_save_soon (SOLAR-934), which uses it.
+-- Going back: step_done, now_banked and now_save_soon as 0446 left them, now_due dropped.
 
 begin;
 set local lock_timeout = '5s';
 
-drop function plants.now_save_soon(bigint);
-CREATE OR REPLACE FUNCTION plants.now_save_soon(p_plant bigint, p_at timestamp with time zone DEFAULT now(), p_full boolean DEFAULT false)
+CREATE OR REPLACE FUNCTION plants.now_due(p_plant bigint)
  RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -20,20 +21,37 @@ CREATE OR REPLACE FUNCTION plants.now_save_soon(p_plant bigint, p_at timestamp w
 AS $function$
 declare lt text := current_setting('lock_timeout');
 begin
-  if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text)) then
-    perform plants.now_save(p_plant, p_at, p_full);
-    return;
-  end if;
+  -- the plant due now: plants.now_due_run builds it within the minute. Never waits for the build lock;
+  -- waits for the row only while a build writes it (its last statement, then it commits), so that
+  -- build's own due time cannot drop the mark; at most 500 ms, under the 1 s deadlock check, so this
+  -- side gives up first in any cycle (the mark lost, nothing failed). A plant with no row yet is
+  -- built by the job anyway (SOLAR-934, SOLAR-935)
   begin
     perform set_config('lock_timeout', '500ms', true);
     update plants.now set due_at = least(due_at, now()) where plant = p_plant;
     perform set_config('lock_timeout', lt, true);
   exception when lock_not_available then
-    raise warning 'plants.now_save_soon %: row busy, not marked due', p_plant;
+    raise warning 'plants.now_due %: row busy, not marked due', p_plant;
   end;
 end $function$;
 
-revoke all on function plants.now_save_soon(bigint, timestamp with time zone, boolean) from public, anon, authenticated;
+revoke all on function plants.now_due(bigint) from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION plants.now_save_soon(p_plant bigint)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  -- builds the plant's answer now, or, while another build holds it, marks it due (plants.now_due)
+  if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text)) then
+    perform plants.now_save(p_plant);
+  else
+    perform plants.now_due(p_plant);
+  end if;
+end $function$;
+
 
 CREATE OR REPLACE FUNCTION plants.now_banked(p_plant bigint, p_rows jsonb, p_at timestamp with time zone)
  RETURNS void
@@ -48,7 +66,7 @@ begin
   -- waited for while the bank holds the plant (SOLAR-935): another build holding it, the plant is due
   -- now, and that next build sums today again, as a block behind its kept sums was built since
   if not pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text)) then
-    perform plants.now_save_soon(p_plant, greatest(p_at, clock_timestamp()), true);
+    perform plants.now_due(p_plant);
     return;
   end if;
   if exists (select 1 from plants.now o, jsonb_array_elements(p_rows) r
@@ -140,9 +158,10 @@ begin
      where id = p_id;
   end if;
 
-  -- a refill day closed: "Fetching missing readings" and the gaps turn at once (SOLAR-705 D5); never
-  -- waiting for another build while this holds the day (SOLAR-935): that one busy, the plant is due now
-  if d.why = 'gap' and p_result in ('ok', 'failed') then perform plants.now_save_soon(d.plant, greatest(p_at, clock_timestamp()), true); end if;
+  -- a refill day closed: "Fetching missing readings" and the gaps turn within the minute (SOLAR-705 D5):
+  -- the plant due now, never built here while this holds the day (SOLAR-935: a build waiting for the
+  -- plant's row, which a login removal holds while it waits for the day, was "deadlock detected")
+  if d.why = 'gap' and p_result in ('ok', 'failed') then perform plants.now_due(d.plant); end if;
 
   if d.import is not null then
     select count(*) filter (where x.status <> 'queued'), count(*) into done_n, total_n from history.days x where x.import = d.import;

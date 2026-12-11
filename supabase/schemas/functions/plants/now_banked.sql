@@ -11,7 +11,7 @@ begin
   -- waited for while the bank holds the plant (SOLAR-935): another build holding it, the plant is due
   -- now, and that next build sums today again, as a block behind its kept sums was built since
   if not pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text)) then
-    perform plants.now_save_soon(p_plant, greatest(p_at, clock_timestamp()), true);
+    perform plants.now_due(p_plant);
     return;
   end if;
   if exists (select 1 from plants.now o, jsonb_array_elements(p_rows) r

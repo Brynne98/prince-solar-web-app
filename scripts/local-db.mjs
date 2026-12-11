@@ -33,7 +33,7 @@ for (const k of Object.keys(ENV)) if (/^PG/.test(k) && k !== 'PGPASSWORD') delet
 
 export const PSQL = process.env.PSQL || ['/opt/homebrew/opt/libpq/bin/psql', '/usr/local/opt/libpq/bin/psql'].find(existsSync) || 'psql';
 export const psql = (input, flags = []) =>
-  spawnSync(PSQL, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', ...flags, ...DB_ARGS], { input, encoding: 'utf8', env: ENV });
+  spawnSync(PSQL, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', ...flags, ...DB_ARGS], { input, encoding: 'utf8', env: ENV, maxBuffer: 1 << 28 });
 
 // the newest file, by number and name (a renumbered file with the same number does not count)
 const newest = readdirSync(path.join(REPO, 'supabase/migrations')).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort().at(-1)
