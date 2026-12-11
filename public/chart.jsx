@@ -319,7 +319,7 @@ function seriesArea(from, to, x, yAt, base) {
 export function Legend({ chips = [], hold = false }) {
   return (
     <div className="legend-row" aria-hidden={!chips.length || undefined}>
-      {!chips.length && hold && <span className="legend-chip" style={{ visibility: 'hidden' }}>{'\u00a0'}</span>}
+      {!chips.length && hold && <span className="legend-chip" style={{ visibility: 'hidden' }}>{'\u00a0'}<span className="legend-val">{'\u00a0'}</span></span>}
       {chips.map(c => <LegendChip key={c.key} color={c.color} label={c.label} value={c.value} active={c.active ?? true} onClick={c.onClick} />)}
     </div>
   );

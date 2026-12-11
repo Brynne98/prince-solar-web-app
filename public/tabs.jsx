@@ -44,14 +44,16 @@ const OV_INFO = {
 // The plot area a skeleton cannot draw: the day picker renders for real but locked, the
 // legend gets an inert row of its own height, and the chart is a block at the height
 // useChartSize gives the real one.
-function DayChartSkeleton({ legend }) {
+function DayChartSkeleton({ legend, lag }) {
   const pick = useDayPicker(null);
+  // inside the loaded chart's own box (ChartShell), so its legend's spacing and phone layout apply too (SOLAR-940)
   return (
-    <>
-      <DateBar pick={pick} earliest={null} locked />
+    <div className="hv-root">
+      {/* Equipment's "to 13:10" takes a line of its own on a phone */}
+      <DateBar pick={pick} earliest={null} locked>{lag && <span className="tip hv-lag mono">{NBSP}</span>}</DateBar>
       {legend && <Legend hold />}
       <PlotSkeleton heights={[220, 300]} />
-    </>
+    </div>
   );
 }
 
@@ -92,8 +94,25 @@ function skelVal(w) {
 // holds the same cards: 'imp' Imported, 'ask' Saved with no rate (its link, no figure), 'exp'
 // Exported, 'earned' Earned. Made, Home, Saved and Independence always show.
 const OV_CARDS_KEY = 'synsynk.ovCards';
-const ovCardsRead = (plant) => { try { const v = (JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {})[plant]; return Array.isArray(v) ? v : null; } catch (e) { return null; } };
-const ovCardsSave = (plant, cards) => { try { const all = JSON.parse(localStorage.getItem(OV_CARDS_KEY)) || {}; all[plant] = cards; localStorage.setItem(OV_CARDS_KEY, JSON.stringify(all)); } catch (e) {} };
+// One value per plant kept in this browser under `key`: what a page last drew, for its loading outline
+const plantMemo = (key) => ({
+  read: (plant) => { try { return (JSON.parse(localStorage.getItem(key)) || {})[plant] ?? null; } catch (e) { return null; } },
+  save: (plant, v) => { try { const all = JSON.parse(localStorage.getItem(key)) || {}; all[plant] = v; localStorage.setItem(key, JSON.stringify(all)); } catch (e) {} },
+});
+const ovMemo = plantMemo(OV_CARDS_KEY);
+const ovCardsRead = (plant) => { const v = ovMemo.read(plant); return Array.isArray(v) ? v : null; };
+const ovCardsSave = ovMemo.save;
+// What the plant has, as its pages last drew (SOLAR-940): battery, grid, inverters and Equipment's string
+// rows, so Solar, Home, Grid and Equipment load into outlines of the cards they will draw. Not drawn on this
+// browser yet: the plant's settings (cfg, api_me) say whether it has a grid; the rest shows.
+const shapeMemo = plantMemo('synsynk.shape');
+const shapeOf = (plant, cfg) => ({ batt: true, grid: !cfg || cfg.usesGrid !== false, n: 1, strings: 2, dc: true, ...(plant != null && shapeMemo.read(plant)) });
+// kept as each page draws; `more`: a page's own counts
+function useShapeSave(snap, more) {
+  const plant = snap.plant?.id ?? null, f = snap.features || {};
+  const v = JSON.stringify({ ...(plant != null && shapeMemo.read(plant)), batt: f.hasBattery !== false, grid: f.hasGrid !== false, ...more });
+  React.useEffect(() => { if (plant != null) shapeMemo.save(plant, JSON.parse(v)); }, [plant, v]);
+}
 // cfg: the plant's saved settings from api_me: the guess for a plant not drawn on this browser yet
 const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, in place of its figure, also in its skeleton
 // plant: the plant about to draw (App's pick, or on a reload the one last open)
@@ -144,6 +163,7 @@ function LiveSkeleton({ cfg, plant }) {
 const WAITING = 'Waiting for the first reading';
 
 function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
+  useShapeSave(snap);
   const a = snap.aggregate;
   const pf = periodFigs(snap);
   const feat = snap.features || {};
@@ -962,8 +982,11 @@ function periodTrend(pf, period, key, word, invert) {
 // strings at all, and the card sits below the fold anyway. Solar's and Home's TODAY holds two
 // lines on a phone, where "Peak 5.42 kW at 12:30" wraps.
 const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
-function EnergySkeleton({ tab }) {
+function EnergySkeleton({ tab, shape = shapeOf(null) }) {
   const word = tab.toUpperCase(), grid = tab === 'grid';
+  if (grid && !shape.grid) return <GridOff />;
+  // the rows Where it went holds for this plant, as the loaded card (SOLAR-940)
+  const feat = { hasBattery: shape.batt, hasGrid: shape.grid };
   return (
     <div className="stack solar-tab">
       {grid && <TileSwitchRow />}
@@ -980,7 +1003,11 @@ function EnergySkeleton({ tab }) {
       <div className="solar-row">
         <Card className="wiw">
           <SectionTitle>{titled(tab === 'home' ? 'WHERE IT CAME FROM' : 'WHERE IT WENT', 'today')}<InfoDot text={WIW_INFO[tab]} /></SectionTitle>
-          <WiwBodySkeleton />
+          {/* Grid's "Sent out" line keeps its room, as the loaded card does (SOLAR-928) */}
+          <div className="wiw-body">
+            <WiwBodySkeleton slots={splitSlots(tab, feat)} />
+            {grid && <p className="wiw-out" aria-hidden="true" style={{ visibility: 'hidden' }}>{NBSP}</p>}
+          </div>
         </Card>
         <Card>
           <SectionTitle right={RIGHT_HOLD}>{titled(word, 'last 30 days')}</SectionTitle>
@@ -992,6 +1019,7 @@ function EnergySkeleton({ tab }) {
 }
 
 function SolarTab({ snap, today, refreshKey }) {
+  useShapeSave(snap);
   const a = snap.aggregate;
   const pf = periodFigs(snap);
   const cfg = snap.config || {};
@@ -1092,6 +1120,7 @@ function SolarTab({ snap, today, refreshKey }) {
 // lifetime, the day's home power, the last 30 days, and where the day's use came from.
 
 function HomeTab({ snap, today, refreshKey }) {
+  useShapeSave(snap);
   const a = snap.aggregate;
   const pf = periodFigs(snap);
   const cfg = snap.config || {};
@@ -1172,26 +1201,28 @@ function HomeTab({ snap, today, refreshKey }) {
 // power both ways, and the last 30 days. The supply's voltage and frequency moved to
 // Equipment (SOLAR-71).
 
-function GridTab(props) {
-  const today = periodFigs(props.snap).today, used = today?.load ?? null;
-  if ((props.snap.features || {}).hasGrid === false) {
-    // today's independence: the server's (100% with no grid, plants.now_build, SOLAR-799)
-    const [selfSuff, pct] = pctParts(today?.independence);
-    return (
-      <div className="stack">
-        <div className="trio">
-          <StatTile label="GRID" value="Off" unit="" accent={CC.grid} sub="Not connected" />
-          <StatTile label="INDEPENDENCE" value={selfSuff} unit={pct} accent={CC.soc} sub={NBSP} />
-          <StatTile label="USED TODAY" value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
-        </div>
-        <Card>
-          <SectionTitle>OFF-GRID</SectionTitle>
-          <div className="field-note" style={{ marginTop: 0 }}>You said this plant has no grid. Change it in Settings.</div>
-        </Card>
+// A plant with no grid; with no snap yet, its loading outline (SOLAR-940)
+function GridOff({ snap }) {
+  const today = snap && periodFigs(snap).today, used = today?.load ?? null;
+  // today's independence: the server's (100% with no grid, plants.now_build, SOLAR-799)
+  const [selfSuff, pct] = pctParts(today?.independence);
+  return (
+    <div className="stack">
+      <div className="trio">
+        <StatTile label="GRID" value="Off" unit="" accent={CC.grid} sub="Not connected" />
+        <StatTile label="INDEPENDENCE" loading={!snap} value={selfSuff} unit={pct} accent={CC.soc} sub={NBSP} />
+        <StatTile label="USED TODAY" loading={!snap} value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
       </div>
-    );
-  }
-  return <GridBody {...props} />;
+      <Card>
+        <SectionTitle>OFF-GRID</SectionTitle>
+        <div className="field-note" style={{ marginTop: 0 }}>You said this plant has no grid. Change it in Settings.</div>
+      </Card>
+    </div>
+  );
+}
+function GridTab(props) {
+  useShapeSave(props.snap);
+  return (props.snap.features || {}).hasGrid === false ? <GridOff snap={props.snap} /> : <GridBody {...props} />;
 }
 
 function GridBody({ snap, today, refreshKey, onOpenSettings }) {
@@ -1340,7 +1371,9 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 // built from the same classes so each piece lands at the real one's height (SOLAR-221).
 // Problem cards are left out: most visits have none. Detailed holds one inverter with two
 // strings; a plant with more grows into them.
-function InvertersSkeleton() {
+// shape: what the plant has (shapeOf), so only its cards, inverters and string rows show (SOLAR-940)
+function InvertersSkeleton({ shape = shapeOf(null) }) {
+  const { batt, grid, n, strings, dc } = shape;
   const detailed = (() => { try { return localStorage.getItem('synsynk.eqView') === 'detailed'; } catch (e) { return false; } })();
   // a line of text whose words haven't come: a shimmer, and the line's own height held by a space
   const line = (w, h = 10) => <><SkelLine w={w} h={h} max="70%" />{NBSP}</>;
@@ -1354,7 +1387,14 @@ function InvertersSkeleton() {
       <div className="eq-spark" />
     </section>
   );
-  const rows = (n) => <dl className="eq-rows">{Array.from({ length: n }, (_, i) => <div key={i}><dt>{line(60)}</dt><dd>{line(110)}</dd></div>)}</dl>;
+  const rows = (k) => <dl className="eq-rows">{Array.from({ length: k }, (_, i) => <div key={i}><dt>{line(60)}</dt><dd>{line(110)}</dd></div>)}</dl>;
+  // the loaded cards' own table, real row names and shimmering cells, so rows wrap as theirs do on a phone
+  const invs = Array.from({ length: n }, (_, i) => ({ sn: i + 1 }));
+  // a second line holds typical words, hidden under the shimmer, so it wraps where the real one does
+  const cell = { v: <Skeleton w={56} h="1em" r={6} /> }, subCell = (t) => ({ ...cell, sub: <span className="skel" style={{ color: 'transparent' }}>{t}</span> });
+  const table = (spec) => <EqTable invs={invs} st={{ old: [], name: invName }} rows={spec.map(([label, c]) => [label, invs.map(() => c)])} />;
+  // the folded rows' line, as the loaded cards draw it
+  const more = <details className="eq-more"><summary>More detail<Icon id="chevron" /></summary></details>;
   return (
     <div className="stack eq-tab">
       <div className="eq-top">
@@ -1366,7 +1406,7 @@ function InvertersSkeleton() {
         <div className="eq-head-sub">{line(150)}</div>
       </section>
       {!detailed ? (
-        <div className="eq-tiles">{tile('Solar panels')}{tile('Battery')}{tile('Inverter')}{tile('Grid')}</div>
+        <div className="eq-tiles">{tile('Solar panels')}{batt && tile('Battery')}{tile(n === 1 ? 'Inverter' : 'Inverters')}{grid && tile('Grid')}</div>
       ) : (
         <>
           <div className="eq-cards">
@@ -1374,22 +1414,26 @@ function InvertersSkeleton() {
               <SectionTitle right={NBSP}>SOLAR PANELS</SectionTitle>
               <div className="eq-big mono">{fig}</div>
               <div className="eq-big-sub">{line(140)}</div>
-              {rows(4)}
+              {table([['Solar now', cell], ...Array.from({ length: strings }, (_, i) => ['String ' + (i + 1), subCell('229 V · 5.6 A')]), ['Today', cell], ['Since installed', cell]])}
             </Card>
-            <Card className="eq-card">
-              <SectionTitle right={NBSP}>BATTERY</SectionTitle>
-              <div className="eq-big mono">{fig}</div>
-              <div className="eq-meter" />
-              <div className="eq-meter-scale"><span>{NBSP}</span></div>
-              {rows(4)}
-            </Card>
+            {batt && (
+              <Card className="eq-card">
+                <SectionTitle right={NBSP}>BATTERY</SectionTitle>
+                <div className="eq-big mono">{fig}</div>
+                <div className="eq-meter" />
+                <div className="eq-meter-scale"><span>{NBSP}</span></div>
+                {rows(6)}{more}
+              </Card>
+            )}
           </div>
           <div className="eq-cards">
-            <Card className="eq-card"><SectionTitle>INVERTER</SectionTitle>{rows(5)}</Card>
-            <Card className="eq-card"><SectionTitle>GRID SUPPLY</SectionTitle>{rows(3)}</Card>
+            <Card className="eq-card"><SectionTitle>{n === 1 ? 'INVERTER' : 'INVERTERS'}</SectionTitle>
+              {table([['State', subCell('Read 13:11')], ['To the house now', cell], ['Temperature', subCell((dc ? 'panel side 57 °C, ' : '') + 'at 12:40')], ['Home use today', cell], ...(n > 1 ? [['Role', cell]] : []), ['Firmware', cell]])}{more}</Card>
+            {/* Grid, a voltage per inverter, Frequency */}
+            {grid && <Card className="eq-card"><SectionTitle>GRID SUPPLY</SectionTitle>{rows(n + 2)}{more}</Card>}
           </div>
-          <Card className="chart-card"><SectionTitle>TEMPERATURE</SectionTitle><DayChartSkeleton legend /></Card>
-          <Card className="chart-card"><SectionTitle>VOLTAGE</SectionTitle><DayChartSkeleton legend /></Card>
+          <Card className="chart-card"><SectionTitle>TEMPERATURE</SectionTitle><DayChartSkeleton legend lag /></Card>
+          <Card className="chart-card"><SectionTitle>{grid ? 'VOLTAGE' : 'OUTPUT'}</SectionTitle><DayChartSkeleton legend lag /></Card>
         </>
       )}
     </div>
@@ -1679,18 +1723,23 @@ const eqReadAt = (inv, now) => inv.readAt ? readAgo(inv.readAt, now) : '—';
 
 // Solar panels: today's total, then each inverter's solar now, each string's yield with its
 // live volts and amps, today and since installed. A string well below its usual share is red.
-function EqPanelsCard({ st, snap, health, now }) {
-  const v = st.verdict;
+// Detailed's string rows. The check lists every string with power in its 15 days, and one stopped since
+// (api_string_health): with its answer here, a string it doesn't list is an input nothing is wired to,
+// not shown (SOLAR-936, pick 9). Also the count Equipment's loading outline holds (SOLAR-940).
+function stringRows(invs, health) {
   const hi = (health && health.inverters) || [];
-  const invs = snap.inverters;
-  const down = inv => st.old.includes(inv); // figures from before a reconnect are not now (SOLAR-899)
-  // the check lists every string with power in its 15 days, and one stopped since (api_string_health):
-  // with its answer here, a string it doesn't list is an input nothing is wired to, not shown (SOLAR-936, pick 9)
   const used = health && health.inverters ? (inv, no) => !!hi.find(x => x.sn === inv.sn)?.strings.some(s => s.no === no) : () => true;
   const nos = [...new Set(invs.flatMap(inv => {
     const h = hi.find(x => x.sn === inv.sn);
     return (h ? h.strings.map(s => s.no) : []).concat((inv.strings || []).map(s => s.no).filter(no => used(inv, no)));
   }))].sort((x, y) => x - y);
+  return { hi, used, nos };
+}
+function EqPanelsCard({ st, snap, health, now }) {
+  const v = st.verdict;
+  const invs = snap.inverters;
+  const down = inv => st.old.includes(inv); // figures from before a reconnect are not now (SOLAR-899)
+  const { hi, used, nos } = stringRows(invs, health);
   const compared = v && (v.state === 'normal' || v.state === 'alert' || v.state === 'resting');
   const stringCell = (inv, no) => {
     const h = hi.find(x => x.sn === inv.sn);
@@ -1933,10 +1982,15 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const temps = React.useMemo(() => invTemps(hist), [hist]);
   const mine = list && list.p === window.CURRENT_PLANT ? list.l : null;
   const snap = React.useMemo(() => !mine ? null : withInverters(plant, mine), [plant, mine]);
-  if (mine === false) return <div className="stack eq-tab"><Card><LoadFailed onRetry={loadList} /></Card></div>;
-  if (!snap) return <InvertersSkeleton />;
   // the string check only for the plant's today (its answer says its day, SOLAR-802)
   const healthNow = health && health.day === plantDayNow() ? health : null;
+  // dc: a panel-side temperature line, once the temperatures are in
+  const tv = Object.values(temps);
+  useShapeSave(plant, snap ? { n: snap.inverters.length, strings: stringRows(snap.inverters, healthNow).nos.length, ...(tv.length && { dc: tv.some(t => t.dc != null) }) } : undefined);
+  if (mine === false) return <div className="stack eq-tab"><Card><LoadFailed onRetry={loadList} /></Card></div>;
+  // the list on its way: the plant's own answer already says what it has and how many inverters (SOLAR-940)
+  if (!snap) return <InvertersSkeleton shape={{ ...shapeOf(plant.plant?.id), batt: plant.features?.hasBattery !== false, grid: plant.features?.hasGrid !== false,
+    n: Object.keys(plant.state?.inverters || {}).length || shapeOf(plant.plant?.id).n }} />;
   const st = equipmentState(snap, healthNow, now, temps);
   const simple = view === 'simple';
   const issues = simple ? simpleIssues(st.issues) : st.issues;
@@ -1984,8 +2038,8 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
 // The shape to hold while the first snapshot is on its way. Trends and Settings never wait
 // on one — App draws those for real — so they have no skeleton here.
 function TabSkeleton({ tab, cfg, plant }) {
-  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} />
-    : tab === 'inverters' ? <InvertersSkeleton />
+  return tab === 'solar' || tab === 'home' || tab === 'grid' ? <EnergySkeleton tab={tab} shape={shapeOf(plant, cfg)} />
+    : tab === 'inverters' ? <InvertersSkeleton shape={shapeOf(plant, cfg)} />
     : <LiveSkeleton cfg={cfg} plant={plant} />;
 }
 
