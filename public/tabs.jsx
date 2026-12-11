@@ -2693,8 +2693,8 @@ const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported and Earned to Li
 // Plant settings in four groups, titled as the data pages' cards (SOLAR-943); the first keeps the
 // id the deep links (system, steps, tariff…) scroll to. Battery and panels name their total.
 const PLANT_SECS = [['system', 'Money'], ['system-grid', 'Grid'], ['system-battery', 'Battery'], ['system-panels', 'Solar panels']];
-const sumTitle = (title, kind, now) => !(now?.value > 0) ? title
-  : <>{title} · <span className={'sec-sum ' + kind}>{stepFix(now.value)} {STEP_SUMS[kind].unit}</span></>;
+const sumTitle = (title, kind, now) => <>{title}<span aria-live="polite">{now?.value > 0
+  && <> · <span className={'sec-sum ' + kind}>{stepFix(now.value)} {STEP_SUMS[kind].unit}</span></>}</span></>;
 function PlantGroups({ sums, children }) {
   return PLANT_SECS.map(([id, title], i) => (
     <SettingsSection key={id} id={id} title={i === 2 ? sumTitle(title, 'size', sums?.[0]) : i === 3 ? sumTitle(title, 'panels', sums?.[1]) : title}>
@@ -2713,7 +2713,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     // SOLAR-884: the export rate opens empty at R0; the overview's Exported switch as saved
     return { rate: t.rate, expRate: c?.tariff_export > 0 ? String(c.tariff_export) : '', showExp: !!c?.show_export,
       grid: (c || {}).usesGrid !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
-      pMode: t.groups ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
+      pMode: t.groups || !t.panels ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
   };
   const [f, setF] = useState(() => fromCfg(cfg));
   const [busy, setBusy] = useState(false);

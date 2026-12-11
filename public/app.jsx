@@ -982,7 +982,8 @@ function StepForm({ id, cfg, busy, onSave, onSkip }) {
   const [saved] = useState(() => cfgFields(cfg));
   const [v, setV] = useState(id === 'grid' ? cfg.usesGrid !== false : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
-  const [mode, setMode] = useState(list ? 'rows' : 'total');
+  // panels with nothing saved open on By size: the label gives watts per panel, not the total kW
+  const [mode, setMode] = useState(list || (id === 'panels' && !saved.panels) ? 'rows' : 'total');
   const [rows, setRows] = useState(() => rowsFrom(list, sum?.key));
   const box = useRef(null);
   useEffect(() => { box.current?.querySelector('input')?.focus(); }, [mode]);
@@ -1151,9 +1152,9 @@ const SETTINGS_PAGES = ['prefs', 'account', 'notifications', 'plants', 'billing'
 const isSettings = (id) => SETTINGS_PAGES.includes(id);
 const pageOk = (tabs, id) => isSettings(id) || tabs.some(t => t.id === id);
 // A section a link or a button opens, and the page that holds it. The plant's fields are
-// one section since SOLAR-250, so the old ids land on it.
-const SECTION_ALIAS = { tariff: 'system', battery: 'system', plant: 'system' };
-const SECTION_PAGE = { connection: 'plants', system: 'system', steps: 'system', download: 'account', notifications: 'notifications', plan: 'billing', payments: 'billing', plants: 'plants', cancel: 'billing' };
+// one page since SOLAR-250, so the old ids land on it; battery on its own group (SOLAR-943).
+const SECTION_ALIAS = { tariff: 'system', battery: 'system-battery', plant: 'system' };
+const SECTION_PAGE = { connection: 'plants', system: 'system', 'system-battery': 'system', steps: 'system', download: 'account', notifications: 'notifications', plan: 'billing', payments: 'billing', plants: 'plants', cancel: 'billing' };
 // An email's ?section= (logins is the old name for Plants) → the section it opens, in App and Setup.
 const URL_SECTION = { logins: 'connection', notifications: 'notifications', plan: 'plan', payments: 'payments', cancel: 'cancel', system: 'system' };
 // A saved or linked Battery page opens Equipment, where the packs now are; the plant's
