@@ -327,11 +327,10 @@ function SharePie({ parts, word, empty, whole, slots = 0 }) {
             <text x="75" y="94" className="pie-word">{word}</text></>}
       </svg>
       {only ? <div className="solar-note">{empty}</div> : <div className="pie-figs" aria-hidden="true">
-        {parts.map(([l, v, c]) => {
+        {[...parts.map(([l, v, c]) => {
           const [a, b] = fmtEnergyParts(v);
           return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
-        })}
-        {Array.from({ length: Math.max(0, slots - parts.length) }, (_, i) => <div key={'blank' + i} style={{ visibility: 'hidden' }}><span>{' '}</span><b>0</b></div>)}
+        }), ...Array.from({ length: Math.max(0, slots - parts.length) }, (_, i) => <div key={'blank' + i} style={{ visibility: 'hidden' }}><span>{' '}</span><b>0</b></div>)]}
       </div>}
     </div>
   );

@@ -1315,9 +1315,10 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
           <div className="wiw-body" style={fade}>
             {!day ? <WiwBodySkeleton slots={splitSlots('grid', snap.features)} />
               : <SharePie parts={dests} slots={splitSlots('grid', snap.features)} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
-            {day && !day.failed && sentOut >= 0.05 && (
-              <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
-            )}
+            {/* a plant with a grid keeps this line's room on days with nothing sent out, so the card
+                doesn't change height from day to day (SOLAR-928) */}
+            {(day && !day.failed && sentOut >= 0.05) ? <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
+              : snap.features?.hasGrid !== false && <p className="wiw-out" aria-hidden="true" style={{ visibility: 'hidden' }}>{NBSP}</p>}
           </div>
         </Card>
         <Card>
