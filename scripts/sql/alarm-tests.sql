@@ -211,18 +211,18 @@ begin
     (gen_random_uuid(), 'history', 'queue', t, t + interval '2 seconds', 500),
     (gen_random_uuid(), 'history', 'queue', t + interval '1 minute', t + interval '62 seconds', 200);
   perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'history', 'kind', 'crash:Error', 'n', 1,
-    'crashed', true, 'blip', true, 'sample', 'connection reset')));
-  perform pg_temp.ok('B1 a blip is stored as not crashed', (select bool_and(blip and not crashed) from private.error_notes));
+    'crashed', true, 'blip', true, 'in_run', true, 'sample', 'connection reset')));
+  perform pg_temp.ok('B1 a blip is stored as not crashed, from a run', (select bool_and(blip and in_run and not crashed) from private.error_notes));
   m := public.error_mail_take(t + interval '1 minute');
   perform pg_temp.ok('B2 one reset, then a good run: no email opens', m is null and (select window_start from private.error_mail_state) is null, m::text);
   perform pg_temp.ok('B3 ... nor later', public.error_mail_take(t + interval '15 minutes') is null);
   -- two in a row, then good (10 Dec 03:23-03:25): still none
   insert into private.fn_runs (id, fn, task, started_at, ended_at, status) values
     (gen_random_uuid(), 'history', 'queue', t + interval '2 minutes', t + interval '122 seconds', 500);
-  perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'history', 'kind', 'crash:Error', 'n', 1, 'blip', true, 'sample', 'connection reset')));
+  perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'history', 'kind', 'crash:Error', 'n', 1, 'blip', true, 'in_run', true, 'sample', 'connection reset')));
   insert into private.fn_runs (id, fn, task, started_at, ended_at, status) values
     (gen_random_uuid(), 'history', 'queue', t + interval '3 minutes', t + interval '182 seconds', 500);
-  perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'history', 'kind', 'crash:Error', 'n', 1, 'blip', true, 'sample', 'connection reset')));
+  perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'history', 'kind', 'crash:Error', 'n', 1, 'blip', true, 'in_run', true, 'sample', 'connection reset')));
   insert into private.fn_runs (id, fn, task, started_at, ended_at, status) values
     (gen_random_uuid(), 'history', 'queue', t + interval '4 minutes', t + interval '242 seconds', 200);
   perform pg_temp.ok('B4 two failed runs in a row, then good: no email', public.error_mail_take(t + interval '4 minutes') is null
@@ -231,7 +231,7 @@ begin
   for i in 5..7 loop
     insert into private.fn_runs (id, fn, task, started_at, ended_at, status) values
       (gen_random_uuid(), 'history', 'queue', t + make_interval(mins => i), t + make_interval(mins => i, secs => 2), 500);
-    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'history', 'kind', 'crash:Error', 'n', 1, 'blip', true, 'sample', 'connection reset')));
+    perform public.error_notes_add(jsonb_build_array(jsonb_build_object('fn', 'history', 'kind', 'crash:Error', 'n', 1, 'blip', true, 'in_run', true, 'sample', 'connection reset')));
   end loop;
   perform public.error_mail_take(t + interval '7 minutes');
   perform pg_temp.ok('B5 three failed runs in a row: an email opens', (select window_start from private.error_mail_state) is not null);
@@ -259,7 +259,25 @@ begin
   perform public.error_notes_add('[{"fn":"history","kind":"crash:TypeError","n":1,"crashed":true,"sample":"x is null"}]');
   perform public.error_mail_take(t + interval '20 minutes');
   perform pg_temp.ok('B11 a real crash still opens an email on its first sighting', (select window_start from private.error_mail_state) is not null);
-  perform pg_temp.ok('B12 service role only', not has_function_privilege('authenticated', 'private.error_blip_repeats(text, text, timestamptz, timestamptz)', 'execute'));
+  -- a request blip in a function that also has healthy cron runs (billing): the minute rule still
+  delete from private.error_notes; delete from private.error_mailed; update private.error_mail_state set window_start = null;
+  insert into private.fn_runs (id, fn, task, started_at, ended_at, status)
+  select gen_random_uuid(), 'billing', 'run', t + make_interval(mins => g), t + make_interval(mins => g, secs => 1), 200 from generate_series(30, 45) g;
+  insert into private.error_notes (fn, kind, n, blip, sample, at) values
+    ('billing', 'crash:Error', 1, true, 'connection reset', t + interval '30 minutes 59 seconds'),
+    ('billing', 'crash:Error', 1, true, 'connection reset', t + interval '35 minutes'),
+    ('billing', 'crash:Error', 1, true, 'connection reset', t + interval '40 minutes 1 second');
+  perform public.error_mail_take(t + interval '41 minutes');
+  perform pg_temp.ok('B13 request blips 9 min apart in all, with healthy cron runs beside: an email opens',
+    (select window_start from private.error_mail_state) is not null);
+  -- a thrown run's blip and a real failure of the same kind in one batch: the real one mails at once
+  delete from private.error_notes; delete from private.error_mailed; update private.error_mail_state set window_start = null;
+  perform public.error_notes_add('[{"fn":"plant-jobs","kind":"sync_failed","n":2,"sample":"x"},{"fn":"plant-jobs","kind":"sync_failed","n":1,"blip":true,"in_run":true,"sample":"connection reset"}]');
+  perform pg_temp.ok('B14 a blip and others of one kind are stored apart', (select count(*) from private.error_notes) = 2);
+  perform public.error_mail_take(t + interval '50 minutes');
+  m := public.error_mail_take(t + interval '61 minutes');
+  perform pg_temp.ok('B15 ... and only the others count: 2 is not a burst', m is null, m::text);
+  perform pg_temp.ok('B12 service role only', not has_function_privilege('authenticated', 'private.error_blip_repeats(text, text, boolean, timestamptz, timestamptz)', 'execute'));
 end $$;
 
 -- ---------------------------------------------------------------------------

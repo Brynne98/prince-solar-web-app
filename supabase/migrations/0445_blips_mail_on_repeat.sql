@@ -8,6 +8,8 @@ begin;
 set local lock_timeout = '5s';
 
 alter table private.error_notes add column if not exists blip boolean not null default false;
+-- in_run: noted by a background run (serve, errors.ts), so its repeats are counted in runs, not minutes
+alter table private.error_notes add column if not exists in_run boolean not null default false;
 
 CREATE OR REPLACE FUNCTION public.error_notes_add(p_notes jsonb)
  RETURNS void
@@ -18,28 +20,30 @@ AS $function$
   -- every error the functions noted, counted before PostHog's hourly cap (SOLAR-682 E5)
   -- ref: the caller's own id for the note (PostHog's event id): a retried call counts once
   -- old_app: from a cached older copy of the web app (SOLAR-711): never mailed on its own
-  -- blip: a network blip (SOLAR-711): mailed only when it repeats
-  insert into private.error_notes (fn, kind, n, crashed, old_app, blip, sample, ref)
+  -- blip: a network blip (SOLAR-711): mailed only when it repeats; in_run: a background run's
+  insert into private.error_notes (fn, kind, n, crashed, old_app, blip, in_run, sample, ref)
   select left(coalesce(e->>'fn', '?'), 60), left(coalesce(e->>'kind', '?'), 200), greatest(coalesce((e->>'n')::int, 1), 1),
          coalesce((e->>'crashed')::boolean, false) and not coalesce((e->>'old_app')::boolean, false)
            and not coalesce((e->>'blip')::boolean, false),
          coalesce((e->>'old_app')::boolean, false), coalesce((e->>'blip')::boolean, false),
+         coalesce((e->>'blip')::boolean, false) and coalesce((e->>'in_run')::boolean, false),
          left(e->>'sample', 300), left(e->>'ref', 100)
     from jsonb_array_elements(coalesce(p_notes, '[]')) e
   on conflict do nothing
 $function$;
 
 -- A network blip of p_fn's repeats between p_from and p_to (SOLAR-711):
--- - a background function (its runs in private.fn_runs): 3 runs in a row of one task and shard failed
--- - a function called by requests (no runs): the blip in 3 or more minutes within 10 minutes
-CREATE OR REPLACE FUNCTION private.error_blip_repeats(p_fn text, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone)
+-- - noted by a background run (p_in_run): 3 runs in a row of one task and shard of p_fn failed
+--   (private.fn_runs; a thrown run is a 500 there)
+-- - noted by a request: the blip in 3 or more minutes within 10 minutes of each other
+CREATE OR REPLACE FUNCTION private.error_blip_repeats(p_fn text, p_kind text, p_in_run boolean, p_from timestamp with time zone, p_to timestamp with time zone)
  RETURNS boolean
  LANGUAGE sql
  STABLE
  SET search_path TO ''
 AS $function$
   select case
-    when exists (select 1 from private.fn_runs r where r.fn = p_fn and r.started_at > p_from and r.started_at <= p_to) then
+    when p_in_run then
       exists (select 1
                 from (select count(*) over w runs, count(*) filter (where r.status >= 400) over w fails
                         from private.fn_runs r
@@ -48,14 +52,14 @@ AS $function$
                where x.runs = 3 and x.fails = 3)
     else
       exists (select 1
-                from (select distinct date_trunc('minute', e.at) m from private.error_notes e
-                       where e.fn = p_fn and e.kind = p_kind and e.blip and e.at > p_from and e.at <= p_to) a
-               where (select count(distinct date_trunc('minute', b.at)) from private.error_notes b
-                       where b.fn = p_fn and b.kind = p_kind and b.blip
-                         and b.at >= a.m and b.at < a.m + interval '10 minutes' and b.at <= p_to) >= 3)
+                from private.error_notes a
+               where a.fn = p_fn and a.kind = p_kind and a.blip and not a.in_run and a.at > p_from and a.at <= p_to
+                 and (select count(distinct date_trunc('minute', b.at)) from private.error_notes b
+                       where b.fn = p_fn and b.kind = p_kind and b.blip and not b.in_run
+                         and b.at >= a.at and b.at < a.at + interval '10 minutes' and b.at <= p_to) >= 3)
   end
 $function$;
-revoke all on function private.error_blip_repeats(text, text, timestamptz, timestamptz) from public, anon, authenticated;
+revoke all on function private.error_blip_repeats(text, text, boolean, timestamptz, timestamptz) from public, anon, authenticated;
 
 -- E1: a network blip only when it repeats (SOLAR-711)
 CREATE OR REPLACE FUNCTION public.error_mail_take(p_at timestamp with time zone DEFAULT now())
@@ -104,8 +108,12 @@ begin
              -- statement timeouts: mailed by the capacity:slow check (SOLAR-870), in the summary too (what
              -- failed because of one is not noted again: errors.ts isStatementTimeout)
              and e.kind <> 'statement_timeout'
-             -- a network blip (SOLAR-711): only when it repeats, private.error_blip_repeats
-             and (not e.blip or private.error_blip_repeats(e.fn, e.kind, coalesce(s.window_start, p_at) - interval '1 hour', p_at))
+             -- a network blip (SOLAR-711): only when it repeats, judged once per function, kind and source
+             and (not e.blip or (e.fn, e.kind, e.in_run) in (
+                   select b.fn, b.kind, b.in_run from private.error_notes b
+                    where b.blip and b.at > coalesce(s.window_start, p_at) - interval '1 hour' and b.at <= p_at
+                    group by b.fn, b.kind, b.in_run
+                   having private.error_blip_repeats(b.fn, b.kind, b.in_run, coalesce(s.window_start, p_at) - interval '1 hour', p_at)))
              and not exists (select 1 from private.error_mailed m where m.fn = e.fn and m.kind = e.kind
                                and m.mailed_at > p_at - interval '24 hours')
            group by e.fn, e.kind

@@ -147,11 +147,13 @@ Deno.test({ name: "a run a statement timeout failed is noted once, as statement_
 Deno.test({ name: "a run a connection reset crashed is noted once, as a blip", sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const db = Deno.env.get("SUPABASE_URL") ?? "http://127.0.0.1:9";
   Deno.env.set("SUPABASE_URL", db);
-  const notes: { kind: string; crashed?: boolean; blip?: boolean }[] = [];
+  const notes: { kind: string; crashed?: boolean; blip?: boolean; in_run?: boolean }[] = [];
+  const ends: number[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const u = String(input instanceof Request ? input.url : input);
     if (u.startsWith(db) && u.endsWith("/rpc/error_notes_add")) notes.push(...JSON.parse(String(init?.body)).p_notes);
+    if (u.startsWith(db) && u.endsWith("/rpc/fn_run_end")) ends.push(JSON.parse(String(init?.body)).p_status);
     if (u.startsWith(db) || u.includes("posthog")) return new Response("null", { status: 200 });
     return real(input, init);
   }) as typeof fetch;
@@ -160,6 +162,7 @@ Deno.test({ name: "a run a connection reset crashed is noted once, as a blip", s
   // as history does: a step's crash reported, the run answers 500
   const server = serve("blip_test", async (req) => {
     const { mode } = await req.json();
+    if (mode === "throw") throw new Error(reset);
     await reportError("blip_test", mode === "reset" ? new Error(reset) : new TypeError("Cannot read properties of null (reading 'split')"));
     return new Response("{}", { status: 500 });
   }) as Deno.HttpServer<Deno.NetAddr>;
@@ -167,7 +170,12 @@ Deno.test({ name: "a run a connection reset crashed is noted once, as a blip", s
   const call = async (mode: string) => { const r = await real(`http://127.0.0.1:${server.addr.port}/`, { method: "POST", headers: fromServer, body: JSON.stringify({ mode }) }); await r.body?.cancel(); };
   try {
     await call("reset"); await sleep(300);
-    assertEquals(notes.map((n) => [n.kind, n.crashed, n.blip]), [["crash:Error", false, true]]);
+    assertEquals(notes.map((n) => [n.kind, n.crashed, n.blip, n.in_run]), [["crash:Error", false, true, true]]);
+    // a run that throws: the same note, and its end is a 500, so 3 in a row count as a repeat
+    notes.length = 0; ends.length = 0;
+    await call("throw"); await sleep(300);
+    assertEquals(notes.map((n) => [n.kind, n.crashed, n.blip, n.in_run]), [["crash:Error", false, true, true]]);
+    assertEquals(ends, [500]);
     // a real crash: a crash as before, and its run's 500 noted too
     notes.length = 0;
     await call("bug"); await sleep(300);

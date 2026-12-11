@@ -79,8 +79,9 @@ function send(fn: string, e: unknown, userId: string | null, handled: boolean, p
 // error_mail_take (error-alert) decides from the counts which email admin@ gets.
 // old_app: from a cached copy of the web app older than this release (SOLAR-711): counted, never mailed
 // on its own.
-// blip: a network blip (isNetworkBlip), mailed only when it repeats (SOLAR-711).
-type Count = { fn: string; kind: string; n: number; crashed?: boolean; old_app?: boolean; blip?: boolean; sample: string };
+// blip: a network blip (isNetworkBlip), mailed only when it repeats (SOLAR-711); in_run: noted by a
+// background run (serve), whose repeats are its runs' (private.fn_runs), not its minutes.
+type Count = { fn: string; kind: string; n: number; crashed?: boolean; old_app?: boolean; blip?: boolean; in_run?: boolean; sample: string };
 const sample = (e: unknown) => scrub(e instanceof Error ? e.message : String(e)).slice(0, 300);
 async function count(rows: Count[]): Promise<void> {
   const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -93,11 +94,11 @@ async function count(rows: Count[]): Promise<void> {
 
 export async function reportError(fn: string, e: unknown, userId: string | null = null, oldApp = false): Promise<void> {
   const err = e instanceof Error ? e : new Error(String(e));
-  const blip = isNetworkBlip(e);
-  if (blip) { const r = runTimeouts.getStore(); if (r) r.blips++; }
+  const blip = isNetworkBlip(e), run = runTimeouts.getStore();
+  if (blip && run) run.blips++;
   await Promise.all([send(fn, e, userId, false, oldApp ? { old_app: true } : {}),
     // a crash a statement timeout caused: counted once already, as statement_timeout (SOLAR-870)
-    isStatementTimeout(e) ? undefined : count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp && !blip, old_app: oldApp, blip, sample: sample(e) }])]);
+    isStatementTimeout(e) ? undefined : count([{ fn, kind: `crash:${err.name}`, n: 1, crashed: !oldApp && !blip, old_app: oldApp, blip, in_run: !!run, sample: sample(e) }])]);
 }
 
 // "v0.74.2" older than these functions' release? A newer one is current: a frontend-only release
@@ -126,7 +127,8 @@ export const fromOldApp = (req: Request, userId: string | null) => {
 // hour; the gap is kept in app_config, so it holds across runs. Only ids go with it:
 // the user's Supabase id, plant ids, a payment reference.
 // day: a date the failure is about (SOLAR-525); every "plant:day" pair is sent as `days`.
-type Note = { e: unknown; count: number; user: string | null; plants: Set<number>; days: string[]; ref?: string; hourly: boolean };
+// blips: how many of count were network blips (SOLAR-711), counted apart; inRun: one was noted by a background run
+type Note = { e: unknown; count: number; blips: number; inRun: boolean; user: string | null; plants: Set<number>; days: string[]; ref?: string; hourly: boolean };
 const notes = new Map<string, Note>();
 let served = "edge";
 
@@ -139,7 +141,7 @@ export const isStatementTimeout = (e: unknown) =>
 // usually clears on the next run, so it is mailed only when it repeats (error_mail_take, 0445); the
 // daily summary still counts it.
 export const isNetworkBlip = (e: unknown) =>
-  /error sending request|connection reset|connection closed before message completed|broken pipe/i
+  /connection reset|connection closed before message completed|broken pipe/i
     .test(e instanceof Error ? e.message : String(e));
 // the statement timeouts and network blips noted by each background run (serve below), by the run's own
 // async context
@@ -149,9 +151,9 @@ export function noteError(kind: string, e: unknown,
   at: { user?: string | null; plant?: number | string | null; day?: string; ref?: string; hourly?: boolean } = {}) {
   if (kind === "statement_timeout") { const r = runTimeouts.getStore(); if (r) r.n++; }
   else if (isStatementTimeout(e)) return;
-  else if (isNetworkBlip(e)) { const r = runTimeouts.getStore(); if (r) r.blips++; }
-  const n = notes.get(kind) ?? { e, count: 0, user: at.user ?? null, plants: new Set<number>(), days: [], ref: at.ref, hourly: !!at.hourly };
+  const n = notes.get(kind) ?? { e, count: 0, blips: 0, inRun: false, user: at.user ?? null, plants: new Set<number>(), days: [], ref: at.ref, hourly: !!at.hourly };
   n.count++;
+  if (isNetworkBlip(e)) { const r = runTimeouts.getStore(); if (r) r.blips++; n.blips++; n.inRun ||= !!r; }
   if (at.plant != null && Number.isSafeInteger(Number(at.plant))) n.plants.add(Number(at.plant));
   if (at.day) n.days.push(`${at.plant ?? "?"}:${at.day}`);
   notes.set(kind, n);
@@ -198,7 +200,11 @@ export async function flushErrors(fn = served): Promise<void> {
   });
   notes.clear();
   if (!batch.length) return;
-  await count(batch.map(([kind, n]) => ({ fn, kind, n: n.count, blip: isNetworkBlip(n.e), sample: sample(n.e) })));
+  // blips and other failures of one kind counted apart: only the others mail at once
+  await count(batch.flatMap(([kind, n]) => [
+    ...(n.count > n.blips ? [{ fn, kind, n: n.count - n.blips, sample: sample(n.e) }] : []),
+    ...(n.blips ? [{ fn, kind, n: n.blips, blip: true, in_run: n.inRun, sample: sample(n.e) }] : []),
+  ]));
   const keyOf = (kind: string) => `error_sent:${fn}:${kind}`;
   const gate = await sentWithinHour(batch.filter(([, n]) => n.hourly).map(([k]) => keyOf(k)));
   const due = batch.filter(([k, n]) => !n.hourly || !gate.recent.has(keyOf(k)));
@@ -267,7 +273,10 @@ export function serve(fn: string, handler: (req: Request) => Response | Promise<
           console.error(`${fn}: answered ${res.status} in the background`);
           noteError(`${fn}_run_failed`, new Error(`${fn} answered ${res.status} in the background`), { hourly: true });
         }
-      }).catch((e) => console.error(`${fn}: background run threw:`, e instanceof Error ? e.message : e))   // reported in run()
+      }).catch((e) => {
+        status = 500;   // a thrown run ends as a 500 in fn_runs, as Deno.serve answers it (SOLAR-711's repeats)
+        console.error(`${fn}: background run threw:`, e instanceof Error ? e.message : e);   // reported in run()
+      })
         .finally(async () => {
           // tried twice: a lost end reads as hung
           const end = mark && { ...mark, p_status: status };
