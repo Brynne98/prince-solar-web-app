@@ -981,8 +981,7 @@ function periodTrend(pf, period, key, word, invert) {
 
 // Solar, Home and Grid while their first answer is on its way: six tiles, the day's chart, the
 // last 30 days' bars and where the day went. Solar's PANELS is left out: a plant may report no
-// strings at all, and the card sits below the fold anyway. Solar's and Home's TODAY holds two
-// lines on a phone, where "Peak 5.42 kW at 12:30" wraps.
+// strings at all, and the card sits below the fold anyway.
 const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
 function EnergySkeleton({ tab, shape = shapeOf(null) }) {
   const word = tab.toUpperCase(), grid = tab === 'grid';
@@ -994,7 +993,7 @@ function EnergySkeleton({ tab, shape = shapeOf(null) }) {
       {grid && <TileSwitchRow />}
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map((l, i) => <StatTile key={l} label={l} loading sub={i === 1 && !grid ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
+          .map(l => <StatTile key={l} label={l} loading sub={NBSP} />)}
       </div>
       {/* the day card's id, so its title row is styled as the loaded one's; the peak's blank line
           on all three, as the loaded title always holds one (SOLAR-919) */}
@@ -1054,9 +1053,6 @@ function SolarTab({ snap, today, refreshKey }) {
   const noReadings = dayProblem(view, day, points, silent) || (day && gapDay ? 'Readings are missing for most of this day.' : null);
   const peakOf = (d) => { const pk = dayPeak(d, 'pv'); return pk && pk.pv > 20 ? pk : null; };
   const peak = peakOf(day);
-  // the Today tile always shows today's peak, whichever day the chart is on, so the tiles
-  // keep their height and a scroll to the chart lands where it aimed
-  const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
   const shownTotal = split?.total.solar ?? 0;
   const dests = splitRows(split, 'solar', snap.features);
   // The percentages were a permanent column until 2026-09-19; the bar says the same thing,
@@ -1078,7 +1074,7 @@ function SolarTab({ snap, today, refreshKey }) {
       <div className="solar-stats">
         <StatTile label="SOLAR NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.pv}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : NBSP} />
-        {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.pv)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
+        {tile('TODAY', tot.today, trend('today', 'yesterday'), ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year, trend('year', 'last year'))}
@@ -1139,7 +1135,6 @@ function HomeTab({ snap, today, refreshKey }) {
   const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
   const peakOf = (d) => { const pk = dayPeak(d, 'load'); return pk && pk.load > 20 ? pk : null; };
-  const todayPeak = peakOf(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
 
   // ---- the day on the chart ----
   const daily = useFigDays(pf);
@@ -1162,7 +1157,7 @@ function HomeTab({ snap, today, refreshKey }) {
       <div className="solar-stats">
         <StatTile label="HOME NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.load}
           sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : NBSP} />
-        {tile('TODAY', tot.today, todayPeak ? <>Peak <b>{fmtPower(todayPeak.load)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
+        {tile('TODAY', tot.today, trend('today', 'yesterday'), ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year, trend('year', 'last year'))}
@@ -1233,7 +1228,6 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const cfg = snap.config || {};
   const tz = cfg.timezone;
   const plantToday = plantDayNow(tz);
-  const sells = !!snap.state?.grid?.exports; // the server's, as the Overview tile (SOLAR-804)
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
 
@@ -1254,7 +1248,6 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const nowSub = a.gridPresent === false ? <span style={{ color: 'var(--bad)' }}>The grid is off</span>
     : gridWord(a.gridPower); // zero or not known: no word (SOLAR-791)
   const importPeak = (d) => { const pk = dayPeak(d, 'grid'); return pk && pk.grid > 50 ? pk : null; };
-  const todayPeak = importPeak(pf.today && !pf.today.waiting && dayFor(today, plantToday) && !today.approx ? today : null);
   // A silent plant's last figures aren't now: a dash and when they were read.
   const ps = plantStatus(snap);
   const silent = ps.status === 'offline' || !!snap.loginCut; // a dead login: dashes now (SOLAR-386)
@@ -1313,8 +1306,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
       </TileSwitchRow>
       <div className="solar-stats">
         <StatTile label="GRID NOW" value={silent || ps.none ? '—' : nowN} unit={silent || ps.none ? '' : nowU} accent={CC.grid} sub={ps.none ? WAITING : silent ? 'Last reading ' + readAgo(ps.last.getTime()) : nowSub} />
-        {tile('TODAY', tot.today, shown === 'exp' ? trend('today', 'yesterday')
-          : sells ? <>Exported <b>{fmtKwh(pf.today?.exp ?? null)}</b></> : todayPeak ? <>Peak <b>{fmtPower(todayPeak.grid)}</b> at <b>{HM(todayPeak.t)}</b></> : null, ps.none)}
+        {tile('TODAY', tot.today, trend('today', 'yesterday'), ps.none)}
         {tile('THIS WEEK', tot.week, trend('week', 'last week'))}
         {tile('THIS MONTH', tot.month, trend('month', 'last month'))}
         {tile('THIS YEAR', tot.year, trend('year', 'last year'))}
