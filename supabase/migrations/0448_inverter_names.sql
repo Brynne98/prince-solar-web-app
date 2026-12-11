@@ -1,9 +1,32 @@
 -- SOLAR-937: alerts name inverters as Equipment does (SOLAR-936, pick 5): "Inverter 1", "Inverter 2"
--- in the list's order, or the owner's own name; never the serial. private.inv_name is the one rule:
+-- in the list's order, or the owner's own name; never the serial. private.inv_list is the one rule
+-- (main first by parallel role when every inverter has one, SOLAR-938; else the brand's order):
 -- api_equipment sends it as each inverter's `name` (the app shows that), and every alert that names
 -- an inverter writes it (bank_drift, string_dead/back, logger_stale/back, the No readings email's
 -- list). A string alert on a one-inverter plant names no inverter, as the page words it. Rows
 -- already written keep their words.
+
+CREATE OR REPLACE FUNCTION private.inv_list(p_plant bigint)
+ RETURNS TABLE(sn text, name text, k bigint, n bigint)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  -- The plant's inverters as Equipment lists and names them (SOLAR-937), the one rule alerts and the
+  -- app use: by parallel role, main first, when every one has a role the app names (model M1, S2-S4,
+  -- SOLAR-938), else the brand's order (ord, then serial). name: the owner's own, else "Inverter k".
+  with x as (
+    select i.sn, o.alias, o.ord, o.model,
+           bool_and(coalesce(o.model ~ '^(M1|S[2-4])$', false)) over () as roles
+      from plants.inverter_info i left join plants.meta_info o on o.sn = i.sn
+     where i.plant_id = p_plant
+  ), y as (
+    select x.*, row_number() over (order by case when x.roles then substr(x.model, 2, 1)::int end, coalesce(x.ord, 9999), x.sn) as k,
+           count(*) over () as n
+      from x
+  )
+  select y.sn, coalesce(nullif(nullif(y.alias, ''), y.sn), 'Inverter ' || y.k), y.k, y.n from y
+$function$;
 
 CREATE OR REPLACE FUNCTION private.inv_name(p_plant bigint, p_sn text, p_lone boolean DEFAULT true)
  RETURNS text
@@ -11,19 +34,16 @@ CREATE OR REPLACE FUNCTION private.inv_name(p_plant bigint, p_sn text, p_lone bo
  STABLE
  SET search_path TO ''
 AS $function$
-  -- An inverter as every screen, email and push names it (SOLAR-937): the owner's own name, else its
-  -- place in the plant's list, in the order Equipment lists them (ord, then serial): Inverter 1, 2.
-  -- p_lone false: null on a one-inverter plant, where a line never names it (string alerts).
+  -- One inverter's name from private.inv_list (SOLAR-937); one no longer on the plant: its own name,
+  -- else its serial. p_lone false: null on a one-inverter plant, where a line never names it (string alerts).
   select case when p_lone or l.n > 1
-              then coalesce(nullif(nullif(m.alias, ''), p_sn), 'Inverter ' || coalesce(l.k::text, p_sn)) end
-    from (select count(*) as n, max(x.k) filter (where x.sn = p_sn) as k
-            from (select i.sn, row_number() over (order by coalesce(o.ord, 9999), i.sn) as k
-                    from plants.inverter_info i left join plants.meta_info o on o.sn = i.sn
-                   where i.plant_id = p_plant) x) l
+              then coalesce(l.name, nullif(nullif(m.alias, ''), p_sn), 'Inverter ' || p_sn) end
+    from (select 1) one
+    left join private.inv_list(p_plant) l on l.sn = p_sn
     left join plants.meta_info m on m.sn = p_sn
 $function$;
 
-revoke all on function private.inv_name(bigint, text, boolean) from public, anon, authenticated;
+revoke all on function private.inv_list(bigint), private.inv_name(bigint, text, boolean) from public, anon, authenticated;
 
 drop function public.email_plant_inverters(bigint);
 CREATE OR REPLACE FUNCTION public.email_plant_inverters(p_plant bigint)
@@ -33,12 +53,10 @@ CREATE OR REPLACE FUNCTION public.email_plant_inverters(p_plant bigint)
  SET search_path TO ''
 AS $function$
   -- in Equipment's order, each by its name there (SOLAR-937)
-  select i.sn, private.inv_name(p_plant, i.sn), s.last_dev
-    from plants.inverter_info i
-    left join plants.meta_info m on m.sn = i.sn
-    left join private.inverter_alert_state s on s.plant_id = i.plant_id and s.sn = i.sn
-   where i.plant_id = p_plant
-   order by coalesce(m.ord, 9999), i.sn
+  select l.sn, l.name, s.last_dev
+    from private.inv_list(p_plant) l
+    left join private.inverter_alert_state s on s.plant_id = p_plant and s.sn = l.sn
+   order by l.k
 $function$;
 
 revoke all on function public.email_plant_inverters(bigint) from public, anon, authenticated;
@@ -386,8 +404,8 @@ begin
         s.drift_run_start := coalesce(s.drift_run_start, p_ts);
         s.drift_clear_at := null;
         s.drift_banks := (select jsonb_agg(jsonb_build_object('name', private.inv_name(p_plant, r.sn),
-                                                              'chargePct', round(r.batt_soc)::int) order by m.ord nulls last, r.sn)
-                            from public.readings r left join plants.meta_info m on m.sn = r.sn
+                                                              'chargePct', round(r.batt_soc)::int) order by l.k nulls last, r.sn)
+                            from public.readings r left join private.inv_list(p_plant) l on l.sn = r.sn
                            where r.plant_id = p_plant and r.ts = p_ts and r.batt_soc between 1 and 100);
         if not s.drift then
           s.drift := true; s.drift_since := s.drift_run_start; s.drift_n := 1; s.drift_sent_at := now();
@@ -402,8 +420,8 @@ begin
             perform private.email_enqueue_plant(p_plant, 'bank_drift_back', 'bank_drift_back:' || p_plant || ':' || s.drift_since,
               jsonb_build_object('since', s.drift_since, 'at', s.drift_clear_at,
                 'banks', (select jsonb_agg(jsonb_build_object('name', private.inv_name(p_plant, r.sn),
-                                                              'chargePct', round(r.batt_soc)::int) order by m.ord nulls last, r.sn)
-                            from public.readings r left join plants.meta_info m on m.sn = r.sn
+                                                              'chargePct', round(r.batt_soc)::int) order by l.k nulls last, r.sn)
+                            from public.readings r left join private.inv_list(p_plant) l on l.sn = r.sn
                            where r.plant_id = p_plant and r.ts = p_ts and r.batt_soc between 1 and 100)),
               'bank_drift:' || p_plant || ':' || s.drift_since || ':1');
             s.drift := false; s.drift_clear_at := null;
