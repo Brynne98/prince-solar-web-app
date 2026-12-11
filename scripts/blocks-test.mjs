@@ -82,6 +82,8 @@
 //      inverter misses
 //  64. SOLAR-888: every block whose rest holds grid marked as the feed's; none marked without the feed's minutes
 //  65. SOLAR-888: an equal-length rebuild whose grid is all the feed's keeps the measured grid stored
+//  66. SOLAR-932: a day past the minute rows whose blocks were made from the old 5-minute rows (top watts,
+//      no second): the day graph (public.api_day) gives each peak its watts and its slot's start
 // The rows it makes are removed at the end. Exit 0: all held. Exit 1: one did not.
 import { psql, session, said } from './local-db.mjs';
 
@@ -89,7 +91,7 @@ const P = 790000001, DAY = '2026-11-20';
 const T0 = Date.parse(`${DAY}T00:00:00Z`) / 1000;
 const sql = (q) => psql(q, ['-At']);
 const SNS = ['b790a', 'b790b', 'b790c', 'b790d', 'b790e', 'b790f', 'b790g', 'b790h', 'b790i', 'b790j'];
-const PLANTS = Array.from({ length: 68 }, (_, i) => P + i);
+const PLANTS = Array.from({ length: 69 }, (_, i) => P + i);
 const made = [];
 const clean = () => {
   const ids = PLANTS.join(',');
@@ -976,6 +978,21 @@ const upTo = (plant, sn, f, n = 63) => putReadings(Array.from({ length: n }, (_,
   const g = pblocks(Q).find((x) => x.ts === H) || {};
   check(i === '300' && g.covered_s === 180 && near(g.bought_wh, 10, 0.01) && g.feed_s === 0,
     "65. an equal-length rebuild of the feed's grid keeps the measured grid", [i, g]);
+}
+
+// 66. SOLAR-932: 2026-09-01, blocks as the old 5-minute rows made them: the slot's top watts, no second.
+// The day graph gives each peak its watts and the slot's start, never a peak without a time
+{
+  const Q = P + 68, D = '2026-09-01', S = Date.parse(`${D}T10:00:00Z`) / 1000;
+  must(sql(`insert into plants.inverter_5m (plant_id, ts, sn, covered_s, live_s, pv_wh, load_wh, voted_s, grid_off_s)
+      values (${Q}, ${S}, 'b790s68', 300, 0, 400, 200, 0, 0), (${Q}, ${S + 300}, 'b790s68', 300, 0, 250, 300, 0, 0);
+    insert into plants.plant_5m (plant_id, ts, covered_s, bought_wh, sold_wh, voted_s, grid_off_s, pv_max_w, load_max_w, grid_max_w)
+      values (${Q}, ${S}, 300, 50, 0, 0, 0, 6008, 3100, 900), (${Q}, ${S + 300}, 300, 100, 0, 0, 0, 4000, 4200, 1500)`), 'stored');
+  const pk = JSON.parse(must(sql(`select public.api_day('${D}', ${Q}) -> 'peak'`), 'api_day'));
+  const hm = (ts) => new Date(ts * 1000 + 2 * 3600 * 1000).toISOString().slice(11, 16); // the plant's clock (UTC+2)
+  check(pk.pv?.w === 6008 && pk.pv?.time === hm(S) && pk.load?.w === 4200 && pk.load?.time === hm(S + 300)
+    && pk.grid?.w === 1500 && pk.grid?.time === hm(S + 300),
+    "66. a day of blocks from the old 5-minute rows: each peak with its watts and its slot's start", pk);
 }
 
 // SOLAR-888: across every plant above, a block whose rest holds grid has its plant grid marked as the feed's;

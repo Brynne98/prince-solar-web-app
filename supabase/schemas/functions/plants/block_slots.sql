@@ -9,7 +9,9 @@ AS $function$
   -- from the plant's net grid (plants.plant_5m), as the figures. soc: the inverters' last charges'
   -- mean. est: no second of the slot read live (the brand's history only). The peaks: the slot's top
   -- moment with every inverter known, and when (plants.plant_5m); a slot without one (history summed
-  -- into blocks) its average, at its start. A slot with nothing covered is not returned.
+  -- into blocks) its average, at its start. A top stored with no time (blocks made from the old
+  -- 5-minute rows, before 2026-11-01) is at its slot's start too (SOLAR-932). A slot with nothing
+  -- covered is not returned.
   -- No search_path and no security definer, so the callers' queries take it in
   -- A slot with a rest block (the plant feed's share where not every inverter read, SOLAR-811): its
   -- energy over the time it covers, the longest inverter's and the seconds no inverter read (the rest's)
@@ -37,11 +39,11 @@ AS $function$
   -- (a slot with a rest block: its peak is never below its average, which the feed's minutes raise)
   select b.ts, b.pv_w, b.load_w, b.batt_w, y.grid_w, b.soc, b.est,
          coalesce(case when b.has_rest then greatest(g.pv_max_w, b.pv_w::real) else g.pv_max_w end, b.pv_w::real),
-         b.ts + case when g.pv_max_w is not null and not (b.has_rest and coalesce(b.pv_w > g.pv_max_w, false)) then g.pv_max_s else 0 end,
+         b.ts + case when g.pv_max_w is not null and not (b.has_rest and coalesce(b.pv_w > g.pv_max_w, false)) then coalesce(g.pv_max_s, 0) else 0 end,
          coalesce(case when b.has_rest then greatest(g.load_max_w, b.load_w::real) else g.load_max_w end, b.load_w::real),
-         b.ts + case when g.load_max_w is not null and not (b.has_rest and coalesce(b.load_w > g.load_max_w, false)) then g.load_max_s else 0 end,
+         b.ts + case when g.load_max_w is not null and not (b.has_rest and coalesce(b.load_w > g.load_max_w, false)) then coalesce(g.load_max_s, 0) else 0 end,
          coalesce(case when b.has_rest then greatest(g.grid_max_w, y.grid_w::real) else g.grid_max_w end, y.grid_w::real),
-         b.ts + case when g.grid_max_w is not null and not (b.has_rest and coalesce(y.grid_w > g.grid_max_w, false)) then g.grid_max_s else 0 end
+         b.ts + case when g.grid_max_w is not null and not (b.has_rest and coalesce(y.grid_w > g.grid_max_w, false)) then coalesce(g.grid_max_s, 0) else 0 end
     from b left join plants.plant_5m g on g.plant_id = p_plant and g.ts = b.ts
     cross join lateral (select (g.bought_wh - g.sold_wh) * 3600.0 / nullif(g.covered_s, 0) as grid_w) y
 $function$;
