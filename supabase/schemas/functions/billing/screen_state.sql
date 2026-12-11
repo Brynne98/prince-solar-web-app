@@ -131,8 +131,14 @@ begin
     -- the free plan's last 14 and last 2 days, with no plan booked after it (billing.free_ends, SOLAR-794)
     'free_ends_soon', (billing.free_ends(p_account, p_at)).days,
     -- a cancelled paid plan with a free one that goes on past it: until when (null inside: no end)
+    -- places: the given places still running then, what Billing says goes on (SOLAR-949)
     'free_after', case when cancel_end > sub.period_end then
-                    jsonb_build_object('until', case when cancel_end <> 'infinity' then cancel_end end) end,
+                    jsonb_build_object('until', case when cancel_end <> 'infinity' then cancel_end end,
+                                       'places', billing.grant_places(p_account, sub.period_end)) end,
+    -- the places given free now (grants), counted apart from the paid plan's on Billing (SOLAR-949)
+    'given_places', billing.grant_places(p_account, p_at),
+    -- the paid plan's own places (its extra places with it), null with no paid plan running (SOLAR-949)
+    'plan_places', case when sub.id is not null then (select places from billing.plans where code = sub.plan) + coalesce(sub.extra_places, 0) end,
     'retention_days', m.retention_days,
     'trial_places', m.trial_places,
     -- the places a pick of the plants read now fills: the free week's (before it and in it), else

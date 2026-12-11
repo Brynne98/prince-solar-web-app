@@ -212,14 +212,15 @@ test('ended: the free plan named', () => {
   eq([A().planStatus(s), A().payScreen(s).title], ['Free plant allowance ended on 2 Jun 2027', 'Your free plant allowance has ended']);
 });
 test('cancelling a paid plan while a longer free one runs', () => {
-  const s = free({ plan: 'home', plan_name: 'Home', period_end: '2027-01-02T10:00:00Z', free_after: { until: '2027-06-02T10:00:00Z' }, if_cancelled_delete_at: '2027-07-02T10:00:00Z' });
+  const s = free({ plan: 'home', plan_name: 'Home', period_end: '2027-01-02T10:00:00Z', free_after: { until: '2027-06-02T10:00:00Z', places: 3 }, if_cancelled_delete_at: '2027-07-02T10:00:00Z' });
   eq(A().cancelDialog(s).steps[1], ['On 2 Jan 2027', 'Home ends. You can still monitor up to 3 plants for free, until 2 Jun 2027.']);
   eq(A().bookedChange({ ...s, cancel_at: s.period_end }).text, 'Home ends on 2 Jan 2027. You can still monitor up to 3 plants for free, until 2 Jun 2027.');
-  eq(A().bookedChange({ ...s, cancel_at: s.period_end, free_after: { until: null } }).text, 'Home ends on 2 Jan 2027. You can still monitor up to 3 plants for free, with no end date.');
+  eq(A().bookedChange({ ...s, cancel_at: s.period_end, free_after: { until: null, places: 4 } }).text, 'Home ends on 2 Jan 2027. You can still monitor up to 4 plants for free, with no end date.');
 });
 test('Billing: places by where they come from, and the next payment (SOLAR-949)', () => {
-  const s = free({ plan: 'home', plan_name: 'Home', amount_minor: 4900, next_charge_at: '2027-01-02T10:00:00Z' });
-  eq([A().placesFrom(s), A().placesFrom(free()), A().placesFrom({ ...s, places: 2 })], ['2 with Home + 3 free from Prince Solar', null, null]);
+  const s = free({ plan: 'home', plan_name: 'Home', amount_minor: 4900, next_charge_at: '2027-01-02T10:00:00Z', plan_places: 2, given_places: 3 });
+  // the server's counts as sent, nothing worked out here: no plan places (no paid plan) or none given, no line
+  eq([A().placesFrom(s), A().placesFrom(free({ given_places: 5 })), A().placesFrom({ ...s, given_places: 0 }), A().placesFrom({ ...s, plan_places: null })], ['2 with Home + 3 free from Prince Solar', null, null, null]);
   eq([A().nextPayment(s), A().nextPayment({ ...s, cancel_at: '2027-01-02T10:00:00Z' }), A().nextPayment(free())], ['R49 on 2 Jan 2027', 'None', 'None']);
   eq(A().nextPayment(free({ booked: { plan: 'home', plan_name: 'Home', interval: 'year', amount_minor: 49000, from: '2027-06-02T10:00:00Z' } })), 'R490 on 2 Jun 2027');
 });

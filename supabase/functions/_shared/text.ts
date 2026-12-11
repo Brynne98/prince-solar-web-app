@@ -47,7 +47,7 @@ export type AccountState = {
   time_zone: string; locale: string; last_plan: string | null; last_plan_name: string | null; had_plan: boolean;
   /** Free plan (a grant): its end (null: none), 14 or 2 in its last days, and where a cancelled paid plan
    *  leaves it running on past it. booked: the plan picked for its end (SOLAR-767). */
-  may_cancel_unpaid?: boolean; unpaid_plan?: string | null; free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null } | null;
+  may_cancel_unpaid?: boolean; unpaid_plan?: string | null; free_until?: Iso | null; free_ends_soon?: 14 | 2 | null; free_after?: { until: Iso | null; places?: number } | null; given_places?: number; plan_places?: number | null;
   booked?: { plan: string; plan_name: string; interval: "month" | "year"; amount_minor: number; from: Iso } | null;
   /** A sign-up link claimed and waiting for an inverter, until by; over: true once, when that time has passed. */
   plan_link?: { plan: string; plan_name: string; places: number; months: number; by: Iso } | null; plan_link_over?: boolean;
@@ -200,11 +200,11 @@ export function placesLine(s: AccountState): string {
   });
 }
 
-/** The places given free (grants) beside a paid plan's: its places less the plan's (extra places are never sold). */
-const givenPlaces = (s: AccountState) => Math.max(s.places - (s.prices.find((p) => p.plan === s.plan)?.places ?? 0), 0);
+/** The places given free (grants) now, from the server (screen_state, SOLAR-949). */
+const givenPlaces = (s: AccountState) => s.given_places ?? 0;
 /** Under placesLine on Billing, when a paid plan and a free allowance add up: "2 with Home + 5 free from Prince Solar" (SOLAR-949). */
-export const placesFrom = (s: AccountState) => s.plan_name && givenPlaces(s) > 0
-  ? `${s.places - givenPlaces(s)} with ${s.plan_name} + ${givenPlaces(s)} free from Prince Solar` : null;
+export const placesFrom = (s: AccountState) => s.plan_name && s.plan_places != null && givenPlaces(s) > 0
+  ? `${s.plan_places} with ${s.plan_name} + ${givenPlaces(s)} free from Prince Solar` : null;
 /** Billing's next payment on a running plan: "R49 on 5 Jan 2027"; "None" when none is coming (SOLAR-949). */
 export function nextPayment(s: AccountState): string {
   if (s.state === "active" && s.booked) return `${money(s.booked.amount_minor, s.currency, s.locale)} on ${day(s, s.booked.from)}`;
@@ -242,7 +242,7 @@ function bookedLine(s: AccountState, b: NonNullable<AccountState["booked"]>): st
   const going = s.plants.filter((p) => p.drop_at_period_end);
   return [`${b.plan_name}, ${b.interval === "year" ? "yearly" : "monthly"}, from ${day(s, b.from)}.`, going.length ? dropLine(s, going) : null].filter(Boolean).join(" ");
 }
-const freeGoesOn = (s: AccountState) => `You can still monitor up to ${plantsWord(givenPlaces(s))} for free, ${s.free_after?.until ? `until ${day(s, s.free_after.until)}` : "with no end date"}.`;
+const freeGoesOn = (s: AccountState) => `You can still monitor up to ${plantsWord(s.free_after?.places ?? givenPlaces(s))} for free, ${s.free_after?.until ? `until ${day(s, s.free_after.until)}` : "with no end date"}.`;
 const keptAfterCancel = (s: AccountState) =>
   s.free_after ? freeGoesOn(s) : s.if_cancelled_delete_at && s.cancel_at
     ? `Readings stop then; history is kept ${forms(s.retention_days, { one: "1 day", many: "{n} days" })}.` : "Readings stop then.";
