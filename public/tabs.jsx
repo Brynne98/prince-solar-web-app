@@ -1818,7 +1818,7 @@ function EqGridCard({ st }) {
   const { a } = st;
   const live = st.invs.filter(inv => !st.old.includes(inv));
   const volts = inv => inv.gridVolts.map(eqVolts).filter(Boolean).join(' · ') || eqVolts(inv.gridVolt) || '—';
-  const rows = [['Grid', st.allQuiet || a.gridPresent == null ? '—' : a.gridPresent ? 'On' : 'Off', a.gridPresent === false]];
+  const rows = [['Grid', st.allQuiet || a.gridPresent == null ? '—' : a.gridPresent ? 'On' : 'Off', !st.allQuiet && a.gridPresent === false]];
   if (live.length === 1) rows.push(['Voltage', volts(live[0])]);
   else live.forEach(inv => rows.push([invName(inv) + ', voltage', volts(inv)]));
   rows.push(['Frequency', !st.allQuiet && a.gridFreq > 0 ? a.gridFreq.toFixed(2) + ' Hz' : '—']);
