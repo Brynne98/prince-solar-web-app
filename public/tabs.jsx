@@ -3079,7 +3079,7 @@ function DownloadSection({ plants, plantId, ready }) {
       {bad && <p className="sset-err" id="dl-err" role="alert">{bad}</p>}
       <div className="conn-form-actions">
         {/* api_me hasn't answered yet, so the plants it may read aren't known: the button's place shimmers */}
-        {!known ? <Skeleton w={104} h={41} r={9} style={{ flex: 'none' }} />
+        {!known ? <Skeleton w={112} h={34} r={9} style={{ flex: 'none' }} />
           : <BusyButton className="save-btn" onClick={submit} busy={busy} busyText="Preparing…">Download</BusyButton>}
       </div>
     </SettingsSection>

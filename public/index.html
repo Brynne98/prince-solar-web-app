@@ -1292,8 +1292,8 @@
   .login-manage:hover, .login-manage[aria-expanded="true"] { background: var(--panel-2); color: var(--text); }
   .login-menu { right: 0; top: calc(100% + 4px); min-width: 180px; }
   .menu button.menu-danger { color: var(--bad); }
-  /* Account actions: one button width */
-  #settings-actions .conn-actions > button { min-width: 112px; }
+  /* Account page: Download, Change, Sign out and Delete share one button width */
+  #settings-download .conn-form-actions > button, #settings-actions .conn-actions > button, #settings-delete .conn-actions > button { min-width: 112px; }
   /* Plant settings, four groups (SOLAR-943): each name on the left, every field in one
      right-hand column, narrower on a phone */
   [id^="settings-system"] .conn-row.sset-row { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-xl); align-items: start;
