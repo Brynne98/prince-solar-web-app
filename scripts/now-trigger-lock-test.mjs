@@ -7,7 +7,8 @@
 //   1. login: S1 holds the plant row, S2 holds the build lock and waits for the row, S1 turns the login
 //      back to ok. Neither session may fail; the plant is marked due now.
 //   2. settings: the same with a plant_config change (now_on_config).
-//   3. nobody building: the trigger builds at once (built_at moves).
+//   3. a build in its last write: the settings change waits for it (500 ms at most), then marks.
+//   4. nobody building: the trigger builds at once (built_at moves).
 // Rows made first, removed at the end. Exit 0: all held. Exit 1: one did not.
 import { randomUUID } from 'node:crypto';
 import { psql, said, session } from './local-db.mjs';
@@ -64,10 +65,31 @@ async function race(change, what) {
   } finally { await s1.stop(); await s2.stop(); }
 }
 
+// a build in its last write (holds the lock and the plants.now row, then commits): the settings
+// change waits for that write and marks the plant due after it, so the build cannot drop the mark
+async function lastWrite() {
+  notDue();
+  const s1 = session(), s2 = session();
+  try {
+    s2.send(`begin; select pg_advisory_xact_lock(hashtext('plants.now'), hashtext('${P}'));
+      update plants.now set built_at = now() where plant = ${P}; select 'held=1';`);
+    await said(s2, 'held');
+    s1.send(`select 'pid=' || pg_backend_pid(); update public.plant_config set has_grid = not coalesce(has_grid, true) where plant_id = ${P}; select 'changed=1';`);
+    const pid = await said(s1, 'pid');
+    for (let i = 0; i < 100 && must(`select count(*) from pg_locks where pid = ${pid} and not granted`, 'wait') === '0'; i++) await new Promise((r) => setTimeout(r, 10));
+    s2.end('commit;');
+    s1.end('');
+    await Promise.all([s1.done, s2.done]);
+    check(s1.code === 0 && /changed=1/.test(s1.out), `build writing: the change went through${s1.code ? ` (${s1.err.split('\n')[0]})` : ''}`);
+    check(must(`select due_at <= now() from plants.now where plant = ${P}`, 'due') === 't', 'build writing: the plant is due now');
+  } finally { await s1.stop(); await s2.stop(); }
+}
+
 try {
   await race(`update plants.logins set status = 'ok' where id = '${L}'`, 'login back to ok');
   must(`update plants.logins set status = 'needs_reconnect' where id = '${L}'`, 'login off');
   await race(`update public.plant_config set has_grid = not coalesce(has_grid, true) where plant_id = ${P}`, 'settings change');
+  await lastWrite();
 
   notDue();
   must(`update plants.logins set status = 'ok' where id = '${L}'`, 'login on');

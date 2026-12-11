@@ -4,11 +4,17 @@ CREATE OR REPLACE FUNCTION plants.now_save_soon(p_plant bigint)
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
+declare lt text := current_setting('lock_timeout');
 begin
   if pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p_plant::text)) then
     perform plants.now_save(p_plant);
-  else
-    update plants.now set due_at = least(due_at, now())
-     where plant = (select x.plant from plants.now x where x.plant = p_plant for update skip locked);
+    return;
   end if;
+  begin
+    perform set_config('lock_timeout', '500ms', true);
+    update plants.now set due_at = least(due_at, now()) where plant = p_plant;
+    perform set_config('lock_timeout', lt, true);
+  exception when lock_not_available then
+    raise warning 'plants.now_save_soon %: row busy, not marked due', p_plant;
+  end;
 end $function$;
