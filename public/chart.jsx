@@ -19,7 +19,7 @@ import { dayFor, dayKnown, emptyText, fetchDataDays, fetchDay, fetchEarliest, fe
 import { invName } from './tabs.jsx';
 // fill: the chart takes the height its box is given, never less than the breakpoint's, for a chart
 // in a card stretched to its row (the 30 days beside Where it went, SOLAR-928). The box gets its
-// height from the page, not from the chart (fillBox), so there is no feedback.
+// height from the page, not from the chart (.days-fill), so there is no feedback.
 export function useChartSize(heights, fill) {
   const ref = React.useRef(null);
   const [w, setW] = React.useState(360);
