@@ -242,6 +242,8 @@ function withInverters(snap, got) {
     .map(i => from == null || (i.readAt != null && i.readAt >= from) ? i
       : { ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null,
           strings: i.strings.map(x => ({ ...x, today: null })) });
+  // with every inverter's parallel role known (model M1, S2, S3), main first: Inverter 1 is the main (SOLAR-938)
+  if (invs.every(i => /^[MS]\d$/.test(i.model))) invs.sort((x, y) => x.model[1] - y.model[1]);
   // battery volts: the mean of the inverters that read one (SOLAR-788)
   const withVolts = invs.filter((x) => Number(x.battVolt) > 0);
   const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);

@@ -80,7 +80,8 @@ test('not reporting is offline', async () => {
 });
 test('an inverter the answer does not list is offline', async () => {
   const s = await snap('overview-two-shared-grid', (a, i, st) => { delete st.inverters.M1; });
-  eq(s.inverters.map(i => [i.sn, i.status]), [['S1', 'online'], ['M1', 'offline']]);
+  // the main (model M1) comes first (SOLAR-938)
+  eq(s.inverters.map(i => [i.sn, i.status]), [['M1', 'offline'], ['S1', 'online']]);
 });
 
 // ---- Header: Live, Delayed, Offline (R2), with the reason (R3) ---------------------------
@@ -151,7 +152,7 @@ test('battery the server calls hot is hot, with its °C; one it does not is not'
 });
 test('inverter not reporting: header and Equipment both name it', async () => {
   const s = await snap('overview-three-shared-offgrid', (a, i, st) => { quiet(st, 'S2'); st.status = 'delayed'; });
-  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters, 2 min', ['Inverter 2 isn’t reporting']]); // named by its place, second of three
+  eq([ctx.plantStatus(s, at(s)).detail, issues(ctx.equipmentState(s, null, at(s)))], ['1 of 3 inverters, 2 min', ['Inverter 3 isn’t reporting']]); // named by its role: its model is S3 (SOLAR-938)
 });
 // Recorded 2026-10-29 05:17 on 538820: a battery answer came back empty (0 V, 0 %, 0 °C)
 // between normal minutes at 76 % and 25.8 °C. The poller now stores its live fields as
@@ -172,7 +173,7 @@ test('empty battery answer on a plant with one battery inverter shows no charge,
 
 test('Equipment takes who is reporting from its own answer (SOLAR-802)', async () => {
   const s = await snap('overview-three-shared-offgrid', (a, i) => { i.S2.state = 'not_reporting'; });
-  eq(issues(ctx.equipmentState(s, null, at(s))), ['Inverter 2 isn’t reporting']);
+  eq(issues(ctx.equipmentState(s, null, at(s))), ['Inverter 3 isn’t reporting']);
 });
 
 // ---- Panels -----------------------------------------------------------------------------
