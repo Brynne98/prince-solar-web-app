@@ -986,8 +986,9 @@
   .solar-row { display: grid; grid-template-columns: minmax(0, 35fr) minmax(0, 65fr); gap: var(--sp-xl); align-items: stretch; }
   .solar-row > * { min-width: 0; }
   .solar-row > :only-child { grid-column: 1 / -1; }
-  /* right under the sticky header, not under it (SOLAR-275), with no gap for the cards above to peek through (SOLAR-920) */
-  #solar-day, #battery-day, #grid-day, #home-day { scroll-margin-top: var(--stick, 60px); }
+  /* under the sticky header, not under it (SOLAR-275), with a sliver of space so the card doesn't look
+     clipped (SOLAR-928); 8 px is less than the 12 px gap between cards, so no card above peeks in (SOLAR-920) */
+  #solar-day, #battery-day, #grid-day, #home-day { scroll-margin-top: calc(var(--stick, 60px) + var(--sp-sm)); }
   .tip-hint { font-size: var(--fs-sm); color: var(--dim); margin-top: var(--sp-xs); }
   /* Where it went, beside the 30 days (SOLAR-332): a hollow pie with the day's sum in its
      middle and each part's kWh beside it. The card stretches to the row; the pie sits centred. */
