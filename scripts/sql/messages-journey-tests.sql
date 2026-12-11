@@ -462,7 +462,7 @@ begin
   perform pg_temp.ok('E5 a webhook PostHog sent twice counts once', (select count(*) from private.error_notes where kind = 'y') = 1);
   -- E4: what opened a burst stays due when its oldest note passes the hour; nothing due closes it
   delete from private.error_notes; delete from private.error_mailed;
-  update private.error_mail_state set window_start = null, pending = null, summary_day = (t0 at time zone 'Africa/Johannesburg')::date;
+  update private.error_mail_state set window_start = null, pending = null, summary = null, summary_day = (t0 at time zone 'Africa/Johannesburg')::date;
   insert into private.error_notes (at, fn, kind, n) values (t0 - interval '55 minutes', 'poll', 'z', 2), (t0, 'poll', 'z', 1);
   m := public.error_mail_take(t0);
   m := public.error_mail_take(t0 + interval '10 minutes');

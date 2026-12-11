@@ -12,5 +12,7 @@ AS $function$
     left join private.job_checks c on c.name = i->>'kind'
    where s.id and s.pending_key = p_key and i->>'fn' = 'check'
   on conflict (fn, kind) do update set mailed_at = excluded.mailed_at;
-  update private.error_mail_state set pending = null, pending_key = null where id and pending_key = p_key
+  update private.error_mail_state set pending = null, pending_key = null where id and pending_key = p_key;
+  -- the daily summary's own slot (SOLAR-942)
+  update private.error_mail_state set summary = null where id and summary->>'key' = p_key
 $function$;

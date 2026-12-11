@@ -12,7 +12,8 @@ declare
   day date := (p_at at time zone plants.market_tz())::date;
 begin
   -- The error email due now, if any (SOLAR-682 E1-E6). It stays pending under its key until
-  -- error_mail_done, so a failed send goes again next minute under the same key.
+  -- error_mail_done, so a failed send goes again next minute under the same key. The daily summary
+  -- waits in its own slot, after any alert: one failing to send never holds an alert back (SOLAR-942).
   insert into private.error_mail_state (id) values (true) on conflict do nothing;
   select * into s from private.error_mail_state where id for update;
   if s.pending is not null then return s.pending; end if;
@@ -74,6 +75,9 @@ begin
     end if;
   end if;
 
+  -- a summary that has not gone yet: again, now that no alert is due
+  if s.summary is not null then return s.summary; end if;
+
   -- E6: the daily summary from 07:00 on the company's clock, only when there is something in it
   if (p_at at time zone tz)::time >= time '07:00' and s.summary_day is distinct from day then
     select jsonb_agg(jsonb_build_object('fn', x.fn, 'kind', x.kind, 'n', x.n, 'outside', private.error_outside(x.kind),
@@ -84,11 +88,10 @@ begin
              group by e.fn, e.kind) x;
     update private.error_mail_state
        set summary_day = day,
-           pending_key = case when due is not null then 'err-day-' || day end,
-           pending = case when due is not null then jsonb_build_object('key', 'err-day-' || day, 'what', 'summary', 'tz', tz,
+           summary = case when due is not null then jsonb_build_object('key', 'err-day-' || day, 'what', 'summary', 'tz', tz,
                                                                          'day', day, 'items', due) end
-     where id returning pending into s.pending;
-    return s.pending;
+     where id returning summary into s.summary;
+    return s.summary;
   end if;
   return null;
 end $function$;

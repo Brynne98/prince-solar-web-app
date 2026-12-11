@@ -129,7 +129,7 @@ begin
   perform pg_temp.ok('C5 sent: nothing waits', public.job_check_inputs()->'mail_due' = 'null');
   perform pg_temp.ok('C6 a warning a week old: no second email', public.error_mail_take(t + interval '7 days') is null or
     public.error_mail_take(t + interval '7 days')->>'key' not like 'err-check-%');
-  update private.error_mail_state set pending = null, pending_key = null, summary_day = (t at time zone plants.market_tz())::date;
+  update private.error_mail_state set pending = null, pending_key = null, summary = null, summary_day = (t at time zone plants.market_tz())::date;
   -- a fault, and two more in one run, while the warning is still open
   perform public.job_check_save('[{"name":"cron:trim","failing":true,"detail":{"message":"to a@b.co.za"}},{"name":"call:poll","failing":true,"detail":null},
                                   {"name":"vendor","failing":false,"detail":{}}]');
@@ -291,9 +291,9 @@ begin
   perform pg_temp.ok('B16 a 6-hourly task, 3 runs in a row: an email opens', (select window_start from private.error_mail_state) is not null);
   -- 3 failed runs for another reason, and one blip beside them: no email for the blip
   -- B16's take at t + 12 h is on the next day past 07:00 when t is 18:59-23:59 SAST: it left the daily
-  -- summary pending and summary_day on the next day; both back to t's, or the take below returns it
+  -- summary waiting and summary_day on the next day; both back to t's, or the take below returns it
   delete from private.error_notes; delete from private.error_mailed; delete from private.fn_runs;
-  update private.error_mail_state set window_start = null, pending = null, pending_key = null,
+  update private.error_mail_state set window_start = null, pending = null, pending_key = null, summary = null,
     summary_day = (t at time zone plants.market_tz())::date;
   insert into private.fn_runs (id, fn, task, started_at, ended_at, status)
   select gen_random_uuid(), 'history', 'temps', t + make_interval(mins => g), t + make_interval(mins => g, secs => 1), 500 from generate_series(0, 2) g;
@@ -301,6 +301,32 @@ begin
     ('history', 'crash:Error', 1, true, true, 'connection reset', t + interval '1 minute 1 second');
   perform pg_temp.ok('B17 3 runs failed for another reason, one blip: no email', public.error_mail_take(t + interval '3 minutes') is null
     and (select window_start from private.error_mail_state) is null);
+  -- SOLAR-942: a daily summary that fails to send for 2 h 40 holds no alert back, and goes once, after
+  delete from private.error_notes; delete from private.error_mailed; delete from private.fn_runs;
+  update private.error_mail_state set window_start = null, pending = null, pending_key = null, summary = null,
+    summary_day = (t at time zone plants.market_tz())::date - 1;
+  insert into private.error_notes (fn, kind, n, sample, at) values ('history', 'old_thing', 1, 'x', t - interval '5 hours');
+  m := public.error_mail_take(greatest(t, ((t at time zone plants.market_tz())::date + time '07:05') at time zone plants.market_tz()));
+  perform pg_temp.ok('B18 the daily summary is taken', m->>'what' = 'summary', m::text);
+  -- its send fails every minute from here; a real crash 30 minutes in
+  declare
+    t7 timestamptz := greatest(t, ((t at time zone plants.market_tz())::date + time '07:05') at time zone plants.market_tz());
+    alert_at int; sent_summary int := 0;
+  begin
+    insert into private.error_notes (fn, kind, n, crashed, sample, at) values ('history', 'crash:TypeError', 1, true, 'x is null', t7 + interval '30 minutes');
+    for i in 1..160 loop
+      m := public.error_mail_take(t7 + make_interval(mins => i));
+      if m->>'what' = 'alert' and alert_at is null then alert_at := i; perform public.error_mail_done(m->>'key'); end if;
+    end loop;
+    perform pg_temp.ok('B19 the summary stuck: the crash still mails at its window''s end', alert_at = 40, coalesce(alert_at::text, 'never'));
+    perform pg_temp.ok('B20 ... and the summary still waits, under its own key',
+      m->>'what' = 'summary' and m->>'key' = 'err-day-' || (t7 at time zone plants.market_tz())::date, m::text);
+    perform public.error_mail_done(m->>'key');
+    for i in 161..200 loop
+      if public.error_mail_take(t7 + make_interval(mins => i))->>'what' = 'summary' then sent_summary := sent_summary + 1; end if;
+    end loop;
+    perform pg_temp.ok('B21 sent at last: never handed out again that day', sent_summary = 0 and (select summary from private.error_mail_state) is null);
+  end;
   perform pg_temp.ok('B12 service role only', not has_function_privilege('authenticated', 'private.error_blip_repeats(text, text, boolean, timestamptz, timestamptz)', 'execute'));
 end $$;
 

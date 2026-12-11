@@ -59,7 +59,7 @@ delete from msg.push_sends;
 delete from msg.outbox where status = 'queued';
 delete from private.error_notes;
 insert into private.error_mail_state (id) values (true) on conflict do nothing;
-update private.error_mail_state set window_start = null, pending = null, pending_key = null,
+update private.error_mail_state set window_start = null, pending = null, pending_key = null, summary = null,
        summary_day = (now() at time zone plants.market_tz())::date;
 
 -- ---------------------------------------------------------------------------
