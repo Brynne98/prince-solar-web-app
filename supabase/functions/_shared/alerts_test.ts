@@ -33,6 +33,10 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home"]}, "Deye disconnected", "Reconnect in Settings.", "18:00", ["Deye", "Deye disconnected. Reconnect in Settings."]],
   ["needs_relink", {"brandName": "Deye", "since": 1764000000, "plants": ["Home", "Gran", "Shop"]}, "Deye disconnected", "Covers Home, Gran and Shop. Reconnect in Settings.", "18:00", ["Deye", "Deye disconnected. Covers Home, Gran and Shop. Reconnect in Settings."]],
   ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"]}, "Deye reconnected", "Home and Gran were disconnected for 2h.", "18:00", ["Deye", "Deye reconnected. Home and Gran were disconnected for 2h."]],
+  // SOLAR-944: from a day, days and hours
+  ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1764000000 - 33233 * 60}, "Deye reconnected", "Disconnected for 23d 2h.", "18:00", ["Deye", "Deye reconnected. Disconnected for 23d 2h."]],
+  ["grid_back", {"at": 1764000000, "since": 1764000000 - 2880 * 60}, "Grid back", "Off for 2d.", "18:00", ["Prince Home", "Grid back. Off for 2d."]],
+  ["grid_back", {"at": 1764000000, "since": 1764000000 - 1439 * 60}, "Grid back", "Off for 23h 59m.", "18:00", ["Prince Home", "Grid back. Off for 23h 59m."]],
   // 1A (SOLAR-682): sent once a plant reads again, naming it when the login has more than one
   ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home"], "plant": "Home"}, "Deye reconnected", "Readings are back.", "18:00", ["Deye", "Deye reconnected. Readings are back."]],
   ["relinked", {"brandName": "Deye", "at": 1764000000, "since": 1763992800, "plants": ["Home", "Gran"], "plant": "Gran"}, "Deye reconnected", "Readings from Gran are back.", "18:00", ["Deye", "Deye reconnected. Readings from Gran are back."]],

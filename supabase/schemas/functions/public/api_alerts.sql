@@ -64,6 +64,11 @@ AS $function$
                          where b.user_id = auth.uid() and b.pair_key = s.key and b.kind = 'grid_back' and b.data ? 'since'
                          order by b.id limit 1), s.data)
                      else s.data end
+                     -- SOLAR-944: a row written before SOLAR-937 holds the bare serial: the name inv_name
+                     -- gives the new rows (string alerts: none on a one-inverter plant)
+                     || case when s.data->>'inverter' ~ '^[0-9]+$'
+                             then jsonb_build_object('inverter', private.inv_name(s.plant_id, s.data->>'inverter', s.kind not like 'string\_%'))
+                             else '{}'::jsonb end
                      -- SOLAR-731: the plant's brand, for the words
                      || jsonb_build_object('brandName', plants.brand_name(s.plant_id, s.data->>'account', auth.uid())),
              'created', extract(epoch from s.created_at), 'tz', public.plant_tz(s.plant_id))

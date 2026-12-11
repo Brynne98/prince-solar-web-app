@@ -740,8 +740,7 @@ const ACCOUNT_ALERT = /^(brand_|needs_relink|relinked)/;
 const ALERT_ICON = (it) => it.kind.startsWith('grid_') ? 'grid'
   : it.kind.startsWith('string_') ? 'panel'
   : /^(batt_|bank_|battery_)/.test(it.kind) ? 'battery'
-  : it.kind.startsWith('brand_') ? 'plug'
-  : it.kind === 'needs_relink' || it.kind === 'relinked' ? 'account'
+  : ACCOUNT_ALERT.test(it.kind) ? 'plug'
   : it.data?.inverter ? 'inverters' : 'live';
 const alertEnded = (kind) => kind === 'relinked' || kind.endsWith('_back');
 const shownItems = (items, onlyUnread) => onlyUnread ? items.filter(it => !it.read) : items;
@@ -757,7 +756,8 @@ function NotifRows({ items, multi, from = null }) {
       <ul className="nl-rows">{g.rows.map(it => {
         const ended = alertEnded(it.kind);
         const plant = multi && !ACCOUNT_ALERT.test(it.kind) ? (it.plantName || 'Plant ' + it.plant) : null;
-        const time = <span className="nl-time mono">{it.time}</span>;
+        // unread: a dot before the time, so every time keeps the right edge (SOLAR-944)
+        const time = <span className="nl-time mono">{!it.read && <i className="nl-new" aria-hidden="true" />}{it.time}</span>;
         return (
           <li key={it.id} className={'nl-row' + (it.read ? '' : ' unread')}>
             <span className="nl-icon"><Icon id={ALERT_ICON(it)} />

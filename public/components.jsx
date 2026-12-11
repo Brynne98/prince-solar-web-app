@@ -90,7 +90,7 @@ function dayText(s, opts = { weekday: 'short', day: 'numeric', month: 'short' })
   // en-GB says "Sept"; every other short month has three letters
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' }).replace(',', '').replace(/\bSept\b/, 'Sep');
 }
-/** Whole minutes as "12 min" / "2h 33m": the mail's own wording (text.ts minutesText, SOLAR-681 R23). */
+/** Whole minutes as "12 min" / "2h 33m" / "23d 2h": the mail's own wording (text.ts minutesText, SOLAR-681 R23). */
 const fmtDuration = (mins) => minutesText(mins);
 // A plant's name, from any of its shapes (api_me's {id, name}, a login's {plant_id, plant_name}).
 const plantLabel = (p) => p.name || p.plant_name || 'Plant ' + (p.id ?? p.plant_id);
