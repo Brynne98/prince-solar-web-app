@@ -73,12 +73,14 @@ const RIGHT_HOLD = <b>{NBSP}</b>;
 
 // Where it went / came from, before the day lands: the share bar, then a figure and a label
 // per part, each at the height of the real one (SOLAR-221).
-function WiwBodySkeleton() {
+// slots: as SharePie's, so the card is the same height loading as loaded (SOLAR-928).
+function WiwBodySkeleton({ slots = 2 }) {
   return (
     <div className="pie-wrap" aria-hidden="true">
       <svg className="pie" viewBox="0 0 150 150"><circle className="pie-track" cx="75" cy="75" r="61" /></svg>
       <div className="pie-figs">
         {[0, 1].map(i => <div key={i}><span>{NBSP}</span><b><Skeleton w="4.5em" h="1em" r={6} style={{ display: 'inline-block', verticalAlign: 'top' }} /></b></div>)}
+        {Array.from({ length: Math.max(0, slots - 2) }, (_, i) => <div key={'blank' + i} style={{ visibility: 'hidden' }}><span>{NBSP}</span><b>0</b></div>)}
       </div>
     </div>
   );
@@ -911,9 +913,14 @@ const SPLIT_COLOR = { Home: CC.load, Solar: CC.pv, Battery: CC.batt, Grid: CC.gr
 // across midnight and from day to day (SOLAR-844); the server's other rows (Not measured, an
 // export) follow. Battery and Grid only where the plant has them (feat: snap.features).
 const USUAL_ROWS = { solar: ['Home', 'Battery'], home: ['Solar', 'Battery', 'Grid'], grid: ['Home', 'Battery'] };
+const hasRow = feat => n => !(n === 'Battery' && feat?.hasBattery === false) && !(n === 'Grid' && feat?.hasGrid === false);
+// Every row the server can send a card (day_shares: Solar's export to Grid, and Not measured on
+// each), so the card holds room for them on days without (SOLAR-928).
+const ALL_ROWS = { solar: ['Home', 'Battery', 'Grid'], home: ['Solar', 'Battery', 'Grid'], grid: ['Home', 'Battery'] };
+const splitSlots = (card, feat) => ALL_ROWS[card].filter(hasRow(feat)).length + 1;
 const splitRows = (split, card, feat) => {
   const got = split?.[card] || [];
-  const usual = USUAL_ROWS[card].filter(n => !(n === 'Battery' && feat?.hasBattery === false) && !(n === 'Grid' && feat?.hasGrid === false));
+  const usual = USUAL_ROWS[card].filter(hasRow(feat));
   return [...usual.map(n => got.find(r => r[0] === n) || [n, 0]), ...got.filter(r => !USUAL_ROWS[card].includes(r[0]))]
     .map(([name, kwh]) => [name, kwh, SPLIT_COLOR[name]]);
 };
@@ -1068,8 +1075,8 @@ function SolarTab({ snap, today, refreshKey, onOpenSettings }) {
         <Card className="wiw" {...mark}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.solar} /></SectionTitle>
           <div className="wiw-body" style={fade}>
-            {!day ? <WiwBodySkeleton />
-              : <SharePie parts={dests} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
+            {!day ? <WiwBodySkeleton slots={splitSlots('solar', snap.features)} />
+              : <SharePie parts={dests} slots={splitSlots('solar', snap.features)} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
           </div>
         </Card>
         <Card>
@@ -1149,8 +1156,8 @@ function HomeTab({ snap, today, refreshKey }) {
         <Card className="wiw" {...mark}>
           <SectionTitle>{titled('WHERE IT CAME FROM', dayWord)}<InfoDot text={WIW_INFO.home} /></SectionTitle>
           <div className="wiw-body" style={fade}>
-            {!day ? <WiwBodySkeleton />
-              : <SharePie parts={srcs} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
+            {!day ? <WiwBodySkeleton slots={splitSlots('home', snap.features)} />
+              : <SharePie parts={srcs} slots={splitSlots('home', snap.features)} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || 'No home readings for this day.')} />}
           </div>
         </Card>
         <Card>
@@ -1306,8 +1313,8 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         <Card className="wiw" {...mark}>
           <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.grid} /></SectionTitle>
           <div className="wiw-body" style={fade}>
-            {!day ? <WiwBodySkeleton />
-              : <SharePie parts={dests} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
+            {!day ? <WiwBodySkeleton slots={splitSlots('grid', snap.features)} />
+              : <SharePie parts={dests} slots={splitSlots('grid', snap.features)} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (!points.some(p => p.grid != null) ? 'No grid readings for this day.' : view.isToday ? 'Nothing imported yet today.' : 'Nothing imported on this day.'))} />}
             {day && !day.failed && sentOut >= 0.05 && (
               <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
             )}

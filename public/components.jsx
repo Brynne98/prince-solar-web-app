@@ -296,7 +296,9 @@ function SectionTitle({ children, right }) {
 // ([name, kWh, colour]) with their sum in the middle, and each part's kWh beside it.
 // empty: the note for a day with nothing to share out. The ring stays, bare, with the note in its
 // middle, and the rows stay at 0.0, so the card keeps its height across midnight (SOLAR-345, SOLAR-844).
-function SharePie({ parts, word, empty, whole }) {
+// slots: the most rows the card can ever list; fewer rows leave blank rows under them, so the card
+// keeps one height from day to day, with or without Not measured (SOLAR-928).
+function SharePie({ parts, word, empty, whole, slots = 0 }) {
   // whole: [the day total the bar shows, the page's colour]. A day with that total but no
   // readings to split it still shows the total, as one ring with no parts beside it (SOLAR-387).
   // Required: without it the ring's total would be a sum here, not the server's. Loud, not wrong (SOLAR-842).
@@ -329,6 +331,7 @@ function SharePie({ parts, word, empty, whole }) {
           const [a, b] = fmtEnergyParts(v);
           return <div key={l}><span>{l}</span><b style={{ color: c }}>{a}<span className="u">{b}</span></b></div>;
         })}
+        {Array.from({ length: Math.max(0, slots - parts.length) }, (_, i) => <div key={'blank' + i} style={{ visibility: 'hidden' }}><span>{' '}</span><b>0</b></div>)}
       </div>}
     </div>
   );
