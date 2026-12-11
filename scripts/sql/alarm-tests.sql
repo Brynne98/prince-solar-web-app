@@ -290,8 +290,11 @@ begin
   perform public.error_mail_take(t + interval '12 hours 1 minute');
   perform pg_temp.ok('B16 a 6-hourly task, 3 runs in a row: an email opens', (select window_start from private.error_mail_state) is not null);
   -- 3 failed runs for another reason, and one blip beside them: no email for the blip
+  -- B16's take at t + 12 h is on the next day past 07:00 when t is 18:59-23:59 SAST: it left the daily
+  -- summary pending and summary_day on the next day; both back to t's, or the take below returns it
   delete from private.error_notes; delete from private.error_mailed; delete from private.fn_runs;
-  update private.error_mail_state set window_start = null;
+  update private.error_mail_state set window_start = null, pending = null, pending_key = null,
+    summary_day = (t at time zone plants.market_tz())::date;
   insert into private.fn_runs (id, fn, task, started_at, ended_at, status)
   select gen_random_uuid(), 'history', 'temps', t + make_interval(mins => g), t + make_interval(mins => g, secs => 1), 500 from generate_series(0, 2) g;
   insert into private.error_notes (fn, kind, n, blip, in_run, sample, at) values
