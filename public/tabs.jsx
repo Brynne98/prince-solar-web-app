@@ -2214,8 +2214,15 @@ function PlanSection({ acct, onPlans }) {
         action={acct.state === 'past_due' ? null   // every plan change is refused while unpaid
           : running ? <button type="button" className="ghost-btn" onClick={onPlans}>{AT.billing.changePlan}</button>
           : acct.state !== 'active' && !acct.owed_minor && <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>}>
-        {acct.state !== 'past_due' && AT.planStatus(acct) && (!booked || acct.booked) && <div className="plan-meta plan-when">{AT.planStatus(acct)}</div>}
-        {acct.state !== 'none' && acct.state !== 'ended' && <div className="plan-meta">{AT.placesLine(acct)}</div>}
+        {/* "Renews on" is left to Next payment below, said once (SOLAR-949) */}
+        {acct.state !== 'past_due' && AT.planStatus(acct) && (!booked || acct.booked) && !(acct.plan && acct.next_charge_at && !acct.cancel_at) && <div className="plan-meta plan-when">{AT.planStatus(acct)}</div>}
+        {running ? (
+          // the plan's facts, label left and value beside it, as billing pages list them (SOLAR-949)
+          <dl className="eq-rows plan-facts">
+            <div><dt>Plants</dt><dd>{AT.placesLine(acct)}{AT.placesFrom(acct) && <span className="plan-fact-sub">{AT.placesFrom(acct)}</span>}</dd></div>
+            {acct.state === 'active' && <div><dt>Next payment</dt><dd>{AT.nextPayment(acct)}{AT.nextPayment(acct) !== 'None' && acct.card && <span className="plan-fact-sub">{AT.cardLine(acct)}</span>}</dd></div>}
+          </dl>
+        ) : acct.state !== 'none' && acct.state !== 'ended' && <div className="plan-meta">{AT.placesLine(acct)}</div>}
         {acct.state === 'ended' && !AT.planLink.waiting(acct) && acct.history_kept_until && <div className="plan-meta">{AT.payScreen(acct, !!note)?.body}</div>}
         {note && (
           <PlanNote tone={acct.past_due_reason === 'checking' ? 'warn' : 'bad'} acts={note.button && <button type="button" className="save-btn" onClick={() => settlePayment(acct.due_bill?.id)}>{note.button}</button>}>

@@ -176,7 +176,7 @@ test('no plan running: the view decides every row', () => {
 const free = (o = {}) => acct({ plan: null, plan_name: null, interval: null, places: 5, chosen: 3, linked: 3, fit_all_plan: 'family', time_zone: 'Africa/Johannesburg',
   locale: 'en-ZA', currency: 'ZAR', free_until: '2027-06-02T10:00:00Z', may_delete: true, at: '2027-05-20T10:00:00Z', plants: [1, 2, 3].map(i => plant(i, { chosen: true })), ...o });
 const A = () => ctx.AccountText;
-test('free plan: its name and its end', () => eq([A().planTitle(free()), A().planStatus(free())], ['Free plan', 'Free until 2 Jun 2027']));
+test('free plan: its name and its end', () => eq([A().planTitle(free()), A().planStatus(free())], ['Free plant allowance', 'Free until 2 Jun 2027']));
 test('free plan: the end in the account\'s own time zone', () => eq(A().planStatus(free({ free_until: '2027-06-01T22:30:00Z' })), 'Free until 2 Jun 2027'));
 test('free plan with no end: no date', () => eq(A().planStatus(free({ free_until: null })), null));
 test('free plan: Start, not Move', () => eq(prices.map(p => A().planCard(free(), p).button), ['Start Home', 'Start Home', 'Start Family', 'Start Family']));
@@ -195,26 +195,33 @@ test('booking: the pick only when more plants are chosen than it has', () => {
 });
 test('the Live notice: 14 and 2 days, closed apart', () => {
   const n = (d) => A().notices(free({ free_ends_soon: d }))[0];
-  eq([n(14).title, n(14).body, n(14).button], ['Your free plan ends on 2 Jun 2027', 'Readings, alerts and reports stop then. For your plants: Family, R99 a month.', 'See plans']);
+  eq([n(14).title, n(14).body, n(14).button], ['Your free plant allowance ends on 2 Jun 2027', 'Readings, alerts and reports stop then. For your plants: Family, R99 a month.', 'See plans']);
   if (n(14).closable === n(2).closable) throw new Error('one close for both');
   eq(A().notices(free()).length, 0);
 });
 test('the emails before and at the end', () => {
   const m = A().mail({ key: 'free_ends_soon', state: free() });
-  eq([m.subject, m.parts[0].lead], ['Your free plan ends on 2 Jun 2027', 'Readings, alerts and reports stop then. For your plants: Family, R99 a month.']);
+  eq([m.subject, m.parts[0].lead], ['Your free plant allowance ends on 2 Jun 2027', 'Readings, alerts and reports stop then. For your plants: Family, R99 a month.']);
   eq(A().mail({ key: 'free_ends_soon', state: free({ fit_all_plan: null }) }).parts[0].lead, 'Readings, alerts and reports stop then.');
   const e = A().mail({ key: 'free_ended', state: free({ state: 'ended', free_until: null, at: '2027-06-02T11:00:00Z', history_kept_until: '2027-07-02T10:00:00Z',
     plants: [plant(1, { chosen: true, delete_at: '2027-07-02T10:00:00Z' })] }) });
-  eq([e.subject, e.parts[0].lead], ['Your free plan has ended', 'Readings have stopped. History is kept until 2 Jul 2027.']);
+  eq([e.subject, e.parts[0].lead], ['Your free plant allowance has ended', 'Readings have stopped. History is kept until 2 Jul 2027.']);
 });
 test('ended: the free plan named', () => {
   const s = free({ state: 'ended', grant_ended: true, access_ended_at: '2027-06-02T10:00:00Z', plants: [] });
-  eq([A().planStatus(s), A().payScreen(s).title], ['Free plan ended on 2 Jun 2027', 'Your free plan has ended']);
+  eq([A().planStatus(s), A().payScreen(s).title], ['Free plant allowance ended on 2 Jun 2027', 'Your free plant allowance has ended']);
 });
 test('cancelling a paid plan while a longer free one runs', () => {
   const s = free({ plan: 'home', plan_name: 'Home', period_end: '2027-01-02T10:00:00Z', free_after: { until: '2027-06-02T10:00:00Z' }, if_cancelled_delete_at: '2027-07-02T10:00:00Z' });
-  eq(A().cancelDialog(s).steps[1], ['On 2 Jan 2027', 'Home ends. Your free plan goes on until 2 Jun 2027.']);
-  eq(A().bookedChange({ ...s, cancel_at: s.period_end }).text, 'Home ends on 2 Jan 2027. Your free plan goes on until 2 Jun 2027.');
+  eq(A().cancelDialog(s).steps[1], ['On 2 Jan 2027', 'Home ends. You can still monitor up to 3 plants for free, until 2 Jun 2027.']);
+  eq(A().bookedChange({ ...s, cancel_at: s.period_end }).text, 'Home ends on 2 Jan 2027. You can still monitor up to 3 plants for free, until 2 Jun 2027.');
+  eq(A().bookedChange({ ...s, cancel_at: s.period_end, free_after: { until: null } }).text, 'Home ends on 2 Jan 2027. You can still monitor up to 3 plants for free, with no end date.');
+});
+test('Billing: places by where they come from, and the next payment (SOLAR-949)', () => {
+  const s = free({ plan: 'home', plan_name: 'Home', amount_minor: 4900, next_charge_at: '2027-01-02T10:00:00Z' });
+  eq([A().placesFrom(s), A().placesFrom(free()), A().placesFrom({ ...s, places: 2 })], ['2 with Home + 3 free from Prince Solar', null, null]);
+  eq([A().nextPayment(s), A().nextPayment({ ...s, cancel_at: '2027-01-02T10:00:00Z' }), A().nextPayment(free())], ['R49 on 2 Jan 2027', 'None', 'None']);
+  eq(A().nextPayment(free({ booked: { plan: 'home', plan_name: 'Home', interval: 'year', amount_minor: 49000, from: '2027-06-02T10:00:00Z' } })), 'R490 on 2 Jun 2027');
 });
 test('a free tester may delete the account', () => eq(A().deleteBlocked(free()), null));
 
@@ -391,8 +398,8 @@ test('a delete date already passed shows no "kept until" (verify 2 fix 10)', () 
 test('a free plan ended: pay screen and Billing say so, not the free week (verify 2 fix 13)', () => {
   const s = { ...acct(), ...tz, state: 'ended', plan: null, plan_name: null, had_plan: false, grant_ended: true,
     access_ended_at: '2026-12-01T08:00:00Z', plants: [] };
-  eq(ctx.AccountText.payScreen(s).title, 'Your free plan has ended');
-  eq(ctx.AccountText.planStatus(s), 'Free plan ended on 1 Dec 2026');
+  eq(ctx.AccountText.payScreen(s).title, 'Your free plant allowance has ended');
+  eq(ctx.AccountText.planStatus(s), 'Free plant allowance ended on 1 Dec 2026');
 });
 // ---- SOLAR-775: the free week used up only asks for a plan --------------------------------
 const weekOver = (o = {}) => ({ ...acct(), ...tz, state: 'ended', plan: null, plan_name: null, had_plan: false, grant_ended: false,

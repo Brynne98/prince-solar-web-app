@@ -116,7 +116,7 @@ export function planTitle(s: AccountState): string {
   const gift = s.state !== "trialing" && planLink.waiting(s);
   if (gift) return gift.title;
   if (s.state === "trialing") return "Free week";
-  if (s.state === "active") return "Free plan";          // a grant: places with no billing
+  if (s.state === "active") return "Free plant allowance";   // a grant: places with no billing (SOLAR-949)
   return "No plan";
 }
 /** "R49 a month" for a running plan; null when nothing is charged. */
@@ -135,7 +135,7 @@ export function planStatus(s: AccountState): string | null {
       return pastDueNote(s).text;
     case "ended":
       // after the free week nothing says it ended (SOLAR-775): "No plan" is enough
-      return s.access_ended_at && (s.grant_ended || s.had_plan) ? `${s.grant_ended ? "Free plan" : s.last_plan_name} ended on ${day(s, s.access_ended_at)}` : null;
+      return s.access_ended_at && (s.grant_ended || s.had_plan) ? `${s.grant_ended ? "Free plant allowance" : s.last_plan_name} ended on ${day(s, s.access_ended_at)}` : null;
     default: return null;
   }
 }
@@ -200,6 +200,18 @@ export function placesLine(s: AccountState): string {
   });
 }
 
+/** The places given free (grants) beside a paid plan's: its places less the plan's (extra places are never sold). */
+const givenPlaces = (s: AccountState) => Math.max(s.places - (s.prices.find((p) => p.plan === s.plan)?.places ?? 0), 0);
+/** Under placesLine on Billing, when a paid plan and a free allowance add up: "2 with Home + 5 free from Prince Solar" (SOLAR-949). */
+export const placesFrom = (s: AccountState) => s.plan_name && givenPlaces(s) > 0
+  ? `${s.places - givenPlaces(s)} with ${s.plan_name} + ${givenPlaces(s)} free from Prince Solar` : null;
+/** Billing's next payment on a running plan: "R49 on 5 Jan 2027"; "None" when none is coming (SOLAR-949). */
+export function nextPayment(s: AccountState): string {
+  if (s.state === "active" && s.booked) return `${money(s.booked.amount_minor, s.currency, s.locale)} on ${day(s, s.booked.from)}`;
+  if (s.state !== "active" || s.cancel_at || !s.next_charge_at || !s.plan) return "None";
+  return `${money(s.next_amount_minor ?? s.amount_minor ?? 0, s.currency, s.locale)} on ${day(s, s.next_charge_at)}`;
+}
+
 /** Over the places (a plan shrank): nothing is read until the owner picks. */
 export const mustChoose = (s: AccountState) => s.must_choose
   ? { title: `Choose ${plantsWord(s.places)}`, body: `${planTitle(s)} reads ${plantsWord(s.places)}. Nothing is read until you choose.`, button: "Choose plants" }
@@ -230,7 +242,7 @@ function bookedLine(s: AccountState, b: NonNullable<AccountState["booked"]>): st
   const going = s.plants.filter((p) => p.drop_at_period_end);
   return [`${b.plan_name}, ${b.interval === "year" ? "yearly" : "monthly"}, from ${day(s, b.from)}.`, going.length ? dropLine(s, going) : null].filter(Boolean).join(" ");
 }
-const freeGoesOn = (s: AccountState) => `Your free plan goes on${s.free_after?.until ? ` until ${day(s, s.free_after.until)}` : ""}.`;
+const freeGoesOn = (s: AccountState) => `You can still monitor up to ${plantsWord(givenPlaces(s))} for free, ${s.free_after?.until ? `until ${day(s, s.free_after.until)}` : "with no end date"}.`;
 const keptAfterCancel = (s: AccountState) =>
   s.free_after ? freeGoesOn(s) : s.if_cancelled_delete_at && s.cancel_at
     ? `Readings stop then; history is kept ${forms(s.retention_days, { one: "1 day", many: "{n} days" })}.` : "Readings stop then.";
@@ -412,7 +424,7 @@ export const planLink = {
       case "used": return { title: "This link has been used", sub: "It works for one person." };
       case "paid": return { title: no, sub: ["This offer is for new accounts. You're signed in as ", who, "."] };
       case "has_plan": return { title: no, sub: [who, " already has a plan."] };
-      case "has_link": return { title: "You already have a free plan", sub: "Add your plant to start it." };
+      case "has_link": return { title: "You already have a free plant allowance", sub: "Add your plant to start it." };
       case "payment_open": return { title: "A payment is going through", sub: "Open the link again once it's done." };
       case "too_many_tries": return { title: "Too many tries", sub: "Try again in an hour." };
       case "refused": return { title: no, sub: ["This offer can't be added to ", who, "."] };
@@ -604,7 +616,7 @@ const askPlan = (s: AccountState) => `Choose a plan to see ${yourPlants(s)}`;
 export function payScreen(s: AccountState, owedApart = false) {
   const ended = s.state === "ended", over = s.grant_ended || s.had_plan;
   const title = !ended ? null
-    : s.grant_ended ? "Your free plan has ended"
+    : s.grant_ended ? "Your free plant allowance has ended"
     : s.had_plan ? `Your ${s.last_plan_name} plan has ended`
     : askPlan(s);
   if (!title) return null;
@@ -658,7 +670,7 @@ export function notices(s: AccountState): Notice[] {
           closable: `trial:${s.trial_ends_at}` });
   }
   if (s.free_ends_soon) {
-    out.push({ kind: "free_ends_soon", tone: "warn", title: `Your free plan ends on ${day(s, s.free_until)}`, short: `Free plan ends ${day(s, s.free_until)}`,
+    out.push({ kind: "free_ends_soon", tone: "warn", title: `Your free plant allowance ends on ${day(s, s.free_until)}`, short: `Free plants end ${day(s, s.free_until)}`,
       body: freeEnds(s), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
   }
   if (s.state === "active" && s.cancel_at && s.cancel_soon) {
@@ -849,11 +861,11 @@ export function mail(m: MailInput): Mail | null {
         parts: [...(lead ? [{ lead }] : []), { button: { label: billing.seePlans, page: "plans" } }] };
     }
     case "free_ends_soon":
-      return { reminder: true, subject: `Your free plan ends on ${day(s, s.free_until)}`, title: `Your free plan ends on ${day(s, s.free_until)}`,
+      return { reminder: true, subject: `Your free plant allowance ends on ${day(s, s.free_until)}`, title: `Your free plant allowance ends on ${day(s, s.free_until)}`,
         parts: [{ lead: freeEnds(s) }, { button: { label: billing.seePlans, page: "plans" } }] };
     case "free_ended": {
       const until = groups.length > 1 || someOnly(s, groups) ? keptEach(groups) : s.history_kept_until ? `History is kept until ${day(s, s.history_kept_until)}.` : null;
-      return { reminder: true, subject: "Your free plan has ended", title: "Your free plan has ended",
+      return { reminder: true, subject: "Your free plant allowance has ended", title: "Your free plant allowance has ended",
         parts: [{ lead: ["Readings have stopped.", until].filter(Boolean).join(" ") }, { button: { label: billing.seePlans, page: "plans" } }] };
     }
     case "history_delete_soon": {
@@ -1196,7 +1208,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
 }
 
 export const AccountText = {
-  money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, mustChoose, bookedChange,
+  money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, placesFrom, nextPayment, mustChoose, bookedChange,
   cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
   choosePlants, deletingWord, viewPlantsHeading, planNeeded, lockedWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,

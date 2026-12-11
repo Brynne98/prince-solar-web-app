@@ -1340,6 +1340,11 @@
   .plan-price { font: 600 var(--fs-2xl) var(--display); color: var(--money); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .plan-meta { margin-top: var(--sp-md); font-size: var(--fs-md); color: var(--muted); }
   .plan-meta.plan-when { margin-top: var(--sp-3xs); }
+  /* Billing's plan facts (SOLAR-949): one rule above, label column, value beside it, no rules between */
+  .eq-rows.plan-facts { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-sm) var(--sp-xl); margin-top: var(--sp-lg); padding-top: var(--sp-md); border-top: 1px solid var(--line); }
+  .eq-rows.plan-facts > div { display: contents; }
+  .eq-rows.plan-facts dd { text-align: left; }
+  .plan-fact-sub { display: block; margin-top: var(--sp-3xs); color: var(--muted); font-size: var(--fs-sm); }
   .plan-offer-ln { color: var(--offer); }
   /* a scheduled change or a failed payment: a tint, no rule, its buttons right (SOLAR-512) */
   .plan-note { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-md) var(--sp-lg); flex-wrap: wrap;
