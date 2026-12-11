@@ -494,7 +494,7 @@ test('a booked downgrade: the smaller plan is paid, the running plan ends (SOLAR
   eq(T().pastDueNote({ ...s, past_due_reason: 'checking' }).text, "We're still checking your R49 payment for Home. You don't need to do anything.");
 });
 test('delete account while the bank answers: nothing to pay, try again after (council)', () => {
-  eq(T().deleteBlocked(unpaid({ past_due_reason: 'checking' })), { title: "We're checking a payment", text: 'Try again once the check is done.', action: null, to: null });
+  eq(T().deleteBlocked(unpaid({ past_due_reason: 'checking' })), { title: "We're checking a payment", text: 'You can delete your account once the check is done.', action: null, to: null });
   eq(T().deleteBlocked(unpaid({ past_due_reason: 'refused' })).title, 'Pay the overdue payment first');
 });
 test('Live card and bell: built from state, none while the bank answers (SOLAR-644 §5)', () => {

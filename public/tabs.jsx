@@ -7,7 +7,7 @@
 import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepFix, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
@@ -2212,6 +2212,7 @@ function PlanSection({ acct, onPlans }) {
       <PlanCard title={<>{AT.planTitle(acct)}{word && <span className={'conn-status ' + word[0]}>{word[1]}</span>}</>}
         sub={AT.planPrice(acct)}
         action={acct.state === 'past_due' ? null   // every plan change is refused while unpaid
+          : acct.cancel_at ? null     // a cancelled plan changes only after Keep, in its note (SOLAR-949)
           : running ? <button type="button" className="ghost-btn" onClick={onPlans}>{AT.billing.changePlan}</button>
           : acct.state !== 'active' && !acct.owed_minor && <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>}>
         {/* "Renews on" is left to Next payment below, said once (SOLAR-949) */}
@@ -2220,7 +2221,8 @@ function PlanSection({ acct, onPlans }) {
           // the plan's facts, label left and value beside it, as billing pages list them (SOLAR-949)
           <dl className="eq-rows plan-facts">
             <div><dt>Plants</dt><dd>{AT.placesLine(acct)}{AT.placesFrom(acct) && <span className="plan-fact-sub">{AT.placesFrom(acct)}</span>}</dd></div>
-            {acct.state === 'active' && <div><dt>Next payment</dt><dd>{AT.nextPayment(acct)}{AT.nextPayment(acct) !== 'None' && acct.card && <span className="plan-fact-sub">{AT.cardLine(acct)}</span>}</dd></div>}
+            {/* a booked change's note says its date and what it costs: said once (SOLAR-949) */}
+            {acct.state === 'active' && !booked && <div><dt>Next payment</dt><dd>{AT.nextPayment(acct)}{AT.nextPayment(acct) !== 'None' && acct.card && <span className="plan-fact-sub">{AT.cardLine(acct)}</span>}</dd></div>}
           </dl>
         ) : acct.state !== 'none' && acct.state !== 'ended' && <div className="plan-meta">{AT.placesLine(acct)}</div>}
         {acct.state === 'ended' && !AT.planLink.waiting(acct) && acct.history_kept_until && <div className="plan-meta">{AT.payScreen(acct, !!note)?.body}</div>}
@@ -2986,7 +2988,7 @@ function DayField({ id, value, todayStr, earliest, latest, bad, blank, onPick })
     <div className="pick" ref={ref}>
       <button type="button" id={id} disabled={blank} className={'fs-in pick-btn' + (bad ? ' bad' : '')} aria-haspopup="dialog" aria-expanded={open}
               onClick={() => setOpen(o => !o)} {...invalidProps(id, bad, 'dl-err')}>
-        <CalIcon /><span className="pick-val day-face" style={blank ? { visibility: 'hidden' } : undefined}>{dayFace(value, todayStr)}</span>
+        <CalIcon /><span className="pick-val day-face" style={blank ? { visibility: 'hidden' } : undefined}>{dayText(value, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
       </button>
       {open && <CalendarPop date={value} todayStr={todayStr} earliest={earliest} latest={latest} allDays onPick={onPick} onClose={close} />}
     </div>
@@ -3006,8 +3008,13 @@ function DownloadSection({ plants, plantId, ready }) {
   const tz = plants.find(p => p.id === plant).tz;
   const today = plant === plantId ? plantDayNow() : plantDateStr(tz, new Date(serverClock.now()));
   const known = ready && (plant === plantId ? dayKnown() : !!tz && serverClock.known());
-  const [pickFrom, setFrom] = useState(null), [pickTo, setTo] = useState(null); // null: the last week
-  const from = pickFrom ?? shiftDate(pickTo ?? today, -6), to = pickTo ?? today;
+  // one Dates list (SOLAR-950): a range back from today, or Custom with its From and To;
+  // 12 months, not all history: a file holds a year at most (api_export)
+  const [range, setRange] = useState('7');
+  const [pickFrom, setFrom] = useState(null), [pickTo, setTo] = useState(null); // Custom: null is the last week
+  const back = { 7: 6, 30: 29, 365: 364 }[range];
+  const from = range === 'year' ? today.slice(0, 4) + '-01-01' : back != null ? shiftDate(today, -back) : pickFrom ?? shiftDate(pickTo ?? today, -6);
+  const to = range === 'custom' ? pickTo ?? today : today;
   const [bad, setBad] = useState(null);
   const [busy, setBusy] = useState(false);
   const days = (a, b) => Math.round((+new Date(b) - +new Date(a)) / 86400000);
@@ -3027,7 +3034,7 @@ function DownloadSection({ plants, plantId, ready }) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       // no resolution: which rows are minutes is the server's, not a guess from the dates (SOLAR-794)
-      window.track('data_download_done', { days: days(from, to) + 1 });
+      window.track('data_download_done', { days: days(from, to) + 1, range });
     } catch (ex) {
       toast('Couldn’t download. Try again.', { error: true });
     } finally {
@@ -3035,8 +3042,8 @@ function DownloadSection({ plants, plantId, ready }) {
     }
   };
 
-  // Plant on its own row, From and To under it, Download bottom right; on a phone they stack. The two calendars keep the
-  // range in order and a year at most; a day with no readings is still a fine end.
+  // Plant and Dates side by side, Custom's From and To under them, side by side on a phone too; Download
+  // bottom right. The two calendars keep the range in order and a year at most; a day with no readings is still a fine end.
   const field = (id, text, value, set, earliest, latest) => (
     <div className="dl-field">
       <label htmlFor={id} className="conn-meta">{text}</label>
@@ -3049,7 +3056,7 @@ function DownloadSection({ plants, plantId, ready }) {
     <SettingsSection id="download" title="Your data" note="A CSV file of your plant's readings.">
       <div className="dl-row">
         {plants.length > 1 && (
-          <div className="dl-field dl-plant">
+          <div className="dl-field">
             <label htmlFor="dl-plant" className="conn-meta">Plant</label>
             {/* which plant is on screen comes with api_me: until then the picker shimmers */}
             {!ready ? <Skeleton className="fs-in" w="" h={41} r={9} />
@@ -3057,8 +3064,17 @@ function DownloadSection({ plants, plantId, ready }) {
                           options={plants.map(p => ({ value: p.id, label: plantLabel(p) }))} />}
           </div>
         )}
-        {field('dl-from', 'From', from, setFrom, shiftDate(to, -365), to)}
-        {field('dl-to', 'To', to, setTo, from, yearTo < today ? yearTo : today)}
+        <div className={'dl-field' + (plants.length > 1 ? '' : ' dl-plant')}>
+          <label htmlFor="dl-range" className="conn-meta">Dates</label>
+          <PickMenu id="dl-range" label="Dates" value={range} onPick={(v) => { setRange(v); setBad(null); }}
+                    options={[['7', 'Last 7 days'], ['30', 'Last 30 days'], ['year', 'This year'], ['365', 'Last 12 months'], ['custom', 'Custom']].map(([value, label]) => ({ value, label }))} />
+        </div>
+        {range === 'custom' && (
+          <div className="dl-pair">
+            {field('dl-from', 'From', from, setFrom, shiftDate(to, -365), to)}
+            {field('dl-to', 'To', to, setTo, from, yearTo < today ? yearTo : today)}
+          </div>
+        )}
       </div>
       {bad && <p className="sset-err" id="dl-err" role="alert">{bad}</p>}
       <div className="conn-form-actions">
@@ -3124,15 +3140,19 @@ function DeleteAccountRow({ email, acct, onBilling }) {
       // still blocked on the fresh state: the pop-up says why and where to go
       if (r.blocked) return setConfirming(true);
       // a running plan links to where it is cancelled (SOLAR-361)
-      const toCancel = r.cancel && { label: 'Go to cancel plan', onClick: () => onBilling('cancel') };
+      const toCancel = r.cancel && { label: 'Go to Billing', onClick: () => onBilling('cancel') };
       toast(r.text, { error: true, ...(toCancel && { action: toCancel }) });
     }
   };
+  // its own last section (SOLAR-950). Blocked: why, up front, with where to go, or nothing to
+  // press while only waiting; no Delete to find out (was a pop-up on Delete, SOLAR-292)
+  const go = why?.action && <button type="button" className="ghost-btn" onClick={() => onBilling(why.to === 'cancel' ? 'cancel' : undefined)}>{why.action}</button>;
   return (
-    <SettingRow id="settings-delete" label="Delete account" note="Deletes your logins, settings and email choices."
-      action={<BusyButton className="danger-btn" onClick={() => setConfirming(c => !c)} busy={busy} busyText="Deleting…" disabled={confirming && !blocked}>Delete</BusyButton>}>
-      {/* Tapping Delete on a blocked account shows why, in place of the confirm (SOLAR-274) */}
-      {/* a plan to cancel or a payment to settle first: said in a pop-up when Delete is pressed (SOLAR-292) */}
+    <SettingsSection id="delete" title="Delete account">
+    <SettingRow id="settings-delete" label={blocked ? why.title : 'Deletes your logins, settings and history for plants only you use.'}
+      note={blocked ? why.text : 'This can’t be undone.'}
+      action={blocked ? go : <BusyButton className="danger-btn" onClick={() => setConfirming(c => !c)} busy={busy} busyText="Deleting…" disabled={confirming}>Delete</BusyButton>}>
+      {/* a refused delete that is still blocked on a fresh read: why, in a pop-up (SOLAR-274) */}
       {blocked && confirming && (
         <ConfirmCard modal danger={false} label={why.title} title={why.title} text={why.text}
           cancelLabel="Close" action={why.action}
@@ -3140,7 +3160,7 @@ function DeleteAccountRow({ email, acct, onBilling }) {
           onCancel={() => setConfirming(false)} />
       )}
       {!blocked && confirming && (
-        <ConfirmCard modal title={<>Delete <b>{email || 'this account'}</b>?</>} text="Your plants’ history goes too, unless another account shares them. It cannot be undone."
+        <ConfirmCard modal title={<>Delete <b>{email || 'this account'}</b>?</>} text="Shared plants keep their history."
           action="Delete account" onConfirm={del} onCancel={close}>
           <div className="conn-form link-form">
             <div className="field link-last">
@@ -3153,6 +3173,7 @@ function DeleteAccountRow({ email, acct, onBilling }) {
         </ConfirmCard>
       )}
     </SettingRow>
+    </SettingsSection>
   );
 }
 
@@ -3325,7 +3346,7 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
             {NOTIF_CHANNELS.map(ch => <span key={ch.id} className="notif-col">{ch.label}</span>)}
           </div>
           <div className="notif-row">
-            <span className="toggle-text"><span className="toggle-label">All</span></span>
+            <span className="toggle-text"><span className="toggle-label">All alerts and reports</span></span>
             {NOTIF_CHANNELS.map(ch => setCell(ch, NOTIF_GROUPS.flatMap(g => g.rows.map(([k]) => k)), 'All'))}
           </div>
           {NOTIF_GROUPS.map(g => (
@@ -3472,8 +3493,8 @@ function AccountPage({ user, acct, plants, plantId, ready, onBilling }) {
           <SettingRow hidden label="Change password" note="Signs out your other devices." action={<Skeleton w={112} h={34} r={9} />} />
         )}
         <SettingRow label="Sign out" note="On this device." action={<SignOutButton className="ghost-btn" />} />
-        <DeleteAccountRow email={email} acct={acct} onBilling={onBilling} />
       </SettingsSection>
+      <DeleteAccountRow email={email} acct={acct} onBilling={onBilling} />
       <div className="app-version mono">
         {window.APP_VERSION} · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy</a>
       </div>

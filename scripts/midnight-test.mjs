@@ -351,7 +351,8 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     const plants = [{ id: 900001, name: 'A', tz: 'Africa/Johannesburg' }, { id: 7, name: 'B', tz: 'Australia/Perth' }];
     let ready = false;
     const ui = mount(app.DownloadSection, () => ({ plants, plantId: 900001, ready }));
-    // a field is { label, DayField } in its own box
+    // Custom shows From and To (SOLAR-950); a field is { label, DayField } in its own box
+    find(ui.first(), e => e.props.id === 'dl-range' && e.props.onPick).props.onPick('custom');
     const read = (el) => ['dl-from', 'dl-to'].map(id => { const f = find(el, e => e.props.id === id && 'todayStr' in e.props).props; return f.blank ? 'blank' : f.value; });
     eq('Your data while loading: blank', read(ui.first()), ['blank', 'blank']);
     ready = true;
@@ -367,7 +368,8 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     const PERTH = JHB - 6 * HOUR, d = await device({ midnight: JHB, lead: -20 * MIN, start: -6 * HOUR - 2 * MIN });
     const ui = mount(d.app.DownloadSection, () => ({ plants: [{ id: 900001, name: 'A', tz: 'Africa/Johannesburg' }, { id: 7, name: 'B', tz: 'Australia/Perth' }], plantId: 900001, ready: true }));
     const to = (el) => find(el, e => e.props.id === 'dl-to' && 'todayStr' in e.props).props.value;
-    ui.draw(); find(ui.first(), e => e.props.id === 'dl-plant' && e.props.onPick).props.onPick(7);
+    ui.draw(); find(ui.first(), e => e.props.id === 'dl-range' && e.props.onPick).props.onPick('custom');
+    find(ui.first(), e => e.props.id === 'dl-plant' && e.props.onPick).props.onPick(7);
     const a = to(ui.draw()); await d.advance(3 * MIN); ticks.forEach(f => f());
     eq('Your data over the picked plant\'s midnight', [a, to(ui.draw())], ['2026-12-02', '2026-12-03']);
     globalThis.setInterval = () => 0;

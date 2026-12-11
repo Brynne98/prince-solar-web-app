@@ -310,20 +310,20 @@ export const cancelDialog = (s: AccountState) => ({
 });
 
 const cancelFirst = (s: AccountState) => ({ title: "Cancel your plan first",
-  text: `Your ${s.plan_name} plan is still running. Cancel it in Billing, then you can delete your account.`, action: "Go to cancel plan", to: "cancel" as const });
+  text: `Your ${s.plan_name} plan is still running. Cancel it in Billing, then you can delete your account.`, action: "Go to Billing", to: "cancel" as const });
 /** Delete account refused (may_delete false): why, and where to go. to: where the button
  *  leads, never a section the page does not show; null: Close only. */
 export function deleteBlocked(s: AccountState): { title: string; text: string; action: string | null; to: "billing" | "cancel" | null } | null {
   if (s.may_delete) return null;
   if (s.dispute_open) return { title: "A payment is in dispute", text: "You can delete your account once it's settled.", action: null, to: null };
   // the bank is still answering a renewal: nothing to pay, and a paid one may leave a running plan
-  if (s.state === "past_due" && s.past_due_reason === "checking") return { title: "We're checking a payment", text: "Try again once the check is done.", action: null, to: null };
+  if (s.state === "past_due" && s.past_due_reason === "checking") return { title: "We're checking a payment", text: "You can delete your account once the check is done.", action: null, to: null };
   if (s.state === "past_due" && s.may_cancel_unpaid) return cancelFirst(s);
   if (s.state === "past_due") return { title: "Pay the overdue payment first", text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
   if (s.owed_minor > 0) return { title: `${money(s.owed_minor, s.currency, s.locale)} is owed`, text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
-  if (s.charge_open) return { title: "A payment is going through", text: "Try again once it's done.", action: null, to: null };
+  if (s.charge_open) return { title: "A payment is going through", text: "You can delete your account once it's done.", action: null, to: null };
   if (s.plan_name) return cancelFirst(s);
-  return { title: "A payment is going through", text: "Try again once it's done.", action: null, to: null };
+  return { title: "A payment is going through", text: "You can delete your account once it's done.", action: null, to: null };
 }
 
 // ------------------------------------------------------------------ Plans pop-up
@@ -670,7 +670,7 @@ export function notices(s: AccountState): Notice[] {
           closable: `trial:${s.trial_ends_at}` });
   }
   if (s.free_ends_soon) {
-    out.push({ kind: "free_ends_soon", tone: "warn", title: `Your free plant allowance ends on ${day(s, s.free_until)}`, short: `Free plants end ${day(s, s.free_until)}`,
+    out.push({ kind: "free_ends_soon", tone: "warn", title: `Your free plant allowance ends on ${day(s, s.free_until)}`, short: `Free plant allowance ends ${day(s, s.free_until)}`,
       body: freeEnds(s), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
   }
   if (s.state === "active" && s.cancel_at && s.cancel_soon) {

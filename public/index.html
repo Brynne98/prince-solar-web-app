@@ -1327,9 +1327,12 @@
   .dl-plant { grid-column: 1 / -1; }
   .dl-field { display: flex; flex-direction: column; gap: var(--sp-xs); min-width: 0; }
   .dl-field .cal-pop { max-width: calc(100vw - 32px); }
+  .dl-pair { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-lg); }   /* Custom's From and To, side by side at every width (SOLAR-950) */
   @media (max-width: 600px) {
     .dl-row { grid-template-columns: minmax(0, 1fr); }
     .dl-field .cal-pop { width: 100%; }   /* the field's width: inside the card */
+    .dl-pair { position: relative; gap: var(--sp-md); }
+    .dl-pair .pick { position: static; }   /* the calendar under both fields, the pair's width */
   }
   .dl-row + .sset-err { margin-top: var(--sp-sm); }
   /* Account: Delete is off while a paid plan runs, with this note under it */
