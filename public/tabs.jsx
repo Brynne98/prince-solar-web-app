@@ -1443,9 +1443,9 @@ function InvertersSkeleton({ shape = shapeOf(null) }) {
 // Equipment's list after a failed ask (SOLAR-827): the plant's last list stays; with none yet for
 // this plant, false (the tab says it couldn't load)
 export const listAfterFail = (cur, p) => cur && cur.p === p && cur.l ? cur : { p, l: false };
-// y: yesterday's last, kept on screen until today's first comes in (SOLAR-946)
+// y: yesterday's last, kept on screen until today's first comes in (SOLAR-946); never "hot" today
 function invTemps(rows, y) {
-  return Object.fromEntries((rows || []).filter(r => r.temp).map(r => [r.sn, y ? { ...r.temp, y } : r.temp]));
+  return Object.fromEntries((rows || []).filter(r => r.temp).map(r => [r.sn, y ? { ...r.temp, y, hot: null } : r.temp]));
 }
 const tempAt = (t) => 'at ' + HM(t.at) + (t.y ? ' yesterday' : '');
 
@@ -1971,7 +1971,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
     fetchInverterHistory(day, refreshKey).then(r => {
       if (!alive) return;
       setHist({ day, rows: r.inverters });
-      if (!r.inverters.some(x => x.temp)) fetchInverterHistory(shiftDate(day, -1)).then(y => { if (alive) setPrev({ day, rows: y.inverters }); }).catch(() => {});
+      if (!r.inverters.some(x => x.temp)) fetchInverterHistory(shiftDate(day, -1), refreshKey).then(y => { if (alive) setPrev({ day, rows: y.inverters }); }).catch(() => {});
     }).catch(() => {});
     fetchGridToday(refreshKey).then(r => { if (alive) setGridDay(r); }).catch(() => {});
     return () => { alive = false; };
@@ -1981,7 +1981,9 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const pickView = (v) => { setView(v); try { localStorage.setItem('synsynk.eqView', v); } catch (e) {} };
 
   const gridDay = gridGot && gridGot.day === plantDayNow() ? gridGot : null;
-  const prev = prevGot && prevGot.day === plantDayNow() ? prevGot.rows : null;
+  // just past midnight the answer on screen is yesterday's: its last temperature holds while today's is asked
+  const prev = prevGot && prevGot.day === plantDayNow() ? prevGot.rows
+    : histGot && histGot.day === shiftDate(plantDayNow(), -1) ? histGot.rows : null;
   const temps = React.useMemo(() => hist && hist.some(r => r.temp) ? invTemps(hist) : invTemps(prev, true), [hist, prev]);
   const mine = list && list.p === window.CURRENT_PLANT ? list.l : null;
   const snap = React.useMemo(() => !mine ? null : withInverters(plant, mine), [plant, mine]);
