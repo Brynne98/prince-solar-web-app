@@ -56,6 +56,7 @@ async function race(change, what) {
       select 'pid=' || pg_backend_pid(); select 1 from plants.plants where id = ${P} for key share; commit; select 'built=1';`);
     const pid = await said(s2, 'pid');
     for (let i = 0; i < 100 && must(`select count(*) from pg_locks where pid = ${pid} and not granted`, 'wait') === '0'; i++) await new Promise((r) => setTimeout(r, 20));
+    check(must(`select count(*) from pg_locks where pid = ${pid} and not granted`, 'wait') !== '0', `${what}: the build waits for the plant row`);
     s1.end(`${change}; commit; select 'changed=1';`);
     s2.end('');
     await Promise.all([s1.done, s2.done]);
@@ -77,6 +78,7 @@ async function lastWrite() {
     s1.send(`select 'pid=' || pg_backend_pid(); update public.plant_config set has_grid = not coalesce(has_grid, true) where plant_id = ${P}; select 'changed=1';`);
     const pid = await said(s1, 'pid');
     for (let i = 0; i < 100 && must(`select count(*) from pg_locks where pid = ${pid} and not granted`, 'wait') === '0'; i++) await new Promise((r) => setTimeout(r, 10));
+    check(must(`select count(*) from pg_locks where pid = ${pid} and not granted`, 'wait') !== '0', 'build writing: the change waits for the row');
     s2.end('commit;');
     s1.end('');
     await Promise.all([s1.done, s2.done]);
