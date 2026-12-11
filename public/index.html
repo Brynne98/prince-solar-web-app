@@ -1164,6 +1164,9 @@
   .notif-lows .pick { width: 8.5rem; }
   .notif-lows .pick-menu { left: auto; width: 10.5rem; }
   .notif-lows.off .conn-row { opacity: 0.5; }
+  /* names and one-line notes level with their control, even when a name wraps */
+  .settings-page :is(.notif-lows, #settings-popups) .conn-row:not(.notif-stack) { align-items: center; }
+  .settings-page :is(.notif-lows, #settings-popups) .conn-row:not(.notif-stack) .conn-actions { align-self: center; }
   .notif-off-note { margin: var(--sp-2xs) 0 0; font-size: var(--fs-sm); color: var(--dim); }
   .notif-fine { display: block; margin-top: var(--sp-2xs); }
   /* Tariff, Plant and Battery: the login rows' layout (name and hint left, control right).
@@ -2025,7 +2028,8 @@
   /* PickMenu and DayField: a field that opens our own menu or calendar */
   .pick { position: relative; }
   .pick-btn { width: 100%; gap: var(--sp-sm); color: var(--text); font: 400 var(--fs-md) var(--display); text-align: left; cursor: pointer; }
-  .pick-btn:hover, .pick-btn[aria-expanded="true"] { border-color: var(--focus); }
+  .pick-btn:not(:disabled):hover, .pick-btn[aria-expanded="true"] { border-color: var(--focus); }
+  .pick-btn:disabled { cursor: default; color: var(--dim); }
   .pick-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .pick-btn .ico { width: var(--icon-sm); height: var(--icon-sm); margin-left: auto; color: var(--muted); flex: none; }
   .pick-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

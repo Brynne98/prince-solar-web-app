@@ -228,7 +228,7 @@ export function PickMenu({ id, label, value, options, onPick, disabled }) {
   const cur = options.find(o => o.value === value);
   return (
     <div className="pick" ref={ref}>
-      <button type="button" id={id} className="fs-in pick-btn" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(o => !o)}>
+      <button type="button" id={id} className="fs-in pick-btn" aria-label={label + ': ' + (cur ? cur.label : '')} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(o => !o)}>
         <span className="pick-val">{cur ? cur.label : ''}</span><Icon id="chevron" />
       </button>
       {open && !disabled && (

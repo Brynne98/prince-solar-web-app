@@ -3240,11 +3240,15 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
   const tries = React.useRef({});
   // Pop-ups on this browser (SOLAR-244)
   const [push, setPush] = useState(null); // on | off | blocked | ios | none | asking | stopping
+  // a retry starts clean; answers to an older load are dropped
+  const loads = React.useRef(0);
   const load = () => {
+    const n = ++loads.current;
     setFailed(false);
     setPrefs({});
     saved.current = {};
-    NOTIF_CHANNELS.forEach(ch => ch.fetch(userId).then(p => setPrefs(s => ({ ...s, [ch.id]: p }))).catch(() => setFailed(true)));
+    NOTIF_CHANNELS.forEach(ch => ch.fetch(userId).then(p => { if (loads.current === n) setPrefs(s => ({ ...s, [ch.id]: p })); })
+      .catch(() => { if (loads.current === n) setFailed(true); }));
   };
   useEffect(() => { if (userId) load(); }, [userId]);
   useEffect(() => { pushState().then(setPush).catch(() => setPush('off')); }, []);
@@ -3310,7 +3314,7 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
   // under Battery, indented: a level per plant under one "Low battery" line; one plant needs no
   // name. Battery off: the levels stay, dimmed, with how to get them back.
   const battOff = ready('battery') && !isOn('battery');
-  const pick = (p, label) => <PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS}
+  const pick = (p) => <PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS}
                                        disabled={battOff} onPick={(v) => pickLow(p, v)} />;
   const lowRows = battPlants.length > 0 && (
     <div className={'notif-lows' + (battOff ? ' off' : '')}>
