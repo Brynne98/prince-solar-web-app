@@ -387,7 +387,7 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, order }) {
   const at = i => order ? (order.indexOf(i.sn) + 1 || order.length + 1) : 0;
   const shown = (invs || []).filter(i => i.points && i.points.some(p => has(i, p))).sort((x, y) => at(x) - at(y));
   // a plant of one inverter needs no name on its lines
-  const many = order ? order.length > 1 : shown.length > 1;
+  const many = Math.max(order ? order.length : 0, shown.length) > 1;
   const nInv = shown.length;
 
   // the axis is always the whole day; today draws up to the last bucket with data
