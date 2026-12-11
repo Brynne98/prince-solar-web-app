@@ -91,6 +91,7 @@ await test('a past day is asked once and kept until its rev changes', async () =
     eq([asks.length, a === b], [1, true]);
     eq(a.points[1], { t: 5, pv: 1200, load: 800, batt: -300, grid: 0, soc: 55, est: true }); // sent + = charging, drawn - (SOLAR-821)
     eq([a.points[0].pv, a.points[0].est, ctx.dayPeak(a, 'pv'), a.split], [null, false, { t: 7, pv: 1500 }, { total: { solar: 1.5 } }]);
+    eq(ctx.dayPeak({ peak: { pv: { w: 1500, time: null } } }, 'pv'), null); // a day past the minute rows: no time, no peak (SOLAR-931)
     await ctx.fetchDay('2026-11-29', 'r1', 0);
     eq(asks.length, 1);
     await ctx.fetchDay('2026-11-28', 'r1', 0);

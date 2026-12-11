@@ -955,7 +955,8 @@ function periodTrend(pf, period, key, word, invert) {
 
 // Solar, Home and Grid while their first answer is on its way: six tiles, the day's chart, the
 // last 30 days' bars and where the day went. Solar's PANELS is left out: a plant may report no
-// strings at all, and the card sits below the fold anyway.
+// strings at all, and the card sits below the fold anyway. Solar's and Home's TODAY holds two
+// lines on a phone, where "Peak 5.42 kW at 12:30" wraps.
 const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
 function EnergySkeleton({ tab }) {
   const word = tab.toUpperCase(), grid = tab === 'grid';
@@ -964,7 +965,7 @@ function EnergySkeleton({ tab }) {
       {grid && <TileSwitchRow />}
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map(l => <StatTile key={l} label={l} loading sub={NBSP} />)}
+          .map((l, i) => <StatTile key={l} label={l} loading sub={i === 1 && !grid ? <span className="sub-hold-2">{NBSP}</span> : NBSP} />)}
       </div>
       {/* the day card's id, so its title row is styled as the loaded one's; the peak's blank line
           on all three, as the loaded title always holds one (SOLAR-919) */}
