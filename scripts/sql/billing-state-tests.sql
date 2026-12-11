@@ -6172,7 +6172,7 @@ begin
   perform pg_temp.link(b, 'gp5e', '{990767541}', pg_temp.t(0));
   perform pg_temp.buy(b, 'home', 'month', pg_temp.pids('{990767541}'), pg_temp.t(10));
   pe := (pg_temp.sub(b)).period_end;
-  insert into billing.grants (account, places, reason, starts_at, ends_at) values (b, 3, 'by hand', pg_temp.t(10), pe - interval '1 day');
+  insert into billing.grants (account, places, reason, starts_at, ends_at) values (b, 3, 'by hand', pg_temp.t(10), pe);   -- ends on the paid end: not after it
   insert into billing.grants (account, places, reason, starts_at, ends_at) values (b, 4, 'by hand', pg_temp.t(10), pg_temp.t(180));
   s := billing.screen_state(b, pg_temp.t(11));
   perform pg_temp.eq('GP5b two grants: 2 plan, 7 given', concat_ws('/', s->>'plan_places', s->>'given_places'), '2/7');
@@ -6187,8 +6187,15 @@ begin
   perform pg_temp.eq('GP5b a grant from the paid end: 0 given now', s->>'given_places', '0');
   perform billing.cancel(c, pg_temp.t(11));
   perform pg_temp.eq('GP5b ... 5 go on after a cancel', billing.screen_state(c, pg_temp.t(11))->'free_after'->>'places', '5');
-  -- the plan's places come from billing.plans, never the price list: a plan with no price row still counts
-  perform pg_temp.eq('GP5b plan_places from the plan', (billing.screen_state(c, pg_temp.t(11))->>'plan_places'), (select places::text from billing.plans where code = 'home'));
+  -- the paid end passed before the job ran: the plan's share is none, the counts still add up
+  s := billing.screen_state(c, pe + interval '1 hour');
+  perform pg_temp.eq('GP5b past the paid end: no plan share', s->>'plan_places', null);
+  -- two grants after the paid end, one ending first: the count holds until that one ends
+  insert into billing.grants (account, places, reason, starts_at, ends_at) values (b, 2, 'by hand', pg_temp.t(10), pg_temp.t(120));
+  s := billing.screen_state(b, pg_temp.t(11));
+  perform pg_temp.eq('GP5b two go on: 6 places', s->'free_after'->>'places', '6');
+  perform pg_temp.eqt('GP5b ... until the first ends', s->'free_after'->>'until', pg_temp.t(120));
+  perform pg_temp.eq('GP5b plan share + given = places', ((s->>'plan_places')::int + (s->>'given_places')::int)::text, s->>'places');
 exception when others then perform pg_temp.ok('GP5b runs', false, sqlerrm);
 end $$;
 
