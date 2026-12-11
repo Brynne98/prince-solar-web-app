@@ -1593,7 +1593,7 @@ function EquipmentSimple({ st, now, today, hist, gridDay }) {
   // the band is the server's minutes, as on the Grid tab (SOLAR-421, G2)
   const outages = (gridDay && gridDay.offRuns) || [];
   const offMin = gridOffMinutes(gridDay) || 0;
-  const gridState = st.allQuiet ? QUIET : a.gridPresent == null ? ['stale', 'Not known']
+  const gridState = st.ps.none ? NONE : st.allQuiet ? QUIET : a.gridPresent == null ? ['stale', 'Not known']
     : a.gridPresent ? ['ok', 'On'] : ['warn', 'Off'];
   const vVals = gb.map(b => [b.i * 5, b.v]);
   return (
