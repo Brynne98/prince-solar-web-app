@@ -222,9 +222,10 @@ function LegendChip({ color, label, value, active, onClick }) {
 
 // ---- Skeleton ---------------------------------------------------------------
 // A shimmering block standing in for content that hasn't arrived, so the page keeps its
-// shape instead of collapsing to a spinner. `as` for a span inside a line of text.
-function Skeleton({ w = '100%', h = 14, r = 7, style = {}, className = '', as: Tag = 'div' }) {
-  return <Tag className={'skel ' + className} style={{ width: w, height: h, borderRadius: r, ...style }} />;
+// shape instead of collapsing to a spinner. `as` for a span inside a line of text; `children`,
+// hidden, for a block sized and wrapped by typical words.
+function Skeleton({ w = '100%', h = 14, r = 7, style = {}, className = '', as: Tag = 'div', children }) {
+  return <Tag className={'skel ' + className} style={{ width: w, height: h, borderRadius: r, ...(children != null && { color: 'transparent' }), ...style }}>{children}</Tag>;
 }
 
 // A line of text still on its way, inline in the line's place. max: the widest it gets.

@@ -1391,7 +1391,7 @@ function InvertersSkeleton({ shape = shapeOf(null) }) {
   // the loaded cards' own table, real row names and shimmering cells, so rows wrap as theirs do on a phone
   const invs = Array.from({ length: n }, (_, i) => ({ sn: i + 1 }));
   // a second line holds typical words, hidden under the shimmer, so it wraps where the real one does
-  const cell = { v: <Skeleton w={56} h="1em" r={6} /> }, subCell = (t) => ({ ...cell, sub: <span className="skel" style={{ color: 'transparent' }}>{t}</span> });
+  const cell = { v: <Skeleton w={56} h="1em" r={6} /> }, subCell = (t) => ({ ...cell, sub: <Skeleton as="span" w="auto" h="auto" r={6}>{t}</Skeleton> });
   const table = (spec) => <EqTable invs={invs} st={{ old: [], name: invName }} rows={spec.map(([label, c]) => [label, invs.map(() => c)])} />;
   // the folded rows' line, as the loaded cards draw it
   const more = <details className="eq-more"><summary>More detail<Icon id="chevron" /></summary></details>;
