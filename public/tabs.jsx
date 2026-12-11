@@ -1766,7 +1766,7 @@ function EqBatteryCard({ st, snap, now }) {
   const eb = snap.eqBattery || {};
   const modules = eb.modules || 0, packs = eb.packs || 0;
   const packLine = (soc, volt, t) => [soc != null ? soc + '%' : '—', volt != null ? volt.toFixed(1) + ' V' : '—', t != null ? t + ' °C' : '—'].join(' · ');
-  const packInvs = (eb.packSns || []).map(sn => snap.inverters.find(i => i.sn === sn)).filter(Boolean);
+  const packInvs = snap.inverters.filter(i => (eb.packSns || []).includes(i.sn)); // in the page's order (SOLAR-938)
   // the big % is the first bank's: with one inverter's two banks it says so and gives the other
   const bank2 = packInvs.length === 1 && packInvs[0].bank2;
   packInvs.forEach((inv, k, all) => {

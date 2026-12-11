@@ -242,14 +242,15 @@ function withInverters(snap, got) {
     .map(i => from == null || (i.readAt != null && i.readAt >= from) ? i
       : { ...i, pvToday: null, loadToday: null, gridFromToday: null, gridToToday: null, chgToday: null, dischgToday: null,
           strings: i.strings.map(x => ({ ...x, today: null })) });
-  // with every inverter's parallel role known (model M1, S2, S3), main first: Inverter 1 is the main (SOLAR-938)
-  if (invs.every(i => /^[MS]\d$/.test(i.model))) invs.sort((x, y) => x.model[1] - y.model[1]);
   // battery volts: the mean of the inverters that read one (SOLAR-788)
   const withVolts = invs.filter((x) => Number(x.battVolt) > 0);
   const sum = (f) => invs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
   const gf = invs.find((x) => x.gridFreq > 0);
   const r1 = (v) => Math.round(v * 10) / 10; // 1-decimal (kills float-sum artifacts like 18.29999)
-  return { ...snap, inverters: invs, eqBattery: (got && got.battery) || null, aggregate: { ...snap.aggregate,
+  // shown main first when every inverter's parallel role is known (model M1, S2, S3, as invRole names them):
+  // Inverter 1 is the main (SOLAR-938); the figures above keep the server's order
+  const shown = invs.every(i => /^(M1|S[2-4])$/.test(i.model)) ? [...invs].sort((x, y) => x.model[1] - y.model[1]) : invs;
+  return { ...snap, inverters: shown, eqBattery: (got && got.battery) || null, aggregate: { ...snap.aggregate,
     battVoltage: withVolts.length ? r1(withVolts.reduce((a, x) => a + Number(x.battVolt), 0) / withVolts.length) : 0,
     battCurrent: r1(sum((x) => x.battCurrent)),
     gridFreq: gf ? gf.gridFreq : (invs[0] ? invs[0].gridFreq : 0),
