@@ -44,10 +44,16 @@ begin
              -- statement timeouts: mailed by the capacity:slow check (SOLAR-870), in the summary too (what
              -- failed because of one is not noted again: errors.ts isStatementTimeout)
              and e.kind <> 'statement_timeout'
+             -- a network blip (SOLAR-711): only when it repeats, judged once per function, kind and source
+             and (not e.blip or (e.fn, e.kind, e.in_run) in (
+                   select b.fn, b.kind, b.in_run from private.error_notes b
+                    where b.blip and b.at > coalesce(s.window_start, p_at) - interval '1 hour' and b.at <= p_at
+                    group by b.fn, b.kind, b.in_run
+                   having private.error_blip_repeats(b.fn, b.kind, b.in_run, coalesce(s.window_start, p_at) - interval '1 hour', p_at)))
              and not exists (select 1 from private.error_mailed m where m.fn = e.fn and m.kind = e.kind
                                and m.mailed_at > p_at - interval '24 hours')
            group by e.fn, e.kind
-          having sum(e.n) >= 3 or bool_or(e.crashed)) x;
+          having sum(e.n) >= 3 or bool_or(e.crashed) or bool_or(e.blip)) x;
 
   if due is null and s.window_start is not null then
     update private.error_mail_state set window_start = null where id;
