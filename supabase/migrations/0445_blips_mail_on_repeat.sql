@@ -33,8 +33,10 @@ AS $function$
 $function$;
 
 -- A network blip of p_fn's repeats between p_from and p_to (SOLAR-711):
--- - noted by a background run (p_in_run): 3 runs in a row of one task and shard of p_fn failed
---   (private.fn_runs; a thrown run is a 500 there)
+-- - noted by a background run (p_in_run): the blip noted in 3 runs in a row of one task and shard of
+--   p_fn (private.fn_runs), the last of them after p_from. A run "has" a note written while it ran or
+--   just after (notes are sent as it ends), whatever the run answered: a caught blip answers 200.
+--   Looks back a day, so a job that runs every few hours repeats too.
 -- - noted by a request: the blip in 3 or more minutes within 10 minutes of each other
 CREATE OR REPLACE FUNCTION private.error_blip_repeats(p_fn text, p_kind text, p_in_run boolean, p_from timestamp with time zone, p_to timestamp with time zone)
  RETURNS boolean
@@ -45,11 +47,16 @@ AS $function$
   select case
     when p_in_run then
       exists (select 1
-                from (select count(*) over w runs, count(*) filter (where r.status >= 400) over w fails
-                        from private.fn_runs r
-                       where r.fn = p_fn and r.ended_at is not null and r.started_at > p_from and r.started_at <= p_to
-                      window w as (partition by r.task, r.shard order by r.started_at rows between 2 preceding and current row)) x
-               where x.runs = 3 and x.fails = 3)
+                from (select y.started_at, count(*) over w runs, count(*) filter (where y.blip) over w blips
+                        from (select r.id, r.task, r.shard, r.started_at,
+                                     exists (select 1 from private.error_notes e
+                                              where e.fn = p_fn and e.kind = p_kind and e.blip and e.in_run
+                                                and e.at >= r.started_at and e.at <= r.ended_at + interval '30 seconds') blip
+                                from private.fn_runs r
+                               where r.fn = p_fn and r.ended_at is not null
+                                 and r.started_at > p_from - interval '1 day' and r.started_at <= p_to) y
+                      window w as (partition by y.task, y.shard order by y.started_at, y.id rows between 2 preceding and current row)) x
+               where x.started_at > p_from and x.runs = 3 and x.blips = 3)
     else
       exists (select 1
                 from private.error_notes a
