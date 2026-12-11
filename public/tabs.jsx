@@ -2221,8 +2221,8 @@ function PlanSection({ acct, onPlans }) {
           // the plan's facts, label left and value beside it, as billing pages list them (SOLAR-949)
           <dl className="eq-rows plan-facts">
             <div><dt>Plants</dt><dd>{AT.placesLine(acct)}{AT.placesFrom(acct) && <span className="plan-fact-sub">{AT.placesFrom(acct)}</span>}</dd></div>
-            {/* a booked change's note says its date and what it costs: said once (SOLAR-949) */}
-            {acct.state === 'active' && !booked && <div><dt>Next payment</dt><dd>{AT.nextPayment(acct)}{AT.nextPayment(acct) !== 'None' && acct.card && <span className="plan-fact-sub">{AT.cardLine(acct)}</span>}</dd></div>}
+            {/* kept beside a booked change's note: the note says what changes, this what is charged (SOLAR-949) */}
+            {acct.state === 'active' && <div><dt>Next payment</dt><dd>{AT.nextPayment(acct)}{AT.nextPayment(acct) !== 'None' && acct.card && <span className="plan-fact-sub">{AT.cardLine(acct)}</span>}</dd></div>}
           </dl>
         ) : acct.state !== 'none' && acct.state !== 'ended' && <div className="plan-meta">{AT.placesLine(acct)}</div>}
         {acct.state === 'ended' && !AT.planLink.waiting(acct) && acct.history_kept_until && <div className="plan-meta">{AT.payScreen(acct, !!note)?.body}</div>}
