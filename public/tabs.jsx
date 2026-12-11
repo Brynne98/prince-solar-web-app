@@ -110,13 +110,14 @@ const shapeOf = (plant, cfg) => ({ batt: true, grid: !cfg || cfg.usesGrid !== fa
 // kept as each page draws; `more`: a page's own counts
 function useShapeSave(snap, more) {
   const plant = snap.plant?.id ?? null, f = snap.features || {};
-  const v = JSON.stringify({ ...(plant != null && shapeMemo.read(plant)), batt: f.hasBattery !== false, grid: f.hasGrid !== false, ...more });
-  React.useEffect(() => { if (plant != null) shapeMemo.save(plant, JSON.parse(v)); }, [plant, v]);
+  const v = JSON.stringify({ batt: f.hasBattery !== false, grid: f.hasGrid !== false, ...more });
+  React.useEffect(() => { if (plant != null) shapeMemo.save(plant, { ...shapeMemo.read(plant), ...JSON.parse(v) }); }, [plant, v]);
 }
 // cfg: the plant's saved settings from api_me: the guess for a plant not drawn on this browser yet
 const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, in place of its figure, also in its skeleton
 // plant: the plant about to draw (App's pick, or on a reload the one last open)
 function LiveSkeleton({ cfg, plant }) {
+  const shape = shapeOf(plant, cfg);
   // the server's (api_me, SOLAR-804); Saved needs the import rate, an export rate alone still asks (SOLAR-911)
   const has = (plant != null && ovCardsRead(plant)) || (cfg ? [cfg.usesGrid !== false && 'imp', !(cfg.tariff_import > 0) && 'ask',
     !!cfg.exports && 'exp', !!cfg.exports && cfg.tariff_export > 0 && 'earned'].filter(Boolean) : ['imp']);
@@ -153,7 +154,8 @@ function LiveSkeleton({ cfg, plant }) {
       <div className="card chart-card">
         {/* The real chart with no data yet: its day picker and legend draw for real and
             the plot area is its own skeleton, so labels show and the height matches. */}
-        <HistoryView today={null} refreshKey={0} locked />
+        {/* no Battery or Grid chip a plant without one never draws (SOLAR-940) */}
+        <HistoryView today={null} refreshKey={0} locked hasBatt={shape.batt} hasGrid={shape.grid} />
       </div>
     </div>
   );
@@ -1373,7 +1375,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 // strings; a plant with more grows into them.
 // shape: what the plant has (shapeOf), so only its cards, inverters and string rows show (SOLAR-940)
 function InvertersSkeleton({ shape = shapeOf(null) }) {
-  const { batt, grid, n, strings, dc } = shape;
+  const { batt, grid, n, strings, dc, model } = shape;
   const detailed = (() => { try { return localStorage.getItem('synsynk.eqView') === 'detailed'; } catch (e) { return false; } })();
   // a line of text whose words haven't come: a shimmer, and the line's own height held by a space
   const line = (w, h = 10) => <><SkelLine w={w} h={h} max="70%" />{NBSP}</>;
@@ -1428,7 +1430,7 @@ function InvertersSkeleton({ shape = shapeOf(null) }) {
           </div>
           <div className="eq-cards">
             <Card className="eq-card"><SectionTitle>{n === 1 ? 'INVERTER' : 'INVERTERS'}</SectionTitle>
-              {table([['State', subCell('Read 13:11')], ['To the house now', cell], ['Temperature', subCell((dc ? 'panel side 57 °C, ' : '') + 'at 12:40')], ['Home use today', cell], ...(n > 1 ? [['Role', cell]] : []), ['Firmware', cell]])}{more}</Card>
+              {table([['State', subCell('Read 13:11')], ['To the house now', cell], ['Temperature', subCell((dc ? 'panel side 57 °C, ' : '') + 'at 12:40')], ['Home use today', cell], ...(n > 1 || model ? [[model ? 'Model' : 'Role', cell]] : []), ['Firmware', cell]])}{more}</Card>
             {/* Grid, a voltage per inverter, Frequency */}
             {grid && <Card className="eq-card"><SectionTitle>GRID SUPPLY</SectionTitle>{rows(n + 2)}{more}</Card>}
           </div>
@@ -1984,13 +1986,15 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   const snap = React.useMemo(() => !mine ? null : withInverters(plant, mine), [plant, mine]);
   // the string check only for the plant's today (its answer says its day, SOLAR-802)
   const healthNow = health && health.day === plantDayNow() ? health : null;
-  // dc: a panel-side temperature line, once the temperatures are in
+  // strings once today's check is in (it drops unwired inputs); dc, a panel-side temperature line, once the temperatures are
   const tv = Object.values(temps);
-  useShapeSave(plant, snap ? { n: snap.inverters.length, strings: stringRows(snap.inverters, healthNow).nos.length, ...(tv.length && { dc: tv.some(t => t.dc != null) }) } : undefined);
+  useShapeSave(plant, snap ? { n: snap.inverters.length, model: !snap.inverters.every(i => invRole(i.model)), ...(healthNow && { strings: stringRows(snap.inverters, healthNow).nos.length }),
+    ...(tv.length && { dc: tv.some(t => t.dc != null) }) } : undefined);
   if (mine === false) return <div className="stack eq-tab"><Card><LoadFailed onRetry={loadList} /></Card></div>;
-  // the list on its way: the plant's own answer already says what it has and how many inverters (SOLAR-940)
-  if (!snap) return <InvertersSkeleton shape={{ ...shapeOf(plant.plant?.id), batt: plant.features?.hasBattery !== false, grid: plant.features?.hasGrid !== false,
-    n: Object.keys(plant.state?.inverters || {}).length || shapeOf(plant.plant?.id).n }} />;
+  // the list on its way: the plant's own answer says what it has, and on a first visit how many inverters (SOLAR-940)
+  const id = plant.plant?.id;
+  if (!snap) return <InvertersSkeleton shape={{ ...shapeOf(id), batt: plant.features?.hasBattery !== false, grid: plant.features?.hasGrid !== false,
+    n: shapeMemo.read(id)?.n || Object.keys(plant.state?.inverters || {}).length || 1 }} />;
   const st = equipmentState(snap, healthNow, now, temps);
   const simple = view === 'simple';
   const issues = simple ? simpleIssues(st.issues) : st.issues;

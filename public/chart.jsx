@@ -504,7 +504,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
       : 'No readings for this day.';
 
   const notes = <>
-    {lagNote && <Tip className="hv-lag mono" text="From SunSynk's history, fetched every six hours; the live numbers above run ahead of it">{lagNote}</Tip>}
+    {lagNote ? <Tip className="hv-lag mono" text="From SunSynk's history, fetched every six hours; the live numbers above run ahead of it">{lagNote}</Tip>
+      : invs == null && isToday && <span className="tip hv-lag mono">{'\u00a0'}</span> /* its line held while today's loads (SOLAR-940) */}
     <OutagePill mins={outageMin} what={offWord} />
   </>;
   const bar = dayPick
