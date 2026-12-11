@@ -23,7 +23,7 @@ import { outboxMail, FROM_BILLING, FROM_HELLO } from "../_shared/email.ts";
 import { energyParts } from "../_shared/figures.ts";
 import { EMAIL_READY, EMAIL_URL as RESEND_URL, msgKey, type Post, sendEmail as post, sendOutboxOne } from "../_shared/outbox.ts";
 export { EMAIL_READY };
-import { alertLine, alertPush, brandOf, clock as hhmm, lasted, minutesText, mail as accountMail, type MailInput } from "../_shared/text.ts";
+import { alertLine, alertPush, brandOf, clock as hhmm, invLabel, lasted, minutesText, mail as accountMail, type MailInput } from "../_shared/text.ts";
 import { Pacer, readRate, retryAfterMs } from "../_shared/pace.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
@@ -277,13 +277,13 @@ export async function build(r: Row): Promise<Email | null> {
       const stale = d.inverter ? String(r.key).split(":").slice(2, -1).join(":") : null; // logger_stale:<plant>:<sn>:<last_dev>
       // One stopped: the others send ("null"). The whole plant stopped: each its own last time.
       // the one that stopped by the name the alert holds, as in the list and its Readings back (SOLAR-560)
-      return ev({ kind: "logger_stale", since: hhmm(d.since, tz), inverter: stale ? d.inverter : undefined,
+      return ev({ kind: "logger_stale", since: hhmm(d.since, tz), inverter: stale ? invLabel(d.inverter) ?? undefined : undefined,
         inverters: invs.map((i) => ({ name: i.name,
           last: stale ? (i.sn === stale ? hhmm(d.since, tz) : null) : hhmm(i.last_dev ?? d.since, tz) })) }, d.since);
     }
     case "logger_back": {
       return ev({ kind: "logger_back", since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
-        inverter: d.inverter || undefined }, d.at);
+        inverter: invLabel(d.inverter) ?? undefined }, d.at);
     }
     // one email per login, naming it and every plant on it (0158); old rows have neither
     case "needs_relink": return loginEvent({ kind: "needs_relink", plants: d.plants ?? (r.plant_name ? [r.plant_name] : []),

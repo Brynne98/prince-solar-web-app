@@ -919,6 +919,9 @@ const num2 = (v: unknown): number | null => v == null || v === "" || !Number.isF
 /** Joins as SQL's || did: a missing part leaves the whole line missing. */
 const cat = (...p: (string | null | undefined)[]): string | null => p.some((x) => x == null) ? null : p.join("");
 
+/** An alert's inverter as written: a name since SOLAR-937; a bare serial in an older row reads "Inverter <serial>". */
+export const invLabel = (v: string | null | undefined): string | null => !v ? null : /^[0-9]+$/.test(v) ? `Inverter ${v}` : v;
+
 /** The alert list's title, body, time and page for one alert. Null for a kind with no words. */
 export function alertLine(r: AlertRow): AlertLine | null {
   const d = r.data ?? {}, tz = r.tz;
@@ -931,7 +934,7 @@ export function alertLine(r: AlertRow): AlertLine | null {
   const took = "at" in d && "since" in d
     ? (num("at") == null || num("since") == null ? "1 min" : lasted(num("since")!, num("at")!)) : null;
   const inv = jtext(d.inverter) || null;
-  const invName = inv && /^[0-9]+$/.test(inv) ? `Inverter ${inv}` : inv;
+  const invName = invLabel(inv);
   const plants: string[] = Array.isArray(d.plants) ? d.plants.map((x: unknown) => jtext(x) ?? "") : [];
   let title: string | null, body: string | null;
   // SOLAR-727: the event in two or three words, then what happened with its numbers. The list
@@ -940,7 +943,7 @@ export function alertLine(r: AlertRow): AlertLine | null {
   const charged = pcts.length ? `Charged to ${names(pcts.map((p) => `${p}%`))}` : null;
   const strs = jtext(d.string);
   // a one-inverter plant's string alert names no inverter (SOLAR-937)
-  const onInv = (s: string | null) => d.inverter == null ? s : cat(s, " on ", jtext(d.inverter));
+  const onInv = (s: string | null) => invName == null ? s : cat(s, " on ", invName);
   switch (r.kind) {
     case "grid_down":
       title = "Grid off";

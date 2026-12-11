@@ -20,6 +20,8 @@ const ROWS: [string, Record<string, unknown>, string, string | null, string, [st
   // SOLAR-937: the inverter as Equipment names it; a one-inverter plant's string alert names none
   ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "Inverter 2"}, "Panels stopped", "String 3 on Inverter 2 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 on Inverter 2 stopped."]],
   ["string_dead", {"since": 1764000000, "string": "String 3"}, "Panels stopped", "String 3 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 stopped."]],
+  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": "2504193036"}, "Panels stopped", "String 3 on Inverter 2504193036 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 on Inverter 2504193036 stopped."]],
+  ["string_dead", {"since": 1764000000, "string": "String 3", "inverter": ""}, "Panels stopped", "String 3 stopped.", "18:00", ["Prince Home", "Panels stopped. String 3 stopped."]],
   ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Garage"}, "Panels back", "Strings 1 and 2 on Garage back after 2h 10m.", "18:00", ["Prince Home", "Panels back. Strings 1 and 2 on Garage back after 2h 10m."]],
   ["string_back", {"at": 1764000000, "since": 1763992200, "string": "Strings 1 and 2", "inverter": "Inverter 2512082438"}, "Panels back", "Strings 1 and 2 on Inverter 2512082438 back after 2h 10m.", "18:00", ["Prince Home", "Panels back. Strings 1 and 2 on Inverter 2512082438 back after 2h 10m."]],
   ["logger_stale", {"since": 1764000000}, "No readings", null, "18:00", ["Prince Home", "No readings"]],

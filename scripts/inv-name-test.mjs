@@ -41,6 +41,10 @@ for (const [key, invs] of Object.entries(PLANTS)) {
     insert into private.meta (sn, plant_id, alias, ord, model) values (${q(i.sn)}, p, ${q(i.alias)}, ${i.ord ?? 'null'}, ${q(i.model)});`).join('\n    ')}
     insert into got select ${q(key)}, e.sn, private.inv_name(p, e.sn), private.inv_name(p, e.sn, false), (row_number() over ())::int
       from public.email_plant_inverters(p) e;
+    -- an inverter no longer on the plant: its serial, named on a plant of two or more, as before
+    if private.inv_name(p, '937gone', false) is distinct from (case when ${invs.length} > 1 then 'Inverter 937gone' end) then
+      raise exception 'a removed inverter on % reads %', ${q(key)}, private.inv_name(p, '937gone', false);
+    end if;
     if (select count(*) from got where plant = ${q(key)}) <> (select count(*) from public.email_plant_inverters(p) e where e.name = private.inv_name(p, e.sn)) then
       raise exception 'email_plant_inverters names differ on %', ${q(key)};
     end if;

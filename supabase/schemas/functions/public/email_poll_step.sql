@@ -79,8 +79,7 @@ begin
          and i.n = (select count(*) from private.string_alert_state a
                      where a.plant_id = i.plant_id and a.sn = i.sn and a.made_power and not a.dead)
     )
-    select d.plant_id, d.sn, d.no, d.since, d.in_open, w.first_no, w.nos,
-           private.inv_name(d.plant_id, d.sn, false) as inverter
+    select d.plant_id, d.sn, d.no, d.since, d.in_open, w.first_no, w.nos
       from due d left join whole w on w.plant_id = d.plant_id and w.sn = d.sn
       left join plants.meta_info m on m.sn = d.sn
      order by d.plant_id, m.ord nulls last, d.sn, d.no
@@ -101,7 +100,7 @@ begin
     if r.first_no is null or r.first_no = r.no then
       perform private.email_enqueue_plant(r.plant_id, 'string_dead',
         'string_dead:' || r.plant_id || ':' || r.sn || ':' || r.no || ':' || r.since || ':1',
-        jsonb_build_object('string', private.string_names(coalesce(r.nos, array[r.no])), 'inverter', r.inverter, 'since', r.since));
+        jsonb_build_object('string', private.string_names(coalesce(r.nos, array[r.no])), 'inverter', private.inv_name(r.plant_id, r.sn, false), 'since', r.since));
     end if;
   end loop;
   -- Dead strings with voltage again: one "back" each, on that minute (SOLAR-727, was 15 min). It goes on a minute with
@@ -111,8 +110,7 @@ begin
   for r in
     select a.plant_id, a.sn, a.no, a.dead_since, a.clear_at, a.group_no,
            (select array_agg(g.no order by g.no) from private.string_alert_state g
-             where g.plant_id = a.plant_id and g.sn = a.sn and g.group_no = a.no) as nos,
-           private.inv_name(a.plant_id, a.sn, false) as inverter
+             where g.plant_id = a.plant_id and g.sn = a.sn and g.group_no = a.no) as nos
       from private.string_alert_state a left join plants.meta_info m on m.sn = a.sn
      where a.plant_id = any (todo) and a.dead and a.clear_at is not null and a.last_alive = p_ts
        -- an email's holder waits until every string in it is back (0231)
@@ -135,7 +133,7 @@ begin
        where plant_id = r.plant_id and sn = r.sn and group_no = r.no and not dead;
       perform private.email_enqueue_plant(r.plant_id, 'string_back',
         'string_back:' || r.plant_id || ':' || r.sn || ':' || r.no || ':' || r.dead_since,
-        jsonb_build_object('string', private.string_names(coalesce(r.nos, array[r.no])), 'inverter', r.inverter,
+        jsonb_build_object('string', private.string_names(coalesce(r.nos, array[r.no])), 'inverter', private.inv_name(r.plant_id, r.sn, false),
                            'since', r.dead_since, 'at', r.clear_at),
         'string_dead:' || r.plant_id || ':' || r.sn || ':' || r.no || ':' || r.dead_since || ':1');
     end if;
