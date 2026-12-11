@@ -3211,7 +3211,7 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
   const [prefs, setPrefs] = useState({});
   const [failed, setFailed] = useState(false);
   // Pop-ups on this browser (SOLAR-244)
-  const [push, setPush] = useState(null); // on | off | blocked | ios | none | asking
+  const [push, setPush] = useState(null); // on | off | blocked | ios | none | asking | stopping
   const load = () => {
     setFailed(false);
     NOTIF_CHANNELS.forEach(ch => ch.fetch(userId).then(p => setPrefs(s => ({ ...s, [ch.id]: p }))).catch(() => setFailed(true)));
@@ -3228,7 +3228,7 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
   };
   const togglePush = async () => {
     const was = push;
-    setPush('asking');
+    setPush(was === 'on' ? 'stopping' : 'asking');   // stopping: the Turn off row stays, greyed, until it's done
     try { setPush(await (was === 'on' ? pushTurnOff() : pushTurnOn())); }
     catch { setPush(was); toast('Couldn’t turn pop-ups ' + (was === 'on' ? 'off' : 'on') + '. Try again.', { error: true }); }
   };
@@ -3294,7 +3294,7 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
     <SettingsSection id="notifications" title="Notifications" head={head}
                      note="Every alert also stays under the bell.">
       {/* This browser's pop-ups, above the table, so the greyed Pop-up column has its reason and its switch in view (SOLAR-947) */}
-      {push && push !== 'on' && (
+      {push && push !== 'on' && push !== 'stopping' && (
         <div className={'notif-note notif-top' + (push === 'blocked' ? ' warn' : '')}>
           <span>{push === 'blocked' ? <>Pop-ups are blocked. Allow notifications for {location.host} in your browser’s site settings, then tap <b>Turn on</b>.</>
             : push === 'ios' ? <>On iPhone, pop-ups need the app on your Home Screen. In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. iOS 16.4 or later.</>
@@ -3344,9 +3344,9 @@ function NotificationsSection({ userId, head, me, onPlantSaved }) {
           ))}
         </div>
       )}
-      {push === 'on' && (
+      {(push === 'on' || push === 'stopping') && (
         <div className="notif-push">
-          <SettingRow label="Pop-ups on this browser" action={<button type="button" className="ghost-btn" onClick={togglePush}>Turn off</button>} />
+          <SettingRow label="Pop-ups on this browser" action={<button type="button" className="ghost-btn" onClick={togglePush} disabled={push === 'stopping'}>Turn off</button>} />
         </div>
       )}
     </SettingsSection>

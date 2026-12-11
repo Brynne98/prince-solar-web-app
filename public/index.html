@@ -1181,7 +1181,6 @@
   /* one width for every plant's level; the menu, wider for its tick, opens to the left */
   .notif-low .pick { width: 8.5rem; }
   .notif-low .pick-menu { left: auto; width: 10.5rem; }
-  .notif-low .conn-row { align-items: center; }   /* each plant's name level with its pick list (SOLAR-947) */
   /* pop-ups off on this browser: the note above the table, its button on the right (SOLAR-947) */
   .notif-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-md); margin: 0 0 var(--sp-md); }
   .notif-top .ghost-btn { flex: none; }
@@ -1380,6 +1379,7 @@
   .settings-page :is(.notif-push, .notif-low) { padding-top: var(--sp-sm); }
   /* Every Settings row: a switch or button lines up with the top of its name (SOLAR-250) */
   .settings-page .conn-actions { align-self: flex-start; }
+  .settings-page .notif-low .conn-row { align-items: center; } .settings-page .notif-low .conn-actions { align-self: center; }   /* low battery: each plant's name level with its pick list, even when it wraps (SOLAR-947) */
   .settings-page #settings-actions .conn-row:not(:has(form)) { align-items: flex-start; }
   .settings-page :is(.toggle-row) { align-items: flex-start; }
   /* just the number, centred under the last section */
