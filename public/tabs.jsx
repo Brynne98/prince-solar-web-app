@@ -3149,7 +3149,7 @@ function DeleteAccountRow({ email, acct, onBilling }) {
   const go = why?.action && <button type="button" className="ghost-btn" onClick={() => onBilling(why.to === 'cancel' ? 'cancel' : undefined)}>{why.action}</button>;
   return (
     <SettingsSection id="delete" title="Delete account">
-    <SettingRow id="settings-delete" label={blocked ? why.title : 'Deletes your logins, settings and history for plants only you use.'}
+    <SettingRow label={blocked ? why.title : 'Deletes your logins, settings and history for plants only you use.'}
       note={blocked ? why.text : 'This can’t be undone.'}
       action={blocked ? go : <BusyButton className="danger-btn" onClick={() => setConfirming(c => !c)} busy={busy} busyText="Deleting…" disabled={confirming}>Delete</BusyButton>}>
       {/* a refused delete that is still blocked on a fresh read: why, in a pop-up (SOLAR-274) */}

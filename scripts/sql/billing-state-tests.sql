@@ -6190,6 +6190,7 @@ begin
   -- the paid end passed before the job ran: the plan's share is none, the counts still add up
   s := billing.screen_state(c, pe + interval '1 hour');
   perform pg_temp.eq('GP5b past the paid end: no plan share', s->>'plan_places', null);
+  perform pg_temp.eq('GP5b ... and nothing said to go on after it', s->>'free_after', null);
   -- two grants after the paid end, one ending first: the count holds until that one ends
   insert into billing.grants (account, places, reason, starts_at, ends_at) values (b, 2, 'by hand', pg_temp.t(10), pg_temp.t(120));
   s := billing.screen_state(b, pg_temp.t(11));

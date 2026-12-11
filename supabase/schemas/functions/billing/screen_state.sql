@@ -133,7 +133,10 @@ begin
     -- a cancelled paid plan with a free one that goes on past it: until when (null inside: no end)
     -- places: the given places still running then, what Billing says goes on, and until the first of
     -- them ends, so the count holds to that date (SOLAR-949)
-    'free_after', case when cancel_end > sub.period_end then
+    -- only while the paid end is ahead and some given place runs past it (a first charge unpaid moves
+    -- cancel_end to now: no grant, no free_after) (SOLAR-949)
+    'free_after', case when cancel_end > sub.period_end and sub.period_end > p_at
+                        and billing.grant_places(p_account, sub.period_end) > 0 then
                     jsonb_build_object('until', (select nullif(min(coalesce(g.ends_at, 'infinity')), 'infinity') from billing.grants g
                                                    where g.account = p_account and g.starts_at <= sub.period_end
                                                      and (g.ends_at is null or g.ends_at > sub.period_end)),
