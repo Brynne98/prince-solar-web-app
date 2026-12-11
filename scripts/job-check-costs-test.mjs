@@ -31,7 +31,7 @@ select step || ' ' || n || ' ' || coalesce(calls::text, '') from t_n order by st
 select 'cap1 ' || (public.job_check_costs()->'capacity'->>'inverters') || ' ' || (select count(*) from public.poll_jobs_v2(0, 1) j join plants.plant_info p on p.id = j.plant_id where p.vendor_id = 'costs1');
 -- SOLAR-870: the capacity watch's daily figures, and its checks mailed as any other
 delete from private.poll_runs; delete from private.reader_starts; delete from private.error_notes; delete from private.job_checks; delete from private.error_mailed;
-update private.error_mail_state set pending = null, pending_key = null, window_start = null;
+update private.error_mail_state set pending = null, pending_key = null, summary = null, window_start = null;
 insert into private.poll_runs (minute, shard, shards, scheduled_at, started_at, finished_at)
 values (date_trunc('minute', now()) - interval '10 minutes', 0, 1, now() - interval '10 minutes', now() - interval '10 minutes', now() - interval '10 minutes' + interval '50 seconds');
 select 'slow50 ' || (public.job_check_costs()->'capacity')::text;
@@ -47,7 +47,7 @@ select 'slow51 ' || (public.job_check_costs()->'capacity')::text;
 select public.job_check_save('[{"name": "capacity:inverters", "failing": true, "detail": {"inverters": 640, "limit": 640}}, {"name": "capacity:slow", "failing": true, "detail": {"statement_timeouts": 2}}]');
 select 'mail ' || (select string_agg(i->>'kind', ',' order by i->>'kind') from jsonb_array_elements(public.error_mail_take()->'items') i);
 -- a burst of statement timeouts opens no E1 window (capacity:slow mails it); another kind's burst does
-delete from private.job_checks; delete from private.error_notes; update private.error_mail_state set pending = null, pending_key = null, window_start = null;
+delete from private.job_checks; delete from private.error_notes; update private.error_mail_state set pending = null, pending_key = null, summary = null, window_start = null;
 insert into private.error_notes (fn, kind, n, sample) values ('poll', 'statement_timeout', 5, 'canceling statement due to statement timeout');
 select public.error_mail_take() is null;
 select 'e1st ' || (select window_start is null from private.error_mail_state);
