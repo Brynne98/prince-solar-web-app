@@ -360,10 +360,11 @@ function fetchDay(date, rev, rk) {
 // still be yesterday's (SOLAR-648). null otherwise.
 const dayFor = (day, date) => (day && (!day.date || day.date === date) ? day : null);
 // The day's top `key` reading ('pv', 'load' or 'grid') as { t, [key] }, or null: the top minute
-// from the server (SOLAR-676).
+// from the server (SOLAR-676). Days past the minute rows (about a month) come with no time: no
+// peak, as one without "at" would stand alone (SOLAR-931).
 const dayPeak = (day, key) => {
   const s = day && day.peak && day.peak[key];
-  if (!s) return null;
+  if (!s || !s.time) return null;
   const tm = s.time.split(':');
   return { t: tm[0] * 60 + +tm[1], [key]: s.w };
 };
