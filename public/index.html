@@ -1290,18 +1290,32 @@
   .menu button.menu-danger { color: var(--bad); }
   /* Account actions: one button width */
   #settings-actions .conn-actions > button { min-width: 112px; }
-  /* Your system: each name on the left, its field fills the right (like change password);
-     one column on a phone */
-  #settings-system .conn-row.sset-row { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-xl); align-items: start;
+  /* Plant settings, four groups (SOLAR-943): each name on the left, every field in one
+     right-hand column, narrower on a phone */
+  [id^="settings-system"] .conn-row.sset-row { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-xl); align-items: start;
     padding: var(--sp-lg) 0; border-top: 1px solid var(--line); }
-  #settings-system .conn-row.sset-row:first-child { border-top: none; padding-top: 0; }
-  #settings-system .sset-row > * { align-self: start; }   /* .conn-actions centres itself elsewhere */
-  #settings-system .sset-row > .conn-text { flex-basis: auto; }
-  #settings-system :is(.sset-sum, .sset-one) { width: 100%; align-items: stretch; }
-  #settings-system .sset-one .fs-in { width: 100%; }
-  /* on Total the box is the value; the sum over it only reads on By size */
-  #settings-system .fs-sumhead:has(.seg-btn:first-child.active) .fs-val { display: none; }
-  @media (max-width: 599px) { #settings-system .conn-row.sset-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-sm); } }
+  [id^="settings-system"] .conn-row.sset-row:first-child { border-top: none; padding-top: 0; }
+  [id^="settings-system"] .sset-row > * { align-self: start; }   /* .conn-actions centres itself elsewhere */
+  [id^="settings-system"] .sset-row > .conn-text { flex-basis: auto; }
+  [id^="settings-system"] :is(.sset-sum, .sset-one) { width: 100%; align-items: stretch; }
+  [id^="settings-system"] .sset-one .fs-in { width: 100%; }
+  /* the total sits in the group's title, as the data pages' card labels */
+  [id^="settings-system"] .fs-val { display: none; }
+  [id^="settings-system"] .sset-title { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.16em; color: var(--muted); text-transform: uppercase; }
+  /* Yes | No and Total | By size: the text boxes' height, the column's full width, equal halves */
+  [id^="settings-system"] .segmented { display: flex; width: 100%; height: 41px; box-sizing: border-box; }
+  [id^="settings-system"] .seg-btn { flex: 1; min-height: 0; padding: 0 var(--sp-sm); }
+  @media (max-width: 599px) { [id^="settings-system"] .segmented { height: 46px; } }
+  .sec-sum { letter-spacing: 0.04em; text-transform: none; font-feature-settings: "tnum"; }
+  .sec-sum.size { color: var(--batt-text); }
+  .sec-sum.panels { color: var(--pv-text); }
+  @media (max-width: 599px) {
+    [id^="settings-system"] .conn-row.sset-row { grid-template-columns: minmax(0, 1fr) 184px; gap: var(--sp-md); }
+    /* count × size in that narrow column: a slimmer count and tighter boxes */
+    [id^="settings-system"] .fs-row { grid-template-columns: 40px 10px minmax(0, 1fr) 24px; gap: var(--sp-xs); }
+    [id^="settings-system"] .fs-row.solo { grid-template-columns: 40px 10px minmax(0, 1fr); }
+    [id^="settings-system"] .fs-row .fs-in { padding: 0 var(--sp-sm); gap: var(--sp-2xs); }
+  }
   /* Your data: Plant on its own row, From and To side by side under it, Download bottom right;
      one column on a phone */
   .dl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-lg); }
@@ -1346,9 +1360,9 @@
 
   /* No rules inside Settings cards: space alone sets rows apart (SOLAR-250) */
   .settings-page :is(.conn-row, .notif-push, .notif-low) { border-top: none; }
-  .settings-page #settings-system .conn-row.sset-row { border-top: none; padding: 0; }
-  .settings-page #settings-system .conn-row.sset-row + .conn-row.sset-row { margin-top: var(--sp-4xl); }
-  .settings-page #settings-system .conn-row.sset-row:first-child { padding-top: 0; }
+  .settings-page [id^="settings-system"] .conn-row.sset-row { border-top: none; padding: 0; }
+  .settings-page [id^="settings-system"] .conn-row.sset-row + .conn-row.sset-row { margin-top: var(--sp-4xl); }
+  .settings-page [id^="settings-system"] .conn-row.sset-row:first-child { padding-top: 0; }
   .settings-page .conn-row { padding: var(--sp-sm) 0; }
   .settings-page .conn-row:first-child { padding-top: 0; }
   /* Billing's Plants: one card per login, its email first and plain to read */

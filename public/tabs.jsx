@@ -5,7 +5,7 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepFix, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, dayFace, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
@@ -2688,8 +2688,20 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 // One form, three sections, one floating save bar. The fields are First steps' own
 // (StepField, SumBox in app.jsx, SOLAR-170), so a value is entered the same way in both.
 // SOLAR-884: Settings' export rows (wording drafts, to control)
-const EXPORT_RATE = { title: 'Export rate', how: 'Paid per kWh sent to the grid.' };
-const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported, and Earned once a rate is set.' };
+const EXPORT_RATE = { title: 'Export rate', how: 'What you’re paid per unit.' };
+const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported and Earned to Live.' };
+// Plant settings in four groups, titled as the data pages' cards (SOLAR-943); the first keeps the
+// id the deep links (system, steps, tariff…) scroll to. Battery and panels name their total.
+const PLANT_SECS = [['system', 'Money'], ['system-grid', 'Grid'], ['system-battery', 'Battery'], ['system-panels', 'Solar panels']];
+const sumTitle = (title, kind, now) => !(now?.value > 0) ? title
+  : <>{title} · <span className={'sec-sum ' + kind}>{stepFix(now.value)} {STEP_SUMS[kind].unit}</span></>;
+function PlantGroups({ sums, children }) {
+  return PLANT_SECS.map(([id, title], i) => (
+    <SettingsSection key={id} id={id} title={i === 2 ? sumTitle(title, 'size', sums?.[0]) : i === 3 ? sumTitle(title, 'panels', sums?.[1]) : title}>
+      {children[i]}
+    </SettingsSection>
+  ));
+}
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
@@ -2799,12 +2811,13 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
           : <Skeleton className="fs-in" w="" h={41} r={9} />} />
     );
     return (
-      <SettingsSection id="system" title="Your system">
-        {row(STEPS.rate.title, STEPS.rate.how)}
-        {row(EXPORT_RATE.title, EXPORT_RATE.how)}
-        <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one" action={<Switch loading />} />
-        {['grid', 'size', 'reserve', 'panels'].map(k => <React.Fragment key={k}>{row(STEPS[k].title, STEPS[k].how, k === 'size' || k === 'panels')}</React.Fragment>)}
-      </SettingsSection>
+      <PlantGroups>
+        {[<>{row(STEPS.rate.title, STEPS.rate.how)}{row(EXPORT_RATE.title, EXPORT_RATE.how)}
+          <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one" action={<Switch loading />} /></>,
+        row('Connected', STEPS.grid.how),
+        <>{row('Size', STEPS.size.how, true)}{row('Reserve', STEPS.reserve.how)}</>,
+        row('Size', STEPS.panels.how, true)]}
+      </PlantGroups>
     );
   }
   if (!plant) return <SettingsSection id="system" title="Your system"><div className="field-note">No plant connected yet.</div></SettingsSection>;
@@ -2812,8 +2825,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const err = (on, text) => on && tried ? <p className="sset-err" role="alert">{text}</p> : null;
   return (
     <>
-      {/* One section since SOLAR-250, in First steps' order: rate, battery, reserve, panels */}
-      <SettingsSection id="system" title="Your system">
+      {/* First steps' order (SOLAR-250), in four groups (SOLAR-943) */}
+      <PlantGroups sums={[batt, pan]}>{[<>
         {/* A unit is a kWh: it is what a South African bill calls one, so the rate is per unit */}
         <SettingRow className="sset-row" label={STEPS.rate.title} note={STEPS.rate.how} actionClass="conn-actions sset-one"
           action={<>
@@ -2827,25 +2840,25 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
             {err(bad.expRate, 'Enter a price, like 3.40.')}
           </>} />
         <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one"
-          action={<Switch on={f.showExp} onChange={set('showExp')} label={SHOW_EXPORT.title} />} />
-        <SettingRow className="sset-row" label={STEPS.grid.title} note={STEPS.grid.how} actionClass="conn-actions sset-one"
-          action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />
-        <SettingRow className="sset-row" label={STEPS.size.title} note={STEPS.size.how} actionClass="sset-sum"
+          action={<Switch on={f.showExp} onChange={set('showExp')} label={SHOW_EXPORT.title} />} /></>,
+        <SettingRow className="sset-row" label="Connected" note={STEPS.grid.how} actionClass="conn-actions sset-one"
+          action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />,
+        <><SettingRow className="sset-row" label="Size" note={STEPS.size.how} actionClass="sset-sum"
           action={<>
             <SumBox kind="size" mode={f.bMode} onMode={set('bMode')} tot={f.bTot} onTot={set('bTot')} rows={f.bRows} onRows={set('bRows')} label="Battery size" />
             {err(bad.batt, f.bMode === 'total' ? 'Enter more than 0 kWh.' : 'Enter whole batteries and the kWh of one.')}
           </>} />
-        <SettingRow className="sset-row" label={STEPS.reserve.title} note={STEPS.reserve.how} actionClass="conn-actions sset-one"
+        <SettingRow className="sset-row" label="Reserve" note={STEPS.reserve.how} actionClass="conn-actions sset-one"
           action={<>
             <StepField value={f.res} onChange={set('res')} label="Reserve" unit="%" inputMode="numeric" ph={STEPS.reserve.ph} invalid={tried && bad.res} />
             {err(bad.res, 'Enter 0 to 50.')}
-          </>} />
-        <SettingRow className="sset-row" label={STEPS.panels.title} note={STEPS.panels.how} actionClass="sset-sum"
+          </>} /></>,
+        <SettingRow className="sset-row" label="Size" note={STEPS.panels.how} actionClass="sset-sum"
           action={<>
             <SumBox kind="panels" mode={f.pMode} onMode={set('pMode')} tot={f.pTot} onTot={set('pTot')} rows={f.pRows} onRows={set('pRows')} label="Solar panels" />
             {err(bad.pan, f.pMode === 'total' ? 'Enter more than 0 kW.' : 'Enter whole panels and 50 to 1000 W each.')}
-          </>} />
-      </SettingsSection>
+          </>} />]}
+      </PlantGroups>
 
       {dirty && (
         <div className="save-bar dirty" role="status">
@@ -3478,7 +3491,8 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   return (
     <SettingsFlash.Provider value={flash ? { id: flash, done: onFlashed } : null}>
       <div className="settings-page">
-        <div className="page-head"><h1>{!me ? <SkelLine w={180} h={22} /> : plant?.name || 'Plant settings'}</h1><p>Changes apply to everyone on this plant.</p></div>
+        {/* the header names the plant: no heading of its own (SOLAR-943) */}
+        <div className="page-head"><p>Changes apply to everyone on this plant.</p></div>
         <PlantSections me={me} plantId={plantId} onSaved={onSaved} onDirty={onDirty} switchBlocked={switchBlocked} />
         <FirstStepsSection me={me} plantId={plantId} onSaved={onSaved} />
       </div>

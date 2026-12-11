@@ -651,7 +651,7 @@ function HeadStrip({ snap, plantId, view, ask, ownCut, onDone, onReconnect, onPl
     ? { tone: 'warn', icon: 'plugOff', title: 'The grid has been off for a day', body: 'Did you switch it off, or is it a power cut?',
         acts: [['Power cut', () => later({ ask: 'off', on: true })], ['I switched it off', () => answer({ has_grid: false }, { ask: 'off', on: false })]] }
     : ask && gone !== plantId && g.askBack && g.askBackDays != null
-    ? { tone: 'info', icon: 'plug', title: `The grid has been on for ${g.askBackDays} days`, body: 'Turn Uses the grid back on? Grid emails start again.',
+    ? { tone: 'info', icon: 'plug', title: `The grid has been on for ${g.askBackDays} days`, body: 'Set Connected to the grid back to Yes? Grid emails start again.',
         acts: [['Keep off', () => later({ ask: 'back', on: false })], ['Turn on', () => answer({ has_grid: true }, { ask: 'back', on: true })]] }
     : g.gridOff
     ? { tone: 'warn', icon: 'plugOff', title: g.since ? 'Grid off since ' + readAgo(g.since * 1000) : 'Grid off' }
@@ -832,11 +832,11 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
 // (battery_reserve_confirmed, SOLAR-247). Hidden is the user's, kept in prefs per plant,
 // so it follows the user to every device; no step means no card.
 const STEPS = {
-  rate: { title: 'Electricity rate', how: 'The price per unit on your bill, with VAT. Shows what solar saved you.', ph: '0.00' },
-  grid: { title: 'Uses the grid', how: 'No for a home with no grid connection. The app then shows it as off-grid and sends no grid emails.' },
-  size: { title: 'Battery size', how: 'All your batteries together. Shows how long the battery will last.' },
-  reserve: { title: 'Battery reserve', how: 'The battery stops powering your home at this charge. Match the number set on your inverter.', ph: '0' },
-  panels: { title: 'Solar panels', how: 'All your panels’ watts added up. Shows how much of that the sun gets out of them.' },
+  rate: { title: 'Electricity rate', how: 'What you pay per unit.', ph: '0.00' },
+  grid: { title: 'Connected to the grid', how: 'No only if you have no grid supply.' },
+  size: { title: 'Battery size', how: 'On the battery’s label.' },
+  reserve: { title: 'Battery reserve', how: 'The % your battery stops at.', ph: '0' },
+  panels: { title: 'Solar panels', how: 'On the panel’s label.' },
 };
 // Settings shows the same titles and lines; empty boxes show the number's shape, not a sample (SOLAR-400)
 export { STEPS };
@@ -905,7 +905,7 @@ const sumPatch = (kind, now, mode) => {
   return { [s.total]: kind === 'size' ? +now.value.toFixed(3) : now.value,
     [s.list]: mode === 'total' ? null : now.filled.map(r => ({ count: stepNum(r.c), [s.key]: stepNum(r.e) })) };
 };
-export { stepNum, wholeNum, cfgFields, sumPatch };
+export { stepNum, stepFix, STEP_SUMS, wholeNum, cfgFields, sumPatch };
 
 // What a sum box holds now: its value, whether it can be saved, and (By size) the rows
 // typed. A row counts once its size is typed; a fresh "1 ×" row on its own changes nothing.
