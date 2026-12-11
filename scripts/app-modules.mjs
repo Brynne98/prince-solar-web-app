@@ -58,7 +58,7 @@ export function drawTab(Tab, snap, period = 'today') {
   const walk = (el) => { if (Array.isArray(el)) el.forEach(walk); else if (el?.props) { out.push(el); walk(el.props.children); } };
   try {
     let el = Tab({ snap, today: null, refreshKey: 0, onOpenSettings() {} });
-    if (el?.type?.name === 'GridBody') el = el.type(el.props);
+    if (['GridBody', 'GridOff'].includes(el?.type?.name)) el = el.type(el.props);
     walk(el);
   } finally { delete globalThis.reactStub; }
   return out;
