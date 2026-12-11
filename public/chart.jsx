@@ -563,7 +563,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick }) {
               </g>
             )}
             {xticks.map(t => (
-              <text key={'gx' + t} x={x(t / 5)} y={m.t + innerH + 22} textAnchor="middle" className="ax">{HM(t)}</text>
+              // the temperature graph has no right scale, so its 24:00 ends at the edge, as the day graphs' does
+              <text key={'gx' + t} x={x(t / 5)} y={m.t + innerH + 22} textAnchor={isTemp && t === 1440 ? 'end' : 'middle'} className="ax">{HM(t)}</text>
             ))}
             {hp != null && <line x1={x(hp)} x2={x(hp)} y1={m.t - 8} y2={m.t + innerH} stroke="rgba(var(--ink-rgb),0.25)" />}
           </svg>
