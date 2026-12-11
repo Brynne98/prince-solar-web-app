@@ -4,8 +4,9 @@
 -- dropped out of E1's 1-hour look-back before it was ever mailed. Now take hands out a pending
 -- alert, then checks, then E1, and only then the waiting summary; done clears whichever slot has
 -- the key. The summary keeps its key (err-day-<day>), so a retry never sends it twice.
--- Going back: error_mail_take and error_mail_done as 0445 and 0331 left them, the summary moved back
--- into pending, the column dropped.
+-- Going back: error_mail_take and error_mail_done as 0445 and 0331 left them; a waiting summary moved
+-- back into pending only if pending is empty (never over an alert: its error_mailed row is already
+-- written), else dropped with summary_day set back a day so E6 builds it again; then the column dropped.
 begin;
 set local lock_timeout = '5s';
 

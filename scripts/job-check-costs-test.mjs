@@ -51,8 +51,8 @@ delete from private.job_checks; delete from private.error_notes; update private.
 insert into private.error_notes (fn, kind, n, sample) values ('poll', 'statement_timeout', 5, 'canceling statement due to statement timeout');
 select public.error_mail_take() is null;
 select 'e1st ' || (select window_start is null from private.error_mail_state);
--- (the first take may have left the daily summary pending)
-update private.error_mail_state set pending = null, pending_key = null;
+-- (the first take may have left the daily summary waiting)
+update private.error_mail_state set pending = null, pending_key = null, summary = null;
 insert into private.error_notes (fn, kind, n, sample) values ('poll', 'account_failed_ours', 3, 'x');
 select public.error_mail_take() is null;
 select 'e1other ' || (select window_start is not null from private.error_mail_state);`;
