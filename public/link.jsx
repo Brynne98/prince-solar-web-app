@@ -815,7 +815,8 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
   if (confirm) return <SwitchConfirm acct={acct} going={going} coming={coming} atPayment={mode === 'checkout'} busy={busy} onCancel={() => setConfirm(false)}
     onConfirm={mode === 'choose' ? save : () => onDone(picked)} />;
   // the count at the title's right; full, the line under it says how to swap (SOLAR-959)
-  const c = AT.pickCount(picked.length, room), full = room > 1 && picked.length >= room;
+  // full as KeepPicker has it: a circle pick (exactly 1) is never full
+  const c = AT.pickCount(picked.length, room), full = !(room === 1 && mode !== 'choose') && picked.length >= room;
   const sub = [full && c.full, t.note].filter(Boolean).join(' ');
   const body = <>
     {onBack && <button type="button" className="fs-back pick-back" onClick={onBack} disabled={busy}><Icon id="back" />{AT.pay.back}</button>}

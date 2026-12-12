@@ -2422,7 +2422,8 @@ function PlansDialog({ acct, onClose }) {
     if (row) { setView(row.interval); setSel(row.plan); window.track('website_plan_done', { plan: row.plan, period: row.interval }); choose(row); }
   }, [!!acct]);
   const head = acct ? AT.plansHead(acct) : { title: 'Plans', sub: null };
-  const pop = (body) => <Dialog size="mid" label={head.title} busy={busy} onClose={() => !busy && onClose()}>{body}</Dialog>;
+  // keep: a click beside the pop-up doesn't close it (the plant pick step: ticks would be lost)
+  const pop = (body, keep = false) => <Dialog size="mid" keep={keep} label={head.title} busy={busy} onClose={() => !busy && onClose()}>{body}</Dialog>;
   if (!acct) return pop(
     <div className="settings-page plan-pop">
       <div className="page-head"><h1>{head.title}</h1></div>
@@ -2468,7 +2469,7 @@ function PlansDialog({ acct, onClose }) {
     || ((acct.state === 'active' || acct.state === 'past_due') && cards.find(x => x.row.plan === own.plan)) || cards[0];
   const step = on && planStep(acct, on.row);
   // the plant pick: a step in this pop-up, Back to the plans (SOLAR-959)
-  if (pick) return pop(<ChooseDialog acct={acct} mode={pick.mode === 'book' ? 'keep' : pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} onBack={() => setPick(null)} />);
+  if (pick) return pop(<ChooseDialog acct={acct} mode={pick.mode === 'book' ? 'keep' : pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} onBack={() => setPick(null)} />, true);
   return pop(
     <div className="settings-page plan-pop">
       <div className="page-head"><h1>{head.title}</h1>{head.sub && <p>{head.sub}</p>}</div>
