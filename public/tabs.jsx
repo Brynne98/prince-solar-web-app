@@ -2508,7 +2508,7 @@ function LoginMenu({ email, busy, onPassword, onRemove, removeLabel = 'Remove lo
   return (
     <div className="login-more" ref={ref}>
       {/* a word, not three dots, so it reads as a button (SOLAR-285) */}
-      <button type="button" className="login-manage" aria-haspopup="menu" aria-expanded={open} aria-label={'Manage ' + email}
+      <button type="button" className="login-manage" aria-haspopup="menu" aria-expanded={open} aria-label={'Manage login ' + email}
               disabled={busy} aria-busy={busy} onClick={() => setOpen(o => !o)}>
         Manage login
         <Icon id="chevron" />
@@ -2688,7 +2688,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
                   <span className="pl-who"><Icon id="account" /><span>{at ? <>{who.slice(0, at)}<wbr />{who.slice(at)}</> : who}</span></span>
                   {line && <span className={'pl-line ' + line[1]}>
                     <Tip text={acc.last_ok_at ? 'Last reading ' + ago(acc) : null}>{line[0]}</Tip>
-                    {fix && mode !== acc.account_id && <> · <button type="button" className="pl-link" onClick={() => setMode(acc.account_id)}>Reconnect</button></>}
+                    {fix && <> · <button type="button" className="pl-link" aria-label={'Reconnect ' + who} onClick={() => setMode(acc.account_id)}>Reconnect</button></>}
                     {acc.word === 'reconnected' && ' · First reading in about a minute'}
                   </span>}
                   <LoginMenu email={who} busy={busy === acc.account_id} removeLabel={shared ? 'Remove plants' : undefined}

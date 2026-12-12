@@ -82,23 +82,25 @@ function plantStatus(snap, now = serverClock.now()) {
   // the server gives a reason only when it says more; a refused login even while Live (SOLAR-736)
   const reason = st.reason ? REASON_WORD(st) : null;
   // the status line's second part (SOLAR-872, words signed 9 Dec): how old, which inverters, what is shown
-  const age = (t) => fmtAgo(t, now).replace(' ago', '');
+  // times at the plant's own zone: Plants lists other plants than the one on screen (SOLAR-954)
+  const tz = st.tz || plantNow.tz;
+  const age = (t) => fmtAgo(t, now, tz).replace(' ago', '');
   // per-inverter reading times (seconds) are in the plant state; snap.inverters is Equipment's
   const quiet = Object.values(st.inverters || {}).filter(i => i && i.state === 'not_reporting' && i.readAt);
   const detail = cut ? null
     : waiting ? 'First reading in about a minute'
     : none || st.reason === 'plant_gone' || code === 'paused' ? null
-    : failed ? 'Showing ' + fmtTime(last)
-    : code === 'offline' && !reason ? 'Last reading ' + readAgo(last.getTime(), now)
+    : failed ? 'Showing ' + fmtTime(last, tz)
+    : code === 'offline' && !reason ? 'Last reading ' + readAgo(last.getTime(), now, tz)
     : code === 'delayed' && !reason && d.notReporting > 0 && d.total > 1
       ? d.notReporting + ' of ' + d.total + ' inverters' + (quiet.length ? ', ' + age(new Date(Math.min(...quiet.map(i => i.readAt)) * 1000)) : '')
-    : code === 'live' && !reason ? 'Updated ' + fmtAgo(last, now)
+    : code === 'live' && !reason ? 'Updated ' + fmtAgo(last, now, tz)
     : status === 'loading' ? null
     : age(last);
   return {
     status, last: none ? null : last, none, waiting, old: status !== 'live' && status !== 'loading' && !none,
     // a reason while Live (our side failing) reads amber, never green (SOLAR-954)
-    tone: cut ? 'offline' : waiting ? 'loading' : (failed || reason) && status === 'live' ? 'delayed' : STATUS_TONE[code] || 'loading',
+    tone: cut || st.reason === 'plant_gone' ? 'offline' : waiting ? 'loading' : (failed || reason) && status === 'live' ? 'delayed' : STATUS_TONE[code] || 'loading',
     // today's figures are not now: greyed when every reading is quiet or the login stopped (SOLAR-386, SOLAR-806)
     faded: !!st.faded,
     word: failed ? 'Couldn’t refresh' : reason || STATUS_WORD[code] || STATUS_WORD.no_reading,
@@ -258,7 +260,8 @@ export function StatusPill({ id, quiet, skip }) {
   const mine = !!ds.snap && String(ds.plant) === String(id);
   // a plant before its first reading has no state yet, but may be fetching its history
   const a = mine ? ds.snap.state : row && (row.state || {});
-  if (!a || (skip && a.reason === skip)) return null;
+  // the plant on screen's failed refresh is its own news, never the login's (skip)
+  if (!a || (skip && a.reason === skip && !(mine && ds.err))) return null;
   const now = mine ? ds.snap.updated.getTime() : ds.states.at;
   const s = plantStatus({ state: a, lastReading: a.lastTs ? new Date(a.lastTs * 1000) : null, updated: new Date(now),
     fetchFailed: mine && !!ds.err }, now);

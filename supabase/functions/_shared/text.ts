@@ -200,9 +200,11 @@ export function placesLine(s: AccountState): string {
   });
 }
 
-/** Plants page's line under its title: "Your plan covers 5 plants. You've chosen 2." (SOLAR-954). */
+/** Plants page's line under its title: "Your plan covers 5 plants. You've chosen 2." (SOLAR-954). Free places
+ *  given on top of a plan are not the plan's: "You can monitor 7 plants." */
 export const plantsHead = (s: AccountState) =>
-  `${s.state === "trialing" ? "Your free week" : "Your plan"} covers ${plantsWord(s.places)}. ` +
+  (s.state === "trialing" ? `Your free week covers ${plantsWord(s.places)}. `
+    : (s.given_places ?? 0) > 0 ? `You can monitor ${plantsWord(s.places)}. ` : `Your plan covers ${plantsWord(s.places)}. `) +
   forms(s.chosen, { zero: "You haven't chosen any yet.", one: "You've chosen 1.", many: "You've chosen {n}." });
 
 /** The places given free (grants) now, from the server (screen_state, SOLAR-949). */
