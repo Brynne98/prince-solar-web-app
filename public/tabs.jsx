@@ -2133,7 +2133,7 @@ function SettingsSection({ id, title, note, bare, action, head, children }) {
           </div>
           {action}
         </div>
-        {children != null && <div className="sset-body">{children}</div>}
+        {React.Children.toArray(children).length > 0 && <div className="sset-body">{children}</div>}
       </div>
     </section>
   );
@@ -2227,10 +2227,10 @@ function PlanSection({ acct, onPlans }) {
   // dated line ("Free until…", "Home ended on…"). "Renews on" is left to Next payment, said once.
   const sub = acct.state === 'ended' || acct.state === 'trialing' ? AT.planStatus(acct)
     : AT.planPrice(acct) ?? (acct.state === 'past_due' ? null : AT.planStatus(acct));
-  const action = acct.state === 'past_due' ? null   // every plan change is refused while unpaid
+  const action = acct.state === 'past_due' || acct.owed_minor ? null   // every plan change is refused while unpaid or owed
     : acct.cancel_at ? null     // a cancelled plan changes only after Keep, in its note (SOLAR-949)
     : running ? <button type="button" className="ghost-btn" onClick={onPlans}>{acct.plan ? AT.billing.changePlan : AT.billing.seePlans}</button>
-    : !acct.owed_minor && <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>;
+    : <button type="button" className="save-btn" onClick={onPlans}>{AT.billing.seePlans}</button>;
   const bad = note && acct.past_due_reason !== 'checking';
   return (
     <SettingsSection id="plan" title={AT.planTitle(acct)} note={sub} action={action}>
@@ -2244,7 +2244,8 @@ function PlanSection({ acct, onPlans }) {
       {must && (
         <PlanNote tone="warn" acts={<button type="button" className="save-btn" onClick={() => setChoosing(true)}>{must.button}</button>}>{must.body}</PlanNote>
       )}
-      {(running || acct.state === 'trialing') && (
+      {/* plants to choose leave Plants out: with no Next payment either, no list */}
+      {(running || acct.state === 'trialing') && (!must || acct.state === 'active') && (
         // the plan's facts, label left and value right, as billing pages list them (SOLAR-949, SOLAR-955)
         <dl className="plan-facts">
           {/* plants to choose: the note above says how many */}
@@ -2289,11 +2290,12 @@ function CardSection({ acct }) {
   const label = cardAction(acct);
   // first a step saying what the card page charges and that it comes back (SOLAR-955)
   const t = AT.cardCheck(acct);
-  const answer = (choice) => window.track('card_check_review_done', { choice, card: c ? 'saved' : 'none' });
-  const go = async () => { answer('continue'); setBusy(true); await changeCard(); setBusy(false); setAsking(false); };
+  const answer = (choice) => window.track('card_check_review_done', { choice, card: acct.card ? 'saved' : 'none' });
+  // the step shuts first: the opening note takes over until the card page opens
+  const go = async () => { answer('continue'); setAsking(false); setBusy(true); await changeCard(); setBusy(false); };
   const action = label && <>
-    <button type="button" className="ghost-btn" disabled={asking} onClick={() => setAsking(true)}>{label}</button>
-    {asking && <ConfirmCard modal danger={false} title={t.title} text={t.text} action={t.button} busy={busy} onConfirm={go} onCancel={() => { answer('cancel'); setAsking(false); }} />}
+    <button type="button" className="ghost-btn" disabled={busy || asking} onClick={() => setAsking(true)}>{label}</button>
+    {asking && <ConfirmCard modal danger={false} label={t.title} title={t.title} text={t.text} action={t.button} busy={busy} onConfirm={go} onCancel={() => { answer('cancel'); setAsking(false); }} />}
   </>;
   return (
     <SettingsSection id="payments" title={AT.billing.cardHead} action={action}>

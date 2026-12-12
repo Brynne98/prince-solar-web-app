@@ -373,7 +373,8 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
       const review = AT.quoteReview(acct, q);
       // a booking with a new card: the card page takes the card check now (book_plan), refunded
       if (booked && !saved) review.lines = [...review.lines, AT.cardCheck(acct).text];
-      const ok = await askReview(review, saved ? AT.cardLine(acct) : AT.pay.newCard);
+      // nothing due on an upgrade: waived, no card page, so no card line
+      const ok = await askReview(review, saved ? AT.cardLine(acct) : booked || q.due_minor ? AT.pay.newCard : null);
       window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
       if (!ok) return;
       const stop = working(saved && booked ? AT.pay.checking : saved ? AT.pay.taking : AT.pay.opening);
