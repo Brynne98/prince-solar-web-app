@@ -1,0 +1,53 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:14px/1.4 var(--font-sans)}
+.p{margin:0 0 22px}
+.h{font-weight:600;font-size:15px;margin:0 0 4px}
+.h b{display:inline-block;min-width:22px;color:var(--primary)}
+.w{color:var(--muted-foreground);margin:0 0 8px;font-size:13px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.g.one{grid-template-columns:1fr}
+figure{margin:0}
+figcaption{font-size:11px;color:var(--muted-foreground);margin:0 0 3px;text-transform:uppercase;letter-spacing:.04em}
+img{width:100%;display:block;border-radius:8px;border:1px solid var(--border)}
+@media (max-width:520px){.g{grid-template-columns:1fr}}
+</style></head><body>
+
+<div class="p"><div class="h"><b>1</b>Billing page: a card per part, like Plants</div>
+<div class="w">Plan, Card, Payment history, Cancellation each a card with a shaded head and the button top right. Facts right-aligned. Others: Bloom, Claude.</div>
+<div class="g"><figure><figcaption>Today</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/today.png"></figure>
+<figure><figcaption>New</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/a1.png"></figure></div>
+<div class="g" style="margin-top:8px"><figure><figcaption>Bloom</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/bloom-billing.jpg"></figure>
+<figure><figcaption>Claude</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/claude-billing.jpg"></figure></div></div>
+
+<div class="p"><div class="h"><b>2</b>"Next payment: None" becomes "No payment scheduled"</div>
+<div class="w">Shown only when nothing is due. "Free plant allowance" stays as it is.</div></div>
+
+<div class="p"><div class="h"><b>3</b>Payment history: date over plan, amount at the right</div>
+<div class="w">Same on phone and laptop (see the New picture in 1). Last six payments, refund under its amount.</div></div>
+
+<div class="p"><div class="h"><b>4</b>Cancel booked: one dated notice with "Keep Home"</div>
+<div class="w">No more "Ending / None" lines. Others: Obvious shows the same box with Resume.</div>
+<div class="g"><figure><figcaption>New</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/a3.png"></figure>
+<figure><figcaption>Obvious</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/obvious-cancel-booked.jpg"></figure></div></div>
+
+<div class="p"><div class="h"><b>5</b>Cancel pop-up: what stays, what stops, by date</div>
+<div class="w">"Until 5 Jan: nothing changes." "On 5 Jan: readings stop, history kept until 4 Feb." Buttons Keep Home / Cancel plan.</div>
+<div class="g"><figure><figcaption>New</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/a8.png"></figure>
+<figure><figcaption>Midjourney</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/midjourney-cancel.jpg"></figure></div></div>
+
+<div class="p"><div class="h"><b>6</b>Payment failed: first thing on the page, one button</div>
+<div class="w">Amount, next try date, pay-by date, then "Pay with another card". Plan facts under it.</div>
+<div class="g one"><figure><figcaption>New</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/a5.png" style="max-width:420px"></figure></div></div>
+
+<div class="p"><div class="h"><b>7</b>Smaller plan booked: name the plants that stop</div>
+<div class="w">"Moves to Home on 5 Jan. Cottage stops and its history is deleted then." With "Keep Family".</div>
+<div class="g one"><figure><figcaption>New</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/a4.png" style="max-width:420px"></figure></div></div>
+
+<div class="p"><div class="h"><b>8</b>Change card: say why Paystack takes R1 first</div>
+<div class="w">A small step before Paystack opens: "Paystack will charge R1 to check your card. We'll refund it once your card is saved."</div>
+<div class="g one"><figure><figcaption>New</figcaption><img src="/private/tmp/claude-501/-Users-brynneprince--t3-worktrees-prince-solar-web-app-t3-solar-700-redesign-1-295f197e08424c81/282cc09c-9d03-4d25-b2e5-218bf7609a0f/scratchpad/pk/a9.png" style="max-width:420px"></figure></div></div>
+
+<div class="p"><div class="h"><b>9</b>Paying with a new card: show what you pay before Paystack</div>
+<div class="w">Today a new card goes straight to Paystack. New: the same review a saved card gets (due today, next amount and date), then Paystack.</div></div>
+
+</body></html>
