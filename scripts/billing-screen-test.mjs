@@ -440,6 +440,10 @@ test('a plant that had its week elsewhere: Plan needed, label, pick and refusal 
   eq(A().refused('plant 1 already had its free week'), 'A plant you ticked needs a plan. Untick it.');
   eq(readFileSync(new URL('public/tabs.jsx', root), 'utf8').includes("tag === AT.planNeeded ?"), true);
 });
+test('plans pop-up head: a plan asked for, never "ended" or "again" (SOLAR-953)', () => {
+  eq(A().plansHead(weekOver()), { title: 'Choose a plan', sub: 'Get access to your solar readings.' });
+  eq(A().plansHead(weekOver({ had_plan: true })).title, 'Plans');
+});
 test('the old words are in no screen or email (SOLAR-775)', () => {
   for (const f of ['supabase/functions/_shared/text.ts', 'supabase/functions/_shared/email.ts', 'public/tabs.jsx', 'public/link.jsx', 'public/app.jsx'])
     eq([f, readFileSync(new URL(f, root), 'utf8').match(/free week (has )?ended["`' ]|free week used["`']|had (its|their) free week[."`']/i)?.[0] ?? null], [f, null]);

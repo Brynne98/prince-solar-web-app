@@ -1852,29 +1852,26 @@
   /* The plans pop-up (SOLAR-953): what both plans give, the switch, one row per plan with a circle, one button */
   .plan-pop { max-width: none; padding-bottom: 0; }
   .plan-pop .page-head { padding-right: var(--sp-4xl); }
-  .plan-inc { margin: var(--sp-lg) 0 var(--sp-sm); font-size: var(--fs-md); font-weight: 600; }
-  .plan-feats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-sm) var(--sp-lg); font-size: var(--fs-md); }
-  .plan-feats li { display: flex; align-items: center; gap: var(--sp-sm); }
-  .plan-feats .ico { width: var(--icon-sm); height: var(--icon-sm); flex: none; color: var(--accent); }
   .plan-pop .plan-period { margin-top: var(--sp-xl); }
-  .plan-rows { display: flex; flex-direction: column; gap: var(--sp-sm); margin-top: var(--sp-md); }
-  .plan-row { display: flex; align-items: center; gap: var(--sp-md); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--panel-2); cursor: pointer; }
-  .plan-row.on { border-color: var(--accent); background: linear-gradient(rgba(var(--accent-rgb),0.06), rgba(var(--accent-rgb),0.06)), var(--panel-2); }
+  .plan-rows { display: flex; flex-direction: column; margin-top: var(--sp-md); border: 1px solid var(--line-2); border-radius: var(--r-lg); overflow: hidden; }   /* both plans in one box (SOLAR-953) */
+  .plan-row { display: flex; align-items: center; gap: var(--sp-md); padding: var(--sp-lg); cursor: pointer; }
+  .plan-row + .plan-row { border-top: 1px solid var(--line-2); }
+  .plan-row.on { background: rgba(var(--accent-rgb),0.07); }
   .plan-row input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
-  .plan-row-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--muted); }
+  .plan-row-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3xs); font-size: var(--fs-sm); color: var(--muted); }
   .plan-row-id b { font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
   .plan-mine { margin-left: var(--sp-sm); font-size: var(--fs-sm); font-weight: 500; color: var(--accent); }
   .plan-fits { color: var(--accent); font-weight: 600; }
-  .plan-row-price { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+  .plan-row-price { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-3xs); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
   .plan-row-price b { font: 700 var(--fs-xl) var(--display); color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .plan-row-price s { margin-right: var(--sp-xs); color: var(--dim); font-feature-settings: "tnum"; }
   .plan-offer { color: var(--offer); font-weight: 600; }
+  .plan-inc { margin: var(--sp-lg) 0 0; font-size: var(--fs-md); }
   .plan-next { margin: var(--sp-md) 0 0; font-size: var(--fs-md); }
-  .plan-fine { margin: var(--sp-md) 0 0; font-size: var(--fs-sm); color: var(--dim); }
+  .plan-fine { margin: var(--sp-md) 0 0; font-size: var(--fs-sm); color: var(--dim); text-align: center; text-wrap: balance; }
   .plan-go { width: 100%; margin-top: var(--sp-lg); }
   .plan-period .seg-btn { white-space: nowrap; padding-inline: var(--sp-sm); }
   @media (max-width: 760px) {
-    .plan-feats { grid-template-columns: minmax(0, 1fr); }
     .plan-row { gap: var(--sp-sm); padding: var(--sp-md); }   /* room for "Fits your 3 plants" beside the price on a phone */
   }
   .pay-logo { padding: 0; background: none; }

@@ -331,17 +331,16 @@ export function deleteBlocked(s: AccountState): { title: string; text: string; a
 export const plans = {
   monthly: "Monthly",
   yearly: "Yearly · 2 months free",
-  include: "Both plans include",
   current: "Your plan",
-  feats: ["Live readings every minute", "Power-cut and battery emails", "Reading history", "Monthly reports"],
-  fine: "Card payments only. Renews automatically. Cancel anytime in Billing.",
+  include: "Both plans include live readings every minute, power-cut and battery emails, reading history and monthly reports.",
+  fine: "Card only · Renews automatically. Cancel anytime in Billing.",
   keepPrice: "Keep your launch price while your plan stays active.",
   pick: "Choose plants",
   go: "Continue",
 };
-/** The plans pop-up's head: after the free week it says so (SOLAR-953); a running plan changes. */
+/** The plans pop-up's head: after the free week it asks for a plan, never says the week ended (some plants had their week elsewhere; SOLAR-775, SOLAR-953); a running plan changes. */
 export function plansHead(s: AccountState) {
-  if (s.state === "ended" && !s.had_plan && !s.grant_ended) return { title: "Your free week has ended", sub: "Choose a plan to get your readings again." };
+  if (s.state === "ended" && !s.had_plan && !s.grant_ended) return { title: "Choose a plan", sub: "Get access to your solar readings." };
   return { title: s.state === "active" && s.plan_name || s.state === "past_due" ? "Change plan" : "Plans", sub: null };
 }
 /** One plan row: price for this account (launch price kept on a running plan), list price struck. */

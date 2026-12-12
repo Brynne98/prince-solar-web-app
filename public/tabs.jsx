@@ -2463,8 +2463,6 @@ function PlansDialog({ acct, onClose }) {
   return pop(
     <div className="settings-page plan-pop">
       <div className="page-head"><h1>{head.title}</h1>{head.sub && <p>{head.sub}</p>}</div>
-      <h2 className="plan-inc">{AT.plans.include}</h2>
-      <ul className="plan-feats">{AT.plans.feats.map(f => <li key={f}><Icon id="tick" />{f}</li>)}</ul>
       <Segmented block className="plan-period" label="Billing" value={view} onChange={setView}
                  options={[{ value: 'month', label: AT.plans.monthly }, { value: 'year', label: AT.plans.yearly }]} />
       <div className="plan-rows" role="radiogroup" aria-label={head.title}>
@@ -2477,17 +2475,18 @@ function PlansDialog({ acct, onClose }) {
               {c.fitText && <span className="plan-fits">{c.fitText}</span>}
             </span>
             <span className="plan-row-price">
-              <span><b>{c.price}</b> {c.per}</span>
-              {c.offer && <span>{c.was && <s>{c.was}</s>}<span className="plan-offer">{c.offer}</span></span>}
+              <span>{c.offer && c.was && <s>{c.was}</s>}<b>{c.price}</b> {c.per}</span>
+              {c.offer && <span className="plan-offer">{c.offer}</span>}
             </span>
           </label>
         ))}
       </div>
+      <p className="plan-inc">{AT.plans.include}</p>
       {on.c.next && <p className="plan-next">{on.c.next}</p>}
-      <p className="plan-fine">{AT.plans.fine}{on.c.offer ? ' ' + AT.plans.keepPrice : ''}</p>
       <button type="button" className="save-btn plan-go" disabled={busy || !on.c.button} onClick={() => choose(on.row)}>
         {on.c.button ? (step.pick ? AT.plans.pick : AT.plans.go) : AT.plans.current}
       </button>
+      <p className="plan-fine">{AT.plans.fine}{on.c.offer && <><br />{AT.plans.keepPrice}</>}</p>
       {pick && <ChooseDialog acct={acct} mode={pick.mode === 'book' ? 'keep' : pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} />}
     </div>
   );
