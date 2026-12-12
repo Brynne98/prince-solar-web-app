@@ -2119,6 +2119,23 @@ function SettingsSection({ id, title, note, bare, action, head, children }) {
     settle.current = stop;
   }, [flashing]);
   React.useEffect(() => () => settle.current?.(), []);
+  const flashEnd = flashing ? (e) => { if (e.animationName === 'sset-flash') flash.done(); } : undefined;
+  // A card's own title, note and button sit in its shaded head row, its rows under it (SOLAR-956, as
+  // Plants' login cards). A page title (head) or a section of its own cards (bare) stays above.
+  if (!head && !bare) return (
+    <section id={'settings-' + id} className="sec" ref={ref} aria-labelledby={'settings-' + id + '-t'}>
+      <div className={'sset sset-headed' + (flashing ? ' sset-flash' : '')} onAnimationEnd={flashEnd}>
+        <div className="sec-intro sset-hd">
+          <div>
+            <h2 id={'settings-' + id + '-t'} className="sset-title">{title}</h2>
+            {note && <p className="sset-note">{note}</p>}
+          </div>
+          {action}
+        </div>
+        <div className="sset-body">{children}</div>
+      </div>
+    </section>
+  );
   return (
     <section id={'settings-' + id} className="sec" ref={ref} aria-labelledby={'settings-' + id + '-t'}>
       <div className="sec-intro">

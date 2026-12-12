@@ -1142,6 +1142,12 @@
   .sset-title.sset-head { font-size: var(--fs-2xl); letter-spacing: -0.01em; }   /* a one-section page: its title is the page's (SOLAR-513) */
   .settings-page > .sec:first-child { margin-top: 0; padding-top: 0; }   /* that section starts where a page-head would */
   .sset-note { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); }
+  /* every settings card: its title (and button) in a shaded head row, its rows under it (SOLAR-956) */
+  .sset.sset-headed { padding: 0; }
+  .sset-hd { align-items: center; padding: var(--sp-md) var(--sp-lg); background: var(--panel-head); border-radius: calc(var(--r-xl) - 1px) calc(var(--r-xl) - 1px) 0 0; }
+  .sset-hd .sset-title { margin: 0; }
+  .sset-hd .sset-note { margin-top: var(--sp-3xs); }
+  .sset-headed > .sset-body { padding: var(--sp-lg); }
   /* the inverter's own answers, folded away under the battery */
   .sset .field-row { grid-template-columns: 1fr 1fr; gap: var(--sp-lg) var(--sp-xl); }
   .sset .field { margin-bottom: 0; }
@@ -1304,7 +1310,6 @@
   [id^="settings-system"] .sset-one .fs-in { width: 100%; }
   /* the total sits in the group's title, as the data pages' card labels */
   [id^="settings-system"] .fs-val { display: none; }
-  [id^="settings-system"] .sset-title { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.16em; color: var(--muted); text-transform: uppercase; }
   /* Yes | No and Total | By size: the text boxes' height, the column's full width, equal halves */
   [id^="settings-system"] .segmented { display: flex; width: 100%; height: 41px; box-sizing: border-box; }
   [id^="settings-system"] .seg-btn { flex: 1; min-height: 0; padding: 0 var(--sp-sm); }
