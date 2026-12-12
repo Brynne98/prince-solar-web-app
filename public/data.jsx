@@ -49,7 +49,7 @@ export const setCurrentPlant = (id, currency, tz) => {
   // a plant list without a zone leaves the one the plant's own answer gave
   plantNow.tz = tz || (next === plantNow.plant ? plantNow.tz : null);
   // the last plant's day and holes are not this one's (D1, D5)
-  if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, gapDay: null, gaps: [] });
+  if (next !== plantNow.plant) Object.assign(plantNow, { plant: next, day: null, dayStart: null, gapDay: null, gaps: [], lastReadDay: null });
 };
 
 const ROUTES = {
@@ -118,7 +118,7 @@ function sharedAsk(name, ms, rk, ask) {
 sb.auth.onAuthStateChange((event) => {
   if (event !== 'SIGNED_OUT') return;
   window.CURRENT_PLANT = null; plantTurn += 1; snapEarly = null;
-  Object.assign(plantNow, { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [] });
+  Object.assign(plantNow, { plant: null, currency: 'ZAR', tz: null, day: null, dayStart: null, gapDay: null, gaps: [], lastReadDay: null });
   for (const k in shared) delete shared[k];
 });
 const MIN5 = 5 * 60000;
