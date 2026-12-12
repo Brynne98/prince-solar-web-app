@@ -438,7 +438,7 @@ test('a plant that had its week elsewhere: Plan needed, label, pick and refusal 
   eq(A().plantTag(weekOver({ state: 'trialing' }), plant(1, { trial_used_elsewhere: true, week_used_elsewhere: false })), 'Not on your plan'); // the server's word, not the state's
   eq(A().choosePlants(weekOver({ state: 'trialing', trial_places: 5 })).usedElsewhere, 'Plan needed');
   eq(A().refused('plant 1 already had its free week'), 'A plant you ticked needs a plan. Untick it.');
-  eq(readFileSync(new URL('public/tabs.jsx', root), 'utf8').includes("tag === AT.planNeeded ?"), true);
+  eq(readFileSync(new URL('public/tabs.jsx', root), 'utf8').includes('tag ? <span className="pm-state">{tag}</span>'), true); // Plants shows the word, no lock (SOLAR-954)
 });
 test('plans pop-up head: a plan asked for, never "ended" or "again" (SOLAR-953)', () => {
   eq(A().plansHead(weekOver()), { title: 'Choose a plan', sub: 'Get access to your solar readings.' });

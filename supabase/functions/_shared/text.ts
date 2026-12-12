@@ -200,6 +200,11 @@ export function placesLine(s: AccountState): string {
   });
 }
 
+/** Plants page's line under its title: "Your plan covers 5 plants. You've chosen 2." (SOLAR-954). */
+export const plantsHead = (s: AccountState) =>
+  `${s.state === "trialing" ? "Your free week" : "Your plan"} covers ${plantsWord(s.places)}. ` +
+  forms(s.chosen, { zero: "You haven't chosen any yet.", one: "You've chosen 1.", many: "You've chosen {n}." });
+
 /** The places given free (grants) now, from the server (screen_state, SOLAR-949). */
 const givenPlaces = (s: AccountState) => s.given_places ?? 0;
 /** Under placesLine on Billing, when a paid plan and a free allowance add up: "2 with Home + 5 free from Prince Solar" (SOLAR-949). */
@@ -1220,7 +1225,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
 }
 
 export const AccountText = {
-  money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, placesFrom, nextPayment, mustChoose, bookedChange,
+  money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, plantsHead, placesFrom, nextPayment, mustChoose, bookedChange,
   cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, plansHead, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
   choosePlants, deletingWord, viewPlantsHeading, planNeeded, lockedWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,

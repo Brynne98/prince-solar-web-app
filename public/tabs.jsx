@@ -8,7 +8,7 @@ import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepFix, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
-import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, LockIcon, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
@@ -1453,7 +1453,7 @@ const tempAt = (t) => 'at ' + HM(t.at) + (t.y ? ' yesterday' : '');
 // words it (REASON_WORD), and its tone; OK shows nothing (SOLAR-697)
 export const LOGIN_REASON = {
   needs_reconnect: ['login_refused', 'bad'], not_answering: ['brand_down', 'warn'],
-  couldnt_refresh: ['our_side', 'warn'], reconnected: ['reconnected', 'warn'],
+  couldnt_refresh: ['our_side', 'warn'], reconnected: ['reconnected', 'off'],
 };
 export const loginWord = (word, brand) => LOGIN_REASON[word] && [REASON_WORD({ reason: LOGIN_REASON[word][0], brand }), LOGIN_REASON[word][1]];
 
@@ -2153,10 +2153,10 @@ function SettingRow({ label, note, action, actionClass = 'conn-actions', lead, i
   );
 }
 
-// A plant under its login: the name, then its switch or state (children). off: greyed, not collecting.
-function PlantLine({ name, off, children }) {
+// A plant under its login: the name, then its state (children).
+function PlantLine({ name, children }) {
   return (
-    <div className={'login-plant' + (off ? ' off' : '')}>
+    <div className="login-plant">
       <div className="conn-user plant-nm">{name}</div>
       {children}
     </div>
@@ -2510,7 +2510,7 @@ function LoginMenu({ email, busy, onPassword, onRemove, removeLabel = 'Remove lo
       {/* a word, not three dots, so it reads as a button (SOLAR-285) */}
       <button type="button" className="login-manage" aria-haspopup="menu" aria-expanded={open} aria-label={'Manage ' + email}
               disabled={busy} aria-busy={busy} onClick={() => setOpen(o => !o)}>
-        Manage
+        Manage login
         <Icon id="chevron" />
       </button>
       {open && (
@@ -2623,30 +2623,29 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   const [choosing, setChoosing] = useState(false);
   // How each running plant is doing, in the plant menu's words (StatusPill), asked again as the logins change
   React.useEffect(() => { requestStates(); }, [accounts]);
-  // A plant: a panel, its name, then its state in a word (StatusPill). Not on the plan: a lock and the
-  // word. Up for deletion on a date: that, and Keep.
-  const plantRow = (p, shared, ok) => {
+  // A plant: a panel, its name, then its state at the right, its detail under it (StatusPill quiet);
+  // Live says nothing (SOLAR-954). skip: the reason its login's line says.
+  const plantRow = (p, shared, ok, skip) => {
     const ps = stateOf(p.plant_id);
     const tag = acct && ps ? AT.plantTag(acct, ps) : null, kept = acct && ps ? AT.plantKept(acct, ps) : null;
     const name = plantLabel(p);
     return (
-      <PlantLine key={p.plant_id} name={<><Icon id="panel" />{name}</>} off={!ps?.read_now}>
+      <PlantLine key={p.plant_id} name={<><Icon id="panel" />{name}</>}>
         {/* gone from SunSynk: the owner removed the share (SOLAR-310), or the login no longer lists it */}
         {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : 'Not in SunSynk'}</span>
-          : kept ? <span className="pm-state status-delayed">{kept}</span>
-          : tag === AT.lockedWord || tag === AT.planNeeded ? <span className="pm-state"><LockIcon />{tag}</span>
+          : kept ? <span className={'pm-state' + (ps.purged ? '' : ' status-delayed')}>{kept}</span>
           : tag ? <span className="pm-state">{tag}</span>
           /* a login that stopped says so once, on its own line above */
           : !ok && !shared ? null
-          : <StatusPill id={p.plant_id} />}
+          : <StatusPill id={p.plant_id} quiet skip={skip} />}
       </PlantLine>
     );
   };
-  // Choose plants opens the one pop-up every change of chosen plants goes through; the count
-  // is chosen plants out of the places, in the catalog's words.
-  const title = <>Plants{acct && acct.may_choose && acct.state !== 'none' && <span className="sset-count">{AT.placesLine(acct)}</span>}</>;
+  // Choose plants opens the one pop-up every change of chosen plants goes through; the line
+  // under the title is the places and the chosen plants, in the catalog's words.
   return (
-    <SettingsSection id="connection" title={title} head={head}
+    <SettingsSection id="connection" title="Plants" head={head} bare
+      note={acct && acct.may_choose && acct.state !== 'none' && AT.plantsHead(acct)}
       action={!unread && <div className="plants-acts">
         {mayPick(acct) && <button type="button" className="ghost-btn" onClick={() => setChoosing(true)}>{AT.billing.choosePlants}</button>}
         {acct?.may_add_login && <button type="button" className="save-btn" onClick={() => setMode('add')}>Add plant</button>}
@@ -2657,14 +2656,14 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
           onLinked={changed} onCancel={() => { setMode(null); refresh(); }} />
       )}
       {unread ? (
-        <SettingRow label="Couldn’t load your logins" note={NBSP}
-          action={<BusyButton className="ghost-btn" onClick={retry} busy={checking} busyText="Checking…">Try again</BusyButton>} />
+        <div className="sset"><SettingRow label="Couldn’t load your logins" note={NBSP}
+          action={<BusyButton className="ghost-btn" onClick={retry} busy={checking} busyText="Checking…">Try again</BusyButton>} /></div>
       ) : !live.length ? (
-        <div className="field-note">No login connected.</div>
+        <div className="sset"><div className="field-note">No login connected.</div></div>
       ) : (
-        // One full-width card, laid out as Notifications (SOLAR-377): each login a small grey
-        // heading with Reconnect and Manage at its right, its plants under it.
-        // Its state shows only when it needs something.
+        // A card per login (SOLAR-954): a shaded head with the email and Manage login, its plants
+        // as rows under it. The login's state shows, on one line under the email, only when it
+        // needs something; never again on its plants.
         <>
           {choosing && <ChooseDialog acct={acct} from="plants" onDone={(ids) => { setChoosing(false); if (ids) { refresh(); onChanged && onChanged({ plants: ids.map(id => ({ id })) }, true); } }} />}
           {live.map(acc => {
@@ -2679,15 +2678,19 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
             // (SOLAR-285, SOLAR-483).
             const read = !noPlan && plants.some(p => stateOf(p.plant_id)?.read_now);
             const word = acc.word === 'needs_reconnect' || read ? loginWord(acc.word, brandOf(plants)) : null;
+            // a stopped login: "Disconnected · Reconnect", the link opening its form
+            const fix = !ok && !shared;
+            const line = word || (fix ? loginWord('needs_reconnect', brandOf(plants)) : null);
             return (
-              <div key={acc.account_id} className={'login-grp plant-logins' +(leaving === acc.account_id ? ' leaving' : '')}>
-                <div className="login-line">
-                  <div className="login-who">
-                    {/* a narrow card breaks a long email after the @, not mid-word */}
-                    <span className="login-email">{at ? <>{who.slice(0, at)}<wbr />{who.slice(at)}</> : who}</span>
-                    {word && <Tip className={'login-state ' + word[1]} text={acc.last_ok_at ? 'Last reading ' + ago(acc) : null}>{word[0]}</Tip>}
-                  </div>
-                  {!ok && !shared && mode !== acc.account_id && <button type="button" className="ghost-btn login-fix" onClick={() => setMode(acc.account_id)}>Reconnect</button>}
+              <div key={acc.account_id} className={'sset login-grp pl-card' + (leaving === acc.account_id ? ' leaving' : '')}>
+                <div className="pl-head">
+                  {/* a narrow card breaks a long email after the @, not mid-word */}
+                  <span className="pl-who"><Icon id="account" /><span>{at ? <>{who.slice(0, at)}<wbr />{who.slice(at)}</> : who}</span></span>
+                  {line && <span className={'pl-line ' + line[1]}>
+                    <Tip text={acc.last_ok_at ? 'Last reading ' + ago(acc) : null}>{line[0]}</Tip>
+                    {fix && mode !== acc.account_id && <> · <button type="button" className="pl-link" onClick={() => setMode(acc.account_id)}>Reconnect</button></>}
+                    {acc.word === 'reconnected' && ' · First reading in about a minute'}
+                  </span>}
                   <LoginMenu email={who} busy={busy === acc.account_id} removeLabel={shared ? 'Remove plants' : undefined}
                     onPassword={ok && !shared ? () => setMode(acc.account_id) : null}
                     onRemove={() => setConfirming(acc.account_id)} />
@@ -2703,7 +2706,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
                     {removeText(acc)}{removeList(acc)}
                   </ConfirmCard>
                 )}
-                {plants.length ? plants.map(p => plantRow(p, shared, ok)) : <div className="conn-meta">No plant shared with this login.</div>}
+                {plants.length ? plants.map(p => plantRow(p, shared, ok, word && LOGIN_REASON[acc.word]?.[0])) : <div className="login-plant conn-meta">No plant shared with this login.</div>}
               </div>
             );
           })}

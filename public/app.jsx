@@ -97,7 +97,8 @@ function plantStatus(snap, now = serverClock.now()) {
     : age(last);
   return {
     status, last: none ? null : last, none, waiting, old: status !== 'live' && status !== 'loading' && !none,
-    tone: cut ? 'offline' : waiting ? 'loading' : failed && status === 'live' ? 'delayed' : STATUS_TONE[code] || 'loading',
+    // a reason while Live (our side failing) reads amber, never green (SOLAR-954)
+    tone: cut ? 'offline' : waiting ? 'loading' : (failed || reason) && status === 'live' ? 'delayed' : STATUS_TONE[code] || 'loading',
     // today's figures are not now: greyed when every reading is quiet or the login stopped (SOLAR-386, SOLAR-806)
     faded: !!st.faded,
     word: failed ? 'Couldn’t refresh' : reason || STATUS_WORD[code] || STATUS_WORD.no_reading,
@@ -249,13 +250,15 @@ export function PickMenu({ id, label, value, options, onPick, disabled }) {
 // Settings > Plants. The plant on screen reads its snapshot, with the header's failed refresh
 // (SOLAR-625); the others the store's plant states, asked on coming back, every 5th minute and
 // when the menu opens.
-export function StatusPill({ id }) {
+// quiet (Settings > Plants, SOLAR-954): Live says nothing, the detail goes under the word, and a
+// reason its login's line already says (skip) is not said again on the plant.
+export function StatusPill({ id, quiet, skip }) {
   const ds = usePlantStore();
   const row = ds.states?.[id];
   const mine = !!ds.snap && String(ds.plant) === String(id);
   // a plant before its first reading has no state yet, but may be fetching its history
   const a = mine ? ds.snap.state : row && (row.state || {});
-  if (!a) return null;
+  if (!a || (skip && a.reason === skip)) return null;
   const now = mine ? ds.snap.updated.getTime() : ds.states.at;
   const s = plantStatus({ state: a, lastReading: a.lastTs ? new Date(a.lastTs * 1000) : null, updated: new Date(now),
     fetchFailed: mine && !!ds.err }, now);
@@ -263,6 +266,10 @@ export function StatusPill({ id }) {
   const p = a.reason === 'login_refused' ? null : syncProgress(mine ? ds.snap.sync : row?.sync);
   // loading history: said in words, so the % is not read as the battery's; a problem's word wins
   const loading = p != null && (s.status === 'live' || s.status === 'loading');
+  if (quiet && !loading) {
+    if (s.word === STATUS_WORD.live) return null;
+    return <span className={'pm-state pm-quiet status-' + s.tone}>{s.word}{s.detail && <small>{s.detail}</small>}</span>;
+  }
   return (
     // a stopped login reads red here too: another plant's is seen only in this menu (SOLAR-899)
     <span className={'pm-state status-' + (loading ? 'loading' : s.tone)}>

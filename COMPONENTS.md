@@ -187,7 +187,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `StatusBits` | The word of a status pill; no dot (SOLAR-556). |
 | `fmtAgo`, `readAgo`, `useNow` | "5 min ago", "Read 2 h ago", a ticking clock. |
 | `plantStatus` | A plant's status word, tone and reason, worded from the server's answer (`snap.state`, plants.now, SOLAR-705). Never work a state out in the browser: read the answer. |
-| `StatusPill` | A plant's status in a word by its `id`: the plant menu's rows and Settings > Plants. The plant on screen reads its snapshot, the others the store's plant states (SOLAR-697). |
+| `StatusPill` | A plant's status in a word by its `id`: the plant menu's rows and Settings > Plants. The plant on screen reads its snapshot, the others the store's plant states (SOLAR-697). `quiet` (Plants): Live says nothing, the detail goes under the word; `skip`: a reason the login's line already says (SOLAR-954). |
 | `usesGrid(cfg)`, `YES_NO` | "Uses the grid" as the owner set it, else the server's off-grid or not; the Yes/No options (First steps and Settings). |
 | `StepField` | A number box with a unit, as in First steps. |
 | `stepNum`, `wholeNum`, `cfgFields`, `sumPatch` | Reading, checking and saving system config (size, panels, reserve, rate). |

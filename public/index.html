@@ -34,6 +34,7 @@
     --bg: #0a0d12;
     --panel: #11161d;
     --panel-2: #141a22;
+    --panel-head: #1a212b;   /* a card's shaded head row: Plants' login cards (SOLAR-954) */
     /* what floats over the page: menus and pop-ups, then the larger dialogs, then hover cards */
     --pop-shadow: 0 12px 32px rgba(var(--shade-rgb),0.45);
     --dlg-shadow: 0 20px 50px rgba(var(--shade-rgb),0.5);
@@ -105,7 +106,7 @@
      power and role colour is a darker shade that clears 4.5:1 on --panel-2. */
   :root[data-theme="light"] {
     color-scheme: light;
-    --bg: #eaedf2; --panel: #ffffff; --panel-2: #f1f4f8; --bar: #ffffff; --bg-rgb: 234,237,242;
+    --bg: #eaedf2; --panel: #ffffff; --panel-2: #f1f4f8; --panel-head: #f4f6f9; --bar: #ffffff; --bg-rgb: 234,237,242;
     --ink-rgb: 15,23,42; --shade-rgb: 15,23,42;
     --pop-shadow: 0 12px 32px rgba(15,23,42,0.12);
     --dlg-shadow: 0 20px 50px rgba(15,23,42,0.18);
@@ -1141,7 +1142,6 @@
   .sset-title.sset-head { font-size: var(--fs-2xl); letter-spacing: -0.01em; }   /* a one-section page: its title is the page's (SOLAR-513) */
   .settings-page > .sec:first-child { margin-top: 0; padding-top: 0; }   /* that section starts where a page-head would */
   .sset-note { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); }
-  .sset-count { margin-left: var(--sp-sm); letter-spacing: -0.02em; font-feature-settings: "tnum"; font-size: var(--fs-sm); font-weight: 500; color: var(--dim); }
   /* the inverter's own answers, folded away under the battery */
   .sset .field-row { grid-template-columns: 1fr 1fr; gap: var(--sp-lg) var(--sp-xl); }
   .sset .field { margin-bottom: 0; }
@@ -1250,20 +1250,35 @@
   .sec-intro:has(.plants-acts) { flex-wrap: wrap; }
   .plants-acts { display: flex; gap: var(--sp-sm); margin-left: auto; }
   .plants-acts button { white-space: nowrap; }
+  @media (max-width: 599px) { .plants-acts { width: 100%; } .plants-acts button { flex: 1; } }
+  /* Plants (SOLAR-954): a card per login; a shaded head with the email, Manage login at its right
+     and, only when the login needs something, one line under the email; its plants as rows with a
+     rule between, the state at the right with its detail under it. Live says nothing. */
+  .settings-page .sset-cards > .pl-card + .pl-card { margin-top: var(--sp-md); }
+  .sset.pl-card { padding: 0; overflow: hidden; }
+  .pl-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-md); padding: var(--sp-md) var(--sp-lg); background: var(--panel-head); }
+  .pl-who { display: flex; align-items: center; gap: var(--sp-sm); font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+  .pl-who .ico { color: var(--muted); }
+  .pl-head .login-more { grid-column: 2; grid-row: 1; }
+  .pl-line { grid-column: 1; padding-left: calc(var(--icon-md) + var(--sp-sm)); font-size: var(--fs-sm); font-weight: 500; }
+  .pl-line.bad { color: var(--bad); } .pl-line.warn { color: var(--warn); } .pl-line.off { color: var(--muted); }
+  .pl-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .pl-card .login-plant { flex-wrap: nowrap; padding: var(--sp-sm) var(--sp-lg); border-top: 1px solid var(--line); min-height: 52px; }
+  .pl-card .login-plant .plant-nm { font-size: var(--fs-md); font-weight: 500; min-height: 0; }
+  .pl-card .pm-state { text-align: right; }
+  .pm-quiet { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.3; }
+  .pm-quiet small { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
   /* Billing's Plants (SOLAR-377): one full-width card laid out as Notifications. Each login a small
      grey heading, Reconnect then Manage at its right; its plants under it as rows, a switch each. */
   .plant-logins + .plant-logins { margin-top: var(--sp-2xl); }
-  .plant-logins .login-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "who fix more"; border-bottom: none; margin-bottom: var(--sp-2xs); }
+  .plant-logins .login-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who more"; border-bottom: none; margin-bottom: var(--sp-2xs); }
   .plant-logins .login-who { grid-area: who; min-width: 0; }
-  .plant-logins .login-fix { grid-area: fix; }
   .plant-logins .login-more { grid-area: more; }
   .plant-logins .login-email { display: block; font-size: var(--fs-sm); font-weight: 500; color: var(--dim); overflow-wrap: anywhere; }
-  .plant-logins .login-state { display: block; font-size: var(--fs-sm); }
-  .plant-logins .login-state.warn { color: var(--warn); } .plant-logins .login-state.bad { color: var(--bad); }
   .plant-logins .login-plant { padding-left: var(--sp-xl); }   /* plants sit 20px in under their login */
   .plant-logins .login-plant .plant-nm { font-size: var(--fs-lg); font-weight: 500; }
   .plant-logins .login-plant.off .plant-nm { font-weight: 400; }
-  @media (max-width: 599px) { .plant-logins .login-line { gap: var(--sp-xs); } .settings-page .plant-logins .login-fix { padding: 0 var(--sp-md); } }
+  @media (max-width: 599px) { .plant-logins .login-line { gap: var(--sp-xs); } }
   .switch:disabled { opacity: .5; }
   .login-more { position: relative; flex: none; }
   /* Manage: grey text, no box, so the plants stay the loudest thing on the card (SOLAR-289) */
