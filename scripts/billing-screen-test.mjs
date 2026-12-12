@@ -564,7 +564,8 @@ test('LG7 money taken back (SOLAR-683 g): its own line, receipt and emails, neve
   const back = { id: 'b1', kind: 'owed', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR' };
   eq(T().pastDueNote(unpaid({ past_due_reason: 'no_card', due_bill: back })).text, 'Your bank took back R99 you paid us in a dispute. Pay by 8 Dec 2026 to keep your readings.');
   const ended = { ...acct(), ...tz, state: 'ended', owed_minor: 9900, due_bill: back };
-  eq(T().owedNote(ended), { text: 'Your bank took back R99 you paid us in a dispute. Pay it to start a plan again.', button: 'Pay' });
+  eq(T().owedNote(ended), { text: 'Your bank took back R99 in a dispute. Pay it before you choose a plan.', button: 'Pay' });
+  eq([T().payScreen(ended).title, T().payScreen(ended).body, T().payScreen(ended).action], ['Payment due', 'Your bank took back R99 in a dispute. Pay it before you choose a plan.', 'pay']);
   eq(T().owedNote({ ...ended, owed_minor: 0, due_bill: null }), null);
   eq(T().refused('money is owed: pay it first'), 'Pay the overdue payment first.');
   const back2 = T().mail({ key: 'refund', state: unpaid(), refund: { amount_minor: 9900, paid_minor: 9900, currency: 'ZAR', reference: 'psh_x', reason: 'owed_first', paid_at: '2026-12-02T08:00:00Z' } });

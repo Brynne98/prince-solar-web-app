@@ -179,7 +179,7 @@ export function pastDueNote(s: AccountState): { text: string; button: string | n
 }
 /** Billing's note on money taken back when no plan runs: paid before a new plan. */
 export const owedNote = (s: AccountState) => s.state !== "past_due" && s.owed_minor > 0 && s.due_bill?.kind === "owed"
-  ? { text: `${takenBack(money(s.due_bill.amount_minor, s.due_bill.currency, s.locale))} Pay it to start a plan again.`, button: billing.pay }
+  ? { text: `Your bank took back ${money(s.due_bill.amount_minor, s.due_bill.currency, s.locale)} in a dispute. Pay it before you choose a plan.`, button: billing.pay }
   : null;
 /** The account menu's word under the name, and its dot's label: a payment to make, a login to
  *  reconnect, or both. A payment the bank is still answering needs nothing. */
@@ -647,11 +647,12 @@ export function payScreen(s: AccountState, owedApart = false) {
     : s.had_plan ? `Your ${s.last_plan_name} plan has ended`
     : askPlan(s);
   if (!title) return null;
-  // money taken back is paid before a new plan (B19)
+  // money taken back is paid before a new plan (B19); the card then says only that (SOLAR-959)
   const owed = owedNote(s);
+  if (owed && !owedApart) return { title: "Payment due", body: owed.text, button: owed.button, action: "pay" as const };
   return {
     title,
-    body: [over ? "Readings have stopped." : null, (!owedApart && owed?.text) || keptLine(s)]
+    body: [over ? "Readings have stopped." : null, keptLine(s)]
       .filter(Boolean).join(" "),
     button: owed ? owed.button : "See plans",
     action: owed ? "pay" as const : "plans" as const,
