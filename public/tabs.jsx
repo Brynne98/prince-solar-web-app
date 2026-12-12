@@ -872,7 +872,7 @@ function DaysBars({ rows, field, color, rgb, word, label, today, best, selected,
         <text x={m.l - 7} y={m.t - 10} textAnchor="end" className="ax" fillOpacity="0.55">kWh</text>
         {h && <rect x={m.l + slot * hover} y={m.t} width={slot} height={innerH} fill="rgba(var(--ink-rgb),0.04)" />}
         {rows.map((r, i) => {
-          const isToday = r.date === today, cx = m.l + slot * i + slot / 2, top = y(isToday ? todayVal : r[field] || 0);
+          const isToday = r.date === today, cx = m.l + slot * i + slot / 2, top = Math.max(m.t, y(isToday ? todayVal : r[field] || 0)); // never above the plot while the scale catches up
           return (
             <rect key={r.date} x={cx - bw / 2} y={top} width={bw} height={Math.max(0, y(0) - top)} rx={Math.min(2, bw / 2)}
               fill={r.date === best ? color : isToday ? fill(0.16) : hover === i ? fill('var(--bar-hover-a)') : fill('var(--bar-a)')}
