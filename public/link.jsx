@@ -647,7 +647,7 @@ const NO_PLANT_TEXT = 'has no plant shared with it yet. Your login is saved.';
 // The pick itself (SOLAR-959): laid out as the Plants page, a card per login (its email in the
 // shaded head) and a row per plant; a circle each when exactly 1 must be picked, else a tick box.
 // Once room plants are ticked the other boxes can't be ticked (ChooseDialog's head says how to
-// swap). lock(p): that row can't be ticked; with a word (tag) the word stands in place of its box.
+// swap). lock(p): that row can't be ticked; with a word (tag) the word stands in place of an empty box.
 // The last tick stays unless min is 0. Inside ChooseDialog only.
 function KeepPicker({ room, value, onChange, logins, min = 1, verb = 'Keep', tag, lock }) {
   const [last, setLast] = React.useState(false);
@@ -670,7 +670,7 @@ function KeepPicker({ room, value, onChange, logins, min = 1, verb = 'Keep', tag
               <label key={p.plant_id} className="login-plant keep-row">
                 <span className="conn-user plant-nm"><Icon id="panel" />{name}</span>
                 {word && <span className="keep-tag">{word}</span>}
-                {!(shut && word) && <input type={one ? 'radio' : 'checkbox'} name="keep-pick" checked={on} disabled={shut || (full && !on)} aria-label={verb + ' ' + name} onChange={() => tick(p.plant_id)} />}{/* reuse-check: allow: tick boxes, not switches, for the keep pick (SOLAR-486) */}
+                {!(shut && word && !on) && <input type={one ? 'radio' : 'checkbox'} name="keep-pick" checked={on} disabled={shut || (full && !on)} aria-label={verb + ' ' + name} onChange={() => tick(p.plant_id)} />}{/* reuse-check: allow: tick boxes, not switches, for the keep pick (SOLAR-486) */}
               </label>
             );
           })}
@@ -812,11 +812,13 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
     if (n === 'confirm') return setConfirm(true);
     onDone(picked);
   };
-  if (confirm) return <SwitchConfirm acct={acct} going={going} coming={coming} atPayment={mode === 'checkout'} busy={busy} onCancel={() => setConfirm(false)}
+  const ask = confirm && <SwitchConfirm acct={acct} going={going} coming={coming} atPayment={mode === 'checkout'} busy={busy} onCancel={() => setConfirm(false)}
     onConfirm={mode === 'choose' ? save : () => onDone(picked)} />;
+  // its own pop-up: the confirm takes its place; a step: the confirm opens over it, the step stays drawn
+  if (ask && !onBack) return ask;
   // the count at the title's right; full, the line under it says how to swap (SOLAR-959)
   // full as KeepPicker has it: a circle pick (exactly 1) is never full
-  const c = AT.pickCount(picked.length, room), full = !(room === 1 && mode !== 'choose') && picked.length >= room;
+  const c = AT.pickCount(picked.length, room), full = room > 0 && !(room === 1 && mode !== 'choose') && picked.length >= room;
   const sub = [full && c.full, t.note].filter(Boolean).join(' ');
   const body = <>
     {onBack && <button type="button" className="fs-back pick-back" onClick={onBack} disabled={busy}><Icon id="back" />{AT.pay.back}</button>}
@@ -833,7 +835,7 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
     </div>
   </>;
   // onBack: a step inside the plans pop-up (SOLAR-959), not a pop-up over it
-  return onBack ? <div className="pick-step">{body}</div> : <Dialog keep label={t.title} busy={busy} onClose={() => onDone(null)}>{body}</Dialog>;
+  return onBack ? <div className="pick-step">{body}{ask}</div> : <Dialog keep label={t.title} busy={busy} onClose={() => onDone(null)}>{body}</Dialog>;
 }
 export { ChooseDialog };
 
