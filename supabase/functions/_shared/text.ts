@@ -329,27 +329,40 @@ export function deleteBlocked(s: AccountState): { title: string; text: string; a
 // ------------------------------------------------------------------ Plans pop-up
 
 export const plans = {
-  title: "Plans",
   monthly: "Monthly",
-  yearly: "Yearly",
-  fits: "Fits your plants",
+  yearly: "Yearly · 2 months free",
+  include: "Both plans include",
   current: "Your plan",
-  feats: ["Live, every minute", "Power-cut and battery emails", "History, for good", "Monthly report"],
+  feats: ["Live readings every minute", "Power-cut and battery emails", "Reading history", "Monthly reports"],
+  fine: "Card payments only. Renews automatically. Cancel anytime in Billing.",
+  keepPrice: "Keep your launch price while your plan stays active.",
+  pick: "Choose plants",
+  go: "Continue",
 };
-/** One plan card: price for this account (launch price kept on a running plan), list price struck. */
+/** The plans pop-up's head: after the free week it says so (SOLAR-953); a running plan changes. */
+export function plansHead(s: AccountState) {
+  if (s.state === "ended" && !s.had_plan && !s.grant_ended) return { title: "Your free week has ended", sub: "Choose a plan to get your readings again." };
+  return { title: s.state === "active" && s.plan_name || s.state === "past_due" ? "Change plan" : "Plans", sub: null };
+}
+/** One plan row: price for this account (launch price kept on a running plan), list price struck. */
 export function planCard(s: AccountState, p: PriceRow) {
   // a plan booked for the free plan's end is the one it has
   const own = s.booked ?? s;
   const current = own.plan === p.plan && (s.state === "active" || s.state === "past_due");
   const offer = p.list_minor != null && p.list_minor > p.amount_minor;
+  const fits = s.fit_all_plan === p.plan && s.linked > 0;
+  const chosen = s.plants.filter((x) => x.chosen).length;
   return {
     name: p.name,
-    places: forms(p.places, { one: "1 plant", many: "{n} plants" }),
+    places: forms(p.places, { one: "Up to 1 plant", many: "Up to {n} plants" }),
     price: money(p.amount_minor, p.currency, s.locale),
     per: per(p.interval),
     was: offer ? money(p.list_minor, p.currency, s.locale) : null,
     offer: offer ? "Launch price" : null,
-    fits: s.fit_all_plan === p.plan && s.linked > 0,
+    fits,
+    fitText: fits ? forms(s.linked, { one: "Fits your plant", many: "Fits your {n} plants" }) : null,
+    // fewer places than chosen plants: the plant choice comes next
+    next: chosen > p.places ? `Next, choose which ${forms(p.places, { one: "plant", many: "{n} plants" })} to keep monitoring.` : null,
     current: current && own.interval === p.interval,
     button: !s.plan_name && s.state === "active" ? (current && own.interval === p.interval ? null : `Start ${p.name}`)
       : current ? (s.interval === p.interval ? null : p.interval === "year" ? "Pay yearly" : "Pay monthly")
@@ -1209,7 +1222,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
 
 export const AccountText = {
   money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, placesFrom, nextPayment, mustChoose, bookedChange,
-  cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
+  cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, plansHead, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
   choosePlants, deletingWord, viewPlantsHeading, planNeeded, lockedWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,
 };

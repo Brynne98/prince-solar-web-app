@@ -281,7 +281,7 @@ window.addEventListener('pageshow', (e) => { try { if (e.persisted && sessionSto
 // A question over the page (SOLAR-286): the browser's own modal dialog dims the page, keeps
 // focus inside and closes on Escape. A click on the dimmed page outside it closes it too,
 // unless keep (a form: a stray tap must not throw away what was typed). Closing hands focus
-// back to what had it, e.g. the plant's switch. size: 'wide' for the plan cards, 'mid' for
+// back to what had it, e.g. the plant's switch. size: 'mid' for the plans pop-up and
 // the lock's plans. busy: a change is on its way, so nothing closes it until it lands.
 // With onClose it has an X top right (SOLAR-516). A plain centred box on every screen (SOLAR-882).
 function Dialog({ label, onClose, keep = false, busy = false, size = null, children }) {

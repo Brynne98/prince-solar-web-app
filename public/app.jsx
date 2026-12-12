@@ -1433,6 +1433,17 @@ function Setup({ links, acct }) {
     wallShown.current = true;
     window.track('pay_wall_shown', { plants: acct.chosen, after: acct.had_plan ? 'plan' : 'free_week' });
   }, [!!wall?.button]); // eslint-disable-line react-hooks/exhaustive-deps
+  // After the free week the plans pop-up opens by itself once, over the data pages only; closed,
+  // the card stays and a reload does not bring it back (SOLAR-953).
+  const [autoPlans, setAutoPlans] = useState(false);
+  const autoDone = useRef(false);
+  useEffect(() => {
+    if (autoDone.current || wall?.action !== 'plans' || acct.had_plan || acct.grant_ended || isSettings(tab)) return;
+    autoDone.current = true;
+    const key = 'plans_shown_' + (acct.access_ended_at || '');
+    try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch (e) { /* private mode: once per load */ }
+    setAutoPlans(true);
+  }, [wall?.action, tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const dead = links.accounts.filter(a => a.status === 'needs_reconnect' && a.kind !== 'share');
   const relink = dead.length > 0 && !links.accounts.some(a => a.status === 'ok');
   // no plan: the plants are still yours, paused, as Settings > Plants lists them (SOLAR-631)
@@ -1516,6 +1527,7 @@ function Setup({ links, acct }) {
       {adding && (
         <LinkDialog title="Add plant" onLinked={addedFromHead} onCancel={() => setAdding(false)} />
       )}
+      {autoPlans && !isSettings(tab) && pages.PlansDialog && <pages.PlansDialog acct={acct} onClose={() => setAutoPlans(false)} />}
     </Frame>
   );
 }

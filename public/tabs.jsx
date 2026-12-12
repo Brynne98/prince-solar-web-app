@@ -2396,14 +2396,16 @@ const planStep = (a, row) => {
 };
 export { planStep };
 
-// The plans pop-up: Home and Family side by side with a monthly/yearly switch, priced for this
-// account (a running plan keeps its launch price). "Fits your plants" counts every linked plant.
+// The plans pop-up (SOLAR-953): what both plans give, a monthly/yearly switch, then one row per
+// plan with a circle, priced for this account (a running plan keeps its launch price), and one
+// button. The plan that fits every linked plant starts picked, else the running one.
 // A first plan, a restart and an upgrade ask for the final plant choice, then pay. A smaller
 // plan asks which plants it keeps, then is booked for the billing date.
 function PlansDialog({ acct, onClose }) {
   const { useState, useEffect } = React;
   const running = planRunning(acct);
-  const [view, setView] = useState(() => (running ? acct.interval : 'year'));
+  const [view, setView] = useState(() => (running ? acct.interval : 'month'));
+  const [sel, setSel] = useState(null);   // the picked plan's name; null: the fitting or running one
   const [pick, setPick] = useState(null);   // { row, mode: 'checkout' | 'keep' }
   const [busy, setBusy] = useState(false);
   useEffect(() => { window.track('plan_page_shown', { state: acct?.state }); }, []);
@@ -2412,13 +2414,14 @@ function PlansDialog({ acct, onClose }) {
     if (!acct || running) return;
     const want = takeWantPlan();
     const row = want && acct.prices.find(p => p.plan === want.plan && p.interval === want.period);
-    if (row) { setView(row.interval); window.track('website_plan_done', { plan: row.plan, period: row.interval }); choose(row); }
+    if (row) { setView(row.interval); setSel(row.plan); window.track('website_plan_done', { plan: row.plan, period: row.interval }); choose(row); }
   }, [!!acct]);
-  const pop = (body) => <Dialog size="wide" label={AT.plans.title} busy={busy} onClose={() => !busy && onClose()}>{body}</Dialog>;
+  const head = acct ? AT.plansHead(acct) : { title: 'Plans', sub: null };
+  const pop = (body) => <Dialog size="mid" label={head.title} busy={busy} onClose={() => !busy && onClose()}>{body}</Dialog>;
   if (!acct) return pop(
     <div className="settings-page plan-pop">
-      <div className="page-head"><h1>{AT.plans.title}</h1></div>
-      <div className="plan-grid plan-cards" aria-hidden="true">{[0, 1].map(i => <Skeleton key={i} h={180} r={14} />)}</div>
+      <div className="page-head"><h1>{head.title}</h1></div>
+      <div className="plan-rows" aria-hidden="true">{[0, 1].map(i => <Skeleton key={i} h={76} r={14} />)}</div>
     </div>
   );
   const rows = planRows(acct, view);
@@ -2454,29 +2457,37 @@ function PlansDialog({ acct, onClose }) {
     window.track('checkout_pick_done', { plan: row.plan, count: ids.length });
     startPlan(acct, row.plan, row.interval, ids, { newCard: !running && mode !== 'book' });
   }
+  const cards = rows.map(row => ({ row, c: AT.planCard(acct, row) }));
+  const on = cards.find(x => x.row.plan === sel) || cards.find(x => x.c.fits) || cards.find(x => x.c.current) || cards[0];
+  const step = on && planStep(acct, on.row);
   return pop(
     <div className="settings-page plan-pop">
-      <div className="page-head"><h1>{AT.plans.title}</h1></div>
-      <Segmented size="sm" className="plan-period" label={AT.plans.title} value={view} onChange={setView}
+      <div className="page-head"><h1>{head.title}</h1>{head.sub && <p>{head.sub}</p>}</div>
+      <h2 className="plan-inc">{AT.plans.include}</h2>
+      <ul className="plan-feats">{AT.plans.feats.map(f => <li key={f}><Icon id="tick" />{f}</li>)}</ul>
+      <Segmented block className="plan-period" label="Billing" value={view} onChange={setView}
                  options={[{ value: 'month', label: AT.plans.monthly }, { value: 'year', label: AT.plans.yearly }]} />
-      <div className="plan-grid plan-cards">
-        {rows.map(row => {
-          const c = AT.planCard(acct, row);
-          return (
-            <div key={row.plan} className={'pw-plan' + (c.current ? ' plan-mine' : '') + (c.fits ? ' plan-fit' : '')}>
-              <div className="plan-band">{c.fits ? AT.plans.fits : ''}</div>
-              <div className="pw-name"><span className="plan-ico"><Icon id={row.places > 2 ? 'homes' : 'home'} /></span>{c.name}</div>
-              <div className="pw-price">{c.was && <s className="pw-was">{c.was}</s>}<b>{c.price}</b>{' ' + c.per}</div>
-              {c.offer && <p className="plan-bill plan-offer-ln">{c.offer}</p>}
-              <div className="plan-count"><Icon id="panel" />{c.places}</div>
-              <ul className="plan-feats">{AT.plans.feats.map(f => <li key={f}><Icon id="tick" />{f}</li>)}</ul>
-              <div className="plan-act">{c.button
-                ? <button type="button" className={c.fits || running ? 'save-btn' : 'ghost-btn'} disabled={busy} onClick={() => choose(row)}>{c.button}</button>
-                : <button type="button" className="ghost-btn" disabled>{AT.plans.current}</button>}</div>
-            </div>
-          );
-        })}
+      <div className="plan-rows" role="radiogroup" aria-label={head.title}>
+        {cards.map(({ row, c }) => (
+          <label key={row.plan} className={'plan-row' + (on.row === row ? ' on' : '')}>
+            <input type="radio" name="plan-pick" checked={on.row === row} disabled={busy} onChange={() => setSel(row.plan)} />{/* reuse-check: allow: one plan of two, a circle (SOLAR-953) */}
+            <span className="plan-row-id">
+              <b>{c.name}{c.current && <span className="plan-mine">{AT.plans.current}</span>}</b>
+              <span>{c.places}</span>
+              {c.fitText && <span className="plan-fits">{c.fitText}</span>}
+            </span>
+            <span className="plan-row-price">
+              <span><b>{c.price}</b> {c.per}</span>
+              {c.offer && <span>{c.was && <s>{c.was}</s>}<span className="plan-offer">{c.offer}</span></span>}
+            </span>
+          </label>
+        ))}
       </div>
+      {on.c.next && <p className="plan-next">{on.c.next}</p>}
+      <p className="plan-fine">{AT.plans.fine}{on.c.offer ? ' ' + AT.plans.keepPrice : ''}</p>
+      <button type="button" className="save-btn plan-go" disabled={busy || !on.c.button} onClick={() => choose(on.row)}>
+        {on.c.button ? (step.pick ? AT.plans.pick : AT.plans.go) : AT.plans.current}
+      </button>
       {pick && <ChooseDialog acct={acct} mode={pick.mode === 'book' ? 'keep' : pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} />}
     </div>
   );
@@ -3509,4 +3520,4 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
   );
 }
 
-export { DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, trendWhen, TrendBadge, EqPanelsCard, EqBatteryCard };
+export { DownloadSection, LiveTab, SolarTab, HomeTab, GridTab, InvertersTab, SettingsArea, PlansDialog, PlantSettings, MiniStat, FsEnterIcon, TabSkeleton, useShownDay, trendWhen, TrendBadge, EqPanelsCard, EqBatteryCard };
