@@ -29,3 +29,34 @@ window._fk=[];window.fetch=async function(u,o){const s=String(u);const m=s.match
         if (t.trend && !t.trend.none) for (const k in t.trend) if (t.trend[k] && typeof t.trend[k] === 'object') t.trend[k] = { as: 'pct', pct: 0, delta: 0, prev: 0 }; }
       return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } catch (e) { return r; } };
 })();
+// Billing states (SOLAR-955): localStorage._bill = active|plus|trial|cancel|down|pastdue|checking|ended|allowance|nocard|must|owed
+;(() => { const f = window.fetch; let B = null; try { B = localStorage._bill; } catch (e) {} if (!B) return;
+  const Z = 'ZAR', D = (d) => `2027-${d}T08:00:00Z`, card = { last4: '4081', exp_month: 12, exp_year: 2030, card_type: 'visa' };
+  const bill = (d, extra) => ({ id: 'b' + d, kind: 'renewal', plan: 'home', plan_name: 'Home', interval: 'month', amount_minor: 4900, currency: Z, paid_at: d, period_start: null, period_end: null, refunded_minor: 0, ...extra });
+  const bills = [bill('2026-12-05T08:00:00Z'), bill('2026-11-05T08:00:00Z'), bill('2026-10-05T08:00:00Z')];
+  const base = { state: 'active', plan: 'home', plan_name: 'Home', interval: 'month', amount_minor: 4900, currency: Z, places: 2, chosen: 2, must_choose: false,
+    trial_ends_at: null, period_end: D('01-05'), cancel_at: null, next_charge_at: D('01-05'), plan_ends_at: null, access_ended_at: null, card, card_expires_first: false,
+    next_plan: null, next_plan_name: null, next_interval: null, next_amount_minor: null, owed_minor: 0, had_plan: true, last_plan_name: 'Home',
+    free_until: null, free_after: null, given_places: 0, plan_places: 2, booked: null, plan_link: null, grant_ended: false, retention_days: 30,
+    if_cancelled_delete_at: D('02-04'), history_kept_until: null, past_due_reason: null, next_try_on: null, retry_window_ends_at: null, due_bill: null,
+    refused_card: null, may_cancel_unpaid: false, unpaid_plan: null, bills };
+  const due = { id: 'd1', kind: 'renewal', plan: 'home', plan_name: 'Home', interval: 'month', amount_minor: 4900, currency: Z };
+  const ended = { state: 'ended', plan: null, plan_name: null, amount_minor: null, interval: null, next_charge_at: null, access_ended_at: D('01-05'), history_kept_until: D('02-04') };
+  const S = {
+    active: {}, nocard: { card: null },
+    plus: { interval: 'year', amount_minor: 49000, next_charge_at: '2027-12-05T08:00:00Z', places: 7, chosen: 3, given_places: 5 },
+    trial: { state: 'trialing', plan: null, plan_name: null, amount_minor: null, trial_ends_at: D('01-05'), places: 5, chosen: 2, card: null, had_plan: false, bills: [] },
+    cancel: { cancel_at: D('01-05') },
+    down: { plan: 'family', plan_name: 'Family', amount_minor: 9900, places: 5, chosen: 3, next_plan: 'home', next_plan_name: 'Home', next_amount_minor: 4900, drop: true },
+    pastdue: { state: 'past_due', past_due_reason: 'retrying', next_try_on: '2027-01-08', plan_ends_at: D('01-19'), due_bill: due },
+    checking: { state: 'past_due', past_due_reason: 'checking', plan_ends_at: D('01-19'), due_bill: due },
+    ended, allowance: { plan: null, plan_name: null, amount_minor: null, interval: null, next_charge_at: null, free_until: D('03-12'), places: 5, chosen: 2, card: null, had_plan: false, bills: [] },
+    must: { must_choose: true, chosen: 3 },
+    owed: { ...ended, owed_minor: 4900, due_bill: { ...due, id: 'o1', kind: 'owed', taken_at: D('01-06') },
+      bills: [bill(D('01-06'), { id: 'o1', kind: 'owed', taken_at: D('01-06') }), bill(D('01-05'), { refunded_minor: 4900 }), ...bills] },
+  }[B];
+  window.fetch = async function (u, o) { const r = await f(u, o); if (!S || !/\/rpc\/api_account_state/.test(String(u))) return r;
+    try { const j = await r.clone().json(); const { drop, ...s } = S; const out = { ...j, ...base, ...s };
+      if (drop) out.plants = [...(j.plants || []).map(p => ({ ...p, drop_at_period_end: false })), { plant: 999, name: 'Cottage', chosen: true, drop_at_period_end: true, kept_elsewhere: false, logins: [], gone_logins: [] }];
+      return new Response(JSON.stringify(out), { status: r.status, headers: r.headers }); } catch (e) { return r; } };
+})();

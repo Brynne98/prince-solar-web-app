@@ -1143,7 +1143,8 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         rows: e.banks.map((b) => [b.name, `${b.chargePct}%`, "batt"] as [string, string, "batt"]) } }]);
     }
     case "battery_low":
-      return alert(`Battery at ${e.chargePct}% at ${plant}`, "live", "battery", [
+      // its own row in Notifications, not the Battery switch (SOLAR-957)
+      return alert(`Battery at ${e.chargePct}% at ${plant}`, "live", "low battery", [
         { lead: `Your battery dropped below ${e.levelPct}% at ${e.at} ${on}.` +
             (e.left ? ` About ${e.left} left before it reaches the ${e.reservePct ?? 20}% reserve.` : "") },
         { box: { hero: { label: "Battery", value: `${e.chargePct}%`, tone: "warn" } } }]);

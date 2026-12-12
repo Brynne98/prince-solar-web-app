@@ -3229,15 +3229,15 @@ const NOTIF_CHANNELS = [
 // brand: the brands of the user's plants, as their answers name them (SOLAR-731)
 const notifAlerts = (brand) => [
   ['grid', 'Grid', 'Goes off or comes back'],
-  ['battery', 'Battery', 'Too hot, charging unevenly or running low'],
+  ['battery', 'Battery', 'Too hot or charging unevenly'],
   ['panels', 'Panels', 'A string stops'],
   ['readings', 'No readings', 'For an hour'],
   ['brand', brand, brand.includes(' and ') ? 'An online service is down' : 'Its online service is down']];
 const NOTIF_REPORTS = [['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly']];
 // reminders: every email that offers a plan, the one its Unsubscribe link turns off (SOLAR-569)
 const NOTIF_US = [['reminders', 'Offers and reminders']];
-// Low battery (SOLAR-862): a level per plant, in plant_config (battery_alert_pct, null: off),
-// under the Battery switch, which sends it. Steps of 5.
+// Low battery (SOLAR-862): a level per plant, in plant_config (battery_alert_pct, null: off). Its own
+// row; the level is its on/off, the Battery switch doesn't silence it (SOLAR-957, 0452). Steps of 5.
 const LOW_OPTS = [{ value: 'off', label: 'Off' }, ...Array.from({ length: 17 }, (_, i) => 10 + i * 5).map(v => ({ value: v, label: 'Below ' + v + '%' }))];
 function NotificationsSection({ userId, me, onPlantSaved }) {
   const { useState, useEffect } = React;
@@ -3328,30 +3328,26 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
     <SettingRow key={kind} label={label} note={hint}
       action={<Switch loading={!ready(kind)} on={isOn(kind)} label={label} onChange={(on) => flip(kind, on, label.toLowerCase())} />} />
   ); };
-  // under Battery, indented: a level per plant under one "Low battery" line; one plant needs no
-  // name. Battery off: the levels stay, dimmed, with how to get them back.
-  const battOff = ready('battery') && !isOn('battery');
+  // Low battery's own row (SOLAR-957): one plant, its level on that row; more, a row per plant
+  // under it at the same left edge
   const pick = (p) => <PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS}
-                                       disabled={battOff} onPick={(v) => pickLow(p, v)} />;
-  const lowRows = battPlants.length > 0 && (
-    <div className={'notif-lows' + (battOff ? ' off' : '')}>
-      {battPlants.length > 1 && <div className="notif-sub">Low battery</div>}
-      {battPlants.map(p => <SettingRow key={p.id} label={battPlants.length > 1 ? plantLabel(p) : 'Low battery'} action={pick(p)} />)}
-      {battOff && <p className="notif-off-note">Turn on Battery to get low battery alerts.</p>}
-    </div>
-  );
-  const popNote = state === 'on' ? 'On for alerts.'
-    : state === 'blocked' ? <>Your browser is blocking notifications. Allow them in site settings, then tap <b>Turn on</b>.</>
-    : state === 'ios' ? <>In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open the app from there to turn on pop-ups.<span className="notif-fine">iOS 16.4 or later.</span></>
-    : state === 'none' ? 'This browser can’t show pop-ups.'
-    : 'Off for alerts.';
-  const popups = (
-    <SettingsSection id="popups" title="Pop-ups on this browser">
-      <SettingRow className={state === 'blocked' || state === 'ios' ? 'notif-stack' : ''} label={state === null ? <SkelLine w={160} /> : popNote}
-        action={state === null ? <Skeleton className="skel-btn" w={104} h="" r={9} />
-          : (state === 'on' || state === 'off' || state === 'blocked') &&
-            <button type="button" className="ghost-btn" onClick={togglePush} disabled={push === 'asking' || push === 'stopping'}>{state === 'on' ? 'Turn off' : 'Turn on'}</button>} />
-    </SettingsSection>
+                                       onPick={(v) => pickLow(p, v)} />;
+  const oneBatt = battPlants.length === 1;
+  const lowRows = battPlants.length > 0 && <React.Fragment key="low">
+    <SettingRow className="notif-low" label="Low battery" note="When it drops below the level you pick" action={oneBatt && pick(battPlants[0])} />
+    {!oneBatt && battPlants.map(p => <SettingRow key={p.id} className="notif-low notif-low-plant" label={plantLabel(p)} action={pick(p)} />)}
+  </React.Fragment>;
+  // Pop-ups on this browser (SOLAR-957): the first row of Alerts, a switch like the rest. Blocked or
+  // an iPhone not yet on the Home Screen: one line saying what to do (the iPhone: no switch). A
+  // browser that can't show them: no row.
+  const popNote = state === 'blocked' ? 'Blocked by your browser. Allow notifications for this site, then turn on.'
+    : state === 'ios' ? 'On iPhone, add this app to your Home Screen first: Share, then Add to Home Screen.'
+    : 'Alerts show on this device too';
+  const moving = push === 'asking' || push === 'stopping';
+  const popRow = state !== 'none' && (
+    <SettingRow key="popups" className="notif-pop" label="Pop-ups on this browser" note={state === null ? <SkelLine w={160} /> : popNote}
+      action={state !== 'ios' && <Switch loading={state === null} label="Pop-ups on this browser" on={moving ? push === 'asking' : state === 'on'}
+        disabled={moving} busy={moving} onChange={togglePush} />} />
   );
   return (
     <>
@@ -3359,16 +3355,16 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
         <h1>Notifications</h1>
         <p>You can always find your alerts under the bell.</p>
       </div>
-      {failed ? (<>
+      {failed ? (
         <SettingsSection id="notifications" title="Alerts">
+          {popRow}
           <SettingRow label="Couldn’t load your notification settings" action={<button type="button" className="ghost-btn" onClick={load}>Try again</button>} />
         </SettingsSection>
-        {popups}
-      </>) : (<>
-        <SettingsSection id="notifications" title="Alerts" note="By email and, if turned on, by pop-up.">
+      ) : (<>
+        <SettingsSection id="notifications" title="Alerts" note="By email, and by pop-up when it’s on.">
+          {popRow}
           {alerts.map(a => a[0] === 'battery' ? <React.Fragment key="battery">{row(a)}{lowRows}</React.Fragment> : row(a))}
         </SettingsSection>
-        {popups}
         <SettingsSection id="reports" title="Reports" note="By email only.">
           {NOTIF_REPORTS.map(row)}
         </SettingsSection>

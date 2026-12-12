@@ -1164,18 +1164,11 @@
   .sset .field label.toggle-row .toggle-label { font-size: var(--fs-md); }
   .sset .sset-body > .field + .field { margin-top: var(--sp-xl); }
   .sset .toggle-hint { font-size: var(--fs-sm); }   /* hints are 13px or more (SOLAR-14) */
-  /* Low battery under Battery (SOLAR-952): indented, tight; dimmed while Battery is off */
-  .notif-lows { padding-left: var(--sp-lg); margin: calc(-1 * var(--sp-2xs)) 0 var(--sp-xs); }
-  .notif-sub { font-size: var(--fs-sm); color: var(--dim); font-weight: 500; margin: 0 0 var(--sp-2xs); }
-  .settings-page .notif-lows .conn-row { padding: var(--sp-2xs) 0; align-items: center; }
-  .notif-lows .pick { width: 8.5rem; }
-  .notif-lows .pick-menu { left: auto; width: 10.5rem; }
-  .notif-lows.off .conn-row { opacity: 0.5; }
-  /* names and one-line notes level with their control, even when a name wraps */
-  .settings-page :is(.notif-lows, #settings-popups) .conn-row:not(.notif-stack) { align-items: center; }
-  .settings-page :is(.notif-lows, #settings-popups) .conn-row:not(.notif-stack) .conn-actions { align-self: center; }
-  .notif-off-note { margin: var(--sp-2xs) 0 0; font-size: var(--fs-sm); color: var(--dim); }
-  .notif-fine { display: block; margin-top: var(--sp-2xs); }
+  /* Low battery (SOLAR-957): its own row; with more plants a row each under it, same left edge, tight */
+  .settings-page .notif-low-plant.conn-row { padding-top: var(--sp-2xs); padding-bottom: var(--sp-2xs); }
+  .notif-low .pick { width: 8.5rem; }
+  .notif-low .pick-menu { left: auto; width: 10.5rem; }
+  .settings-page .notif-low-plant.conn-row, .settings-page .notif-low-plant .conn-actions { align-items: center; align-self: center; }
   /* Tariff, Plant and Battery: the login rows' layout (name and hint left, control right).
      The name is a <label> or a <div> of spans, so stack the spans like the login rows' divs. */
   .sset-row .conn-text > span { display: block; }
