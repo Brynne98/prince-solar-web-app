@@ -307,7 +307,10 @@ async function fetchSnapshot() {
   const gs = st.grid ? st.grid.now + '|' + st.grid.since + off5 : null;
   if (gs !== plantNow.gridState) { plantNow.gridState = gs; plantNow.gridKey += 1; }
   // a reading's day joins the date bar's list of days (SOLAR-648)
-  plantNow.lastReadDay = api.lastTs && st.lastTs === api.lastTs && st.figures?.today && !st.figures.today.waiting ? st.day : plantNow.lastReadDay;
+  const readDay = api.lastTs && st.lastTs === api.lastTs && st.figures?.today && !st.figures.today.waiting ? st.day : plantNow.lastReadDay;
+  // the day's first reading: today's grid is asked again, as one asked at midnight had no minutes yet
+  // and was kept for 5 minutes, so "No outage today" was missing (SOLAR-958)
+  if (readDay !== plantNow.lastReadDay) { plantNow.lastReadDay = readDay; plantNow.gridKey += 1; }
   return {
     state: st,
     updated: new Date(api.generatedAt || serverClock.now()),
