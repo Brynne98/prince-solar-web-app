@@ -191,7 +191,7 @@ test('booking: the review says from when, nothing due', () => eq(A().quoteReview
 test('booking: the pick only when more plants are chosen than it has', () => {
   eq(ctx.planStep(free(), prices[0]), { mode: 'book', pick: true });
   eq(ctx.planStep(free(), prices[2]), { mode: 'book', pick: false });
-  eq([A().keepPick(free(), 'Home', 2).note, A().keepPick(free(), 'Home', 2).button], ['Home reads 2 plants. The others stop on 2 Jun 2027.', 'Start Home']);
+  eq([A().keepPick(free(), 'Home', 2).note, A().keepPick(free(), 'Home', 2).button], ['The others stop on 2 Jun 2027.', 'Start Home']);
 });
 test('the Live notice: 14 and 2 days, closed apart', () => {
   const n = (d) => A().notices(free({ free_ends_soon: d }))[0];
@@ -635,10 +635,7 @@ test('pay flow words: refusals, paid, closed (SOLAR-644 §6)', () => {
 
 // SOLAR-820: the pick's places and which plants may start are the server's, whatever the state says
 test('the pick reads choose_places and may_start as sent (SOLAR-820)', () => {
-  const w = acct({ state: 'trialing', trial_places: 5, places: 0, choose_places: 3 });
-  eq([A().choosePlants(w).note, A().choosePlants(w).tooMany], ['The free week reads up to 3 plants.', 'That is more than 3 plants. Untick one.']);
-  const p = acct({ places: 2, choose_places: 4 });
-  eq(A().choosePlants(p).tooMany, 'That is more than 4 plants. Untick one.');
+  eq([A().pickCount(1, 3).count, A().pickCount(1, 3).word, A().pickCount(1, 1).word], ['1 of 3', 'plants chosen', 'plant chosen']);
   eq(ctx.mayPick(acct({ places: 2, open: 2, free_places: 2, plants: [plant(1, { may_start: false })] }), true), false);
   eq(ctx.linkPick(acct({ state: 'trialing', trial_places: 5, free_places: 5, plants: [plant(1, { trial_used_elsewhere: true, may_start: true })] }), [1]), { on: [1], pick: [] });
 });

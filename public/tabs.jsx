@@ -2467,6 +2467,8 @@ function PlansDialog({ acct, onClose }) {
   const on = cards.find(x => x.row.plan === sel) || cards.find(x => x.c.fits) || cards.find(x => x.c.current)
     || ((acct.state === 'active' || acct.state === 'past_due') && cards.find(x => x.row.plan === own.plan)) || cards[0];
   const step = on && planStep(acct, on.row);
+  // the plant pick: a step in this pop-up, Back to the plans (SOLAR-959)
+  if (pick) return pop(<ChooseDialog acct={acct} mode={pick.mode === 'book' ? 'keep' : pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} onBack={() => setPick(null)} />);
   return pop(
     <div className="settings-page plan-pop">
       <div className="page-head"><h1>{head.title}</h1>{head.sub && <p>{head.sub}</p>}</div>
@@ -2493,7 +2495,6 @@ function PlansDialog({ acct, onClose }) {
         {on.c.button ? (step.pick ? AT.plans.pick : AT.plans.go) : AT.plans.current}
       </button>
       <p className="plan-fine">{AT.plans.fine}{on.c.offer && <><br />{AT.plans.keepPrice}</>}</p>
-      {pick && <ChooseDialog acct={acct} mode={pick.mode === 'book' ? 'keep' : pick.mode} plan={{ name: pick.row.name, places: pick.row.places }} from="plans" onDone={picked} />}
     </div>
   );
 }

@@ -1235,16 +1235,11 @@
   /* Billing's Plants: each login, its plants listed under it */
   /* Billing's Plants (SOLAR-251): one card; each login a grey caption over its plants, a switch each */
   .login-grp + .login-grp { margin-top: var(--sp-lg); }   /* space between logins, a line under each one's name (SOLAR-289) */
-  .login-line { display: flex; align-items: center; gap: var(--sp-sm); min-height: 36px; border-bottom: 1px solid var(--line); margin-bottom: var(--sp-3xs); }
-  .login-email { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
-  .login-email .warn { color: var(--warn); white-space: nowrap; }
-  .login-email .bad { color: var(--bad); white-space: nowrap; }
   .login-plant { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-md); min-height: 44px; }
   /* the name holds the row's 44px, so the row doesn't shrink up when a question opens under it */
   .login-plant .plant-nm { flex: 1; min-width: 0; font-size: var(--fs-md); min-height: 44px; display: flex; align-items: center; }
   /* 36px rows on desktop so plants under one login sit as close as a login to its plant; phones keep 44px to tap (SOLAR-286) */
   @media (min-width: 901px) { .login-plant, .login-plant .plant-nm { min-height: 36px; } }
-  .login-plant.off .plant-nm { color: var(--dim); }
   .login-plant .plant-nm > .ico { flex: none; margin-right: var(--sp-sm); color: var(--muted); }   /* a panel before each plant (SOLAR-537) */
   /* Plants' two buttons stay side by side; on a phone they go under the title, at the right */
   .sec-intro:has(.plants-acts) { flex-wrap: wrap; }
@@ -1270,17 +1265,6 @@
   .pl-card .pm-state { text-align: right; }
   .pm-quiet { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.3; }
   .pm-quiet small { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
-  /* Billing's Plants (SOLAR-377): one full-width card laid out as Notifications. Each login a small
-     grey heading, Reconnect then Manage at its right; its plants under it as rows, a switch each. */
-  .plant-logins + .plant-logins { margin-top: var(--sp-2xl); }
-  .plant-logins .login-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who more"; border-bottom: none; margin-bottom: var(--sp-2xs); }
-  .plant-logins .login-who { grid-area: who; min-width: 0; }
-  .plant-logins .login-more { grid-area: more; }
-  .plant-logins .login-email { display: block; font-size: var(--fs-sm); font-weight: 500; color: var(--dim); overflow-wrap: anywhere; }
-  .plant-logins .login-plant { padding-left: var(--sp-xl); }   /* plants sit 20px in under their login */
-  .plant-logins .login-plant .plant-nm { font-size: var(--fs-lg); font-weight: 500; }
-  .plant-logins .login-plant.off .plant-nm { font-weight: 400; }
-  @media (max-width: 599px) { .plant-logins .login-line { gap: var(--sp-xs); } }
   .switch:disabled { opacity: .5; }
   .login-more { position: relative; flex: none; }
   /* Manage: grey text, no box, so the plants stay the loudest thing on the card (SOLAR-289) */
@@ -1439,16 +1423,26 @@
   .pop-x .ico { width: var(--icon-md); height: var(--icon-md); }
   .pop-x:disabled { opacity: .4; cursor: default; }
   .pop-x:hover { background: var(--panel); color: var(--text); }
-  /* The keep pick (KeepPicker, SOLAR-496): in Plants' rows (.login-plant), a circle or tick box
-     on the right, in the cancel and downgrade pop-ups and Manage */
+  /* The plant pick (ChooseDialog, KeepPicker, SOLAR-959): the count at the title's right, "1 of 2"
+     over "plants chosen"; under it a card per login as on the Plants page (.pl-card), a circle or
+     tick box at each plant's right. A row that can't be picked shows its word in place of the box. */
+  .pick-hd { display: flex; align-items: flex-start; gap: var(--sp-md); }
+  .pick-hd .confirm-title { flex: 1; min-width: 0; }
+  .pop-dlg:has(> .pop-x) .pick-hd { padding-right: calc(var(--sp-2xl) + var(--sp-sm)); }   /* the count stops short of the X */
+  .pick-count { flex: none; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+  .pick-count b { font-size: var(--fs-2xl); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pick-count span { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--sp-3xs); }
+  .pick-sub { margin-top: var(--sp-2xs); }
+  .pick-back { margin-bottom: var(--sp-md); }
   .keep-pick { margin-top: var(--sp-lg); }
-  .keep-pick .keep-ask { margin-bottom: var(--sp-sm); font-weight: 600; color: var(--text); }
+  .keep-pick .pl-card { border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); }
+  .keep-pick .pl-card + .pl-card { margin-top: var(--sp-md); }
+  .keep-pick .pl-who { font-size: var(--fs-md); }
   .keep-row { cursor: pointer; }
   .keep-row input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
-  .keep-row input:disabled { cursor: default; opacity: .35; }   /* can't be ticked: Deleting history (SOLAR-659) */
-  .keep-row:has(input:disabled) { cursor: default; }
-  .pick-steady .keep-count { min-height: 2.8em; min-height: 2lh; }
-  .keep-row .keep-tag { flex: none; color: var(--warn); font-size: var(--fs-sm); }   /* a word on the row, no dot (SOLAR-572) */
+  .keep-row input:disabled { cursor: default; opacity: .35; }   /* plan full, or held on */
+  .keep-row:has(input:disabled), .keep-row:not(:has(input)) { cursor: default; }
+  .keep-row .keep-tag { flex: none; color: var(--warn); font-size: var(--fs-sm); }   /* Plan needed, Deleting history: a word, no dot */
   .keep-count { margin-top: var(--sp-sm); }
   .keep-count.warn { color: var(--warn); font-weight: 600; }
   /* a cancel's steps by date, in Billing's darker box (SOLAR-488) */

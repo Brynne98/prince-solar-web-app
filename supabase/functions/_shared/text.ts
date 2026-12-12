@@ -461,27 +461,31 @@ export const planLink = {
 
 // ------------------------------------------------------------------ choosing plants
 
+/** Every pick's count, at the right of its title (SOLAR-959): "1 of 2" over "plants chosen".
+ *  Full: the other boxes can't be ticked, and the line under the title says how to swap. */
+export const pickCount = (n: number, room: number) => ({
+  count: `${n} of ${room}`,
+  word: forms(room, { one: "plant chosen", many: "plants chosen" }),
+  full: "Untick one to choose another.",
+});
+
 /** Checkout and start: the final plant choice, before paying. */
 export const checkoutPick = (s: AccountState, planName: string, places: number) => ({
   title: `Choose plants for ${planName}`,
-  note: `${planName} reads ${forms(places, { one: "1 plant", many: "{n} plants" })}.`,
-  tooMany: `${planName} reads ${forms(places, { one: "1 plant", many: "{n} plants" })}. Untick one.`,
   none: "Choose at least one plant.",
-  button: "Next",
+  button: "Review plan",
 });
 
 /** A downgrade: the plants the smaller plan keeps; the others stop on the billing date. */
 export const keepPick = (s: AccountState, planName: string, places: number) => ({
   title: `Plants to keep on ${planName}`,
-  note: `${planName} reads ${forms(places, { one: "1 plant", many: "{n} plants" })}. The others stop on ${day(s, s.free_until ?? s.period_end)}.`,
-  tooMany: `${planName} reads ${forms(places, { one: "1 plant", many: "{n} plants" })}. Untick one.`,
+  note: `The others stop on ${day(s, s.free_until ?? s.period_end)}.`,
   button: s.free_until ? `Start ${planName}` : `Move to ${planName}`,
 });
 
 /** The free week, before it starts: up to its places. */
 export const weekPick = (s: AccountState) => ({
   title: "Choose plants",
-  note: `The free week reads up to ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}.`,
   button: "Start free week",
 });
 
@@ -499,13 +503,8 @@ export const lockedWord = "Not on your plan";
 /** The Choose plants pop-up on the Plants page. */
 export const choosePlants = (s: AccountState) => ({
   title: "Choose plants",
-  note: s.state === "trialing" || s.state === "none"
-    ? `The free week reads up to ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}.`
-    : `${planTitle(s)} reads ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}.`,
-  tooMany: `That is more than ${forms(s.choose_places ?? 0, { one: "1 plant", many: "{n} plants" })}. Untick one.`,
   usedElsewhere: planNeeded,
   button: "Save",
-  more: "Need more plants? See plans.",
 });
 
 /** Every change of chosen plants is confirmed here (design: no one-tap toggle). atPayment:
@@ -583,6 +582,7 @@ export const pay = {
   card: "Card",
   newCard: "On the next page",   // a new card is typed on the card page, after the review (SOLAR-955)
   cancel: "Cancel",
+  back: "Back",   // a step inside a pop-up goes back to the one before (SOLAR-959)
   received: "Payment received.",
   declined: "Your saved card was declined. Enter another card.",
   refund: "Your plan changed while you paid. The payment will be refunded.",
@@ -1237,7 +1237,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
 
 export const AccountText = {
   money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, plantsHead, placesFrom, nextPayment, mustChoose, bookedChange, cardCheck,
-  cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, plansHead, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
+  cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, plansHead, planCard, quoteReview, pickCount, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
   choosePlants, deletingWord, viewPlantsHeading, planNeeded, lockedWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,
 };

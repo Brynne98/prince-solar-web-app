@@ -644,43 +644,39 @@ const NO_PLANT_TEXT = 'has no plant shared with it yet. Your login is saved.';
 
 // One form for a SunSynk login, built from the app's own Settings parts (SOLAR-96).
 // `compact`: inside Account's SunSynk logins section (Add plant, Reconnect). Otherwise the
-// The pick itself: plants under their login's email, as Plants lays them out; a circle each
-// when exactly 1 must be picked, else a tick box. Past the room it says so; the last tick
-// stays unless min is 0. Both lines in amber: they need reading, but nothing failed.
-// Two uses. The plants a cancel or smaller plan keeps (SOLAR-496): links, plan, keep (the
-// label and undo of "keep the plan as it is"). The plants a login adds (SOLAR-537): logins
-// (the plants to choose from), ask and full (its two lines), min 0, verb 'Add'.
-function KeepPicker({ room, value, onChange, logins, ask, full, min = 1, verb = 'Keep', tag, count, lock }) {
-  const [say, setSay] = React.useState(null); // 'last' | 'full'
+// The pick itself (SOLAR-959): laid out as the Plants page, a card per login (its email in the
+// shaded head) and a row per plant; a circle each when exactly 1 must be picked, else a tick box.
+// Once room plants are ticked the other boxes can't be ticked (ChooseDialog's head says how to
+// swap). lock(p): that row can't be ticked; with a word (tag) the word stands in place of its box.
+// The last tick stays unless min is 0. Inside ChooseDialog only.
+function KeepPicker({ room, value, onChange, logins, min = 1, verb = 'Keep', tag, lock }) {
+  const [last, setLast] = React.useState(false);
   const one = room === 1 && min > 0;
+  const full = !one && value.length >= room;
   const tick = (id) => {
-    setSay(null);
+    setLast(false);
     if (one) return onChange([id]);
-    if (value.includes(id)) return value.length <= min ? setSay('last') : onChange(value.filter(x => x !== id));
-    if (value.length >= room) return setSay('full');
-    onChange([...value, id]);
+    if (value.includes(id)) return value.length <= min ? setLast(true) : onChange(value.filter(x => x !== id));
+    if (!full) onChange([...value, id]);
   };
   return (
     <div className="keep-pick">
-      {ask && <div className="confirm-text keep-ask">{ask}</div>}
       {logins.map(acc => (
-        <div key={acc.account_id} className="login-grp plant-logins">
-          <div className="login-line"><div className="login-who"><span className="login-email">{acc.kind === 'share' ? 'Shared plants' : acc.username}</span></div></div>
+        <div key={acc.account_id} className="sset login-grp pl-card">
+          <div className="pl-head"><span className="pl-who"><Icon id="account" /><span>{acc.kind === 'share' ? 'Shared plants' : acc.username}</span></span></div>
           {acc.plants.map(p => {
-            const name = plantLabel(p), on = value.includes(p.plant_id), shut = !!(lock && lock(p));
+            const name = plantLabel(p), on = value.includes(p.plant_id), shut = !!(lock && lock(p)), word = tag && tag(p);
             return (
-              <label key={p.plant_id} className={'login-plant keep-row' + (on ? '' : ' off')}>
-                <span className="conn-user plant-nm">{name}</span>
-                {tag && tag(p) && <span className="keep-tag">{tag(p)}</span>}
-                <input type={one ? 'radio' : 'checkbox'} name="keep-pick" checked={on} disabled={shut} aria-label={verb + ' ' + name} onChange={() => tick(p.plant_id)} />{/* reuse-check: allow: tick boxes, not switches, for the keep pick (SOLAR-486) */}
+              <label key={p.plant_id} className="login-plant keep-row">
+                <span className="conn-user plant-nm"><Icon id="panel" />{name}</span>
+                {word && <span className="keep-tag">{word}</span>}
+                {!(shut && word) && <input type={one ? 'radio' : 'checkbox'} name="keep-pick" checked={on} disabled={shut || (full && !on)} aria-label={verb + ' ' + name} onChange={() => tick(p.plant_id)} />}{/* reuse-check: allow: tick boxes, not switches, for the keep pick (SOLAR-486) */}
               </label>
             );
           })}
         </div>
       ))}
-      {say === 'last' ? <div className="field-note keep-count warn">{AT.checkoutPick(null, '', 0).none}</div>
-        : say === 'full' ? <div className="field-note keep-count warn">{full}</div>
-        : !one && count && <div className="field-note keep-count">{count(value.length)}</div>}
+      {last && <div className="field-note keep-count warn">{AT.checkoutPick(null, '', 0).none}</div>}
     </div>
   );
 }
@@ -761,8 +757,9 @@ function SwitchConfirm({ acct, going, coming, atPayment = false, busy, onConfirm
 //   mode 'checkout'  the final choice for plan (a first plan, a restart, an upgrade), before
 //                    paying: onDone(ids); a chosen plant going is confirmed first.
 //   mode 'keep'      the plants a smaller plan keeps: onDone(ids).
-// onDone(ids | null): null when closed with nothing done.
-function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', prefill = [], onDone }) {
+// onDone(ids | null): null when closed with nothing done. onBack: drawn as a step inside the
+// pop-up that holds it (the plans pop-up), with Back in place of Cancel.
+function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', prefill = [], onDone, onBack = null }) {
   const { useState } = React;
   const chosen = acct.plants.filter(p => p.chosen).map(p => p.plant);
   /** @type {any} */
@@ -817,20 +814,25 @@ function ChooseDialog({ acct, mode = 'choose', plan = null, from = 'plants', pre
   };
   if (confirm) return <SwitchConfirm acct={acct} going={going} coming={coming} atPayment={mode === 'checkout'} busy={busy} onCancel={() => setConfirm(false)}
     onConfirm={mode === 'choose' ? save : () => onDone(picked)} />;
-  return (
-    <Dialog keep label={t.title} busy={busy} onClose={() => onDone(null)}>
+  // the count at the title's right; full, the line under it says how to swap (SOLAR-959)
+  const c = AT.pickCount(picked.length, room), full = room > 1 && picked.length >= room;
+  const sub = [full && c.full, t.note].filter(Boolean).join(' ');
+  const body = <>
+    {onBack && <button type="button" className="fs-back pick-back" onClick={onBack} disabled={busy}><Icon id="back" />{AT.pay.back}</button>}
+    <div className="pick-hd">
       <div className="confirm-title">{t.title}</div>
-      {/* pick-steady: the line under the rows keeps two lines' height, so the pop-up does not jump (SOLAR-572) */}
-      <div className="pick-steady">
-        <KeepPicker logins={logins} room={room} value={picked} onChange={setPicked} min={mode === 'choose' ? 0 : 1}
-          verb={mode === 'keep' ? 'Keep' : 'Read'} tag={tag} lock={p => deleting(p.plant_id) || held(p.plant_id) || planNeeded(p.plant_id)} ask={t.note} full={t.tooMany} />
-      </div>
-      <div className="conn-form-actions">
-        <button type="button" className="ghost-btn" onClick={() => onDone(null)} disabled={busy}>{AT.pay.cancel}</button>
-        <BusyButton className="save-btn" onClick={next} busy={busy} disabled={mode !== 'choose' && !picked.length}>{t.button}</BusyButton>
-      </div>
-    </Dialog>
-  );
+      <div className="pick-count"><b>{c.count}</b><span>{c.word}</span></div>
+    </div>
+    {sub && <div className="confirm-text pick-sub">{sub}</div>}
+    <KeepPicker logins={logins} room={room} value={picked} onChange={setPicked} min={mode === 'choose' ? 0 : 1}
+      verb={mode === 'keep' ? 'Keep' : 'Read'} tag={tag} lock={p => deleting(p.plant_id) || held(p.plant_id) || planNeeded(p.plant_id)} />
+    <div className="conn-form-actions">
+      {!onBack && <button type="button" className="ghost-btn" onClick={() => onDone(null)} disabled={busy}>{AT.pay.cancel}</button>}
+      <BusyButton className="save-btn" onClick={next} busy={busy} disabled={mode !== 'choose' && !picked.length}>{t.button}</BusyButton>
+    </div>
+  </>;
+  // onBack: a step inside the plans pop-up (SOLAR-959), not a pop-up over it
+  return onBack ? <div className="pick-step">{body}</div> : <Dialog keep label={t.title} busy={busy} onClose={() => onDone(null)}>{body}</Dialog>;
 }
 export { ChooseDialog };
 
