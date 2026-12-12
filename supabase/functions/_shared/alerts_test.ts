@@ -85,7 +85,7 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
     [{ kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m" }, "Grid back at Prince Home", "grid"],
     [{ kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45 }, "Battery hot at Prince Home", "battery"],
     [{ kind: "bank_drift", banks: [{ name: "A", chargePct: 70 }, { name: "B", chargePct: 50 }] }, "Batteries charging unevenly at Prince Home", "battery"],
-    [{ kind: "battery_low", at: "18:42", chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" }, "Battery at 28% at Prince Home", "battery"],
+    [{ kind: "battery_low", at: "18:42", chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" }, "Battery at 28% at Prince Home", "low battery"],
     [{ kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: "11:40" }, "Panels stopped producing at Prince Home", "panel"],
     [{ kind: "string_back", string: "String 3", inverter: "Inverter 1", since: "11:40", at: "12:00", lasted: "20 min" }, "Panels producing again at Prince Home", "panel"],
     [{ kind: "logger_stale", since: "08:15" }, "No readings from Prince Home", "reading"],

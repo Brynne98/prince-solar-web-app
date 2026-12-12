@@ -16,6 +16,7 @@ window._fk=[];window.fetch=async function(u,o){const s=String(u);const m=s.match
   if (m === 'none' || m === 'ios') { delete window.PushManager; }
   if (m === 'ios') Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5 });
   if (m === 'off' || m === 'on') Object.defineProperty(Notification, 'permission', { get: () => m === 'on' ? 'granted' : 'default' });
+  if (m === 'blocked') Object.defineProperty(Notification, 'permission', { get: () => 'denied' });
   if (m === 'on') navigator.serviceWorker.getRegistration = async () => ({ pushManager: { getSubscription: async () => ({}) } });
 })();
 ;(() => { const f = window.fetch; window._midLog = [];

@@ -14,6 +14,9 @@ AS $function$
            when q.kind = 'logger_stale' and private.readings_said_elsewhere(q.plant_id) then 'said by another message'
            -- kept in the app's bell, no email (notify build, SOLAR-415)
            when q.kind in ('batt_hot_back', 'bank_drift_back') then 'no email for this kind'
+           -- low battery has no switch: its level is its on/off, asked again when sent (SOLAR-957)
+           when q.kind = 'battery_low' and q.plant_id is not null
+                and (select c.battery_alert_pct from plants.settings c where c.plant_id = q.plant_id) is null then 'switched off'
            when q.user_id is not null and private.email_switch_of(q.kind, q.data) is not null
                 and not public.email_wanted(q.user_id, private.email_switch_of(q.kind, q.data)) then 'switched off'
            when q.plant_id is not null and q.user_id is not null and q.kind not in ('needs_relink', 'share_removed', 'plant_off_login')

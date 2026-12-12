@@ -21,6 +21,9 @@ AS $function$
            -- sunsynk_accounts), so its plant is never read at send time: no live test for the login kinds
            when q.plant_id is not null and q.kind not in ('needs_relink', 'relinked')
                 and not private.plant_live(q.user_id, q.plant_id) then 'plant not live'
+           -- low battery has no switch: its level is its on/off, asked again when sent (SOLAR-957)
+           when q.kind = 'battery_low' and q.plant_id is not null
+                and (select c.battery_alert_pct from plants.settings c where c.plant_id = q.plant_id) is null then 'switched off'
            when not private.push_wanted(q.user_id, private.email_switch(q.kind)) then 'switched off'
            when q.pair_key is not null then
              case msg.push_down_state(q.user_id, q.pair_key)

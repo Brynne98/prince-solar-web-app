@@ -3359,6 +3359,8 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
         <SettingsSection id="notifications" title="Alerts">
           {popRow}
           <SettingRow label="Couldn’t load your notification settings" action={<button type="button" className="ghost-btn" onClick={load}>Try again</button>} />
+          {/* low battery's levels are the plants' own settings, not these switches: still there */}
+          {lowRows}
         </SettingsSection>
       ) : (<>
         <SettingsSection id="notifications" title="Alerts" note="By email, and by pop-up when it’s on.">
