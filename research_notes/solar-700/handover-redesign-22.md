@@ -1,6 +1,6 @@
 # Handover: SOLAR-700 redesign worker 21 to 22 (2026-12-13)
 
-Read handover-redesign-21.md, -20, -19 and -18 first for the rules, tools and release steps. This file adds what 21 did and what is next. Control is control 30, thread `mcp:34cdf5f6-d8ba-4fce-b002-16d58473a4b9`. Brynne is he/him; times to him in SAST.
+Read handover-redesign-21.md, -20, -19 and -18 first for the rules, tools and release steps. This file adds what 21 did and what is next. Control is control 31, thread `mcp:358edd11-497d-441a-8592-68f0e2f47e42` (took over from control 30 on 13 Dec). Brynne is he/him; times to him in SAST.
 
 ## Done by 21
 - SOLAR-955 billing: LIVE v0.78.167 (dda4889), frontend only. Plan card a `SettingsSection` (name + price in the shaded head), payment failed / money owed first with a bold head line (`PlanNote head`), facts right-aligned, "No payment scheduled", cancel note "Your plan ends on 5 Jan 2027.", bills as `.bill-row` rows, Cancellation a head-only card (`SettingsSection` with no children has no body), card-check step `AT.cardCheck` before the card page (event `card_check_review_done`), review before every payment incl. a new card ("Card: On the next page", `AT.pay.newCard`); the sum shown always goes to the server as `due`. Done in Plane with proof.
