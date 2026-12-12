@@ -1148,6 +1148,7 @@
   .sset-hd .sset-title { margin: 0; }
   .sset-hd .sset-note { margin-top: var(--sp-3xs); }
   .sset-headed > .sset-body { padding: var(--sp-lg); }
+  .sset-hd:last-child { border-radius: calc(var(--r-xl) - 1px); }   /* a card that is its head row alone (Billing's Cancellation, SOLAR-955) */
   /* the inverter's own answers, folded away under the battery */
   .sset .field-row { grid-template-columns: 1fr 1fr; gap: var(--sp-lg) var(--sp-xl); }
   .sset .field { margin-bottom: 0; }
@@ -1341,26 +1342,22 @@
   .dl-row + .sset-err { margin-top: var(--sp-sm); }
   /* Account: Delete is off while a paid plan runs, with this note under it */
   /* Billing */
-  .plan-head .plan-name { font-size: var(--fs-xl); }
-  /* SOLAR-512: name, then price, as billing pages show the plan; what it gives and its date under them */
-  .plan-id { display: flex; flex-direction: column; gap: var(--sp-2xs); min-width: 0; }
-  .plan-price { font: 600 var(--fs-2xl) var(--display); color: var(--money); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
-  .plan-meta { margin-top: var(--sp-md); font-size: var(--fs-md); color: var(--muted); }
-  .plan-meta.plan-when { margin-top: var(--sp-3xs); }
-  /* Billing's plan facts (SOLAR-949): one rule above, label column, value beside it, no rules between */
-  .eq-rows.plan-facts { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-sm) var(--sp-xl); margin-top: var(--sp-lg); padding-top: var(--sp-md); border-top: 1px solid var(--line); }
-  .eq-rows.plan-facts > div { display: contents; }
-  .eq-rows.plan-facts dd { text-align: left; }
-  .plan-fact-sub { display: block; margin-top: var(--sp-3xs); color: var(--muted); font-size: var(--fs-sm); }
+  /* The Plan card's name and price sit in its shaded head (SOLAR-955) */
+  .plan-meta { margin: var(--sp-lg) 0 0; font-size: var(--fs-md); }
+  /* Billing's plan facts (SOLAR-949, SOLAR-955): label left, value right, no rules */
+  .plan-facts { display: flex; flex-direction: column; gap: var(--sp-sm); margin: var(--sp-lg) 0 0; font-size: var(--fs-md); }
+  .plan-facts > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-lg); }
+  .plan-facts dt { color: var(--muted); }
+  .plan-facts dd { margin: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+  .plan-fact-sub { display: block; margin-top: var(--sp-3xs); color: var(--muted); font-size: var(--fs-sm); font-weight: 400; }
   /* a scheduled change or a failed payment: a tint, no rule, its buttons right (SOLAR-512) */
   .plan-note { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-md) var(--sp-lg); flex-wrap: wrap;
     margin-top: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border-radius: var(--r-lg); font-size: var(--fs-md); }
   .plan-note.warn { background: rgba(var(--warn-rgb), 0.08); }
   .plan-note.bad { background: rgba(var(--bad-rgb), 0.08); }
   .plan-note-t { flex: 1 1 260px; min-width: 0; }
+  .plan-note-h { display: block; }   /* "Payment failed" over its note (SOLAR-955) */
   .plan-note .plan-acts { align-items: center; gap: var(--sp-sm) var(--sp-lg); margin-left: auto; }   /* under the text on a phone, still on the right (SOLAR-948) */
-  .plan-name .conn-status { margin-left: var(--sp-sm); font-size: var(--fs-sm); font-weight: 500; vertical-align: 2px; }
-  .plan-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-md) var(--sp-lg); flex-wrap: wrap; }
   .plan-acts { display: flex; gap: var(--sp-sm); flex-wrap: wrap; }
   /* Plant's save bar floats at the foot of the page, after Connections and Your data */
   .settings-page > .save-bar { order: 1; }
@@ -1377,7 +1374,6 @@
   .settings-page .sset-cards > .sset + .sset { margin-top: var(--sp-sm); }
   /* a card here that is also a .conn-row keeps the top border the row rules above strip (SOLAR-279) */
   .settings-page .sset-cards > .sset.conn-row { padding: var(--sp-lg) var(--sp-lg); border-top: 1px solid var(--line); }
-  .sset-cards .conn-status::before, .plan-name .conn-status::before { display: none; }   /* the word alone, no dot */
   @media (max-width: 900px) { .settings-page .sset-cards > .sset.conn-row { padding: var(--sp-md) var(--sp-lg); } }
   /* Every Settings row: a switch or button lines up with the top of its name (SOLAR-250) */
   .settings-page .conn-actions { align-self: flex-start; }
@@ -1395,10 +1391,6 @@
   /* an action row is one line and a button: the line sits on the button's centre */
   #settings-actions .conn-row:not(:has(form)) { align-items: center; }
   .conn-meta { font-size: var(--fs-sm); color: var(--dim); margin-top: var(--sp-2xs); line-height: 1.5; }
-  .conn-status::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: var(--sp-xs); vertical-align: 1px; background: var(--warn); }
-  .conn-status.ok { color: var(--ok); } .conn-status.ok::before { background: var(--ok); }
-  .conn-status.warn { color: var(--warn); } .conn-status.warn::before { background: var(--warn); }
-  .conn-status.bad { color: var(--bad); } .conn-status.bad::before { background: var(--bad); }
   .conn-actions { display: flex; gap: var(--sp-sm); align-self: center; flex: none; }   /* centred on the row's two text lines */
   .conn-row { align-items: flex-start; flex-wrap: wrap; }
   /* a login row or an inline card eases in; a removed row folds away before the list refreshes */
@@ -1867,8 +1859,6 @@
   .link-form > .sset-note { margin-bottom: var(--sp-lg); }
   .link-form .link-mode { margin-bottom: var(--sp-lg); }
   .link-form .sset-note b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-  /* Plan section in Account (SOLAR-208) */
-  .plan-name { font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
   .plan-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: var(--r-md); background: rgba(var(--ink-rgb),0.05); color: var(--accent); }
   .plan-ico .ico { width: var(--icon-md); height: var(--icon-md); }
   /* The plans pop-up (SOLAR-953): what both plans give, the switch, one row per plan with a circle, one button */
@@ -1898,17 +1888,14 @@
   }
   .pay-logo { padding: 0; background: none; }
   .pay-card { width: 46px; height: 30px; border-radius: var(--r-md); background: linear-gradient(135deg, #1d2a44, #2b3d63); border: 1px solid var(--line-2); display: grid; place-items: center; font: italic 700 var(--fs-2xs) 'Space Grotesk', sans-serif; color: var(--text); letter-spacing: .04em; flex: none; align-self: center; }
-  /* Invoices: a plain table, no rules, as Claude's billing page (SOLAR-282) */
-  .pay-table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
-  .pay-table th { text-align: left; font-weight: 500; color: var(--dim); padding: 0 var(--sp-md) var(--sp-sm) 0; }
-  .pay-table td { padding: var(--sp-sm) var(--sp-md) var(--sp-sm) 0; color: var(--text); }
-  .pay-table td.pay-what { color: var(--muted); }
-  .pay-what-sub { display: none; }
-  @media (max-width: 600px) {
-    .pay-table :is(th, td):nth-child(2) { display: none; }   /* the plan drops on a phone… */
-    .pay-what-sub { display: block; margin-top: var(--sp-3xs); font-size: var(--fs-sm); line-height: 1.35; color: var(--dim); }   /* …and goes under the date (SOLAR-302) */
-  }
-  #settings-cancel .conn-row { align-items: center; } #settings-cancel .conn-actions { align-self: center; }
+  /* Payment history (SOLAR-955): a row a payment, the date over the plan, the amount right with a
+     refund under it; rules between rows run to the card's edges, as Plants' rows; same on a phone */
+  .sset-headed > .sset-body > .bill-rows { list-style: none; margin: calc(-1 * var(--sp-lg)); padding: 0; font-size: var(--fs-md); }   /* over the body's first/last-child margin rule */
+  .bill-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); }
+  .bill-row + .bill-row { border-top: 1px solid var(--line); }
+  .bill-row small { display: block; margin-top: var(--sp-3xs); font-size: var(--fs-sm); color: var(--muted); }
+  .bill-amt { text-align: right; font-weight: 500; font-feature-settings: "tnum"; }
+  .bill-amt small { font-weight: 400; }
   /* FieldLabel in a Settings form: the .field label's size, the hint or error at its right */
   .field .auth-label-row { font-size: var(--fs-xs); color: var(--muted); letter-spacing: 0.04em; margin-bottom: var(--sp-sm); }
   .field .auth-label-row > label { margin-bottom: 0; }

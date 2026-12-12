@@ -212,10 +212,10 @@ const givenPlaces = (s: AccountState) => s.given_places ?? 0;
 /** Under placesLine on Billing, when a paid plan and a free allowance add up: "2 with Home + 5 free from Prince Solar" (SOLAR-949). */
 export const placesFrom = (s: AccountState) => s.plan_name && s.plan_places != null && givenPlaces(s) > 0
   ? `${s.plan_places} with ${s.plan_name} + ${givenPlaces(s)} free from Prince Solar` : null;
-/** Billing's next payment on a running plan: "R49 on 5 Jan 2027"; "None" when none is coming (SOLAR-949). */
+/** Billing's next payment on a running plan: "R49 on 5 Jan 2027"; "No payment scheduled" when none is coming (SOLAR-949, SOLAR-955). */
 export function nextPayment(s: AccountState): string {
   if (s.state === "active" && s.booked) return `${money(s.booked.amount_minor, s.currency, s.locale)} on ${day(s, s.booked.from)}`;
-  if (s.state !== "active" || s.cancel_at || !s.next_charge_at || !s.plan) return "None";
+  if (s.state !== "active" || s.cancel_at || !s.next_charge_at || !s.plan) return "No payment scheduled";
   return `${money(s.next_amount_minor ?? s.amount_minor ?? 0, s.currency, s.locale)} on ${day(s, s.next_charge_at)}`;
 }
 
@@ -228,7 +228,8 @@ export const mustChoose = (s: AccountState) => s.must_choose
 export function bookedChange(s: AccountState): { text: string; button: string } | null {
   if (s.state === "active" && s.booked) return { text: bookedLine(s, s.booked), button: billing.cancelPlan };
   if (s.state !== "active" || !s.period_end) return null;
-  if (s.cancel_at) return { text: `${s.plan_name} ends on ${day(s, s.cancel_at)}. ${keptAfterCancel(s)}`, button: `Keep ${s.plan_name}` };
+  // the short form (SOLAR-955): what happens to readings and history was said in the cancel pop-up
+  if (s.cancel_at) return { text: `Your plan ends on ${day(s, s.cancel_at)}.${s.free_after ? ` ${freeGoesOn(s)}` : ""}`, button: `Keep ${s.plan_name}` };
   if (s.next_plan && s.next_plan !== s.plan) {
     const going = s.plants.filter((p) => p.drop_at_period_end);
     return {
@@ -283,11 +284,9 @@ export const billRow = (s: AccountState, b: Bill) => ({
 
 export const billing = {
   title: "Billing",
-  planHead: "Plan",
   cardHead: "Card",
   billsHead: "Payment history",
   cancelHead: "Cancellation",
-  cancelButton: "Cancel",
   noBills: "No payments yet.",
   noCard: "No card saved.",
   changePlan: "Change plan",
@@ -299,6 +298,14 @@ export const billing = {
   addCard: "Add card",
   choosePlants: "Choose plants",
 };
+
+/** The step before the card page opens to change or add a card (SOLAR-955). The check is
+ *  billing.markets.min_charge_minor (ZA: 100 cents), refunded by the billing function once the card is saved. */
+export const cardCheck = (s: AccountState) => ({
+  title: s.card ? billing.changeCard : billing.addCard,
+  text: `Paystack will charge ${money(100, s.currency, s.locale)} to check your card. We'll refund it once your card is saved.`,   // reuse-check: allow (his signed-off words, SOLAR-955)
+  button: "Continue",
+});
 
 /** Cancel plan pop-up. */
 export const cancelDialog = (s: AccountState) => ({
@@ -574,6 +581,7 @@ export const pay = {
   taking: "Taking payment…",
   dueToday: "Due today",
   card: "Card",
+  newCard: "On the next page",   // a new card is typed on the card page, after the review (SOLAR-955)
   cancel: "Cancel",
   received: "Payment received.",
   declined: "Your saved card was declined. Enter another card.",
@@ -1227,7 +1235,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
 }
 
 export const AccountText = {
-  money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, plantsHead, placesFrom, nextPayment, mustChoose, bookedChange,
+  money, day, weekday, forms, names, plantName, planTitle, planPrice, planStatus, placesLine, plantsHead, placesFrom, nextPayment, mustChoose, bookedChange, cardCheck,
   cardLine, cardSub, billRow, billing, pastDueNote, owedNote, accountAlert, paidText, cancelDialog, deleteBlocked, plans, plansHead, planCard, quoteReview, checkoutPick, keepPick, weekPick, chosenToast, refused, pay,
   choosePlants, deletingWord, viewPlantsHeading, planNeeded, lockedWord, switchConfirm, plantTag, plantKept, logins, removeLogin, planLink, payScreen, fitLine, notices, mail,
   alertLine, alertPush,

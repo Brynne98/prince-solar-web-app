@@ -327,8 +327,9 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
 }
 export { Dialog };
 
-// The saved card is charged without Paystack's page, so the amount, the next bill and the
-// card are shown first (SOLAR-276). r: AccountText.quoteReview's lines; card: the saved card.
+// The amount, the next bill and the card, shown before any payment: the saved card is charged
+// without the card page (SOLAR-276); a new card goes on to it (SOLAR-955). r: AccountText.quoteReview's
+// lines; card: the saved card, or "On the next page".
 function PayReview({ r, card, onDone }) {
   return (
     <Dialog label={r.title} onClose={() => onDone(false)}>
@@ -367,12 +368,11 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
     for (;;) {
       // the plan changed in another tab, so this isn't a payment any more: show how things stand
       if (q.kind !== 'purchase' && q.kind !== 'upgrade' && q.kind !== 'booked') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
-      const booked = q.kind === 'booked';      // charged on the free plan's last day: shown first, card or not
-      if (saved || booked) {
-        const ok = await askReview(AT.quoteReview(acct, q), saved ? AT.cardLine(acct) : null);
-        window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
-        if (!ok) return;
-      }
+      const booked = q.kind === 'booked';      // charged on the free plan's last day
+      // every payment shows what is due first; a new card is typed on the card page after it (SOLAR-955)
+      const ok = await askReview(AT.quoteReview(acct, q), saved ? AT.cardLine(acct) : AT.pay.newCard);
+      window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
+      if (!ok) return;
       const stop = working(saved && booked ? AT.pay.checking : saved ? AT.pay.taking : AT.pay.opening);
       const before = fetchAccountState().catch(() => null);
       r = null;

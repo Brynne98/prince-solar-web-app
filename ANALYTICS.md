@@ -82,6 +82,7 @@ Web (`public/*.jsx`):
 | `theme_changed` | Theme picked |
 | `data_download_done` | CSV downloaded; `days`, `range` (7, 30, year, 365, custom; SOLAR-950) |
 | `plan_page_shown`, `offer_pick_done`, `checkout_opened`, `pay_review_done`, `upgrade_done` | Choosing and paying for a plan |
+| `card_check_review_done` | The step before Paystack's card page on Change card / Add card: `choice` continue or cancel, `card` saved or none (SOLAR-955) |
 | `downgrade_done`, `plan_change_undone`, `extra_plants_done`, `yearly_switch_done` | Plan changes (`downgrade_done`: `plan`, `drop`, `interval` (SOLAR-675); `yearly_switch_done`: `plan`, `interval`: the same plan, sent when yearly is paid (beside `upgrade_done`) or monthly is booked (SOLAR-761); `extra_plants_done` not sent since SOLAR-641) |
 | `start_keep_done` | The plants to keep ticked before a first plan with fewer places is paid (`plan`, `kept`; SOLAR-552). Not sent since SOLAR-641 |
 | `pay_first_shown` | Cancel or downgrade asked for while a payment has failed: the pay-first pop-up (`plan`, `want`: cancel or downgrade). Not sent since SOLAR-641 |
