@@ -61,3 +61,12 @@ window._fk=[];window.fetch=async function(u,o){const s=String(u);const m=s.match
       if (drop) out.plants = [...(j.plants || []).map(p => ({ ...p, drop_at_period_end: false })), { plant: 999, name: 'Cottage', chosen: true, drop_at_period_end: true, kept_elsewhere: false, logins: [], gone_logins: [] }];
       return new Response(JSON.stringify(out), { status: r.status, headers: r.headers }); } catch (e) { return r; } };
 })();
+// More plants (SOLAR-959): localStorage._more = N adds N unchosen plants on the first login, so the
+// checkout and Choose plants picks have more plants than places. Names from the list below.
+;(() => { const f = window.fetch; let N = 0; try { N = +localStorage._more || 0; } catch (e) {} if (!N) return;
+  const names = ['Cottage', 'Workshop', 'Farm', 'Beach house', 'Office'];
+  window.fetch = async function (u, o) { const r = await f(u, o); if (!/\/rpc\/api_account_state/.test(String(u))) return r;
+    try { const j = await r.clone().json(); const p0 = (j.plants || [])[0]; if (!p0) return r;
+      j.plants = [...j.plants, ...names.slice(0, N).map((name, i) => ({ ...p0, plant: 990 + i, name, plant_name: name, chosen: false, may_start: true, deleting: false, week_used_elsewhere: false }))];
+      return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } catch (e) { return r; } };
+})();
