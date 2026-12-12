@@ -1438,6 +1438,7 @@ function Setup({ links, acct }) {
   const [autoPlans, setAutoPlans] = useState(false);
   const autoDone = useRef(false);
   useEffect(() => {
+    if (isSettings(tab)) setAutoPlans(false);   // left for Settings: shut, not back on return
     if (autoDone.current || wall?.action !== 'plans' || acct.had_plan || acct.grant_ended || isSettings(tab)) return;
     autoDone.current = true;
     const key = 'plans_shown_' + (acct.access_ended_at || '');

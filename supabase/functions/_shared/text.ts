@@ -332,6 +332,7 @@ export const plans = {
   monthly: "Monthly",
   yearly: "Yearly · 2 months free",
   current: "Your plan",
+  fits: "Recommended",   // the plan that holds every linked plant (SOLAR-953)
   include: "Both plans include live readings every minute, power-cut and battery emails, reading history and monthly reports.",
   fine: "Card only · Renews automatically. Cancel anytime in Billing.",
   keepPrice: "Keep your launch price while your plan stays active.",
@@ -359,7 +360,6 @@ export function planCard(s: AccountState, p: PriceRow) {
     was: offer ? money(p.list_minor, p.currency, s.locale) : null,
     offer: offer ? "Launch price" : null,
     fits,
-    fitText: fits ? forms(s.linked, { one: "Fits your plant", many: "Fits your {n} plants" }) : null,
     // fewer places than chosen plants: the plant choice comes next
     next: chosen > p.places ? `Next, choose which ${forms(p.places, { one: "plant", many: "{n} plants" })} to keep monitoring.` : null,
     current: current && own.interval === p.interval,
