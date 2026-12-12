@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prince Solar Hub · Choose plants</title>
+<style>
+@font-face{font-family:Space;src:url(../../../../public/fonts/space-grotesk-v22-latin.woff2);font-weight:300 700}
+:root{
+ --bg:#0a0d12;--panel:#11161d;--panel-2:#141a22;--panel-head:#171d26;
+ --line:rgba(255,255,255,.07);--line-2:rgba(255,255,255,.12);--text:#e7ecf2;--muted:#9aa5b3;--dim:#7f8da0;
+ --accent:#3ddc84;--on-accent:#07130c;--scrim:rgba(4,6,9,.6);--dlg-shadow:0 20px 50px rgba(0,0,0,.5);
+ --sp-2xs:4px;--sp-sm:8px;--sp-md:12px;--sp-lg:16px;--sp-xl:20px;--sp-2xl:24px;
+ --r-sm:4px;--r-md:8px;--r-xl:16px;--fs-sm:13px;--fs-md:14px;--fs-lg:16px;--icon-md:18px
+}
+.light{
+ --bg:#eaedf2;--panel:#fff;--panel-2:#f1f4f8;--panel-head:#f4f6f9;
+ --line:rgba(15,23,42,.09);--line-2:rgba(15,23,42,.16);--text:#111827;--muted:#4b5563;--dim:#5a6676;
+ --accent:#137a3a;--on-accent:#fff;--scrim:rgba(15,23,42,.35);--dlg-shadow:0 20px 50px rgba(15,23,42,.18)
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--panel);color:var(--text);font:var(--fs-md)/1.4 Space, sans-serif}
+main{width:max-content;margin:auto}
+h2{font-size:var(--fs-lg);margin:var(--sp-2xl) 0 var(--sp-md)}
+.sheet{width:max-content;display:grid;grid-template-columns:repeat(2,620px);gap:var(--sp-sm)}
+.phone{grid-template-columns:repeat(2,390px);--fs-sm:14px}
+.frame{display:grid;place-items:center;padding:var(--sp-lg);background:linear-gradient(var(--scrim),var(--scrim)),var(--bg);color:var(--text)}
+.laptop .frame{min-height:460px;padding:40px}
+.phone .frame{height:844px}
+article{width:100%;background:var(--panel-2);box-shadow:var(--dlg-shadow);border:1px solid var(--line-2);border-radius:var(--r-xl);padding:var(--sp-xl)}
+header,h3,label,footer{display:flex;align-items:center;gap:var(--sp-sm)}
+header,h3{font-size:var(--fs-lg);font-weight:600;margin:0}
+header{justify-content:space-between}
+svg{width:var(--icon-md);height:var(--icon-md);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none;color:var(--muted)}
+p{margin:var(--sp-sm) 0 var(--sp-lg);color:var(--muted)}
+strong{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;margin-right:var(--sp-sm);white-space:nowrap}
+aside{margin:0 0 var(--sp-lg);color:var(--muted)}
+section{border:1px solid var(--line);border-radius:var(--r-xl);overflow:hidden;background:var(--panel)}
+section+section{margin-top:var(--sp-md)}
+h3{padding:var(--sp-md) var(--sp-lg);background:var(--panel-head);overflow-wrap:anywhere}
+label{padding:var(--sp-sm) var(--sp-lg);min-height:52px;font-weight:500}
+label+label{border-top:1px solid var(--line)}
+span{flex:1;overflow-wrap:anywhere}
+small{font-size:var(--fs-sm);color:var(--muted);font-weight:600}
+input{appearance:none;width:var(--sp-xl);height:var(--sp-xl);margin:0;border:1.5px solid var(--dim);border-radius:var(--r-sm);display:grid;place-items:center}
+input:checked{background:var(--accent);border-color:var(--accent)}
+input:checked:after{content:'';width:5px;height:10px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+input:disabled{background:var(--line);border-color:var(--line-2)}
+footer{justify-content:flex-end;margin-top:var(--sp-lg)}
+button{font:500 var(--fs-sm)/1.4 Space;padding:var(--sp-sm) var(--sp-lg);color:var(--muted);background:none;border:1px solid var(--line-2);border-radius:var(--r-md)}
+button:last-child{background:var(--accent);border-color:transparent;color:var(--on-accent);font-weight:600}
+.phone button{min-height:44px}
+</style>
+<main></main>
+<script>
+const icon = path => '<svg viewBox="0 0 24 24" aria-hidden="true">'+path+'</svg>'
+const user = icon('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>')
+const panel = icon('<path d="M5 4h14l2 11H3zM4 9.5h16M9.7 4l-.7 11M14.3 4l.7 11M12 15v5M8 20h8"/>')
+const close = icon('<path d="M6 6l12 12M18 6 6 18"/>')
+const home = ['lerato@home.co.za','Main house','Granny flat','Workshop']
+const three = [home,['sam@coast.co.za','Beach house'],['nomsa@town.co.za','Townhouse']]
+const checkout = 'Choose plants for Home'
+const states = [
+ [checkout,'Review plan',2,[0],[home]],
+ [checkout,'Review plan',2,[0,1],[home]],
+ ['Choose plants','Save',5,[0,1,3,4],three],
+ [checkout,'Review plan',2,[3,4],three],
+ ['Choose plants','Start free week',5,[0],[[...home,'Garage']],{2:'Plan needed',3:'Deleting history'}],
+ ['Plants to keep on Home','Move to Home',2,[0,2],[home],{},'The others stop on 31 Dec.']
+]
+function popup([title,action,max,picks,groups,tags={},note]){
+ let id=0
+ const full=picks.length===max
+ const cards=groups.map(([email,...names])=>'<section><h3>'+user+email+'</h3>'+names.map(name=>{
+   const i=id++, selected=picks.includes(i)
+   const control=tags[i]?'<small>'+tags[i]+'</small>':'<input type="checkbox" '+(selected?'checked':full?'disabled':'')+'>'
+   return '<label>'+panel+'<span>'+name+'</span>'+control+'</label>'
+ }).join('')+'</section>').join('')
+ return '<div class="frame"><article inert><header>'+title+close+'</header><p><strong>'+picks.length+' of '+max+' chosen</strong>'+(full?'Untick one to choose another.':'')+'</p>'+(note?'<aside>'+note+'</aside>':'')+cards+'<footer>'+'<button>Cancel</button><button>'+action+'</button></footer></article></div>'
+}
+for(const device of ['laptop','phone'])for(const theme of ['light','dark']){
+ document.querySelector('main').insertAdjacentHTML('beforeend','<h2>'+device+' · '+theme+'</h2><div class="sheet '+device+' '+theme+'">'+states.map(popup).join('')+'</div>')
+}
+</script></html>
