@@ -1,0 +1,61 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:14px/1.4 var(--font-sans)}
+.p{margin:0 0 26px}
+.h{font-weight:600;font-size:15px;margin:0 0 4px}
+.h b{display:inline-block;min-width:22px;color:var(--primary)}
+.w{color:var(--muted-foreground);margin:0 0 8px;font-size:13px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}.g.one{grid-template-columns:1fr}
+figure{margin:0}figcaption{font-size:11px;color:var(--muted-foreground);margin:0 0 3px;text-transform:uppercase;letter-spacing:.04em}
+img{width:100%;display:block;border-radius:8px;border:1px solid var(--border)}
+@media (max-width:520px){.g:not(.refs){grid-template-columns:1fr}}
+.refs img{max-height:260px;object-fit:cover;object-position:top}
+/* app look */
+.app{--bg:#0a0d12;--panel:#11161d;--head:#171d26;--text:#e7ecf2;--muted:#9aa5b3;--line2:rgba(255,255,255,.12);--accent:#3ddc84;background:var(--bg);color:var(--text);border-radius:8px;padding:10px;font:13px/1.4 system-ui,sans-serif;border:1px solid var(--border)}
+.card{background:var(--panel);border-radius:12px;overflow:hidden}.card+.card{margin-top:8px}
+.hd{background:var(--head);padding:9px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px}.hd b{font-size:14px}.hd small{display:block;color:var(--muted)}
+.bd{padding:10px 12px}
+.r{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.r+.r{margin-top:10px}
+.r small{display:block;color:var(--muted)}
+.sw{width:30px;height:17px;border-radius:9px;background:var(--accent);position:relative;flex:none}.sw:after{content:"";position:absolute;right:2px;top:2px;width:13px;height:13px;border-radius:50%;background:#e7ecf2}
+.sw.off{background:rgba(255,255,255,.18)}.sw.off:after{right:auto;left:2px}
+.mn{border:1px solid var(--line2);border-radius:6px;padding:3px 8px;flex:none;min-width:92px;display:flex;justify-content:space-between}.mn:after{content:"⌄";color:var(--muted)}
+.bt{border:1px solid var(--line2);border-radius:6px;padding:3px 9px;flex:none}
+.bn{background:rgba(245,158,11,.1);border-radius:10px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.m{color:var(--muted)}
+</style></head><body>
+
+<div class="p"><div class="h"><b>1</b>Low battery: its own alert row, not tucked under Battery</div>
+<div class="w">A "Low battery" row like the others, with a line saying what it does. One plant: the level sits on that row. More plants: a row per plant under it, same left edge, no sub-heading. Others: Revolut (level under its alert), bunq.</div>
+<div class="g"><figure><figcaption>Today</figcaption><img src="today-low.png"></figure>
+<figure><figcaption>New</figcaption><div class="app"><div class="card"><div class="bd">
+<div class="r"><span>Battery<small>Too hot or charging unevenly</small></span><span class="sw"></span></div>
+<div class="r"><span>Low battery<small>When it drops below the level you pick</small></span></div>
+<div class="r"><span>Granny flat</span><span class="mn">Below 20%</span></div>
+<div class="r"><span>Away home</span><span class="mn">Off</span></div>
+<div class="r"><span>Panels<small>A string stops</small></span><span class="sw"></span></div>
+</div></div>
+<div style="margin-top:8px" class="m">One plant:</div>
+<div class="card" style="margin-top:4px"><div class="bd"><div class="r"><span>Low battery<small>When it drops below the level you pick</small></span><span class="mn">Below 20%</span></div></div></div>
+</div></figure></div>
+<div class="g refs" style="margin-top:8px"><figure><figcaption>Revolut</figcaption><img src="mobbin/revolut-web.jpg"></figure><figure><figcaption>bunq</figcaption><img src="mobbin/bunq.jpg"></figure></div></div>
+
+<div class="p"><div class="h"><b>2</b>Low battery works on its own</div>
+<div class="w">Its level is its switch: "Off" stops it. The Battery switch then covers only too hot and uneven charging, and turning Battery off no longer greys out the levels. Today Battery off silences low battery too. Needs a small server change.</div></div>
+
+<div class="p"><div class="h"><b>3</b>Pop-ups: a switch at the top of Alerts, no card of its own</div>
+<div class="w">"Pop-ups on this browser" becomes the first row of Alerts, a switch like the rest. Turning it on asks the browser. Today it's its own card between Alerts and Reports with a Turn on button. Others: Zillow and Revolut list the way (Email, Push) as switches.</div>
+<div class="g"><figure><figcaption>Today</figcaption><img src="today-pop.png"></figure>
+<figure><figcaption>New</figcaption><div class="app"><div class="card"><div class="hd"><span><b>Alerts</b><small>By email, and by pop-up when it's on.</small></span></div><div class="bd">
+<div class="r"><span>Pop-ups on this browser<small>Alerts show on this device too</small></span><span class="sw off"></span></div>
+<div class="r"><span>Grid<small>Goes off or comes back</small></span><span class="sw"></span></div>
+<div class="r m">…</div></div></div></div></figure></div>
+<div class="g refs" style="margin-top:8px"><figure><figcaption>Zillow</figcaption><img src="mobbin/zillow.jpg"></figure><figure><figcaption>Revolut</figcaption><img src="mobbin/revolut-ios.jpg"></figure></div></div>
+
+<div class="p"><div class="h"><b>4</b>When pop-ups can't turn on, one short line under the switch</div>
+<div class="w">Blocked: "Blocked by your browser. Allow notifications for this site, then turn on." iPhone: "On iPhone, add this app to your Home Screen first: Share, then Add to Home Screen." (no switch). A browser that can't: the row is left out. Others: Pi says it in one line at the top.</div>
+<div class="g"><figure><figcaption>New, blocked</figcaption><div class="app"><div class="card"><div class="bd">
+<div class="r"><span>Pop-ups on this browser<small>Blocked by your browser. Allow notifications for this site, then turn on.</small></span><span class="sw off"></span></div></div></div>
+<div class="card"><div class="bd"><div class="r"><span>Pop-ups on this browser<small>On iPhone, add this app to your Home Screen first: Share, then Add to Home Screen.</small></span></div></div></div></div></figure>
+<figure><figcaption>Pi</figcaption><img src="mobbin/pi.jpg"></figure></div></div>
+
+</body></html>
