@@ -1441,7 +1441,7 @@ function Setup({ links, acct }) {
     if (isSettings(tab)) setAutoPlans(false);   // left for Settings: shut, not back on return
     if (autoDone.current || wall?.action !== 'plans' || acct.had_plan || acct.grant_ended || isSettings(tab)) return;
     autoDone.current = true;
-    const key = 'plans_shown_' + (acct.access_ended_at || '');
+    const key = 'plans_shown_' + sessionUid() + '_' + (acct.access_ended_at || '');   // per user: a shared browser shows each their own
     try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch (e) { /* private mode: once per load */ }
     setAutoPlans(true);
   }, [wall?.action, tab]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -2458,7 +2458,9 @@ function PlansDialog({ acct, onClose }) {
     startPlan(acct, row.plan, row.interval, ids, { newCard: !running && mode !== 'book' });
   }
   const cards = rows.map(row => ({ row, c: AT.planCard(acct, row) }));
-  const on = cards.find(x => x.row.plan === sel) || cards.find(x => x.c.fits) || cards.find(x => x.c.current) || cards[0];
+  const own = acct.booked ?? acct;   // the plan it has stays picked at the other interval too
+  const on = cards.find(x => x.row.plan === sel) || cards.find(x => x.c.fits) || cards.find(x => x.c.current)
+    || ((acct.state === 'active' || acct.state === 'past_due') && cards.find(x => x.row.plan === own.plan)) || cards[0];
   const step = on && planStep(acct, on.row);
   return pop(
     <div className="settings-page plan-pop">
@@ -2470,18 +2472,18 @@ function PlansDialog({ acct, onClose }) {
           <label key={row.plan} className={'plan-row' + (on.row === row ? ' on' : '')}>
             <input type="radio" name="plan-pick" checked={on.row === row} disabled={busy} onChange={() => setSel(row.plan)} />{/* reuse-check: allow: one plan of two, a circle (SOLAR-953) */}
             <span className="plan-row-id">
-              <b>{c.name}{c.current ? <span className="plan-mine">{AT.plans.current}</span> : c.fits && <span className="plan-fits">{AT.plans.fits}</span>}</b>
+              <b>{c.name}{' '}{c.current ? <span className="plan-mine">{AT.plans.current}</span> : c.fits && <span className="plan-fits">{AT.plans.fits}</span>}</b>
               <span>{c.places}</span>
             </span>
             <span className="plan-row-price">
               <span><b>{c.price}</b> {c.per}</span>
-              {c.offer && <span>{c.was && <s>{c.was}</s>}<span className="plan-offer">{c.offer}</span></span>}
+              {c.offer && <span>{c.was && <><s>{c.was}</s>{' '}</>}<span className="plan-offer">{c.offer}</span></span>}
             </span>
           </label>
         ))}
       </div>
       <p className="plan-inc">{AT.plans.include}</p>
-      {on.c.next && on.c.button && <p className="plan-next">{on.c.next}</p>}
+      {on.c.next && on.c.button && step.pick && <p className="plan-next">{on.c.next}</p>}
       <button type="button" className="save-btn plan-go" disabled={busy || !on.c.button} onClick={() => choose(on.row)}>
         {on.c.button ? (step.pick ? AT.plans.pick : AT.plans.go) : AT.plans.current}
       </button>
