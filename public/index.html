@@ -769,7 +769,7 @@
   @media (prefers-reduced-motion: reduce) { .pflow-lane, .mflow-links { --flow-slow: 3; } }
   /* ---------- power-flow box, shared by both layouts (SOLAR-39) ---------- */
   /* the type matches the overview cards above (SOLAR-16): label, number and unit */
-  .fbox { border: 1.3px solid var(--line); border-radius: var(--r-lg); min-width: 0; overflow: hidden; transition: border-color var(--dur-base) var(--ease-out); }
+  .fbox { border: 1.3px solid var(--line); border-radius: var(--r-lg); min-width: 0; overflow: hidden; transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out); }
   .fbox.off { border-style: dashed; }
   .fbox-now { display: flex; flex-direction: column; min-width: 0; }
   .fbox-head { display: flex; align-items: center; gap: var(--sp-sm); }
@@ -792,7 +792,7 @@
   .fbox-batt-icon span { width: 14px; height: 4px; border-radius: var(--r-xs) var(--r-xs) 0 0; background: color-mix(in srgb, var(--batt) 70%, transparent); }
   .fbox-batt-icon div { width: 34px; height: 58px; box-sizing: border-box; padding: var(--bi-gap); border-radius: var(--r-md);
     border: var(--bi-line) solid color-mix(in srgb, var(--batt) 70%, transparent); display: flex; flex-direction: column; justify-content: flex-end; }
-  .fbox-batt-icon i { display: block; border-radius: calc(var(--r-md) - var(--bi-line) - var(--bi-gap)); background: var(--batt); }
+  .fbox-batt-icon i { display: block; border-radius: calc(var(--r-md) - var(--bi-line) - var(--bi-gap)); background: var(--batt); transition: height var(--dur-slow) var(--ease-out); }
   .fbox-batt-pct { font: 700 var(--fs-2xl) var(--display); line-height: 1; color: var(--text); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   /* above the %'s 44 px tap pad on a phone, so Add battery size takes its own tap */
   .fbox-batt .fbox-state { margin-top: var(--sp-2xs); position: relative; z-index: 1; }

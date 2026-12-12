@@ -206,6 +206,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | Name | Use it for |
 |---|---|
 | `useChartSize` | A chart's width that follows its box. `fill`: its height too, never under the breakpoint's (the 30 days filling a card stretched to its row, SOLAR-928). |
+| `useGlide` / `ticksIn` | Numbers (a scale's ends, today's bar) that glide to a new reading's over `--dur-slow`; a new key (day, plant, first data) or reduce-motion takes them at once. `ticksIn` keeps the ticks inside the gliding ends (SOLAR-960). |
 | `useDayPicker`, `DateBar` | The day arrows and calendar above a day chart. |
 | `CalendarPop`, `CalIcon` | The calendar. Use instead of a date input. |
 | `dayFace(s)` | "Today", "Yesterday" or the date. |

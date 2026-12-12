@@ -74,8 +74,30 @@ export function niceScale(min, max, targetTicks) {
   return { lo, hi, ticks };
 }
 
-
-
+/** Numbers that glide to their new values over --dur-slow when a new reading moves them, so a
+ *  graph's scale or a bar moves rather than jumps (SOLAR-960). A new `key` (another day or plant,
+ *  the first data) takes the new values at once, as does reduce-motion (--dur-slow is 0 then). */
+export function useGlide(target, key) {
+  const [shown, setShown] = React.useState(target);
+  const now = React.useRef(target), was = React.useRef(key);
+  React.useEffect(() => {
+    const from = now.current;
+    const dur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-slow')) || 0;
+    if (was.current !== key || !dur) { was.current = key; now.current = target; setShown(target); return; }
+    if (target.every((v, i) => v === from[i])) return;
+    const t0 = performance.now();
+    let raf = requestAnimationFrame(function step(t) {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - (1 - k) ** 3;
+      now.current = from.map((v, i) => v + (target[i] - v) * e);
+      setShown(now.current);
+      if (k < 1) raf = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [key, ...target]);
+  return was.current !== key ? target : shown;
+}
+/** A scale's ticks that sit inside its gliding ends. */
+export const ticksIn = (ticks, lo, hi) => ticks.filter(v => v >= lo - 1e-6 && v <= hi + 1e-6);
 
 // ---------------------------- SHARED DAY-CHART FRAME ----------------------------
 // What every day chart has in common — the Live power chart, and the inverter
@@ -664,22 +686,25 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     return v != null ? fmtPower(k === 'grid' ? Math.abs(v) : v) : null;
   };
 
+  // y-left domain — scan ALL power series (not just visible, including the
+  // dotted est fill) so toggling a pill on/off never rescales the axis.
+  // Then snap to a nice zero-anchored scale, whose ends glide to a new reading's (SOLAR-960).
+  let dmin = 0, dmax = 0;
+  pts.forEach(p => {
+    [p.pv, p.load, p.batt, p.grid].forEach(v => {
+      if (v == null) return; dmax = Math.max(dmax, v); dmin = Math.min(dmin, v);
+    });
+  });
+  const scale = niceScale(dmin, dmax, 8);
+  const [lo, hi] = useGlide([scale.lo, scale.hi], plantNow.plant + '|' + date + '|' + (real.length > 0));
+
   // ---------------------------- DAY (power) ----------------------------
   function renderDay() {
     // Index over ALL points: the series is a complete 5-min grid with nulls where
     // the logger was offline, so index ↔ time-of-day stays aligned across gaps.
     const lastIdx = pts.length - 1;
 
-    // y-left domain — scan ALL power series (not just visible, including the
-    // dotted est fill) so toggling a pill on/off never rescales the axis.
-    // Then snap to a nice zero-anchored scale.
-    let dmin = 0, dmax = 0;
-    pts.forEach(p => {
-      [p.pv, p.load, p.batt, p.grid].forEach(v => {
-        if (v == null) return; dmax = Math.max(dmax, v); dmin = Math.min(dmin, v);
-      });
-    });
-    const { lo, hi, ticks: yticks } = niceScale(dmin, dmax, 8);
+    const yticks = ticksIn(scale.ticks, lo, hi);
     const x = i => m.l + (i / DAY_LAST) * innerW;
     const y = v => m.t + innerH - ((v - lo) / (hi - lo)) * innerH;   // power → left axis (kW)
     const ysoc = s => m.t + innerH - (s / 100) * innerH;            // SOC → right axis (independent, 0–100%)

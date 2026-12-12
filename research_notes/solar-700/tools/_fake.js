@@ -70,3 +70,16 @@ window._fk=[];window.fetch=async function(u,o){const s=String(u);const m=s.match
       j.plants = [...j.plants, ...names.slice(0, N).map((name, i) => ({ ...p0, plant: 990 + i, name, plant_name: name, chosen: false, may_start: true, deleting: false, week_used_elsewhere: false }))];
       return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } catch (e) { return r; } };
 })();
+// Spike (SOLAR-960): localStorage._spike = '1' turns today's last solar and home reading to 3x on
+// every other api_day answer, so a Refresh moves the graphs' scales up and back down.
+;(() => { const f = window.fetch; let on = false; try { on = localStorage._spike === '1'; } catch (e) {} if (!on) return;
+  let n = 0;
+  window.fetch = async function (u, o) {
+    const r = await f(u, o);
+    if (!/\/rpc\/api_day\b/.test(String(u))) return r;
+    try { const j = await r.clone().json(); if (n++ % 2 === 1 && j && j.pv) {
+      for (const k of ['pv', 'load']) { const a = j[k] || []; for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) { a[i] = a[i] * 3 + 3000; break; } }
+      return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } } catch (e) {}
+    return r;
+  };
+})();

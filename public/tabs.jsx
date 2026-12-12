@@ -7,7 +7,7 @@
 import React from 'react';
 import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepFix, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
-import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, tipLeftFor, useChartSize, useDayPicker, usePickedDay } from './chart.jsx';
+import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, ticksIn, tipLeftFor, useChartSize, useDayPicker, useGlide, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
 import { plantTime, serverClock } from './plant-day.mjs';
@@ -684,23 +684,26 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
   const has = [];
   points.forEach((p, i) => { if (p[field] != null) has.push(i); });
   const hp = hover != null && points[hover] && v(hover) != null ? hover : null;
+  let dmin = 0, dmax = 0;
+  has.forEach(i => { dmax = Math.max(dmax, v(i)); dmin = Math.min(dmin, v(i)); });
+  const scale = pct ? { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100] }
+    : importScale ? (() => {
+        const up = niceScale(0, Math.max(2000, dmax), 3);
+        const step = up.ticks[1] - up.ticks[0];
+        const down = step * Math.max(1, Math.round(up.hi / 3 / step));
+        const t = [];
+        for (let v = -down; v <= up.hi + step / 2; v += step) t.push(Math.round(v));
+        return { lo: -down, hi: up.hi, ticks: t };
+      })()
+    : niceScale(dmin, dmax, 4);
+  // the scale's ends glide to a new reading's; another day or plant takes them at once (SOLAR-960)
+  const [lo, hi] = useGlide([scale.lo, scale.hi], plantNow.plant + '|' + day + '|' + (has.length > 0));
+  const ticks = ticksIn(scale.ticks, lo, hi);
   let body = null, tip = null;
   if (has.length || blank) {
     const i0 = 0, i1 = points.length - 1;
     const m = { l: mobile ? 32 : 38, r: 12, t: 24, b: 30 };
     const innerW = Math.max(40, width - m.l - m.r), innerH = height - m.t - m.b;
-    let dmin = 0, dmax = 0;
-    for (let i = i0; i <= i1; i++) { const val = v(i); if (val != null) { dmax = Math.max(dmax, val); dmin = Math.min(dmin, val); } }
-    const { lo, hi, ticks } = pct ? { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100] }
-      : importScale ? (() => {
-          const up = niceScale(0, Math.max(2000, dmax), 3);
-          const step = up.ticks[1] - up.ticks[0];
-          const down = step * Math.max(1, Math.round(up.hi / 3 / step));
-          const t = [];
-          for (let v = -down; v <= up.hi + step / 2; v += step) t.push(Math.round(v));
-          return { lo: -down, hi: up.hi, ticks: t };
-        })()
-      : niceScale(dmin, dmax, 4);
     const clipId = 'dlc-' + field;
     // the x axis is the whole day, 00:00 to 24:00, so today's line stops at the last reading
     // rather than stretching to fill the width
@@ -828,7 +831,11 @@ function DaysBars({ rows, field, color, rgb, word, label, today, best, selected,
   const mobile = width < 560;
   const m = { l: 30, r: 4, t: 22, b: 24 };
   const innerW = Math.max(40, width - m.l - m.r), innerH = height - m.t - m.b;
-  const { lo, hi, ticks } = niceScale(0, Math.max(10, ...rows.map(r => r[field] || 0)), 2);
+  const scale = niceScale(0, Math.max(10, ...rows.map(r => r[field] || 0)), 2);
+  // today's bar and the scale glide as today's total grows (SOLAR-960)
+  const todayRow = rows.find(r => r.date === today);
+  const [hi, todayVal] = useGlide([scale.hi, (todayRow && todayRow[field]) || 0], plantNow.plant + '|' + field + '|' + today);
+  const lo = 0, ticks = ticksIn(scale.ticks, lo, hi);
   const y = v => m.t + innerH - ((v - lo) / (hi - lo)) * innerH;
   const slot = innerW / rows.length, bw = Math.max(3, slot * 0.66);
   const firstOfMonth = rows.findIndex((r, i) => i > 2 && r.date.endsWith('-01'));
@@ -865,7 +872,7 @@ function DaysBars({ rows, field, color, rgb, word, label, today, best, selected,
         <text x={m.l - 7} y={m.t - 10} textAnchor="end" className="ax" fillOpacity="0.55">kWh</text>
         {h && <rect x={m.l + slot * hover} y={m.t} width={slot} height={innerH} fill="rgba(var(--ink-rgb),0.04)" />}
         {rows.map((r, i) => {
-          const cx = m.l + slot * i + slot / 2, top = y(r[field] || 0), isToday = r.date === today;
+          const isToday = r.date === today, cx = m.l + slot * i + slot / 2, top = y(isToday ? todayVal : r[field] || 0);
           return (
             <rect key={r.date} x={cx - bw / 2} y={top} width={bw} height={Math.max(0, y(0) - top)} rx={Math.min(2, bw / 2)}
               fill={r.date === best ? color : isToday ? fill(0.16) : hover === i ? fill('var(--bar-hover-a)') : fill('var(--bar-a)')}
@@ -1557,8 +1564,9 @@ function simpleIssues(issues) {
 
 // A day sparkline: `vals` are [minute, value | null] pairs across 0 to 1440, drawn into a box
 // that stretches with the tile. `stroke` is a colour or a heat gradient (`heat`).
-function EqSpark({ vals, lo, hi, stroke, fill, heat, outages }) {
+function EqSpark({ vals, lo, hi: top, stroke, fill, heat, outages }) {
   const gid = React.useId().replace(/:/g, '');
+  const [hi] = useGlide([top], plantNow.plant + '|' + plantNow.day); // a higher peak rescales gently (SOLAR-960)
   const W = 1440, H = 100;
   const ys = v => H - 4 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (H - 8);
   const d = seriesPath(0, vals.length - 1, i => vals[i][0], i => vals[i][1] == null ? null : ys(vals[i][1]));
