@@ -370,7 +370,10 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
       if (q.kind !== 'purchase' && q.kind !== 'upgrade' && q.kind !== 'booked') { reloadAccount().catch(() => {}); return toast(AT.refused(''), { error: true }); }
       const booked = q.kind === 'booked';      // charged on the free plan's last day
       // every payment shows what is due first; a new card is typed on the card page after it (SOLAR-955)
-      const ok = await askReview(AT.quoteReview(acct, q), saved ? AT.cardLine(acct) : AT.pay.newCard);
+      const review = AT.quoteReview(acct, q);
+      // a booking with a new card: the card page takes the card check now (book_plan), refunded
+      if (booked && !saved) review.lines = [...review.lines, AT.cardCheck(acct).text];
+      const ok = await askReview(review, saved ? AT.cardLine(acct) : AT.pay.newCard);
       window.track('pay_review_done', { plan, choice: ok ? 'pay' : 'cancel' });
       if (!ok) return;
       const stop = working(saved && booked ? AT.pay.checking : saved ? AT.pay.taking : AT.pay.opening);
@@ -378,11 +381,12 @@ export async function startPlan(acct, plan, interval, plants, { newCard = false,
       r = null;
       try {
         // the sum shown goes along: another one now is not charged, its quote comes back (SOLAR-763)
-        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(booked ? { due: q.next_amount_minor, book: true } : saved ? { due: q.due_minor } : {}) }, PAY_WAIT)
+        r = await billingCall('pay', { plan, period: interval, plants, newCard: !saved, ...(booked ? { due: q.next_amount_minor, book: true } : { due: q.due_minor }) }, PAY_WAIT)
           .catch(e => (e.message === 'timed out' ? payLanded(before) : Promise.reject(e)));
         if (r.status === 'failed') {
           toast(AT.pay.declined, { error: true });
-          r = await billingCall('pay', { plan, period: interval, plants, newCard: true });
+          // the sum shown goes along here too: another one comes back as a quote, reviewed again
+          r = await billingCall('pay', { plan, period: interval, plants, newCard: true, due: q.due_minor });
         }
       } finally { if (!r?.url && r?.status !== 'applied') stop(); }   // a new page is on its way: keep it up
       if (r.url && booked) paidEvent = { name: 'plan_booked_done', props: { plan, period: interval } };

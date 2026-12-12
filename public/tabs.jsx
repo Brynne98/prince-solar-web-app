@@ -2203,7 +2203,9 @@ function PlanSection({ acct, onPlans }) {
     return () => { clearInterval(t); clearTimeout(w); };
   }, [due, win]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!acct) return (
-    <SettingsSection id="plan" title={<Skeleton w={110} h={20} r={6} />} note={<Skeleton w={90} h={14} r={5} />}
+    // spans: the head puts them in its h2 and p
+    <SettingsSection id="plan" title={<Skeleton as="span" w={110} h={20} r={6} style={{ display: 'inline-block' }} />}
+      note={<Skeleton as="span" w={90} h={14} r={5} style={{ display: 'inline-block' }} />}
       action={<Skeleton w={112} h={34} r={9} />}>
       <Skeleton w={280} h={12} r={5} style={{ maxWidth: '100%' }} />
     </SettingsSection>
