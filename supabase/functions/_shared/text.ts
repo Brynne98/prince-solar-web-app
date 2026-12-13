@@ -1128,7 +1128,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
   switch (e.kind) {
     case "grid_down":
       return alert(`Grid down at ${plant}`, "grid", "grid", [{ box: {
-        hero: e.from ? { label: "Grid went off between", value: `${e.from} and ${e.at}`, tone: "bad", sub: on } : { label: "Grid off since", value: e.at, tone: "bad", sub: on },
+        hero: { label: "Grid", value: "Off", tone: "bad", sub: e.from ? `went off between ${e.from} and ${e.at} ${on}` : `since ${e.at} ${on}` },
         rows: e.chargePct != null ? [["Battery", `${e.chargePct}%`, "batt"]] : [] } }]);
     case "grid_back":
       return alert(`Grid back at ${plant}`, "grid", "grid", [{ box: {

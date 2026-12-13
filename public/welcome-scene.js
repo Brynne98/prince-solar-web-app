@@ -428,7 +428,7 @@ const MAIL=[
  {k:'back',dot:C.grid,time:exDM(exDay(2026,9,3)),at:exWDM(exDay(2026,9,3))+', 18:45',subject:'Grid back at Example plant',preview:'Grid was off for 45 min',
   title:'Grid back at Example plant',stack:1,stats:[{l:'Grid was off for',v:'45 min',sub:'18:00 to 18:45 today'},{l:'Battery',v:'80%',tone:'batt'}],btn:'Open Grid'},
  {k:'down',dot:C.bad,time:exDM(exDay(2026,9,3)),at:exWDM(exDay(2026,9,3))+', 18:00',subject:'Grid down at Example plant',preview:'Grid off since 18:00 today, battery 86%',
-  title:'Grid down at Example plant',stack:1,stats:[{l:'Grid off since',v:'18:00',tone:'bad',sub:'today'},{l:'Battery',v:'86%',tone:'batt'}],btn:'Open Grid'}
+  title:'Grid down at Example plant',stack:1,stats:[{l:'Grid',v:'Off',tone:'bad',sub:'since 18:00 today'},{l:'Battery',v:'86%',tone:'batt'}],btn:'Open Grid'}
 ];
 const rows=document.getElementById('ib-rows'),view=document.getElementById('ib-view'),box=view.parentNode,rowEls=[];
 let cur=0;
