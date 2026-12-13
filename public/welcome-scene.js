@@ -112,7 +112,8 @@ function info(d){const k=key(d),n=d.getFullYear()*3+d.getMonth()*31+d.getDate();
  let pk=0,pi=0;ys.forEach((v,i)=>{if(v>pk){pk=v;pi=i}});
  const at=String(Math.floor(pi/12)).padStart(2,'0')+':'+String((pi%12)*5).padStart(2,'0');
  return{made:area(ys),ys,peak:pk,at}}
-const fmtD=d=>DOW[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()];
+// as the app's date box (chart.jsx): the year only on a day outside this year
+const fmtD=d=>DOW[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()]+(d.getFullYear()!==new Date().getFullYear()?' '+d.getFullYear():'');
 let sel=BEST,view=new Date(BEST.getFullYear(),BEST.getMonth(),1),cur=null,raf=0;
 const $=id=>document.getElementById('lb-'+id);
 const ok=d=>d>=FIRST&&d<=TODAY;
@@ -130,7 +131,8 @@ function chart(I){
  const line=I.ys.map((v,i)=>`${i?'L':'M'}${X(i/12).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
  s+=`<defs><linearGradient id="lbgr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddc84" stop-opacity=".5"/><stop offset="1" stop-color="#3ddc84" stop-opacity=".04"/></linearGradient></defs><path d="${line}L${X(24)} ${Y(0)}L${X(0)} ${Y(0)}Z" fill="url(#lbgr)"/><path d="${line}" fill="none" stroke="#3ddc84" stroke-width="2.2" stroke-linejoin="round"/>`;
  $('svg').setAttribute('viewBox',`0 0 ${W} ${H}`);$('svg').setAttribute('height',H);$('svg').innerHTML=s}
-function stats(m,p,at){$('sm').innerHTML=m.toFixed(1)+'<small>kWh</small>';$('sp').innerHTML=p.toFixed(2).replace(/0$/,'')+'<small>kW at '+at+'</small>'}
+// the app's peak beside the chart's title (tabs.jsx): "Peak 9.99 kW at 12:20", watts under 1 kW
+function stats(m,p,at){$('sp').innerHTML='Peak <b>'+(p<.9995?Math.round(p*1000)+' W':p.toFixed(2)+' kW')+'</b> at '+at}
 function draw(keep){
  const k=key(sel),I=info(sel);
  $('dtext').textContent=fmtD(sel);$('cdate').textContent=fmtD(sel);
@@ -411,22 +413,22 @@ const delta=x=>!x?'':`<div class="ib-d"><b style="color:${x.good===undefined?'#9
 const card=c=>`<div class="ib-card"><div class="ib-l">${c.l}</div><div class="ib-v" style="color:${C[c.tone||'plain']}">${c.v}${c.u?`<small>${c.u}</small>`:''}</div>${c.sub?`<div class="ib-d">${c.sub}</div>`:''}${delta(c.delta)}</div>`;
 // The example plant's mail, worded and laid out as the app's own emails (supabase/functions/_shared/email.ts)
 const MAIL=[
- {k:'week',dot:C.solar,time:exDM(exDay(2026,9,26)),at:exWDM(exDay(2026,9,26))+', 07:00',subject:'Weekly solar report for Example plant: '+exRange(exDay(2026,9,19),exDay(2026,9,25)),preview:'Made 341 kWh, est. saved R1 027',
+ {k:'week',dot:C.solar,time:exDM(exDay(2026,9,26)),at:exWDM(exDay(2026,9,26))+', 07:00',subject:'Weekly solar report for Example plant: '+exRange(exDay(2026,9,19),exDay(2026,9,25)),preview:'Made 341 kWh, est. saved R1,027',
   title:exRange(exDay(2026,9,19),exDay(2026,9,25)),sub:'Example plant',
-  stats:[{l:'Made',v:'341',u:'kWh',tone:'solar',delta:d(6,'last week',true)},{l:'Home',v:'367',u:'kWh',tone:'home',delta:d(-3,'last week',true)},{l:'Imported',v:'70.0',u:'kWh',tone:'grid',delta:d(-12,'last week',true)},{l:'Independence',v:'81%',tone:'cyan',delta:d(4,'last week',true)},{l:'Est. saved',v:'R1 027',tone:'batt',delta:d(5,'last week',true)}],
+  stats:[{l:'Made',v:'341',u:'kWh',tone:'solar',delta:d(6,'last week',true)},{l:'Home',v:'367',u:'kWh',tone:'home',delta:d(-3,'last week',true)},{l:'Imported',v:'70.0',u:'kWh',tone:'grid',delta:d(-12,'last week',true)},{l:'Independence',v:'81.0',u:'%',tone:'cyan',delta:d(4,'last week',true)},{l:'Est. saved',v:'R1,027',delta:d(5,'last week',true)}],
   bars:{title:'Solar each day',side:'Average 48.7 kWh a day',labels:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],vals:[46.2,51.3,38.4,49.8,48.1,55.6,51.6]},
   facts:[{l:'Best day',v:'55.6',u:'kWh',tone:'solar',sub:exWDM(exDay(2026,9,24))},{l:'Busiest day',v:'58.9',u:'kWh',tone:'home',sub:exWDM(exDay(2026,9,25))}],
   btn:'Open Live'},
- {k:'panels',dot:C.bad,time:exDM(exDay(2026,9,20)),at:exWDM(exDay(2026,9,20))+', 11:55',subject:'Panels stopped producing at Example plant',preview:'Inverter 1, string 3: no power since 11:42',
-  title:'Panels stopped producing at Example plant',stack:1,stats:[{l:'Inverter 1, string 3',v:'No power',tone:'bad',sub:'since 11:42 today'},{l:'Other panels',v:'OK',tone:'ok'}],btn:'Open Equipment'},
- {k:'uneven',dot:C.warn,time:exDM(exDay(2026,9,16)),at:exWDM(exDay(2026,9,16))+', 09:12',subject:'Batteries charging unevenly at Example plant',preview:'Gap 12% for over an hour',
-  title:'Batteries charging unevenly at Example plant',stack:1,stats:[{l:'Gap',v:'12%',tone:'warn',sub:'for over an hour'},{l:'Battery 1',v:'72%',tone:'batt'},{l:'Battery 2',v:'60%',tone:'batt'}],btn:'Open Equipment'},
+ {k:'panels',dot:C.bad,time:exDM(exDay(2026,9,20)),at:exWDM(exDay(2026,9,20))+', 11:55',subject:'Some panels stopped producing at Example plant',preview:'String 3: no power since 11:42',
+  title:'Some panels stopped producing at Example plant',stack:1,stats:[{l:'String 3',v:'No power',tone:'bad',sub:'since 11:42 today'},{l:'Inverter',v:'1'},{l:'Other strings',v:'Producing'}],btn:'Open Equipment'},
+ {k:'uneven',dot:C.warn,time:exDM(exDay(2026,9,16)),at:exWDM(exDay(2026,9,16))+', 09:12',subject:'Battery levels differ at Example plant',preview:'Gap 12% for over an hour',
+  title:'Battery levels differ at Example plant',stack:1,stats:[{l:'Gap',v:'12%',tone:'warn',sub:'for over an hour'},{l:'Battery 1',v:'72%',tone:'batt'},{l:'Battery 2',v:'60%',tone:'batt'}],btn:'Open Equipment'},
  {k:'hot',dot:C.bad,time:exDM(exDay(2026,9,12)),at:exWDM(exDay(2026,9,12))+', 14:21',subject:'Battery hot at Example plant',preview:'Battery 41°C at 14:20',
   title:'Battery hot at Example plant',stack:1,stats:[{l:'Battery',v:'41°C',tone:'bad',sub:'at 14:20 today'}],btn:'Open Equipment'},
  {k:'back',dot:C.grid,time:exDM(exDay(2026,9,3)),at:exWDM(exDay(2026,9,3))+', 18:45',subject:'Grid back at Example plant',preview:'Grid was off for 45 min',
-  title:'Grid back at Example plant',stack:1,stats:[{l:'Grid was off for',v:'45 min',tone:'ok',sub:'18:00 to 18:45 today'},{l:'Battery',v:'80%',tone:'batt'}],btn:'Open Grid'},
+  title:'Grid back at Example plant',stack:1,stats:[{l:'Grid was off for',v:'45 min',sub:'18:00 to 18:45 today'},{l:'Battery',v:'80%',tone:'batt'}],btn:'Open Grid'},
  {k:'down',dot:C.bad,time:exDM(exDay(2026,9,3)),at:exWDM(exDay(2026,9,3))+', 18:00',subject:'Grid down at Example plant',preview:'Grid off since 18:00 today, battery 86%',
-  title:'Grid down at Example plant',stack:1,stats:[{l:'Grid',v:'Off',tone:'bad',sub:'since 18:00 today'},{l:'Battery',v:'86%',tone:'batt'}],btn:'Open Grid'}
+  title:'Grid down at Example plant',stack:1,stats:[{l:'Grid off since',v:'18:00',tone:'bad',sub:'today'},{l:'Battery',v:'86%',tone:'batt'}],btn:'Open Grid'}
 ];
 const rows=document.getElementById('ib-rows'),view=document.getElementById('ib-view'),box=view.parentNode,rowEls=[];
 let cur=0;
@@ -677,8 +679,8 @@ const PL = [
 // kW at minute m of the day: a sun arc 06:00 to 18:40 with passing cloud
 const kwAt = (p, m) => Math.max(0, Math.sin(Math.PI * (m - 360) / 760)) * p.peak * (.88 + .12 * Math.sin(m / 23));
 PL.forEach(p => { p.now = kwAt(p, 785); let e = 0; for (let m = 360; m < 785; m += 5) e += (kwAt(p, m) + kwAt(p, m + 5)) / 2 * 5 / 60; p.made = e; });
-menu.innerHTML = [...new Set(PL.map(p => p.login))].map(l => `<div role="group" aria-label="${l}"><div class="pl-login" aria-hidden="true">${l}</div>`
-  + PL.map((p, i) => p.login !== l ? '' : `<button type="button" role="option"><span class="tick" aria-hidden="true"></span><b>${p.name}</b><span class="st">Live</span></button>`).join('') + '</div>').join('');
+// as the app's plant menu (app.jsx): each plant with its login in small under the name, no group headings
+menu.innerHTML = PL.map(p => `<button type="button" role="option"><span class="tick" aria-hidden="true"></span><b>${p.name}<small class="pl-sub">${p.login}</small></b><span class="st">Live</span></button>`).join('');
 const rows = [...menu.querySelectorAll('button')];
 // solar so far today, 06:00 to now (13:05), against a whole day's width
 const curve = p => { const pts = []; for (let m = 360; m <= 785; m += 5) pts.push([20 + (m - 360) / 760 * 480, 92 - kwAt(p, m) / 7 * 80]); return pts; };
