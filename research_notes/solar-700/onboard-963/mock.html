@@ -84,13 +84,15 @@ body{margin:0;font-family:'Space Grotesk',system-ui,sans-serif;--display:'Space 
 const IMG = {phone:{dk:'/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-052d6a65ef80184e/research_notes/solar-700/onboard-963/phone-dark.jpg',lt:'/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-052d6a65ef80184e/research_notes/solar-700/onboard-963/phone-light.jpg',w:390,h:844},laptop:{dk:'/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-052d6a65ef80184e/research_notes/solar-700/onboard-963/laptop-dark.jpg',lt:'/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-052d6a65ef80184e/research_notes/solar-700/onboard-963/laptop-light.jpg',w:1280,h:800}};
 const view = {size:'phone', theme:'dk', home:'none'};
 const PLANTS = ['Granny flat', 'Away home'];
-const STEPS = [
-  {id:'rate', q:'What do you pay per unit?', why:'Shows what solar saved you.', how:'On your electricity bill or prepaid slip.'},
+const ALL = [
   {id:'grid', q:'Are you connected to the grid?', why:'Tells a power cut apart from off-grid.', how:'No only if you have no grid supply.'},
+  {id:'rate', q:'What do you pay per unit?', why:'Shows what solar saved you.', how:'On your electricity bill or prepaid slip.'},
   {id:'size', q:'How big is your battery?', why:'Shows how long your battery lasts.', how:'On the battery’s label.'},
   {id:'reserve', q:'Where does your battery stop?', why:'Time left counts down to this.', how:'The % your battery stops at. Often 20%.'},
   {id:'solar', q:'How many solar panels do you have?', why:'Shows how much your panels can make.', how:'On the panel’s label.'},
 ];
+// Off-grid (grid No) buys no power, so the rate question drops out (Brynne 13 Dec).
+const steps = () => ALL.filter(s => s.id !== 'rate' || a.grid);
 const BLANK = () => ({rate:'', grid:true, size:'', reserve:'', count:'', watts:''});
 let a = BLANK(), p = 0, at = -1, answers = [], rateFrom = null;
 // Until an answer is typed the picture shows a usual home: 12 panels, a 3-module battery, 20% reserve.
@@ -356,33 +358,33 @@ function draw(focus){
   const d = $('dlg'), name = PLANTS[p];
   const head = `<div class="top"><span class="plant">${name} · plant ${p+1} of ${PLANTS.length}</span><button class="x" aria-label="Close" data-act="close">×</button></div>`;
   if(at===-1){
-    d.innerHTML = `${head}<div class="slide center">${pic('')}<div class="q">${name} is connected</div><p class="why">${STEPS.length} quick questions so your numbers are right. Skip any you don’t know.</p><div class="acts"><button class="btn link" data-act="close">Later</button><button class="btn go" data-act="next">Start</button></div></div>`;
-  } else if(at===STEPS.length){
+    d.innerHTML = `${head}<div class="slide center">${pic('')}<div class="q">${name} is connected</div><p class="why">${steps().length} quick questions so your numbers are right. Skip any you don’t know.</p><div class="acts"><button class="btn link" data-act="close">Later</button><button class="btn go" data-act="next">Start</button></div></div>`;
+  } else if(at===steps().length){
     const more = p < PLANTS.length-1;
     d.innerHTML = `${head}<div class="slide center"><svg width="84" height="84" viewBox="0 0 84 84" style="margin:10px auto;display:block"><circle class="tick-ring" cx="42" cy="42" r="38"/><path class="tick" d="M26 43 L37 54 L59 31"/></svg><div class="q">${name} is set up</div><p class="why">${more?`Next: ${PLANTS[p+1]}.`:'You can change these in Plant settings.'}</p><div class="acts">${more?`<button class="btn link" data-act="close">Later</button><button class="btn go" data-act="plant">Set up ${PLANTS[p+1]}</button>`:'<button class="btn go" data-act="close">Done</button>'}</div></div>`;
   } else {
-    const s = STEPS[at];
-    d.innerHTML = `${head}<div class="prog"><div class="track"><div class="fill" style="width:${100*(at+1)/STEPS.length}%"></div></div><span class="n">Question ${at+1} of ${STEPS.length}</span></div>
+    const s = steps()[at];
+    d.innerHTML = `${head}<div class="prog"><div class="track"><div class="fill" style="width:${100*(at+1)/steps().length}%"></div></div><span class="n">Question ${at+1} of ${steps().length}</span></div>
       <div class="slide"><div id="pic">${pic(s.id)}</div><div class="q">${s.q}</div><p class="why">${s.why}</p>${input(s)}<p class="how">${s.how}</p>
-      <div class="acts">${at>0?'<button class="btn" data-act="back">Back</button>':''}<span class="sp"></span><button class="btn link" data-act="skip">Skip</button><button class="btn go" data-act="next" ${ok(s.id)?'':'disabled'}>${at===STEPS.length-1?'Finish':'Next'}</button></div></div>`;
+      <div class="acts">${at>0?'<button class="btn" data-act="back">Back</button>':''}<span class="sp"></span><button class="btn link" data-act="skip">Skip</button><button class="btn go" data-act="next" ${ok(s.id)?'':'disabled'}>${at===steps().length-1?'Finish':'Next'}</button></div></div>`;
     if(focus) d.querySelector('input, .seg button')?.focus({preventScroll:true});
   }
   shown = mods();
 }
-function repaint(){ const s = STEPS[at]; $('pic').innerHTML = pic(s.id); shown = mods(); $('dlg').querySelector('[data-act="next"]').disabled = !ok(s.id); }
+function repaint(){ const s = steps()[at]; $('pic').innerHTML = pic(s.id); shown = mods(); $('dlg').querySelector('[data-act="next"]').disabled = !ok(s.id); }
 $('dlg').addEventListener('input', e => { const k = e.target.dataset.key; if(!k) return; a[k] = e.target.value;
   if(k==='rate' && rateFrom){ const r = $('dlg').querySelector('.reuse'); if(a.rate) r?.remove(); }
   repaint(); });
 $('dlg').addEventListener('click', e => {
   const b = e.target.closest('button'); if(!b) return;
-  if(b.dataset.grid){ a.grid = b.dataset.grid==='1'; $('dlg').querySelectorAll('[data-grid]').forEach(x=>x.setAttribute('aria-pressed',(x.dataset.grid==='1')===a.grid)); return repaint(); }
+  if(b.dataset.grid){ a.grid = b.dataset.grid==='1'; return draw(); } // redraw: the question count changes with the answer
   const act = b.dataset.act;
   if(act==='close') return $('scrim').classList.add('off');
   if(act==='reuse'){ a.rate = String(rateFrom); $('dlg').querySelector('[data-key="rate"]').value = a.rate; b.remove(); return repaint(); }
   if(act==='back'){ at--; return draw(true); }
   if(act==='plant'){ answers[p] = a; p++; a = BLANK(); at = 0; return draw(true); }
   if(act==='next' || act==='skip'){
-    const s = STEPS[at];
+    const s = steps()[at];
     if(act==='skip' && s){ if(s.id==='solar'){ a.count=''; a.watts=''; } else if(s.id!=='grid') a[s.id]=''; }
     if(s && s.id==='rate' && p===0 && num('rate')>0) rateFrom = num('rate');
     at++; return draw(true);
