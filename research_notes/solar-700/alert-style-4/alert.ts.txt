@@ -1,0 +1,93 @@
+export function alertMail(e: AlertEvent, plant: string, brand: string, on = "today"): AlertMail {
+  // Style 4 (Brynne + Astra, 14 Dec): one sentence says what happened, the time or length in bold;
+  // a box only for facts worth comparing (several inverters or batteries). Past tense for what was.
+  const b = (s: string) => `**${s}**`;
+  const range = (from: string, to: string) => `${from} to ${to} ${on}`;
+  const strOn = (s: string, inv?: string) => inv ? `${s} on ${inv}` : s;
+  const batt = (p?: number | null) => p != null ? ` Your battery was at ${p}%.` : "";
+  const footer = (what: string) => `You get ${what} alerts for ${plant}. Turn them off in notification settings.`;
+  const alert = (title: string, page: "live" | "grid" | "inverters", what: string, parts: AlertPart[]): AlertMail =>
+    ({ subject: title, title, parts: [...parts, openPage(page)], footer: footer(what) });
+  switch (e.kind) {
+    case "grid_down":
+      return alert(`Grid down at ${plant}`, "grid", "grid", [{ lead: (e.from
+        ? `The grid went off between ${b(e.from)} and ${b(e.at)} ${on}, while readings were missing.`
+        : `The grid went off at ${b(e.at)} ${on}.`) + batt(e.chargePct) }]);
+    case "grid_back":
+      return alert(`Grid back at ${plant}`, "grid", "grid", [{ lead: `The grid was off for ${b(e.lasted ?? "a while")} (${range(e.since, e.at)}).` + batt(e.chargePct) }]);
+    case "batt_hot":
+      return alert(`Battery hot at ${plant}`, "inverters", "battery", [{ lead: `Your battery reached ${b(`${e.tempC}°C`)} at ${e.at} ${on}.` +
+        ((e.hotDays ?? 1) > 1 && e.limitC != null ? ` It went over ${e.limitC}°C on ${e.hotDays} of the last 30 days.` : "") }]);
+    case "bank_drift": {
+      const pcts = e.banks.map((x) => x.chargePct);
+      return alert(`Battery levels differ at ${plant}`, "inverters", "battery", [
+        { lead: `Your batteries have been ${b(`${Math.max(...pcts) - Math.min(...pcts)}%`)} apart for over an hour.` },
+        { box: { rows: e.banks.map((x) => [x.name, `${x.chargePct}%`, "batt"] as [string, string, "batt"]) } }]);
+    }
+    case "battery_low":
+      return alert(`Low battery at ${plant}`, "live", "low battery", [
+        { lead: `Your battery dropped to ${b(`${e.chargePct}%`)} at ${e.at} ${on}.` +
+            (e.left ? ` About ${e.left} left before it reaches the ${e.reservePct ?? 20}% reserve.` : "") }]);
+    case "string_dead":
+      return alert(`Some panels stopped producing at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} has produced no power since ${b(e.since)} ${on}.` }]);
+    case "string_back":
+      return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} was off for ${b(e.lasted)} (${range(e.since, e.at)}).` }]);
+    case "logger_stale": {
+      const one = !!e.inverter;
+      const list = e.inverters ?? [];
+      return alert(one ? `No readings from ${e.inverter}` : `No readings from ${plant}`, "live", "reading", [
+        { lead: `Last reading at ${b(e.since)} ${on}. ` + (one ? `This inverter stopped sending readings to ${brand}. The rest of your plant still updates.`
+                    : `Your plant stopped sending readings to ${brand}. We can't see if it's still running.`) },
+        ...(!one && list.length > 1 ? [{ box: { rows: list.map((i) => [i.name, i.last ?? e.since] as [string, string]) } }] : []),
+        { note: "We'll email you when readings come back." },
+      ]);
+    }
+    case "logger_back":
+      return alert(e.inverter ? `Readings back from ${e.inverter}` : `Readings back at ${plant}`, "live", "reading", [
+        { lead: `No readings for ${b(e.lasted)} (${range(e.since, e.at)}).` },
+        { note: `Gaps in your charts fill in where ${brand} has the readings.` }]);
+    case "brand_down":
+      return { subject: `${brand} is down`, title: `${brand} is down`, footer: footer(brand), parts: [
+        { lead: `${brand} isn't answering for anyone, so no readings come in. Down since ${b(e.since)} ${on}.` }, openPage("live")] };
+    case "brand_back":
+      return { subject: `${brand} is back`, title: `${brand} is back`, footer: footer(brand), parts: [
+        { lead: `${brand} was down for ${b(e.lasted)} (${range(e.since, e.at)}).` }, openPage("live")] };
+  }
+  const plants = andList(e.plants.length ? e.plants : ["your plant"]);
+  const note = (subject: string, title: string, parts: AlertPart[]): AlertMail => ({ subject, title, parts, footer: null });
+  switch (e.kind) {
+    case "needs_relink":
+      return note(`${brand} disconnected: ${plants}`, `${brand} disconnected`, [
+        { lead: `${brand} asked for your login again. No readings from ${plants}${e.at ? ` since ${b(e.at)} ${on}` : ""}.` },
+        { lead: "Reconnect to restart readings. We'll fill in what we can." },
+        { button: { label: "Reconnect", page: "reconnect" } }]);
+    case "share_removed":
+      return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
+        { lead: `${plants} is no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading it. Your history is safe.` },
+        { lead: "To start again, share it as Visitor, then add it in the app with Share plant." },
+        { button: { label: "Open Prince Solar Hub", page: "logins" } }]);
+    case "plant_off_login":
+      return note(`We can't find ${plants} on your ${brand} login`, "Plant not found on your login", [
+        { lead: `We can't find ${plants} on your ${brand} login${e.login ? ` (${e.login})` : ""}. You still see its history, with no new readings.` },
+        { heading: "How to fix it" },
+        { box: { steps: [
+          ["If someone shared it with you", `Ask them to share it with this login again in ${brand}.`],
+          [`If it is on another ${brand} login`, "Add that login in Plants with Add plant."],
+          [`If you deleted it in ${brand}`, "There is nothing to do."],
+        ] } },
+        { note: "Once it is back on this login, readings start again on their own." },
+        { button: { label: "Open Plants", page: "logins" } }]);
+    case "share_down":
+      return note(`No readings from ${plants}`, "No readings", [
+        { lead: `We can't read ${plants} from ${brand}${e.at ? `. Last reading at ${b(e.at)} ${on}` : ""}. Your power isn't affected. Readings start again on their own.` },
+        { note: "We'll email you when readings come back. We'll fill in what we can." },
+        openPage("live")]);
+  }
+  const back = e.kind === "share_back" ? ["Readings back at", "Readings back"] : [`${brand} reconnected for`, `${brand} reconnected`];
+  const login = e.kind === "relinked" && e.login ? ` on ${e.login}` : "";
+  return note(`${back[0]} ${plants}`, back[1], [
+    { lead: `No readings from ${plants}${login} for ${b(e.lasted)} (${e.since ? range(e.since, e.at) : `until ${e.at} ${on}`}).` },
+    { note: GAP },
+    openPage("live")]);
+}
+
