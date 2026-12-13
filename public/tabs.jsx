@@ -2780,7 +2780,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const rateOk = f.rate === '' || n(f.rate) >= 0;
   const expRateOk = f.expRate === '' || n(f.expRate) >= 0;
   // An empty reserve keeps what is stored (the 20 stand-in, until the owner sets one).
-  const resOk = f.res === '' || wholeNum(f.res, 0, 50) || n(f.res) === (cfg.battery_reserve_pct ?? 20);
+  const resOk = f.res === '' || wholeNum(f.res, 0, 100) || n(f.res) === (cfg.battery_reserve_pct ?? 20);
   // What Save sends: the way on screen for battery and panels, empty meaning none
   /** @type {Record<string, any>} */
   const patch = {

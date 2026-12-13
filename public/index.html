@@ -259,10 +259,10 @@
 
   /* menus: the plant list and the account */
   /* One surface for everything that floats: the rules below add only their place and size */
-  .menu, .notif-panel, .cal-pop, .fs-pop, .pop-dlg, .save-bar, .toast, .chart-tip, .chart-range, .info-bubble { border: 1px solid var(--line-2); box-shadow: var(--pop-shadow); }
-  .menu, .notif-panel, .fs-pop, .pop-dlg, .save-bar, .toast { background: var(--panel-2); }
+  .menu, .notif-panel, .cal-pop, .pop-dlg, .save-bar, .toast, .chart-tip, .chart-range, .info-bubble { border: 1px solid var(--line-2); box-shadow: var(--pop-shadow); }
+  .menu, .notif-panel, .pop-dlg, .save-bar, .toast { background: var(--panel-2); }
   .chart-tip, .chart-range, .info-bubble { background: var(--tip-bg); }
-  .fs-pop, .pop-dlg { box-shadow: var(--dlg-shadow); }
+  .pop-dlg { box-shadow: var(--dlg-shadow); }
   .menu { position: absolute; z-index: 20; border-radius: var(--r-lg); padding: var(--sp-xs); }
   /* Pop-ups arrive with a short fade and drop, and leave faster (SOLAR-351). translate and
      scale, not transform, so a pop-up's own centring transform stays. useExit (components.jsx)
@@ -275,8 +275,8 @@
   @keyframes sheet-out { to { translate: 0 100%; } }
   @keyframes fade-in { from { opacity: 0; } }
   @keyframes fade-out { to { opacity: 0; } }
-  .menu, .notif-panel, .cal-pop, .fs-pop { animation: pop-in var(--dur-base) var(--ease-out); }
-  [data-leaving] :is(.menu, .notif-panel, .cal-pop, .fs-pop) { animation: pop-out var(--dur-fast) var(--ease-in) forwards; pointer-events: none; }
+  .menu, .notif-panel, .cal-pop { animation: pop-in var(--dur-base) var(--ease-out); }
+  [data-leaving] :is(.menu, .notif-panel, .cal-pop) { animation: pop-out var(--dur-fast) var(--ease-in) forwards; pointer-events: none; }
   .pop-dlg[open] { animation: dlg-in var(--dur-base) var(--ease-out); }
   .pop-dlg[open]::backdrop { animation: fade-in var(--dur-base) var(--ease-out); }
   /* a closed dialog's copy, fading out over the page (Dialog, link.jsx) */
@@ -767,7 +767,7 @@
   @keyframes flow { to { stroke-dashoffset: -195; } }
   /* the moving dashes are the one piece of continuous motion on the page. Less motion slows
      them 3x and keeps them moving: a still line reads as no power (SOLAR-507). flow.jsx reads --flow-slow. */
-  @media (prefers-reduced-motion: reduce) { .pflow-lane, .mflow-links { --flow-slow: 3; } }
+  @media (prefers-reduced-motion: reduce) { .pflow-lane, .mflow-links, .house-pic { --flow-slow: 3; } }
   /* ---------- power-flow box, shared by both layouts (SOLAR-39) ---------- */
   /* the type matches the overview cards above (SOLAR-16): label, number and unit */
   .fbox { border: 1.3px solid var(--line); border-radius: var(--r-lg); min-width: 0; overflow: hidden; transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out); }
@@ -1497,9 +1497,9 @@
   .save-btn:disabled { opacity: .4; cursor: default; }   /* a Save that cannot save must not look like one that can */
   .sset .ghost-btn:disabled, .sset .danger-btn:disabled { opacity: .5; }
   /* Settings and Account: one button size whatever the kind, so a Cancel beside a Save lines up (SOLAR-200) */
-  .settings-page :is(.save-btn, .ghost-btn, .danger-btn), .fs-wrap :is(.save-btn, .ghost-btn) { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-xs);
+  .settings-page :is(.save-btn, .ghost-btn, .danger-btn), .fs-wrap :is(.save-btn, .ghost-btn), .setup :is(.save-btn, .ghost-btn) { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-xs);
     min-height: 34px; padding: 0 var(--sp-lg); font-size: var(--fs-sm); line-height: 1; border: 1px solid transparent; }
-  .settings-page .ghost-btn, .fs-wrap .ghost-btn { border-color: var(--line-2); } .settings-page .danger-btn { border-color: var(--bad); }
+  .settings-page .ghost-btn, .fs-wrap .ghost-btn, .setup .ghost-btn { border-color: var(--line-2); } .settings-page .danger-btn { border-color: var(--bad); }
   .sset-one > button { align-self: flex-end; }   /* a button keeps its own width when the fields go full width */
 
   @media (max-width: 900px) {
@@ -1625,7 +1625,7 @@
     .hv-root .legend-val { margin-left: 0; padding-left: 0; border-left: 0; font-size: var(--fs-2xs); white-space: nowrap; }
     .seg-btn { min-height: 44px; padding: var(--sp-xs) var(--sp-sm); }
     .skel-btn { height: 44px; }
-    .save-btn, .ghost-btn, .danger-btn, .flow-fs-btn, .settings-page :is(.save-btn, .ghost-btn, .danger-btn), .fs-wrap :is(.save-btn, .ghost-btn) { min-height: 44px; }
+    .save-btn, .ghost-btn, .danger-btn, .flow-fs-btn, .settings-page :is(.save-btn, .ghost-btn, .danger-btn), .fs-wrap :is(.save-btn, .ghost-btn), .setup :is(.save-btn, .ghost-btn) { min-height: 44px; }
 
     .card { padding: var(--sp-lg) var(--sp-lg); border-radius: var(--r-xl); min-width: 0; }
     .chart-card, .flow-card { padding: var(--sp-lg); }
@@ -1916,7 +1916,6 @@
   .nav .fs-wrap { margin-top: auto; margin-bottom: var(--sp-sm); }   /* with the nav's 2 px gap, the same 12 px as Settings to the account line */
   .fs-card { display: flex; flex-direction: column; gap: var(--sp-sm); padding: var(--sp-md) var(--sp-md) var(--sp-md) var(--sp-lg); border-radius: var(--r-lg);
     background: rgba(var(--accent-rgb),0.05); border: 1px solid rgba(var(--accent-rgb),0.22); }
-  .fs-card.open { background: rgba(var(--accent-rgb),0.09); border-color: rgba(var(--accent-rgb),0.5); }
   .fs-top { display: flex; align-items: center; gap: var(--sp-sm); min-height: 24px; }
   .fs-lbl { font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
   .fs-n { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
@@ -1962,25 +1961,12 @@
   .fs-item.cur > .ico { color: var(--accent); }
   @media (max-width: 599px) { .fs-item { min-height: 44px; } .fs-fold { min-height: 44px; margin: calc(-1 * var(--sp-sm)) 0; } }
   .fs-mini { display: none; }
-  .fs-pop { position: absolute; left: calc(100% + 24px); bottom: 0; z-index: 30; width: 320px; max-width: calc(100vw - var(--rail-w) - 24px);
-    border-radius: var(--r-xl); padding: var(--sp-lg) var(--sp-xl) var(--sp-xl); }
-  .fs-panel { display: flex; flex-direction: column; gap: var(--sp-md); }
-  .fs-panel .fs-x { margin-left: auto; }
-  .fs-title { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.01em; }
-  .fs-how { margin: calc(-1 * var(--sp-2xs)) 0 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); }
   .fs-form { display: flex; flex-direction: column; gap: var(--sp-md); }
   .fs-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }   /* Skip, then Save, at the right like every form */
   .fs-back { display: inline-flex; align-items: center; gap: var(--sp-2xs); height: 28px; margin: calc(-1 * var(--sp-xs)) var(--sp-2xs) calc(-1 * var(--sp-xs)) calc(-1 * var(--sp-sm)); padding: 0 var(--sp-sm); border: none; border-radius: var(--r-md);
     background: none; color: var(--muted); font-size: var(--fs-sm); cursor: pointer; }
   .fs-back:hover { color: var(--text); }
   .fs-back .ico { width: var(--icon-sm); height: var(--icon-sm); }
-  /* the step bars in the panel move between steps */
-  .fs-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-2xs); margin-top: calc(-1 * var(--sp-xs)); }
-  .fs-bars button { height: 16px; padding: var(--sp-xs) 0; border: none; background: none; cursor: pointer; }
-  .fs-bars i { display: block; height: 4px; border-radius: var(--r-pill); background: rgba(var(--ink-rgb),0.08); }
-  .fs-bars .cur i { background: rgba(var(--ink-rgb),0.35); }
-  .fs-bars .on i { background: var(--accent); }
-  .fs-bars .on.cur i { box-shadow: 0 0 0 2px rgba(var(--accent-rgb),0.3); }
   /* every number box (First steps, Settings, Account) looks like the password boxes (SOLAR-200) */
   .fs-in { display: flex; align-items: center; gap: var(--sp-xs); height: 41px; padding: 0 var(--sp-md); border-radius: var(--r-md); background: var(--panel-2); border: 1px solid var(--line-2); }
   .fs-sum { display: flex; flex-direction: column; gap: var(--sp-md); }
@@ -2025,11 +2011,9 @@
     .fs-rail .fs-card { display: none; }
     .fs-mini { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2xs); width: 100%; padding: var(--sp-sm) var(--sp-3xs) var(--sp-sm); border: none; border-radius: var(--r-md);
       background: rgba(var(--accent-rgb),0.08); color: var(--text); font-size: var(--fs-xs); cursor: pointer; }
-    .fs-mini[aria-expanded="true"] { background: rgba(var(--accent-rgb),0.16); }
     .fs-mini svg { width: 20px; height: 20px; }
     .fs-mini .track { fill: none; stroke: rgba(var(--ink-rgb),0.14); stroke-width: 2.2; }
     .fs-mini .fill { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; }
-    .fs-pop { left: calc(100% + 20px); }
   }
   /* phone: the top of the page, in the flow, so it never covers a chart (SOLAR-345); the open step is the plain pop-up (SOLAR-883) */
   @media (max-width: 599px) {
@@ -2041,6 +2025,37 @@
     .fs-x { width: 44px; height: 44px; margin: calc(-1 * var(--sp-sm)) calc(-1 * var(--sp-md)) calc(-1 * var(--sp-sm)) 0; }
     .fs-back { height: 44px; margin: calc(-1 * var(--sp-md)) var(--sp-2xs) calc(-1 * var(--sp-md)) calc(-1 * var(--sp-sm)); }
   }
+
+  /* The setup pop-up (SOLAR-963): a plant's questions over a house drawn in lines (house.js). The
+     part asked about lights in its power colour; the rest stays grey. */
+  .setup-step { display: flex; flex-direction: column; gap: var(--sp-md); animation: setup-in var(--dur-slow) var(--ease-out); }
+  @keyframes setup-in { from { opacity: 0; transform: translateX(var(--sp-lg)); } }
+  .setup-centre { text-align: center; } .setup-centre .fs-actions { justify-content: center; }
+  .setup-of { min-height: 28px; display: flex; align-items: center; padding-right: var(--sp-3xl); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
+  .setup-centre .setup-of { justify-content: center; padding-left: var(--sp-3xl); }
+  .setup-q { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
+  .setup-why { margin: calc(-1 * var(--sp-sm)) 0 0; font-size: var(--fs-md); line-height: 1.5; color: var(--muted); }
+  .setup-hint { margin: calc(-1 * var(--sp-xs)) 0 0; font-size: var(--fs-sm); color: var(--dim); }
+  .setup .fs-actions { margin-top: var(--sp-xs); }
+  .setup-skip { margin-left: auto; border-color: transparent; }
+  .house-pic { display: block; width: 100%; height: auto; stroke-linejoin: round; stroke-linecap: round; --edge: var(--muted); --fine: color-mix(in srgb, var(--dim) 86%, var(--panel-2)); --weight: 1.1; }
+  :root[data-theme="light"] .house-pic { --weight: 1.3; }
+  .house-pic text { font: 650 var(--fs-md) var(--display); font-variant-numeric: tabular-nums; fill: var(--text); stroke: none; }
+  .hp-art { fill: var(--panel-2); stroke: var(--edge); stroke-width: var(--weight); }
+  .hp-fine { stroke: var(--fine); stroke-width: 1.05; }
+  .hp-part.on { stroke: var(--c); stroke-width: 1.45; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--c) 52%, transparent)); }
+  .house-pic .flow { animation: flow calc(3.2s * var(--flow-slow, 1)) linear infinite; }   /* Live's dots, as flow.jsx runs them */
+  .hp-sun { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--grid) 55%, transparent)); }
+  .hp-new { animation: hp-drop var(--dur-slow) var(--ease-out) both; }
+  @keyframes hp-drop { from { transform: translateY(-14px); opacity: 0; } }
+  .hp-kept { transform: scaleY(var(--reserve)); transition: transform var(--dur-base) var(--ease-out); }
+  .hp-mark { transform: translateY(calc(-1px * var(--height) * var(--reserve))); transition: transform var(--dur-base) var(--ease-out); }
+  .setup-tick { display: block; width: 84px; height: 84px; margin: var(--sp-sm) auto 0; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .setup-tick circle { fill: rgba(var(--accent-rgb),0.16); stroke: none; transform-origin: center; transform-box: fill-box; animation: tick-pop var(--dur-slow) var(--ease-out); }
+  .setup-tick path { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 60; stroke-dashoffset: 60; animation: tick-draw var(--dur-slow) var(--ease-out) var(--dur-fast) forwards; }
+  @keyframes tick-pop { from { transform: scale(.4); opacity: 0; } }
+  @keyframes tick-draw { to { stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { .setup-step, .hp-new, .setup-tick circle { animation: none; } .setup-tick path { animation: none; stroke-dashoffset: 0; } }
 
   /* ---- a locked plant's lock, and the card a crashed page shows ---- */
   .lock-ico { flex: none; }

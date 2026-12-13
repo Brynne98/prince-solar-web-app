@@ -10,6 +10,7 @@ import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotific
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, reconnectAsked, reconnectDone, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
+import { housePicture } from './house.js';
 import { sb } from './sb.js';
 import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
@@ -849,12 +850,13 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
 // (battery_reserve_confirmed, SOLAR-247). Hidden is the user's, kept in prefs per plant,
 // so it follows the user to every device; no step means no card.
 // why: the card's line under each step, what the value shows (SOLAR-962, words signed 13 Dec)
+// q, hint: the setup pop-up's question and the line under its box (SOLAR-963); order: the pop-up's
 const STEPS = {
-  rate: { title: 'Electricity rate', how: 'What you pay per unit.', why: 'Shows what solar saved you.', ph: '0.00' },
-  grid: { title: 'Connected to the grid', how: 'No only if you have no grid supply.', why: 'Tells a power cut apart from off-grid.' },
-  size: { title: 'Battery size', how: 'On the battery’s label.', why: 'Shows how long your battery lasts.' },
-  reserve: { title: 'Battery reserve', how: 'The % your battery stops at.', why: 'Time left counts down to this.', ph: '0' },
-  panels: { title: 'Solar panels', how: 'On the panel’s label.' },
+  grid: { title: 'Connected to the grid', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.', why: 'Tells a power cut apart from off-grid.' },
+  rate: { title: 'Electricity rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', hint: 'On your electricity bill or prepaid slip.', why: 'Shows what solar saved you.', ph: '0.00' },
+  size: { title: 'Battery size', q: 'How big is your battery?', how: 'On the battery’s label.', why: 'Shows how long your battery lasts.' },
+  reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', hint: 'The % your battery stops at. Often 20%.', why: 'Time left counts down to this.', ph: '0' },
+  panels: { title: 'Solar panels', q: 'How many solar panels do you have?', how: 'On the panel’s label.', why: 'Optional. We’ll use this for future figures.' },
 };
 // Settings shows the same titles and lines; empty boxes show the number's shape, not a sample (SOLAR-400)
 export { STEPS };
@@ -864,6 +866,8 @@ const stepMarks = (me, plant) => {
   const raw = (me?.prefs?.firstSteps || {})[plant.id] || {};
   return raw.at === (plant.linkedAt ?? undefined) ? raw : {};
 };
+// on the grid: the owner's answer once given, else what the readings say (api_me's usesGrid)
+const usesGrid = (c) => c.features_source === 'user' ? c.has_grid !== false : c.usesGrid !== false;
 function firstSteps(me, plantId) {
   const plant = (me?.plants || []).find(p => p.id === plantId);
   // an admin's view of another person's plant (SOLAR-425): its setup is its owner's
@@ -874,12 +878,14 @@ function firstSteps(me, plantId) {
   if (mine.done) return { cfg: c, mine, steps: [], left: [] };
   const batt = c.has_battery !== false;   // not yet detected counts as a battery
   const steps = [
-    { id: 'rate', done: c.tariff_import > 0 },
     // answered once by the owner (SOLAR-705 G3); until then the 24 h rule decides
     { id: 'grid', done: c.features_source === 'user' },
+    // off-grid buys no power: no rate to ask (SOLAR-963)
+    usesGrid(c) && { id: 'rate', done: c.tariff_import > 0 },
     batt && { id: 'size', done: c.battery_kwh > 0 },
     batt && { id: 'reserve', done: !!c.battery_reserve_confirmed || (c.battery_reserve_pct ?? 20) !== 20 },
-    // no panels step (SOLAR-962): no screen shows the panel size; it stays in Plant settings
+    // the panel size, kept for figures to come (SOLAR-963; left out in SOLAR-962)
+    { id: 'panels', done: c.system_kwp > 0 },
   ].filter(Boolean);
   return { cfg: c, mine, steps, left: steps.filter(s => !s.done) };
 }
@@ -992,13 +998,14 @@ export { SumBox };
 const rowsFrom = (groups, key = 'watts') => Array.isArray(groups) && groups.length ? groups.map(g => ({ c: String(g.count), e: String(g[key]) })) : [{ c: '1', e: '' }];
 export { rowsFrom };
 
-// One step's boxes. Save stays off until the value is one the database takes. A step opened
-// again (Back, or a step bar) starts from what is saved.
+// One question's boxes in the setup pop-up. Next stays off until the value is one the database
+// takes. A question opened again (Back) starts from what is saved.
 // Battery and panel rows are saved (battery_groups, panel_groups), as Settings saves them.
-function StepForm({ id, cfg, busy, onSave, onSkip, reuse }) {
+// onDraft: what is typed so far, for the picture (house.js); null where nothing usable is.
+function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft, reuse }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
-  const [v, setV] = useState(id === 'grid' ? cfg.usesGrid !== false : saved[id]);
+  const [v, setV] = useState(id === 'grid' ? usesGrid(cfg) : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
   // panels with nothing saved open on By size: the label gives watts per panel, not the total kW
   const [mode, setMode] = useState(list || (id === 'panels' && !saved.panels) ? 'rows' : 'total');
@@ -1006,7 +1013,12 @@ function StepForm({ id, cfg, busy, onSave, onSkip, reuse }) {
   const box = useRef(null);
   useEffect(() => { box.current?.querySelector('input')?.focus(); }, [mode]);
   const now = sum ? sumOf(id, mode, v, rows) : null;
-  const ok = id === 'grid' ? true : id === 'rate' ? stepNum(v) > 0 : id === 'reserve' ? wholeNum(v, 0, 50) : now.value > 0;
+  const ok = id === 'grid' ? true : id === 'rate' ? stepNum(v) > 0 : id === 'reserve' ? wholeNum(v, 0, 100) : now.value > 0;
+  const draft = id === 'grid' ? { grid: v } : id === 'rate' ? { rate: ok ? stepNum(v) : null } : id === 'reserve' ? { reserve: ok ? stepNum(v) : null }
+    : id === 'size' ? { size: ok ? now.value : null }
+    : { kw: ok ? now.value : null, count: ok && mode === 'rows' ? now.filled.reduce((t, r) => t + stepNum(r.c), 0) : null };
+  const drawn = JSON.stringify(draft);
+  useEffect(() => { onDraft(draft); }, [drawn]);
   const save = (e) => {
     e.preventDefault();
     if (!ok) return;
@@ -1017,41 +1029,115 @@ function StepForm({ id, cfg, busy, onSave, onSkip, reuse }) {
   const sym = moneySymbol ? moneySymbol() : 'R';
   return (
     <form className="fs-form" onSubmit={save} ref={box}>
-      {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} />}
+      {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} describedBy="setup-hint" />}
       {/* another of the owner's plants has a rate: one tap takes it; only the rate, battery figures differ per plant (SOLAR-963) */}
       {id === 'rate' && reuse && stepNum(v) !== reuse.rate && <button type="button" className="fs-add" onClick={() => setV(String(reuse.rate))}>
         Use {sym}{reuse.rate.toFixed(2)} from {reuse.name}</button>}
       {id === 'grid' && <Segmented block label={STEPS.grid.title} value={v} onChange={setV} options={YES_NO} />}
-      {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
+      {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} describedBy="setup-hint" />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
+      <p className="setup-hint" id="setup-hint">{STEPS[id].hint || STEPS[id].how}</p>
       <div className="fs-actions">
-        <button type="button" className="ghost-btn" onClick={onSkip} disabled={busy}>Skip</button>
-        <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>Save</BusyButton>
+        {onBack && <button type="button" className="ghost-btn" onClick={onBack} disabled={busy}>Back</button>}
+        <button type="button" className="ghost-btn setup-skip" onClick={onSkip} disabled={busy}>Skip</button>
+        <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>{last ? 'Finish' : 'Next'}</BusyButton>
       </div>
     </form>
   );
 }
 
-// The card, and the step it opens: beside the sidebar ('rail'), or a sheet from the bottom ('phone').
-// Back and the step bars move between steps, done ones too; Skip leaves one for later.
-// The card (SOLAR-962): a bar, "1 of 4" and the next step with what it shows; a tap on the
-// header opens the list of every step, done ones too. Each plant has its own card; finishing
-// one offers the next plant still to set up (SOLAR-963).
-function FirstSteps({ me, plantId, onSaved, onPlant, variant }) {
-  const [open, setOpen, ref] = usePopover();
-  const [skipped, setSkipped] = useState([]);
-  const [cur, setCur] = useState(null);      // the step open; null = the next one waiting
-  const [gone, setGone] = useState(false);   // Hide pressed, until prefs come back
+// The setup pop-up (SOLAR-963): a plant's questions one at a time over a picture of the home,
+// from a welcome to a tick. Opens by itself once per plant on its first reading (App), and from
+// the Finish setup card at a question. queue: the plants this run sets up, for "plant 1 of 2".
+// at: 'welcome', 'first' (the first question) or a question's id. Each answer is saved on Next,
+// like Settings; Skip leaves it for the card.
+function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }) {
+  const [at, setAt] = useState(start);
+  const [after, setAfter] = useState(null);   // moved on from this question: the next is read once the save is in
   const [busy, setBusy] = useState(false);
-  const [fold, setFold] = useState(true);   // folded to the next step: a small card
-  const [doneHere, setDoneHere] = useState(null);   // the plant just finished here, while another waits
-  useEffect(() => { setOpen(false); setSkipped([]); setCur(null); setGone(false); setDoneHere(null); }, [plantId]);
+  const [draft, setDraft] = useState({});
+  const shown = useRef(1);                    // battery modules drawn last time: added ones drop in
   const fs = firstSteps(me, plantId);
-  const own = (me?.plants || []).filter(p => !p.view);
-  // the owner's next plant with steps left and its card not hidden
-  const nextPlant = own.find(p => p.id !== plantId && (firstSteps(me, p.id)?.left.length > 0) && !stepMarks(me, p).hidden);
+  const plant = (me?.plants || []).find(p => p.id === plantId);
+  const ids = (fs?.steps || []).map(s => s.id).filter(x => !(x === 'rate' && draft.grid === false));
+  const order = Object.keys(STEPS);
+  const cur = after ? (ids.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (ids[0] || 'end') : at;
+  const asking = !!STEPS[cur];
+  const c = fs?.cfg || {};
+  const groups = listOf(c.panel_groups);
+  const pic = housePicture(asking ? cur : '', {
+    grid: usesGrid(c), rate: c.tariff_import > 0 ? c.tariff_import : null, size: c.battery_kwh > 0 ? c.battery_kwh : null,
+    reserve: cfgFields(c).reserve === '' ? null : c.battery_reserve_pct, kw: c.system_kwp > 0 ? c.system_kwp : null,
+    count: groups ? groups.reduce((t, g) => t + g.count, 0) : null, sym: moneySymbol(), ...draft }, shown.current);
+  useEffect(() => { shown.current = pic.mods; });
+  if (!fs || !plant) return null;
+  const name = plantLabel(plant);
+  const own = (me.plants || []).filter(p => !p.view);
+  const next = queue.slice(queue.indexOf(plantId) + 1).map(id => own.find(p => p.id === id)).find(p => p && firstSteps(me, p.id)?.left.length);
   const ratePlant = own.find(p => p.id !== plantId && p.config?.tariff_import > 0);
   const reuse = ratePlant ? { rate: ratePlant.config.tariff_import, name: plantLabel(ratePlant) } : null;
+  const of = queue.length > 1 ? 'Plant ' + (queue.indexOf(plantId) + 1) + ' of ' + queue.length : null;
+  const go = (id) => { setDraft({}); setAfter(null); setAt(id); };
+  const on = (id) => { setDraft({}); setAfter(id); };
+  const save = async (patch) => {
+    setBusy(true);
+    try {
+      // the reserve's Next confirms it for everyone on the plant (SOLAR-247)
+      await savePlantConfig(plantId, cur === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch);
+      await onSaved();
+      on(cur);
+    } catch (e) { toast('Couldn’t save. Try again.', { error: true }); }
+    finally { setBusy(false); }
+  };
+  const picture = <div dangerouslySetInnerHTML={{ __html: pic.svg }} />;
+  return (
+    <Dialog keep busy={busy} label={'Set up ' + name} onClose={onClose}>
+      <div className="setup">
+        {cur === 'welcome' ? (
+          <div className="setup-step setup-centre" key="welcome">
+            {of && <span className="setup-of">{of}</span>}
+            {picture}
+            <h2 className="setup-q">Set up {name}</h2>
+            <p className="setup-why">A few quick questions so your numbers are right. Skip any you don’t know.</p>
+            <div className="fs-actions"><button type="button" className="ghost-btn" onClick={onClose}>Later</button>
+              <button type="button" className="save-btn" onClick={() => go('first')}>Start</button></div>
+          </div>
+        ) : cur === 'end' ? (
+          <div className="setup-step setup-centre" key="end">
+            {of && <span className="setup-of">{of}</span>}
+            <svg className="setup-tick" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="38" /><path d="M26 43 L37 54 L59 31" /></svg>
+            <h2 className="setup-q">{name} is set up</h2>
+            <p className="setup-why">{next ? 'Next: ' + plantLabel(next) + '.' : 'You can change these in Plant settings.'}</p>
+            <div className="fs-actions">{next ? <>
+              <button type="button" className="ghost-btn" onClick={onClose}>Later</button>
+              <button type="button" className="save-btn" onClick={() => onNext(next.id)}>Set up {plantLabel(next)}</button></>
+              : <button type="button" className="save-btn" onClick={onClose}>Done</button>}</div>
+          </div>
+        ) : (
+          <div className="setup-step" key={cur}>
+            <span className="setup-of">{name}{of ? ' · ' + of.toLowerCase() : ''}</span>
+            <div className="fs-prog"><Meter pct={100 * (ids.indexOf(cur) + 1) / ids.length} color="var(--accent)" />
+              <span className="fs-n">Question {ids.indexOf(cur) + 1} of {ids.length}</span></div>
+            {picture}
+            <h2 className="setup-q">{STEPS[cur].q}</h2>
+            <p className="setup-why">{STEPS[cur].why}</p>
+            <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft}
+                      onBack={ids.indexOf(cur) > 0 ? () => go(ids[ids.indexOf(cur) - 1]) : null} last={cur === ids[ids.length - 1]} reuse={reuse} />
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+// The Finish setup card (SOLAR-170, SOLAR-962): a bar, "1 of 4" and the next question with
+// what it shows, in the sidebar (docked above the bottom bar on a phone). A tap on the header
+// unfolds every question, done ones too; a tap on one opens the setup pop-up there (onOpen).
+function FirstSteps({ me, plantId, onSaved, onOpen, variant }) {
+  const [gone, setGone] = useState(false);   // Hide pressed, until prefs come back
+  const [fold, setFold] = useState(true);   // folded to the next question: a small card
+  useEffect(() => { setGone(false); }, [plantId]);
+  const fs = firstSteps(me, plantId);
   // Every step done, here or in Settings: marked done, so it stays away. Both copies of the
   // card (sidebar and phone) see it; the ref keeps each to one write.
   const marked = useRef(null);
@@ -1059,88 +1145,21 @@ function FirstSteps({ me, plantId, onSaved, onPlant, variant }) {
   useEffect(() => {
     if (!finished || marked.current === plantId) return;
     marked.current = plantId;
-    if (nextPlant && onPlant) setDoneHere(plantId);
     saveFirstSteps(me, plantId, { done: true }).then(() => { window.track('first_steps_finished_done'); return onSaved(); }).catch(() => { marked.current = null; });
   }, [finished, plantId]);
-  if (doneHere === plantId && nextPlant) {
-    const name = plantLabel(own.find(p => p.id === plantId) || {});
-    return (
-      <div className={'fs-wrap fs-' + variant}>
-        <section className="fs-card" aria-label="Finish setup">
-          <div className="fs-top"><span className="fs-lbl">Finish setup</span>
-            <button type="button" className="fs-x" aria-label="Close" onClick={() => setDoneHere(null)}><Icon id="close" /></button></div>
-          <p className="fs-done">{name} is set up.</p>
-          <button type="button" className="fs-add" onClick={() => { setDoneHere(null); window.track('first_steps_next_plant_done'); onPlant(nextPlant.id); }}>Set up another plant</button>
-        </section>
-        {variant === 'rail' && <button type="button" className="fs-mini" aria-label={name + ' is set up. Set up another plant'}
-          onClick={() => { setDoneHere(null); window.track('first_steps_next_plant_done'); onPlant(nextPlant.id); }}><Icon id="tick" /></button>}
-      </div>
-    );
-  }
   if (!fs || !fs.left.length || fs.mine.hidden || gone) return null;
-  const ids = fs.steps.map(s => s.id);
-  // the next step waiting, after `after` where there is one, skipped ones last
-  const nextOf = (left, sk, after) => {
-    const waiting = left.filter(s => !sk.includes(s.id));
-    const pool = waiting.length ? waiting : left;
-    const later = after ? pool.filter(s => ids.indexOf(s.id) > ids.indexOf(after)) : [];
-    return (later[0] || pool[0])?.id;
-  };
-  const nextId = nextOf(fs.left, skipped);
-  const stepId = cur && ids.includes(cur) ? cur : nextId;
-  const at = ids.indexOf(stepId);
-  const n = ids.length, done = n - fs.left.length;
+  const n = fs.steps.length, done = n - fs.left.length;
   const count = done + ' of ' + n;
-  const S = STEPS[stepId];
-  const go = (id) => setCur(id);
+  const nextId = fs.left[0].id;
   const hide = () => {
-    setGone(true); setOpen(false);
+    setGone(true);
     // A failed hide brings the card back, and the red toast says so (SOLAR-166)
     saveFirstSteps(me, plantId, { hidden: true }).then(() => { window.track('first_steps_hidden_done'); return onSaved(); })
       .catch(() => { setGone(false); toast('Couldn’t hide First steps. Try again.', { error: true }); });
   };
-  // Skip leaves the step for later; past the last one it comes round again.
-  const skip = () => {
-    const sk = skipped.includes(stepId) ? skipped : [...skipped, stepId];
-    const sk2 = fs.left.every(x => sk.includes(x.id)) ? [stepId] : sk;
-    const next = nextOf(fs.left, sk2, stepId);
-    setSkipped(sk2);
-    if (!next || next === stepId) setOpen(false); else setCur(next);
-  };
-  const save = async (patch) => {
-    setBusy(true);
-    try {
-      // Save on the reserve confirms it for everyone on the plant (SOLAR-247)
-      await savePlantConfig(plantId, stepId === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch);
-      await onSaved();
-      const left = fs.left.filter(s => s.id !== stepId);
-      if (!left.length) setOpen(false); else setCur(nextOf(left, skipped, stepId));
-    } catch (e) { toast('Couldn’t save. Try again.', { error: true }); }
-    finally { setBusy(false); }
-  };
-  const toggle = () => { if (!open) setCur(null); setOpen(o => !o); };
-  const pick = (id) => { if (open && id === stepId) setOpen(false); else { setCur(id); setOpen(true); } };
-  const panel = (
-    <div className="fs-panel" role={variant === 'phone' ? undefined : 'dialog'} aria-label={S.title}>
-      <div className="fs-top">
-        {at > 0 && <button type="button" className="fs-back" onClick={() => go(ids[at - 1])}><Icon id="back" />Back</button>}
-        <span className="fs-lbl">Step {at + 1} of {n}</span>
-        {variant !== 'phone' && <button type="button" className="fs-x" aria-label="Close" onClick={() => setOpen(false)}><Icon id="close" /></button>}
-      </div>
-      <div className="fs-bars">
-        {fs.steps.map((s, i) => (
-          <button key={s.id} type="button" className={(s.done ? 'on' : '') + (s.id === stepId ? ' cur' : '')}
-                  aria-label={'Step ' + (i + 1) + ', ' + STEPS[s.id].title} aria-current={s.id === stepId ? 'step' : undefined} onClick={() => go(s.id)}><i /></button>
-        ))}
-      </div>
-      <h2 className="fs-title">{S.title}</h2>
-      <p className="fs-how">{S.how}</p>
-      <StepForm key={stepId} id={stepId} cfg={fs.cfg} busy={busy} onSave={save} onSkip={skip} reuse={reuse} />
-    </div>
-  );
   return (
-    <div className={'fs-wrap fs-' + variant} ref={ref}>
-      <section className={'fs-card' + (open ? ' open' : '')} aria-label="Finish setup">
+    <div className={'fs-wrap fs-' + variant}>
+      <section className="fs-card" aria-label="Finish setup">
         <div className="fs-top">
           <button type="button" className="fs-fold" aria-expanded={!fold} onClick={() => setFold(f => !f)}>
             <span className="fs-lbl">Finish setup</span><Icon id="chevron" /></button>
@@ -1148,12 +1167,11 @@ function FirstSteps({ me, plantId, onSaved, onPlant, variant }) {
         <div className="fs-prog"><Meter pct={100 * done / n} color="var(--accent)" /><span className="fs-n mono">{count}</span></div>
         <ul className="fs-list">
           {fs.steps.map(s => {
-            const here = open ? s.id === stepId : s.id === nextId;
+            const here = s.id === nextId;
             if (fold && !here) return null;
             return (
               <li key={s.id}>
-                <button type="button" className={'fs-item' + (s.done ? ' done' : '') + (here ? ' cur' : '')}
-                        aria-expanded={open && s.id === stepId} onClick={() => pick(s.id)}>
+                <button type="button" className={'fs-item' + (s.done ? ' done' : '') + (here ? ' cur' : '')} onClick={() => onOpen(s.id)}>
                   <span className="fs-tick">{s.done && <Icon id="tick" />}</span>
                   <span className="fs-name"><span>{STEPS[s.id].title}</span><small className="fs-why">{STEPS[s.id].why}</small></span>
                   <Icon id="next" />
@@ -1163,16 +1181,13 @@ function FirstSteps({ me, plantId, onSaved, onPlant, variant }) {
           })}
         </ul>
       </section>
-      {/* the tablet's narrow sidebar: a ring and the count, opening the same step */}
+      {/* the tablet's narrow sidebar: a ring and the count, opening the next question */}
       {variant === 'rail' && (
-        <button type="button" className="fs-mini" aria-expanded={open} aria-label={'Finish setup, ' + count + ' done'} onClick={toggle}>
+        <button type="button" className="fs-mini" aria-label={'Finish setup, ' + count + ' done'} onClick={() => onOpen(nextId)}>
           <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" className="track" /><circle cx="9" cy="9" r="7" className="fill" strokeDasharray={(44 * done / n) + ' 44'} transform="rotate(-90 9 9)" /></svg>
           <span className="mono">{count}</span>
         </button>
       )}
-      {open && (variant === 'phone'
-        ? <Dialog keep label={S.title} onClose={() => setOpen(false)}>{panel}</Dialog>
-        : <div className="fs-pop">{panel}</div>)}
     </div>
   );
 }
@@ -1929,7 +1944,29 @@ function App({ links }) {
     : <pages.SettingsArea key="settings" page={tab} onPage={(p, section) => (section ? openSettings(section) : go(p))}
         me={me} plantId={plantId} onPlantConfigSaved={reloadPlantConfig} links={links}
         flash={flashSection} onFlashed={() => setFlashSection(null)} />;
-  const steps = me && ((v) => <FirstSteps key={plantId} me={me} plantId={plantId} onSaved={reloadPlantConfig} onPlant={switchPlant} variant={v} />);
+  // The setup pop-up (SOLAR-963): { plant, at, queue }. It opens by itself once per own plant with
+  // questions left, on the plant's first reading; asked marks it so, on every device.
+  const [setup, setSetup] = useState(null);
+  const openSetup = (at, how) => {
+    const left = (me?.plants || []).filter(p => !p.view && p.id !== plantId && firstSteps(me, p.id)?.left.length && !stepMarks(me, p).hidden);
+    window.track('setup_opened_done', { how });
+    setSetup({ plant: plantId, at, queue: [plantId, ...left.map(p => p.id)] });
+  };
+  const asked = useRef(new Set());
+  const firstRead = readingLive && store.get().plant === plantId;
+  useEffect(() => {
+    const plant = (me?.plants || []).find(p => p.id === plantId);
+    if (!firstRead || setup || !plant || plant.view || asked.current.has(plantId)) return;
+    const mine = stepMarks(me, plant);
+    if (mine.asked || mine.hidden || !firstSteps(me, plantId)?.left.length) return;
+    asked.current.add(plantId);
+    openSetup('welcome', 'auto');
+    saveFirstSteps(me, plantId, { asked: true }).then(loadMe).catch(() => {});
+  }, [firstRead, plantId, me]); // eslint-disable-line react-hooks/exhaustive-deps
+  const steps = me && ((v) => <FirstSteps key={plantId} me={me} plantId={plantId} onSaved={reloadPlantConfig} onOpen={(at) => openSetup(at, 'card')} variant={v} />);
+  const setupDialog = setup && me && <SetupDialog key={setup.plant} me={me} plantId={setup.plant} at={setup.at} queue={setup.queue}
+    onClose={() => setSetup(null)} onSaved={reloadPlantConfig}
+    onNext={(id) => { asked.current.add(id); setSetup(s => ({ ...s, plant: id, at: 'first' })); switchPlant(id); }} />;
 
   // ---- not-yet-loaded gate ----
   //
@@ -1957,6 +1994,7 @@ function App({ links }) {
         {dataPage && !snap && <pages.TabSkeleton tab={tab} plant={plantId} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
         {Page && <Page snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
       </div>
+      {setupDialog}
     </Frame>
   );
 }
