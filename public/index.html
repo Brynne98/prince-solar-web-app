@@ -1952,7 +1952,6 @@
   .fs-item .fs-name { flex: 0 1 auto; } .fs-item > .ico { margin-left: auto; }
   /* what each step shows, under its name (SOLAR-962); not struck when done */
   .fs-item { padding-block: var(--sp-2xs); }
-  .fs-why { display: block; margin-top: var(--sp-3xs); font-size: var(--fs-xs); font-weight: 400; line-height: 1.35; color: var(--muted); }
   .fs-prog { display: flex; align-items: center; gap: var(--sp-sm); } .fs-prog > :first-child { flex: 1; } .fs-prog .fs-n { margin-left: 0; white-space: nowrap; } .fs-prog .meter { margin-top: 0; }
   .fs-fold .ico { margin-left: auto; }
   .fs-done { margin: 0; font-size: var(--fs-md); font-weight: 500; }
@@ -2034,7 +2033,9 @@
   .setup-step > .fs-form { flex: 1; }
   .setup .setup-step:not(.setup-centre) .fs-actions { margin-top: auto; }
   @keyframes setup-in { from { opacity: 0; transform: translateX(var(--sp-lg)); } }
-  .setup-centre { text-align: center; justify-content: center; } .setup-centre .fs-actions { justify-content: center; }
+  .setup-centre { text-align: center; }
+  .setup-step.end { justify-content: center; }
+  .setup-ghost { visibility: hidden; } .setup-centre .fs-actions { justify-content: center; }
   .setup-of { min-height: 28px; display: flex; align-items: center; padding-right: var(--sp-3xl); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
   .setup-centre .setup-of { justify-content: center; padding-left: var(--sp-3xl); }
   .setup-q { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }

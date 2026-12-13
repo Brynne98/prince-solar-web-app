@@ -855,7 +855,7 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
 // it counts once confirmed here or changed; the confirmation is on the plant too
 // (battery_reserve_confirmed, SOLAR-247). Hidden is the user's, kept in prefs per plant,
 // so it follows the user to every device; no step means no card.
-// why: the card's line under each step, what the value shows (SOLAR-962, words signed 13 Dec)
+// why: the line under each question in the pop-up, what the value shows (SOLAR-962, words signed 13 Dec)
 // q, hint: the setup pop-up's question and the line under its box (SOLAR-963); order: the pop-up's
 const STEPS = {
   grid: { title: 'Connected to the grid', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.', why: 'Tells a power cut apart from off-grid.' },
@@ -1111,7 +1111,9 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
       <div className="setup" ref={root}>
         {cur === 'welcome' ? (
           <div className="setup-step setup-centre" key="welcome">
-            {of && <span className="setup-of">{of}</span>}
+            {/* the same rows above the picture as a question has, unseen, so the house stays put (Brynne, 13 Dec) */}
+            <span className="setup-of">{of}</span>
+            <div className="fs-prog setup-ghost" aria-hidden="true"><Meter pct={0} color="var(--accent)" /><span className="fs-n">Question</span></div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>Set up {name}</h2>
             <p className="setup-why">A few quick questions so your numbers are right. Skip any you don’t know.</p>
@@ -1119,7 +1121,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
               <button type="button" className="save-btn" onClick={() => go('first')}>Start</button></div>
           </div>
         ) : cur === 'end' ? (
-          <div className="setup-step setup-centre" key="end">
+          <div className="setup-step setup-centre end" key="end">
             {of && <span className="setup-of">{of}</span>}
             <svg className="setup-tick" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="38" /><path d="M26 43 L37 54 L59 31" /></svg>
             {/* skipped questions stay on the Finish setup card: the end says how many, not "set up" */}
@@ -1191,7 +1193,8 @@ function FirstSteps({ me, plantId, onSaved, onOpen, variant }) {
               <li key={s.id}>
                 <button type="button" className={'fs-item' + (s.done ? ' done' : '') + (here ? ' cur' : '')} onClick={() => onOpen(s.id)}>
                   <span className="fs-tick">{s.done && <Icon id="tick" />}</span>
-                  <span className="fs-name"><span>{STEPS[s.id].title}</span><small className="fs-why">{STEPS[s.id].why}</small></span>
+                  {/* the why line is the pop-up's, under its question: said once (Brynne: the card didn't fit, 13 Dec) */}
+                  <span className="fs-name"><span>{STEPS[s.id].title}</span></span>
                   <Icon id="next" />
                 </button>
               </li>
