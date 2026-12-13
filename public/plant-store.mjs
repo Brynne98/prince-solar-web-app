@@ -169,7 +169,7 @@ export function createPlantStore(io, clock) {
     let early = false;
     if (liveAsk && !s.snap) liveAsk.then(r => {
       if (!r.v || my !== gen || s.snap) return;
-      early = true; io.saved(r.v);
+      early = true; io.saved(r.v); clock.release?.();
       set({ snap: r.v, err: null, ...dayPatch(r.v), ...(w.rk ? { rk: s.rk + 1 } : {}) });
       checkDay();
     });
@@ -197,8 +197,8 @@ export function createPlantStore(io, clock) {
     if (notifs?.v) patch.notifs = notifs.v;
     if (states?.v) patch.states = { at: io.now(), ...Object.fromEntries(states.v.map(r => [r.id, r])) };
     if (w.rk && !early) patch.rk = s.rk + 1;
-    // the wake's answer (or its failure) is in: the screens' time moves on with this commit
-    if (w.wake) clock.release?.();
+    // the wake's answer (or its failure), or any new reading, is in: the screens' time moves on with this commit
+    if (w.wake || live?.v) clock.release?.();
     set(patch);
     if (live?.v) {
       // Just past the plant's midnight the minute's reading can land after this ask, which then

@@ -45,10 +45,10 @@ const readAgo = (t, now = shownNow(), tz = plantNow.tz) => {
     : plantTime(new Date(t), tz, { day: 'numeric', month: 'short' }) + ', ') + time;
 };
 function useNow(ms) {
-  const [, tick] = useState(0);
+  const [n, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), ms); return () => clearInterval(t); }, [ms]);
   const lag = pageClock.lag(); // held after coming back: draw again when the hold ends
-  useEffect(() => { if (!lag) return; const t = setTimeout(() => tick(n => n + 1), WAKE_HOLD_MS); return () => clearTimeout(t); }, [lag]);
+  useEffect(() => { if (!lag) return; const t = setTimeout(() => tick(k => k + 1), WAKE_HOLD_MS); return () => clearTimeout(t); }, [lag, n]);
   return shownNow(); // read at each draw: the first is before the server's time is known (SOLAR-769)
 }
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
