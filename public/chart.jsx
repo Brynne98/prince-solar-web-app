@@ -89,7 +89,7 @@ export function useGlide(target, key) {
     if (target.every((v, i) => v === from[i])) return;
     const t0 = performance.now();
     let raf = requestAnimationFrame(function step(t) {
-      const k = Math.min(1, (t - t0) / dur), e = 1 - (1 - k) ** 3;
+      const k = Math.max(0, Math.min(1, (t - t0) / dur)), e = 1 - (1 - k) ** 3;
       now.current = from.map((v, i) => v + (target[i] - v) * e);
       setShown(now.current);
       if (k < 1) raf = requestAnimationFrame(step);
