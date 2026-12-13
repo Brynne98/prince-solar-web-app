@@ -77,7 +77,7 @@ export function niceScale(min, max, targetTicks) {
 /** Numbers that glide to their new values over --dur-slow when a new reading moves them, so a
  *  graph's scale or a bar moves rather than jumps (SOLAR-960). A new `key` (another day or plant,
  *  the first data) takes the new values at once, as does reduce-motion (--dur-slow is 0 then). */
-const glideMs = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-slow')) || 0;
+const glideMs = () => typeof getComputedStyle !== 'function' ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-slow')) || 0;
 export function useGlide(target, key) {
   const [shown, setShown] = React.useState(target);
   const now = React.useRef(target), was = React.useRef(key);
