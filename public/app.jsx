@@ -87,12 +87,13 @@ function plantStatus(snap, now = serverClock.now()) {
   const tz = st.tz || plantNow.tz;
   const age = (t) => fmtAgo(t, now, tz).replace(' ago', '');
   // per-inverter reading times (seconds) are in the plant state; snap.inverters is Equipment's
+  const shown = (failed || st.reason === 'our_side') && last ? readAgo(last.getTime(), now, tz) : '—';
   const quiet = Object.values(st.inverters || {}).filter(i => i && i.state === 'not_reporting' && i.readAt);
   const detail = cut ? null
     : waiting ? 'First reading in about a minute'
     : none || st.reason === 'plant_gone' || code === 'paused' ? null
-    // our side failing says what is on screen, as a failed ask does
-    : failed || st.reason === 'our_side' ? 'Showing ' + fmtTime(last, tz)
+    // our side failing says what is on screen, as a failed ask does; an older day keeps its date
+    : failed || st.reason === 'our_side' ? (shown === '—' ? null : 'Showing ' + shown)
     : code === 'offline' && !reason ? 'Last reading ' + readAgo(last.getTime(), now, tz)
     : code === 'delayed' && !reason && d.notReporting > 0 && d.total > 1
       ? d.notReporting + ' of ' + d.total + ' inverters' + (quiet.length ? ', ' + age(new Date(Math.min(...quiet.map(i => i.readAt)) * 1000)) : '')
@@ -108,6 +109,8 @@ function plantStatus(snap, now = serverClock.now()) {
     word: failed ? 'Couldn’t refresh' : reason || STATUS_WORD[code] || STATUS_WORD.no_reading,
     named: false,
     detail,
+    // the time behind "Showing", for a list that shows no readings (Settings > Plants)
+    shown: shown === '—' ? null : shown,
   };
 }
 
@@ -273,14 +276,16 @@ export function StatusPill({ id, quiet, skip }) {
   const loading = p != null && (s.status === 'live' || s.status === 'loading');
   if (quiet && !loading) {
     if (s.word === STATUS_WORD.live) return null;
-    return <span className={'pm-state pm-quiet status-' + s.tone}>{s.word}{s.detail && <small>{s.detail}</small>}</span>;
+    // a list row shows no readings: "Last reading", not "Showing"
+    const more = s.shown ? 'Last reading ' + s.shown : s.detail;
+    return <span className={'pm-state pm-quiet status-' + s.tone}>{s.word}{more && <small>{more}</small>}</span>;
   }
   return (
     // a stopped login reads red here too: another plant's is seen only in this menu (SOLAR-899)
     <span className={'pm-state status-' + (loading ? 'loading' : s.tone)}>
       {loading ? <><span className="sync-arc" aria-hidden="true" />Loading history<span className="mono pm-pct">{Math.round(100 * p)}%</span></> : s.word}
       {/* the last reading's time only when it is old (SOLAR-558) */}
-      {s.status === 'delayed' && s.old && s.last && <span className="mono pm-pct">{fmtTime(s.last, a.tz || (mine ? plantNow.tz : null))}</span>}
+      {s.status === 'delayed' && s.tone === 'delayed' && s.old && s.last && <span className="mono pm-pct">{fmtTime(s.last, a.tz || (mine ? plantNow.tz : null))}</span>}
     </span>
   );
 }

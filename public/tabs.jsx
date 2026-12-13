@@ -2647,7 +2647,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
     return (
       <PlantLine key={p.plant_id} name={<><Icon id="panel" />{name}</>}>
         {/* gone from SunSynk: the owner removed the share (SOLAR-310), or the login no longer lists it */}
-        {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : 'Not in SunSynk'}</span>
+        {p.share_gone ? <span className="pm-state status-offline">{shared ? 'Share removed' : REASON_WORD({ reason: 'plant_gone', brand: brandOf([p]) || brandOf(allPlants) })}</span>
           : kept ? <span className={'pm-state' + (ps.purged ? '' : ' status-delayed')}>{kept}</span>
           : tag ? <span className="pm-state">{tag}</span>
           /* a login that stopped says so once, on its own line above */
