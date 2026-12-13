@@ -3545,7 +3545,7 @@ const TOUR_STOPS = [
   { id: 'overview', sel: ['.overview-section'], title: 'Overview', text: 'Today’s totals. Tap Week or Month to compare.' },
   { id: 'flow', sel: ['.flow-card'], title: 'Power flow', text: 'Where your power comes from and goes, right now.' },
   { id: 'pages', sel: ['.phonebar', '.rail .nav > button'], title: 'Explore your system', text: 'Solar, Home and Grid show each part in detail.' },
-  { id: 'plants', sel: ['.head .plant-btn'], title: 'Your plants', text: 'Switch between your plants here.' },
+  { id: 'plants', sel: ['.head button.plant-btn'], title: 'Your plants', text: 'Switch between your plants here.' },
   { id: 'setup', sel: ['.fs-phone .fs-card', '.fs-rail .fs-card', '.fs-rail .fs-mini'], title: 'Finish setup' },
 ];
 // the box round every shown element of the first selector that has one
@@ -3607,7 +3607,8 @@ function WelcomeTour({ plantName, hasBatt, onEnd }) {
   const pad = 8, gap = 12;
   const below = box && box.top + box.height + gap + tipH < innerHeight - pad;
   const above = box && box.top - gap - tipH > pad;
-  const top = !box ? innerHeight / 2 : below ? box.top + box.height + gap : above ? box.top - gap - tipH : innerHeight - tipH - pad;
+  const want = !box ? innerHeight / 2 : below ? box.top + box.height + gap : above ? box.top - gap - tipH : innerHeight - tipH - pad;
+  const top = Math.max(pad, Math.min(want, innerHeight - tipH - pad));   // never off screen, mid-scroll too
   const left = !box || innerWidth < 600 ? pad : Math.min(Math.max(pad, box.left), Math.max(pad, innerWidth - 320 - pad));
   return (
     <dialog ref={ref} className="tour" aria-label={stop.title} onCancel={(e) => { e.preventDefault(); onEnd(false, at + 1); }}>

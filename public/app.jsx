@@ -846,7 +846,7 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
   );
 }
 
-// The welcome tour opens unasked only for accounts whose first plant came after it shipped (SOLAR-963)
+// The welcome tour opens unasked only for accounts made after it shipped (SOLAR-963)
 const TOUR_FROM = Date.parse('2026-12-13T16:00:00Z');
 
 // First steps (SOLAR-170): a new plant's rate, grid and battery, one at a time, from a
@@ -1414,7 +1414,7 @@ function useUser() {
       const email = u.email || '';
       const name = u.user_metadata?.full_name || u.user_metadata?.name || email.split('@')[0];
       const initials = name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
-      setUser({ name, initials, email });
+      setUser({ name, initials, email, since: Date.parse(u.created_at) || 0 });
     }).catch(() => {});
   }, []);
   return user;
@@ -1923,24 +1923,26 @@ function App({ links }) {
                          onSettings={() => openSettings('notifications')} />;
   // a dead login is said in red once, at the top with its Reconnect: no account dot too (SOLAR-899)
   // ---- welcome tour (SOLAR-963) ----
-  // Once per account: the first time Live has a reading after the account's first plant, which
-  // must be linked since the tour shipped (accounts from before never see it unasked). Not over
-  // a pop-up or an open setup step; the next update tries again. The account menu opens it again.
+  // Once per account: the first time Live has a reading with a plant, for accounts made since the
+  // tour shipped (older accounts never see it unasked). Not over a pop-up, sheet, menu or open
+  // setup step; the next update tries again. The account menu opens it again.
   const ownPlants = (me?.plants || []).filter(p => !p.view);
-  const firstLinked = ownPlants.length ? Math.min(...ownPlants.map(p => Date.parse(p.linkedAt) || 0)) : 0;
   const [tourAsk, setTourAsk] = useState(false);
   const [tourOn, setTourOn] = useState(false);
-  const tourSeen = useRef(false);
-  const tourDue = !!me && !me.prefs?.tour && !tourSeen.current && firstLinked >= TOUR_FROM;
+  const tourMark = useRef(null);   // this visit's own mark, before api_me has it
+  const tourDone = me?.prefs?.tour || tourMark.current;
+  const tourDue = !!me && !tourDone && ownPlants.length > 0 && (user?.since || 0) >= TOUR_FROM;
   useEffect(() => {
     if (tourOn || !(tourAsk || tourDue) || tab !== 'live' || !snap || plantStatus(snap).none || !pages.WelcomeTour) return;
-    if (document.querySelector('dialog[open], .fs-pop')) return;
+    if (document.querySelector('dialog[open], .fs-pop, .sheet, .menu')) return;
     setTourAsk(false); setTourOn(true);
   });
   const endTour = (finished, stop) => {
-    setTourOn(false); tourSeen.current = true;
-    window.track('welcome_tour_done', { finished, stop, again: !!me?.prefs?.tour });
-    if (!me?.prefs?.tour) savePrefs({ tour: finished ? 'done' : 'skipped' }).catch(() => {});
+    setTourOn(false);
+    window.track('welcome_tour_done', { finished, stop, again: !!tourDone });
+    if (!tourDone) { tourMark.current = finished ? 'done' : 'skipped'; savePrefs({ tour: tourMark.current }).catch(() => {}); }
+    // the menu row that opened a replay is gone: focus back on the account button shown
+    setTimeout(() => /** @type {HTMLElement[]} */ ([...document.querySelectorAll('.acct-btn')]).find(b => b.offsetParent)?.focus({ preventScroll: true }));
   };
   const tourPlant = ownPlants.find(p => p.id === plantId);
   const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, false), onSettings: () => go('prefs'), active: isSettings(tab),
@@ -1958,7 +1960,7 @@ function App({ links }) {
     : <pages.SettingsArea key="settings" page={tab} onPage={(p, section) => (section ? openSettings(section) : go(p))}
         me={me} plantId={plantId} onPlantConfigSaved={reloadPlantConfig} links={links}
         flash={flashSection} onFlashed={() => setFlashSection(null)} />;
-  const steps = me && ((v) => <FirstSteps me={me} plantId={plantId} onSaved={reloadPlantConfig} onPlant={switchPlant} variant={v} />);
+  const steps = me && ((v) => <FirstSteps key={plantId} me={me} plantId={plantId} onSaved={reloadPlantConfig} onPlant={switchPlant} variant={v} />);
 
   // ---- not-yet-loaded gate ----
   //
