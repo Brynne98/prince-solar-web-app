@@ -105,17 +105,18 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "event-battery-hot": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 3 })],
   "event-battery-hot-first": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45, hotDays: 1 })],
   "event-battery-low": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "battery_low", at: "18:42", chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" })],
-  "event-banks-drift": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "bank_drift", banks: [{ name: "Inverter 2508290475", chargePct: 72 }, { name: "Inverter 2508290476", chargePct: 60 }] })],
-  "event-string-dead": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_dead", string: "String 3", inverter: "Inverter 2508290476", since: "11:40" })],
-  "event-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 2508290475", last: "08:15" }] })],
+  "event-banks-drift": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "bank_drift", banks: [{ name: "Inverter 1 (2508290475)", chargePct: 72 }, { name: "Inverter 2 (2508290476)", chargePct: 60 }] })],
+  "event-string-dead": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_dead", string: "String 3", inverter: "Inverter 2 (2508290476)", since: "11:40" })],
+  "event-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 1 (2508290475)", last: "08:15" }] })],
   "event-inverter-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_back", since: "08:15", at: "10:02", lasted: "1h 47m" })],
   "event-relink": [FROM_ALERTS, loginEvent({ kind: "needs_relink", plants: [PLANT, "Cabin"], at: "17:40" }, PLANT_ID, BRAND)],
   "event-share-down": [FROM_ALERTS, loginEvent({ kind: "share_down", plants: [PLANT, "Cabin"], at: "17:40" }, PLANT_ID, BRAND)],
   "event-plant-off-login": [FROM_ALERTS, loginEvent({ kind: "plant_off_login", plants: ["Beach house"], login: "you@example.com" }, PLANT_ID, BRAND)],
   "event-share-back": [FROM_ALERTS, loginEvent({ kind: "share_back", plants: [PLANT, "Cabin"], since: "17:40", at: "18:05", lasted: "25 min" }, PLANT_ID, BRAND)],
   "event-relinked": [FROM_ALERTS, loginEvent({ kind: "relinked", plants: [PLANT, "Cabin"], since: "17:40", at: "19:45", lasted: "2h 5m" }, PLANT_ID, BRAND)],
-  "event-string-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_back", string: "String 3", inverter: "Inverter 2508290476", since: "11:40", at: "14:05", lasted: "2h 25m" })],
-  "event-one-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverter: "Inverter 2508290476", inverters: [{ name: "Inverter 2508290475", last: null }, { name: "Inverter 2508290476", last: "08:15" }] })],
+  "event-string-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_back", string: "String 3", inverter: "Inverter 2 (2508290476)", since: "11:40", at: "14:05", lasted: "2h 25m" })],
+  "event-plant-silent-3": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 1 (2508290475)", last: "08:15" }, { name: "Inverter 2 (2508290476)", last: "08:14" }, { name: "Inverter 3 (2508290477)", last: "08:10" }] })],
+  "event-one-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverter: "Inverter 2 (2508290476)", inverters: [{ name: "Inverter 1 (2508290475)", last: null }, { name: "Inverter 2 (2508290476)", last: "08:15" }] })],
 };
 
 const args = process.argv.slice(2);

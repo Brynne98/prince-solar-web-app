@@ -1099,141 +1099,113 @@ export type AlertEvent = PlantEvent | LoginEvent | BrandEvent;
 
 /** The app's page names, as buttons say them: "Open Grid". */
 export const pageNames = { live: "Live", solar: "Solar", grid: "Grid", inverters: "Equipment" } as const;
-/** An alert email's parts, in plain text: email.ts lays them out. A row's third field "batt"
+/** An alert email's parts, in plain text: email.ts lays them out; a lead's **x** is bold. A row's third field "batt"
  *  paints its value in the battery colour. A button opens a page for the alert's plant, or
  *  the brand logins. footer: the line about the alert's switch; null: none. */
 export type AlertPart =
-  | { lead: string } | { note: string } | { heading: string }
-  | { box: { hero?: { label: string; value: string; tone?: "bad" | "warn"; sub?: string };
-      rows?: [label: string, value: string, tone?: "batt"][]; steps?: [when: string, what: string][] } }
+  | { lead: string } | { heading: string }
+  | { box: { rows: [label: string, value: string, tone?: "batt"][] } }
   | { button: { label: string; page: keyof typeof pageNames | "logins" | "reconnect" } };
 export type AlertMail = { subject: string; title: string; parts: AlertPart[]; footer: string | null };
 
 const openPage = (page: "live" | "grid" | "inverters"): AlertPart => ({ button: { label: `Open ${pageNames[page]}`, page } });
-const GAP = "We're getting what we can of the missed readings.";
+const GAP = "We'll add back missed readings where we can.";
 // up to 3 names, then a count, as the app's billing banner
 const andList = (a: string[]) => names(a.length > 3 ? [...a.slice(0, 3), `${a.length - 3} more`] : a);
 
-// Each alert shows its facts in the one box (SOLAR-415): the big number is what's wrong now
-// (red or amber), or how long it lasted (white) once it's back. Rows only for other numbers.
-// A sentence only where the box can't say it. Never a guessed cause, and never a promise to
-// fill missed readings: we get what we can.
+// Style 4 (SOLAR-975): a sentence says what happened, its time or length in bold (**x**, email.ts
+// sets it in <b>); a box only to compare inverters or batteries. Never a guessed cause.
 /** The email for one alert or login event. plant: the plant's name; brand: its brand's (plants.brand_name). */
 export function alertMail(e: AlertEvent, plant: string, brand: string, on = "today"): AlertMail {
-  const span = (from: string, to: string) => `${from} to ${to} ${on}`;
-  const invRow = (inv?: string): [string, string][] => inv ? [["Inverter", inv.replace(/^Inverter /, "")]] : [];
+  // Style 4 (Brynne + Astra, 14 Dec; SOLAR-975): one paragraph
+  // says what happened, then what follows from it; the time or length in bold (`**x**`). A box only
+  // for facts worth comparing (several inverters or batteries). Past tense for what was. No "the
+  // rest is fine" lines and no "we'll email you when" lines. An inverter is "Inverter 2 (2508290476)":
+  // email.ts sets the serial in regular weight in titles and box rows.
+  const b = (s: string) => `**${s}**`;
+  const range = (from: string, to: string) => `(${from} to ${to} ${on})`;
+  const strOn = (s: string, inv?: string) => inv ? `${s} on ${inv}` : s;
+  const batt = (p?: number | null) => p != null ? ` Your battery was at ${p}%.` : "";
   const footer = (what: string) => `You get ${what} alerts for ${plant}. Turn them off in notification settings.`;
   const alert = (title: string, page: "live" | "grid" | "inverters", what: string, parts: AlertPart[]): AlertMail =>
     ({ subject: title, title, parts: [...parts, openPage(page)], footer: footer(what) });
   switch (e.kind) {
     case "grid_down":
-      return alert(`Grid down at ${plant}`, "grid", "grid", [{ box: {
-        hero: { label: "Grid", value: "Off", tone: "bad", sub: e.from ? `went off between ${e.from} and ${e.at} ${on}` : `since ${e.at} ${on}` },
-        rows: e.chargePct != null ? [["Battery", `${e.chargePct}%`, "batt"]] : [] } }]);
+      // 3.2: a cut inside missing readings gives the window only; no "while readings were missing"
+      return alert(`Grid down at ${plant}`, "grid", "grid", [{ lead: (e.from
+        ? `The grid went off between ${b(e.from)} and ${b(e.at)} ${on}.`
+        : `The grid went off at ${b(e.at)} ${on}.`) + batt(e.chargePct) }]);
     case "grid_back":
-      return alert(`Grid back at ${plant}`, "grid", "grid", [{ box: {
-        hero: { label: "Grid was off for", value: e.lasted ?? "a while", sub: span(e.since, e.at) },
-        rows: e.chargePct != null ? [["Battery", `${e.chargePct}%`, "batt"]] : [] } }]);
+      return alert(`Grid back at ${plant}`, "grid", "grid", [{ lead: `The grid was off for ${b(e.lasted ?? "a while")} ${range(e.since, e.at)}.` + batt(e.chargePct) }]);
     case "batt_hot":
-      return alert(`Battery hot at ${plant}`, "inverters", "battery", [{ box: {
-        hero: { label: "Battery", value: `${e.tempC}°C`, tone: "bad", sub: `at ${e.at} ${on}` },
-        rows: (e.hotDays ?? 1) > 1 && e.limitC != null ? [[`Over ${e.limitC}°C`, `${e.hotDays} of the last 30 days`]] : [] } }]);
+      return alert(`Battery hot at ${plant}`, "inverters", "battery", [{ lead: `Your battery reached ${b(`${e.tempC}°C`)} at ${e.at} ${on}.` +
+        ((e.hotDays ?? 1) > 1 && e.limitC != null ? ` It went over ${e.limitC}°C on ${e.hotDays} of the last 30 days.` : "") }]);
     case "bank_drift": {
-      const pcts = e.banks.map((b) => b.chargePct);
-      return alert(`Battery levels differ at ${plant}`, "inverters", "battery", [{ box: {
-        hero: { label: "Gap", value: `${Math.max(...pcts) - Math.min(...pcts)}%`, tone: "warn", sub: "for over an hour" },
-        rows: e.banks.map((b) => [b.name, `${b.chargePct}%`, "batt"] as [string, string, "batt"]) } }]);
+      const pcts = e.banks.map((x) => x.chargePct);
+      return alert(`Battery levels differ at ${plant}`, "inverters", "battery", [
+        { lead: `Your batteries have been ${b(`${Math.max(...pcts) - Math.min(...pcts)}%`)} apart for over an hour.` },
+        { box: { rows: e.banks.map((x) => [x.name, `${x.chargePct}%`, "batt"] as [string, string, "batt"]) } }]);
     }
     case "battery_low":
-      // its own row in Notifications, not the Battery switch (SOLAR-957)
-      return alert(`Battery at ${e.chargePct}% at ${plant}`, "live", "low battery", [
-        { lead: `Your battery dropped below ${e.levelPct}% at ${e.at} ${on}.` +
-            (e.left ? ` About ${e.left} left before it reaches the ${e.reservePct ?? 20}% reserve.` : "") },
-        { box: { hero: { label: "Battery", value: `${e.chargePct}%`, tone: "warn" } } }]);
-    // the inverter as the app names it: "Inverter 2" or the owner's name (SOLAR-937); none on a one-inverter plant
+      return alert(`Low battery at ${plant}`, "live", "low battery", [
+        { lead: `Your battery dropped to ${b(`${e.chargePct}%`)} at ${e.at} ${on}.` +
+            (e.left ? ` About ${e.left} left before it reaches the ${e.reservePct ?? 20}% reserve.` : "") }]);
     case "string_dead":
-      return alert(`Some panels stopped producing at ${plant}`, "inverters", "panel", [{ box: {
-        hero: { label: e.string, value: "No power", tone: "bad", sub: `since ${e.since} ${on}` },
-        rows: [...invRow(e.inverter), ["Other strings", "Producing"]] } }]);
+      return alert(`Some panels stopped producing at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} has made no power since ${b(e.since)} ${on}.` }]);
     case "string_back":
-      return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ box: {
-        hero: { label: `${e.string} off for`, value: e.lasted, sub: span(e.since, e.at) },
-        rows: invRow(e.inverter) } }]);
+      return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} made no power for ${b(e.lasted)} ${range(e.since, e.at)}.` }]);
     case "logger_stale": {
-      // The title names the inverter, so its row would say it twice (SOLAR-560). The whole
-      // plant lists each inverter's last time only when there's more than one.
-      const one = !!e.inverter;
-      const list = e.inverters ?? [];
-      return alert(one ? `No readings from ${e.inverter}` : `No readings from ${plant}`, "live", "reading", [
-        { lead: one ? `This inverter stopped sending readings to ${brand}. We can't see if it's still running. The rest of your plant still updates.`
-                    : `Your plant stopped sending readings to ${brand}, so Prince Solar Hub isn't updating. We can't see if it's still running.` },
-        { box: { hero: { label: "Last reading", value: e.since, tone: "warn", sub: on },
-          rows: one ? (list.length > 1 ? [["Other inverters", "Sending"]] : [])
-                    : list.length > 1 ? list.map((i) => [i.name, i.last ?? e.since] as [string, string]) : [] } },
-        { note: "We'll email you when readings come back." },
+      // one inverter of several stopped: named in the title; the whole plant: a box when it has several
+      // several inverters: each one's last reading in a box, so the lead gives no single time
+      const list = !e.inverter && (e.inverters ?? []).length > 1 ? e.inverters! : [];
+      return alert(e.inverter ? `No readings from ${e.inverter}` : `No readings from ${plant}`, "live", "reading", [
+        { lead: `${e.inverter ? "This inverter" : "Your plant"} stopped sending readings to ${brand}${list.length ? "" : ` at ${b(e.since)} ${on}`}.` +
+            (e.inverter ? "" : " We can't see if it's still running.") },
+        ...(list.length ? [{ heading: "Last reading" }, { box: { rows: list.map((i) => [i.name, `${i.last ?? e.since} ${on}`] as [string, string]) } }] : []),
       ]);
     }
     case "logger_back":
       return alert(e.inverter ? `Readings back from ${e.inverter}` : `Readings back at ${plant}`, "live", "reading", [
-        { box: { hero: { label: "No readings for", value: e.lasted, sub: span(e.since, e.at) } } },
-        { note: `Gaps in your charts fill in where ${brand} has the readings.` }]);
+        { lead: `Readings stopped for ${b(e.lasted)} ${range(e.since, e.at)}. ${GAP}` }]);
     case "brand_down":
+      // 3.8: what's down and since when, then what it means; no "isn't answering for anyone". Alerts inform only: no "your power isn't affected" (control 33)
       return { subject: `${brand} is down`, title: `${brand} is down`, footer: footer(brand), parts: [
-        { lead: `${brand} isn't answering for anyone, so no readings come in.` },
-        { box: { hero: { label: "Down since", value: e.since, tone: "bad", sub: on } } },
-        openPage("live")] };
+        { lead: `${brand} has been down since ${b(e.since)} ${on}, so no readings are coming in.` }, openPage("live")] };
     case "brand_back":
       return { subject: `${brand} is back`, title: `${brand} is back`, footer: footer(brand), parts: [
-        { box: { hero: { label: `${brand} was down for`, value: e.lasted, sub: `${e.since} to ${e.at} ${on}` } } },
-        openPage("live")] };
+        { lead: `${brand} was down for ${b(e.lasted)} ${range(e.since, e.at)}. ${GAP}` }, openPage("live")] };
   }
-  // Login emails: a calm note, no red (SOLAR-383). No switch for these, so no "turn them off" line.
   const plants = andList(e.plants.length ? e.plants : ["your plant"]);
   const note = (subject: string, title: string, parts: AlertPart[]): AlertMail => ({ subject, title, parts, footer: null });
   switch (e.kind) {
     case "needs_relink":
       return note(`${brand} disconnected: ${plants}`, `${brand} disconnected`, [
-        { lead: `${brand} asked for your login again.` },
-        { box: { hero: e.at ? { label: "No readings since", value: e.at, sub: on } : undefined, rows: [["Plants", plants]] } },
-        { lead: "Reconnect to restart readings. We'll add back missed readings where we can." },
+        { lead: `${brand} asked for your login again, so no readings ${e.at ? `have come in from ${plants} since ${b(e.at)} ${on}` : `come in from ${plants}`}.` },
+        { lead: `Reconnect to start them again. ${GAP}` },
         { button: { label: "Reconnect", page: "reconnect" } }]);
     case "share_removed":
       return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
-        { lead: `Your plant is no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading it. Your history is safe.` },
-        { box: { rows: [["Plants", plants]] } },
+        { lead: `${plants} is no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading it. Your history is safe.` },
         { lead: "To start again, share it as Visitor, then add it in the app with Share plant." },
         { button: { label: "Open Prince Solar Hub", page: "logins" } }]);
-    // The error, what it means, then what the owner can do (Brynne 2026-11-13). We can't
-    // tell why the brand's list dropped the plant, so each fix names the case it is for.
     case "plant_off_login":
+      // 3.7: no person-to-person sharing, so two cases, as plain sentences instead of a steps box
       return note(`We can't find ${plants} on your ${brand} login`, "Plant not found on your login", [
-        { lead: `We can't find ${plants} on your ${brand} login.` },
-        { box: { rows: [["Plant", plants], ...(e.login ? [["Login", e.login] as [string, string]] : [])] } },
-        { heading: "What it means" },
-        { lead: "We can't read this plant. You still see its history, with no new readings." },
-        { heading: "How to fix it" },
-        { box: { steps: [
-          ["If someone shared it with you", `Ask them to share it with this login again in ${brand}.`],
-          [`If it is on another ${brand} login`, "Add that login in Plants with Add plant."],
-          [`If you deleted it in ${brand}`, "There is nothing to do."],
-        ] } },
-        { note: "Once it is back on this login, readings start again on their own." },
+        { lead: `We can't find ${plants} on your ${brand} login${e.login ? ` (${e.login})` : ""}. Its history stays, but no new readings come in.` },
+        { lead: `If it's on another ${brand} login, add that login in Plants. If you deleted it in ${brand}, there's nothing to do.` },
         { button: { label: "Open Plants", page: "logins" } }]);
     case "share_down":
       return note(`No readings from ${plants}`, "No readings", [
-        { lead: `We can't read your plants from ${brand} right now. Your power isn't affected. Readings start again on their own.` },
-        { box: { hero: e.at ? { label: "Last reading", value: e.at, tone: "warn", sub: on } : undefined, rows: [["Plants", plants]] } },
-        { note: "We'll email you when readings come back. We'll add back missed readings where we can." },
+        { lead: `${e.at ? `We haven't been able to read ${plants} from ${brand} since ${b(e.at)} ${on}` : `We can't read ${plants} from ${brand}`}.` },
+        { lead: `Readings start again on their own. ${GAP}` },
         openPage("live")]);
   }
   const back = e.kind === "share_back" ? ["Readings back at", "Readings back"] : [`${brand} reconnected for`, `${brand} reconnected`];
+  const login = e.kind === "relinked" && e.login ? ` on ${e.login}` : "";
+  // 1A (SOLAR-682): which plant reads again, when the login has more than one
+  const again = e.kind === "relinked" && e.plant && (e.plants.length > 1 || e.plants[0] !== e.plant) ? ` ${e.plant} is reading again.` : "";
   return note(`${back[0]} ${plants}`, back[1], [
-    { box: { hero: { label: "No readings for", value: e.lasted, sub: e.since ? `${e.since} to ${e.at} ${on}` : `until ${e.at} ${on}` },
-      // 1A (SOLAR-682): the login, and which plant reads again when it has more than one
-      rows: [...(e.kind === "relinked" && e.login ? [["Login", e.login] as [string, string]] : []), ["Plants", plants],
-             ...(e.kind === "relinked" && e.plant && (e.plants.length > 1 || e.plants[0] !== e.plant)
-               ? [["Reading again", e.plant] as [string, string]] : [])] } },
-    { note: GAP },
+    { lead: `No readings came in from ${plants}${login} for ${b(e.lasted)} ${e.since ? range(e.since, e.at) : `(until ${e.at} ${on})`}.${again} ${GAP}` },
     openPage("live")]);
 }
 

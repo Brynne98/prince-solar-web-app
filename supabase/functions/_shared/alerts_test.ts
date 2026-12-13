@@ -63,7 +63,7 @@ Deno.test("alert list and email: the brand's name, never a fixed one", () => {
   assertEquals(alertLine({ kind: "brand_down", data: { since: CREATED, brandName: "Test plants" }, created: CREATED, tz: TZ })!.title, "Test plants down");
   const words = JSON.stringify([alertMail({ kind: "logger_stale", since: "08:15" }, "Home", "Deye"),
     alertMail({ kind: "plant_off_login", plants: ["Home"] }, "", "Deye"), alertMail({ kind: "share_down", plants: ["Home"] }, "", "Deye")]);
-  assertEquals([/sunsynk/i.test(words), (words.match(/Deye/g) ?? []).length], [false, 7]);
+  assertEquals([/sunsynk/i.test(words), (words.match(/Deye/g) ?? []).length], [false, 6]);
 });
 
 Deno.test("alert list: a time over 12 hours before the row reads as the row's time", () => {
@@ -85,7 +85,7 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
     [{ kind: "grid_back", since: "14:32", at: "16:05", lasted: "1h 33m" }, "Grid back at Prince Home", "grid"],
     [{ kind: "batt_hot", at: "13:20", tempC: 47, limitC: 45 }, "Battery hot at Prince Home", "battery"],
     [{ kind: "bank_drift", banks: [{ name: "A", chargePct: 70 }, { name: "B", chargePct: 50 }] }, "Battery levels differ at Prince Home", "battery"],
-    [{ kind: "battery_low", at: "18:42", chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" }, "Battery at 28% at Prince Home", "low battery"],
+    [{ kind: "battery_low", at: "18:42", chargePct: 28, levelPct: 30, reservePct: 20, left: "1h 40m" }, "Low battery at Prince Home", "low battery"],
     [{ kind: "string_dead", string: "String 3", inverter: "Inverter 1", since: "11:40" }, "Some panels stopped producing at Prince Home", "panel"],
     [{ kind: "string_back", string: "String 3", inverter: "Inverter 1", since: "11:40", at: "12:00", lasted: "20 min" }, "Panels producing again at Prince Home", "panel"],
     [{ kind: "logger_stale", since: "08:15" }, "No readings from Prince Home", "reading"],
@@ -102,21 +102,22 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
 });
 
 Deno.test("reconnected email: names the login, and the plant reading again when there are more (1A)", () => {
-  const rows = (e: Parameters<typeof alertMail>[0]) =>
-    alertMail(e, "", "Deye").parts.flatMap((x) => "box" in x ? x.box.rows ?? [] : []);
-  assertEquals(rows({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "A" }),
-    [["Login", "me@x.co"], ["Plants", "A"]]);
-  assertEquals(rows({ kind: "relinked", plants: ["A", "B"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "B" }),
-    [["Login", "me@x.co"], ["Plants", "A and B"], ["Reading again", "B"]]);
+  const lead = (e: Parameters<typeof alertMail>[0]) => (alertMail(e, "", "Deye").parts[0] as { lead: string }).lead;
+  const gap = "We'll add back missed readings where we can.";
+  assertEquals(lead({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "A" }),
+    `No readings came in from A on me@x.co for **2h** (07:00 to 09:00 today). ${gap}`);
+  assertEquals(lead({ kind: "relinked", plants: ["A", "B"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "B" }),
+    `No readings came in from A and B on me@x.co for **2h** (07:00 to 09:00 today). B is reading again. ${gap}`);
   // the login's only plant changed during the outage: the one reading again is named
-  assertEquals(rows({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "C" }),
-    [["Login", "me@x.co"], ["Plants", "A"], ["Reading again", "C"]]);
+  assertEquals(lead({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "C" }),
+    `No readings came in from A on me@x.co for **2h** (07:00 to 09:00 today). C is reading again. ${gap}`);
 });
 
-// SOLAR-937: the email's Inverter row names it as Equipment does; a one-inverter plant's has none
-Deno.test("alert email: string alerts' Inverter row", () => {
-  const rows = (inverter?: string) => (alertMail({ kind: "string_dead", string: "String 3", inverter, since: "11:40" }, "Home", "Deye")
-    .parts.find((x: any) => x.box) as any).box.rows;
-  assertEquals([rows("Inverter 2"), rows("Garage"), rows(undefined)],
-    [[["Inverter", "2"], ["Other strings", "Producing"]], [["Inverter", "Garage"], ["Other strings", "Producing"]], [["Other strings", "Producing"]]]);
+// SOLAR-937, SOLAR-975: a string alert names its inverter as the email gets it; a one-inverter plant's none
+Deno.test("alert email: string alerts name the inverter", () => {
+  const lead = (inverter?: string) => (alertMail({ kind: "string_dead", string: "String 3", inverter, since: "11:40" }, "Home", "Deye")
+    .parts[0] as { lead: string }).lead;
+  assertEquals([lead("Inverter 2 (2508290476)"), lead("Garage"), lead(undefined)],
+    ["String 3 on Inverter 2 (2508290476) has made no power since **11:40** today.", "String 3 on Garage has made no power since **11:40** today.",
+     "String 3 has made no power since **11:40** today."]);
 });

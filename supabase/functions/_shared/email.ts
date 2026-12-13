@@ -279,7 +279,7 @@ ${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};colo
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
 <tr><td style="padding:24px 16px 16px 20px"><a href="${APP}" style="text-decoration:none"><img src="${SITE}/icon-192.png" width="28" height="28" alt="" style="vertical-align:middle;border:0;border-radius:6px"> <span class="t" style="vertical-align:middle;font:700 17px/1 ${SANS};color:#111827">Prince Solar Hub</span></a></td></tr>
 <tr><td style="padding:0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="card pad sh" style="background:#ffffff;border:1px solid rgba(15,23,42,.09);border-radius:12px;padding:32px 32px ${Math.max(0, 32 - tail)}px">
-<h1 class="t" style="margin:0 0 ${b.sub ? 4 : 16}px;font:700 20px/1.3 ${SANS};letter-spacing:-.02em;color:#111827">${esc(b.title).replace(/ (\S+)$/, "&nbsp;$1")}</h1>
+<h1 class="t" style="margin:0 0 ${b.sub ? 4 : 16}px;font:700 20px/1.3 ${SANS};letter-spacing:-.02em;color:#111827">${esc(b.title).replace(/ (\S+)$/, "&nbsp;$1").replace(/\((\d{6,})\)/g, '<span style="font-weight:400">($1)</span>')}</h1>
 ${b.sub ? `<p class="m" style="margin:0 0 20px;font:400 14px/1.4 ${SANS};color:#4b5563">${esc(b.sub)}</p>` : ""}
 ${rows.join("\n")}
 </td></tr></table></td></tr>
@@ -628,13 +628,12 @@ export type { LoginEvent, PlantEvent } from "./text.ts";
 /** An alert email from text.ts's parts. plantId: the plant its button opens. */
 export function alertEmail(m: AlertMail, plantId: number): Email {
   const parts = m.parts.map((x): Part => {
-    if ("lead" in x) return { lead: esc(x.lead) };
-    if ("note" in x) return { note: esc(x.note) };
+    if ("lead" in x) return { lead: esc(x.lead).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") };
     if ("heading" in x) return x;
     if ("button" in x) return { button: { label: x.button.label,
       href: x.button.page === "logins" ? LOGINS : x.button.page === "reconnect" ? `${LOGINS}&reconnect=1&plant=${plantId}` : `${APP}/?tab=${x.button.page}&plant=${plantId}` } };
-    return { box: { hero: x.box.hero, steps: x.box.steps,
-      rows: x.box.rows?.map(([l, v, t]): [string, string] => [l, t === "batt" ? `<span class="batt" style="color:${C.batt}">${esc(v)}</span>` : esc(v)]) } };
+    return { box: {
+      rows: x.box.rows.map(([l, v, t]): [string, string] => [l, t === "batt" ? `<span class="batt" style="color:${C.batt}">${esc(v)}</span>` : esc(v)]) } };
   });
   return make(m.subject, { title: m.title, parts, footer: m.footer ? SETTINGS_FOOTER(esc(m.footer)) : [HELP] });
 }
