@@ -3284,10 +3284,11 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
   const carriers = (kind) => NOTIF_CHANNELS.filter(ch => ch.kinds.includes(kind));
   // a row is ready once every way that carries it has loaded (Reports don't wait for pop-ups)
   const ready = (kind) => carriers(kind).every(ch => prefs[ch.id]);
-  // on while any way that carries it is on; a tap sets them all. A save that works shows nothing
-  // more than the switch; one that fails, if it was the latest tap, puts that way back to its
-  // last saved value and names it in the red toast (SOLAR-166).
-  const isOn = (kind) => carriers(kind).some(ch => prefs[ch.id]?.[kind]);
+  // on only while every way that carries it is on: an email's Unsubscribe turns off email alone, and
+  // the switch must not read on while those emails are dropped (SOLAR-967); a tap sets them all.
+  // A save that works shows nothing more than the switch; one that fails, if it was the latest tap,
+  // puts that way back to its last saved value and names it in the red toast (SOLAR-166).
+  const isOn = (kind) => carriers(kind).every(ch => prefs[ch.id]?.[kind]);
   const flip = (kind, on, name) => carriers(kind).forEach((ch) => {
     const key = ch.id + ':' + kind;
     const set = (v) => setPrefs(s => ({ ...s, [ch.id]: { ...s[ch.id], [kind]: v } }));
