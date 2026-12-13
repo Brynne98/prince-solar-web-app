@@ -207,12 +207,13 @@ begin
                    cross join lateral billing.accounts_live(array[se.account], p_at) al
                   where se.plant = p_plant and se.chosen_at <= p_at and (se.closed_at is null or se.closed_at > p_at)
                     and al.account = se.account and al.live and not al.must_choose) then status := 'paused';
-  -- SOLAR-968: chosen again (added back, or a plan back), history loading and no reading since it
-  -- was asked: Setting up, not Offline by a reading from before (first_read stays from then)
+  -- SOLAR-968: chosen again (added back, or a plan back), history loading, and not reading when it
+  -- was asked (nothing in the 15 min before) nor since: Setting up, not Offline by a reading from
+  -- before (first_read stays from then). One another account kept reading is judged as before.
   elsif not n.first_read
         or exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open'
                      and i.requested_at > p_at - interval '2 days'
-                     and coalesce(r_ts, 0) < extract(epoch from date_trunc('minute', i.requested_at))::bigint) then
+                     and coalesce(r_ts, 0) < extract(epoch from date_trunc('minute', i.requested_at))::bigint - 900) then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;
   -- SOLAR-806, plants.quiet: Offline when every inverter is quiet 60 min, Delayed when one is quiet
@@ -555,6 +556,7 @@ CREATE OR REPLACE FUNCTION plants.now_on_seat()
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
+declare lt text := current_setting('lock_timeout');
 begin
   -- SOLAR-968: a plant chosen or let go reads Setting up or Paused at once, not at its next due build.
   -- Run at commit (deferred), so the build sees the history import the same transaction opened.
@@ -566,7 +568,15 @@ begin
   perform set_config('plants.seat_built', coalesce(nullif(current_setting('plants.seat_built', true), ''), ',') || new.plant || ',', true);
   if exists (select 1 from plants.plants p where p.id = new.plant) then
     begin
-      perform plants.now_save_soon(new.plant);
+      -- an account's own choice (up to 5 plants) is built here; past that (a batch job's many
+      -- seats) each is only marked due, so the job builds it in its next minute
+      if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) > 5 then
+        perform set_config('lock_timeout', '500ms', true);
+        update plants.now set due_at = least(due_at, now()) where plant = new.plant;
+        perform set_config('lock_timeout', lt, true);
+      else
+        perform plants.now_save_soon(new.plant);
+      end if;
     exception when others then
       raise warning 'plants.now_on_seat %: %', new.plant, sqlerrm;
     end;

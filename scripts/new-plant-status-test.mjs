@@ -54,6 +54,11 @@ try {
     select plants.now_save(${P});`, 'first reading');
   check('first reading: Live', status() === 'live', status());
 
+  // another account chooses it while it reads (asked 2 min after its last reading): still Live
+  must(`update history.imports set status = 'open', requested_at = now() + interval '2 minutes' where plant = ${P};
+    select plants.now_save(${P});`, 'second choice');
+  check('import asked while reading: Live, not Setting up', status() === 'live', status());
+
   // many seat rows of one plant in one transaction: one build, never one per row
   const calls = must(`begin; set local track_functions = 'pl';
     update billing.seats set chosen_at = chosen_at where plant = ${P};
