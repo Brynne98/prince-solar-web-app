@@ -291,8 +291,9 @@ function battery(id) {
     </g>`;
   }
   const gauge=id==='reserve'?reserveGauge(P(x,y),w,d,height):'';
-  const port=P(x,y-d/2,height-3), inv=P(6,-55,30);
-  const cable=`M${xy(port)}Q${xy([port[0]+4,inv[1]+6])} ${xy(inv)}`;
+  // A Live-style wire: up off the top of the stack, arcing back into the inverter's face.
+  const top=P(x-w/2,y-d/2,height), c1=P(x-w/2,y-d/2,height+16), c2=P(3,-36,40), end=P(3,-45,40);
+  const cable=`M${xy(top)}C${xy(c1)} ${xy(c2)} ${xy(end)}`;
   return {drawing:part('batt',focus,s)+gauge,cable,base:P(x,y-d)};
 }
 
