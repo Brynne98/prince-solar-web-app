@@ -18,9 +18,10 @@ begin
     -- A failed build never fails the transaction: it is left for the job's next minute
     begin
       -- the status only, the trends left to the job (as poll_commit_v2: a build with them took
-      -- 12-22 s at times); never waits for another build (SOLAR-934). An account's own choice (up to
-      -- 5 plants) is built here; past that (a batch job's many seats) each is only marked due
-      if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) <= 5
+      -- 12-22 s at times); never waits for another build (SOLAR-934). An account's own choice is built
+      -- here: up to 10 plants, as a Family plan swapping all 5 closes 5 seats and opens 5; past that (a
+      -- batch job's many seats) each is only marked due
+      if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) <= 10
          and pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p::text)) then
         perform plants.now_save(p, now(), false, false);
       else

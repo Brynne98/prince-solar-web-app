@@ -7,7 +7,7 @@
 -- plant's readings started again (private.plant_alert_state.started_at, which billing.readings_start
 -- does not move for a plant another account reads) and nothing was read since. A seat opened or
 -- closed, or readings started, builds the plant's status at commit (plants.now_on_seat, no trends,
--- once per plant, at most 5 plants, else marked due).
+-- once per plant, at most 10 plants, else marked due).
 -- Going back: now_build as 0442 left it; drop triggers now_on_seat, now_on_readings_start and
 -- plants.now_on_seat().
 
@@ -575,9 +575,10 @@ begin
     -- A failed build never fails the transaction: it is left for the job's next minute
     begin
       -- the status only, the trends left to the job (as poll_commit_v2: a build with them took
-      -- 12-22 s at times); never waits for another build (SOLAR-934). An account's own choice (up to
-      -- 5 plants) is built here; past that (a batch job's many seats) each is only marked due
-      if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) <= 5
+      -- 12-22 s at times); never waits for another build (SOLAR-934). An account's own choice is built
+      -- here: up to 10 plants, as a Family plan swapping all 5 closes 5 seats and opens 5; past that (a
+      -- batch job's many seats) each is only marked due
+      if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) <= 10
          and pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p::text)) then
         perform plants.now_save(p, now(), false, false);
       else
