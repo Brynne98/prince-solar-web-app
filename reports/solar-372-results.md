@@ -1,6 +1,6 @@
 # SOLAR-372 end-to-end test, 13 Dec 2026
 
-Production at v0.78.175 to 177 (no payment made). Billing in depth on a local stack with the Paystack test key.
+Production at v0.78.175 to 180 (no payment made). Billing in depth on a local stack with the Paystack test key.
 Screens: `reports/solar-372-shots/`. Times SAST.
 
 ## A. Production (app.princesolarhub.co.za)
@@ -20,8 +20,8 @@ Screens: `reports/solar-372-shots/`. Times SAST.
 | A11 | Emails (Gmail, +test2) | Pass: 60-days, weekly and monthly reports, No readings / Readings back; fresh pair 13 Dec 23:16 and 23:25 after the readings switch went back on | Gmail, msg.outbox |
 | A12 | Billing up to pay: plans pop-up, Continue, confirm "Start Family: R199 a month from 12 Mar 2027, Visa 4081" | Pass, Cancel pressed, no payment | pane |
 | A13 | Low battery alert (Away home, away@mock, charge 20%) | Pass: level set to "Below 25%" in Notifications 23:35; email "Battery at 20% at Away home" sent 23:37 and in Gmail; bell "Battery low, 20%, below your 25%"; push dropped "no device" (expected). Level set back to Off | prod-battery-low-bell.png, msg.outbox |
-| A14 | Grid down / back alert | Not testable on prod: no @mock plant loses grid (mock grid voltage is fixed while the plant is on grid). Paths covered by SQL suites (alert-queue, warning tests) and Gmail history | - |
-| A15 | Panel string dead / back alert | Not testable on prod: the mock splits solar evenly over 2 strings, so no string ever drops. Same SQL suite coverage | - |
+| A14 | Grid down / back alert (gridoff@mock, Grid test home, v0.78.180, SOLAR-972) | Pass: fake outage 01:15 to 01:20 on 14 Dec. Email "Grid down at Grid test home" (Off since 01:15, battery 50%) sent 01:16; "Grid back at Grid test home" (off for 5 min, 01:15 to 01:20) sent 01:21; both in Gmail. Bell "Grid off, Battery 50%" and "Grid back, Off for 5 min". Push dropped "no device" (expected). Login removed after | prod-grid-string-bell.png, msg.outbox |
+| A15 | Panel string dead / back alert (string@mock, String test home, v0.78.180, SOLAR-972) | Pass: string 2 at 0 W from 01:15 to 01:20 while string 1 made 300 W. Email "Some panels stopped producing at String test home" (String 2, no power since 01:15) sent 01:16; "Panels producing again at String test home" (String 2 off for 5 min) sent 01:21; both in Gmail. Bell "Panels stopped, String 2 stopped" and "Panels back, String 2 back after 5 min". Login removed after | prod-grid-string-bell.png, msg.outbox |
 
 ## B. Billing, local stack, Paystack test key
 
