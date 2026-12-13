@@ -49,6 +49,9 @@ h2{font-size:var(--fs-md);margin:0 0 var(--sp-xs)}
 @keyframes flow{to{stroke-dashoffset:-195}}
 .new{animation:drop .45s cubic-bezier(.2,1.3,.4,1) both}
 @keyframes drop{from{transform:translateY(-14px);opacity:0}}
+.kept{transform:scaleY(var(--reserve))}
+.threshold{transform:translateY(calc(-1px * var(--height) * var(--reserve)))}
+@media(prefers-reduced-motion:no-preference){.kept,.threshold{transition:transform .28s ease-out}}
 @media(prefers-reduced-motion:reduce){.flow,.new{animation:none}}
 @media(max-width:480px){body{padding:var(--sp-sm)}.dlg{padding:var(--sp-sm) var(--sp-md) var(--sp-lg)}}
 </style>
@@ -195,22 +198,54 @@ function inverter() {
   </g>`;
 }
 
+function homeLine(active) {
+  const colour=active?'var(--load)':'var(--dim)';
+  return flowLine('M199 118L169 128.5Q161 131 161 123V118Q161 113 168 110.5L181 106','load',active)+
+    `<g transform="translate(181 106)" stroke="${colour}" stroke-width="1.8" fill="var(--panel-2)">
+      <path d="M-7 0L0-6L7 0M-5.5-1V6H-1.5V1H1.5V6H5.5V-1"/>
+    </g>`;
+}
+
+function reserveGauge(corner,w,d,height) {
+  const left=[-w,-.35*w], right=[d,-.35*d];
+  // Shear each face along the base so both fills rise from the same corner.
+  const gauge=(width,sign)=>`<g transform="matrix(${sign} -.35 0 1 0 0)" fill="var(--batt)" stroke="none">
+    <rect y="${-.78*height}" width="${width}" height="${.78*height}" opacity=".24"/>
+    <rect class="kept" y="${-height}" width="${width}" height="${height}" opacity=".8"/>
+  </g>`;
+  return `<g class="reserve" transform="translate(${xy(corner)})" style="--height:${height};--reserve:${reserve()/100}">
+    ${gauge(w,-1)}${gauge(d,1)}
+    <g class="threshold">
+      ${path(`M${xy(left)}L0 0L${xy(right)}`,'stroke="var(--text)" stroke-dasharray="4 3" stroke-width="2"')}
+      <g transform="translate(${xy(right)})" stroke="var(--batt)" stroke-width="1.6">
+        ${line([0,0],[8,0])}
+        <rect x="8" y="-13" width="61" height="26" rx="13" fill="var(--panel)"/>
+        <rect x="17" y="-1" width="9" height="7" rx="1.5" fill="var(--batt)"/>
+        ${path('M18.5-1V-4a3 3 0 0 1 6 0V-1')}
+        <text x="46" y="5" text-anchor="middle">${reserve()}%</text>
+      </g>
+    </g>
+  </g>`;
+}
+
 function battery(id) {
-  const count=mods(), height=count*9, level=height*reserve()/100;
+  const focus=id==='size'||id==='reserve', count=mods();
+  // Bring the active stack forward, keeping the gable wire clear even at six modules.
+  const [x,y,w,d]=focus?[52,41,17,40]:[11,-5,10,24];
+  const height=focus?50:29;
+  const h=id==='reserve'?height/count:Math.min(focus?16:9,height/count);
   let s='';
   for(let m=0;m<count;m++){
-    const z=m*9;
+    const z=m*h;
     s+=`<g ${m>=shown?`class="new" style="animation-delay:${(m-shown)*70}ms"`:''}>
-      ${box(1,-29,z,10,24,9)}
-      ${line(P(11,-25,z+4.5),P(11,-20,z+4.5),'stroke-width="2"')}
+      ${box(x-w,y-d,z,w,d,h)}
+      ${id==='reserve'?'':line(P(x,y-d*.83,z+h/2),P(x,y-d*.63,z+h/2),'stroke-width="2"')}
     </g>`;
   }
-  if(id==='reserve' && count) {
-    s+=`<g fill="var(--batt)" stroke="none" opacity=".6">${front(1,-5,0,10,level)}${side(11,-29,0,24,level)}</g>`;
-    s+=path(`M${xy(P(1,-5,level))}L${xy(P(11,-5,level))}L${xy(P(11,-29,level))}`,
-      'stroke="var(--text)" stroke-dasharray="3 3" stroke-width="1.5"');
-  }
-  return {drawing:part('batt',id==='size'||id==='reserve',s),level};
+  const gauge=id==='reserve'?reserveGauge(P(x,y),w,d,count*h):'';
+  const [port,route]=id==='reserve'?[height-8,'Q214 144 214 126']:
+    focus?[12,'C221 171 214 146 214 126']:[5,'C208 155 204 138 204 128'];
+  return {drawing:part('batt',focus,s)+gauge,cable:`M${xy(P(x,y-d,port))}${route}`,base:P(x,y-d)};
 }
 
 function pill(x,y,text,key,anchor) {
@@ -234,16 +269,13 @@ function house(id) {
   const onCable=t=>mix(mix(tower.from,bend,t),mix(bend,hook,t),t);
   s+=flowLine(cable,'grid',grid,!a.grid);
   if(pv.tap) s+=flowLine(`M${xy(pv.tap)}C193 87 200 76 204 106`,'pv',solar&&num('watts'));
-  s+=flowLine(`M${xy(P(11,-29,5))}C208 155 204 138 204 128`,'batt',storage);
+  s+=flowLine(bat.cable,'batt',storage);
   const home=grid||storage||(solar&&count&&num('watts'));
-  s+=flowLine('M214 124C214 136 223 134 228 134','load',home);
-  s+=`<circle cx="228" cy="134" r="2.6" stroke="${home?'var(--load)':'var(--dim)'}"/>`;
-  s+=inverter()+bat.drawing;
+  s+=homeLine(home)+inverter()+bat.drawing;
   if(!a.grid) s+=`<g transform="translate(${xy(onCable(.5))})" stroke="var(--bad)" stroke-width="2">
     <circle r="10" fill="var(--panel)"/>${line([-5,-5],[5,5])}</g>`;
   if(id==='rate') s+=pill(262,24,'R'+num('rate').toFixed(2)+'/unit','grid',onCable(.25));
-  if(id==='size') s+=pill(278,196,num('size')+' kWh','batt',P(11,-29,0));
-  if(id==='reserve') s+=pill(274,196,reserve()+'%','batt',P(11,-29,bat.level));
+  if(id==='size') s+=pill(251,191,num('size')+' kWh','batt',bat.base);
   if(solar) s+=pill(199,24,+(count*num('watts')/1000).toFixed(3)+' kW','pv',pv.anchor);
   return `<svg class="pic" viewBox="0 0 330 213" aria-hidden="true">
     <g class="art">${s}</g></svg>`;
@@ -280,7 +312,16 @@ $('val').onclick=e=>{
   for(const option of $('val').children) option.setAttribute('aria-pressed',option===b);
   draw();
 };
-$('val').oninput=e=>{a[e.target.dataset.key]=e.target.value;draw()};
+$('val').oninput=e=>{
+  const key=e.target.dataset.key;
+  a[key]=e.target.value;
+  if(key!=='reserve') return draw();
+  // Keep the SVG mounted so the fill and its label glide together between keystrokes.
+  for(const gauge of $('out').querySelectorAll('.reserve')){
+    gauge.style.setProperty('--reserve',reserve()/100);
+    gauge.querySelector('text').textContent=reserve()+'%';
+  }
+};
 ctl(); draw();
 </script>
 </body>
