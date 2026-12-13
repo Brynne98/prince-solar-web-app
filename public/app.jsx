@@ -12,7 +12,7 @@ import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, reconnectAsked, reconnectDone, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { housePicture } from './house.js';
 import { sb } from './sb.js';
-import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
+import { WAKE_HOLD_MS, browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
 
 export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" /></svg>;
@@ -22,7 +22,10 @@ export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" a
 try { localStorage.removeItem('synsynk.settings'); } catch (e) {}
 
 // "2 min ago" for the header; ticks with useNow so it stays honest between refreshes.
-function fmtAgo(d, now = serverClock.now(), tz = plantNow.tz) {
+// The time ages are counted to: back on screen it stays at going away until the wake's answer lands
+// (or WAKE_HOLD_MS), so no "Updated 4 min ago" shows for the second before "just now" (SOLAR-700)
+const shownNow = () => serverClock.now() - pageClock.lag();
+function fmtAgo(d, now = shownNow(), tz = plantNow.tz) {
   const s = Math.max(0, Math.round((now - d.getTime()) / 1000));
   if (s < 45) return 'just now';
   const m = Math.round(s / 60);
@@ -34,7 +37,7 @@ function fmtAgo(d, now = serverClock.now(), tz = plantNow.tz) {
 // When a reading was, the way the cards say it: the time today, "yesterday" and the time on the plant's
 // day before, the date and time before that (SOLAR-874; was a date only past 36 h, so 30 h ago read as today).
 // The server's time and the plant's zone, as everything that says when a reading was (SOLAR-769).
-const readAgo = (t, now = serverClock.now(), tz = plantNow.tz) => {
+const readAgo = (t, now = shownNow(), tz = plantNow.tz) => {
   const time = fmtTime(new Date(t), tz);
   if (time === '—') return time; // no zone, or one the browser can't read: a dash, never a day guessed in UTC
   const day = plantDateStr(tz, new Date(t)), today = plantDateStr(tz, new Date(now));
@@ -44,7 +47,9 @@ const readAgo = (t, now = serverClock.now(), tz = plantNow.tz) => {
 function useNow(ms) {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), ms); return () => clearInterval(t); }, [ms]);
-  return serverClock.now(); // read at each draw: the first is before the server's time is known (SOLAR-769)
+  const lag = pageClock.lag(); // held after coming back: draw again when the hold ends
+  useEffect(() => { if (!lag) return; const t = setTimeout(() => tick(n => n + 1), WAKE_HOLD_MS); return () => clearTimeout(t); }, [lag]);
+  return shownNow(); // read at each draw: the first is before the server's time is known (SOLAR-769)
 }
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant
 
@@ -65,7 +70,7 @@ const REASON_WORD = (st) => ({
 })[st.reason];
 // the tone (colour class) for each status; Setting up and Paused read grey
 const STATUS_TONE = { live: 'live', delayed: 'delayed', offline: 'offline', setting_up: 'loading', no_reading: 'loading', paused: 'loading' };
-function plantStatus(snap, now = serverClock.now()) {
+function plantStatus(snap, now = shownNow()) {
   const st = snap.state || {};
   const code = st.status || 'no_reading';
   const cut = st.reason === 'login_refused';

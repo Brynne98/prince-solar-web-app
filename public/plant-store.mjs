@@ -12,6 +12,9 @@ export const MERGE_MS = 300;
 const DAY_CHECK_MS = 10000;
 // Coming back this soon after the last answer asks nothing: it is still the minute's (SOLAR-885)
 export const WAKE_FRESH_MS = 20000;
+// Coming back on screen, the time the screens show stays at the moment the page went away until the
+// wake's answer lands, this long at most: no "Updated 4 min ago" for the second before "just now"
+export const WAKE_HOLD_MS = 3000;
 // The plant's own second past the minute, 12-42 s: every device on one plant asks together,
 // different plants ask at different moments (SOLAR-70).
 export const plantSecond = (id) => 12000 + ((Number(id) || 0) * 7919 % 31) * 1000;
@@ -53,7 +56,7 @@ const join = (a, b) => {
 // catches up (SOLAR-140).
 export function createClock(env) {
   const subs = new Set();
-  let second = plantSecond(0), timer = null, merge = null, kind = null, ticked = false, offs = [];
+  let second = plantSecond(0), timer = null, merge = null, kind = null, ticked = false, offs = [], away = null, held = 0, holdTill = 0;
   const fire = (k) => {
     kind = kind === 'wake' || k === 'wake' ? 'wake' : 'tick';
     ticked = ticked || k === 'tick';
@@ -70,7 +73,11 @@ export function createClock(env) {
     const ms = 60000 - (env.now() - second) % 60000;
     timer = env.setTimeout(() => { fire('tick'); arm(); }, ms < 1000 ? ms + 60000 : ms);
   };
-  const wake = () => { if (env.visible()) fire('wake'); };
+  const wake = () => {
+    if (!env.visible()) { away ??= env.now(); return; }
+    if (away != null) { held = env.now() - away; holdTill = env.now() + WAKE_HOLD_MS; away = null; }
+    fire('wake');
+  };
   return {
     on(fn) {
       subs.add(fn);
@@ -83,6 +90,9 @@ export function createClock(env) {
       };
     },
     setSecond(ms) { second = ms; if (subs.size) arm(); },
+    // how far behind the screens' time runs (useNow): held at going away while the wake's answer is on its way
+    lag() { return env.now() < holdTill ? held : 0; },
+    release() { holdTill = 0; },
   };
 }
 
@@ -187,6 +197,8 @@ export function createPlantStore(io, clock) {
     if (notifs?.v) patch.notifs = notifs.v;
     if (states?.v) patch.states = { at: io.now(), ...Object.fromEntries(states.v.map(r => [r.id, r])) };
     if (w.rk && !early) patch.rk = s.rk + 1;
+    // the wake's answer (or its failure) is in: the screens' time moves on with this commit
+    if (w.wake) clock.release?.();
     set(patch);
     if (live?.v) {
       // Just past the plant's midnight the minute's reading can land after this ask, which then
@@ -257,7 +269,7 @@ export function createPlantStore(io, clock) {
         checkDay(); // asleep over the plant's midnight: the day turns before the ask
         // the clock merged its beat already; a wake with no tick in it, soon after the last answer: nothing
         const age = io.now() - heard; // (below 0: the clock moved back, so ask)
-        if (b.kind === 'wake' && !b.tick && age >= 0 && age < WAKE_FRESH_MS) return;
+        if (b.kind === 'wake' && !b.tick && age >= 0 && age < WAKE_FRESH_MS) { clock.release?.(); return; }
         if (b.kind === 'wake') request('wake', { now: 1, minute: b.tick ? 1 : 0 });
         else request(b.fifth ? 'fifth' : 'tick', { now: 1, day: b.fifth || io.thin(s) ? 1 : 0 });
       });

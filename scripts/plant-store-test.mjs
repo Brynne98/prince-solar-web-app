@@ -2,7 +2,7 @@
 // SOLAR-707: the screens' one clock and one store (public/plant-store.mjs), on a fake clock.
 // Run by `npm test`; exit 1 on a failure.
 import assert from 'node:assert/strict';
-import { createClock, createPlantStore, newer, plantSecond, watchRelease, MERGE_MS, WAKE_FRESH_MS } from '../public/plant-store.mjs';
+import { createClock, createPlantStore, newer, plantSecond, watchRelease, MERGE_MS, WAKE_FRESH_MS, WAKE_HOLD_MS } from '../public/plant-store.mjs';
 import { RETRY_MS } from '../public/live-retry.mjs';
 
 // a fake clock: timers run when the test moves time on
@@ -168,6 +168,33 @@ await test('a hidden page asks nothing on the tick', async () => {
   const a = t.asks.snapshot;
   await t.env.advance(5 * 60000);
   assert.equal(t.asks.snapshot, a);
+});
+
+// SOLAR-700: back on screen, ages stay at going away until the wake's answer lands, so no
+// "Updated 4 min ago" shows for the second before "just now"
+await test('coming back holds the shown time until the wake\'s answer, at most WAKE_HOLD_MS', async () => {
+  const t = setup();
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  t.env.shown = false; t.env.handlers.visibilitychange();
+  await t.env.advance(4 * 60000);
+  const go = t.holdSnap();
+  t.env.shown = true; t.env.handlers.visibilitychange();
+  assert.equal(t.clock.lag(), 4 * 60000, 'held at going away');
+  await t.env.advance(MERGE_MS + 500);
+  assert.equal(t.clock.lag(), 4 * 60000, 'still held while the answer is on its way');
+  go(); await t.env.advance(10);
+  assert.equal(t.clock.lag(), 0, 'the answer landed: the time moves on');
+  // no answer at all (no plant store listening): the hold ends by itself
+  const env = fakeTime(Date.UTC(2026, 10, 29, 10, 3, 0)), clock = createClock(env);
+  clock.on(() => {});
+  env.shown = false; env.handlers.visibilitychange(); await env.advance(60000);
+  env.shown = true; env.handlers.visibilitychange();
+  assert.equal(clock.lag(), 60000);
+  await env.advance(WAKE_HOLD_MS);
+  assert.equal(clock.lag(), 0, 'released after WAKE_HOLD_MS');
+  env.handlers.online();
+  assert.equal(clock.lag(), 0, 'a later online beat while on screen holds nothing');
 });
 
 await test('every 5th minute: series too', async () => {
