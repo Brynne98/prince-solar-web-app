@@ -702,7 +702,7 @@ export function notices(s: AccountState): Notice[] {
       body: freeEnds(s), bodyShort: fit, button: billing.seePlans, action: "plans", closable: `free:${s.free_ends_soon}:${s.free_until}` });
   }
   if (s.state === "active" && s.cancel_at && s.cancel_soon) {
-    out.push({ kind: "cancel_soon", tone: "warn", title: `${s.plan_name} ends on ${day(s, s.cancel_at)}`, short: `${s.plan_name} ends ${day(s, s.cancel_at)}`,
+    out.push({ kind: "cancel_soon", tone: "warn", title: `${s.plan_name} plan ends on ${day(s, s.cancel_at)}`, short: `${s.plan_name} plan ends ${day(s, s.cancel_at)}`,
       body: keptAfterCancel(s), bodyShort: null, button: `Keep ${s.plan_name}`, action: "billing", closable: `cancel:${s.cancel_at}` });
   }
   return out;
@@ -804,7 +804,8 @@ export function mail(m: MailInput): Mail | null {
       // the button, and a way to pay without trusting an email link
       const pay: MailPart[] = [{ button: { label: payButton(s), page: "pay", bill: s.due_bill?.id } }, { note: "Or open Billing in the app." }];
       if (m.key === "payment_failed") return { subject: `${what} payment didn't go through`, title,
-        parts: [{ lead: `${back}We couldn't charge your ${saved}. ${s.next_try_on ? `We'll try again on ${dateOnly(s.next_try_on)}.` : "We won't try again."}` }, ...pay] };
+        parts: [{ lead: `${back}We couldn't charge your ${saved}.${s.next_try_on ? "" : " We won't try again."}` },
+          ...(s.next_try_on ? [{ rows: [["Next try", dateOnly(s.next_try_on)]] as [string, string][] }] : []), ...pay] };
       if (m.key === "card_update") return { subject: `${what} payment didn't go through`, title,
         parts: [{ lead: `${back}We couldn't charge your ${saved}. We won't try this card again.` }, ...pay] };
       // 3 days before the plan ends, when no try is left (SOLAR-654): the title says it all
@@ -845,7 +846,7 @@ export function mail(m: MailInput): Mail | null {
     }
     case "change_booked": {
       const e = m.event; if (!e) return null;
-      if (e.kind === "cancel") return { subject: `${s.plan_name} ends on ${day(s, s.cancel_at)}`, title: `${s.plan_name} ends on ${day(s, s.cancel_at)}`,
+      if (e.kind === "cancel") return { subject: `${s.plan_name} plan ends on ${day(s, s.cancel_at)}`, title: `${s.plan_name} plan ends on ${day(s, s.cancel_at)}`,
         parts: [{ steps: cancelDialog({ ...s, if_cancelled_delete_at: s.if_cancelled_delete_at ?? null, period_end: s.cancel_at }).steps },
           { button: { label: "See your plan", page: "billing" } }] };
       if (e.kind === "downgrade") {
@@ -860,7 +861,7 @@ export function mail(m: MailInput): Mail | null {
         parts: [{ rows: [["Next payment", `${$(s.next_amount_minor)} on ${day(s, s.period_end)}`]] }, { button: { label: "See your plan", page: "billing" } }] };
     }
     case "change_undone":
-      return { subject: `${s.plan_name} carries on`, title: `${s.plan_name} carries on`,
+      return { subject: `${s.plan_name} plan carries on`, title: `${s.plan_name} plan carries on`,
         parts: [{ lead: "Your plants, history and reports carry on as before." },
           { rows: [["Next payment", `${$(s.next_amount_minor)} on ${day(s, s.next_charge_at)}`]] }, { button: { label: "See your plan", page: "billing" } }] };
     case "card_changed":
@@ -872,7 +873,7 @@ export function mail(m: MailInput): Mail | null {
       const on = day(s, s.next_charge_at);
       const booked = s.next_plan !== s.plan ? `You move to ${s.next_plan_name}${s.next_interval === "month" ? ", paid monthly," : ""} on ${on}`
         : s.next_interval === "month" ? `${s.plan_name} is paid monthly from ${on}` : null;
-      return { subject: booked ?? `Your yearly ${s.plan_name} plan renews on ${on}`, title: booked ?? `${s.plan_name} renews on ${on}`,
+      return { subject: booked ?? `Your yearly ${s.plan_name} plan renews on ${on}`, title: booked ?? `${s.plan_name} plan renews on ${on}`,
         parts: [{ hero: { label: "We charge", value: $(s.next_amount_minor), sub: `on ${on}` }, rows: s.card ? [["Card", cardLine(s) ?? ""]] : [] },
           { note: `To stop it, cancel before ${on}.` }, { button: { label: billing.cancelPlan, page: "cancel" } }] };
     }
@@ -900,13 +901,13 @@ export function mail(m: MailInput): Mail | null {
       const first = day(s, s.history_kept_until);
       if (groups.length > 1 || someOnly(s, groups)) {
         // only the plants due on the first date are named in the subject; the rest keep their own dates
-        const head = `History of ${names(groups[0].names)} is deleted on ${first}`;
+        const head = `History of ${names(groups[0].names)} will be deleted on ${first}`;
         return { reminder: true, subject: head, title: head,
           parts: [{ lead: [`Readings stopped on ${day(s, s.access_ended_at)}.`, keptEach(groups.slice(1)) || null,
             `A plan before ${first} keeps it${groups.length > 1 ? " all" : ""}.`].filter(Boolean).join(" ") },
             { button: { label: billing.seePlans, page: "plans" } }] };
       }
-      return { reminder: true, subject: `Your history is deleted on ${first}`, title: `Your history is deleted on ${first}`,
+      return { reminder: true, subject: `Your history will be deleted on ${first}`, title: `Your history will be deleted on ${first}`,
         parts: [{ lead: `Readings stopped on ${day(s, s.access_ended_at)}. A plan before ${first} keeps it.` },
           { button: { label: billing.seePlans, page: "plans" } }] };
     }
@@ -1127,7 +1128,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
   switch (e.kind) {
     case "grid_down":
       return alert(`Grid down at ${plant}`, "grid", "grid", [{ box: {
-        hero: { label: "Grid", value: "Off", tone: "bad", sub: e.from ? `went off between ${e.from} and ${e.at} ${on}` : `since ${e.at} ${on}` },
+        hero: e.from ? { label: "Grid went off between", value: `${e.from} and ${e.at}`, tone: "bad", sub: on } : { label: "Grid off since", value: e.at, tone: "bad", sub: on },
         rows: e.chargePct != null ? [["Battery", `${e.chargePct}%`, "batt"]] : [] } }]);
     case "grid_back":
       return alert(`Grid back at ${plant}`, "grid", "grid", [{ box: {
@@ -1139,7 +1140,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         rows: (e.hotDays ?? 1) > 1 && e.limitC != null ? [[`Over ${e.limitC}°C`, `${e.hotDays} of the last 30 days`]] : [] } }]);
     case "bank_drift": {
       const pcts = e.banks.map((b) => b.chargePct);
-      return alert(`Batteries charging unevenly at ${plant}`, "inverters", "battery", [{ box: {
+      return alert(`Battery levels differ at ${plant}`, "inverters", "battery", [{ box: {
         hero: { label: "Gap", value: `${Math.max(...pcts) - Math.min(...pcts)}%`, tone: "warn", sub: "for over an hour" },
         rows: e.banks.map((b) => [b.name, `${b.chargePct}%`, "batt"] as [string, string, "batt"]) } }]);
     }
@@ -1151,7 +1152,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         { box: { hero: { label: "Battery", value: `${e.chargePct}%`, tone: "warn" } } }]);
     // the inverter as the app names it: "Inverter 2" or the owner's name (SOLAR-937); none on a one-inverter plant
     case "string_dead":
-      return alert(`Panels stopped producing at ${plant}`, "inverters", "panel", [{ box: {
+      return alert(`Some panels stopped producing at ${plant}`, "inverters", "panel", [{ box: {
         hero: { label: e.string, value: "No power", tone: "bad", sub: `since ${e.since} ${on}` },
         rows: [...invRow(e.inverter), ["Other strings", "Producing"]] } }]);
     case "string_back":
@@ -1194,7 +1195,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
       return note(`${brand} disconnected: ${plants}`, `${brand} disconnected`, [
         { lead: `${brand} asked for your login again.` },
         { box: { hero: e.at ? { label: "No readings since", value: e.at, sub: on } : undefined, rows: [["Plants", plants]] } },
-        { lead: "Reconnect to restart readings. We fill in what we missed." },
+        { lead: "Reconnect to restart readings. We'll fill in what we can." },
         { button: { label: "Reconnect", page: "reconnect" } }]);
     case "share_removed":
       return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
@@ -1222,7 +1223,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
       return note(`No readings from ${plants}`, "No readings", [
         { lead: `We can't read your plants from ${brand} right now. Your power isn't affected. Readings start again on their own.` },
         { box: { hero: e.at ? { label: "Last reading", value: e.at, tone: "warn", sub: on } : undefined, rows: [["Plants", plants]] } },
-        { note: "We'll email you when readings come back, and get what we can of the gap." },
+        { note: "We'll email you when readings come back. We'll fill in what we can." },
         openPage("live")]);
   }
   const back = e.kind === "share_back" ? ["Readings back at", "Readings back"] : [`${brand} reconnected for`, `${brand} reconnected`];

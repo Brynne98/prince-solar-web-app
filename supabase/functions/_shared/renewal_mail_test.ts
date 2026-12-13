@@ -12,7 +12,7 @@ const heads = (over: Record<string, unknown>) => {
 };
 
 Deno.test("renewal notice: the same plan, yearly", () =>
-  assertEquals(heads({}), ["Your yearly Family plan renews on 1 Dec 2027", "Family renews on 1 Dec 2027", "We charge R1 990 on 1 Dec 2027"]));
+  assertEquals(heads({}), ["Your yearly Family plan renews on 1 Dec 2027", "Family plan renews on 1 Dec 2027", "We charge R1 990 on 1 Dec 2027"]));
 Deno.test("renewal notice: a smaller plan booked", () =>
   assertEquals(heads({ next_plan: "home", next_plan_name: "Home", next_amount_minor: 99000 }), ["You move to Home on 1 Dec 2027", "You move to Home on 1 Dec 2027", "We charge R990 on 1 Dec 2027"]));
 Deno.test("renewal notice: monthly booked", () =>

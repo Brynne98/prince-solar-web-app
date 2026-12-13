@@ -287,10 +287,10 @@ test('delete reminder, plants on different dates: never one date for all (final 
   const s = { ...acct(), ...tz, at: '2026-12-10T08:00:00Z', access_ended_at: '2026-12-01T08:00:00Z', history_kept_until: '2026-12-31T08:00:00Z',
     plants: [plant(1, { chosen: true, delete_at: '2026-12-31T08:00:00Z' }), plant(2, { chosen: true, delete_at: '2027-01-20T08:00:00Z' })] };
   const m = ctx.AccountText.mail({ key: 'history_delete_soon', state: s });
-  eq(m.subject, 'History of Plant 1 is deleted on 31 Dec 2026');
+  eq(m.subject, 'History of Plant 1 will be deleted on 31 Dec 2026');
   eq(m.parts[0].lead, 'Readings stopped on 1 Dec 2026. Plant 2: history kept until 20 Jan 2027. A plan before 31 Dec 2026 keeps it all.');
   const one = ctx.AccountText.mail({ key: 'history_delete_soon', state: { ...s, plants: [s.plants[0]] } });
-  eq(one.subject, 'Your history is deleted on 31 Dec 2026');
+  eq(one.subject, 'Your history will be deleted on 31 Dec 2026');
 });
 test('delete account: each reason its own words, no link to a section not shown (final fix 15)', () => {
   const d = (o) => ctx.AccountText.deleteBlocked({ ...acct(), ...tz, may_delete: false, owed_minor: 0, dispute_open: false, plan_name: 'Home', cancel_at: null, ...o });
@@ -344,7 +344,7 @@ test('pay screen: each plant with its own date, a date passed left out (verify f
   // the date covers only Plant 1 (Plant 3's has passed): named (verify 4 fix 6)
   eq(ctx.AccountText.payScreen({ ...s, plants: [s.plants[0], s.plants[2]] }).body, 'Readings have stopped. Plant 1: history kept until 31 Dec 2026.');
   const m = ctx.AccountText.mail({ key: 'history_delete_soon', state: { ...s, history_kept_until: '2027-01-20T08:00:00Z', plants: [s.plants[2], s.plants[1]] } });
-  eq(m.subject, 'History of Plant 2 is deleted on 20 Jan 2027');
+  eq(m.subject, 'History of Plant 2 will be deleted on 20 Jan 2027');
 });
 
 test('remove the shared group: a plant whose share was removed is named too (verify 2 fix 4)', () => {
@@ -363,7 +363,7 @@ test('one delete date for only some plants names them (verify 3 fix 7)', () => {
   eq(ctx.AccountText.payScreen(s).body, 'Readings have stopped. Plant 1: history kept until 31 Dec 2026.');
   eq(ctx.AccountText.mail({ key: 'trial_ended', state: s }).parts[0].lead.includes('Plant 1: history kept until 31 Dec 2026.'), true);
   const m = ctx.AccountText.mail({ key: 'history_delete_soon', state: s });
-  eq([m.subject, m.parts[0].lead], ['History of Plant 1 is deleted on 31 Dec 2026',
+  eq([m.subject, m.parts[0].lead], ['History of Plant 1 will be deleted on 31 Dec 2026',
     'Readings stopped on 1 Dec 2026. A plan before 31 Dec 2026 keeps it.']);
 });
 test('remove: a plant gone from two logins goes with either one (verify 4 fix 3)', () => {
@@ -537,9 +537,10 @@ test('emails: soft, refused, no card; the pay-by line under the title; the butto
   const bill = { kind: 'renewal', plan: 'family', plan_name: 'Family', interval: 'month', amount_minor: 9900, currency: 'ZAR', card_type: 'visa', last4: '4081' };
   const soft = T().mail({ key: 'payment_failed', state: unpaid({ past_due_reason: 'retrying', next_try_on: '2026-11-27', card: { card_type: 'visa', last4: '4081' } }), bill });
   eq([soft.subject, soft.title, soft.sub, soft.parts[0].lead], ["Your Family payment didn't go through", 'Pay R99 by 8 Dec 2026 to keep your readings', undefined,
-    "We couldn't charge your Visa •••• 4081. We'll try again on 27 Nov 2026."]);
-  eq(soft.parts[1].button, { label: 'Pay with another card', page: 'pay', bill: '11111111-2222-3333-4444-555555555555' });
-  eq(soft.parts[2].note, 'Or open Billing in the app.');
+    "We couldn't charge your Visa •••• 4081."]);
+  eq(soft.parts[1].rows, [['Next try', '27 Nov 2026']]);
+  eq(soft.parts[2].button, { label: 'Pay with another card', page: 'pay', bill: '11111111-2222-3333-4444-555555555555' });
+  eq(soft.parts[3].note, 'Or open Billing in the app.');
   eq(T().mail({ key: 'card_update', state: unpaid({ past_due_reason: 'refused', card: null, refused_card: { card_type: 'visa', last4: '4081' } }), bill }).parts[1].button.label, 'Pay'); // SOLAR-825
   eq(T().mail({ key: 'payment_failed', state: unpaid({ past_due_reason: 'last_try_failed' }), bill: { ...bill, last4: null } }).parts[0].lead,
     "We couldn't charge your saved card. We won't try again.");
