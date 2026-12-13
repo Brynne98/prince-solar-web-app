@@ -163,7 +163,7 @@ function pill(x, y, text, key, anchor) {
   return `<g stroke="var(--${key})">
     ${line(anchor, [x, y], 'stroke-dasharray="2 3" stroke-width="1.4"')}
     <rect x="${x - w / 2}" y="${y - 13}" width="${w}" height="26" rx="13" fill="var(--panel)" stroke-width="1.5"/>
-    <text x="${x}" y="${y + 5}" text-anchor="middle">${text}</text></g>`;
+    <text x="${x}" y="${y + 5}" text-anchor="middle">${text.replace(/[&<>"']/g, ch => '&#' + ch.charCodeAt(0) + ';')}</text></g>`;
 }
 
 // The picture, and how many battery modules it drew (the caller's next `shown`).

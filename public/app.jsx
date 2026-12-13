@@ -1060,13 +1060,16 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const shown = useRef(1);                    // battery modules drawn last time: added ones drop in
   const fs = firstSteps(me, plantId);
   const plant = (me?.plants || []).find(p => p.id === plantId);
-  const ids = (fs?.steps || []).map(s => s.id).filter(x => !(x === 'rate' && (draft.grid ?? kept.grid) === false));
-  // forward goes to questions still unanswered; Back still walks every question
-  const open = (fs?.left || []).map(s => s.id).filter(x => ids.includes(x));
   const order = Object.keys(STEPS);
+  // the rate is asked only on the grid: the answer on screen counts before it is saved
+  const c = fs?.cfg || {};
+  const base = (fs?.steps || []).map(s => s.id), left = (fs?.left || []).map(s => s.id);
+  const gridOn = draft.grid ?? kept.grid ?? usesGrid(c);
+  const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0 : base.includes(x));
+  // forward goes to questions still unanswered; Back still walks every question
+  const open = ids.filter(x => x === 'rate' ? !(c.tariff_import > 0) : left.includes(x));
   const cur = after ? (open.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
   const asking = !!STEPS[cur];
-  const c = fs?.cfg || {};
   const groups = listOf(c.panel_groups);
   const pic = housePicture(asking ? cur : '', {
     grid: usesGrid(c), rate: c.tariff_import > 0 ? c.tariff_import : null, size: c.battery_kwh > 0 ? c.battery_kwh : null,
@@ -1959,6 +1962,10 @@ function App({ links }) {
   const openSetup = (at, how) => {
     const left = (me?.plants || []).filter(p => !p.view && p.id !== plantId && firstSteps(me, p.id)?.left.length && !stepMarks(me, p).hidden);
     window.track('setup_opened_done', { how });
+    // opened at all counts as asked, so the welcome doesn't follow later by itself
+    asked.current.add(plantId);
+    const plant = (me?.plants || []).find(p => p.id === plantId);
+    if (plant && !stepMarks(me, plant).asked) saveFirstSteps(me, plantId, { asked: true }).then(loadMe).catch(() => {});
     setSetup({ plant: plantId, at, queue: [plantId, ...left.map(p => p.id)] });
   };
   const asked = useRef(new Set());
@@ -1968,9 +1975,7 @@ function App({ links }) {
     if (!firstRead || setup || !plant || plant.view || asked.current.has(plantId)) return;
     const mine = stepMarks(me, plant);
     if (mine.asked || mine.hidden || !firstSteps(me, plantId)?.left.length) return;
-    asked.current.add(plantId);
     openSetup('welcome', 'auto');
-    saveFirstSteps(me, plantId, { asked: true }).then(loadMe).catch(() => {});
   }, [firstRead, plantId, me, !!setup]); // eslint-disable-line react-hooks/exhaustive-deps
   const steps = me && ((v) => <FirstSteps key={plantId} me={me} plantId={plantId} onSaved={reloadPlantConfig} onOpen={(at) => openSetup(at, 'card')} variant={v} />);
   const setupDialog = setup && me && <SetupDialog key={setup.plant} me={me} plantId={setup.plant} at={setup.at} queue={setup.queue}

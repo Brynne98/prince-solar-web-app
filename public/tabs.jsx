@@ -2900,7 +2900,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
         <SettingRow className="sset-row" label="Reserve" note={STEPS.reserve.how} actionClass="conn-actions sset-one"
           action={<>
             <StepField value={f.res} onChange={set('res')} label="Reserve" unit="%" inputMode="numeric" ph={STEPS.reserve.ph} invalid={tried && bad.res} />
-            {err(bad.res, 'Enter 0 to 50.')}
+            {err(bad.res, 'Enter 0 to 100.')}
           </>} /></>,
         <SettingRow className="sset-row" label="Size" note={STEPS.panels.how} actionClass="sset-sum"
           action={<>

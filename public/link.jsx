@@ -297,7 +297,7 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
     // next. Keyboard users keep the ring. After the content's own effects (SOLAR-368).
     const t = setTimeout(() => {
       const a = document.activeElement;
-      if (!back.ring && d.open && d.contains(a) && a !== d && a.matches(':focus-visible')) d.focus({ preventScroll: true });
+      if (!back.ring && d.open && d.contains(a) && a !== d && a.matches(':focus-visible') && !a.matches('input, textarea, select')) d.focus({ preventScroll: true });
     });
     return () => { clearTimeout(t); if (d.open) d.close(); if (back.el && back.el.isConnected) back.el.focus({ preventScroll: true, focusVisible: back.ring }); };
   }, []);
