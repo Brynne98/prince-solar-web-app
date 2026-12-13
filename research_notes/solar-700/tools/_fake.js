@@ -8,6 +8,8 @@ function edit(fn,j){if(!M||!j)return j;
   if(M==='offline'){st.status='offline';st.detail=Object.assign({},st.detail,{lastAt:now-7200});}
   if(M==='cut'){st.reason='login_refused';}
   if(M==='waiting'){st.reason='reconnected';}
+  if(M==='gone'){st.status='offline';st.reason='plant_gone';st.brand=st.brand||'SunSynk';}
+  if(M==='ours'){st.reason='our_side';st.detail=Object.assign({},st.detail,{lastAt:now-300});}
   const ks=Object.keys(st.inverters||{});ks.forEach((k,i)=>{if(quietAll||(one&&i===ks.length-1))st.inverters[k]=Object.assign({},st.inverters[k],{state:'not_reporting',readAt:now-(quietAll?7200:1500)});if(M==='waiting')st.inverters[k]=Object.assign({},st.inverters[k],{state:'waiting'});});}
  if(fn==='api_equipment'&&j.inverters){j.inverters.forEach((s,i)=>{if(quietAll||(one&&i===j.inverters.length-1))s.state='not_reporting';if(M==='waiting')s.state='waiting';});}
  return j;}

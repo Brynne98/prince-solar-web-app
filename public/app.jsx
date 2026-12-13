@@ -59,7 +59,7 @@ const STATUS_WORD = { live: 'Live', delayed: 'Delayed', offline: 'Offline', sett
 const REASON_WORD = (st) => ({
   login_refused: 'Disconnected', // SOLAR-893: one pair everywhere, Disconnected / Reconnect
   reconnected: 'Reconnecting', // SOLAR-899: with the spinner and 'First reading in about a minute'
-  plant_gone: 'Plant removed',
+  plant_gone: 'Removed from ' + (st.brand || 'inverter cloud'), // says where it went (SOLAR-700 header words, 13 Dec)
   brand_down: (st.brand || 'Inverter cloud') + ' down',
   our_side: 'Couldn’t refresh',
 })[st.reason];
@@ -91,7 +91,8 @@ function plantStatus(snap, now = serverClock.now()) {
   const detail = cut ? null
     : waiting ? 'First reading in about a minute'
     : none || st.reason === 'plant_gone' || code === 'paused' ? null
-    : failed ? 'Showing ' + fmtTime(last, tz)
+    // our side failing says what is on screen, as a failed ask does
+    : failed || st.reason === 'our_side' ? 'Showing ' + fmtTime(last, tz)
     : code === 'offline' && !reason ? 'Last reading ' + readAgo(last.getTime(), now, tz)
     : code === 'delayed' && !reason && d.notReporting > 0 && d.total > 1
       ? d.notReporting + ' of ' + d.total + ' inverters' + (quiet.length ? ', ' + age(new Date(Math.min(...quiet.map(i => i.readAt)) * 1000)) : '')
