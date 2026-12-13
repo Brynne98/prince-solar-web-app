@@ -1,0 +1,16 @@
+import { browser, sleep } from './c.mjs';
+const AWAY = +process.argv[2] || 150000;
+const b = await browser(9327); const [t] = await b.tabs(); const p = await b.page(t.targetId);
+await p.s('Page.bringToFront'); await p.size(1280, 900); await p.s('Performance.enable').catch(()=>{}); await p.go('https://app.princesolarhub.co.za/?tab=live&plant=1000000000005'); await sleep(9000);
+const st = String.raw`(document.body.innerText.match(/Updated [^\n·]*/)||[''])[0]`;
+console.log('before', await p.ev(st), await p.ev('document.visibilityState'));
+await p.ev(`window._seen=[];new MutationObserver(()=>{const v=${st};if(window._seen.at(-1)?.[1]!==v)window._seen.push([Math.round(performance.now()),v])}).observe(document.body,{subtree:true,childList:true,characterData:true})`);
+await p.ev(`window._net=[];const of=window.fetch;window.fetch=function(u,o){const t0=Math.round(performance.now()),n=String(u.url||u).replace(/^https:\\/\\/[^/]+/,'').slice(0,60);return of.apply(this,arguments).then(r=>{window._net.push([t0,Math.round(performance.now()),n,r.status]);return r},e=>{window._net.push([t0,Math.round(performance.now()),n,'ERR '+e.message]);throw e})}`);
+await p.ev(`window._vis=[];document.addEventListener('visibilitychange',()=>_vis.push([Math.round(performance.now()),document.visibilityState]));addEventListener('online',()=>_vis.push([Math.round(performance.now()),'online']));document.addEventListener('resume',()=>_vis.push([Math.round(performance.now()),'resume']))`);
+const blank = await b.newTab('about:blank'); await b.send('Target.activateTarget', { targetId: blank.targetId });
+await sleep(500); await p.s('Page.setWebLifecycleState', { state: 'frozen' });
+await sleep(AWAY);
+await p.s('Page.setWebLifecycleState', { state: 'active' }); await b.send('Target.activateTarget', { targetId: t.targetId }); await p.s('Page.bringToFront');
+const t0 = await p.ev('performance.now()'); await sleep(8000);
+console.log('vis', JSON.stringify(await p.ev('window._vis')), await p.ev('document.visibilityState'));console.log('back at', Math.round(t0)); console.log(JSON.stringify(await p.ev('window._seen')));console.log(JSON.stringify(await p.ev(`performance.getEntriesByType('resource').filter(e=>e.startTime>${t0}-200000).map(e=>[Math.round(e.startTime),Math.round(e.responseEnd),e.name.replace(/^https:\\/\\/[^/]+/,'').slice(0,50),e.responseStatus])`)));
+await b.send('Target.closeTarget', { targetId: blank.targetId }); b.close();

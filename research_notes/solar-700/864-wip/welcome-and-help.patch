@@ -1,0 +1,201 @@
+diff --git a/public/sunsynk-data-excel.html b/public/sunsynk-data-excel.html
+index 46992642..6fc4e8d2 100644
+--- a/public/sunsynk-data-excel.html
++++ b/public/sunsynk-data-excel.html
+@@ -26,7 +26,7 @@
+ <main>
+ <h1>SunSynk data <em>in Excel.</em></h1>
+ <p class="lede">Pick any days, up to a year at a time, and download your SunSynk readings. The file opens in Excel or Google Sheets.</p>
+-<figure><img src="img/export-desktop.jpg" width="1280" height="532" alt="Your data in Account: pick the days, then download." decoding="async" /><figcaption>Your data in Account: pick the days, then download.</figcaption></figure>
++<figure><img src="img/export-desktop.jpg" width="1280" height="440" alt="Your data in Account: pick the days, then download." decoding="async" /><figcaption>Your data in Account: pick the days, then download.</figcaption></figure>
+ <h2>How to download</h2>
+ <ol>
+ <li>Open Settings, then Account.</li>
+diff --git a/public/sunsynk-power-cut-alert.html b/public/sunsynk-power-cut-alert.html
+index 97463797..8b5df4e8 100644
+--- a/public/sunsynk-power-cut-alert.html
++++ b/public/sunsynk-power-cut-alert.html
+@@ -26,7 +26,7 @@
+ <main>
+ <h1>Get an alert <em>when the power goes.</em></h1>
+ <p class="lede">The SunSynk app can send a push when the grid drops. Owners often miss it: notifications are off, or the phone closed the app. Prince Solar Hub emails you when the power goes and when it comes back.</p>
+-<figure><img src="img/email-grid-back.jpg" width="1280" height="1000" alt="The power-back email: when it went, when it came back, and for how long." decoding="async" /><figcaption>The power-back email: when it went, when it came back, and for how long.</figcaption></figure>
++<figure><img src="img/email-grid-back.jpg" width="1280" height="1022" alt="The power-back email: when it went, when it came back, and for how long." decoding="async" /><figcaption>The power-back email: when it went, when it came back, and for how long.</figcaption></figure>
+ <h2>SunSynk notifications not working?</h2>
+ <ol>
+ <li>Allow notifications for SunSynk Connect in your phone’s settings.</li>
+diff --git a/public/welcome-scene.js b/public/welcome-scene.js
+index 1b9cc5b2..f5624a85 100644
+--- a/public/welcome-scene.js
++++ b/public/welcome-scene.js
+@@ -112,7 +112,8 @@ function info(d){const k=key(d),n=d.getFullYear()*3+d.getMonth()*31+d.getDate();
+  let pk=0,pi=0;ys.forEach((v,i)=>{if(v>pk){pk=v;pi=i}});
+  const at=String(Math.floor(pi/12)).padStart(2,'0')+':'+String((pi%12)*5).padStart(2,'0');
+  return{made:area(ys),ys,peak:pk,at}}
+-const fmtD=d=>DOW[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()];
++// as the app's date box (chart.jsx): the year only on a day outside this year
++const fmtD=d=>DOW[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()]+(d.getFullYear()!==new Date().getFullYear()?' '+d.getFullYear():'');
+ let sel=BEST,view=new Date(BEST.getFullYear(),BEST.getMonth(),1),cur=null,raf=0;
+ const $=id=>document.getElementById('lb-'+id);
+ const ok=d=>d>=FIRST&&d<=TODAY;
+@@ -130,7 +131,8 @@ function chart(I){
+  const line=I.ys.map((v,i)=>`${i?'L':'M'}${X(i/12).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
+  s+=`<defs><linearGradient id="lbgr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddc84" stop-opacity=".5"/><stop offset="1" stop-color="#3ddc84" stop-opacity=".04"/></linearGradient></defs><path d="${line}L${X(24)} ${Y(0)}L${X(0)} ${Y(0)}Z" fill="url(#lbgr)"/><path d="${line}" fill="none" stroke="#3ddc84" stroke-width="2.2" stroke-linejoin="round"/>`;
+  $('svg').setAttribute('viewBox',`0 0 ${W} ${H}`);$('svg').setAttribute('height',H);$('svg').innerHTML=s}
+-function stats(m,p,at){$('sm').innerHTML=m.toFixed(1)+'<small>kWh</small>';$('sp').innerHTML=p.toFixed(2).replace(/0$/,'')+'<small>kW at '+at+'</small>'}
++// the app's peak beside the chart's title (tabs.jsx): "Peak 9.99 kW at 12:20", watts under 1 kW
++function stats(m,p,at){$('sp').innerHTML='Peak <b>'+(p<.9995?Math.round(p*1000)+' W':p.toFixed(2)+' kW')+'</b> at '+at}
+ function draw(keep){
+  const k=key(sel),I=info(sel);
+  $('dtext').textContent=fmtD(sel);$('cdate').textContent=fmtD(sel);
+@@ -411,20 +413,20 @@ const delta=x=>!x?'':`<div class="ib-d"><b style="color:${x.good===undefined?'#9
+ const card=c=>`<div class="ib-card"><div class="ib-l">${c.l}</div><div class="ib-v" style="color:${C[c.tone||'plain']}">${c.v}${c.u?`<small>${c.u}</small>`:''}</div>${c.sub?`<div class="ib-d">${c.sub}</div>`:''}${delta(c.delta)}</div>`;
+ // The example plant's mail, worded and laid out as the app's own emails (supabase/functions/_shared/email.ts)
+ const MAIL=[
+- {k:'week',dot:C.solar,time:exDM(exDay(2026,9,26)),at:exWDM(exDay(2026,9,26))+', 07:00',subject:'Weekly solar report for Example plant: '+exRange(exDay(2026,9,19),exDay(2026,9,25)),preview:'Made 341 kWh, est. saved R1 027',
++ {k:'week',dot:C.solar,time:exDM(exDay(2026,9,26)),at:exWDM(exDay(2026,9,26))+', 07:00',subject:'Weekly solar report for Example plant: '+exRange(exDay(2026,9,19),exDay(2026,9,25)),preview:'Made 341 kWh, est. saved R1,027',
+   title:exRange(exDay(2026,9,19),exDay(2026,9,25)),sub:'Example plant',
+-  stats:[{l:'Made',v:'341',u:'kWh',tone:'solar',delta:d(6,'last week',true)},{l:'Home',v:'367',u:'kWh',tone:'home',delta:d(-3,'last week',true)},{l:'Imported',v:'70.0',u:'kWh',tone:'grid',delta:d(-12,'last week',true)},{l:'Independence',v:'81%',tone:'cyan',delta:d(4,'last week',true)},{l:'Est. saved',v:'R1 027',tone:'batt',delta:d(5,'last week',true)}],
++  stats:[{l:'Made',v:'341',u:'kWh',tone:'solar',delta:d(6,'last week',true)},{l:'Home',v:'367',u:'kWh',tone:'home',delta:d(-3,'last week',true)},{l:'Imported',v:'70.0',u:'kWh',tone:'grid',delta:d(-12,'last week',true)},{l:'Independence',v:'81.0',u:'%',tone:'cyan',delta:d(4,'last week',true)},{l:'Est. saved',v:'R1,027',delta:d(5,'last week',true)}],
+   bars:{title:'Solar each day',side:'Average 48.7 kWh a day',labels:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],vals:[46.2,51.3,38.4,49.8,48.1,55.6,51.6]},
+   facts:[{l:'Best day',v:'55.6',u:'kWh',tone:'solar',sub:exWDM(exDay(2026,9,24))},{l:'Busiest day',v:'58.9',u:'kWh',tone:'home',sub:exWDM(exDay(2026,9,25))}],
+   btn:'Open Live'},
+- {k:'panels',dot:C.bad,time:exDM(exDay(2026,9,20)),at:exWDM(exDay(2026,9,20))+', 11:55',subject:'Panels stopped producing at Example plant',preview:'Inverter 1, string 3: no power since 11:42',
+-  title:'Panels stopped producing at Example plant',stack:1,stats:[{l:'Inverter 1, string 3',v:'No power',tone:'bad',sub:'since 11:42 today'},{l:'Other panels',v:'OK',tone:'ok'}],btn:'Open Equipment'},
++ {k:'panels',dot:C.bad,time:exDM(exDay(2026,9,20)),at:exWDM(exDay(2026,9,20))+', 11:55',subject:'Panels stopped producing at Example plant',preview:'String 3: no power since 11:42',
++  title:'Panels stopped producing at Example plant',stack:1,stats:[{l:'String 3',v:'No power',tone:'bad',sub:'since 11:42 today'},{l:'Inverter',v:'1'},{l:'Other strings',v:'Producing'}],btn:'Open Equipment'},
+  {k:'uneven',dot:C.warn,time:exDM(exDay(2026,9,16)),at:exWDM(exDay(2026,9,16))+', 09:12',subject:'Batteries charging unevenly at Example plant',preview:'Gap 12% for over an hour',
+   title:'Batteries charging unevenly at Example plant',stack:1,stats:[{l:'Gap',v:'12%',tone:'warn',sub:'for over an hour'},{l:'Battery 1',v:'72%',tone:'batt'},{l:'Battery 2',v:'60%',tone:'batt'}],btn:'Open Equipment'},
+  {k:'hot',dot:C.bad,time:exDM(exDay(2026,9,12)),at:exWDM(exDay(2026,9,12))+', 14:21',subject:'Battery hot at Example plant',preview:'Battery 41°C at 14:20',
+   title:'Battery hot at Example plant',stack:1,stats:[{l:'Battery',v:'41°C',tone:'bad',sub:'at 14:20 today'}],btn:'Open Equipment'},
+  {k:'back',dot:C.grid,time:exDM(exDay(2026,9,3)),at:exWDM(exDay(2026,9,3))+', 18:45',subject:'Grid back at Example plant',preview:'Grid was off for 45 min',
+-  title:'Grid back at Example plant',stack:1,stats:[{l:'Grid was off for',v:'45 min',tone:'ok',sub:'18:00 to 18:45 today'},{l:'Battery',v:'80%',tone:'batt'}],btn:'Open Grid'},
++  title:'Grid back at Example plant',stack:1,stats:[{l:'Grid was off for',v:'45 min',sub:'18:00 to 18:45 today'},{l:'Battery',v:'80%',tone:'batt'}],btn:'Open Grid'},
+  {k:'down',dot:C.bad,time:exDM(exDay(2026,9,3)),at:exWDM(exDay(2026,9,3))+', 18:00',subject:'Grid down at Example plant',preview:'Grid off since 18:00 today, battery 86%',
+   title:'Grid down at Example plant',stack:1,stats:[{l:'Grid',v:'Off',tone:'bad',sub:'since 18:00 today'},{l:'Battery',v:'86%',tone:'batt'}],btn:'Open Grid'}
+ ];
+@@ -677,8 +679,8 @@ const PL = [
+ // kW at minute m of the day: a sun arc 06:00 to 18:40 with passing cloud
+ const kwAt = (p, m) => Math.max(0, Math.sin(Math.PI * (m - 360) / 760)) * p.peak * (.88 + .12 * Math.sin(m / 23));
+ PL.forEach(p => { p.now = kwAt(p, 785); let e = 0; for (let m = 360; m < 785; m += 5) e += (kwAt(p, m) + kwAt(p, m + 5)) / 2 * 5 / 60; p.made = e; });
+-menu.innerHTML = [...new Set(PL.map(p => p.login))].map(l => `<div role="group" aria-label="${l}"><div class="pl-login" aria-hidden="true">${l}</div>`
+-  + PL.map((p, i) => p.login !== l ? '' : `<button type="button" role="option"><span class="tick" aria-hidden="true"></span><b>${p.name}</b><span class="st">Live</span></button>`).join('') + '</div>').join('');
++// as the app's plant menu (app.jsx): each plant with its login in small under the name, no group headings
++menu.innerHTML = PL.map(p => `<button type="button" role="option"><span class="tick" aria-hidden="true"></span><b>${p.name}<small class="pl-sub">${p.login}</small></b><span class="st">Live</span></button>`).join('');
+ const rows = [...menu.querySelectorAll('button')];
+ // solar so far today, 06:00 to now (13:05), against a whole day's width
+ const curve = p => { const pts = []; for (let m = 360; m <= 785; m += 5) pts.push([20 + (m - 360) / 760 * 480, 92 - kwAt(p, m) / 7 * 80]); return pts; };
+diff --git a/public/welcome.html b/public/welcome.html
+index b56fb7ea..d02d770e 100644
+--- a/public/welcome.html
++++ b/public/welcome.html
+@@ -260,12 +260,9 @@ section#features{padding-top:0;scroll-margin-top:140px}
+ /* the app's section titles: "SOLAR · LAST 30 DAYS", the second word brighter; the right side plain */
+ #back .chead>b,#back .lhead>b{font:600 12px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:#9aa5b3}
+ #back .chead>b span,#back .lhead>b span{color:#e7ecf2}
+-#back .lhead>span b{font-weight:600;color:#e7ecf2}
++#back .lhead>span b,#back .chead>span b{font-weight:600;color:#e7ecf2}
++#back .chead>span{font-size:13px}
+ #back #lb-svg{display:block;width:100%;margin-top:12px}
+-#back .stats{display:grid;grid-template-columns:repeat(2,1fr);margin-top:12px;padding-top:12px;border-top:1px solid var(--hair)}
+-#back .stats div{font-size:13px;color:#9aa5b3}
+-#back .stats b{display:block;margin-top:3px;font:700 20px var(--sans);color:#e7ecf2}
+-#back .stats b small{font-size:13px;font-weight:500;color:#9aa5b3;margin-left:3px}
+ #back .last{margin-top:18px;padding-top:14px;border-top:1px solid var(--hair)}
+ #back .lhead{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}
+ #back .bars{display:flex;align-items:flex-end;gap:5px;height:72px;margin-top:10px}
+@@ -290,7 +287,6 @@ section#features{padding-top:0;scroll-margin-top:140px}
+   #back .cal.open{display:block}
+   #back .mhead .sq{width:44px;height:44px}
+   #back .d{height:40px}
+-  #back .stats b{font-size:19px}
+   #back .bars{gap:3px}
+ }
+ 
+@@ -424,14 +420,13 @@ section#features{padding-top:0;scroll-margin-top:140px}
+ #plants .open .pl-pick svg{transform:rotate(180deg)}
+ #plants .pl-menu{position:absolute;left:26px;top:76px;z-index:4;width:min(340px,calc(100% - 52px));padding:6px;border-radius:14px;background:#0f151d;border:1px solid rgba(255,255,255,.16);box-shadow:0 24px 50px rgba(0,0,0,.6);opacity:0;transform:translateY(-6px) scale(.98);transform-origin:top left;pointer-events:none;transition:opacity .2s,transform .25s cubic-bezier(.2,.8,.2,1)}
+ #plants .open .pl-menu{opacity:1;transform:none;pointer-events:auto}
+-#plants .pl-login{padding:8px 12px 4px;font-size:12px;color:#9aa5b3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+-#plants .pl-menu [role="group"]+[role="group"]{border-top:1px solid var(--hair);margin-top:4px;padding-top:4px}
+ #plants .pl-menu button{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;padding:9px 12px;border:0;border-radius:9px;background:transparent;color:#e7ecf2;font:inherit;text-align:left;cursor:pointer}
+ #plants .pl-menu button:hover,#plants .pl-menu button.hov{background:rgba(255,255,255,.06)}
+ #plants .pl-menu button[aria-selected="true"]{background:rgba(255,255,255,.075)}
+ #plants .pl-menu .tick{font-size:13px;color:#e7ecf2}
+ #plants .pl-menu b{font:500 15px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #plants .pl-menu [aria-selected="true"] b{font-weight:600}
++#plants .pl-sub{display:block;margin-top:1px;font:400 12px var(--sans);color:#9aa5b3;overflow:hidden;text-overflow:ellipsis}
+ #plants .pl-menu .st{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ok)}
+ #plants .pl-view{margin-top:18px;transition:opacity .25s}
+ #plants .pl-view.swap{opacity:.25}
+@@ -500,7 +495,7 @@ section#features{padding-top:0;scroll-margin-top:140px}
+ #start .st-go{display:flex;align-items:center;justify-content:center;height:40px;border-radius:10px;background:var(--solar);color:#07130c;font:600 14px var(--sans)}
+ #start .st-fs{justify-content:flex-start;gap:8px;background:radial-gradient(120% 70% at 20% 0,rgba(61,220,132,.06),transparent 60%),linear-gradient(180deg,#121b19,#0c1117);border-color:rgba(61,220,132,.22)}
+ #start .st-fs-top{display:flex;justify-content:space-between;font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:#9aa5b3}
+-#start .st-fs-top .num{font-size:12px}
++#start .st-fs-top .num{font-size:12px;letter-spacing:0;text-transform:none}
+ #start .st-fs ul{list-style:none;display:grid;gap:2px}
+ #start .st-fs li{display:flex;align-items:center;gap:10px;min-height:27px;padding:0 8px;border-radius:8px;font-size:14px;font-weight:500}
+ #start .st-fs li i{flex:none;width:15px;height:15px;border-radius:50%;border:1.5px solid rgba(255,255,255,.3)}
+@@ -691,7 +686,7 @@ footer nav a{white-space:nowrap}
+ #pricing .wrap{text-align:center}#pricing .lede{margin-left:auto;margin-right:auto}#pricing .plans{margin-left:auto;margin-right:auto;text-align:left}
+ /* Figures (SOLAR-858): the app's figure style (index.html .mono, .fbox-val, .stat-value): Space Grotesk,
+    a little tighter, every digit the same width. Last, so it also sets the spacing of the rules above. */
+-.num,.fb .v,.fb-foot,.axis,.stats b,.toast .cards b,#back .d,#back .stats b,#back .ax,#back svg text,#mail .ib-row .ib-t,
++.num,.fb .v,.fb-foot,.axis,.stats b,.toast .cards b,#back .d,#back .ax,#back svg text,#mail .ib-row .ib-t,
+ .ib-from span:last-child,#mail .ib-card .ib-v,#mail .ib-bars div.ib-best::before,.ib-lbls span,#batt .bt-big b,#batt .bt-row b,
+ #faults .fl-tile .v,#save .sv-v,#wall .w-clock,#plants .pl-stats b,#start .st-n,.ph-row b,.price{font-family:var(--sans);letter-spacing:-.02em;font-feature-settings:"tnum"}
+ </style>
+@@ -853,9 +848,8 @@ footer nav a{white-space:nowrap}
+     <div class="grid" id="lb-grid"></div>
+    </div>
+    <div class="chart">
+-    <div class="chead"><b>Solar · <span id="lb-cdate"></span></b></div>
++    <div class="chead"><b>Solar · <span id="lb-cdate"></span></b><span class="mut" id="lb-sp"></span></div>
+     <svg id="lb-svg" role="img" aria-label="Solar made, hour by hour"></svg>
+-    <div class="stats"><div>Made<b id="lb-sm"></b></div><div>Peak<b id="lb-sp"></b></div></div>
+    </div>
+   </div>
+   <div class="last">
+@@ -984,12 +978,10 @@ footer nav a{white-space:nowrap}
+     <div>
+       <span class="st-n">3</span>
+       <div class="st-shot st-fs">
+-        <div class="st-fs-top"><span>Finish setup</span><span class="num">2/7</span></div>
++        <div class="st-fs-top"><span>Finish setup</span><span class="num">1 of 5</span></div>
+         <ul>
+-          <li class="done"><i></i><span>Sign up</span></li>
+-          <li class="done"><i></i><span>Add plant</span></li>
++          <li class="done"><i></i><span>Grid connection</span></li>
+           <li class="cur"><i></i><span>Electricity rate</span></li>
+-          <li><i></i><span>Connected to the grid</span></li>
+           <li><i></i><span>Battery size</span></li>
+           <li><i></i><span>Battery reserve</span></li>
+           <li><i></i><span>Solar panels</span></li>
+@@ -1022,7 +1014,7 @@ footer nav a{white-space:nowrap}
+     <p class="lede rv d1">No card to start.</p>
+     <div class="period rv d1" role="group" aria-label="Billing period">
+       <button type="button" data-p="m" aria-pressed="true">Monthly</button>
+-      <button type="button" data-p="y" aria-pressed="false">Yearly <span>(2 months free)</span></button>
++      <button type="button" data-p="y" aria-pressed="false">Yearly <span>· 2 months free</span></button>
+     </div>
+     <p class="offer-band rv d1" hidden></p>
+     <div class="plans">
+@@ -1031,7 +1023,7 @@ footer nav a{white-space:nowrap}
+         <div class="price" data-offer="home"><span class="m">R99<small>a month</small></span><span class="y">R990<small>a year</small></span></div>
+         <div class="per" data-offer="home"><span class="m">About R3 a day</span><span class="y">About R83 a month</span></div>
+         <ul>
+-          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>2 plants</li>
++          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>Up to 2 plants</li>
+           <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>Battery time left</li>
+           <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>Weekly, monthly and yearly reports</li>
+           <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>Fault checks</li>
+@@ -1046,7 +1038,7 @@ footer nav a{white-space:nowrap}
+         <div class="per" data-offer="family"><span class="m">About R40 a plant</span><span class="y">About R166 a month</span></div>
+         <ul>
+           <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f2c36b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>Everything in Home</li>
+-          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f2c36b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>5 plants</li>
++          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f2c36b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>Up to 5 plants</li>
+         </ul>
+         <p class="extra">More than 5 plants? <a href="mailto:hello@princesolarhub.co.za">Email us</a>.</p>
+         <a class="btn sun" data-plan="family" href="https://app.princesolarhub.co.za/?signup&amp;plan=family&amp;period=monthly">Start free trial</a>
