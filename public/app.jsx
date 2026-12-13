@@ -1113,7 +1113,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
           <div className="setup-step setup-centre" key="welcome">
             {/* the same rows above the picture as a question has, unseen, so the house stays put (Brynne, 13 Dec) */}
             <span className="setup-of">{of}</span>
-            <div className="fs-prog setup-ghost" aria-hidden="true"><Meter pct={0} color="var(--accent)" /><span className="fs-n">Question</span></div>
+            <div className="setup-seg setup-ghost" aria-hidden="true"><i /></div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>Set up {name}</h2>
             <p className="setup-why">A few quick questions so your numbers are right. Skip any you don’t know.</p>
@@ -1135,9 +1135,9 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
           </div>
         ) : (
           <div className="setup-step" key={cur}>
-            <span className="setup-of">{name}{of ? ' · ' + of.toLowerCase() : ''}</span>
-            <div className="fs-prog"><Meter pct={100 * (ids.indexOf(cur) + 1) / ids.length} color="var(--accent)" />
-              <span className="fs-n">Question {ids.indexOf(cur) + 1} of {ids.length}</span></div>
+            {/* the plant, the count, and a piece per question (Brynne, 13 Dec, pick 3); "plant 1 of 2" is the welcome's and the end's */}
+            <div className="setup-of"><b>{name}</b><span className="setup-n">Question {ids.indexOf(cur) + 1} of {ids.length}</span></div>
+            <div className="setup-seg" aria-hidden="true">{ids.map((x, k) => <i key={x} className={k <= ids.indexOf(cur) ? 'on' : null} />)}</div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
             <p className="setup-why">{STEPS[cur].why}</p>
