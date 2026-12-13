@@ -1,6 +1,6 @@
 # SOLAR-372 end-to-end test, 13 Dec 2026
 
-Production at v0.78.175/176 (no payment made). Billing in depth on a local stack with the Paystack test key.
+Production at v0.78.175 to 177 (no payment made). Billing in depth on a local stack with the Paystack test key.
 Screens: `reports/solar-372-shots/`. Times SAST.
 
 ## A. Production (app.princesolarhub.co.za)
@@ -9,7 +9,7 @@ Screens: `reports/solar-372-shots/`. Times SAST.
 |---|------|--------|-------|
 | A1 | Sign in by one-time link (+test2, +test) | Pass | pane |
 | A2 | Sign-in screen, 390 and 1280, light and dark | Pass | sheet-signin.png |
-| A3 | Wrong password | Pass on local stack ("Email or password is wrong"). Production pane stops at the bot check ("The bot check didn't finish"), as meant for a scripted browser | wrong-password-390.png |
+| A3 | Wrong password | Pass on production by hand in the pane (bot check finished): "Email or password is wrong". Also pass on local stack | prod-wrong-pw.png (local only, shows test address) |
 | A4 | 12 pages x 390/1280 x light/dark (+test2, 46 shots) | Pass: 0 console errors, no sideways scroll, no NaN/undefined/null, no stuck loading | sheet-390-*.png, sheet-1280-*.png, sheet-tall-*.png |
 | A5 | Ended plan account (+test) | Pass: "Your Home plan has ended" cover, billing "Home ended on 18 Nov 2026", R49 refund listed, history kept until 7 Jan 2027 | sheet-t1-*.png |
 | A6 | Link a SunSynk login (beach@mock) | Pass: "Login added", Beach house chosen 3 of 5, history loading %, live in ~2 min | pane |
@@ -19,6 +19,9 @@ Screens: `reports/solar-372-shots/`. Times SAST.
 | A10 | Notifications switches | Fail: switch reads on while that alert's emails are off | SOLAR-967, fixed in v0.78.177 |
 | A11 | Emails (Gmail, +test2) | Pass: 60-days, weekly and monthly reports, No readings / Readings back; fresh pair 13 Dec 23:16 and 23:25 after the readings switch went back on | Gmail, msg.outbox |
 | A12 | Billing up to pay: plans pop-up, Continue, confirm "Start Family: R199 a month from 12 Mar 2027, Visa 4081" | Pass, Cancel pressed, no payment | pane |
+| A13 | Low battery alert (Away home, away@mock, charge 20%) | Pass: level set to "Below 25%" in Notifications 23:35; email "Battery at 20% at Away home" sent 23:37 and in Gmail; bell "Battery low, 20%, below your 25%"; push dropped "no device" (expected). Level set back to Off | prod-battery-low-bell.png, msg.outbox |
+| A14 | Grid down / back alert | Not testable on prod: no @mock plant loses grid (mock grid voltage is fixed while the plant is on grid). Paths covered by SQL suites (alert-queue, warning tests) and Gmail history | - |
+| A15 | Panel string dead / back alert | Not testable on prod: the mock splits solar evenly over 2 strings, so no string ever drops. Same SQL suite coverage | - |
 
 ## B. Billing, local stack, Paystack test key
 
