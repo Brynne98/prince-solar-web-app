@@ -195,13 +195,14 @@ begin
                    cross join lateral billing.accounts_live(array[se.account], p_at) al
                   where se.plant = p_plant and se.chosen_at <= p_at and (se.closed_at is null or se.closed_at > p_at)
                     and al.account = se.account and al.live and not al.must_choose) then status := 'paused';
-  -- SOLAR-968: chosen again (added back, or a plan back), history loading, and not reading when it
-  -- was asked (nothing in the 15 min before) nor since: Setting up, not Offline by a reading from
-  -- before (first_read stays from then). One another account kept reading is judged as before.
+  -- SOLAR-968: its readings started again (added back, or a plan back: billing.readings_start, which
+  -- skips a plant another account kept reading) and nothing read since: Setting up, or Waiting for
+  -- first reading, not Offline by a reading from before (first_read stays from then). The last
+  -- answer's newest reading counts too: one read since and then gone is still read
   elsif not n.first_read
-        or exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open'
-                     and i.requested_at > p_at - interval '2 days'
-                     and coalesce(r_ts, 0) < extract(epoch from date_trunc('minute', i.requested_at))::bigint - 900) then
+        or exists (select 1 from private.plant_alert_state pa where pa.plant_id = p_plant
+                     and pa.started_at > now_s - 2 * 86400
+                     and greatest(r_ts, (o.answer->>'lastTs')::bigint, 0) < pa.started_at / 60 * 60) then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;
   -- SOLAR-806, plants.quiet: Offline when every inverter is quiet 60 min, Delayed when one is quiet

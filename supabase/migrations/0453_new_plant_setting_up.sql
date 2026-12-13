@@ -3,9 +3,13 @@
 -- stored answer, and nothing built it again when the plant was chosen: Paused until its next due
 -- build. That build skipped Setting up (first_read from the earlier link) and judged the old
 -- reading: Offline until the first poll.
--- Now: plants.now_build says Setting up while a history import is open and nothing was read since
--- it was asked; a seat opened or closed builds the plant's answer at commit (plants.now_on_seat).
--- Going back: now_build as 0442 left it; drop trigger now_on_seat and plants.now_on_seat().
+-- Now: plants.now_build says Setting up (Waiting for first reading with no import open) when the
+-- plant's readings started again (private.plant_alert_state.started_at, which billing.readings_start
+-- does not move for a plant another account reads) and nothing was read since. A seat opened or
+-- closed, or readings started, builds the plant's status at commit (plants.now_on_seat, no trends,
+-- once per plant, at most 5 plants, else marked due).
+-- Going back: now_build as 0442 left it; drop triggers now_on_seat, now_on_readings_start and
+-- plants.now_on_seat().
 
 begin;
 set local lock_timeout = '5s';
@@ -207,13 +211,14 @@ begin
                    cross join lateral billing.accounts_live(array[se.account], p_at) al
                   where se.plant = p_plant and se.chosen_at <= p_at and (se.closed_at is null or se.closed_at > p_at)
                     and al.account = se.account and al.live and not al.must_choose) then status := 'paused';
-  -- SOLAR-968: chosen again (added back, or a plan back), history loading, and not reading when it
-  -- was asked (nothing in the 15 min before) nor since: Setting up, not Offline by a reading from
-  -- before (first_read stays from then). One another account kept reading is judged as before.
+  -- SOLAR-968: its readings started again (added back, or a plan back: billing.readings_start, which
+  -- skips a plant another account kept reading) and nothing read since: Setting up, or Waiting for
+  -- first reading, not Offline by a reading from before (first_read stays from then). The last
+  -- answer's newest reading counts too: one read since and then gone is still read
   elsif not n.first_read
-        or exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open'
-                     and i.requested_at > p_at - interval '2 days'
-                     and coalesce(r_ts, 0) < extract(epoch from date_trunc('minute', i.requested_at))::bigint - 900) then
+        or exists (select 1 from private.plant_alert_state pa where pa.plant_id = p_plant
+                     and pa.started_at > now_s - 2 * 86400
+                     and greatest(r_ts, (o.answer->>'lastTs')::bigint, 0) < pa.started_at / 60 * 60) then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;
   -- SOLAR-806, plants.quiet: Offline when every inverter is quiet 60 min, Delayed when one is quiet
@@ -556,26 +561,30 @@ CREATE OR REPLACE FUNCTION plants.now_on_seat()
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
+declare p bigint := coalesce(to_jsonb(new)->>'plant', to_jsonb(new)->>'plant_id')::bigint;
 begin
-  -- SOLAR-968: a plant chosen or let go reads Setting up or Paused at once, not at its next due build.
-  -- Run at commit (deferred), so the build sees the history import the same transaction opened.
-  -- A failed build never fails the choice: it is left for the job's next minute.
+  -- SOLAR-968: a plant chosen or let go (billing.seats), or its readings started again
+  -- (private.plant_alert_state.started_at: a plan back), reads Setting up or Paused at once, not at
+  -- its next due build. Run at commit (deferred), so the build sees all the transaction wrote.
   -- Once per plant per transaction: every row has changed by then, so the first build sees them all.
-  if position(',' || new.plant || ',' in coalesce(current_setting('plants.seat_built', true), '')) > 0 then
+  if position(',' || p || ',' in coalesce(current_setting('plants.seat_built', true), '')) > 0 then
     return null;
   end if;
-  perform set_config('plants.seat_built', coalesce(nullif(current_setting('plants.seat_built', true), ''), ',') || new.plant || ',', true);
-  if exists (select 1 from plants.plants p where p.id = new.plant) then
+  perform set_config('plants.seat_built', coalesce(nullif(current_setting('plants.seat_built', true), ''), ',') || p || ',', true);
+  if exists (select 1 from plants.plants x where x.id = p) then
+    -- A failed build never fails the transaction: it is left for the job's next minute
     begin
-      -- an account's own choice (up to 5 plants) is built here; past that (a batch job's many
-      -- seats) each is only marked due, so the job builds it in its next minute
-      if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) > 5 then
-        perform plants.now_due(new.plant);
+      -- the status only, the trends left to the job (as poll_commit_v2: a build with them took
+      -- 12-22 s at times); never waits for another build (SOLAR-934). An account's own choice (up to
+      -- 5 plants) is built here; past that (a batch job's many seats) each is only marked due
+      if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) <= 5
+         and pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p::text)) then
+        perform plants.now_save(p, now(), false, false);
       else
-        perform plants.now_save_soon(new.plant);
+        perform plants.now_due(p);
       end if;
     exception when others then
-      raise warning 'plants.now_on_seat %: %', new.plant, sqlerrm;
+      raise warning 'plants.now_on_seat %: %', p, sqlerrm;
     end;
   end if;
   return null;
@@ -586,5 +595,8 @@ revoke all on function plants.now_on_seat() from public, anon, authenticated;
 create constraint trigger now_on_seat after insert or update of chosen_at, closed_at on billing.seats
   deferrable initially deferred
   for each row execute function plants.now_on_seat();
+create constraint trigger now_on_readings_start after insert or update of started_at on private.plant_alert_state
+  deferrable initially deferred
+  for each row when (new.started_at is not null) execute function plants.now_on_seat();
 
 commit;
