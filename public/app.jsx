@@ -47,6 +47,8 @@ const readAgo = (t, now = shownNow(), tz = plantNow.tz) => {
 function useNow(ms) {
   const [n, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), ms); return () => clearInterval(t); }, [ms]);
+  // back on screen: draw now, so the hold's timer below is set even while the wake's answer is slow (SOLAR-971)
+  useEffect(() => pageClock.on(b => { if (b.kind === 'wake') tick(k => k + 1); }), []);
   const lag = pageClock.lag(); // held after coming back: draw again when the hold ends
   useEffect(() => { if (!lag) return; const t = setTimeout(() => tick(k => k + 1), WAKE_HOLD_MS); return () => clearTimeout(t); }, [lag, n]);
   return shownNow(); // read at each draw: the first is before the server's time is known (SOLAR-769)

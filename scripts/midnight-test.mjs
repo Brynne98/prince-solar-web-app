@@ -103,15 +103,15 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
 // A component drawn with React's hooks kept between draws: draw() returns its element, with the first
 // frame after a change (before its effects) in first().
 function mount(Comp, props) {
-  const slots = []; let i = 0, dirty = false, queue = [];
+  const slots = []; let i = 0, dirty = false, queue = [], asked = false;
   const same = (a, b) => a && b && a.length === b.length && a.every((x, k) => Object.is(x, b[k]));
   const slot = (init) => { if (i >= slots.length) slots.push(init()); return slots[i++]; };
-  const hooks = { useState: (v) => { const s = slot(() => { const o = { v: typeof v === 'function' ? v() : v }; o.set = (x) => { const n = typeof x === 'function' ? x(o.v) : x; if (!Object.is(n, o.v)) { o.v = n; dirty = true; } }; return o; }); return [s.v, s.set]; },
+  const hooks = { useState: (v) => { const s = slot(() => { const o = { v: typeof v === 'function' ? v() : v }; o.set = (x) => { const n = typeof x === 'function' ? x(o.v) : x; if (!Object.is(n, o.v)) { o.v = n; dirty = true; asked = true; } }; return o; }); return [s.v, s.set]; },
     useRef: (v) => slot(() => ({ current: v })), useId: () => 'id', useCallback: (f) => f, useLayoutEffect() {}, useSyncExternalStore: (a, get) => get(),
     useMemo: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) Object.assign(s, { d, v: f() }); return s.v; },
     useEffect: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) queue.push(() => { s.d = d; s.off?.(); s.off = f(); }); } };
   const pass = () => { globalThis.reactStub = hooks; try { let el; do { dirty = false; i = 0; queue = []; el = Comp(props()); } while (dirty); return el; } finally { delete globalThis.reactStub; } };
-  return { first: pass, unmount() { slots.forEach(s => s.off?.()); }, draw() { let el, q; do { el = pass(); q = queue; queue = []; dirty = false; q.forEach(f => f()); } while (dirty); return el; } };
+  return { asked: () => { const a = asked; asked = false; return a; }, first: pass, unmount() { slots.forEach(s => s.off?.()); }, draw() { let el, q; do { el = pass(); q = queue; queue = []; dirty = false; q.forEach(f => f()); } while (dirty); return el; } };
 }
 const find = (el, ok) => { if (Array.isArray(el)) { for (const x of el) { const r = find(x, ok); if (r) return r; } return null; } return !el?.props ? null : ok(el) ? el : find(el.props.children, ok); };
 const JHB = RealDate.UTC(2026, 11, 2, 22), plain = { day: '2026-12-03', pv: 0, graph: 'empty' };
@@ -419,6 +419,22 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   eq('yesterday\'s holes stay with their day', d.app.plantNow.gaps.length > 0 && d.app.plantNow.gapDay !== d.shown().day, true);
 }
 globalThis.Date = RealDate; globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClear;
+// SOLAR-971: back from another app with the answer slow, the header draws at once (held at going away) and again
+// when the hold ends, not only when the answer lands
+{
+  const si = globalThis.setInterval; globalThis.setInterval = () => 0;
+  const d = await device({ midnight: JHB, start: -30 * MIN }), { app } = d;
+  const ui = mount(() => app.useNow(15000), () => ({}));
+  ui.draw(); ui.asked();
+  d.hide(); await d.advance(4 * MIN);
+  d.net.wait = 10000; d.show(); await d.advance(400);
+  eq('back with a slow answer: the header draws at once', ui.asked(), true);
+  eq('... held at going away', Date.now() - ui.draw() > 3 * MIN, true);
+  await d.advance(3000);
+  eq('... and again when the hold ends, the answer still on its way', ui.asked(), true);
+  eq('... the time moved on', Date.now() - ui.draw() < MIN, true);
+  d.net.wait = 40; ui.unmount(); globalThis.setInterval = si;
+}
 await closeApp();
 console.log(`${n} midnight checks, ${failed} failed`);
 process.exit(failed ? 1 : 0);
