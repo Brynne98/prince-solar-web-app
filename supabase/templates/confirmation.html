@@ -1,8 +1,17 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>Confirm your email</title>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@700&display=swap" rel="stylesheet">
+<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>Confirm your email</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;supported-color-schemes:dark}
+:root{color-scheme:light dark;supported-color-schemes:light dark}
+@media (prefers-color-scheme:dark){
+.t{color:#e7ecf2!important}.s2{color:#c3ccd6!important}.m{color:#9aa5b3!important}.d{color:#7f8da0!important}
+.bg{background:#0a0d12!important}.sh{background:#11161d!important;border-color:rgba(255,255,255,.07)!important}
+.bx{background:#141a22!important}.ln{border-color:rgba(255,255,255,.07)!important}
+.bz{background:rgba(255,255,255,.08)!important}.br{background:#3a4654!important}.bs{background:#3ddc84!important}
+.oc{border-color:#4a5666!important}.nb{background:#1f3a2b!important;color:#3ddc84!important}
+.bt{background:#3ddc84!important}.btx{color:#0a0d12!important}
+.solar{color:#3ddc84!important}.home{color:#f87171!important}.grid{color:#facc15!important}.cyan{color:#22d3ee!important}.batt{color:#a78bfa!important}.ok{color:#84cc16!important}.warn{color:#f59e0b!important}.bad{color:#ef4444!important}
+}
 body{margin:0;padding:0}
 a{color:inherit}
 @media (max-width:520px){.pad{padding:20px 20px var(--pb-m,8px)!important}}
@@ -10,16 +19,16 @@ a{color:inherit}
 @media (min-width:341px) and (max-width:420px){.chg{min-height:34px}}
 .pad{--pb-m:12px}</style></head>
 <body style="margin:0;padding:0">
-<!-- The dark fills the whole mail window, with the lighter card in the middle (SOLAR-287). -->
-<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" style="background:#0a0d12"><tr><td align="center" style="padding:40px 8px">
+<!-- The page colour fills the whole mail window, with the card in the middle (SOLAR-287). -->
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" style="background:#eaedf2"><tr><td align="center" style="padding:40px 8px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
-<tr><td style="padding:24px 16px 16px 20px"><a href="https://app.princesolarhub.co.za" style="text-decoration:none"><img src="https://princesolarhub.co.za/icon-192.png" width="28" height="28" alt="" style="vertical-align:middle;border:0;border-radius:6px"> <span class="t" style="vertical-align:middle;font:700 17px/1 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e7ecf2">Prince Solar Hub</span></a></td></tr>
-<tr><td style="padding:0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="card pad" style="background:#11161d;border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:32px 32px 24px">
-<h1 class="t" style="margin:0 0 16px;font:700 20px/1.3 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:-.02em;color:#e7ecf2">Confirm your&nbsp;email</h1>
+<tr><td style="padding:24px 16px 16px 20px"><a href="https://app.princesolarhub.co.za" style="text-decoration:none"><img src="https://princesolarhub.co.za/icon-192.png" width="28" height="28" alt="" style="vertical-align:middle;border:0;border-radius:6px"> <span class="t" style="vertical-align:middle;font:700 17px/1 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827">Prince Solar Hub</span></a></td></tr>
+<tr><td style="padding:0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="card pad sh" style="background:#ffffff;border:1px solid rgba(15,23,42,.09);border-radius:12px;padding:32px 32px 24px">
+<h1 class="t" style="margin:0 0 16px;font:700 20px/1.3 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:-.02em;color:#111827">Confirm your&nbsp;email</h1>
 
-<p class="m" style="margin:0 0 16px;font:400 15px/1.55 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#9aa5b3">Tap the button to finish signing up as <a href="mailto:{{ .Email }}" style="color:#e7ecf2;text-decoration:none;font-weight:700">{{ .Email }}</a>.</p>
-<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 12px"><tr><td style="border-radius:8px;background:#3ddc84"><a href="{{ .RedirectTo }}#verify={{ .TokenHash }}&type=signup" style="display:inline-block;padding:13px 24px;font:600 15px/1 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0a0d12;text-decoration:none;border-radius:8px">Confirm email</a></td></tr></table>
-<p class="d" style="margin:0;font:400 13px/1.5 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#7f8da0">The link works once, for 24 hours.</p>
+<p class="m" style="margin:0 0 16px;font:400 15px/1.55 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#4b5563">Tap the button to finish signing up as <a href="mailto:{{ .Email }}" class="t" style="color:#111827;text-decoration:none;font-weight:700">{{ .Email }}</a>.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 12px"><tr><td class="bt" style="border-radius:8px;background:#137a3a"><a href="{{ .RedirectTo }}#verify={{ .TokenHash }}&type=signup" class="btx" style="display:inline-block;padding:13px 24px;font:600 15px/1 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#ffffff;text-decoration:none;border-radius:8px">Confirm email</a></td></tr></table>
+<p class="d" style="margin:0;font:400 13px/1.5 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#5a6676">The link works once, for 24 hours.</p>
 </td></tr></table></td></tr>
-<tr><td style="padding:16px 20px 20px"><p class="d" style="margin:0 0 6px;font:400 12px/1.5 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#7f8da0">Didn't sign up? Ignore this email.</p><p class="d" style="margin:0 0 6px;font:400 12px/1.5 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#7f8da0">Need help? Email <a style="color:#7f8da0;text-decoration:underline" href="mailto:hello@princesolarhub.co.za">hello@princesolarhub.co.za</a>.</p></td></tr>
+<tr><td style="padding:16px 20px 20px"><p class="d" style="margin:0 0 6px;font:400 12px/1.5 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#5a6676">Didn't sign up? Ignore this email.</p><p class="d" style="margin:0 0 6px;font:400 12px/1.5 'Space Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#5a6676">Need help? Email <a class="d" style="color:#5a6676;text-decoration:underline" href="mailto:hello@princesolarhub.co.za">hello@princesolarhub.co.za</a>.</p></td></tr>
 </table></td></tr></table></body></html>

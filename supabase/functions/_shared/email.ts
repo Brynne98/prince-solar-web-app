@@ -43,7 +43,7 @@ const LINK_LIFE = "The link works once, for 24 hours.";
 
 // An email address in body text. Gmail links any address it finds and paints it blue,
 // so give it a link of our own in the text colour.
-const addr = (email: string) => `<a href="mailto:${email}" style="color:#e7ecf2;text-decoration:none;font-weight:700">${email}</a>`;
+const addr = (email: string) => `<a href="mailto:${email}" class="t" style="color:#111827;text-decoration:none;font-weight:700">${email}</a>`;
 // The one help line every email ends with.
 const HELP = `Need help? Email <a href="mailto:hello@princesolarhub.co.za">hello@princesolarhub.co.za</a>.`;
 
@@ -54,18 +54,25 @@ import { type Change, changeWords, energyParts, moneyText, pctParts } from "./fi
 // Same roles as the app's :root (public/index.html, SOLAR-346). The five power colours
 // mean only solar, home, grid, charge and battery; status words take ok, warn or bad;
 // the main button takes accent. Money has no colour: it stays plain text.
+// Light by default, the app's light text colours (--pv-text...); a mail app in dark mode
+// that reads prefers-color-scheme gets C_DARK, the app's :root, from STYLE, through the
+// class each coloured element carries (SOLAR-961).
 const C = {
-  solar: "#3ddc84",
-  home: "#f87171",
-  grid: "#facc15",
-  cyan: "#22d3ee",
-  batt: "#a78bfa",
-  ok: "#84cc16",
-  warn: "#f59e0b",
-  bad: "#ef4444",
+  solar: "#137a3a",
+  home: "#b94a3c",
+  grid: "#9a6404",
+  cyan: "#0e7490",
+  batt: "#7c3aed",
+  ok: "#477310",
+  warn: "#b4470e",
+  bad: "#b91c1c",
 } as const;
-const ACCENT = "#3ddc84";
 type Tone = keyof typeof C;
+const C_DARK: Record<Tone, string> = {
+  solar: "#3ddc84", home: "#f87171", grid: "#facc15", cyan: "#22d3ee",
+  batt: "#a78bfa", ok: "#84cc16", warn: "#f59e0b", bad: "#ef4444",
+};
+const ACCENT = "#137a3a";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -76,8 +83,20 @@ const FIG = `${SANS};letter-spacing:-.02em;font-variant-numeric:tabular-nums`;
 
 // .chg: a report card's change line wraps to two lines between 341 and 420 px; every card
 // keeps two there, so a row stays even (SOLAR-452)
+// Dark set, by class: t main text, s2 second text, m body grey, d dim grey, bg page,
+// sh the card, bx a box or tile, ln a box's rule, bz/br/bs empty, plain and best bar,
+// oc an open check, nb a step number, bt/btx the button; tones by their own name.
 const STYLE = `
-:root{color-scheme:dark;supported-color-schemes:dark}
+:root{color-scheme:light dark;supported-color-schemes:light dark}
+@media (prefers-color-scheme:dark){
+.t{color:#e7ecf2!important}.s2{color:#c3ccd6!important}.m{color:#9aa5b3!important}.d{color:#7f8da0!important}
+.bg{background:#0a0d12!important}.sh{background:#11161d!important;border-color:rgba(255,255,255,.07)!important}
+.bx{background:#141a22!important}.ln{border-color:rgba(255,255,255,.07)!important}
+.bz{background:rgba(255,255,255,.08)!important}.br{background:#3a4654!important}.bs{background:#3ddc84!important}
+.oc{border-color:#4a5666!important}.nb{background:#1f3a2b!important;color:#3ddc84!important}
+.bt{background:#3ddc84!important}.btx{color:#0a0d12!important}
+${Object.entries(C_DARK).map(([k, v]) => `.${k}{color:${v}!important}`).join("")}
+}
 body{margin:0;padding:0}
 a{color:inherit}
 @media (max-width:520px){.pad{padding:20px 20px var(--pb-m,8px)!important}}
@@ -134,8 +153,8 @@ function drawBars(b: Bars): string {
   const td = (inner: string, i: number, style = "") =>
     `<td width="${w}%"${b.titles ? ` title="${esc(b.titles[i])}"` : ""} style="padding:0 ${pad}px;${style}">${inner}</td>`;
   const bar = (n: number | null, i: number) => n == null
-    ? `<div style="height:2px;line-height:2px;font-size:1px;background:rgba(255,255,255,.08)">&nbsp;</div>`
-    : `<div style="height:${Math.max(3, Math.round((n / max) * H))}px;line-height:1px;font-size:1px;background:${i === best ? "#3ddc84" : "#3a4654"};border-radius:3px 3px 0 0">&nbsp;</div>`;
+    ? `<div class="bz" style="height:2px;line-height:2px;font-size:1px;background:rgba(15,23,42,.09)">&nbsp;</div>`
+    : `<div class="${i === best ? "bs" : "br"}" style="height:${Math.max(3, Math.round((n / max) * H))}px;line-height:1px;font-size:1px;background:${i === best ? "#158f42" : "#cbd2db"};border-radius:3px 3px 0 0">&nbsp;</div>`;
   // The best value, with its unit, is wider than a bar, so its cell spans R bars on each
   // side and centres over its own bar. R is enough bars to hold the ~70px label on a
   // ~290px phone chart. Near either end there aren't R bars to that side, so the label
@@ -151,14 +170,14 @@ function drawBars(b: Bars): string {
   // equal cells comes first; otherwise the spanning label cell squeezes its bars.
   const sizer = `<tr>${v.map(() => `<td width="${w}%" style="padding:0;height:0;line-height:0;font-size:0"></td>`).join("")}</tr>`;
   const tag = best < 0 ? "" : `<tr>${v.slice(0, a0).map((_, i) => empty(i)).join("")}` +
-    `<td colspan="${a1 - a0 + 1}" style="padding:0 ${pad}px 5px;vertical-align:bottom;height:11px"><div style="font:700 11px/1 ${FIG};color:#3ddc84;text-align:${align};white-space:nowrap">${kwh(v[best]!).join(" ")}</div></td>` +
+    `<td colspan="${a1 - a0 + 1}" style="padding:0 ${pad}px 5px;vertical-align:bottom;height:11px"><div class="solar" style="font:700 11px/1 ${FIG};color:${C.solar};text-align:${align};white-space:nowrap">${kwh(v[best]!).join(" ")}</div></td>` +
     `${v.slice(a1 + 1).map((_, i) => empty(a1 + 1 + i)).join("")}</tr>`;
   const bars = `<tr>${v.map((n, i) => td(bar(n, i), i, `vertical-align:bottom;height:${H}px`)).join("")}</tr>`;
   const under = b.labels
-    ? `<tr>${b.labels.map((t, i) => td(`<div style="font:${i === best ? 700 : 400} 11px/1 ${FIG};color:${i === best ? "#e7ecf2" : "#7f8da0"};text-align:center;white-space:nowrap">${esc(t)}</div>`, i, "padding-top:7px")).join("")}</tr>`
+    ? `<tr>${b.labels.map((t, i) => td(`<div class="${i === best ? "t" : "d"}" style="font:${i === best ? 700 : 400} 11px/1 ${FIG};color:${i === best ? "#111827" : "#5a6676"};text-align:center;white-space:nowrap">${esc(t)}</div>`, i, "padding-top:7px")).join("")}</tr>`
     : "";
   const ends = b.labels ? "" :
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 6px"><tr><td style="font:400 12px/1 ${SANS};color:#7f8da0">${esc(b.from)}</td><td align="right" style="font:400 12px/1 ${SANS};color:#7f8da0">${esc(b.to)}</td></tr></table>`;
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 6px"><tr><td class="d" style="font:400 12px/1 ${SANS};color:#5a6676">${esc(b.from)}</td><td align="right" class="d" style="font:400 12px/1 ${SANS};color:#5a6676">${esc(b.to)}</td></tr></table>`;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;margin:0 0 ${b.labels ? 16 : 6}px">${sizer}${tag}${bars}${under}</table>${ends}`;
 }
 
@@ -166,81 +185,81 @@ function drawBars(b: Bars): string {
 const sign = (d: Delta) => (d.abs ? Math.sign(d.n) : 0);
 const deltaHtml = (d: Delta) => {
   const r = sign(d);
-  const tone = d.tone === "good" ? C.ok : d.tone === "bad" ? C.bad : "#9aa5b3";
-  return `<span style="color:${tone};font-weight:600">${r > 0 ? "↑" : r < 0 ? "↓" : "→"} ${esc(d.abs ?? Math.abs(r) + "%")}</span> vs ${esc(d.prev)}`;
+  const k = d.tone === "good" ? "ok" : d.tone === "bad" ? "bad" : "m";
+  return `<span class="${k}" style="color:${k === "m" ? "#4b5563" : C[k]};font-weight:600">${r > 0 ? "↑" : r < 0 ? "↓" : "→"} ${esc(d.abs ?? Math.abs(r) + "%")}</span> vs ${esc(d.prev)}`;
 };
 const deltaText = (d: Delta) => { const r = sign(d); return `${r > 0 ? "↑" : r < 0 ? "↓" : "→"} ${d.abs ?? Math.abs(r) + "%"} vs ${d.prev}`; };
 
 function html(subject: string, b: Body): string {
   const rows = b.parts.map((x) => {
-    if ("lead" in x) return `<p class="m" style="margin:0 0 16px;font:400 15px/1.55 ${SANS};color:#9aa5b3">${x.lead}</p>`;
-    if ("pair" in x) return `<p class="m" style="margin:0 0 16px;font:400 15px/1.55 ${SANS};color:#9aa5b3"><span class="t" style="display:block;margin:0 0 3px;font-weight:600;color:#e7ecf2">${esc(x.pair[0])}</span>${x.pair[1]}</p>`;
-    if ("small" in x) return `<p class="d" style="margin:0;font:400 13px/1.5 ${SANS};color:#7f8da0">${x.small}</p>`;
+    if ("lead" in x) return `<p class="m" style="margin:0 0 16px;font:400 15px/1.55 ${SANS};color:#4b5563">${x.lead}</p>`;
+    if ("pair" in x) return `<p class="m" style="margin:0 0 16px;font:400 15px/1.55 ${SANS};color:#4b5563"><span class="t" style="display:block;margin:0 0 3px;font-weight:600;color:#111827">${esc(x.pair[0])}</span>${x.pair[1]}</p>`;
+    if ("small" in x) return `<p class="d" style="margin:0;font:400 13px/1.5 ${SANS};color:#5a6676">${x.small}</p>`;
     if ("box" in x) {
       const { hero, rows: r = [], checks = [], steps = [] } = x.box;
       const big = hero ? `<tr><td colspan="2" style="padding:0 0 ${r.length ? 12 : 0}px">` +
-        `<div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(hero.label)}</div>` +
-        `<div class="${hero.tone ?? "t"}" style="margin-top:8px;font:700 40px/1 ${FIG};color:${hero.tone ? C[hero.tone] : "#e7ecf2"}">${esc(hero.value)}</div>` +
-        (hero.sub ? `<div class="d" style="margin-top:6px;font:400 13px/1.4 ${SANS};color:#7f8da0">${esc(hero.sub)}</div>` : "") + `</td></tr>` : "";
-      const lines = r.map(([l, v]) => `<tr><td class="m" style="padding:6px 12px 6px 0;font:400 14px/1.3 ${SANS};color:#9aa5b3;vertical-align:top;white-space:nowrap">${esc(l)}</td>` +
-        `<td class="t" align="right" style="padding:6px 0;font:700 14px/1.3 ${FIG};color:#e7ecf2;vertical-align:top">${v}</td></tr>`).join("");
+        `<div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#4b5563">${esc(hero.label)}</div>` +
+        `<div class="${hero.tone ?? "t"}" style="margin-top:8px;font:700 40px/1 ${FIG};color:${hero.tone ? C[hero.tone] : "#111827"}">${esc(hero.value)}</div>` +
+        (hero.sub ? `<div class="d" style="margin-top:6px;font:400 13px/1.4 ${SANS};color:#5a6676">${esc(hero.sub)}</div>` : "") + `</td></tr>` : "";
+      const lines = r.map(([l, v]) => `<tr><td class="m" style="padding:6px 12px 6px 0;font:400 14px/1.3 ${SANS};color:#4b5563;vertical-align:top;white-space:nowrap">${esc(l)}</td>` +
+        `<td class="t" align="right" style="padding:6px 0;font:700 14px/1.3 ${FIG};color:#111827;vertical-align:top">${v}</td></tr>`).join("");
       const tick = (c: Check) => c.n
-        ? `<div style="width:22px;height:22px;border-radius:50%;background:#1f3a2b;color:#3ddc84;font:700 12px/22px ${SANS};text-align:center">${c.n}</div>`
+        ? `<div class="nb" style="width:22px;height:22px;border-radius:50%;background:#dcfce7;color:${C.solar};font:700 12px/22px ${SANS};text-align:center">${c.n}</div>`
         : c.done
-        ? `<div style="width:20px;height:20px;border-radius:50%;background:#3ddc84;font-size:0;line-height:0"><img src="${SITE}/email/tick.png" width="20" height="20" alt="" style="display:block;border:0"></div>`
-        : `<div style="width:16px;height:16px;border-radius:50%;border:2px solid #4a5666"></div>`;
+        ? `<div class="bs" style="width:20px;height:20px;border-radius:50%;background:${C.solar};font-size:0;line-height:0"><img src="${SITE}/email/tick.png" width="20" height="20" alt="" style="display:block;border:0"></div>`
+        : `<div class="oc" style="width:16px;height:16px;border-radius:50%;border:2px solid #9ca3af"></div>`;
       const list = checks.map((c) => {
         const pad = c.done ? 10 : 16;
         return `<tr><td style="vertical-align:top;width:34px;padding:${pad}px 0"><div style="margin-top:1px">${tick(c)}</div></td><td style="vertical-align:top;padding:${pad}px 0">` +
           (c.done
-            ? `<div class="d" style="font:700 16px/1.3 ${SANS};color:#7f8da0;text-decoration:line-through">${esc(c.name)}</div>`
-            : `<div class="t" style="font:700 16px/1.3 ${SANS};color:#e7ecf2">${esc(c.name)}</div>` +
-              (c.text ? `<div class="m" style="margin-top:4px;font:400 14px/1.5 ${SANS};color:#c3ccd6">${esc(c.text)}</div>` : "") +
-              (c.sub ? `<div class="d" style="margin-top:6px;font:400 13px/1.5 ${SANS};color:#7f8da0">${esc(c.sub)}</div>` : "")) +
+            ? `<div class="d" style="font:700 16px/1.3 ${SANS};color:#5a6676;text-decoration:line-through">${esc(c.name)}</div>`
+            : `<div class="t" style="font:700 16px/1.3 ${SANS};color:#111827">${esc(c.name)}</div>` +
+              (c.text ? `<div class="s2" style="margin-top:4px;font:400 14px/1.5 ${SANS};color:#374151">${esc(c.text)}</div>` : "") +
+              (c.sub ? `<div class="d" style="margin-top:6px;font:400 13px/1.5 ${SANS};color:#5a6676">${esc(c.sub)}</div>` : "")) +
           `</td></tr>`;
       }).join("");
-      const when = steps.map(([w, t], i) => `<tr><td style="padding:${i ? 14 : 0}px 0 0"><div class="t" style="font:700 15px/1.3 ${SANS};color:#e7ecf2">${esc(w)}</div>` +
-        `<div class="m" style="margin-top:3px;font:400 14px/1.5 ${SANS};color:#c3ccd6">${esc(t)}</div></td></tr>`).join("");
-      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr><td style="padding:${steps.length ? "16px 18px" : checks.length ? "4px 18px" : `${hero ? 18 : 12}px 18px ${r.length ? 12 : 18}px`};background:#141a22;border-radius:10px">` +
+      const when = steps.map(([w, t], i) => `<tr><td style="padding:${i ? 14 : 0}px 0 0"><div class="t" style="font:700 15px/1.3 ${SANS};color:#111827">${esc(w)}</div>` +
+        `<div class="s2" style="margin-top:3px;font:400 14px/1.5 ${SANS};color:#374151">${esc(t)}</div></td></tr>`).join("");
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr><td class="bx" style="padding:${steps.length ? "16px 18px" : checks.length ? "4px 18px" : `${hero ? 18 : 12}px 18px ${r.length ? 12 : 18}px`};background:#f4f6f9;border-radius:10px">` +
         `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${big}${lines}${list}${when}</table></td></tr></table>`;
     }
-    if ("note" in x) return `<p class="m" style="margin:0 0 16px;font:400 14px/1.55 ${SANS};color:#9aa5b3">${x.note}</p>`;
-    if ("heading" in x) return `<div class="m" style="margin:28px 0 8px;font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(x.heading)}</div>`;
+    if ("note" in x) return `<p class="m" style="margin:0 0 16px;font:400 14px/1.55 ${SANS};color:#4b5563">${x.note}</p>`;
+    if ("heading" in x) return `<div class="m" style="margin:28px 0 8px;font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#4b5563">${esc(x.heading)}</div>`;
     if ("chart" in x) {
       const c = x.chart;
       // The average sits under the title, not beside it, so the two never crowd on a phone.
-      const head = `<div style="margin:0 0 14px"><div style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(c.title)}</div>` +
-        (c.side ? `<div style="margin-top:6px;font:400 12px/1.3 ${SANS};color:#7f8da0">${c.side}</div>` : "") + `</div>`;
+      const head = `<div style="margin:0 0 14px"><div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#4b5563">${esc(c.title)}</div>` +
+        (c.side ? `<div class="d" style="margin-top:6px;font:400 12px/1.3 ${SANS};color:#5a6676">${c.side}</div>` : "") + `</div>`;
       // Two figures to a row.
       const fact = (f: (typeof c.facts)[number], i: number) =>
         `<td width="50%" style="padding:14px ${i % 2 ? 0 : 12}px 0 0;vertical-align:top">` +
-        `<div style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(f.label)}</div>` +
-        `<div style="margin-top:8px;font:700 16px/1.2 ${FIG};color:${f.tone ? C[f.tone] : "#e7ecf2"}">${f.value}${f.unit ? `<span style="font-size:12px;opacity:.85"> ${esc(f.unit)}</span>` : ""}</div>` +
-        (f.sub ? `<div style="margin-top:4px;font:400 12px/1.3 ${SANS};color:#7f8da0">${esc(f.sub)}</div>` : "") + `</td>`;
+        `<div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#4b5563">${esc(f.label)}</div>` +
+        `<div class="${f.tone ?? "t"}" style="margin-top:8px;font:700 16px/1.2 ${FIG};color:${f.tone ? C[f.tone] : "#111827"}">${f.value}${f.unit ? `<span style="font-size:12px;opacity:.85"> ${esc(f.unit)}</span>` : ""}</div>` +
+        (f.sub ? `<div class="d" style="margin-top:4px;font:400 12px/1.3 ${SANS};color:#5a6676">${esc(f.sub)}</div>` : "") + `</td>`;
       const rowsOf2: string[] = [];
       for (let i = 0; i < c.facts.length; i += 2)
         rowsOf2.push(`<tr>${fact(c.facts[i], 0)}${c.facts[i + 1] ? fact(c.facts[i + 1], 1) : '<td width="50%"></td>'}</tr>`);
-      const facts = c.facts.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;border-top:1px solid rgba(255,255,255,.07)">${rowsOf2.join("")}</table>` : "";
-      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr><td style="padding:16px;background:#141a22;border-radius:8px">${head}${drawBars(c.bars)}${facts}</td></tr></table>`;
+      const facts = c.facts.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="ln" style="table-layout:fixed;border-top:1px solid rgba(15,23,42,.09)">${rowsOf2.join("")}</table>` : "";
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr><td class="bx" style="padding:16px;background:#f4f6f9;border-radius:8px">${head}${drawBars(c.bars)}${facts}</td></tr></table>`;
     }
     if ("facts" in x)
       return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px">${x.facts.map((f) =>
-        `<tr><td style="padding:6px 0;font:400 14px/1.3 ${SANS};color:#9aa5b3">${esc(f.label)}</td>` +
-        `<td align="right" style="padding:6px 0;font:700 14px/1.3 ${FIG};color:#e7ecf2">${f.value}</td></tr>`).join("")}</table>`;
+        `<tr><td class="m" style="padding:6px 0;font:400 14px/1.3 ${SANS};color:#4b5563">${esc(f.label)}</td>` +
+        `<td align="right" class="t" style="padding:6px 0;font:700 14px/1.3 ${FIG};color:#111827">${f.value}</td></tr>`).join("")}</table>`;
     if ("button" in x)
-      return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 12px"><tr><td style="border-radius:8px;background:${ACCENT}"><a href="${x.button.href}" style="display:inline-block;padding:13px 24px;font:600 15px/1 ${SANS};color:#0a0d12;text-decoration:none;border-radius:8px">${esc(x.button.label)}</a></td></tr></table>`;
+      return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 12px"><tr><td class="bt" style="border-radius:8px;background:${ACCENT}"><a href="${x.button.href}" class="btx" style="display:inline-block;padding:13px 24px;font:600 15px/1 ${SANS};color:#ffffff;text-decoration:none;border-radius:8px">${esc(x.button.label)}</a></td></tr></table>`;
     // When one card has a change line, every card keeps its space, so a card with nothing
     // to compare (Imported with the grid off) stays as tall as the card beside it
     // (SOLAR-452). When none has, the line goes (SOLAR-559).
     const chg = x.stats.some((s) => s.delta || s.sub);
-    const cells = x.stats.map((s) => `<td class="tile" width="50%" style="padding:16px;background:#141a22;border-radius:8px;vertical-align:top">
-<div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9aa5b3">${esc(s.label)}</div>
-<div class="${s.tone ?? "t"}" style="margin-top:8px;font:700 24px/1.1 ${FIG};color:${s.tone ? C[s.tone] : "#e7ecf2"}">${esc(s.value)}${s.unit ? `<span style="font-size:14px;opacity:.85"> ${esc(s.unit)}</span>` : ""}</div>
-${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};color:#7f8da0">${s.delta ? deltaHtml(s.delta) : s.sub ? esc(s.sub) : "&nbsp;"}</div>` : ""}</td>`);
+    const cells = x.stats.map((s) => `<td class="tile bx" width="50%" style="padding:16px;background:#f4f6f9;border-radius:8px;vertical-align:top">
+<div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#4b5563">${esc(s.label)}</div>
+<div class="${s.tone ?? "t"}" style="margin-top:8px;font:700 24px/1.1 ${FIG};color:${s.tone ? C[s.tone] : "#111827"}">${esc(s.value)}${s.unit ? `<span style="font-size:14px;opacity:.85"> ${esc(s.unit)}</span>` : ""}</div>
+${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};color:#5a6676">${s.delta ? deltaHtml(s.delta) : s.sub ? esc(s.sub) : "&nbsp;"}</div>` : ""}</td>`);
     // Every card takes half the width, a lone one included. Below 340 px (the smallest
     // phones) every card goes full width.
-    const boxes = cells.map((c, i) => c.replace(/^<td class="tile" width="50%" style="/,
-      `<div class="card" style="display:inline-block;width:49%;box-sizing:border-box;margin:0 ${i % 2 ? 0 : "2%"} 8px 0;font-size:14px;`).replace(/<\/td>$/, "</div>"));
+    const boxes = cells.map((c, i) => c.replace(/^<td class="tile bx" width="50%" style="/,
+      `<div class="card bx" style="display:inline-block;width:49%;box-sizing:border-box;margin:0 ${i % 2 ? 0 : "2%"} 8px 0;font-size:14px;`).replace(/<\/td>$/, "</div>"));
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 4px"><tr><td style="font-size:0;line-height:0">${boxes.join("")}</td></tr></table>`;
   });
 
@@ -249,20 +268,20 @@ ${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};colo
   const last = b.parts[b.parts.length - 1];
   const tail = !last ? 0 : "button" in last ? 20 : "stats" in last ? 12 : "small" in last ? 8 : "box" in last ? 20 : 16;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>${esc(subject)}</title>
+<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${esc(subject)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>${STYLE}.pad{--pb-m:${Math.max(0, 20 - tail)}px}</style></head>
 <body style="margin:0;padding:0">
-<!-- The dark fills the whole mail window, with the lighter card in the middle (SOLAR-287). -->
-<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" style="background:#0a0d12"><tr><td align="center" style="padding:40px 8px">
+<!-- The page colour fills the whole mail window, with the card in the middle (SOLAR-287). -->
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" style="background:#eaedf2"><tr><td align="center" style="padding:40px 8px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
-<tr><td style="padding:24px 16px 16px 20px"><a href="${APP}" style="text-decoration:none"><img src="${SITE}/icon-192.png" width="28" height="28" alt="" style="vertical-align:middle;border:0;border-radius:6px"> <span class="t" style="vertical-align:middle;font:700 17px/1 ${SANS};color:#e7ecf2">Prince Solar Hub</span></a></td></tr>
-<tr><td style="padding:0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="card pad" style="background:#11161d;border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:32px 32px ${Math.max(0, 32 - tail)}px">
-<h1 class="t" style="margin:0 0 ${b.sub ? 4 : 16}px;font:700 20px/1.3 ${SANS};letter-spacing:-.02em;color:#e7ecf2">${esc(b.title).replace(/ (\S+)$/, "&nbsp;$1")}</h1>
-${b.sub ? `<p class="m" style="margin:0 0 20px;font:400 14px/1.4 ${SANS};color:#9aa5b3">${esc(b.sub)}</p>` : ""}
+<tr><td style="padding:24px 16px 16px 20px"><a href="${APP}" style="text-decoration:none"><img src="${SITE}/icon-192.png" width="28" height="28" alt="" style="vertical-align:middle;border:0;border-radius:6px"> <span class="t" style="vertical-align:middle;font:700 17px/1 ${SANS};color:#111827">Prince Solar Hub</span></a></td></tr>
+<tr><td style="padding:0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="card pad sh" style="background:#ffffff;border:1px solid rgba(15,23,42,.09);border-radius:12px;padding:32px 32px ${Math.max(0, 32 - tail)}px">
+<h1 class="t" style="margin:0 0 ${b.sub ? 4 : 16}px;font:700 20px/1.3 ${SANS};letter-spacing:-.02em;color:#111827">${esc(b.title).replace(/ (\S+)$/, "&nbsp;$1")}</h1>
+${b.sub ? `<p class="m" style="margin:0 0 20px;font:400 14px/1.4 ${SANS};color:#4b5563">${esc(b.sub)}</p>` : ""}
 ${rows.join("\n")}
 </td></tr></table></td></tr>
-<tr><td style="padding:16px 20px 20px">${b.footer.map((f) => `<p class="d" style="margin:0 0 6px;font:400 12px/1.5 ${SANS};color:#7f8da0">${f.replace(/<a href=/g, '<a style="color:#7f8da0;text-decoration:underline" href=')}</p>`).join("")}</td></tr>
+<tr><td style="padding:16px 20px 20px">${b.footer.map((f) => `<p class="d" style="margin:0 0 6px;font:400 12px/1.5 ${SANS};color:#5a6676">${f.replace(/<a href=/g, '<a class="d" style="color:#5a6676;text-decoration:underline" href=')}</p>`).join("")}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -613,7 +632,7 @@ export function alertEmail(m: AlertMail, plantId: number): Email {
     if ("button" in x) return { button: { label: x.button.label,
       href: x.button.page === "logins" ? LOGINS : x.button.page === "reconnect" ? `${LOGINS}&reconnect=1&plant=${plantId}` : `${APP}/?tab=${x.button.page}&plant=${plantId}` } };
     return { box: { hero: x.box.hero, steps: x.box.steps,
-      rows: x.box.rows?.map(([l, v, t]): [string, string] => [l, t === "batt" ? `<span style="color:${C.batt}">${esc(v)}</span>` : esc(v)]) } };
+      rows: x.box.rows?.map(([l, v, t]): [string, string] => [l, t === "batt" ? `<span class="batt" style="color:${C.batt}">${esc(v)}</span>` : esc(v)]) } };
   });
   return make(m.subject, { title: m.title, parts, footer: m.footer ? SETTINGS_FOOTER(esc(m.footer)) : [HELP] });
 }

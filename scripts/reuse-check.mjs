@@ -173,10 +173,14 @@ const mail = fs.readFileSync(path.join(PUB, '..', 'supabase', 'functions', '_sha
 mail.split('\n').forEach((line, i) => {
   if (/"R" \+|style: "currency"|\.toFixed\(1\) : String\(Math\.round/.test(line)) problems.push(`email.ts:${i + 1} money or a change worded by hand: use moneyText or changeWords (figures.ts)`);
 });
-for (const [k, v] of [['pv', 'solar'], ['load', 'home'], ['grid', 'grid'], ['soc', 'cyan'], ['batt', 'batt'], ['ok', 'ok'], ['warn', 'warn'], ['bad', 'bad'], ['accent', 'ACCENT']]) {
-  const app = css.match(new RegExp('--' + k + ':\\s*(#[0-9a-f]{6})', 'i'))?.[1];
-  const em = mail.match(new RegExp('\\b' + v + '(?::| =)\\s*"(#[0-9a-f]{6})"', 'i'))?.[1];
-  if (!app || !em || app.toLowerCase() !== em.toLowerCase()) problems.push(`email.ts ${v} is ${em ?? 'missing'}, index.html --${k} is ${app ?? 'missing'}: keep them the same`);
+// Light first (SOLAR-961): C and ACCENT are the light theme's text colours, C_DARK is :root.
+const lightCss = css.match(/:root\[data-theme="light"\]\s*\{[^}]*\}/)?.[0] ?? '';
+const cDark = mail.match(/const C_DARK[^{]*\{([^}]*)\}/)?.[1] ?? '';
+for (const [k, v, lk] of [['pv', 'solar', 'pv-text'], ['load', 'home', 'load-text'], ['grid', 'grid', 'grid-text'], ['soc', 'cyan', 'soc-text'], ['batt', 'batt', 'batt-text'], ['ok', 'ok', 'ok'], ['warn', 'warn', 'warn'], ['bad', 'bad', 'bad'], ['accent', 'ACCENT', 'accent']]) {
+  const pairs = [['light', lightCss.match(new RegExp('--' + lk + ':\\s*(#[0-9a-f]{6})', 'i'))?.[1], mail.match(new RegExp('\\b' + v + '(?::| =)\\s*"(#[0-9a-f]{6})"', 'i'))?.[1], lk]];
+  if (v !== 'ACCENT') pairs.push(['dark', css.match(new RegExp('--' + k + ':\\s*(#[0-9a-f]{6})', 'i'))?.[1], cDark.match(new RegExp('\\b' + v + ':\\s*"(#[0-9a-f]{6})"', 'i'))?.[1], k]);
+  for (const [mode, app, em, name] of pairs)
+    if (!app || !em || app.toLowerCase() !== em.toLowerCase()) problems.push(`email.ts ${mode} ${v} is ${em ?? 'missing'}, index.html ${mode} --${name} is ${app ?? 'missing'}: keep them the same`);
 }
 
 // ---- 2e. one focus ring (SOLAR-343) ----
