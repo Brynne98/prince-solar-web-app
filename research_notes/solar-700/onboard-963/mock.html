@@ -100,7 +100,7 @@ const DEF = {count:12, watts:550, size:15, reserve:20};
 const typed = key => a[key] !== '' && a[key] != null;
 const num = key => typed(key) ? Math.max(0, Number(a[key]) || 0) : (DEF[key] ?? 0);
 const mods = () => Math.max(1, Math.min(6, Math.ceil(num('size') / 5)));
-const reserve = () => Math.min(50, Math.round(num('reserve')));
+const reserve = () => Math.min(100, Math.round(num("reserve"))); // 0-100 (Brynne 13 Dec, was 50)
 let shown = 1;
 // Project from the nearest corner. Solid faces in the dialog colour hide edges behind them.
 const P = (x,y,z=0) => [150+x-y, 172+.35*(x+y)-z];
@@ -269,8 +269,8 @@ function reserveGauge(corner,w,d,height) {
     ${gauge(w,-1,2)}${gauge(d,1,5)}
     <g class="threshold">
       <g transform="translate(${xy(right)})" stroke="var(--batt)" stroke-width="1.6">
-        <rect x="9" y="-11" width="44" height="22" rx="11" fill="var(--panel)"/>
-        <text x="31" y="5" text-anchor="middle">${reserve()}%</text>
+        <rect x="9" y="-11" width="${reserve()>99?54:44}" height="22" rx="11" fill="var(--panel)"/>
+        <text x="${reserve()>99?36:31}" y="5" text-anchor="middle">${reserve()}%</text>
       </g>
     </g>
   </g>`;
