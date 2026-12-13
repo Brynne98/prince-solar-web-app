@@ -178,7 +178,7 @@ const lightCss = css.match(/:root\[data-theme="light"\]\s*\{[^}]*\}/)?.[0] ?? ''
 const cDark = mail.match(/const C_DARK[^{]*\{([^}]*)\}/)?.[1] ?? '';
 for (const [k, v, lk] of [['pv', 'solar', 'pv-text'], ['load', 'home', 'load-text'], ['grid', 'grid', 'grid-text'], ['soc', 'cyan', 'soc-text'], ['batt', 'batt', 'batt-text'], ['ok', 'ok', 'ok'], ['warn', 'warn', 'warn'], ['bad', 'bad', 'bad'], ['accent', 'ACCENT', 'accent']]) {
   const pairs = [['light', lightCss.match(new RegExp('--' + lk + ':\\s*(#[0-9a-f]{6})', 'i'))?.[1], mail.match(new RegExp('\\b' + v + '(?::| =)\\s*"(#[0-9a-f]{6})"', 'i'))?.[1], lk]];
-  if (v !== 'ACCENT') pairs.push(['dark', css.match(new RegExp('--' + k + ':\\s*(#[0-9a-f]{6})', 'i'))?.[1], cDark.match(new RegExp('\\b' + v + ':\\s*"(#[0-9a-f]{6})"', 'i'))?.[1], k]);
+  pairs.push(['dark', css.match(new RegExp('--' + k + ':\\s*(#[0-9a-f]{6})', 'i'))?.[1], v === 'ACCENT' ? mail.match(/\bACCENT_DARK = "(#[0-9a-f]{6})"/i)?.[1] : cDark.match(new RegExp('\\b' + v + ':\\s*"(#[0-9a-f]{6})"', 'i'))?.[1], k]);
   for (const [mode, app, em, name] of pairs)
     if (!app || !em || app.toLowerCase() !== em.toLowerCase()) problems.push(`email.ts ${mode} ${v} is ${em ?? 'missing'}, index.html ${mode} --${name} is ${app ?? 'missing'}: keep them the same`);
 }

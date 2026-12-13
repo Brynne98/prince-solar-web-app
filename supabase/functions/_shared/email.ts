@@ -73,6 +73,7 @@ const C_DARK: Record<Tone, string> = {
   batt: "#a78bfa", ok: "#84cc16", warn: "#f59e0b", bad: "#ef4444",
 };
 const ACCENT = "#137a3a";
+const ACCENT_DARK = "#3ddc84";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -94,7 +95,7 @@ const STYLE = `
 .bx{background:#141a22!important}.ln{border-color:rgba(255,255,255,.07)!important}
 .bz{background:rgba(255,255,255,.08)!important}.br{background:#3a4654!important}.bs{background:#3ddc84!important}
 .oc{border-color:#4a5666!important}.nb{background:#1f3a2b!important;color:#3ddc84!important}
-.bt{background:#3ddc84!important}.btx{color:#0a0d12!important}
+.bt{background:${ACCENT_DARK}!important}.btx{color:#0a0d12!important}
 ${Object.entries(C_DARK).map(([k, v]) => `.${k}{color:${v}!important}`).join("")}
 }
 body{margin:0;padding:0}
@@ -154,7 +155,7 @@ function drawBars(b: Bars): string {
     `<td width="${w}%"${b.titles ? ` title="${esc(b.titles[i])}"` : ""} style="padding:0 ${pad}px;${style}">${inner}</td>`;
   const bar = (n: number | null, i: number) => n == null
     ? `<div class="bz" style="height:2px;line-height:2px;font-size:1px;background:rgba(15,23,42,.09)">&nbsp;</div>`
-    : `<div class="${i === best ? "bs" : "br"}" style="height:${Math.max(3, Math.round((n / max) * H))}px;line-height:1px;font-size:1px;background:${i === best ? "#158f42" : "#cbd2db"};border-radius:3px 3px 0 0">&nbsp;</div>`;
+    : `<div class="${i === best ? "bs" : "br"}" style="height:${Math.max(3, Math.round((n / max) * H))}px;line-height:1px;font-size:1px;background:${i === best ? "#158f42" : "#848e9c"};border-radius:3px 3px 0 0">&nbsp;</div>`;
   // The best value, with its unit, is wider than a bar, so its cell spans R bars on each
   // side and centres over its own bar. R is enough bars to hold the ~70px label on a
   // ~290px phone chart. Near either end there aren't R bars to that side, so the label
@@ -234,7 +235,7 @@ function html(subject: string, b: Body): string {
       const fact = (f: (typeof c.facts)[number], i: number) =>
         `<td width="50%" style="padding:14px ${i % 2 ? 0 : 12}px 0 0;vertical-align:top">` +
         `<div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#4b5563">${esc(f.label)}</div>` +
-        `<div class="${f.tone ?? "t"}" style="margin-top:8px;font:700 16px/1.2 ${FIG};color:${f.tone ? C[f.tone] : "#111827"}">${f.value}${f.unit ? `<span style="font-size:12px;opacity:.85"> ${esc(f.unit)}</span>` : ""}</div>` +
+        `<div class="${f.tone ?? "t"}" style="margin-top:8px;font:700 16px/1.2 ${FIG};color:${f.tone ? C[f.tone] : "#111827"}">${f.value}${f.unit ? `<span style="font-size:12px"> ${esc(f.unit)}</span>` : ""}</div>` +
         (f.sub ? `<div class="d" style="margin-top:4px;font:400 12px/1.3 ${SANS};color:#5a6676">${esc(f.sub)}</div>` : "") + `</td>`;
       const rowsOf2: string[] = [];
       for (let i = 0; i < c.facts.length; i += 2)
@@ -254,7 +255,7 @@ function html(subject: string, b: Body): string {
     const chg = x.stats.some((s) => s.delta || s.sub);
     const cells = x.stats.map((s) => `<td class="tile bx" width="50%" style="padding:16px;background:#f4f6f9;border-radius:8px;vertical-align:top">
 <div class="m" style="font:500 11px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#4b5563">${esc(s.label)}</div>
-<div class="${s.tone ?? "t"}" style="margin-top:8px;font:700 24px/1.1 ${FIG};color:${s.tone ? C[s.tone] : "#111827"}">${esc(s.value)}${s.unit ? `<span style="font-size:14px;opacity:.85"> ${esc(s.unit)}</span>` : ""}</div>
+<div class="${s.tone ?? "t"}" style="margin-top:8px;font:700 24px/1.1 ${FIG};color:${s.tone ? C[s.tone] : "#111827"}">${esc(s.value)}${s.unit ? `<span style="font-size:14px"> ${esc(s.unit)}</span>` : ""}</div>
 ${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};color:#5a6676">${s.delta ? deltaHtml(s.delta) : s.sub ? esc(s.sub) : "&nbsp;"}</div>` : ""}</td>`);
     // Every card takes half the width, a lone one included. Below 340 px (the smallest
     // phones) every card goes full width.
