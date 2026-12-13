@@ -556,7 +556,6 @@ CREATE OR REPLACE FUNCTION plants.now_on_seat()
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare lt text := current_setting('lock_timeout');
 begin
   -- SOLAR-968: a plant chosen or let go reads Setting up or Paused at once, not at its next due build.
   -- Run at commit (deferred), so the build sees the history import the same transaction opened.
@@ -571,9 +570,7 @@ begin
       -- an account's own choice (up to 5 plants) is built here; past that (a batch job's many
       -- seats) each is only marked due, so the job builds it in its next minute
       if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) > 5 then
-        perform set_config('lock_timeout', '500ms', true);
-        update plants.now set due_at = least(due_at, now()) where plant = new.plant;
-        perform set_config('lock_timeout', lt, true);
+        perform plants.now_due(new.plant);
       else
         perform plants.now_save_soon(new.plant);
       end if;
