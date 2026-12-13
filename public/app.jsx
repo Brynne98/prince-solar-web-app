@@ -1080,7 +1080,7 @@ function FirstSteps({ me, plantId, onSaved, onPlant, variant }) {
           <button type="button" className="fs-add" onClick={() => { setDoneHere(null); window.track('first_steps_next_plant_done'); onPlant(nextPlant.id); }}>Set up another plant</button>
         </section>
         {variant === 'rail' && <button type="button" className="fs-mini" aria-label={name + ' is set up. Set up another plant'}
-          onClick={() => { setDoneHere(null); onPlant(nextPlant.id); }}><Icon id="tick" /></button>}
+          onClick={() => { setDoneHere(null); window.track('first_steps_next_plant_done'); onPlant(nextPlant.id); }}><Icon id="tick" /></button>}
       </div>
     );
   }
@@ -1929,12 +1929,16 @@ function App({ links }) {
   const ownPlants = (me?.plants || []).filter(p => !p.view);
   const [tourAsk, setTourAsk] = useState(false);
   const [tourOn, setTourOn] = useState(false);
+  const [, setTourTry] = useState(0);   // a blocked try runs again once the menu or pop-up is gone
   const tourMark = useRef(null);   // this visit's own mark, before api_me has it
   const tourDone = me?.prefs?.tour || tourMark.current;
   const tourDue = !!me && !tourDone && ownPlants.length > 0 && (user?.since || 0) >= TOUR_FROM;
   useEffect(() => {
     if (tourOn || !(tourAsk || tourDue) || tab !== 'live' || !snap || plantStatus(snap).none || !pages.WelcomeTour) return;
-    if (document.querySelector('dialog[open], .fs-pop, .sheet, .menu')) return;
+    if (document.querySelector('dialog[open], .fs-pop, .sheet, .menu')) {
+      const t = setTimeout(() => setTourTry(n => n + 1), 500);
+      return () => clearTimeout(t);
+    }
     setTourAsk(false); setTourOn(true);
   });
   const endTour = (finished, stop) => {

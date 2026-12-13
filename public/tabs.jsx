@@ -3564,6 +3564,7 @@ function WelcomeTour({ plantName, hasBatt, onEnd }) {
   const [box, setBox] = React.useState(null);
   const ref = React.useRef(null);
   const tip = React.useRef(null);
+  const next = React.useRef(null);
   const [tipH, setTipH] = React.useState(0);
   const stop = stops[at];
   const start = () => {
@@ -3571,11 +3572,13 @@ function WelcomeTour({ plantName, hasBatt, onEnd }) {
     if (!shown.length) return onEnd(true, 0);
     setStops(shown); setAt(0);
   };
-  React.useEffect(() => { if (at >= 0) ref.current?.showModal(); }, [at >= 0]);
+  React.useEffect(() => { if (at >= 0 && !ref.current?.open) ref.current?.showModal(); }, [at >= 0]);
+  // Next/Done takes focus each stop, after showModal (autoFocus fires first and showModal moves it to Skip)
+  React.useEffect(() => { if (at >= 0) next.current?.focus({ preventScroll: true }); }, [at]);
   // each stop: into view, then measured; again as the page scrolls or the window resizes
   React.useEffect(() => {
     if (!stop) return;
-    const el = document.querySelector(stop.sel.find(sel => document.querySelector(sel)));
+    const el = stop.sel.flatMap(sel => [...document.querySelectorAll(sel)]).find(e => e.getClientRects().length);   // the shown one
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const r0 = tourRect(stop.sel);
     if (el && r0 && (r0.top < 72 || r0.top + Math.min(r0.height, 240) > innerHeight - 72)) el.scrollIntoView({ block: r0.height > innerHeight * 0.6 ? 'start' : 'center', behavior: still ? 'auto' : 'smooth' });
@@ -3613,13 +3616,13 @@ function WelcomeTour({ plantName, hasBatt, onEnd }) {
   return (
     <dialog ref={ref} className="tour" aria-label={stop.title} onCancel={(e) => { e.preventDefault(); onEnd(false, at + 1); }}>
       {box && <div className="tour-hole" style={{ top: box.top - 4, left: box.left - 4, width: box.width + 8, height: box.height + 8 }} />}
-      <div className="tour-tip" ref={tip} style={{ top, left }}>
+      <div className="tour-tip" ref={tip} style={{ top, left }} aria-live="polite">
         <div className="tour-title">{stop.title}</div>
         <p className="tour-text">{text}</p>
         <div className="tour-btns">
           <span className="tour-n mono">{at + 1} of {stops.length}</span>
           {!last && <button type="button" className="ghost-btn" onClick={() => onEnd(false, at + 1)}>Skip</button>}
-          <button type="button" className="save-btn" autoFocus onClick={() => (last ? onEnd(true, at + 1) : setAt(at + 1))}>{last ? 'Done' : 'Next'}</button>
+          <button type="button" className="save-btn" ref={next} onClick={() => (last ? onEnd(true, at + 1) : setAt(at + 1))}>{last ? 'Done' : 'Next'}</button>
         </div>
       </div>
     </dialog>
