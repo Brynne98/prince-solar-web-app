@@ -251,11 +251,13 @@ function GoogleSignIn({ onStart, onDone }) {
 /** The bot check (SOLAR-533): Cloudflare Turnstile's box. Supabase refuses sign-in, sign-up,
  *  reset and resend without its token once the check is on. `hold` is a ref; the form calls
  *  `await hold.current?.()` for a token and passes it as `captchaToken`. A token works once,
- *  so each take starts the next one. Cloudflare's script (~1.9 MB with its check) loads when the
- *  person first focuses or taps the form, or at the latest on the take, not with the page (SOLAR-858). `quiet` shows the box only when Cloudflare needs a tap.
+ *  so each take starts the next one. Cloudflare's script (~1.9 MB with its check) loads once the
+ *  page has finished loading, or sooner on a focus or tap of the form (SOLAR-858), so the token is
+ *  ready before the button is pressed. The box is out of the layout and unseen; it opens in place
+ *  only when Cloudflare needs a tap (SOLAR-974).
  *  No site key (config.js): draws nothing and the take answers undefined. No token in time,
  *  or Cloudflare's script blocked: the take answers undefined too, and Supabase decides. */
-function BotCheck({ hold, quiet }) {
+function BotCheck({ hold }) {
   const { useEffect, useRef } = React;
   const box = useRef(null);
   const key = window.TURNSTILE_SITE_KEY;
@@ -287,7 +289,8 @@ function BotCheck({ hold, quiet }) {
         return setTimeout(setup, 200);
       }
       id = window.turnstile.render(box.current, {
-        sitekey: key, size: 'flexible', appearance: quiet ? 'interaction-only' : 'always',
+        sitekey: key, size: 'flexible', appearance: 'interaction-only',
+        'before-interactive-callback': () => box.current?.classList.add('open'),
         theme: document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
         callback: got,
         'expired-callback': () => { token = null; },
@@ -295,8 +298,11 @@ function BotCheck({ hold, quiet }) {
       });
     };
     // A form with no fields to fill (the inbox card's button) is one tap: its check starts at once, so the tap has a token.
-    if (form?.querySelector('input:not([hidden])')) { form.addEventListener('focusin', start); form.addEventListener('pointerdown', start); }
-    else start();
+    // Otherwise it starts once the page has loaded, so it doesn't slow the first paint.
+    if (form?.querySelector('input:not([hidden])') && document.readyState !== 'complete') {
+      form.addEventListener('focusin', start); form.addEventListener('pointerdown', start);
+      window.addEventListener('load', start, { once: true });
+    } else start();
     hold.current = async () => {
       start();
       // Not ready yet (still checking, or waiting for a tap): give it 10 s. No wait when the script never loaded.
@@ -305,15 +311,18 @@ function BotCheck({ hold, quiet }) {
       // captcha_failed when it requires one, and lets the call through when it doesn't (SOLAR-536).
       if (!t) return undefined;
       token = null;
+      // The tapped box (now "Success") closes with the take; a new tap needed opens it again.
+      box.current?.classList.remove('open');
       if (id != null) window.turnstile.reset(id);
       return t;
     };
     return () => {
       alive = false; hold.current = null; if (id != null) window.turnstile.remove(id);
       form?.removeEventListener('focusin', start); form?.removeEventListener('pointerdown', start);
+      window.removeEventListener('load', start);
     };
   }, []);
-  return key ? <div ref={box} className={'bot-check' + (quiet ? ' quiet' : '')} /> : null;
+  return key ? <div ref={box} className="bot-check" /> : null;
 }
 
 /** The product's mark, shared by every gate screen. */

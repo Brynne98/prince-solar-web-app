@@ -3000,7 +3000,7 @@ function PasswordRow({ email }) {
             {field('pw-new', 'New password', pw, setPw, 'new-password', '8+ characters', ['pw-confirm'])}
             {field('pw-confirm', 'Confirm password', pw2, setPw2, 'new-password')}
             {/* checking the current password is a sign-in, so it needs the bot check's token */}
-            <BotCheck hold={bot} quiet />
+            <BotCheck hold={bot} />
             <div className="conn-form-actions">
               <button type="button" className="ghost-btn" onClick={close} disabled={busy}>Cancel</button>
               <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…">Save password</BusyButton>
