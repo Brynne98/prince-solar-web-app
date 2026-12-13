@@ -88,7 +88,9 @@ const banks = JSON.parse(must(sql(`select public.battery_banks_detect(${B}, true
 check(banks.decided === true && banks.detected === 'shared', `two 5-minute uploaders, 2 min apart: ${banks.detected || 'nothing'} (${banks.pairs} pairs)`);
 
 // 3. strings: repeats of the same upload do not add energy
-const S1 = P0 + 6, S2 = P0 + 7, t1 = now - (now % 300) - 300, t0 = t1 - 1800;
+// The last upload holds 360 s (no readings, so private.hold_s's default); it must end before the
+// build, or each build cuts it at its own clock_timestamp() and the two differ by a second (SOLAR-969)
+const S1 = P0 + 6, S2 = P0 + 7, t1 = now - (now % 300) - 600, t0 = t1 - 1800;
 // a zone whose midnight was over an hour ago, so the half hour is all today's
 const tz = (now % 86400) > 2 * 3600 ? 'UTC' : 'Etc/GMT+6';
 must(sql(`
