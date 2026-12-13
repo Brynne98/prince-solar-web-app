@@ -218,7 +218,9 @@ begin
   elsif not n.first_read
         or exists (select 1 from private.plant_alert_state pa where pa.plant_id = p_plant
                      and pa.started_at > now_s - 2 * 86400 and pa.started_at <= now_s   -- a grant's later start: not yet
-                     and greatest(r_ts, (o.answer->>'lastTs')::bigint, 0) < pa.started_at / 60 * 60) then
+                     -- its minute: started_at is the moment rounded (readings_start's ::bigint), so a
+                     -- start at :59.6 reads as the next minute's :00; one second back is its own minute
+                     and greatest(r_ts, (o.answer->>'lastTs')::bigint, 0) < (pa.started_at - 1) / 60 * 60) then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;
   -- SOLAR-806, plants.quiet: Offline when every inverter is quiet 60 min, Delayed when one is quiet

@@ -55,14 +55,17 @@ try {
   must(`select plants.now_save(${P})`, 'build');
   check('built again, no reading yet: Setting up, not Offline', status() === 'setting_up', status());
 
-  // the first poll's reading: Live
-  must(`${reading(0)} select plants.now_save(${P});`, 'first reading');
+  // the first poll's reading, the choice made at its minute's :59.6 (started_at rounds up to the
+  // next :00), built 10 s after that
+  must(`${reading(0)} update private.plant_alert_state set started_at = (select max(ts) + 60 from public.readings where plant_id = ${P}) where plant_id = ${P};
+    select plants.now_save(${P}, to_timestamp((select max(ts) + 70 from public.readings where plant_id = ${P})));`, 'first reading');
   check('first reading: Live', status() === 'live', status());
 
   // a plan back with the same plants (no seat row changes): readings start again, built at once
   must(`update plants.now set answer = answer || '{"status": "paused"}', due_at = now() + interval '1 hour' where plant = ${P};
     select billing.readings_resume(${A}, now())`, 'plan back');
-  check('plan back: built at once, not the old Paused', status() === 'live', status());
+  // Live, or Setting up when the resume fell in a later minute than the last reading
+  check('plan back: built at once, not the old Paused', ['live', 'setting_up'].includes(status()), status());
 
   // another account chooses it while it reads (read since 10 min, its last reading 2 min back): still Live
   must(`update private.plant_alert_state set started_at = extract(epoch from now())::bigint - 600 where plant_id = ${P};
