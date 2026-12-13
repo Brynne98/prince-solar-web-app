@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Setup picture styles</title>
+<style>
+/* app tokens, dark and light (public/index.html :root) */
+.dk{--bg:#0a0d12;--panel:#11161d;--panel-2:#141a22;--line:rgba(255,255,255,.07);--line-2:rgba(255,255,255,.12);--text:#e7ecf2;--muted:#9aa5b3;--dim:#7f8da0;
+  --pv:#3ddc84;--batt:#a78bfa;--grid:#facc15;--load:#f87171;--accent:#3ddc84;--on-accent:#07130c;--scrim:rgba(4,6,9,.62);--shadow:0 20px 50px rgba(0,0,0,.55)}
+.lt{--bg:#eaedf2;--panel:#fff;--panel-2:#f1f4f8;--line:rgba(15,23,42,.09);--line-2:rgba(15,23,42,.16);--text:#111827;--muted:#4b5563;--dim:#5a6676;
+  --pv:#158f42;--batt:#8247ef;--grid:#ad7204;--load:#c94a3c;--accent:#137a3a;--on-accent:#fff;--scrim:rgba(15,23,42,.35);--shadow:0 20px 50px rgba(15,23,42,.18)}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Space Grotesk',system-ui,sans-serif}
+.pick{margin:0 0 28px}
+.pick h2{font-size:17px;margin:0 0 2px}
+.pick p{margin:0 0 10px;font-size:14px;color:var(--muted-foreground)}
+.row{display:flex;flex-wrap:wrap;gap:12px}
+/* a 390 x 844 phone drawn at 0.82 */
+.frame{width:320px;height:692px;border-radius:26px;overflow:hidden;position:relative;flex:none;box-shadow:0 0 0 1px var(--border)}
+.stage{width:390px;height:844px;transform:scale(.8205);transform-origin:0 0;position:absolute;inset:0;color:var(--text);font-family:'Space Grotesk',system-ui,sans-serif}
+.stage>img{width:100%;height:100%;display:block}
+.scrim{position:absolute;inset:0;background:var(--scrim);display:grid;place-items:center;padding:12px}
+.dlg{width:100%;background:var(--panel-2);border:1px solid var(--line-2);border-radius:18px;box-shadow:var(--shadow);padding:20px;overflow:hidden;position:relative}
+.top{display:flex;align-items:center;min-height:28px;margin-bottom:6px}
+.plant{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.x{margin-left:auto;color:var(--dim);font-size:22px;line-height:1}
+.prog{display:flex;align-items:center;gap:10px;margin:2px 0 10px}
+.track{flex:1;height:6px;border-radius:3px;background:var(--line-2);overflow:hidden}
+.fill{height:100%;width:25%;background:var(--accent);border-radius:3px}
+.n{font-size:13px;color:var(--muted)}
+.q{font-size:22px;font-weight:600;margin:8px 0 4px}
+.why{color:var(--muted);font-size:15px;margin:0 0 14px}
+.field{display:flex;align-items:center;gap:8px;border:1px solid var(--line-2);border-radius:12px;padding:0 14px;height:52px;background:var(--panel);font-size:18px}
+.field b{font-weight:500;flex:1}
+.field span{color:var(--muted)}
+.field i{display:inline-block;width:2px;height:22px;background:var(--text);vertical-align:middle;margin-left:1px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.how{font-size:13px;color:var(--dim);margin:6px 2px 0}
+.acts{display:flex;align-items:center;gap:8px;margin-top:18px}
+.acts .sp{flex:1}
+.btn{height:44px;padding:0 18px;border-radius:12px;font-size:15px;font-weight:600;display:grid;place-items:center}
+.btn.go{background:var(--accent);color:var(--on-accent)}
+.btn.link{color:var(--muted);font-weight:500;padding:0 8px}
+
+/* 1: Live's power-flow look */
+.flow{position:relative;height:178px;margin:0 0 6px}
+.flow svg.w{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wire{fill:none;stroke:var(--line-2);stroke-width:2}
+.dots{fill:none;stroke-width:3;stroke-linecap:round;stroke-dasharray:.1 10;animation:run 1s linear infinite}
+@keyframes run{to{stroke-dashoffset:-10.1}}
+.fb{position:absolute;width:42%;height:62px;border-radius:12px;border:1px solid var(--line-2);background:var(--panel);padding:8px 10px;opacity:.42}
+.fb small{display:block;font-size:12px;font-weight:600;color:var(--text)}
+.fb em{font-style:normal;font-size:18px;font-weight:600;color:var(--dim)}
+.fb.on{opacity:1;border-color:var(--grid);background:color-mix(in srgb,var(--grid) 9%,var(--panel));box-shadow:0 0 0 3px color-mix(in srgb,var(--grid) 14%,transparent)}
+.fb.on em{color:var(--grid)}
+.fb.on em span{font-size:13px;color:var(--muted);font-weight:500}
+.fb.tl{left:0;top:0}.fb.tr{right:0;top:0}.fb.bl{left:0;bottom:0}.fb.br{right:0;bottom:0}
+.inv{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;border:1px solid var(--line-2);background:var(--panel);display:grid;place-items:center;color:var(--muted)}
+.inv svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8}
+
+/* 2: one icon, one big number */
+.big{display:flex;align-items:center;gap:16px;margin:4px 0 8px}
+.ic{width:64px;height:64px;border-radius:18px;display:grid;place-items:center;background:color-mix(in srgb,var(--grid) 14%,transparent);color:var(--grid)}
+.ic svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.num{font-size:44px;font-weight:600;color:var(--grid);line-height:1;font-variant-numeric:tabular-nums}
+.num small{font-size:16px;color:var(--muted);font-weight:500;margin-left:4px}
+
+/* 4: calm, abstract */
+.calm{position:relative;height:140px;margin:0 -20px 6px;margin-top:-6px;overflow:hidden;
+  background:radial-gradient(120% 90% at 85% 0%,color-mix(in srgb,var(--grid) 26%,transparent),transparent 60%),
+             radial-gradient(90% 90% at 0% 100%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 65%)}
+.calm svg{position:absolute;inset:0;width:100%;height:100%}
+.calm .ln{fill:none;stroke:var(--grid);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:420;stroke-dashoffset:420;animation:draw 1.6s .2s ease-out forwards}
+.calm .area{fill:color-mix(in srgb,var(--grid) 14%,transparent)}
+.calm .val{position:absolute;right:22px;top:16px;font-size:26px;font-weight:600;color:var(--text)}
+.calm .val small{font-size:13px;color:var(--muted);font-weight:500}
+@keyframes draw{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.dots,.calm .ln,.field i{animation:none}.calm .ln{stroke-dashoffset:0}}
+</style>
+</head>
+<body>
+<div id="out"></div>
+<script>
+const IMG = { dk: '/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-052d6a65ef80184e/research_notes/solar-700/onboard-963/phone-dark.jpg',
+              lt: '/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-052d6a65ef80184e/research_notes/solar-700/onboard-963/phone-light.jpg' };
+const bolt = '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>';
+const PICS = {
+  flow: () => `<div class="flow">
+    <svg class="w" viewBox="0 0 310 178" preserveAspectRatio="none">
+      <path class="wire" d="M92 62C110 80 130 72 140 82M218 62C200 80 180 72 170 82M92 116C110 98 130 106 140 96M218 116C200 98 180 106 170 96"/>
+      <path class="dots" stroke="var(--grid)" d="M218 116C200 98 180 106 170 96"/>
+    </svg>
+    <div class="fb tl"><small>Solar</small><em>–</em></div>
+    <div class="fb tr"><small>Battery</small><em>–</em></div>
+    <div class="fb bl"><small>Home</small><em>–</em></div>
+    <div class="fb br on"><small>Grid</small><em>R2.85<span> /unit</span></em></div>
+    <div class="inv"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><rect x="8" y="6" width="8" height="5" rx="1"/><circle cx="12" cy="16" r="1.6"/></svg></div>
+  </div>`,
+  icon: () => `<div class="big"><div class="ic"><svg viewBox="0 0 24 24">${bolt}</svg></div><div class="num">R2.85<small>/unit</small></div></div>`,
+  none: () => '',
+  calm: () => `<div class="calm"><svg viewBox="0 0 390 140" preserveAspectRatio="none">
+      <path class="area" d="M0 112C60 108 90 96 140 92S230 70 280 62 360 44 390 40V140H0Z"/>
+      <path class="ln" d="M0 112C60 108 90 96 140 92S230 70 280 62 360 44 390 40"/></svg>
+      <div class="val">R2.85<small> /unit</small></div></div>`,
+};
+const STYLES = [
+  ['flow', '1 The app’s power-flow look', 'Live’s boxes, inverter and moving dots. The box the question is about lights up and shows your number.'],
+  ['icon', '2 One icon, one big number', 'The app’s own icon for the part asked about, with your number large beside it.'],
+  ['none', '3 No picture', 'Question, one line why, the box to type in. Shortest pop-up.'],
+  ['calm', '4 Calm and abstract', 'A soft wash of colour with one line that draws in, and your number on it.'],
+];
+const dlg = s => `<div class="dlg"><div class="top"><span class="plant">Granny flat · plant 1 of 2</span><span class="x">×</span></div>
+  <div class="prog"><div class="track"><div class="fill"></div></div><span class="n">Question 1 of 4</span></div>
+  ${PICS[s]()}
+  <div class="q">What do you pay per unit?</div><p class="why">Shows what solar saved you.</p>
+  <div class="field"><span>R</span><b>2.85<i></i></b><span>/unit</span></div><p class="how">On your electricity bill or prepaid slip.</p>
+  <div class="acts"><span class="sp"></span><span class="btn link">Skip</span><span class="btn go">Next</span></div></div>`;
+document.getElementById('out').innerHTML = STYLES.map(([s, h, p]) => `<section class="pick"><h2>${h}</h2><p>${p}</p><div class="row">
+  ${['dk', 'lt'].map(t => `<div class="frame"><div class="stage ${t}"><img src="${IMG[t]}" alt=""><div class="scrim">${dlg(s)}</div></div></div>`).join('')}
+  </div></section>`).join('');
+</script>
+</body>
+</html>

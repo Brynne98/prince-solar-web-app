@@ -35,3 +35,7 @@ Read handover-redesign-24.md, -23, -22, -21, -20, -19 and -18 first for the rule
 - Worktree `/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f`, branch `t3/solar-700-redesign-24`, = origin/main plus this handover commit (unpushed; push with the next code change).
 - Nothing running: preview server stopped by PID, preview tabs closed, public/ test files removed. Release clone removed.
 - Plane: SOLAR-962 Done with proof. SOLAR-963 In Progress, comment with the new direction and open picks.
+
+## Added by 25 (13 Dec)
+- After 24's handover Brynne said of the prototype: "I like that a lot, the image is childish." Then: "Can we mock a few different styles". So the house/sun/pylon picture goes.
+- 25 sent four picture styles, same question (rate), phone, dark + light, over real screens: `onboard-963/styles.html` (1 Live power-flow look, 2 one icon + big number, 3 no picture, 4 calm gradient + one line). Real screens beside it: `phone-*.jpg`, `laptop-*.jpg` (v0.78.172, +test2, setup card showing).
