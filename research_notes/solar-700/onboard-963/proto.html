@@ -64,21 +64,29 @@ h1{font-size:18px;margin:0 0 4px}
 .toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--panel-2);border:1px solid var(--line-2);border-radius:12px;padding:12px 16px;font-size:15px;opacity:0;transition:.3s;white-space:nowrap}
 .toast.on{opacity:1;transform:translateX(-50%)}
 /* the picture */
-.flow{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:2 9;animation:flow 1.1s linear infinite}
-@keyframes flow{to{stroke-dashoffset:-11}}
-.part{transition:opacity .35s,transform .35s;transform-box:fill-box;transform-origin:center}
-.dim{opacity:.22}
-.lit{transform:scale(1.08)}
-.ring{fill:none;stroke:var(--accent);stroke-width:2;opacity:0;transition:opacity .3s}
-.lit .ring{opacity:.9;animation:pulse 1.6s ease-out infinite}
-@keyframes pulse{0%{stroke-opacity:.9;stroke-width:2}100%{stroke-opacity:0;stroke-width:9}}
-.lvl{transition:height .6s cubic-bezier(.2,.8,.2,1),y .6s cubic-bezier(.2,.8,.2,1)}
-.res{transition:y1 .4s,y2 .4s}
-.tag{font-size:12px;font-weight:600;fill:var(--text)}
+.pic{max-height:150px}
+.capacity .sun,.reserve .bolt{display:none}
+.tiles .tower{stroke-width:3.5}
+.energy{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.energy .wash{fill:currentColor;fill-opacity:.13}
+.energy .solid{fill:currentColor;stroke:none}
+.energy .wire{stroke-opacity:.45}
+.flow{stroke-width:4.5;stroke-dasharray:.1 19.9;animation:flow 1.3s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-20}}
+.energy .quiet{opacity:.31}
+.energy .tower,.energy .supply,.energy .cut{transition:opacity .4s}
+.energy .cut,.off .supply{opacity:0}
+.off .tower{opacity:.25}
+.off .cut{opacity:1}
+.off .flow.gridflow{animation-play-state:paused}
+.energy text{font:650 12px system-ui;fill:var(--text);stroke:none;text-anchor:middle;font-variant-numeric:tabular-nums}
+.charge{transform-origin:0 108px;transform:scaleY(var(--level));transition:transform .65s ease}
+.limit{transform:translateY(var(--stop));transition:transform .65s ease}
+@starting-style{.capacity .charge{transform:scaleY(0)}.reserve .charge{transform:scaleY(1)}}
 .tick{stroke:var(--accent);stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60;animation:draw .6s .15s ease-out forwards}
 .tick-ring{fill:color-mix(in srgb,var(--accent) 16%,transparent);transform-origin:center;transform-box:fill-box;animation:pop .45s cubic-bezier(.2,1.4,.4,1)}
 @keyframes draw{to{stroke-dashoffset:0}}@keyframes pop{from{transform:scale(.4);opacity:0}}
-@media (prefers-reduced-motion:reduce){.flow,.lit .ring{animation:none}.slide{animation:none}}
+@media (prefers-reduced-motion:reduce){.energy .flow{animation:none}.energy *{transition:none!important}.slide{animation:none}}
 .open{display:block;margin:10px auto 0;font:inherit;font-size:14px;padding:8px 14px;border-radius:10px;border:1px solid var(--border,rgba(255,255,255,.2));background:none;color:inherit;cursor:pointer}
 </style>
 </head>
@@ -117,34 +125,109 @@ function bar() {
 }
 $('bar').onclick = e => { const b = e.target.closest('button'); if (!b) return; pick[b.dataset.k] = b.dataset.v; bar();
   $('stage').className = 'stage ' + pick.size + (pick.theme === 'light' ? ' light' : ''); if (['start', 'end'].includes(b.dataset.k)) begin(); else draw(); };
-function scene(id, a) {
-  const lit = k => id === k ? 'part lit' : id ? 'part dim' : 'part';
-  const kwh = parseFloat(a.size) || 10, res = Math.min(50, Math.max(0, parseInt(a.reserve ?? 20) || 0));
-  const off = a.grid === false;
-  const bh = 44, top = 62, lvlH = id === 'reserve' ? bh * (res / 100) + 6 : id === 'size' ? bh * 0.9 : bh * 0.7;
-  const resY = top + bh - bh * res / 100;
-  return `<svg class="pic" viewBox="0 0 300 120" aria-hidden="true">
-  <path d="M70 34 C110 34 120 70 138 74" class="flow" stroke="var(--accent)" />
-  <path d="M74 84 C100 84 112 82 132 82" class="flow" stroke="var(--batt)" ${id === 'grid' ? 'style="opacity:.25"' : ''}/>
-  <path d="M232 64 C200 64 190 78 170 78" class="flow" stroke="var(--grid)" style="${off ? 'opacity:0' : ''};transition:opacity .4s" />
-  <g class="part ${id ? 'dim' : ''}"><circle cx="48" cy="30" r="13" fill="var(--grid)" /></g>
-  <g class="${lit('home')}"><path d="M134 64 L154 46 L174 64 V96 H134 Z" fill="none" stroke="var(--home)" stroke-width="3" stroke-linejoin="round" /><rect x="149" y="78" width="10" height="18" fill="var(--home)" opacity=".5" /></g>
-  <g class="${lit(id === 'size' || id === 'reserve' ? (id) : 'x')}" ${id === 'size' || id === 'reserve' ? '' : ''}>
-    <rect x="${id === 'size' || id === 'reserve' ? 50 : 50}" y="${top - 2}" width="26" height="${bh + 4}" rx="5" fill="none" stroke="var(--batt)" stroke-width="2.5" class="${id === 'size' || id === 'reserve' ? '' : ''}" />
-    <rect x="58" y="${top - 6}" width="10" height="4" rx="1" fill="var(--batt)" />
-    <rect class="lvl" x="53" y="${top + bh - lvlH + 1}" width="20" height="${lvlH}" rx="2" fill="var(--batt)" opacity=".75" />
-    ${id === 'reserve' ? `<line class="res" x1="42" x2="84" y1="${resY}" y2="${resY}" stroke="var(--text)" stroke-width="1.5" stroke-dasharray="3 3" /><text x="88" y="${resY + 4}" class="tag">${res}%</text>` : ''}
-    ${id === 'size' ? `<text x="84" y="${top + 26}" class="tag">${kwh} kWh</text>` : ''}
-    <rect class="ring" x="44" y="${top - 10}" width="38" height="${bh + 16}" rx="9" />
-  </g>
-  <g class="${lit(id === 'rate' || id === 'grid' ? id : 'x')}">
-    <path d="M240 100 L248 40 L256 100 M243 78 H253 M238 54 H258" fill="none" stroke="var(--grid)" stroke-width="2.5" stroke-linecap="round" style="${off ? 'opacity:.35' : ''}" />
-    ${off ? '<path d="M228 44 L268 92" stroke="var(--home)" stroke-width="3" stroke-linecap="round" />' : ''}
-    ${id === 'rate' ? `<text x="214" y="30" class="tag">R${(parseFloat(a.rate) || 0).toFixed(2)}/unit</text>` : ''}
-    <rect class="ring" x="230" y="32" width="36" height="76" rx="10" />
-  </g></svg>`;
+function cable(path, grid = false) {
+  return `<path class="wire" d="${path}"/><path class="flow${grid ? ' gridflow' : ''}" d="${path}"/>`;
 }
-const tile = (on) => `<svg viewBox="0 0 56 40"><path d="M26 36 L30 6 L34 36 M27 26 H33 M25 14 H35" fill="none" stroke="var(--grid)" stroke-width="2.5" stroke-linecap="round" ${on ? '' : 'opacity=".35"'}/>${on ? '' : '<path d="M18 8 L42 34" stroke="var(--home)" stroke-width="3" stroke-linecap="round"/>'}</svg>`;
+function tower(x, y, scale = 1) {
+  return `<g transform="translate(${x} ${y}) scale(${scale})">
+    <g class="tower">
+      <path class="wash" d="M-17 84L-6 43 -3 11 0 0 3 11 6 43 17 84Z"/>
+      <path d="M-19 23L-4 12H4L19 23Z M-24 43L-5 30H5L24 43Z
+        M-18 23v5 M18 23v5 M-23 43v5 M23 43v5
+        M-6 43L11 62H-11L6 43 M-11 62L17 84 M11 62L-17 84 M-21 84h8 M13 84h8"/>
+    </g>
+    <g class="cut" stroke="var(--home)" stroke-width="3.5"><circle cy="45" r="19" fill="var(--panel)"/><path d="M-13 32L13 58"/></g>
+  </g>`;
+}
+function reading(id, a) {
+  const value = parseFloat(a[id]);
+  const n = Number.isFinite(value) ? Math.max(0, value) : ({rate:0,size:10,reserve:20}[id] ?? 0);
+  const pct = Math.min(50, Math.floor(n));
+  return {
+    label: id === 'rate' ? 'R' + n.toFixed(2) + '/unit' : id === 'size' ? n + ' kWh' : pct + '%',
+    level: id === 'reserve' ? pct / 100 : id === 'size' ? n / (n + 3) : .7,
+    stop: 108 - .44 * pct
+  };
+}
+function scene(id, a) {
+  const battery = id === 'size' || id === 'reserve';
+  const quiet = active => id && !active ? 'quiet' : '';
+  const {label, level, stop} = reading(id, a);
+  const badge = (x,y,w) => `<g transform="translate(${x} ${y})">
+    <rect x="${-w/2}" y="-11" width="${w}" height="22" rx="8" fill="var(--panel)" stroke-width="1.4"/>
+    <rect x="${-w/2}" y="-11" width="${w}" height="22" rx="8" class="solid" opacity=".12"/>
+    <text y="4" class="reading" style="font-size:${Math.min(12,(w-10)/(label.length*.66))}px">${label}</text></g>`;
+  return `<svg class="pic energy ${id === 'size' ? 'capacity' : id} ${a.grid === false && id && id !== 'rate' ? 'off' : ''}" viewBox="0 0 300 140" aria-hidden="true" style="--level:${level};--stop:${stop}px">
+    <path stroke="var(--line-2)" d="M14 120H286 M45 127h29 M202 127h18"/>
+    <g class="${quiet(false)}">
+      <g class="sun" color="var(--grid)" transform="translate(51 29)">
+        <circle r="11" class="wash"/><circle r="7" class="solid" opacity=".7"/>
+        ${Array.from({length:8},(_,i)=>`<path transform="rotate(${45*i})" d="M0 -16v-4"/>`).join('')}
+      </g>
+      <g color="var(--home)">
+        <path class="wash" d="M78 70H128L158 36 188 70V120H78Z"/>
+        <path d="M128 70v50 M70 70L100 36H158L196 70H188L158 43 128 70H70Z" fill="var(--panel-2)"/>
+        <path d="M70 70L100 36H158L128 70Z" class="wash"/>
+        <rect x="143" y="86" width="20" height="34" rx="2" class="wash"/>
+        <path d="M157 103h.5 M172 87h8v13h-8z"/>
+        <circle cx="158" cy="68" r="6" class="wash"/>
+        <rect x="91" y="82" width="24" height="21" rx="2" class="wash"/>
+        <path d="M103 82v21 M91 92h24"/>
+      </g>
+      <g color="var(--accent)">
+        <g transform="matrix(1 0 -.88 1 103 41)">
+          <rect width="44" height="24" rx="2" fill="var(--panel)"/>
+          <rect width="44" height="24" rx="2" class="solid" opacity=".35"/>
+          <path d="M11 0v24 M22 0v24 M33 0v24 M0 12h44" stroke-width="1.4"/>
+        </g>
+        ${cable('M112 65V72Q112 76 116 76H128')}
+      </g>
+    </g>
+    <g color="var(--batt)" class="${quiet(battery)}">
+      ${cable('M74 111H128')}
+      <rect x="37" y="55" width="37" height="59" rx="7" fill="var(--panel-2)"/>
+      <rect x="42" y="64" width="27" height="44" rx="3" class="solid" opacity=".12"/>
+      <rect x="42" y="64" width="27" height="44" rx="3" class="solid charge" opacity=".78"/>
+      <path d="M51 60h9"/>
+      <path class="bolt" d="M58 77L49 88H55L53 95 62 84H56Z" fill="var(--panel)" stroke-width="1.3"/>
+      ${id === 'size' ? badge(55,31,82) : ''}
+      ${id === 'reserve' ? `<g class="limit"><path d="M34 0H76" stroke="var(--text)" stroke-dasharray="3 4" stroke-width="1.6"/><text class="reading" x="16" y="4">${label}</text></g>` : ''}
+    </g>
+    <g color="var(--grid)" class="${quiet(!battery)}">
+      <g class="supply">
+        <path class="wire" d="M231 64Q207 78 188 67 M267 64Q281 73 296 70 M272 84Q284 92 296 89"/>
+        ${cable('M226 84Q207 97 188 84',true)}
+      </g>
+      ${tower(249,36)}
+      ${id === 'rate' ? badge(219,18,94) : ''}
+    </g>
+  </svg>`;
+}
+const tile = on => `<svg class="energy ${on ? '' : 'off'}" viewBox="0 0 56 40" color="var(--grid)" aria-hidden="true">
+  <g class="supply">${cable('M25 22Q14 30 3 23',true)}</g>
+  ${tower(35,2,.42)}</svg>`;
+
+function updateScene(id, a) {
+  const svg = $('sl').querySelector('.pic');
+  if (id === 'grid') {
+    svg.classList.toggle('off', a.grid === false);
+    $('sl').querySelectorAll('[data-grid]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.grid === '1') === a.grid));
+    return;
+  }
+  const {label, level, stop} = reading(id, a);
+  svg.style.setProperty('--level', level);
+  svg.style.setProperty('--stop', stop + 'px');
+  const text = svg.querySelector('.reading');
+  text.textContent = label;
+  if (id !== 'reserve') text.style.fontSize = Math.min(12, (id === 'rate' ? 84 : 72) / (label.length * .66)) + 'px';
+  $('sl').querySelector('[data-act="next"]').disabled = !(parseFloat(a[id]) > 0 || (id === 'reserve' && a.reserve !== ''));
+  if (id === 'rate' && rateFrom) {
+    const reuse = $('sl').querySelector('.reuse');
+    if (a.rate) reuse?.remove();
+    else if (!reuse) $('in').closest('label').insertAdjacentHTML('afterend', reuseButton());
+  }
+}
+const reuseButton = () => `<button class="reuse" data-act="reuse">Use R${rateFrom.toFixed(2)} from ${PLANTS[0]}</button>`;
 function prog() {
   if (pick.prog === 'B') return `<div class="dots">${STEPS.map((_, i) => `<i class="${i === at ? 'on' : i < at ? 'done' : ''}"></i>`).join('')}</div>`;
   return `<div class="prog"><div class="track"><div class="fill" style="width:${100 * (at + 1) / STEPS.length}%"></div></div><span class="n">Question ${at + 1} of ${STEPS.length}</span></div>`;
@@ -166,25 +249,23 @@ function draw(focus) {
       ? `<div class="tiles"><button data-grid="1" aria-pressed="${a.grid !== false}">${tile(true)}Yes<small>Grid supply</small></button><button data-grid="0" aria-pressed="${a.grid === false}">${tile(false)}No<small>Off-grid</small></button></div>`
       : `<div class="seg"><button data-grid="1" aria-pressed="${a.grid !== false}">Yes</button><button data-grid="0" aria-pressed="${a.grid === false}">No</button></div>`;
     else input = `<label class="field">${s.pre ? `<span>${s.pre}</span>` : ''}<input id="in" inputmode="decimal" placeholder="${s.ph}" value="${a[s.id] ?? ''}" aria-label="${s.q}" /><span>${s.unit}</span></label>`
-      + (s.id === 'rate' && rateFrom && !a.rate ? `<button class="reuse" data-act="reuse">Use R${rateFrom.toFixed(2)} from ${PLANTS[0]}</button>` : '');
+      + (s.id === 'rate' && rateFrom && !a.rate ? reuseButton() : '');
     const ok = s.id === 'grid' || parseFloat(a[s.id]) > 0 || (s.id === 'reserve' && a.reserve !== undefined && a.reserve !== '');
     d.innerHTML = `${head}${prog()}<div class="slide" id="sl">${scene(s.id, a)}<div class="q">${s.q}</div><p class="why">${s.why}</p>${input}<p class="how">${s.how}</p>
       <div class="acts">${at > 0 ? '<button class="btn" data-act="back">Back</button>' : ''}<span class="sp"></span><button class="btn link" data-act="skip">Skip</button><button class="btn go" data-act="next" ${ok ? '' : 'disabled'}>${at === STEPS.length - 1 ? 'Finish' : 'Next'}</button></div></div>`;
     if (focus) d.querySelector('#in, .seg button, .tiles button')?.focus();
   }
-  // quiet re-render while typing: keep caret
 }
 $('dlg').addEventListener('input', e => {
   if (e.target.id !== 'in') return; const s = STEPS[at]; ans[p][s.id] = e.target.value;
-  const pos = e.target.selectionStart; draw(); const i = $('in'); i.focus(); i.setSelectionRange(pos, pos);
-  $('sl').classList.remove('slide');
+  updateScene(s.id, ans[p]);
 });
 $('dlg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.grid) { ans[p].grid = b.dataset.grid === '1'; draw(); $('sl').classList.remove('slide'); return; }
+  if (b.dataset.grid) { ans[p].grid = b.dataset.grid === '1'; updateScene('grid', ans[p]); return; }
   const act = b.dataset.act;
   if (act === 'close') return close();
-  if (act === 'reuse') { ans[p].rate = String(rateFrom); draw(); $('sl').classList.remove('slide'); return; }
+  if (act === 'reuse') { ans[p].rate = String(rateFrom); $('in').value = ans[p].rate; updateScene('rate', ans[p]); return; }
   if (act === 'back') { at--; return draw(true); }
   if (act === 'plant') { p++; at = 0; return draw(true); }
   if (act === 'next' || act === 'skip') {
