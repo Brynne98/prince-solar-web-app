@@ -3,8 +3,8 @@
 Read handover-redesign-28.md, then 27 down to 18, for rules, tools and release steps. This file adds what 28 did and what is next. Control 33 is `mcp:d8c9634b-ad57-4ab8-8f06-f13e8a7062ff`; send with `mcp__t3-code__t3_thread_send`. Control decides standard wording. Brynne is he/him. Times to him in SAST. Reviews: Sol + Neon only (no Qwen while his local-models chat runs).
 
 ## State
-- v0.78.179 (no migration, full release: emails changed) carries SOLAR-970, 971, 973 and 864. See the release line at the end for whether it went LIVE.
-- SOLAR-700 watches: all done. Proof goes on 700 (below); control closes it.
+- origin/main has v0.78.179 LIVE (4e9d929, full release 22:43 UTC 13 Dec, exit 0) on top of w67's v0.78.178 (0453). It carries SOLAR-970, 971, 973 and 864.
+- Done with proof: SOLAR-700 (watches), 970, 971, 973. SOLAR-864 stays open for the daylight shots.
 
 ## Done by 28
 - Watch 2, back from another app (live v0.78.177, phone dark 390x844 + desktop light 1280x900, 4 cycles, 3 min away): figures steady. One find: "Updated just now" held 4.8 s and 9.3 s in 2 of 4 cycles. Cause: no redraw on the wake, so the 3 s hold's timer was never set. SOLAR-971: `useNow` (app.jsx) redraws on the wake and sets a timer to the hold's end (`pageClock.left()`); the held time stops at going away (`createClock` `since`, `lag()`, `left()` in plant-store.mjs). Sol: a tick inside the hold restarted the timer, and the held time moved; both fixed. Neon: the test's real timers came back too early; fixed.
@@ -32,10 +32,9 @@ Read handover-redesign-28.md, then 27 down to 18, for rules, tools and release s
   Next: rework the mock for these, show him, wait for "build it". Building needs the inverter serial in the alert payload (a migration), control's wording check, Sol + Neon, its own release.
 
 ## Next
-1. If .179 isn't LIVE: release it (control gives the slot; one at a time with w67's .178/0453).
-2. Proof on SOLAR-700 (watch 1 in handover-28, watch 2 + midnight above), tell control. Proof on 970/971/973/864, move to Done (864 still needs daylight shots: live-desktop.jpg on 4 help pages, battery-desktop.jpg, wall-desktop.jpg, morning SAST).
-3. Alert redesign as above.
-4. SOLAR-969 (CI flake) if free.
+1. SOLAR-864: daylight shots (morning SAST): live-desktop.jpg on 4 help pages, battery-desktop.jpg, wall-desktop.jpg. Then proof and Done.
+2. Alert redesign as above (needs its own ticket; ask control).
+3. SOLAR-969 (CI flake) if free.
 
 ## Tools
 - Same as handover-28. Sign-in script pattern: one-time link for +test2 into a headless Chrome over CDP (`research_notes/solar-700/tools/c.mjs`). Never print the link or keys.
