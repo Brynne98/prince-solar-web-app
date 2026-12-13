@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Setup pictures, new drawings</title>
+<style>
+.dk{--bg:#0a0d12;--panel:#11161d;--panel-2:#141a22;--line-2:rgba(255,255,255,.12);--text:#e7ecf2;--muted:#9aa5b3;--dim:#7f8da0;
+  --batt:#a78bfa;--grid:#facc15;--pv:#3ddc84;--bad:#ef4444;
+  --wl:#2b3442;--wr:#1d242f;--trim:#3a4555;--roof:#454f5f;--roofb:#2f3744;--roofe:#56606f;--cell:#13283a;--cellhi:#2c5d78;
+  --win:#f5c86b;--gnd:#19202a;--paper:#e8ecf2;--ink:#1f2937;--neutral:#5d6878;--glow:.9}
+.lt{--bg:#eaedf2;--panel:#fff;--panel-2:#f1f4f8;--line-2:rgba(15,23,42,.16);--text:#111827;--muted:#4b5563;--dim:#5a6676;
+  --batt:#8247ef;--grid:#ad7204;--pv:#158f42;--bad:#dc2626;
+  --wl:#ffffff;--wr:#d9dfe8;--trim:#c3cbd6;--roof:#5b6575;--roofb:#3f4856;--roofe:#727d8d;--cell:#1d3b5c;--cellhi:#4f86b3;
+  --win:#f0b443;--gnd:#dde2ea;--paper:#ffffff;--ink:#1f2937;--neutral:#8a95a5;--glow:.55}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Space Grotesk',system-ui,sans-serif}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 6px;align-items:center}
+.ctl button{font:inherit;font-size:14px;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:none;color:inherit;cursor:pointer}
+.ctl button[aria-pressed=true]{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary);font-weight:600}
+.ctl input{font:inherit;font-size:15px;width:110px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:none;color:inherit}
+.hint{font-size:13px;color:var(--muted-foreground);margin:0 0 14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.card h2{font-size:16px;margin:0 0 2px}
+.card p{font-size:13px;color:var(--muted-foreground);margin:0 0 8px}
+.dlg{background:var(--panel-2);color:var(--text);border:1px solid var(--line-2);border-radius:18px;padding:16px 18px 18px}
+.dlg .q{font-size:20px;font-weight:600;margin:8px 0 2px}
+.dlg .why{color:var(--muted);font-size:14px;margin:0}
+svg.pic{display:block;width:100%;height:auto}
+svg.pic text{font-family:'Space Grotesk',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.flow{fill:none;stroke-width:3;stroke-linecap:round;stroke-dasharray:.1 9;animation:run 1.1s linear infinite}
+@keyframes run{to{stroke-dashoffset:-9.1}}
+.lift{transition:transform .5s cubic-bezier(.2,.8,.2,1),opacity .4s}
+.ease{transition:all .55s cubic-bezier(.2,.8,.2,1)}
+@media (prefers-reduced-motion:reduce){.flow{animation:none}.lift,.ease{transition:none}}
+</style>
+</head>
+<body>
+<div class="ctl" id="q"></div>
+<div class="ctl"><span id="val"></span><button id="th" aria-pressed="false">Light</button></div>
+<p class="hint">Pick a question and type a number. Both pictures react.</p>
+<div class="grid2 dk" id="out"></div>
+<script>
+const Q = [
+  ['rate', 'Rate', 'What do you pay per unit?', 'Shows what solar saved you.'],
+  ['grid', 'Grid', 'Are you connected to the grid?', 'Tells a power cut apart from off-grid.'],
+  ['size', 'Battery size', 'How big is your battery?', 'Shows how long your battery lasts.'],
+  ['reserve', 'Reserve', 'Where does your battery stop?', 'Time left counts down to this.'],
+];
+let at = 0; const a = { rate: '2.85', size: '10', reserve: '20', grid: true };
+const num = (k, d) => { const v = parseFloat(a[k]); return Number.isFinite(v) && v >= 0 ? v : d; };
+const pts = p => p.map(q => q.map(n => n.toFixed(1)).join(',')).join(' ');
+const poly = (p, f, x = '') => `<polygon points="${pts(p)}" fill="${f}" ${x}/>`;
+const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+const tag = (x, y, w, txt, col, anchorX, anchorY) => `
+  ${anchorX != null ? `<path d="M${x} ${y + 11}L${anchorX} ${anchorY}" stroke="${col}" stroke-width="1.2" stroke-dasharray="2 3"/>` : ''}
+  <rect x="${x - w / 2}" y="${y - 11}" width="${w}" height="22" rx="11" fill="var(--panel)" stroke="${col}" stroke-width="1.3"/>
+  <text x="${x}" y="${y + 4.5}" text-anchor="middle" font-size="12.5" font-weight="650" fill="var(--text)">${txt}</text>`;
+const modulesFor = kwh => Math.max(1, Math.min(6, Math.ceil(kwh / 5)));
+
+/* ---------- A: 3D house ---------- */
+function iso(id) {
+  const S = 20, OX = 112, OY = 58;
+  const P = (x, y, z) => [OX + (x - y) * .866 * S, OY + (x + y) * .5 * S - z * S];
+  const on = k => k === id || (k === 'batt' && (id === 'size' || id === 'reserve'));
+  const gridOn = a.grid !== false;
+  const x0 = 0, x1 = 4.2, y0 = 0, y1 = 3, h = 2.1, R = 3.45, ym = 1.5;
+  let s = `<defs>
+    <radialGradient id="gA" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="var(--gnd)"/><stop offset="1" stop-color="var(--gnd)" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sunA"><stop offset="0" stop-color="var(--grid)" stop-opacity=".55"/><stop offset="1" stop-color="var(--grid)" stop-opacity="0"/></radialGradient>
+    <linearGradient id="roofA" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="var(--roof)"/><stop offset="1" stop-color="var(--roofe)"/></linearGradient>
+    <filter id="glA" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>`;
+  // ground and sun
+  s += `<ellipse cx="160" cy="132" rx="150" ry="34" fill="url(#gA)"/>`;
+  s += `<circle cx="38" cy="30" r="26" fill="url(#sunA)"/><circle cx="38" cy="30" r="9" fill="var(--grid)" opacity=".9"/>`;
+  // pylon (behind, right) + cable to the gable
+  const px = 262, py = 112, top = 22, armY = 40, tint = on('rate') || on('grid') ? 'var(--grid)' : 'var(--neutral)';
+  const pyl = `<g stroke="${tint}" stroke-width="1.4" fill="none" stroke-linejoin="round" opacity="${gridOn ? 1 : .35}" class="ease">
+      <path d="M${px - 14} ${py}L${px - 3} ${top + 6}L${px} ${top}L${px + 3} ${top + 6}L${px + 14} ${py}"/>
+      <path d="M${px - 22} ${armY}H${px + 22}M${px - 16} ${armY + 16}H${px + 16}M${px - 22} ${armY}v4M${px + 22} ${armY}v4M${px - 16} ${armY + 16}v4M${px + 16} ${armY + 16}v4"/>
+      <path d="M${px - 5} ${armY}L${px + 8} ${armY + 16}M${px + 5} ${armY}L${px - 8} ${armY + 16}M${px - 8} ${armY + 16}L${px + 11} ${py - 18}M${px + 8} ${armY + 16}L${px - 11} ${py - 18}M${px - 11} ${py - 18}L${px + 14} ${py}M${px + 11} ${py - 18}L${px - 14} ${py}"/>
+    </g>`;
+  const g1 = P(x1, y0 + .25, h + .15);
+  const cable = `M${px - 22} ${armY + 4}Q${(px - 22 + g1[0]) / 2} ${armY + 34} ${g1[0]} ${g1[1]}`;
+  s += `<path d="M${px + 22} ${armY + 4}Q${px + 40} ${armY + 22} 330 ${armY + 14}" stroke="${tint}" stroke-width="1.2" fill="none" opacity="${gridOn ? .6 : .2}"/>`;
+  s += pyl;
+  s += `<path d="${cable}" stroke="${tint}" stroke-width="1.3" fill="none" opacity="${gridOn ? .8 : .2}" class="ease"/>`;
+  if (gridOn && on('rate')) s += `<path class="flow" stroke="var(--grid)" d="${cable}"/>`;
+  if (!gridOn && id !== 'rate') s += `<g transform="translate(${(px - 22 + g1[0]) / 2} ${armY + 22})"><circle r="9" fill="var(--panel)" stroke="var(--bad)" stroke-width="1.6"/><path d="M-5 -5L5 5" stroke="var(--bad)" stroke-width="1.8"/></g>`;
+  // house: back roof, walls, gable, front roof
+  s += poly([P(x0 - .15, y0 - .25, h - .12), P(x1 + .15, y0 - .25, h - .12), P(x1 + .15, ym, R), P(x0 - .15, ym, R)], 'var(--roofb)');
+  s += poly([P(x0, y1, 0), P(x1, y1, 0), P(x1, y1, h), P(x0, y1, h)], 'var(--wl)');
+  s += poly([P(x1, y0, 0), P(x1, y1, 0), P(x1, y1, h), P(x1, ym, R - .05), P(x1, y0, h)], 'var(--wr)');
+  // windows and door on the front wall, lit
+  const wf = (xa, xb, za, zb, f, o = 1) => poly([P(xa, y1, za), P(xb, y1, za), P(xb, y1, zb), P(xa, y1, zb)], f, `opacity="${o}"`);
+  s += wf(.45, 1.45, .85, 1.65, 'var(--win)', .85) + wf(.93, .97, .85, 1.65, 'var(--wl)') + wf(.45, 1.45, 1.23, 1.27, 'var(--wl)');
+  s += wf(1.9, 2.75, .85, 1.65, 'var(--win)', .85) + wf(2.3, 2.34, .85, 1.65, 'var(--wl)');
+  s += wf(3.15, 3.8, 0, 1.45, 'var(--trim)');
+  // gable window
+  const gw = (ya, yb, za, zb) => poly([P(x1, ya, za), P(x1, yb, za), P(x1, yb, zb), P(x1, ya, zb)], 'var(--win)', 'opacity=".7"');
+  s += gw(1.05, 1.95, .9, 1.6);
+  // front roof with panels
+  const r0 = P(x0 - .15, y1 + .3, h - .12), r1 = P(x1 + .15, y1 + .3, h - .12), r2 = P(x1 + .15, ym, R), r3 = P(x0 - .15, ym, R);
+  s += poly([r0, r1, r2, r3], 'url(#roofA)');
+  s += `<path d="M${pts([r3, r2])}" stroke="var(--roofe)" stroke-width="1.5"/>`;
+  const at2 = (u, v) => lerp(lerp(r0, r1, u), lerp(r3, r2, u), v);
+  const cols = 5, rows = 2;
+  let cells = '';
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const u0 = .1 + i * .16, u1 = u0 + .148, v0 = .14 + j * .36, v1 = v0 + .33;
+    cells += poly([at2(u0, v0), at2(u1, v0), at2(u1, v1), at2(u0, v1)], 'var(--cell)', 'stroke="var(--cellhi)" stroke-width=".7"');
+  }
+  s += `<g>${cells}</g>`;
+  // battery stack beside the house
+  const mods = id === 'size' ? modulesFor(num('size', 10)) : modulesFor(num('size', 10) || 10);
+  const bx0 = 4.75, bx1 = 5.55, by0 = 2.0, by1 = 2.5, mh = .52, H = mods * mh;
+  const bcol = on('batt') ? 'var(--batt)' : 'var(--neutral)';
+  let bat = '';
+  for (let m = 0; m < mods; m++) {
+    const z0 = m * mh + .04, z1 = z0 + mh - .06;
+    bat += poly([P(bx0, by1, z0), P(bx1, by1, z0), P(bx1, by1, z1), P(bx0, by1, z1)], `color-mix(in srgb, ${bcol} 30%, var(--wl))`);
+    bat += poly([P(bx1, by0, z0), P(bx1, by1, z0), P(bx1, by1, z1), P(bx1, by0, z1)], `color-mix(in srgb, ${bcol} 22%, var(--wr))`);
+    const l = lerp(P(bx0, by1, (z0 + z1) / 2), P(bx1, by1, (z0 + z1) / 2), .25), r = lerp(P(bx0, by1, (z0 + z1) / 2), P(bx1, by1, (z0 + z1) / 2), .75);
+    bat += `<path d="M${l[0]} ${l[1]}L${r[0]} ${r[1]}" stroke="${bcol}" stroke-width="1.6" stroke-linecap="round"/>`;
+  }
+  bat += poly([P(bx0, by0, H), P(bx1, by0, H), P(bx1, by1, H), P(bx0, by1, H)], `color-mix(in srgb, ${bcol} 18%, var(--wl))`);
+  if (id === 'reserve') {
+    const pct = Math.min(60, num('reserve', 20)) / 100, zr = H * pct;
+    bat += poly([P(bx0, by1, 0), P(bx1, by1, 0), P(bx1, by1, zr), P(bx0, by1, zr)], 'var(--batt)', 'opacity=".45" class="ease"');
+    const l = P(bx0 - .5, by1, zr), r = P(bx1 + .15, by1, zr), rr = P(bx1, by0 - .3, zr);
+    bat += `<path d="M${l[0]} ${l[1]}L${r[0]} ${r[1]}L${rr[0]} ${rr[1]}" stroke="var(--text)" stroke-width="1.3" stroke-dasharray="3 3" fill="none"/>`;
+  }
+  s += `<g class="lift">${bat}</g>`;
+  if (on('batt')) {
+    const c0 = P(bx0, by1 - .2, .25), c1 = P(x1, y1 - .4, .25);
+    s += `<path class="flow" stroke="var(--batt)" d="M${c0[0]} ${c0[1]}L${c1[0]} ${c1[1]}"/>`;
+  }
+  // labels
+  const btop = P((bx0 + bx1) / 2, (by0 + by1) / 2, H);
+  if (id === 'rate') s += tag(250, 140, 92, 'R' + num('rate', 0).toFixed(2) + '/unit', 'var(--grid)');
+  if (id === 'size') s += tag(btop[0] + 40, Math.max(14, btop[1] - 18), 70, num('size', 0) + ' kWh', 'var(--batt)', btop[0] + 6, btop[1] - 2);
+  if (id === 'reserve') s += tag(btop[0] + 46, Math.max(14, btop[1] - 18), 52, Math.round(Math.min(60, num('reserve', 20))) + '%', 'var(--batt)', btop[0] + 8, btop[1] - 2);
+  return `<svg class="pic" viewBox="0 0 320 160" aria-hidden="true">${s}</svg>`;
+}
+
+/* ---------- B: one object per question ---------- */
+function hero(id) {
+  const spot = c => `<defs><radialGradient id="sp${id}" cx="50%" cy="58%" r="60%"><stop offset="0" stop-color="${c}" stop-opacity="var(--glow)"/><stop offset=".55" stop-color="${c}" stop-opacity=".06"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>
+    <filter id="sh${id}" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000" flood-opacity=".35"/></filter></defs>
+    <rect width="320" height="160" fill="url(#sp${id})" opacity=".35"/>`;
+  let s = '';
+  if (id === 'rate') {
+    const r = 'R' + num('rate', 0).toFixed(2);
+    const zig = Array.from({ length: 12 }, (_, i) => `L${220 - i * 10 - 5} 152L${220 - (i + 1) * 10} 146`).join('');
+    s = spot('var(--grid)') + `<g transform="rotate(-5 160 80)" filter="url(#sh${id})">
+      <path d="M100 8H220V146${zig}Z" fill="var(--paper)"/>
+      <rect x="114" y="22" width="40" height="5" rx="2.5" fill="var(--ink)" opacity=".75"/>
+      <rect x="114" y="33" width="70" height="4" rx="2" fill="var(--ink)" opacity=".25"/>
+      <rect x="114" y="42" width="58" height="4" rx="2" fill="var(--ink)" opacity=".25"/>
+      <path d="M114 56H206" stroke="var(--ink)" stroke-opacity=".2" stroke-dasharray="3 3"/>
+      <rect x="110" y="66" width="${Math.min(100, 20 + r.length * 13)}" height="30" rx="4" fill="var(--grid)" opacity=".38"/>
+      <text x="114" y="89" font-size="26" font-weight="700" fill="var(--ink)">${r}</text>
+      <text x="114" y="108" font-size="11" fill="var(--ink)" opacity=".6">per unit</text>
+      <path d="M114 120H206" stroke="var(--ink)" stroke-opacity=".2" stroke-dasharray="3 3"/>
+      <rect x="114" y="128" width="46" height="4" rx="2" fill="var(--ink)" opacity=".25"/>
+    </g>`;
+  } else if (id === 'grid') {
+    const on = a.grid !== false, c = on ? 'var(--grid)' : 'var(--neutral)';
+    const small = (x, k) => `<g transform="translate(${x} ${104 - 40 * k}) scale(${k})" stroke="${c}" stroke-width="${1.4 / k}" fill="none" opacity="${on ? .45 : .2}"><path d="M-12 40L0 0 12 40M-16 10H16M-10 22H10"/></g>`;
+    const wire = (y, side) => side < 0 ? `M128 ${y}Q70 ${y + 26} 0 ${y + 10}` : `M192 ${y}Q250 ${y + 26} 320 ${y + 10}`;
+    s = spot(on ? 'var(--grid)' : 'var(--bad)') + small(40, .45) + small(282, .5) +
+      `<g stroke="${c}" fill="none" stroke-linejoin="round" class="ease" opacity="${on ? 1 : .55}">
+        ${[40, 62].map(y => [-1, 1].map(sd => `<path d="${wire(y, sd)}" stroke-width="1.3" opacity=".7"/>`).join('')).join('')}
+        <path d="M140 150L155 30L160 12L165 30L180 150" stroke-width="2"/>
+        <path d="M128 38H192M134 60H186M128 38v5M192 38v5M134 60v5M186 60v5" stroke-width="2"/>
+        <path d="M152 38L170 60M168 38L150 60M150 60L174 100M170 60L146 100M146 100L180 150M174 100L140 150M146 100H174" stroke-width="1.5"/>
+        <path d="M120 150H200" stroke-width="2"/>
+      </g>` +
+      (on ? [40, 62].map(y => `<path class="flow" stroke="var(--grid)" d="${wire(y, 1)}"/><path class="flow" stroke="var(--grid)" d="${wire(y, -1)}" style="animation-direction:reverse"/>`).join('')
+          : `<g transform="translate(232 54)"><circle r="13" fill="var(--panel)" stroke="var(--bad)" stroke-width="2"/><path d="M-7 -7L7 7" stroke="var(--bad)" stroke-width="2.2"/></g>`);
+  } else {
+    const kwh = num('size', 10) || 10, mods = id === 'size' ? modulesFor(num('size', 0) || 5) : modulesFor(kwh);
+    const W = 100, mh = Math.min(30, 120 / mods), x = 110, base = 146;
+    let st = '';
+    for (let m = 0; m < mods; m++) {
+      const y = base - (m + 1) * mh;
+      st += `<g class="lift"><rect x="${x}" y="${y + 1.5}" width="${W}" height="${mh - 3}" rx="5" fill="color-mix(in srgb, var(--batt) 16%, var(--panel))" stroke="color-mix(in srgb, var(--batt) 55%, transparent)" stroke-width="1.2"/>
+        <rect x="${x + W - 18}" y="${y + mh / 2 - 2}" width="10" height="4" rx="2" fill="var(--batt)"/>
+        <rect x="${x + 8}" y="${y + mh / 2 - 1}" width="${W * .45}" height="2" rx="1" fill="var(--batt)" opacity=".35"/></g>`;
+    }
+    const topY = base - mods * mh;
+    s = spot('var(--batt)') + `<ellipse cx="160" cy="${base + 4}" rx="58" ry="6" fill="#000" opacity=".22"/><g filter="url(#sh${id})">${st}</g>`;
+    if (id === 'size') s += tag(240, Math.max(16, topY + 4), 70, num('size', 0) + ' kWh', 'var(--batt)', x + W + 2, topY + 6) +
+      `<text x="80" y="${base - 4}" text-anchor="middle" font-size="11" fill="var(--muted)">${mods} × 5 kWh</text>`;
+    if (id === 'reserve') {
+      const pct = Math.min(60, num('reserve', 20)), H = mods * mh, yr = base - H * pct / 100;
+      s += `<rect x="${x}" y="${yr}" width="${W}" height="${base - yr}" rx="5" fill="var(--batt)" opacity=".4" class="ease"/>
+        <path d="M${x - 26} ${yr}H${x + W + 26}" stroke="var(--text)" stroke-width="1.4" stroke-dasharray="4 4"/>` +
+        tag(250, yr, 52, Math.round(pct) + '%', 'var(--batt)') +
+        `<text x="${x - 30}" y="${yr + 16}" text-anchor="end" font-size="11" fill="var(--muted)">kept back</text>`;
+    }
+  }
+  return `<svg class="pic" viewBox="0 0 320 160" aria-hidden="true">${s}</svg>`;
+}
+
+const STYLES = [
+  ['A 3D house', 'The same scene as before, drawn in 3D with light and shade. The battery stacks up as you type its size.', iso],
+  ['B One object per question', 'A close-up of the thing being asked about: your bill, the pylon, the battery.', hero],
+];
+const $ = id => document.getElementById(id);
+function ctl() {
+  $('q').innerHTML = Q.map(([, l], i) => `<button data-i="${i}" aria-pressed="${i === at}">${l}</button>`).join('');
+  const id = Q[at][0];
+  $('val').innerHTML = id === 'grid'
+    ? `<button data-g="1" aria-pressed="${a.grid}">Yes</button> <button data-g="0" aria-pressed="${!a.grid}">No</button>`
+    : `<input id="in" inputmode="decimal" value="${a[id]}" aria-label="${Q[at][2]}">`;
+}
+function draw() {
+  const [id, , q, why] = Q[at];
+  $('out').innerHTML = STYLES.map(([h, p, f]) => `<div class="card"><h2>${h}</h2><p>${p}</p><div class="dlg">${f(id)}<div class="q">${q}</div><p class="why">${why}</p></div></div>`).join('');
+}
+$('q').onclick = e => { const b = e.target.closest('button'); if (!b) return; at = +b.dataset.i; ctl(); draw(); };
+$('val').onclick = e => { const b = e.target.closest('[data-g]'); if (!b) return; a.grid = b.dataset.g === '1'; ctl(); draw(); };
+$('val').oninput = e => { a[Q[at][0]] = e.target.value; draw(); };
+$('th').onclick = () => { const lt = $('out').classList.toggle('lt'); $('out').classList.toggle('dk', !lt); $('th').setAttribute('aria-pressed', lt); };
+ctl(); draw();
+</script>
+</body>
+</html>
