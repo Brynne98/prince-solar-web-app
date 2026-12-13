@@ -673,7 +673,7 @@ function HeadStrip({ snap, plantId, view, ask, ownCut, onDone, onReconnect, onPl
     ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d\d:\d\d$/.test(cutAt) ? ' at ' : cutAt.startsWith('yesterday') ? ' ' : ' on ') + cutAt : ''),
         // SOLAR-925: Reconnect only for an own login Settings can reconnect; a shared plant comes through
         // our own login, so the owner has nothing to do (words as the share_down email's, text.ts)
-        body: ownCut ? 'Reconnect to restart readings. We\'ll add any missed readings we can still get.' : 'Readings start again on their own. We\'ll add any missed readings we can still get.',
+        body: ownCut ? 'Reconnect to restart readings. We\'ll add back missed readings where we can.' : 'Readings start again on their own. We\'ll add back missed readings where we can.',
         acts: ownCut ? [['Reconnect', go('reconnect', onReconnect)]] : [] }
     : st.reason === 'plant_gone'
     ? { tone: 'bad', icon: 'alert', title: `This plant is no longer on your ${st.brand || 'inverter cloud'} account`, body: 'Readings stopped.', acts: [['Open Plants', go('plants', onPlants)]] }
