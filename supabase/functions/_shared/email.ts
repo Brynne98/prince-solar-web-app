@@ -86,7 +86,7 @@ const FIG = `${SANS};letter-spacing:-.02em;font-variant-numeric:tabular-nums`;
 // keeps two there, so a row stays even (SOLAR-452)
 // Dark set, by class: t main text, s2 second text, m body grey, d dim grey, bg page,
 // sh the card, bx a box or tile, ln a box's rule, bz/br/bs empty, plain and best bar,
-// oc an open check, nb a step number, bt/btx the button; tones by their own name.
+// oc an open check, nb a step number, lt/dk the white/dark tick, bt/btx the button; tones by their own name.
 const STYLE = `
 :root{color-scheme:light dark;supported-color-schemes:light dark}
 @media (prefers-color-scheme:dark){
@@ -95,6 +95,7 @@ const STYLE = `
 .bx{background:#141a22!important}.ln{border-color:rgba(255,255,255,.07)!important}
 .bz{background:rgba(255,255,255,.08)!important}.br{background:#3a4654!important}.bs{background:#3ddc84!important}
 .oc{border-color:#4a5666!important}.nb{background:#1f3a2b!important;color:#3ddc84!important}
+.lt{display:none!important}.dk{display:block!important}
 .bt{background:${ACCENT_DARK}!important}.btx{color:#0a0d12!important}
 ${Object.entries(C_DARK).map(([k, v]) => `.${k}{color:${v}!important}`).join("")}
 }
@@ -207,7 +208,7 @@ function html(subject: string, b: Body): string {
       const tick = (c: Check) => c.n
         ? `<div class="nb" style="width:22px;height:22px;border-radius:50%;background:#dcfce7;color:${C.solar};font:700 12px/22px ${SANS};text-align:center">${c.n}</div>`
         : c.done
-        ? `<div class="bs" style="width:20px;height:20px;border-radius:50%;background:${C.solar};font-size:0;line-height:0"><img src="${SITE}/email/tick.png" width="20" height="20" alt="" style="display:block;border:0"></div>`
+        ? `<div class="bs" style="width:20px;height:20px;border-radius:50%;background:${C.solar};font-size:0;line-height:0"><img class="lt" src="${SITE}/email/tick-white.png" width="20" height="20" alt="" style="display:block;border:0"><img class="dk" src="${SITE}/email/tick.png" width="20" height="20" alt="" style="display:none;border:0"></div>`
         : `<div class="oc" style="width:16px;height:16px;border-radius:50%;border:2px solid #9ca3af"></div>`;
       const list = checks.map((c) => {
         const pad = c.done ? 10 : 16;
@@ -272,7 +273,7 @@ ${chg ? `<div class="d chg" style="margin-top:6px;font:400 12px/1.4 ${SANS};colo
 <meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${esc(subject)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>${STYLE}.pad{--pb-m:${Math.max(0, 20 - tail)}px}</style></head>
-<body style="margin:0;padding:0">
+<body class="bg" style="margin:0;padding:0;background:#eaedf2">
 <!-- The page colour fills the whole mail window, with the card in the middle (SOLAR-287). -->
 <table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" style="background:#eaedf2"><tr><td align="center" style="padding:40px 8px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
