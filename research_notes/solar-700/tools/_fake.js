@@ -83,3 +83,22 @@ window._fk=[];window.fetch=async function(u,o){const s=String(u);const m=s.match
     return r;
   };
 })();
+// Setup steps (SOLAR-962): localStorage._steps = 'rate,grid,size,reserve,panels' (any of them) shows
+// those steps as not done on every plant, and clears the card's hidden/done marks. Don't press Save.
+;(() => { const f = window.fetch; let L = ''; try { L = localStorage._steps || ''; } catch (e) {} if (!L) return;
+  const miss = L.split(',');
+  window.fetch = async function (u, o) {
+    const r = await f(u, o);
+    if (!/\/rpc\/api_me\b/.test(String(u))) return r;
+    try { const j = await r.clone().json();
+      if (j && j.prefs) delete j.prefs.firstSteps;
+      (j.plants || []).forEach(p => { const c = p.config = p.config || {};
+        if (miss.includes('rate')) c.tariff_import = 0;
+        if (miss.includes('grid')) c.features_source = 'auto';
+        if (miss.includes('size')) { c.battery_kwh = null; c.battery_groups = null; }
+        if (miss.includes('reserve')) { c.battery_reserve_confirmed = false; c.battery_reserve_pct = 20; }
+        if (miss.includes('panels')) { c.system_kwp = null; c.panel_groups = null; } });
+      return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } catch (e) {}
+    return r;
+  };
+})();
