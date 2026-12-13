@@ -201,7 +201,7 @@ begin
   -- answer's newest reading counts too: one read since and then gone is still read
   elsif not n.first_read
         or exists (select 1 from private.plant_alert_state pa where pa.plant_id = p_plant
-                     and pa.started_at > now_s - 2 * 86400
+                     and pa.started_at > now_s - 2 * 86400 and pa.started_at <= now_s   -- a grant's later start: not yet
                      and greatest(r_ts, (o.answer->>'lastTs')::bigint, 0) < pa.started_at / 60 * 60) then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;

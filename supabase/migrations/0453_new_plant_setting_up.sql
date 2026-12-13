@@ -217,7 +217,7 @@ begin
   -- answer's newest reading counts too: one read since and then gone is still read
   elsif not n.first_read
         or exists (select 1 from private.plant_alert_state pa where pa.plant_id = p_plant
-                     and pa.started_at > now_s - 2 * 86400
+                     and pa.started_at > now_s - 2 * 86400 and pa.started_at <= now_s   -- a grant's later start: not yet
                      and greatest(r_ts, (o.answer->>'lastTs')::bigint, 0) < pa.started_at / 60 * 60) then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;
@@ -562,6 +562,7 @@ CREATE OR REPLACE FUNCTION plants.now_on_seat()
  SET search_path TO ''
 AS $function$
 declare p bigint := coalesce(to_jsonb(new)->>'plant', to_jsonb(new)->>'plant_id')::bigint;
+        lt text := current_setting('lock_timeout');
 begin
   -- SOLAR-968: a plant chosen or let go (billing.seats), or its readings started again
   -- (private.plant_alert_state.started_at: a plan back), reads Setting up or Paused at once, not at
@@ -580,12 +581,17 @@ begin
       -- batch job's many seats) each is only marked due
       if array_length(string_to_array(trim(both ',' from current_setting('plants.seat_built')), ','), 1) <= 10
          and pg_try_advisory_xact_lock(hashtext('plants.now'), hashtext(p::text)) then
+        -- a row another transaction holds (its plant locked first) is waited for 500 ms at most,
+        -- under the 1 s deadlock check, so this side gives up first in any cycle; then marked due
+        perform set_config('lock_timeout', '500ms', true);
         perform plants.now_save(p, now(), false, false);
+        perform set_config('lock_timeout', lt, true);
       else
         perform plants.now_due(p);
       end if;
     exception when others then
       raise warning 'plants.now_on_seat %: %', p, sqlerrm;
+      perform plants.now_due(p);
     end;
   end if;
   return null;
