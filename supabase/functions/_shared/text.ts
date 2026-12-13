@@ -1195,7 +1195,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
       return note(`${brand} disconnected: ${plants}`, `${brand} disconnected`, [
         { lead: `${brand} asked for your login again.` },
         { box: { hero: e.at ? { label: "No readings since", value: e.at, sub: on } : undefined, rows: [["Plants", plants]] } },
-        { lead: "Reconnect to restart readings. We'll fill in what we can." },
+        { lead: "Reconnect to restart readings. We'll add any missed readings we can still get." },
         { button: { label: "Reconnect", page: "reconnect" } }]);
     case "share_removed":
       return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
@@ -1223,7 +1223,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
       return note(`No readings from ${plants}`, "No readings", [
         { lead: `We can't read your plants from ${brand} right now. Your power isn't affected. Readings start again on their own.` },
         { box: { hero: e.at ? { label: "Last reading", value: e.at, tone: "warn", sub: on } : undefined, rows: [["Plants", plants]] } },
-        { note: "We'll email you when readings come back. We'll fill in what we can." },
+        { note: "We'll email you when readings come back. We'll add any missed readings we can still get." },
         openPage("live")]);
   }
   const back = e.kind === "share_back" ? ["Readings back at", "Readings back"] : [`${brand} reconnected for`, `${brand} reconnected`];
