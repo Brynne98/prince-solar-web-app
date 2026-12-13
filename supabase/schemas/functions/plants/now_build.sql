@@ -18,6 +18,7 @@ declare
   due bigint := nxt + plants.trend_offset(p_plant);
   look bigint;
   last_ts bigint;
+  r_ts bigint;   -- the newest reading in the last 2 days, none: null
   inv record;
   invs jsonb := '{}'::jsonb;
   n_inv int := 0; n_late int := 0; n_off int := 0; n_dead int := 0; last_dev bigint; q text; detail jsonb; faded boolean; by_step boolean; turn_ok boolean := false;
@@ -55,10 +56,10 @@ begin
   -- the newest saved minute (SOLAR-790: the readings; the minute rows go): in the last 2 days, from
   -- the (plant_id, ts) index's top (between and the order by on purpose, as plants.has_reading);
   -- none there: the last answer's, else the newest block's (readings are kept ~8 days, blocks for good)
-  select r.ts into last_ts from public.readings r
+  select r.ts into r_ts from public.readings r
    where r.plant_id between p_plant and p_plant and r.ts > now_s - 2 * 86400 and r.ts <= now_s
    order by r.plant_id, r.ts desc limit 1;
-  last_ts := coalesce(last_ts, case when (o.answer->>'lastTs')::bigint <= now_s then (o.answer->>'lastTs')::bigint end,
+  last_ts := coalesce(r_ts, case when (o.answer->>'lastTs')::bigint <= now_s then (o.answer->>'lastTs')::bigint end,
                       (select max(k.ts) from plants.inverter_5m k where k.plant_id = p_plant and k.ts <= now_s and k.covered_s > 0));
 
   -- R1: each known inverter by its own uploads: when we first saw each new device time. One
@@ -194,7 +195,12 @@ begin
                    cross join lateral billing.accounts_live(array[se.account], p_at) al
                   where se.plant = p_plant and se.chosen_at <= p_at and (se.closed_at is null or se.closed_at > p_at)
                     and al.account = se.account and al.live and not al.must_choose) then status := 'paused';
-  elsif not n.first_read then
+  -- SOLAR-968: chosen again (added back, or a plan back), history loading and no reading since it
+  -- was asked: Setting up, not Offline by a reading from before (first_read stays from then)
+  elsif not n.first_read
+        or exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open'
+                     and i.requested_at > p_at - interval '2 days'
+                     and coalesce(r_ts, 0) < extract(epoch from date_trunc('minute', i.requested_at))::bigint) then
     status := case when exists (select 1 from history.imports i where i.plant = p_plant and i.status = 'open')
                    then 'setting_up' else 'no_reading' end;
   -- SOLAR-806, plants.quiet: Offline when every inverter is quiet 60 min, Delayed when one is quiet
@@ -225,7 +231,9 @@ begin
   -- every login refused: said at once, while its last readings are still fresh or its history
   -- still loading, as nothing more will come (SOLAR-736)
   if status in ('delayed', 'offline', 'no_reading')
-     or (status in ('live', 'setting_up') and login = 'needs_reconnect' and not all_gone) then
+     or (status in ('live', 'setting_up') and login = 'needs_reconnect' and not all_gone)
+     -- SOLAR-968: setting up a plant gone from every login: no first reading will come
+     or (status = 'setting_up' and (n_links = 0 or all_gone)) then
     reason := case
       when n_links = 0 or all_gone then 'plant_gone'
       when login = 'needs_reconnect' then 'login_refused'
