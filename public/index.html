@@ -1959,28 +1959,6 @@
   .fs-done { margin: 0; font-size: var(--fs-md); font-weight: 500; }
   .fs-card .fs-add { padding: 0; }
   @media (max-width: 599px) { .fs-card .fs-add { min-height: 44px; } }
-  /* a tour stop scrolled to the top stays clear of the phone's sticky header */
-  :is(.overview-section, .flow-card, .fs-card) { scroll-margin-top: calc(var(--stick) + var(--sp-sm)); }
-  /* ---------- welcome tour (SOLAR-963): the page dimmed round one part, a tip beside it ---------- */
-  .tour { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: var(--text); overflow: hidden; }
-  .tour::backdrop { background: transparent; }
-  .tour-hole { position: fixed; border: 2px solid var(--accent); border-radius: var(--r-lg); box-shadow: 0 0 0 200vmax var(--scrim); pointer-events: none;
-    transition: top var(--dur-slow) var(--ease-out), left var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out), height var(--dur-slow) var(--ease-out); }
-  .tour-tip { position: fixed; width: min(320px, calc(100vw - 16px)); box-sizing: border-box; padding: var(--sp-lg); border-radius: var(--r-lg); background: var(--panel-2);
-    border: 1px solid var(--line-2); box-shadow: var(--dlg-shadow); transition: top var(--dur-slow) var(--ease-out), left var(--dur-slow) var(--ease-out); }
-  .tour-title { font-size: var(--fs-lg); font-weight: 600; }
-  .tour-text { margin: var(--sp-xs) 0 var(--sp-md); font-size: var(--fs-md); line-height: 1.45; color: var(--muted); }
-  .tour-btns { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }
-  .tour-n { margin-right: auto; font-size: var(--fs-sm); color: var(--muted); }
-  .tour-btns :is(.save-btn, .ghost-btn) { min-height: 36px; padding: 0 var(--sp-md); }
-  .tour-art { height: 64px; margin-bottom: var(--sp-lg); border-radius: var(--r-md); background: var(--panel-head); }
-  .tour-pic { display: block; width: 100%; height: 100%; }
-  .tour-sun { fill: var(--grid); }
-  .tour-home { fill: none; stroke: var(--text); stroke-width: 2.5; stroke-linejoin: round; }
-  /* the power flow's own dots, the same seamless 15-unit dash */
-  .tour-line { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 2 13; animation: flow calc(8s * var(--flow-slow, 1)) linear infinite; }
-  @media (prefers-reduced-motion: reduce) { .tour-art { --flow-slow: 3; } }
-  @media (max-width: 599px) { .tour-tip { width: calc(100vw - 16px); } .tour-btns :is(.save-btn, .ghost-btn) { min-height: 44px; } }
   .fs-item.cur > .ico { color: var(--accent); }
   @media (max-width: 599px) { .fs-item { min-height: 44px; } .fs-fold { min-height: 44px; margin: calc(-1 * var(--sp-sm)) 0; } }
   .fs-mini { display: none; }

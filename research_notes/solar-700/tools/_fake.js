@@ -106,15 +106,3 @@ window._fk=[];window.fetch=async function(u,o){const s=String(u);const m=s.match
   };
 })();
 
-// Welcome tour (SOLAR-963): localStorage._tour = '1' clears the account's tour mark. The tour opens by
-// itself only for accounts made after TOUR_FROM; for +test2 open it from the account menu.
-;(() => { const f = window.fetch; let T = ''; try { T = localStorage._tour || ''; } catch (e) {} if (!T) return;
-  window.fetch = async function (u, o) {
-    const r = await f(u, o);
-    if (!/\/rpc\/api_me\b/.test(String(u))) return r;
-    try { const j = await r.clone().json();
-      if (j && j.prefs) delete j.prefs.tour;
-      return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } catch (e) {}
-    return r;
-  };
-})();

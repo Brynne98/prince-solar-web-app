@@ -76,7 +76,6 @@ Web (`public/*.jsx`):
 | `pay_wall_shown` | The pay screen shown: no plan, and the free week or the paid time is over (`plants`: plants ticked, `after`: `free_week` or `plan`; SOLAR-552) |
 | `email_unsubscribe_done` | Unsubscribe pressed on `unsubscribe.html` (`kind`: the email choice, `reminders`; SOLAR-552) |
 | `first_steps_hidden_done`, `first_steps_shown_done`, `first_steps_finished_done` | First steps card; `first_steps_next_plant_done`: Set up another plant pressed (SOLAR-963) |
-| `welcome_tour_done` | The welcome tour closed (`finished`: Done on the last tip; `stop`: the tip it ended on, 0 = Not now; `again`: opened from the account menu) (SOLAR-963) |
 | `past_day_viewed` | A past day picked on a chart (once per page load) |
 | `grid_view_done` | Grid tab tiles switched between Imported and Exported (`view`: `imported`, `exported`) (SOLAR-889) |
 | `wall_view_opened` | Full-screen power flow opened |
