@@ -61,7 +61,7 @@ body{margin:0;font-family:'Space Grotesk',system-ui,sans-serif;--display:'Space 
 .pic text{font:650 var(--fs-md) var(--display);font-variant-numeric:tabular-nums;fill:var(--text);stroke:none}
 .art{fill:var(--panel-2);stroke:var(--edge);stroke-width:var(--weight)}
 .detail{stroke:var(--fine);stroke-width:1.05}
-.part{stroke:color-mix(in srgb,var(--c) 76%,var(--panel-2))}
+.part{stroke:var(--edge)}
 .active{stroke:var(--c);stroke-width:1.45;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--c) 52%,transparent))}
 .lt .active{filter:drop-shadow(0 0 2.5px color-mix(in srgb,var(--c) 35%,transparent))}
 .flow{animation:flow 3.2s linear infinite}
@@ -257,8 +257,7 @@ function reserveGauge(corner,w,d,height) {
   const right=[d,-.35*d];
   // Shear each face along the base so both fills rise from the same corner.
   const gauge=(width,sign,dashes)=>`<g transform="matrix(${sign} -.35 0 1 0 0)" fill="var(--batt)" stroke="none">
-    <rect y="${-.78*height}" width="${width}" height="${.78*height}" opacity=".24"/>
-    <rect class="kept" y="${-height}" width="${width}" height="${height}" opacity=".92"/>
+        <rect class="kept" y="${-height}" width="${width}" height="${height}" opacity=".45"/>
     <g class="threshold" stroke-linecap="butt">
       <path d="M0 0H${width}" stroke="var(--panel-2)" stroke-width="2.8" opacity=".78"/>
       <path d="M0 0H${width}" stroke="var(--text)" stroke-width="1.8" pathLength="${2*dashes-1}" stroke-dasharray="1 1"/>
@@ -287,7 +286,7 @@ function battery(id) {
     const z=m*h;
     s+=`<g ${m>=shown?`class="new" style="animation-delay:${(m-shown)*70}ms"`:''}>
       ${box(x-w,y-d,z,w,d,h)}
-      ${id==='reserve'?'':line(P(x,y-d*.83,z+h/2),P(x,y-d*.63,z+h/2),'stroke-width="2"')}
+      ${line(P(x,y-d*.83,z+h/2),P(x,y-d*.63,z+h/2),'stroke-width="2"')}
     </g>`;
   }
   const gauge=id==='reserve'?reserveGauge(P(x,y),w,d,height):'';
