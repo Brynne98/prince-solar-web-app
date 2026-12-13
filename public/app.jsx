@@ -1982,7 +1982,7 @@ function App({ links }) {
     const mine = stepMarks(me, plant);
     if (mine.asked || mine.hidden || !firstSteps(me, plantId)?.left.length) return;
     // the welcome is seen once per account; a later plant starts at its first question (Brynne, 13 Dec)
-    const seen = Object.values(me.prefs?.firstSteps || {}).some(x => x && x.asked);
+    const seen = asked.current.size > 0 || Object.values(me.prefs?.firstSteps || {}).some(x => x && x.asked);
     openSetup(seen ? 'first' : 'welcome', 'auto');
   }, [firstRead, plantId, me, !!setup]); // eslint-disable-line react-hooks/exhaustive-deps
   const steps = me && ((v) => <FirstSteps key={plantId} me={me} plantId={plantId} onSaved={reloadPlantConfig} onOpen={(at) => openSetup(at, 'card')} variant={v} />);

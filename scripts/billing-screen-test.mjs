@@ -299,7 +299,7 @@ test('delete account: each reason its own words, no link to a section not shown 
   eq(ctx.AccountText.refused('that price has ended: choose your plan again'), 'That price has ended. Choose your plan again.');
   eq([d({ dispute_open: true }).title, d({ dispute_open: true }).to], ['A payment is in dispute', null]);
   eq(d({ state: 'past_due' }).to, 'billing');
-  eq([d({ state: 'ended', plan_name: null, owed_minor: 4900 }).title, d({ state: 'ended', plan_name: null, owed_minor: 4900 }).to], ['R49 is owed', 'billing']);
+  eq([d({ state: 'ended', plan_name: null, owed_minor: 4900 }).title, d({ state: 'ended', plan_name: null, owed_minor: 4900 }).to], ['You owe R49', 'billing']);
   eq(d({}).to, 'cancel');
   eq(/null/.test(d({ plan_name: null }).text), false);
 });

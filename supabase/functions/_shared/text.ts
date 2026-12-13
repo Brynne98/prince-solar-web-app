@@ -334,7 +334,7 @@ export function deleteBlocked(s: AccountState): { title: string; text: string; a
   if (s.state === "past_due" && s.past_due_reason === "checking") return { title: "We're checking a payment", text: "You can delete your account once the check is done.", action: null, to: null };
   if (s.state === "past_due" && s.may_cancel_unpaid) return cancelFirst(s);
   if (s.state === "past_due") return { title: "Pay the overdue payment first", text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
-  if (s.owed_minor > 0) return { title: `${money(s.owed_minor, s.currency, s.locale)} is owed`, text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
+  if (s.owed_minor > 0) return { title: `You owe ${money(s.owed_minor, s.currency, s.locale)}`, text: "Pay it in Billing, then you can delete your account.", action: "Go to Billing", to: "billing" };
   if (s.charge_open) return { title: "A payment is going through", text: "You can delete your account once it's done.", action: null, to: null };
   if (s.plan_name) return cancelFirst(s);
   return { title: "A payment is going through", text: "You can delete your account once it's done.", action: null, to: null };

@@ -755,7 +755,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
         {held.map(([a, b, st]) => (
           <g key={'held' + a}>
             <rect x={x(a)} y={m.t} width={x(b) - x(a)} height={innerH} fill="url(#gaphatch)" />
-            {st === 'lost' && <text x={(x(a) + x(b)) / 2} y={m.t + 12} textAnchor="middle" className="ax">Lost</text>}
+            {st === 'lost' && <text x={(x(a) + x(b)) / 2} y={m.t + 12} textAnchor="middle" className="ax">No data</text>}
           </g>
         ))}
         {/* left axis: power (kW) */}
