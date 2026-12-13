@@ -8,15 +8,19 @@
 //   node --env-file=.env.local scripts/email-preview.mts --send you@example.com [name]
 //     Sends every email (or just <name>) through Resend. Needs RESEND_API_KEY.
 //     Subjects are prefixed "[Test]".
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Email } from "../supabase/functions/_shared/email.ts";
 
 // package.json has no "type": "module", so Node loads a .ts file as CommonJS and the
-// exports vanish. A copy named .mts loads as an ES module; the Edge Functions keep the .ts.
-const copy = join(mkdtempSync(join(tmpdir(), "email-")), "email.mts");
-copyFileSync(new URL("../supabase/functions/_shared/email.ts", import.meta.url), copy);
+// exports vanish. Copies named .mts load as ES modules; the Edge Functions keep the .ts.
+// email.ts imports text.ts and figures.ts, so they are copied too, with the paths renamed.
+const dir = mkdtempSync(join(tmpdir(), "email-"));
+for (const f of ["email", "text", "figures"])
+  writeFileSync(join(dir, f + ".mts"), readFileSync(new URL(`../supabase/functions/_shared/${f}.ts`, import.meta.url), "utf8")
+    .replace(/from "\.\/(\w+)\.ts"/g, 'from "./$1.mts"'));
+const copy = join(dir, "email.mts");
 const {
   accountDeleted, confirmSignup, FROM_ACCOUNT, FROM_ALERTS, FROM_HELLO, FROM_REPORTS, REPLY_TO, historySynced, needAHand, addPlantReminder,
   passwordChanged, plantEvent, loginEvent, renderAuthTemplates, report, resetPassword, APP, brandBack, brandDown, welcome,
