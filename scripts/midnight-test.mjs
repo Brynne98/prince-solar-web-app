@@ -418,7 +418,6 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   await d.to(600);
   eq('yesterday\'s holes stay with their day', d.app.plantNow.gaps.length > 0 && d.app.plantNow.gapDay !== d.shown().day, true);
 }
-globalThis.Date = RealDate; globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClear;
 // SOLAR-971: back from another app with the answer slow, the header draws at once (held at going away) and again
 // when the hold ends, not only when the answer lands
 {
@@ -440,6 +439,7 @@ globalThis.Date = RealDate; globalThis.setTimeout = realSetTimeout; globalThis.c
   eq('a tick during the hold: it still ends on time', [ui.asked(), Date.now() - ui.draw() < MIN], [true, true]);
   d.net.wait = 40; ui.unmount(); globalThis.setInterval = si;
 }
+globalThis.Date = RealDate; globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClear;
 await closeApp();
 console.log(`${n} midnight checks, ${failed} failed`);
 process.exit(failed ? 1 : 0);
