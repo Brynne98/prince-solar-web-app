@@ -2028,9 +2028,13 @@
 
   /* The setup pop-up (SOLAR-963): a plant's questions over a house drawn in lines (house.js). The
      part asked about lights in its power colour; the rest stays grey. */
-  .setup-step { display: flex; flex-direction: column; gap: var(--sp-md); animation: setup-in var(--dur-slow) var(--ease-out); }
+  /* one height for every screen, the tallest question's, so the box doesn't jump between them; the buttons keep their place at the foot */
+  .setup { display: flex; flex-direction: column; min-height: min(612px, calc(100dvh - 120px)); }
+  .setup-step { flex: 1; display: flex; flex-direction: column; gap: var(--sp-md); animation: setup-in var(--dur-slow) var(--ease-out); }
+  .setup-step > .fs-form { flex: 1; }
+  .setup .setup-step:not(.setup-centre) .fs-actions { margin-top: auto; }
   @keyframes setup-in { from { opacity: 0; transform: translateX(var(--sp-lg)); } }
-  .setup-centre { text-align: center; } .setup-centre .fs-actions { justify-content: center; }
+  .setup-centre { text-align: center; justify-content: center; } .setup-centre .fs-actions { justify-content: center; }
   .setup-of { min-height: 28px; display: flex; align-items: center; padding-right: var(--sp-3xl); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
   .setup-centre .setup-of { justify-content: center; padding-left: var(--sp-3xl); }
   .setup-q { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
