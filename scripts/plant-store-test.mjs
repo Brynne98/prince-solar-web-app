@@ -176,13 +176,15 @@ await test('coming back holds the shown time until the wake\'s answer, at most W
   const t = setup();
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
-  t.env.shown = false; t.env.handlers.visibilitychange();
+  t.env.shown = false; t.env.handlers.visibilitychange(); const gone = t.env.now();
   await t.env.advance(4 * 60000);
   const go = t.holdSnap();
   t.env.shown = true; t.env.handlers.visibilitychange();
-  assert.equal(t.clock.lag(), 4 * 60000, 'held at going away');
+  assert.equal(t.env.now() - t.clock.lag(), gone, 'held at going away');
+  assert.equal(t.clock.left(), WAKE_HOLD_MS);
   await t.env.advance(MERGE_MS + 500);
-  assert.equal(t.clock.lag(), 4 * 60000, 'still held while the answer is on its way');
+  assert.equal(t.env.now() - t.clock.lag(), gone, 'still stopped at going away while the answer is on its way (SOLAR-971)');
+  assert.equal(t.clock.left(), WAKE_HOLD_MS - MERGE_MS - 500, 'the hold\'s end does not move');
   go(); await t.env.advance(10);
   assert.equal(t.clock.lag(), 0, 'the answer landed: the time moves on');
   // no answer at all (no plant store listening): the hold ends by itself

@@ -12,7 +12,7 @@ import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, reconnectAsked, reconnectDone, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
 import { housePicture } from './house.js';
 import { sb } from './sb.js';
-import { WAKE_HOLD_MS, browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
+import { browser, createPlantStore, pageClock, watchRelease } from './plant-store.mjs';
 const { useState, useEffect, useRef, useCallback } = React;
 
 export const TrashIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" /></svg>;
@@ -23,7 +23,7 @@ try { localStorage.removeItem('synsynk.settings'); } catch (e) {}
 
 // "2 min ago" for the header; ticks with useNow so it stays honest between refreshes.
 // The time ages are counted to: back on screen it stays at going away until the wake's answer lands
-// (or WAKE_HOLD_MS), so no "Updated 4 min ago" shows for the second before "just now" (SOLAR-700)
+// (or WAKE_HOLD_MS, plant-store.mjs), so no "Updated 4 min ago" shows for the second before "just now" (SOLAR-700)
 const shownNow = () => serverClock.now() - pageClock.lag();
 function fmtAgo(d, now = shownNow(), tz = plantNow.tz) {
   const s = Math.max(0, Math.round((now - d.getTime()) / 1000));
@@ -50,7 +50,7 @@ function useNow(ms) {
   // back on screen: draw now, so the hold's timer below is set even while the wake's answer is slow (SOLAR-971)
   useEffect(() => pageClock.on(b => { if (b.kind === 'wake') tick(k => k + 1); }), []);
   const lag = pageClock.lag(); // held after coming back: draw again when the hold ends
-  useEffect(() => { if (!lag) return; const t = setTimeout(() => tick(k => k + 1), WAKE_HOLD_MS); return () => clearTimeout(t); }, [lag, n]);
+  useEffect(() => { if (!lag) return; const t = setTimeout(() => tick(k => k + 1), pageClock.left() + 1); return () => clearTimeout(t); }, [lag, n]);
   return shownNow(); // read at each draw: the first is before the server's time is known (SOLAR-769)
 }
 export { fmtAgo, readAgo, useNow, plantStatus, REASON_WORD }; // Equipment's reading ages; Solar and Grid's silent plant

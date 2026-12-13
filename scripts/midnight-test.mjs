@@ -422,7 +422,7 @@ globalThis.Date = RealDate; globalThis.setTimeout = realSetTimeout; globalThis.c
 // SOLAR-971: back from another app with the answer slow, the header draws at once (held at going away) and again
 // when the hold ends, not only when the answer lands
 {
-  const si = globalThis.setInterval; globalThis.setInterval = () => 0;
+  const si = globalThis.setInterval; let every = null; globalThis.setInterval = (f) => { every = f; return 0; };
   const d = await device({ midnight: JHB, start: -30 * MIN }), { app } = d;
   const ui = mount(() => app.useNow(15000), () => ({}));
   ui.draw(); ui.asked();
@@ -433,6 +433,11 @@ globalThis.Date = RealDate; globalThis.setTimeout = realSetTimeout; globalThis.c
   await d.advance(3000);
   eq('... and again when the hold ends, the answer still on its way', ui.asked(), true);
   eq('... the time moved on', Date.now() - ui.draw() < MIN, true);
+  // the 15 s tick lands 2.5 s into the hold: the hold still ends on time, not 3 s after that tick
+  d.hide(); await d.advance(4 * MIN); d.show(); await d.advance(400); ui.draw(); ui.asked();
+  await d.advance(2100); every(); ui.draw(); ui.asked();
+  await d.advance(600);
+  eq('a tick during the hold: it still ends on time', [ui.asked(), Date.now() - ui.draw() < MIN], [true, true]);
   d.net.wait = 40; ui.unmount(); globalThis.setInterval = si;
 }
 await closeApp();

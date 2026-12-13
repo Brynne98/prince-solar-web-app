@@ -56,7 +56,7 @@ const join = (a, b) => {
 // catches up (SOLAR-140).
 export function createClock(env) {
   const subs = new Set();
-  let second = plantSecond(0), timer = null, merge = null, kind = null, ticked = false, offs = [], away = null, held = 0, holdTill = 0;
+  let second = plantSecond(0), timer = null, merge = null, kind = null, ticked = false, offs = [], away = null, since = 0, holdTill = 0;
   const fire = (k) => {
     kind = kind === 'wake' || k === 'wake' ? 'wake' : 'tick';
     ticked = ticked || k === 'tick';
@@ -75,7 +75,7 @@ export function createClock(env) {
   };
   const wake = () => {
     if (!env.visible()) { away ??= env.now(); return; }
-    if (away != null) { held = env.now() - away; holdTill = env.now() + WAKE_HOLD_MS; away = null; }
+    if (away != null) { since = away; holdTill = env.now() + WAKE_HOLD_MS; away = null; }
     fire('wake');
   };
   return {
@@ -90,8 +90,11 @@ export function createClock(env) {
       };
     },
     setSecond(ms) { second = ms; if (subs.size) arm(); },
-    // how far behind the screens' time runs (useNow): held at going away while the wake's answer is on its way
-    lag() { return env.now() < holdTill ? held : 0; },
+    // how far behind the screens' time runs (useNow): stopped at going away while the wake's answer is on its way
+    // (SOLAR-971: the time going away, not an offset from now, so an age can't tick over during the hold)
+    lag() { return env.now() < holdTill ? env.now() - since : 0; },
+    // how long the hold has left, so a redraw lands as it ends
+    left() { return Math.max(0, holdTill - env.now()); },
     release() { holdTill = 0; },
   };
 }
