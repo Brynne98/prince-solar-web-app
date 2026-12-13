@@ -1,0 +1,148 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Welcome tour picks</title>
+<style>
+:root{--bg:#0a0d12;--panel:#11161d;--head:#171d26;--line:#2a323d;--text:#e7ecf2;--muted:#9aa5b3;--accent:#3ddc84;--batt:#a78bfa;--grid:#facc15}
+body{font:15px/1.45 -apple-system,system-ui,sans-serif;margin:0;padding:0 0 24px}
+h3{margin:22px 0 4px;font-size:17px} p{margin:4px 0} .c{color:var(--muted);font-size:13px}
+ol{margin:6px 0 10px;padding-left:22px} li{margin:3px 0}
+.row{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;margin:8px 0}
+.shot{position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+.shot>img{display:block;width:100%}
+.lap{width:100%;container-type:inline-size}
+.lap .box{padding:1.7cqw;border-radius:1.7cqw}.lap .box b{font-size:1.8cqw}.lap .box p{font-size:1.5cqw;margin-bottom:1.1cqw}.lap .btns{font-size:1.5cqw;gap:.8cqw}.lap .g,.lap .p{padding:.5cqw 1.2cqw;border-radius:1cqw}.lap .n{font-size:1.4cqw}.lap .art{height:8cqw;margin-bottom:1.1cqw} .ph{width:200px} .ph2{width:150px}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.6)}
+.hole{position:absolute;border:2px solid var(--accent);border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.6)}
+.box{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.box b{display:block;font-size:13px;margin-bottom:3px} .box p{font-size:11px;color:var(--muted);margin:0 0 8px;line-height:1.35}
+.btns{display:flex;justify-content:flex-end;gap:6px;align-items:center;font-size:11px}
+.n{margin-right:auto;color:var(--muted);font-size:10px}
+.g{white-space:nowrap;padding:4px 9px;border-radius:7px;border:1px solid var(--line);color:var(--text)}
+.p{white-space:nowrap;padding:4px 9px;border-radius:7px;background:var(--accent);color:#06210f;font-weight:600}
+.art{height:58px;border-radius:8px;background:var(--head);margin:-2px 0 8px;position:relative;overflow:hidden}
+.art svg{position:absolute;inset:0;width:100%;height:100%}
+.dot{animation:mv 1.6s linear infinite}
+@keyframes mv{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.dot{animation:none}}
+.cap{font-size:12px;color:var(--muted);margin-top:3px}
+.ex{width:31%;min-width:150px}
+</style></head><body>
+
+<p><b>Welcome tour after the first plant (SOLAR-963).</b> Mocks are drawn over real screenshots, dark mode. Light mode uses the same box in light colours.</p>
+
+<h3>1. What the tour looks like</h3>
+<ol type="A">
+<li><b>A welcome box, then 4 tips that point at the real page (recommended).</b> Quicken, Intercom, Canva and Unity do this. Against: on a phone a tip covers part of the page.</li>
+<li>3 full-screen slides with drawings, before the app shows. SmartThings and Octopus Energy do this. Against: it shows drawings, not his plant, and most people skip it.</li>
+</ol>
+<div class="row">
+  <div class="shot lap">
+    <img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/laptop.png" alt="">
+    <div class="dim"></div>
+    <div class="box" style="left:34%;top:24%;width:32%">
+      <div class="art"><svg viewBox="0 0 200 58">
+        <circle cx="30" cy="29" r="12" fill="#facc15" opacity=".9"/>
+        <rect x="160" y="18" width="24" height="22" rx="3" fill="#e7ecf2" opacity=".85"/><path d="M156 20 172 8 188 20" stroke="#e7ecf2" stroke-width="3" fill="none" opacity=".85"/>
+        <path d="M46 29 H154" stroke="#3ddc84" stroke-width="3" stroke-dasharray="4 8" class="dot" fill="none"/>
+      </svg></div>
+      <b>Welcome to Prince Solar Hub</b>
+      <p>Granny flat is connected. Take a quick look around?</p>
+      <div class="btns"><span class="g">Not now</span><span class="p">Show me around</span></div>
+    </div>
+  </div>
+</div>
+<div class="row">
+  <div class="shot ph"><img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/phone.png" alt=""><div class="dim"></div>
+    <div class="box" style="left:5%;right:5%;top:30%;padding:10px">
+      <div class="art"><svg viewBox="0 0 200 58">
+        <circle cx="30" cy="29" r="12" fill="#facc15" opacity=".9"/>
+        <rect x="160" y="18" width="24" height="22" rx="3" fill="#e7ecf2" opacity=".85"/><path d="M156 20 172 8 188 20" stroke="#e7ecf2" stroke-width="3" fill="none" opacity=".85"/>
+        <path d="M46 29 H154" stroke="#3ddc84" stroke-width="3" stroke-dasharray="4 8" class="dot" fill="none"/>
+      </svg></div>
+      <b>Welcome to Prince Solar Hub</b><p>Granny flat is connected. Take a quick look around?</p>
+      <div class="btns"><span class="g">Not now</span><span class="p">Show me around</span></div>
+    </div>
+    <div class="cap" style="position:absolute;top:4px;right:6px;background:#000a;padding:0 4px;border-radius:4px">1A phone</div>
+  </div>
+  <div class="shot ph" style="background:var(--bg);height:433px">
+    <div style="padding:46px 16px 0;text-align:center">
+      <div class="art" style="height:150px;margin:0 0 16px"><svg viewBox="0 0 200 150">
+        <circle cx="40" cy="45" r="18" fill="#facc15" opacity=".9"/>
+        <rect x="120" y="80" width="50" height="44" rx="4" fill="#e7ecf2" opacity=".85"/><path d="M112 84 145 58 178 84" stroke="#e7ecf2" stroke-width="4" fill="none" opacity=".85"/>
+        <path d="M55 60 Q90 70 120 96" stroke="#3ddc84" stroke-width="3" stroke-dasharray="4 8" class="dot" fill="none"/>
+      </svg></div>
+      <b style="font-size:17px">See your power, live</b>
+      <p class="c" style="margin-top:6px">Where it comes from and where it goes.</p>
+    </div>
+    <div style="position:absolute;bottom:14px;left:14px;right:14px;display:flex;justify-content:space-between;font-size:12px;color:var(--accent)"><span>Skip</span><span style="color:var(--muted)">● ○ ○</span><span>Next</span></div>
+    <div class="cap" style="position:absolute;top:4px;right:6px">1B phone</div>
+  </div>
+</div>
+<p class="c">Others:</p>
+<div class="row">
+  <div class="shot ex"><img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/m-quicken.webp" alt=""></div>
+  <div class="shot ex"><img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/m-intercom.webp" alt=""></div>
+  <div class="shot ex" style="width:96px;min-width:96px"><img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/m-smartthings.webp" alt=""></div>
+</div>
+<p class="cap">Quicken (welcome box), Intercom (tip, "1 of 7"), SmartThings (slides).</p>
+
+<h3>2. When it opens</h3>
+<ol type="A">
+<li><b>The first time Live shows a reading, after his first plant is added (recommended).</b> About a minute after adding it, so the tips point at his own numbers. Against: he waits a minute first.</li>
+<li>At once, while "Fetching history" runs. Against: the page is still empty, so the tips point at blanks.</li>
+</ol>
+<p class="c">Either way: once per account, never for a second plant, "Not now" ends it for good.</p>
+
+<h3>3. The four stops</h3>
+<ol>
+<li><b>Power flow</b>: "Where your power comes from and goes, right now."</li>
+<li><b>Overview</b>: "Today's totals. Tap Week or Month to compare."</li>
+<li><b>Pages</b>: "Solar, Home and Grid show each part in detail." (the bottom bar on a phone)</li>
+<li><b>Finish setup</b>: "Add your rate and battery to see what you save and how long the battery lasts." Ends on the setup card (SOLAR-962), button "Done".</li>
+</ol>
+<p>A. Yes, these four (recommended). B. Change them (say which).</p>
+<div class="row">
+  <div class="shot lap"><img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/laptop.png" alt="">
+    <div class="hole" style="left:20%;top:52%;width:77.5%;height:50%"></div>
+    <div class="box" style="left:44%;top:22%;width:30%">
+      <b>Power flow</b><p>Where your power comes from and goes, right now.</p>
+      <div class="btns"><span class="n">1 of 4</span><span class="g">Skip</span><span class="p">Next</span></div>
+    </div>
+  </div>
+</div>
+<div class="row">
+  <div class="shot ph2"><img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/phone.png" alt="">
+    <div class="hole" style="left:1%;top:93.4%;width:98%;height:6.4%;border-radius:6px"></div>
+    <div class="box" style="left:6%;right:6%;top:66%;padding:9px">
+      <b>Pages</b><p>Solar, Home and Grid show each part in detail.</p>
+      <div class="btns"><span class="n">3 of 4</span><span class="p">Next</span></div>
+    </div>
+  </div>
+  <div class="shot ph2"><img src="/Users/brynneprince/.t3/worktrees/prince-solar-web-app/t3-solar-700-redesign-2-04980cdd3191949f/research_notes/solar-700/welcome-963/phone.png" alt="">
+    <div class="hole" style="left:3%;top:7.5%;width:91.5%;height:12.8%"></div>
+    <div class="box" style="left:6%;right:6%;top:23%;padding:9px">
+      <b>Finish setup</b><p>Add your rate and battery to see what you save and how long the battery lasts.</p>
+      <div class="btns"><span class="n">4 of 4</span><span class="p">Done</span></div>
+    </div>
+  </div>
+</div>
+
+<h3>4. Motion</h3>
+<ol type="A">
+<li><b>Moving dots in the welcome box, and the green outline glides from stop to stop (recommended).</b> The same dots as the power flow. Off when the phone is set to reduce motion. Against: more to build than a still box.</li>
+<li>No motion.</li>
+</ol>
+
+<h3>5. Seeing it again</h3>
+<ol type="A">
+<li><b>"Show the tour" in the account menu (recommended).</b> Canva and Intercom keep theirs. Against: one more menu row.</li>
+<li>Once only.</li>
+</ol>
+
+<h3>6. Your idea: plant pick and setup inside the onboarding</h3>
+<p class="c">Today: after a login is added, the plant pick already opens (choose which plants to monitor). The setup values are asked later, from the Finish setup card. Two ways to read your idea:</p>
+<ol type="A">
+<li><b>One flow (recommended):</b> add login, choose plants, then the setup questions for each chosen plant (rate, grid, battery size, reserve; "Same as Granny flat" fills the next plant), then the tour. Eight Sleep and SmartThings set up each device this way. Against: about a minute longer before he sees his plant; every question keeps a "Skip", and the Finish setup card stays for what was skipped.</li>
+<li>Keep the plant pick and setup as today, and add a tour stop on the plant menu at the top: "Switch between your plants here."</li>
+</ol>
+</body></html>
