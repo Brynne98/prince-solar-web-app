@@ -659,11 +659,6 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
 
   const toggle = k => setVis(v => ({ ...v, [k]: !v[k] }));
 
-  // the right margin holds the charge axis: "100%" is ~31 px wide, 10 px off the plot (SOLAR-915)
-  const m = { l: mobile ? 32 : 38, r: 42, t: 24, b: 34 };
-  const innerW = Math.max(40, width - m.l - m.r);
-  const innerH = height - m.t - m.b;
-
   const dayData = isToday ? dayFor(today, todayStr) : pastDay;
   const raw = (dayData && dayData.points) || [];
   // The battery series is + = the house is using it, − = charging, as the brand sends it, with no
@@ -699,6 +694,12 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   });
   const scale = niceScale(dmin, dmax, 8);
   const [lo, hi] = useGlide([scale.lo, scale.hi], plantNow.plant + '|' + date + '|' + (real.length > 0));
+  // the right margin holds the charge axis: "100%" is ~31 px wide, 10 px off the plot (SOLAR-915);
+  // the left grows on a phone for a four-character label such as "-0.5" (SOLAR-700)
+  const longL = scale.ticks.some(v => String(+(v / 1000).toFixed(1)).length > 3);
+  const m = { l: mobile ? (longL ? 40 : 32) : 38, r: 42, t: 24, b: 34 };
+  const innerW = Math.max(40, width - m.l - m.r);
+  const innerH = height - m.t - m.b;
 
   // ---------------------------- DAY (power) ----------------------------
   function renderDay() {
