@@ -1056,20 +1056,26 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const [after, setAfter] = useState(null);   // moved on from this question: the next is read once the save is in
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({});
+  const [kept, setKept] = useState({});       // answers saved in this run, until the reload after them is in
   const shown = useRef(1);                    // battery modules drawn last time: added ones drop in
   const fs = firstSteps(me, plantId);
   const plant = (me?.plants || []).find(p => p.id === plantId);
-  const ids = (fs?.steps || []).map(s => s.id).filter(x => !(x === 'rate' && draft.grid === false));
+  const ids = (fs?.steps || []).map(s => s.id).filter(x => !(x === 'rate' && (draft.grid ?? kept.grid) === false));
+  // forward goes to questions still unanswered; Back still walks every question
+  const open = (fs?.left || []).map(s => s.id).filter(x => ids.includes(x));
   const order = Object.keys(STEPS);
-  const cur = after ? (ids.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (ids[0] || 'end') : at;
+  const cur = after ? (open.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
   const asking = !!STEPS[cur];
   const c = fs?.cfg || {};
   const groups = listOf(c.panel_groups);
   const pic = housePicture(asking ? cur : '', {
     grid: usesGrid(c), rate: c.tariff_import > 0 ? c.tariff_import : null, size: c.battery_kwh > 0 ? c.battery_kwh : null,
     reserve: cfgFields(c).reserve === '' ? null : c.battery_reserve_pct, kw: c.system_kwp > 0 ? c.system_kwp : null,
-    count: groups ? groups.reduce((t, g) => t + g.count, 0) : null, sym: moneySymbol(), ...draft }, shown.current);
+    count: groups ? groups.reduce((t, g) => t + g.count, 0) : null, sym: moneySymbol(), ...kept, ...draft }, shown.current);
   useEffect(() => { shown.current = pic.mods; });
+  // a new screen takes focus to its question, unless its box already has it (StepForm)
+  const root = useRef(null);
+  useEffect(() => { if (!root.current?.contains(document.activeElement)) root.current?.querySelector('.setup-q')?.focus(); }, [cur]);
   if (!fs || !plant) return null;
   const name = plantLabel(plant);
   const own = (me.plants || []).filter(p => !p.view);
@@ -1078,26 +1084,27 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const reuse = ratePlant ? { rate: ratePlant.config.tariff_import, name: plantLabel(ratePlant) } : null;
   const of = queue.length > 1 ? 'Plant ' + (queue.indexOf(plantId) + 1) + ' of ' + queue.length : null;
   const go = (id) => { setDraft({}); setAfter(null); setAt(id); };
-  const on = (id) => { setDraft({}); setAfter(id); };
+  // a saved No keeps the rate question out even if the reload after it fails
+  const on = (id, keep = {}) => { setKept(k => ({ ...k, ...keep })); setDraft({}); setAfter(id); };
   const save = async (patch) => {
     setBusy(true);
     try {
       // the reserve's Next confirms it for everyone on the plant (SOLAR-247)
       await savePlantConfig(plantId, cur === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch);
       await onSaved();
-      on(cur);
+      on(cur, cur === 'grid' ? { grid: patch.has_grid } : {});
     } catch (e) { toast('Couldn’t save. Try again.', { error: true }); }
     finally { setBusy(false); }
   };
   const picture = <div dangerouslySetInnerHTML={{ __html: pic.svg }} />;
   return (
     <Dialog keep busy={busy} label={'Set up ' + name} onClose={onClose}>
-      <div className="setup">
+      <div className="setup" ref={root}>
         {cur === 'welcome' ? (
           <div className="setup-step setup-centre" key="welcome">
             {of && <span className="setup-of">{of}</span>}
             {picture}
-            <h2 className="setup-q">Set up {name}</h2>
+            <h2 className="setup-q" tabIndex={-1}>Set up {name}</h2>
             <p className="setup-why">A few quick questions so your numbers are right. Skip any you don’t know.</p>
             <div className="fs-actions"><button type="button" className="ghost-btn" onClick={onClose}>Later</button>
               <button type="button" className="save-btn" onClick={() => go('first')}>Start</button></div>
@@ -1106,8 +1113,10 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
           <div className="setup-step setup-centre" key="end">
             {of && <span className="setup-of">{of}</span>}
             <svg className="setup-tick" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="38" /><path d="M26 43 L37 54 L59 31" /></svg>
-            <h2 className="setup-q">{name} is set up</h2>
-            <p className="setup-why">{next ? 'Next: ' + plantLabel(next) + '.' : 'You can change these in Plant settings.'}</p>
+            {/* skipped questions stay on the Finish setup card: the end says how many, not "set up" */}
+            <h2 className="setup-q" tabIndex={-1}>{fs.left.length ? fs.left.length + (fs.left.length === 1 ? ' question left' : ' questions left') : name + ' is set up'}</h2>
+            <p className="setup-why">{fs.left.length ? 'Answer any time from Finish setup.' + (next ? ' Next: ' + plantLabel(next) + '.' : '')
+              : next ? 'Next: ' + plantLabel(next) + '.' : 'You can change these in Plant settings.'}</p>
             <div className="fs-actions">{next ? <>
               <button type="button" className="ghost-btn" onClick={onClose}>Later</button>
               <button type="button" className="save-btn" onClick={() => onNext(next.id)}>Set up {plantLabel(next)}</button></>
@@ -1119,7 +1128,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
             <div className="fs-prog"><Meter pct={100 * (ids.indexOf(cur) + 1) / ids.length} color="var(--accent)" />
               <span className="fs-n">Question {ids.indexOf(cur) + 1} of {ids.length}</span></div>
             {picture}
-            <h2 className="setup-q">{STEPS[cur].q}</h2>
+            <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
             <p className="setup-why">{STEPS[cur].why}</p>
             <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft}
                       onBack={ids.indexOf(cur) > 0 ? () => go(ids[ids.indexOf(cur) - 1]) : null} last={cur === ids[ids.length - 1]} reuse={reuse} />
@@ -1962,11 +1971,11 @@ function App({ links }) {
     asked.current.add(plantId);
     openSetup('welcome', 'auto');
     saveFirstSteps(me, plantId, { asked: true }).then(loadMe).catch(() => {});
-  }, [firstRead, plantId, me]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [firstRead, plantId, me, !!setup]); // eslint-disable-line react-hooks/exhaustive-deps
   const steps = me && ((v) => <FirstSteps key={plantId} me={me} plantId={plantId} onSaved={reloadPlantConfig} onOpen={(at) => openSetup(at, 'card')} variant={v} />);
   const setupDialog = setup && me && <SetupDialog key={setup.plant} me={me} plantId={setup.plant} at={setup.at} queue={setup.queue}
     onClose={() => setSetup(null)} onSaved={reloadPlantConfig}
-    onNext={(id) => { asked.current.add(id); setSetup(s => ({ ...s, plant: id, at: 'first' })); switchPlant(id); }} />;
+    onNext={(id) => { asked.current.add(id); saveFirstSteps(me, id, { asked: true }).then(loadMe).catch(() => {}); setSetup(s => ({ ...s, plant: id, at: 'first' })); switchPlant(id); }} />;
 
   // ---- not-yet-loaded gate ----
   //
