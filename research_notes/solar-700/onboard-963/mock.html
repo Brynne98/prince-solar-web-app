@@ -216,7 +216,7 @@ function pylon(active) {
 function inverter() {
   // Gable-mounted controller with the Live inverter's display and lower switch.
   const screen=side(6,-65,45,12,8);
-  return `<g stroke="var(--text)" stroke-width="1.35">
+  return `<g>
     ${box(0,-69,34,6,20,24)}${screen}
     ${line(P(6,-62,39),P(6,-56,39),'stroke-width="2"')}
   </g>`;
@@ -257,10 +257,10 @@ function reserveGauge(corner,w,d,height) {
   const right=[d,-.35*d];
   // Shear each face along the base so both fills rise from the same corner.
   const gauge=(width,sign,dashes)=>`<g transform="matrix(${sign} -.35 0 1 0 0)" fill="var(--batt)" stroke="none">
-        <rect class="kept" y="${-height}" width="${width}" height="${height}" opacity=".45"/>
+        <rect class="kept" y="${-height}" width="${width}" height="${height}" opacity=".9"/>
     <g class="threshold" stroke-linecap="butt">
-      <path d="M0 0H${width}" stroke="var(--panel-2)" stroke-width="2.8" opacity=".78"/>
-      <path d="M0 0H${width}" stroke="var(--text)" stroke-width="1.8" pathLength="${2*dashes-1}" stroke-dasharray="1 1"/>
+      <path d="M0 0H${width}" stroke="var(--panel-2)" stroke-width="3.6" opacity=".9"/>
+      <path d="M0 0H${width}" stroke="var(--text)" stroke-width="2.4" pathLength="${2*dashes-1}" stroke-dasharray="1 1"/>
     </g>
   </g>`;
   return `<g class="reserve" transform="translate(${xy(corner)})" style="--height:${height};--reserve:${reserve()/100}">
@@ -291,7 +291,7 @@ function battery(id) {
   }
   const gauge=id==='reserve'?reserveGauge(P(x,y),w,d,height):'';
   // A Live-style wire: up off the top of the stack, arcing back into the inverter's face.
-  const top=P(x-w/2,y-d/2,height), c1=P(x-w/2,y-d/2,height+16), c2=P(3,-36,40), end=P(3,-45,40);
+  const top=P(x-w/2,y-d/2,height), c1=P(x-w/2,y-d/2,height+16), c2=P(3,-40,44), end=P(3,-49,44);
   const cable=`M${xy(top)}C${xy(c1)} ${xy(c2)} ${xy(end)}`;
   return {drawing:part('batt',focus,s)+gauge,cable,base:P(x,y-d)};
 }
