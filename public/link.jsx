@@ -312,6 +312,8 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
     g.append(...d.childNodes);
     document.body.append(g);
     g.showPopover();
+    // moved nodes start their CSS animations again: end them at once, or the content slides in while it fades out
+    g.getAnimations({ subtree: true }).forEach(a => { if (a.effect?.target !== g && a.effect?.getTiming().iterations !== Infinity) a.finish(); });
     setTimeout(() => g.remove(), ms);
   }, []);
   return (

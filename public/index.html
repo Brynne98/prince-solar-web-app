@@ -2029,10 +2029,11 @@
      part asked about lights in its power colour; the rest stays grey. */
   /* one height for every screen, the tallest question's, so the box doesn't jump between them; the buttons keep their place at the foot */
   .setup { display: flex; flex-direction: column; min-height: min(612px, calc(100dvh - 120px)); }
-  .setup-step { flex: 1; display: flex; flex-direction: column; gap: var(--sp-md); animation: setup-in var(--dur-slow) var(--ease-out); }
+  /* a new question fades in its words and answer in place; the box, count, picture and buttons stay still (Brynne, 13 Dec) */
+  .setup-step { flex: 1; display: flex; flex-direction: column; gap: var(--sp-md); }
+  .setup-step :is(.setup-q, .setup-why, .fs-form) { animation: fade-in var(--dur-slow) var(--ease-out); }
   .setup-step > .fs-form { flex: 1; }
   .setup .setup-step:not(.setup-centre) .fs-actions { margin-top: auto; }
-  @keyframes setup-in { from { opacity: 0; transform: translateX(var(--sp-lg)); } }
   .setup-centre { text-align: center; }
   .setup-step.end { justify-content: center; }
   .setup-ghost { visibility: hidden; } .setup-centre .fs-actions { justify-content: center; }
@@ -2060,7 +2061,7 @@
   .setup-tick path { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 60; stroke-dashoffset: 60; animation: tick-draw var(--dur-slow) var(--ease-out) var(--dur-fast) forwards; }
   @keyframes tick-pop { from { transform: scale(.4); opacity: 0; } }
   @keyframes tick-draw { to { stroke-dashoffset: 0; } }
-  @media (prefers-reduced-motion: reduce) { .setup-step, .hp-new, .setup-tick circle { animation: none; } .setup-tick path { animation: none; stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { .setup-step :is(.setup-q, .setup-why, .fs-form), .hp-new, .setup-tick circle { animation: none; } .setup-tick path { animation: none; stroke-dashoffset: 0; } }
 
   /* ---- a locked plant's lock, and the card a crashed page shows ---- */
   .lock-ico { flex: none; }
