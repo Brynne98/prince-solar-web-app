@@ -93,7 +93,10 @@ const STEPS = [
 ];
 const BLANK = () => ({rate:'', grid:true, size:'', reserve:'', count:'', watts:''});
 let a = BLANK(), p = 0, at = -1, answers = [], rateFrom = null;
-const num = key => Math.max(0, Number(a[key]) || 0);
+// Until an answer is typed the picture shows a usual home: 12 panels, a 3-module battery, 20% reserve.
+const DEF = {count:12, watts:550, size:15, reserve:20};
+const typed = key => a[key] !== '' && a[key] != null;
+const num = key => typed(key) ? Math.max(0, Number(a[key]) || 0) : (DEF[key] ?? 0);
 const mods = () => Math.max(1, Math.min(6, Math.ceil(num('size') / 5)));
 const reserve = () => Math.min(50, Math.round(num('reserve')));
 let shown = 1;
@@ -277,8 +280,8 @@ function reserveGauge(corner,w,d,height) {
 function battery(id) {
   const focus=id==='size'||id==='reserve', count=mods();
   // Leave the wall connection visible even with all six modules installed.
-  const [x,y,w,d]=[20,6,10,24];
-  const height=9+5*count, h=height/count;
+  const [x,y,w,d]=[8,-14,8,16]; // a tall stack standing against the gable wall, in front of the inverter
+  const h=11, height=h*count;
   let s='';
   for(let m=0;m<count;m++){
     const z=m*h;
@@ -288,8 +291,8 @@ function battery(id) {
     </g>`;
   }
   const gauge=id==='reserve'?reserveGauge(P(x,y),w,d,height):'';
-  const port=P(x,y-d,Math.min(height-4,36));
-  const cable=`M${xy(port)}Q214 ${port[1]} 214 115`;
+  const port=P(x,y-d/2,height-3), inv=P(6,-55,30);
+  const cable=`M${xy(port)}Q${xy([port[0]+4,inv[1]+6])} ${xy(inv)}`;
   return {drawing:part('batt',focus,s)+gauge,cable,base:P(x,y-d)};
 }
 
@@ -319,9 +322,9 @@ function house(id,option) {
   s+=homeLine(option,home)+inverter()+bat.drawing;
   if(!a.grid) s+=`<g transform="translate(${xy(onCable(.5))})" stroke="var(--bad)" stroke-width="2">
     <circle r="10" fill="var(--panel)"/>${line([-5,-5],[5,5])}</g>`;
-  if(id==='rate') s+=pill(262,24,'R'+num('rate').toFixed(2)+'/unit','grid',onCable(.25));
-  if(id==='size') s+=pill(233,168,num('size')+' kWh','batt',bat.base);
-  if(solar) s+=pill(199,24,+(count*num('watts')/1000).toFixed(3)+' kW','pv',pv.anchor);
+  if(id==='rate'&&typed('rate')) s+=pill(262,24,'R'+num('rate').toFixed(2)+'/unit','grid',onCable(.25));
+  if(id==='size'&&typed('size')) s+=pill(233,168,num('size')+' kWh','batt',bat.base);
+  if(solar&&typed('count')&&typed('watts')) s+=pill(199,24,+(count*num('watts')/1000).toFixed(3)+' kW','pv',pv.anchor);
   return `<svg class="pic" viewBox="0 0 330 213" aria-hidden="true">
     <g class="art">${s}</g></svg>`;
 }
@@ -340,7 +343,7 @@ function fit(){
 $('bar').onclick = e => { const b = e.target.closest('button'); if(!b) return; view[b.dataset.k] = b.dataset.v; bar(); fit(); draw(); };
 const picId = id => id;
 function pic(id){ return house(id, view.home); }
-function ok(id){ if(id==='grid') return true; if(id==='solar') return num('count')>0 && num('watts')>0; if(id==='reserve') return a.reserve!==''; return num(id)>0; }
+function ok(id){ if(id==='grid') return true; if(id==='solar') return typed('count') && typed('watts') && num('count')>0 && num('watts')>0; if(id==='reserve') return typed('reserve'); return typed(id) && num(id)>0; }
 function input(s){
   const f = (key,pre,unit,ph,mode='decimal') => `<label class="field">${pre?`<span>${pre}</span>`:''}<input data-key="${key}" inputmode="${mode}" placeholder="${ph}" value="${a[key]}" aria-label="${s.q}"><span>${unit}</span></label>`;
   if(s.id==='grid') return `<div class="seg"><button data-grid="1" aria-pressed="${a.grid}">Yes</button><button data-grid="0" aria-pressed="${!a.grid}">No</button></div>`;
