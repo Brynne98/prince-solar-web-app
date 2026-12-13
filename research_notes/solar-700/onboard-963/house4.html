@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en-ZA">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prince Solar Hub · Setup questions · Home options</title>
+<style>
+@font-face{font-family:'Space Grotesk';font-weight:300 700;font-display:swap;src:url(../../../public/fonts/space-grotesk-v22-latin.woff2) format('woff2')}
+:root,.lt{
+  --bg:#eaedf2;--panel:#fff;--panel-2:#f1f4f8;--ink-rgb:15,23,42;--line-2:rgba(15,23,42,.16);
+  --text:#111827;--muted:#4b5563;--dim:#5a6676;--pv:#158f42;--batt:#8247ef;--grid:#ad7204;
+  --bad:#b91c1c;--load:#c94a3c;--accent:#137a3a;--on-accent:#fff;--focus:#111827;
+  --display:'Space Grotesk',system-ui,sans-serif;
+  --fs-sm:13px;--fs-md:14px;--fs-lg:16px;--fs-2xl:22px;
+  --sp-3xs:2px;--sp-2xs:4px;--sp-xs:6px;--sp-sm:8px;--sp-md:12px;--sp-lg:16px;--sp-xl:20px;
+  --r-md:8px;--r-xl:16px;
+}
+.dk{
+  --panel:#11161d;--panel-2:#141a22;--ink-rgb:255,255,255;--line-2:rgba(255,255,255,.12);
+  --text:#e7ecf2;--muted:#9aa5b3;--dim:#7f8da0;--pv:#3ddc84;--batt:#a78bfa;--grid:#facc15;
+  --bad:#ef4444;--load:#f87171;
+}
+*{box-sizing:border-box}
+body{max-width:1280px;margin:auto;background:var(--bg);color:var(--text);font:var(--fs-md) var(--display);padding:var(--sp-lg)}
+.ctl,.ctl label{display:flex;flex-wrap:wrap;gap:var(--sp-sm);align-items:center}
+.ctl{margin-bottom:var(--sp-md)}
+button,input{font:inherit;padding:var(--sp-sm) var(--sp-md);border-radius:var(--r-md);border:1px solid var(--line-2);background:var(--panel);color:var(--text)}
+button{cursor:pointer;font-weight:600}
+button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+input{font-size:var(--fs-lg);width:96px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.hint{font-size:var(--fs-sm);color:var(--muted);margin:0 0 var(--sp-xl)}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-lg)}
+.cards section{display:flex;flex-direction:column}
+.cards .dlg{flex:1}
+@media(min-width:1024px){.cards .light{order:1}}
+@media(max-width:1023px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.cards{grid-template-columns:minmax(0,1fr);max-width:440px;margin:auto}}
+h2{font-size:var(--fs-md);margin:0 0 var(--sp-xs)}
+.dlg{background:var(--panel-2);color:var(--text);border:1px solid var(--line-2);border-radius:var(--r-xl);padding:var(--sp-md) var(--sp-xl) var(--sp-xl)}
+.q{font-size:var(--fs-2xl);font-weight:600;line-height:1.2;letter-spacing:-.02em;margin:var(--sp-sm) 0 var(--sp-2xs);text-wrap:balance}
+.why{color:var(--muted);margin:0}
+.pic{display:block;width:100%;height:auto;stroke-linejoin:round;stroke-linecap:round;
+  --edge:var(--muted);--fine:color-mix(in srgb,var(--dim) 86%,var(--panel-2));--weight:1.1}
+.lt .pic{--weight:1.3}
+.lt .detail{stroke-width:1.15}
+.pic text{font:650 var(--fs-md) var(--display);font-variant-numeric:tabular-nums;fill:var(--text);stroke:none}
+.art{fill:var(--panel-2);stroke:var(--edge);stroke-width:var(--weight)}
+.detail{stroke:var(--fine);stroke-width:1.05}
+.part{stroke:color-mix(in srgb,var(--c) 76%,var(--panel-2))}
+.active{stroke:var(--c);stroke-width:1.45;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--c) 52%,transparent))}
+.lt .active{filter:drop-shadow(0 0 2.5px color-mix(in srgb,var(--c) 35%,transparent))}
+.windows{fill:color-mix(in srgb,var(--load) 55%,#ffb36a);fill-opacity:.48;stroke:var(--load);
+  filter:drop-shadow(0 0 4px color-mix(in srgb,var(--load) 62%,transparent))}
+.lt .windows{fill-opacity:.36}
+.shell{stroke:var(--load);stroke-width:1.5;
+  filter:drop-shadow(0 0 3px color-mix(in srgb,var(--load) 55%,transparent))}
+.flow{animation:flow 3.2s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-195}}
+.new{animation:drop .45s cubic-bezier(.2,1.3,.4,1) both}
+@keyframes drop{from{transform:translateY(-14px);opacity:0}}
+.kept{transform:scaleY(var(--reserve))}
+.threshold{transform:translateY(calc(-1px * var(--height) * var(--reserve)))}
+@media(prefers-reduced-motion:no-preference){.kept,.threshold{transition:transform .28s ease-out}}
+@media(prefers-reduced-motion:reduce){.flow,.new{animation:none}}
+@media(max-width:480px){body{padding:var(--sp-sm)}.dlg{padding:var(--sp-sm) var(--sp-md) var(--sp-lg)}}
+</style>
+</head>
+<body>
+<div class="ctl" id="q" role="group" aria-label="Question"></div>
+<div class="ctl" id="val"></div>
+<p class="hint">Pick a question and change the answer to compare the three home options in both themes.</p>
+<div class="cards" id="out"></div>
+<script>
+const Q = [
+  ['rate', 'Rate', 'What do you pay per unit?', 'Shows what solar saved you.'],
+  ['grid', 'Grid', 'Are you connected to the grid?', 'Tells a power cut apart from off-grid.'],
+  ['size', 'Battery size', 'How big is your battery?', 'Shows how long your battery lasts.'],
+  ['reserve', 'Reserve', 'Where does your battery stop?', 'Time left counts down to this.'],
+  ['solar', 'Solar panels', 'How many solar panels do you have?', 'Shows how much your panels can make.']
+];
+let at = 0;
+const a = {rate:'2.85', grid:true, size:'10', reserve:'20', count:'12', watts:'550'};
+const num = key => Math.max(0, Number(a[key]) || 0);
+const mods = () => Math.max(1, Math.min(6, Math.ceil(num('size') / 5)));
+const reserve = () => Math.min(50, Math.round(num('reserve')));
+let shown = mods();
+
+// Project from the nearest corner. Solid faces in the dialog colour hide edges behind them.
+const P = (x,y,z=0) => [150+x-y, 172+.35*(x+y)-z];
+const xy = p => p.map(v => +v.toFixed(2)).join(',');
+const mix = (p,q,t) => p.map((v,i) => v+(q[i]-v)*t);
+const path = (d,attr='') => `<path d="${d}" fill="none" ${attr}/>`;
+const line = (p,q,attr) => path(`M${xy(p)}L${xy(q)}`,attr);
+const polygon = points => `<polygon points="${points.map(xy).join(' ')}"/>`;
+const face = (...points) => polygon(points.map(p => P(...p)));
+const front = (x,y,z,w,h) => face([x,y,z],[x+w,y,z],[x+w,y,z+h],[x,y,z+h]);
+const side = (x,y,z,d,h) => face([x,y,z],[x,y+d,z],[x,y+d,z+h],[x,y,z+h]);
+const lid = (x,y,z,w,d) => face([x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]);
+const box = (x,y,z,w,d,h) => front(x,y+d,z,w,h)+side(x+w,y,z,d,h)+lid(x,y,z+h,w,d);
+const part = (key,active,body) => `<g class="part${active?' active':''}" style="--c:var(--${key})">${body}</g>`;
+
+// The small Live flow lane, including its 15-unit dot pitch and disconnected state.
+function flowLine(d,key,active,broken=false) {
+  if (!active) return path(d,broken
+    ? 'stroke="rgba(var(--ink-rgb),.22)" stroke-width="2" stroke-dasharray="3 7"'
+    : 'stroke="rgba(var(--ink-rgb),.08)" stroke-width="2.5"');
+  return `<g stroke="var(--${key})">${path(d,'stroke-opacity=".16" stroke-width="6"')}
+    ${path(d,'class="flow" stroke-width="2.2" stroke-dasharray="2 13"')}</g>`;
+}
+
+function grounds() {
+  let s = `<g class="detail">${box(-118,-104,-6,171,128,6)}`;
+  // Paved entrance and a short boundary wall on the garden side.
+  for(let y=10;y<24;y+=7) s+=lid(-42,y,0,28,6.8);
+  s+=box(-116,-89,0,4,102,9)+box(-116,13,0,22,4,8)+'</g>';
+  return s;
+}
+
+function walls(lit) {
+  let s = front(-108,0,0,108,62)+face([0,0,0],[0,-88,0],[0,-88,62],[0,-44,98],[0,0,62]);
+  s+=`<g class="detail">${front(-108,1,0,109,5)}${side(1,-88,0,89,5)}</g>`;
+  // Recessed frames, transoms, sills and an inset glazed entry.
+  for (const x of [-98,-68]) {
+    s+=front(x,0,18,23,27)+`<g class="detail"><g class="${lit?'windows':''}">${front(x+2,0,20,19,23)}</g>
+      ${line(P(x+11.5,0,20),P(x+11.5,0,38))}${line(P(x+2,0,38),P(x+21,0,38))}
+      ${box(x-1,0,16,25,2,2)}</g>`;
+  }
+  s+=front(-38,0,5,20,40)+front(-36,0,5,16,38);
+  s+=`<g class="detail">${front(-33,0,23,10,17)}${line(P(-23,0,20),P(-23,0,17),'stroke="var(--text)" stroke-width="1.8"')}
+    ${box(-41,0,0,26,10,2.5)}${box(-41,0,2.5,26,6,2.5)}</g>`;
+  return s;
+}
+
+function garden() {
+  const trunk = P(-109,5);
+  return `<g transform="translate(${xy(trunk)})" stroke="var(--dim)">
+    <path d="M0 -10C-11 -10 -14 -21 -10 -32Q-5 -49 1 -49C8 -49 13 -29 12 -23Q11 -10 0 -10Z"/>
+    ${path('M0 0V-37M0 -19L-6 -26M0 -26L5 -32')}
+  </g><g class="detail">${box(-96,3,0,43,7,6)}
+    ${[-89,-77,-65].map(x=>`<g transform="translate(${xy(P(x,6,6))})">
+      <path d="M0 0Q-5 -1 -6 -7Q-2 -6 -1 -4Q-2 -8 0 -11Q3 -8 2 -4Q4 -7 7 -7Q5 -1 0 0Z"/>
+    </g>`).join('')}</g>`;
+}
+
+function roof() {
+  const eave=P(-114,6,57), peak=P(-114,-44,98), ridge=P(6,-44,98), end=P(6,6,57), far=P(6,-94,57);
+  const down = ([x,y]) => [x,y+4];
+  return polygon([peak,ridge,far,P(-114,-94,57)])+polygon([eave,peak,ridge,end])+
+    polygon([eave,end,down(end),down(eave)])+polygon([end,ridge,far,down(far),down(ridge),down(end)])+
+    line(peak,ridge,'stroke-width="1.8"');
+}
+
+// Six columns at normal size. Above 18 panels, use eight across on the same roof.
+function panels(count,active) {
+  const n=Math.min(24,count), cols=n>18?8:6, rows=Math.ceil(n/cols);
+  const on=(u,v)=>P(-114+120*u,6-50*v,57+41*v);
+  const du=.88/cols, dv=rows===3?.28:.4;
+  let s='', tap, anchor=on(.5,.5);
+  for(let row=0;row<rows;row++) {
+    const len=Math.min(cols,n-row*cols);
+    const v=.5+(row-rows/2)*dv+.023, top=v+dv-.046;
+    for(let col=0;col<len;col++) {
+      const u=.5+(col-len/2)*du+.014, right=u+du-.028;
+      s+=polygon([on(u,v),on(right,v),on(right,top),on(u,top)]);
+      s+=line(on(u,(v+top)/2),on(right,(v+top)/2),'stroke-width=".8" opacity=".68"');
+      s+=line(on((u+right)/2,v),on((u+right)/2,top),'stroke-width=".8" opacity=".68"');
+      if(row===0) tap=on(right,(v+top)/2);
+      if(row===rows-1) anchor=on(right,top);
+    }
+  }
+  return {drawing:part('pv',active,s),tap,anchor};
+}
+
+function pylon(active) {
+  const base=P(45,-85), pole=(x,z)=>[base[0]+x,base[1]-z];
+  let s='';
+  const levels=[[0,14],[24,9],[45,5],[69,4],[87,3],[105,0]];
+  for(let i=1;i<levels.length;i++) {
+    const [z,w]=levels[i-1], [h,r]=levels[i];
+    const near=pole(-.22*w,z-.27*w), next=pole(-.22*r,h-.27*r);
+    s+=line(near,next);
+    for(const sign of [-1,1]){
+      const foot=pole(sign*w,z), top=pole(sign*r,h);
+      s+=line(foot,top)+line(foot,near);
+      if(w>5) s+=line(foot,next,'stroke-width=".9"')+line(near,top,'stroke-width=".9"');
+      else if(r) s+=line(foot,pole(-sign*r,h),'stroke-width=".9"');
+    }
+  }
+  let from;
+  for(const [z,w] of [[87,17],[69,22]]) for(const sign of [-1,1]) {
+    const tip=pole(sign*w,z+sign*w*.35), end=[tip[0],tip[1]+7];
+    s+=line(pole(sign*3,z),tip)+line(pole(sign*3,z+8),tip)+line(tip,end);
+    for(const dy of [3,5]) s+=line([tip[0]-1.5,tip[1]+dy],[tip[0]+1.5,tip[1]+dy]);
+    if(sign===1) s+=path(`M${xy(end)}q9 5 16 -2`,'opacity=".6"');
+    else from=end;
+  }
+  const drawing=`<g opacity="${a.grid?1:.42}">${active?part('grid',true,s):`<g stroke="var(--dim)">${s}</g>`}</g>`;
+  return {drawing,from};
+}
+
+function inverter() {
+  // Gable-mounted controller with the Live inverter's display and lower switch.
+  const screen=side(6,-65,45,12,8);
+  return `<g stroke="var(--text)" stroke-width="1.35">
+    ${box(0,-69,34,6,20,24)}${screen}
+    ${line(P(6,-62,39),P(6,-56,39),'stroke-width="2"')}
+  </g>`;
+}
+
+function homeLine(option,active) {
+  if(option==='H2') return '';
+  const colour=active?'var(--load)':'var(--dim)';
+  // The cable follows the gable face toward the front of the house.
+  const wire=flowLine('M202 104L183 110.65Q175 113.45 175 106V104','load',active);
+  const end=option==='H1'
+    ? '<circle r="2.7" stroke-width="1.6"/><circle r="1" fill="currentColor" stroke="none"/>'
+    : `<g transform="skewY(-19.29)">
+        <rect x="-7" y="-8" width="14" height="16" rx="3" stroke-width="1.6"/>
+        <g fill="currentColor" stroke="none">
+          <circle cy="-3" r="1.75"/><circle cx="-3" cy="2.5" r="1.5"/><circle cx="3" cy="2.5" r="1.5"/>
+        </g>
+      </g>`;
+  return wire+`<g transform="translate(175 104)" color="${colour}" stroke="currentColor" fill="var(--panel-2)">${end}</g>`;
+}
+
+function reserveGauge(corner,w,d,height) {
+  const left=[-w-5,-.35*(w+5)], right=[d,-.35*d];
+  const marker=`M${xy(left)}L0 0L${xy(right)}h10`;
+  // Shear each face along the base so both fills rise from the same corner.
+  const gauge=(width,sign)=>`<g transform="matrix(${sign} -.35 0 1 0 0)" fill="var(--batt)" stroke="none">
+    <rect y="${-.78*height}" width="${width}" height="${.78*height}" opacity=".24"/>
+    <rect class="kept" y="${-height}" width="${width}" height="${height}" opacity=".92"/>
+  </g>`;
+  return `<g class="reserve" transform="translate(${xy(corner)})" style="--height:${height};--reserve:${reserve()/100}">
+    ${gauge(w,-1)}${gauge(d,1)}
+    <g class="threshold">
+      ${path(marker,'stroke="var(--panel-2)" stroke-width="2.8" opacity=".78"')}
+      ${path(marker,'stroke="var(--text)" stroke-dasharray="3 3.5" stroke-width="1.8"')}
+      <g transform="translate(${xy(right)})" stroke="var(--batt)" stroke-width="1.6">
+        <rect x="9" y="-11" width="56" height="22" rx="11" fill="var(--panel)"/>
+        <rect x="17" y="-1" width="8" height="7" rx="1.5" fill="var(--batt)"/>
+        ${path('M18.5-1V-4a2.5 2.5 0 0 1 5 0V-1')}
+        <text x="44" y="5" text-anchor="middle">${reserve()}%</text>
+      </g>
+    </g>
+  </g>`;
+}
+
+function battery(id) {
+  const focus=id==='size'||id==='reserve', count=mods();
+  // Leave the wall connection visible even with all six modules installed.
+  const [x,y,w,d]=[11,-5,10,24];
+  const height=9+6*count, h=height/count;
+  let s='';
+  for(let m=0;m<count;m++){
+    const z=m*h;
+    s+=`<g ${m>=shown?`class="new" style="animation-delay:${(m-shown)*70}ms"`:''}>
+      ${box(x-w,y-d,z,w,d,h)}
+      ${id==='reserve'?'':line(P(x,y-d*.83,z+h/2),P(x,y-d*.63,z+h/2),'stroke-width="2"')}
+    </g>`;
+  }
+  const gauge=id==='reserve'?reserveGauge(P(x,y),w,d,height):'';
+  const port=P(x,y-d,Math.min(height-4,36));
+  const cable=`M${xy(port)}Q214 ${port[1]} 214 115`;
+  return {drawing:part('batt',focus,s)+gauge,cable,base:P(x,y-d)};
+}
+
+function pill(x,y,text,key,anchor) {
+  const w=20+text.length*7.3;
+  x=Math.min(x,325-w/2);
+  return `<g stroke="var(--${key})">
+    ${line(anchor,[x,y],'stroke-dasharray="2 3" stroke-width="1.4"')}
+    <rect x="${x-w/2}" y="${y-13}" width="${w}" height="26" rx="13" fill="var(--panel)" stroke-width="1.5"/>
+    <text x="${x}" y="${y+5}" text-anchor="middle">${text}</text></g>`;
+}
+
+function house(id,option) {
+  const grid=a.grid && (id==='rate'||id==='grid'), storage=id==='size'||id==='reserve', solar=id==='solar';
+  const count=Math.floor(num('count')), pv=panels(count,solar), bat=battery(id), tower=pylon(grid);
+  const sun=`<circle cx="31" cy="32" r="8.5" fill="var(--grid)" stroke="var(--grid)" stroke-opacity=".13" stroke-width="7"
+    style="filter:drop-shadow(0 0 4px color-mix(in srgb,var(--grid) 55%,transparent))"/>`;
+  const home=grid||storage||(solar&&count&&num('watts'));
+  const shell=walls(home&&option==='H1')+roof();
+  let s=sun+grounds()+tower.drawing+(home&&option==='H2'?`<g class="shell">${shell}</g>`:shell)+pv.drawing+garden();
+  const hook=P(6,-69,50), bend=mix(tower.from,hook,.5);
+  bend[1]+=a.grid?12:36;
+  const cable=`M${xy(tower.from)}Q${xy(bend)} ${xy(hook)}`;
+  const onCable=t=>mix(mix(tower.from,bend,t),mix(bend,hook,t),t);
+  s+=flowLine(cable,'grid',grid,!a.grid);
+  if(pv.tap) s+=flowLine(`M${xy(pv.tap)}C191 78 205 73 208 98`,'pv',solar&&num('watts'));
+  s+=flowLine(bat.cable,'batt',storage);
+  s+=homeLine(option,home)+inverter()+bat.drawing;
+  if(!a.grid) s+=`<g transform="translate(${xy(onCable(.5))})" stroke="var(--bad)" stroke-width="2">
+    <circle r="10" fill="var(--panel)"/>${line([-5,-5],[5,5])}</g>`;
+  if(id==='rate') s+=pill(262,24,'R'+num('rate').toFixed(2)+'/unit','grid',onCable(.25));
+  if(id==='size') s+=pill(233,168,num('size')+' kWh','batt',bat.base);
+  if(solar) s+=pill(199,24,+(count*num('watts')/1000).toFixed(3)+' kW','pv',pv.anchor);
+  return `<svg class="pic" viewBox="0 0 330 213" aria-hidden="true">
+    <g class="art">${s}</g></svg>`;
+}
+
+const $ = id => document.getElementById(id);
+function ctl() {
+  $('q').innerHTML=Q.map(([,label],i)=>`<button data-i="${i}" aria-pressed="${i===at}">${label}</button>`).join('');
+  const id=Q[at][0];
+  const input=(key,label,step=1)=>`<label>${label}<input type="number" data-key="${key}" min="0"
+    step="${step}" inputmode="${step===1?'numeric':'decimal'}" value="${a[key]}" ${key==='reserve'?'max="50"':''}></label>`;
+  if(id==='grid') $('val').innerHTML=`<button data-g="1" aria-pressed="${a.grid}">Yes</button>
+    <button data-g="0" aria-pressed="${!a.grid}">No</button>`;
+  else if(id==='solar') $('val').innerHTML=input('count','Panels')+input('watts','Watts each');
+  else $('val').innerHTML=input(id,{rate:'Rand per unit',size:'Battery (kWh)',reserve:'Reserve (%)'}[id],{rate:.01,size:.1,reserve:1}[id]);
+}
+function draw() {
+  const [id,,question,why]=Q[at];
+  $('out').innerHTML=['H1','H2','H3'].map(option=>{
+    const scene=house(id,option);
+    return [['dk','dark'],['lt','light']].map(([theme,name])=>
+      `<section class="${name}"><h2>${option} ${name}</h2><div class="dlg ${theme}">${scene}<div class="q">${question.replace('solar panels','<span style="white-space:nowrap">solar panels</span>')}</div><p class="why">${why}</p></div></section>`).join('');
+  }).join('');
+  shown=mods();
+}
+$('q').onclick=e=>{
+  const b=e.target.closest('button');
+  if(!b) return;
+  at=+b.dataset.i;
+  ctl(); draw();
+  $('q').children[at].focus({preventScroll:true});
+};
+$('val').onclick=e=>{
+  const b=e.target.closest('[data-g]');
+  if(!b) return;
+  a.grid=b.dataset.g==='1';
+  for(const option of $('val').children) option.setAttribute('aria-pressed',option===b);
+  draw();
+};
+$('val').oninput=e=>{
+  const key=e.target.dataset.key;
+  a[key]=e.target.value;
+  if(key!=='reserve') return draw();
+  // Keep the SVG mounted so the fill and its label glide together between keystrokes.
+  for(const gauge of $('out').querySelectorAll('.reserve')){
+    gauge.style.setProperty('--reserve',reserve()/100);
+    gauge.querySelector('text').textContent=reserve()+'%';
+  }
+};
+ctl(); draw();
+</script>
+</body>
+</html>
