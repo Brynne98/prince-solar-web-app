@@ -258,8 +258,13 @@ export async function build(r: Row): Promise<Email | null> {
   // SOLAR-975: an inverter as emails name it, its app name and its serial: "Inverter 2 (2508290476)";
   // a name that holds its serial already, or one no longer on the plant, stays as it is
   const snName = (name: string, sn?: string) => sn && !name.includes(sn) ? `${name} (${sn})` : name;
-  const withSn = async (name: string | null | undefined): Promise<string | undefined> =>
-    name ? snName(name, (await invs()).find((i) => i.name === name)?.sn) : undefined;
+  // sn: the serial the alert's key holds; else the one inverter by that name (two of one name: none)
+  const withSn = async (name: string | null | undefined, sn?: string | null): Promise<string | undefined> => {
+    if (!name) return undefined;
+    const by = (await invs()).filter((i) => i.name === name);
+    return snName(name, sn || (by.length === 1 ? by[0].sn : undefined));
+  };
+  const keySn = () => String(r.key).split(":")[2];   // string_dead|string_back|logger_back:<plant>:<sn>:...
   if (d.billing) {
     const m = accountMail({ ...d, key: r.kind } as MailInput);
     return m && outboxMail(m, unsubUrl(r));
@@ -277,8 +282,8 @@ export async function build(r: Row): Promise<Email | null> {
       ({ ...b, name: (await withSn(b.name)) ?? b.name }))) }, null);
     case "battery_low": return ev({ kind: "battery_low", at: hhmm(d.at, tz), chargePct: d.chargePct, levelPct: d.levelPct,
       reservePct: d.reservePct ?? undefined, left: d.toEmpty == null ? undefined : minutesText(d.toEmpty) }, d.at);
-    case "string_back": return ev({ kind: "string_back", string: d.string, inverter: await withSn(d.inverter), since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at) }, d.at);
-    case "string_dead": return ev({ kind: "string_dead", string: d.string, inverter: await withSn(d.inverter), since: hhmm(d.since, tz) }, d.since);
+    case "string_back": return ev({ kind: "string_back", string: d.string, inverter: await withSn(invLabel(d.inverter), keySn()), since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at) }, d.at);
+    case "string_dead": return ev({ kind: "string_dead", string: d.string, inverter: await withSn(invLabel(d.inverter), keySn()), since: hhmm(d.since, tz) }, d.since);
     case "logger_stale": {
       // Every inverter by its name in the app with its last reading, so the owner sees which one
       // stopped (SOLAR-415, 0162, SOLAR-937). The whole plant's alert shows each one's own last time.
@@ -286,13 +291,13 @@ export async function build(r: Row): Promise<Email | null> {
       const stale = d.inverter ? String(r.key).split(":").slice(2, -1).join(":") : null; // logger_stale:<plant>:<sn>:<last_dev>
       // One stopped: the others send ("null"). The whole plant stopped: each its own last time.
       // the one that stopped by the name the alert holds, as in the list and its Readings back (SOLAR-560)
-      return ev({ kind: "logger_stale", since: hhmm(d.since, tz), inverter: stale ? await withSn(invLabel(d.inverter)) : undefined,
+      return ev({ kind: "logger_stale", since: hhmm(d.since, tz), inverter: stale ? await withSn(invLabel(d.inverter), stale) : undefined,
         inverters: list.map((i) => ({ name: snName(i.name, i.sn),
-          last: stale ? (i.sn === stale ? hhmm(d.since, tz) : null) : hhmm(i.last_dev ?? d.since, tz) })) }, d.since);
+          last: stale ? (i.sn === stale ? hhmm(d.since, tz) : null) : `${hhmm(i.last_dev ?? d.since, tz)} ${dayOf(i.last_dev ?? d.since, tz)}` })) }, d.since);
     }
     case "logger_back": {
       return ev({ kind: "logger_back", since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
-        inverter: await withSn(invLabel(d.inverter)) }, d.at);
+        inverter: await withSn(invLabel(d.inverter), d.inverter ? keySn() : null) }, d.at);
     }
     // one email per login, naming it and every plant on it (0158); old rows have neither
     case "needs_relink": return loginEvent({ kind: "needs_relink", plants: d.plants ?? (r.plant_name ? [r.plant_name] : []),

@@ -1064,7 +1064,7 @@ export function alertPush(kind: string, t: AlertLine, plantName: string | null, 
 //                say when (SOLAR-416): it went off between from and at
 //  batt_hot      limitC: the hot limit (plants.batt_hot_c); hotDays: days over it in the last 30, today included, counted at send time
 //  bank_drift    name: the inverter's name in the brand's app
-//  logger_stale  inverters: every inverter with its last reading time, or null while it
+//  logger_stale  inverters: every inverter with its last reading time and day ("23:55 Sat 13 Dec"), or null while it
 //                still sends, so the owner sees which one stopped (SOLAR-415)
 //  batt_hot_back and bank_drift_back stay in the list but send no email (SOLAR-415).
 export type PlantEvent =
@@ -1099,7 +1099,7 @@ export type AlertEvent = PlantEvent | LoginEvent | BrandEvent;
 
 /** The app's page names, as buttons say them: "Open Grid". */
 export const pageNames = { live: "Live", solar: "Solar", grid: "Grid", inverters: "Equipment" } as const;
-/** An alert email's parts, in plain text: email.ts lays them out; a lead's **x** is bold. A row's third field "batt"
+/** An alert email's parts, in plain text: email.ts lays them out; a lead's text between \u0001 and \u0002 is bold. A row's third field "batt"
  *  paints its value in the battery colour. A button opens a page for the alert's plant, or
  *  the brand logins. footer: the line about the alert's switch; null: none. */
 export type AlertPart =
@@ -1118,11 +1118,12 @@ const andList = (a: string[]) => names(a.length > 3 ? [...a.slice(0, 3), `${a.le
 /** The email for one alert or login event. plant: the plant's name; brand: its brand's (plants.brand_name). */
 export function alertMail(e: AlertEvent, plant: string, brand: string, on = "today"): AlertMail {
   // Style 4 (Brynne + Astra, 14 Dec; SOLAR-975): one paragraph
-  // says what happened, then what follows from it; the time or length in bold (`**x**`). A box only
+  // says what happened, then what follows from it; the time or length in bold (b(), between \u0001 and
+  // \u0002, so a name holding ** stays as typed). A box only
   // for facts worth comparing (several inverters or batteries). Past tense for what was. No "the
   // rest is fine" lines and no "we'll email you when" lines. An inverter is "Inverter 2 (2508290476)":
   // email.ts sets the serial in regular weight in titles and box rows.
-  const b = (s: string) => `**${s}**`;
+  const b = (s: string) => `\u0001${s}\u0002`;
   const range = (from: string, to: string) => `(${from} to ${to} ${on})`;
   const strOn = (s: string, inv?: string) => inv ? `${s} on ${inv}` : s;
   const batt = (p?: number | null) => p != null ? ` Your battery was at ${p}%.` : "";
@@ -1151,7 +1152,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         { lead: `Your battery dropped to ${b(`${e.chargePct}%`)} at ${e.at} ${on}.` +
             (e.left ? ` About ${e.left} left before it reaches the ${e.reservePct ?? 20}% reserve.` : "") }]);
     case "string_dead":
-      return alert(`Some panels stopped producing at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} has made no power since ${b(e.since)} ${on}.` }]);
+      return alert(`Some panels stopped producing at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} ${/^Strings /.test(e.string) ? "have" : "has"} made no power since ${b(e.since)} ${on}.` }]);
     case "string_back":
       return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} made no power for ${b(e.lasted)} ${range(e.since, e.at)}.` }]);
     case "logger_stale": {
@@ -1161,7 +1162,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
       return alert(e.inverter ? `No readings from ${e.inverter}` : `No readings from ${plant}`, "live", "reading", [
         { lead: `${e.inverter ? "This inverter" : "Your plant"} stopped sending readings to ${brand}${list.length ? "" : ` at ${b(e.since)} ${on}`}.` +
             (e.inverter ? "" : " We can't see if it's still running.") },
-        ...(list.length ? [{ heading: "Last reading" }, { box: { rows: list.map((i) => [i.name, `${i.last ?? e.since} ${on}`] as [string, string]) } }] : []),
+        ...(list.length ? [{ heading: "Last reading" }, { box: { rows: list.map((i) => [i.name, i.last ?? `${e.since} ${on}`] as [string, string]) } }] : []),
       ]);
     }
     case "logger_back":
@@ -1176,6 +1177,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         { lead: `${brand} was down for ${b(e.lasted)} ${range(e.since, e.at)}. ${GAP}` }, openPage("live")] };
   }
   const plants = andList(e.plants.length ? e.plants : ["your plant"]);
+  const many = e.plants.length > 1;
   const note = (subject: string, title: string, parts: AlertPart[]): AlertMail => ({ subject, title, parts, footer: null });
   switch (e.kind) {
     case "needs_relink":
@@ -1185,14 +1187,14 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         { button: { label: "Reconnect", page: "reconnect" } }]);
     case "share_removed":
       return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
-        { lead: `${plants} is no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading it. Your history is safe.` },
-        { lead: "To start again, share it as Visitor, then add it in the app with Share plant." },
+        { lead: `${plants[0].toUpperCase()}${plants.slice(1)} ${many ? "are" : "is"} no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading ${many ? "them" : "it"}. Your history is safe.` },
+        { lead: `To start again, share ${many ? "them" : "it"} as Visitor, then add ${many ? "them" : "it"} in the app with Share plant.` },
         { button: { label: "Open Prince Solar Hub", page: "logins" } }]);
     case "plant_off_login":
       // 3.7: no person-to-person sharing, so two cases, as plain sentences instead of a steps box
       return note(`We can't find ${plants} on your ${brand} login`, "Plant not found on your login", [
-        { lead: `We can't find ${plants} on your ${brand} login${e.login ? ` (${e.login})` : ""}. Its history stays, but no new readings come in.` },
-        { lead: `If it's on another ${brand} login, add that login in Plants. If you deleted it in ${brand}, there's nothing to do.` },
+        { lead: `We can't find ${plants} on your ${brand} login${e.login ? ` (${e.login})` : ""}. ${many ? "Their" : "Its"} history stays, but no new readings come in.` },
+        { lead: `If ${many ? "they're" : "it's"} on another ${brand} login, add that login in Plants. If you deleted ${many ? "them" : "it"} in ${brand}, there's nothing to do.` },
         { button: { label: "Open Plants", page: "logins" } }]);
     case "share_down":
       return note(`No readings from ${plants}`, "No readings", [

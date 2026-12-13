@@ -115,7 +115,7 @@ const mails: Record<string, [from: string, mail: Email]> = {
   "event-share-back": [FROM_ALERTS, loginEvent({ kind: "share_back", plants: [PLANT, "Cabin"], since: "17:40", at: "18:05", lasted: "25 min" }, PLANT_ID, BRAND)],
   "event-relinked": [FROM_ALERTS, loginEvent({ kind: "relinked", plants: [PLANT, "Cabin"], since: "17:40", at: "19:45", lasted: "2h 5m" }, PLANT_ID, BRAND)],
   "event-string-back": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "string_back", string: "String 3", inverter: "Inverter 2 (2508290476)", since: "11:40", at: "14:05", lasted: "2h 25m" })],
-  "event-plant-silent-3": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 1 (2508290475)", last: "08:15" }, { name: "Inverter 2 (2508290476)", last: "08:14" }, { name: "Inverter 3 (2508290477)", last: "08:10" }] })],
+  "event-plant-silent-3": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverters: [{ name: "Inverter 1 (2508290475)", last: "08:15 today" }, { name: "Inverter 2 (2508290476)", last: "08:14 today" }, { name: "Inverter 3 (2508290477)", last: "08:10 today" }] })],
   "event-one-inverter-silent": [FROM_ALERTS, plantEvent(PLANT, PLANT_ID, BRAND, { kind: "logger_stale", since: "08:15", inverter: "Inverter 2 (2508290476)", inverters: [{ name: "Inverter 1 (2508290475)", last: null }, { name: "Inverter 2 (2508290476)", last: "08:15" }] })],
 };
 

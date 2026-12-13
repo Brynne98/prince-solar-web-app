@@ -4,6 +4,7 @@
 //   npx --yes deno@2.5.6 test --node-modules-dir=none supabase/functions/_shared/alerts_test.ts
 import { assertEquals } from "jsr:@std/assert@1";
 import { alertLine, alertMail, alertPush } from "./text.ts";
+import { plantEvent } from "./email.ts";
 
 const TZ = "Africa/Johannesburg", CREATED = 1764000060;
 // kind, data, list title, list body, list time, pop-up with two plants [title, body]
@@ -101,8 +102,22 @@ Deno.test("alert email: subjects and switch line, per kind", () => {
   }
 });
 
-Deno.test("reconnected email: names the login, and the plant reading again when there are more (1A)", () => {
+// the bold marks (text.ts b()) as ** for reading
+const bold = (s: string) => s.replace(/\u0001|\u0002/g, "**");
+
+// SOLAR-975: names are as typed: a ** in one is not bold, and plurals agree
+Deno.test("alert email: a name's ** stays as typed; several plants read as plural", () => {
+  const html = plantEvent("Home", 1, "Deye", { kind: "string_dead", string: "String 3", inverter: "Inv**1", since: "11:40" }).html;
+  assertEquals(html.includes("String 3 on Inv**1 has made no power since <b>11:40</b> today."), true);
   const lead = (e: Parameters<typeof alertMail>[0]) => (alertMail(e, "", "Deye").parts[0] as { lead: string }).lead;
+  assertEquals(lead({ kind: "share_removed", plants: [] }).startsWith("Your plant is no longer shared"), true);
+  assertEquals(lead({ kind: "share_removed", plants: ["Home", "Cabin"] }),
+    "Home and Cabin are no longer shared with admin@princesolarhub.co.za in Deye, so we stopped reading them. Your history is safe.");
+  assertEquals(lead({ kind: "plant_off_login", plants: ["Home", "Cabin"] }), "We can't find Home and Cabin on your Deye login. Their history stays, but no new readings come in.");
+});
+
+Deno.test("reconnected email: names the login, and the plant reading again when there are more (1A)", () => {
+  const lead = (e: Parameters<typeof alertMail>[0]) => bold((alertMail(e, "", "Deye").parts[0] as { lead: string }).lead);
   const gap = "We'll add back missed readings where we can.";
   assertEquals(lead({ kind: "relinked", plants: ["A"], since: "07:00", at: "09:00", lasted: "2h", login: "me@x.co", plant: "A" }),
     `No readings came in from A on me@x.co for **2h** (07:00 to 09:00 today). ${gap}`);
@@ -115,9 +130,10 @@ Deno.test("reconnected email: names the login, and the plant reading again when 
 
 // SOLAR-937, SOLAR-975: a string alert names its inverter as the email gets it; a one-inverter plant's none
 Deno.test("alert email: string alerts name the inverter", () => {
-  const lead = (inverter?: string) => (alertMail({ kind: "string_dead", string: "String 3", inverter, since: "11:40" }, "Home", "Deye")
-    .parts[0] as { lead: string }).lead;
+  const lead = (inverter?: string, string = "String 3") => bold((alertMail({ kind: "string_dead", string, inverter, since: "11:40" }, "Home", "Deye")
+    .parts[0] as { lead: string }).lead);
   assertEquals([lead("Inverter 2 (2508290476)"), lead("Garage"), lead(undefined)],
     ["String 3 on Inverter 2 (2508290476) has made no power since **11:40** today.", "String 3 on Garage has made no power since **11:40** today.",
      "String 3 has made no power since **11:40** today."]);
+  assertEquals(lead(undefined, "Strings 1 and 2"), "Strings 1 and 2 have made no power since **11:40** today.");
 });
