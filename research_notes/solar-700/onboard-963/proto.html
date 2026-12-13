@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Setup pop-up: try it</title>
+<style>
+:root{--bg:#0a0d12;--panel:#11161d;--panel-2:#141a22;--line:rgba(255,255,255,.07);--line-2:rgba(255,255,255,.12);--text:#e7ecf2;--muted:#9aa5b3;--dim:#7f8da0;--batt:#a78bfa;--grid:#facc15;--accent:#3ddc84;--home:#f87171;--scrim:rgba(4,6,9,.6)}
+.light{--bg:#eaedf2;--panel:#fff;--panel-2:#f1f4f8;--line:rgba(15,23,42,.09);--line-2:rgba(15,23,42,.16);--text:#111827;--muted:#4b5563;--dim:#5a6676;--batt:#8247ef;--grid:#ad7204;--accent:#16a34a;--home:#dc2626;--scrim:rgba(15,23,42,.35)}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Space Grotesk',system-ui,sans-serif;color:var(--foreground,#e7ecf2)}
+h1{font-size:18px;margin:0 0 4px}
+.note{color:var(--muted-foreground,#9aa5b3);font-size:14px;margin:0 0 12px;max-width:760px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:14px;font-size:14px}
+.bar fieldset{border:1px solid var(--border,rgba(255,255,255,.12));border-radius:10px;padding:6px 10px;margin:0;display:flex;gap:6px;align-items:center}
+.bar legend{font-size:12px;color:var(--muted-foreground,#9aa5b3);padding:0 4px}
+.bar button{font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.14));background:none;color:inherit;cursor:pointer}
+.bar button[aria-pressed=true]{background:#3ddc84;color:#05210f;border-color:#3ddc84;font-weight:600}
+.stage{background:var(--bg);color:var(--text);border-radius:18px;position:relative;overflow:hidden;margin:0 auto;transition:width .3s}
+.stage.phone{width:min(390px,100%);height:740px}.stage.laptop{width:100%;height:560px}
+.fake{position:absolute;inset:0;padding:16px;display:grid;gap:12px;align-content:start}
+.fake div{background:var(--panel);border:1px solid var(--line);border-radius:14px;height:110px}
+.fake .head{height:44px;background:none;border:0;display:flex;align-items:center;font-weight:600;font-size:20px}
+.laptop .fake{grid-template-columns:repeat(3,1fr);padding-left:180px}.laptop .fake .head{grid-column:1/-1}
+.scrim{position:absolute;inset:0;background:var(--scrim);display:grid;place-items:center;padding:8px;opacity:0;pointer-events:none;transition:opacity .25s}
+.scrim.on{opacity:1;pointer-events:auto}
+.dlg{width:min(440px,100%);background:var(--panel-2);border:1px solid var(--line-2);border-radius:18px;box-shadow:0 20px 50px rgba(0,0,0,.5);padding:20px;transform:translateY(8px) scale(.98);transition:transform .25s}
+.scrim.on .dlg{transform:none}
+.top{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:6px}
+.plant{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.x{margin-left:auto;width:32px;height:32px;border:0;background:none;color:var(--dim);font-size:20px;cursor:pointer;border-radius:8px}
+.prog{display:flex;align-items:center;gap:10px;margin:2px 0 6px}
+.track{flex:1;height:6px;border-radius:3px;background:var(--line-2);overflow:hidden}
+.fill{height:100%;background:var(--accent);border-radius:3px;transition:width .4s cubic-bezier(.2,.8,.2,1)}
+.n{font-size:13px;color:var(--muted);white-space:nowrap}
+.dots{display:flex;gap:6px;justify-content:center;margin:2px 0 6px}
+.dots i{width:8px;height:8px;border-radius:4px;background:var(--line-2);transition:width .3s,background .3s}
+.dots i.on{width:22px;background:var(--accent)}.dots i.done{background:var(--accent);opacity:.5}
+.pic{width:100%;height:auto;display:block;margin:6px 0 4px}
+.q{font-size:22px;font-weight:600;margin:6px 0 4px}
+.why{color:var(--muted);font-size:15px;margin:0 0 14px}
+.slide{animation:in .3s cubic-bezier(.2,.8,.2,1)}
+@keyframes in{from{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+.field{display:flex;align-items:center;gap:8px;border:1px solid var(--line-2);border-radius:12px;padding:0 14px;height:52px;background:var(--panel);font-size:18px}
+.field input{flex:1;min-width:0;border:0;background:none;color:inherit;font:inherit;outline:0}
+.field span{color:var(--muted)}
+.how{font-size:13px;color:var(--dim);margin:6px 2px 0}
+.reuse{border:0;background:none;color:var(--accent);font:inherit;font-weight:600;font-size:14px;padding:10px 0 0;cursor:pointer}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg button{height:48px;border-radius:12px;border:1px solid var(--line-2);background:var(--panel);color:var(--text);font:inherit;font-size:16px;cursor:pointer}
+.seg button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--panel));font-weight:600}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tiles button{border-radius:14px;border:1px solid var(--line-2);background:var(--panel);color:var(--text);font:inherit;cursor:pointer;padding:14px 10px;display:grid;justify-items:center;gap:6px;font-size:15px}
+.tiles button small{color:var(--muted);font-size:12px}
+.tiles button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset;background:color-mix(in srgb,var(--accent) 10%,var(--panel));font-weight:600}
+.tiles svg{width:56px;height:40px}
+.acts{display:flex;align-items:center;gap:8px;margin-top:18px}
+.acts .sp{flex:1}
+.btn{height:44px;padding:0 18px;border-radius:12px;font:inherit;font-size:15px;font-weight:600;cursor:pointer;border:1px solid var(--line-2);background:none;color:var(--text)}
+.btn.go{background:var(--accent);border-color:var(--accent);color:#05210f}
+.btn.go:disabled{opacity:.45;cursor:default}
+.btn.link{border:0;padding:0 8px;color:var(--muted);font-weight:500}
+.center{text-align:center}.center .acts{justify-content:center}
+.toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--panel-2);border:1px solid var(--line-2);border-radius:12px;padding:12px 16px;font-size:15px;opacity:0;transition:.3s;white-space:nowrap}
+.toast.on{opacity:1;transform:translateX(-50%)}
+/* the picture */
+.flow{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:2 9;animation:flow 1.1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-11}}
+.part{transition:opacity .35s,transform .35s;transform-box:fill-box;transform-origin:center}
+.dim{opacity:.22}
+.lit{transform:scale(1.08)}
+.ring{fill:none;stroke:var(--accent);stroke-width:2;opacity:0;transition:opacity .3s}
+.lit .ring{opacity:.9;animation:pulse 1.6s ease-out infinite}
+@keyframes pulse{0%{stroke-opacity:.9;stroke-width:2}100%{stroke-opacity:0;stroke-width:9}}
+.lvl{transition:height .6s cubic-bezier(.2,.8,.2,1),y .6s cubic-bezier(.2,.8,.2,1)}
+.res{transition:y1 .4s,y2 .4s}
+.tag{font-size:12px;font-weight:600;fill:var(--text)}
+.tick{stroke:var(--accent);stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60;animation:draw .6s .15s ease-out forwards}
+.tick-ring{fill:color-mix(in srgb,var(--accent) 16%,transparent);transform-origin:center;transform-box:fill-box;animation:pop .45s cubic-bezier(.2,1.4,.4,1)}
+@keyframes draw{to{stroke-dashoffset:0}}@keyframes pop{from{transform:scale(.4);opacity:0}}
+@media (prefers-reduced-motion:reduce){.flow,.lit .ring{animation:none}.slide{animation:none}}
+.open{display:block;margin:10px auto 0;font:inherit;font-size:14px;padding:8px 14px;border-radius:10px;border:1px solid var(--border,rgba(255,255,255,.2));background:none;color:inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<h1>Setup pop-up: click through it</h1>
+<p class="note">Two plants: Granny flat, then Away home. Type numbers to see the picture react. Use the buttons to switch each pick. The plant and numbers are made up.</p>
+<div class="bar" id="bar"></div>
+<div class="stage phone" id="stage">
+  <div class="fake"><div class="head">Granny flat</div><div></div><div></div><div></div><div></div></div>
+  <div class="scrim" id="scrim"><div class="dlg" id="dlg" role="dialog" aria-modal="true"></div></div>
+  <div class="toast" id="toast"></div>
+</div>
+<button class="open" id="again">Open the pop-up again</button>
+<script>
+const PICKS = [
+  ['start', '1 Start', [['A', 'Welcome first'], ['B', 'Straight to question 1']]],
+  ['grid', '2 Grid question', [['A', 'Yes / No buttons'], ['B', 'Two picture tiles']]],
+  ['prog', '3 Progress', [['A', 'Bar + "Question 1 of 4"'], ['B', 'Dots']]],
+  ['end', '4 End', [['A', 'Done screen with tick'], ['B', 'Close + short message']]],
+  ['size', 'Size', [['phone', 'Phone'], ['laptop', 'Laptop']]],
+  ['theme', 'Theme', [['dark', 'Dark'], ['light', 'Light']]],
+];
+const pick = { start: 'A', grid: 'A', prog: 'A', end: 'A', size: 'phone', theme: 'dark' };
+const PLANTS = ['Granny flat', 'Away home'];
+const STEPS = [
+  { id: 'rate', q: 'What do you pay per unit?', why: 'Shows what solar saved you.', how: 'On your electricity bill or prepaid slip.', unit: '/unit', pre: 'R', ph: '0.00' },
+  { id: 'grid', q: 'Are you connected to the grid?', why: 'Tells a power cut apart from off-grid.', how: 'No only if you have no grid supply.' },
+  { id: 'size', q: 'How big is your battery?', why: 'Shows how long your battery lasts.', how: 'On the battery’s label.', unit: 'kWh', ph: '0.0' },
+  { id: 'reserve', q: 'Where does your battery stop?', why: 'Time left counts down to this.', how: 'The % your battery stops at. Often 20%.', unit: '%', ph: '20' },
+];
+let p = 0, at = -1, ans = [{}, {}], rateFrom = null;
+const $ = id => document.getElementById(id);
+function bar() {
+  $('bar').innerHTML = PICKS.map(([k, l, os]) => `<fieldset><legend>${l}</legend>${os.map(([v, t]) =>
+    `<button data-k="${k}" data-v="${v}" aria-pressed="${pick[k] === v}">${v.length === 1 ? v + ' ' : ''}${t}</button>`).join('')}</fieldset>`).join('');
+}
+$('bar').onclick = e => { const b = e.target.closest('button'); if (!b) return; pick[b.dataset.k] = b.dataset.v; bar();
+  $('stage').className = 'stage ' + pick.size + (pick.theme === 'light' ? ' light' : ''); if (['start', 'end'].includes(b.dataset.k)) begin(); else draw(); };
+function scene(id, a) {
+  const lit = k => id === k ? 'part lit' : id ? 'part dim' : 'part';
+  const kwh = parseFloat(a.size) || 10, res = Math.min(50, Math.max(0, parseInt(a.reserve ?? 20) || 0));
+  const off = a.grid === false;
+  const bh = 44, top = 62, lvlH = id === 'reserve' ? bh * (res / 100) + 6 : id === 'size' ? bh * 0.9 : bh * 0.7;
+  const resY = top + bh - bh * res / 100;
+  return `<svg class="pic" viewBox="0 0 300 120" aria-hidden="true">
+  <path d="M70 34 C110 34 120 70 138 74" class="flow" stroke="var(--accent)" />
+  <path d="M74 84 C100 84 112 82 132 82" class="flow" stroke="var(--batt)" ${id === 'grid' ? 'style="opacity:.25"' : ''}/>
+  <path d="M232 64 C200 64 190 78 170 78" class="flow" stroke="var(--grid)" style="${off ? 'opacity:0' : ''};transition:opacity .4s" />
+  <g class="part ${id ? 'dim' : ''}"><circle cx="48" cy="30" r="13" fill="var(--grid)" /></g>
+  <g class="${lit('home')}"><path d="M134 64 L154 46 L174 64 V96 H134 Z" fill="none" stroke="var(--home)" stroke-width="3" stroke-linejoin="round" /><rect x="149" y="78" width="10" height="18" fill="var(--home)" opacity=".5" /></g>
+  <g class="${lit(id === 'size' || id === 'reserve' ? (id) : 'x')}" ${id === 'size' || id === 'reserve' ? '' : ''}>
+    <rect x="${id === 'size' || id === 'reserve' ? 50 : 50}" y="${top - 2}" width="26" height="${bh + 4}" rx="5" fill="none" stroke="var(--batt)" stroke-width="2.5" class="${id === 'size' || id === 'reserve' ? '' : ''}" />
+    <rect x="58" y="${top - 6}" width="10" height="4" rx="1" fill="var(--batt)" />
+    <rect class="lvl" x="53" y="${top + bh - lvlH + 1}" width="20" height="${lvlH}" rx="2" fill="var(--batt)" opacity=".75" />
+    ${id === 'reserve' ? `<line class="res" x1="42" x2="84" y1="${resY}" y2="${resY}" stroke="var(--text)" stroke-width="1.5" stroke-dasharray="3 3" /><text x="88" y="${resY + 4}" class="tag">${res}%</text>` : ''}
+    ${id === 'size' ? `<text x="84" y="${top + 26}" class="tag">${kwh} kWh</text>` : ''}
+    <rect class="ring" x="44" y="${top - 10}" width="38" height="${bh + 16}" rx="9" />
+  </g>
+  <g class="${lit(id === 'rate' || id === 'grid' ? id : 'x')}">
+    <path d="M240 100 L248 40 L256 100 M243 78 H253 M238 54 H258" fill="none" stroke="var(--grid)" stroke-width="2.5" stroke-linecap="round" style="${off ? 'opacity:.35' : ''}" />
+    ${off ? '<path d="M228 44 L268 92" stroke="var(--home)" stroke-width="3" stroke-linecap="round" />' : ''}
+    ${id === 'rate' ? `<text x="214" y="30" class="tag">R${(parseFloat(a.rate) || 0).toFixed(2)}/unit</text>` : ''}
+    <rect class="ring" x="230" y="32" width="36" height="76" rx="10" />
+  </g></svg>`;
+}
+const tile = (on) => `<svg viewBox="0 0 56 40"><path d="M26 36 L30 6 L34 36 M27 26 H33 M25 14 H35" fill="none" stroke="var(--grid)" stroke-width="2.5" stroke-linecap="round" ${on ? '' : 'opacity=".35"'}/>${on ? '' : '<path d="M18 8 L42 34" stroke="var(--home)" stroke-width="3" stroke-linecap="round"/>'}</svg>`;
+function prog() {
+  if (pick.prog === 'B') return `<div class="dots">${STEPS.map((_, i) => `<i class="${i === at ? 'on' : i < at ? 'done' : ''}"></i>`).join('')}</div>`;
+  return `<div class="prog"><div class="track"><div class="fill" style="width:${100 * (at + 1) / STEPS.length}%"></div></div><span class="n">Question ${at + 1} of ${STEPS.length}</span></div>`;
+}
+function draw(focus) {
+  const d = $('dlg'), a = ans[p], name = PLANTS[p];
+  const head = `<div class="top"><span class="plant">${name}${PLANTS.length > 1 ? ` · plant ${p + 1} of ${PLANTS.length}` : ''}</span><button class="x" aria-label="Close" data-act="close">×</button></div>`;
+  if (at === -1) {
+    d.innerHTML = `${head}<div class="slide center">${scene('', a)}<div class="q">${name} is connected</div><p class="why">4 quick questions so your numbers are right. Skip any you don’t know.</p>
+      <div class="acts"><button class="btn link" data-act="close">Later</button><button class="btn go" data-act="next">Start</button></div></div>`;
+  } else if (at === STEPS.length) {
+    const more = p < PLANTS.length - 1;
+    d.innerHTML = `${head}<div class="slide center"><svg width="84" height="84" viewBox="0 0 84 84" style="margin:10px auto;display:block"><circle class="tick-ring" cx="42" cy="42" r="38"/><path class="tick" d="M26 43 L37 54 L59 31"/></svg>
+      <div class="q">${name} is set up</div><p class="why">${more ? `Next: ${PLANTS[p + 1]}.` : 'You can change these in Plant settings.'}</p>
+      <div class="acts">${more ? `<button class="btn link" data-act="close">Later</button><button class="btn go" data-act="plant">Set up ${PLANTS[p + 1]}</button>` : `<button class="btn go" data-act="close">Done</button>`}</div></div>`;
+  } else {
+    const s = STEPS[at]; let input;
+    if (s.id === 'grid') input = pick.grid === 'B'
+      ? `<div class="tiles"><button data-grid="1" aria-pressed="${a.grid !== false}">${tile(true)}Yes<small>Grid supply</small></button><button data-grid="0" aria-pressed="${a.grid === false}">${tile(false)}No<small>Off-grid</small></button></div>`
+      : `<div class="seg"><button data-grid="1" aria-pressed="${a.grid !== false}">Yes</button><button data-grid="0" aria-pressed="${a.grid === false}">No</button></div>`;
+    else input = `<label class="field">${s.pre ? `<span>${s.pre}</span>` : ''}<input id="in" inputmode="decimal" placeholder="${s.ph}" value="${a[s.id] ?? ''}" aria-label="${s.q}" /><span>${s.unit}</span></label>`
+      + (s.id === 'rate' && rateFrom && !a.rate ? `<button class="reuse" data-act="reuse">Use R${rateFrom.toFixed(2)} from ${PLANTS[0]}</button>` : '');
+    const ok = s.id === 'grid' || parseFloat(a[s.id]) > 0 || (s.id === 'reserve' && a.reserve !== undefined && a.reserve !== '');
+    d.innerHTML = `${head}${prog()}<div class="slide" id="sl">${scene(s.id, a)}<div class="q">${s.q}</div><p class="why">${s.why}</p>${input}<p class="how">${s.how}</p>
+      <div class="acts">${at > 0 ? '<button class="btn" data-act="back">Back</button>' : ''}<span class="sp"></span><button class="btn link" data-act="skip">Skip</button><button class="btn go" data-act="next" ${ok ? '' : 'disabled'}>${at === STEPS.length - 1 ? 'Finish' : 'Next'}</button></div></div>`;
+    if (focus) d.querySelector('#in, .seg button, .tiles button')?.focus();
+  }
+  // quiet re-render while typing: keep caret
+}
+$('dlg').addEventListener('input', e => {
+  if (e.target.id !== 'in') return; const s = STEPS[at]; ans[p][s.id] = e.target.value;
+  const pos = e.target.selectionStart; draw(); const i = $('in'); i.focus(); i.setSelectionRange(pos, pos);
+  $('sl').classList.remove('slide');
+});
+$('dlg').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.grid) { ans[p].grid = b.dataset.grid === '1'; draw(); $('sl').classList.remove('slide'); return; }
+  const act = b.dataset.act;
+  if (act === 'close') return close();
+  if (act === 'reuse') { ans[p].rate = String(rateFrom); draw(); $('sl').classList.remove('slide'); return; }
+  if (act === 'back') { at--; return draw(true); }
+  if (act === 'plant') { p++; at = 0; return draw(true); }
+  if (act === 'next' || act === 'skip') {
+    if (act === 'skip') delete ans[p][STEPS[at]?.id];
+    if (at === 0 && p === 0 && parseFloat(ans[0].rate) > 0) rateFrom = parseFloat(ans[0].rate);
+    at++;
+    if (at === STEPS.length && pick.end === 'B') { toast(`${PLANTS[p]} is set up.${p < PLANTS.length - 1 ? ' Next: ' + PLANTS[p + 1] + '.' : ''}`);
+      if (p < PLANTS.length - 1) { p++; at = 0; return draw(true); } return close(true); }
+    return draw(true);
+  }
+});
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); }
+function close() { $('scrim').classList.remove('on'); }
+function begin() { p = 0; ans = [{}, {}]; rateFrom = null; at = pick.start === 'A' ? -1 : 0; draw(true); $('scrim').classList.add('on'); }
+$('again').onclick = begin;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+bar(); begin();
+</script>
+</body>
+</html>
