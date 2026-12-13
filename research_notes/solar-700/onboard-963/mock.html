@@ -269,10 +269,8 @@ function reserveGauge(corner,w,d,height) {
     ${gauge(w,-1,2)}${gauge(d,1,5)}
     <g class="threshold">
       <g transform="translate(${xy(right)})" stroke="var(--batt)" stroke-width="1.6">
-        <rect x="9" y="-11" width="56" height="22" rx="11" fill="var(--panel)"/>
-        <rect x="17" y="-1" width="8" height="7" rx="1.5" fill="var(--batt)"/>
-        ${path('M18.5-1V-4a2.5 2.5 0 0 1 5 0V-1')}
-        <text x="44" y="5" text-anchor="middle">${reserve()}%</text>
+        <rect x="9" y="-11" width="44" height="22" rx="11" fill="var(--panel)"/>
+        <text x="31" y="5" text-anchor="middle">${reserve()}%</text>
       </g>
     </g>
   </g>`;
