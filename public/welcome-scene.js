@@ -10,17 +10,18 @@ const hrsMin = h => { const m = Math.round(h * 60); return m >= 60 ? Math.floor(
 const dur = h => h >= 24 ? (Math.round(h / 24) > 1 ? 'about ' + Math.round(h / 24) + ' days' : 'about a day') : hrsMin(h);
 const battState = (kw, soc) => kw >= .2 ? (soc > .995 ? 'Charging' : 'Full in <b>' + dur((1 - soc) * CAP / kw) + '</b>')
   : kw <= -.2 ? 'Empty in <b>' + dur((soc - RES) * CAP / -kw) + '</b>' : kw > .005 ? 'Charging' : kw < -.005 ? 'Powering the house' : 'Resting';
-// the app's share bar (flow.jsx splitFoot): parts over 5 W, each named with its %, shares total 100
-const SPLIT = { Solar: '#3ddc84', Battery: '#a78bfa', Grid: '#facc15', Home: '#f87171' };
-function splitTo(el, parts) {
+// the app's line under Solar and Home (components.jsx solarWord / homeWord): the biggest share names it
+const SUN_W = { Home: 'powering the house', Battery: 'charging the battery', Grid: 'sending to the grid' }, FROM_W = { Solar: 'solar', Battery: 'the battery', Grid: 'the grid' };
+function shareWord(kw, parts, sun, night) {
+  if (kw * 1000 < 5) return sun ? (night ? 'Sun is down' : 'Not making power') : 'Not using power';
   const on = parts.filter(p => p[1] > .005), t = on.reduce((a, p) => a + p[1], 0);
-  const ex = on.map(p => p[1] / t * 100), pc = ex.map(Math.floor); let left = 100 - pc.reduce((a, v) => a + v, 0);
-  ex.map((v, i) => i).sort((a, b) => (ex[b] - pc[b]) - (ex[a] - pc[a])).forEach(i => { if (left > 0) { pc[i]++; left--; } });
-  const words = on.map((p, i) => `<span><em>${p[0]}</em><b style="color:${SPLIT[p[0]]}">${pc[i]}%</b></span>`).join('');
-  if (el.firstElementChild.innerHTML !== words) el.firstElementChild.innerHTML = words;
-  const bar = el.lastElementChild, segs = on.map(p => `<i style="background:${SPLIT[p[0]]};flex:${(p[1] / t).toFixed(3)} 1 0"></i>`).join('');
-  if (bar.dataset.k !== on.map(p => p[0]).join()) { bar.dataset.k = on.map(p => p[0]).join(); bar.innerHTML = segs; }
-  else [...bar.children].forEach((e, i) => e.style.flexGrow = (on[i][1] / t).toFixed(3));
+  if (!t) return sun ? 'Making power' : '';
+  const s = on.map(p => [p[0], p[1] / t * 100]).sort((a, b) => b[1] - a[1]), top = s[0];
+  if (sun) return top[1] >= 95 ? SUN_W[top[0]][0].toUpperCase() + SUN_W[top[0]].slice(1) : 'Mostly ' + SUN_W[top[0]];
+  if (top[1] >= 95) return 'All from ' + FROM_W[top[0]];
+  if (top[1] > 50) return 'Mostly from ' + FROM_W[top[0]];
+  const n = s.filter(p => p[1] > 5).map(p => FROM_W[p[0]]);
+  return 'From ' + (n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n[0]);
 }
 (() => {
 const $ = id => document.getElementById(id);
@@ -48,7 +49,7 @@ function sim(seed, peak, soc0, peakMin) {
 }
 const D = sim(1, 9.6, .48, 740);
 
-const fmtP = kw => kw < 1 ? [Math.round(kw * 1000 / 10) * 10 + '', 'W'] : [kw.toFixed(2), 'kW'];
+const fmtP = kw => kw * 1000 < 999.5 ? [String(Math.round(kw * 1000)), 'W'] : [kw.toFixed(2), 'kW'];   // as the app: whole watts, then kW
 const clock = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 /* ---------- chart helpers ---------- */
@@ -216,7 +217,7 @@ function cardAt(m, h) {
   const [sv, su] = fmtP(pv); $('vSolar').textContent = sv; $('uSolar').textContent = su;
   const [hv, hu] = fmtP(home); $('vHome').textContent = hv; $('vHome').nextElementSibling.textContent = hu;
   const fromBatt = bat < -.1;
-  $('vBatt').textContent = Math.round(soc * 100) + '%'; $('bBatt').style.width = (soc * 100).toFixed(1) + '%'; $('iBatt').setAttribute('width', (soc * 12).toFixed(2));
+  $('vBatt').textContent = Math.round(soc * 100) + '%'; $('bBatt').style.height = (soc * 100).toFixed(1) + '%';
   const [bv, bu] = fmtP(Math.abs(bat)); $('vBattW').textContent = bv; $('uBattW').textContent = bu;
   $('sBatt').innerHTML = battState(bat, soc);
   card.tGrid.classList.toggle('off', off);
@@ -225,12 +226,13 @@ function cardAt(m, h) {
   $('pGrid').textContent = off ? 'Grid off' : 'Grid on';
   // boxes light in their colour while power moves; shares show where solar goes and where home's power comes from
   $('tSolar').classList.toggle('on', pv > .01); $('tBatt').classList.toggle('on', Math.abs(bat) > .03); $('tGrid').classList.toggle('on', !off && grid > .005);
-  splitTo($('spSolar'), [['Home', Math.min(pv, home)], ['Battery', Math.max(0, bat)]]);
-  splitTo($('spHome'), [['Solar', Math.min(pv, home)], ['Battery', Math.max(0, -bat)], ['Grid', off ? 0 : Math.max(0, grid)]]);
+  const night = m < 360 || m >= 1080;
+  $('sSolar').textContent = shareWord(pv, [['Home', Math.min(pv, home)], ['Battery', Math.max(0, bat)]], true, night);
+  $('sHome').textContent = shareWord(home, [['Solar', Math.min(pv, home)], ['Battery', Math.max(0, -bat)], ['Grid', off ? 0 : Math.max(0, grid)]], false);
 
   const B_ = '<b style="color:#a78bfa">battery</b>', S_ = '<b style="color:#3ddc84">Solar</b>';
   let n;
-  if (off) n = fromBatt ? `<b>The grid is off.</b> Your ${B_} is powering the home, with about ${dur((soc - RES) * CAP / -bat)} left.` : `<b>The grid is off.</b> ${S_} is covering the home${bat > .05 ? ' and charging the battery' : ''}.`;
+  if (off) n = fromBatt ? `Your ${B_} is powering the home, with about ${dur((soc - RES) * CAP / -bat)} left.` : pv > .05 ? `${S_} is powering the home.` : '';   // the header says the grid is off; only the wall view adds it
   else if (pv > .05 && pv >= home - .05) n = `${S_} is covering the home${bat > .05 ? ' and charging the battery' : ''}.`;
   else if (fromBatt && pv > .05) n = `${S_} and your ${B_} are powering the home.`;
   else if (fromBatt) n = `Your ${B_} is powering the home.`;
@@ -477,7 +479,9 @@ function autoplay(el, ms, step) {
   return () => { held = true; clearInterval(t); t = null; };
 }
 const hm = m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(Math.round(m % 60)).padStart(2, '0');
-const rand = n => 'R' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+// the app's money (figures.ts moneyText): R978.00 under 1,000, R4,509 from 1,000, R40.8k from 10,000
+const rand = n => { n = Math.round(n * 100) / 100; if (n >= 1000) n = Math.round(n);
+  return 'R' + (n >= 10000 ? (Math.round(n / 100) / 10).toFixed(1) + 'k' : n.toLocaleString('en', { minimumFractionDigits: n >= 1000 ? 0 : 2, maximumFractionDigits: n >= 1000 ? 0 : 2 })); };
 
 /* battery time left: a night on the example plant, the countdown redone every 5 minutes */
 (() => {
@@ -490,7 +494,7 @@ const use = h => USE.reduce((v, [a, k]) => h >= a ? k : v, USE[0][1]);
 const pts = [];
 for (let m = 18 * 60, soc = 90; m <= 31 * 60; m += STEP) { const k = use(m / 60); pts.push({ m, soc, k }); soc -= k * STEP / 60 / CAP * 100; }
 const X = m => 10 + (m - 18 * 60) / (13 * 60) * 500, Y = s => 12 + (100 - s) * 1.1;
-const dur = h => { const t = Math.round(h * 60); return Math.floor(t / 60) + 'h ' + t % 60 + 'm'; };
+const dur = hrsMin;   // the app's minutesText: 5h 23m, 45 min
 const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p.m).toFixed(1) + ' ' + Y(p.soc).toFixed(1)).join(' ');
 svg.innerHTML = `<defs><linearGradient id="bt-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa" stop-opacity=".35"/><stop offset="1" stop-color="#a78bfa" stop-opacity="0"/></linearGradient><clipPath id="bt-clip"><rect id="bt-cr" x="0" y="0" width="10" height="150"/></clipPath></defs>`
   + `<line x1="10" x2="510" y1="${Y(RES)}" y2="${Y(RES)}" stroke="#a78bfa" stroke-opacity=".55" stroke-dasharray="4 4"/><text x="510" y="${Y(RES) - 6}" text-anchor="end" class="axis">reserve ${RES}%</text>`
@@ -517,9 +521,9 @@ function show(n, ms) {
   i = n;
   const p = pts[n], left = (p.soc - RES) / 100 * CAP / p.k;
   g('clock').textContent = hm(p.m);
-  g('left').innerHTML = dur(left).replace(/(\d)([hm])/g, '$1<small>$2</small>');
+  g('left').textContent = dur(left);
   g('soc').textContent = Math.round(p.soc) + '%';
-  g('load').textContent = p.k < 1 ? Math.round(p.k * 1000) + ' W' : p.k.toFixed(1) + ' kW';
+  g('load').textContent = p.k * 1000 < 999.5 ? Math.round(p.k * 1000) + ' W' : p.k.toFixed(2) + ' kW';
   g('load').classList.toggle('hi', p.k >= 3);
   glide(X(p.m), Y(p.soc), ms);
   g('range').value = n;
@@ -541,11 +545,11 @@ const T = (pv, pvSub, batt, battSub, inv, invV, invSub) => [
   ['Solar panels', '#3ddc84', pv[0], 'kWh', pv[1], pvSub], ['Battery', '#a78bfa', batt[0], '%', batt[1], battSub],
   ['Inverters', '', invV[0], invV[1], inv, invSub], ['Grid', '#facc15', '231', 'V', ok('On'), 'No outage today']];
 const S = [
-  { k: 'All working', tiles: T(['18.4', ok('Working')], 'so far today · now 4.82 kW', ['64', ok('Charging')], '3.1 kW in · 28 °C', ok('Both on'), ['41', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
-  { k: 'Panels stopped', title: 'Some panels made nothing today', todo: 'Check the breaker or isolator for your panels.', tiles: T(['11.7', look], 'so far today · now 3.06 kW', ['58', ok('Charging')], '1.6 kW in · 27 °C', ok('Both on'), ['39', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
-  { k: 'Panels weak', title: 'Some panels are making less than usual', todo: 'Check for shade, dirt or a tripped breaker.', since: 'Today', tiles: T(['15.0', look], 'so far today · now 3.91 kW', ['61', ok('Charging')], '2.4 kW in · 28 °C', ok('Both on'), ['40', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
-  { k: 'Battery hot', title: 'The battery is hot, 46 °C', todo: 'Make sure air can move around it.', tiles: T(['18.4', ok('Working')], 'so far today · now 4.82 kW', ['64', look], '3.1 kW in · 46 °C', ok('Both on'), ['41', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
-  { k: 'Inverter quiet', title: 'Inverter 2 isn’t reporting', todo: 'Check it is on and its Wi-Fi dongle shows a light.', since: 'Last reading 40 min ago', tiles: T(['9.6', ok('Working')], 'so far today · now 2.47 kW', ['64', ok('Charging')], '0.9 kW in · 28 °C', ['warn', '1 of 2 reporting'], ['40', '°C'], 'warmest at 12:40 · 1.5 kW to the house') },
+  { k: 'All working', tiles: T(['18.4', ok('Working')], 'so far today · now 4.82 kW', ['64', ok('Charging')], '3.10 kW in · 28 °C', ok('Both reporting'), ['41', '°C'], 'Inverter 1 at 12:40') },
+  { k: 'Panels stopped', title: 'Some panels made nothing today', todo: 'Check the panel switch next to the inverter is on.', tiles: T(['11.7', look], 'so far today · now 3.06 kW', ['58', ok('Charging')], '1.60 kW in · 27 °C', ok('Both reporting'), ['39', '°C'], 'Inverter 1 at 12:40') },
+  { k: 'Panels weak', title: 'Some panels are making less than usual', todo: 'Check for shade, dirt or a tripped breaker.', since: 'Today', tiles: T(['15.0', look], 'so far today · now 3.91 kW', ['61', ok('Charging')], '2.40 kW in · 28 °C', ok('Both reporting'), ['40', '°C'], 'Inverter 1 at 12:40') },
+  { k: 'Battery hot', title: 'The battery is hot, 46 °C', todo: 'Make sure air can move around it.', tiles: T(['18.4', ok('Working')], 'so far today · now 4.82 kW', ['64', look], '3.10 kW in · 46 °C', ok('Both reporting'), ['41', '°C'], 'Inverter 1 at 12:40') },
+  { k: 'Inverter quiet', title: 'Inverter 2 isn’t reporting', todo: 'Check it is on and its Wi-Fi dongle shows a light.', since: 'Since 12:20', tiles: T(['9.6', ok('Working')], 'so far today · now 2.47 kW', ['64', ok('Charging')], '900 W in · 28 °C', ['warn', '1 of 2 reporting'], ['40', '°C'], 'Inverter 1 at 12:40') },
 ];
 let cur = 0;
 function show(n) {
@@ -571,52 +575,27 @@ const stop = autoplay(card, 3200, () => show((cur + 1) % S.length));
 show(0);
 })();
 
-/* savings: saved so far, against the time before; the line draws itself on each change */
+/* savings: the app's Saved and Independence tiles for the period picked; Saved counts up on each change */
 (() => {
-const svg = document.getElementById('sv-svg'), seg = document.getElementById('sv-seg');
-if (!svg) return;
+const seg = document.getElementById('sv-seg');
+if (!seg) return;
 const g = id => document.getElementById('sv-' + id);
-// the example's month and year are today's (SOLAR-633)
-const t = exDay(2026, 9, 28), dim = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate(), yn = Math.max(2, t.getMonth() + 1); // a line needs two points
-const MF = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const P = {
-  week: { saved: 1027, prev: 978, ind: 81, indPrev: 77, n: 7, k1: exRange(exDay(2026, 9, 19), exDay(2026, 9, 25)).slice(0, -5), k2: exRange(exDay(2026, 9, 12), exDay(2026, 9, 18)).slice(0, -5), ax: [[0, 'Mon'], [3, 'Thu'], [6, 'Sun']] },
-  month: { saved: 4509, prev: 4208, ind: 81, indPrev: 78, n: dim, k1: MF[t.getMonth()], k2: MF[(t.getMonth() + 11) % 12], ax: [[0, '1'], [14, '15'], [dim - 1, String(dim)]] },
-  year: { saved: 40800, prev: 36170, ind: 79, indPrev: 77, n: yn, k1: String(t.getFullYear()), k2: String(t.getFullYear() - 1), ax: [[0, 'Jan'], [yn >> 1, yn > 2 ? exMon[yn >> 1] : ''], [yn - 1, exMon[yn - 1]]] },
-};
-// each day's or month's share, uneven like real weather, summed so the line ends on the total
-const run = (n, total, seed) => { const v = Array.from({ length: n }, (_, i) => 1 + .32 * Math.sin(i * 1.9 + seed) + .18 * Math.sin(i * 4.3 + seed * 2)); const s = v.reduce((a, b) => a + b, 0); let c = 0; return v.map(x => c += x / s * total); };
+const P = { week: { saved: 1027, prev: 978, ind: 81.2, indPrev: 77.4 }, month: { saved: 4509, prev: 4208, ind: 80.6, indPrev: 78.1 }, year: { saved: 40800, prev: 36170, ind: 79.3, indPrev: 77.0 } };
 let shown = 0, raf = 0, on = 'month';
 function draw(k, anim) {
   on = k;
-  const p = P[k], a = run(p.n, p.saved, 1), b = run(p.n, p.prev, 2.4), max = Math.max(p.saved, p.prev) * 1.12;
-  const X = i => 20 + i / (p.n - 1) * 470, Y = v => 186 - v / max * 170;
-  const path = arr => arr.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join(' ');
-  svg.innerHTML = `<defs><linearGradient id="sv-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa" stop-opacity=".3"/><stop offset="1" stop-color="#a78bfa" stop-opacity="0"/></linearGradient></defs>`
-    + `<line x1="20" x2="490" y1="186" y2="186" stroke="rgba(255,255,255,.1)"/>`
-    + `<path d="${path(b)}" fill="none" stroke="#7f8da0" stroke-width="2" stroke-dasharray="5 5"/>`
-    + `<path id="sv-area" d="${path(a)} L490 186 L20 186Z" fill="url(#sv-g)"/>`
-    + `<path id="sv-line" d="${path(a)}" fill="none" stroke="#a78bfa" stroke-width="2.8" stroke-linejoin="round"/>`
-    + `<text x="498" y="${Y(p.saved) + 4}" class="axis" style="fill:#a78bfa;font-weight:700">${rand(p.saved)}</text>`
-    + `<text x="498" y="${Y(p.prev) + (Y(p.prev) - Y(p.saved) < 14 ? 16 : 4)}" class="axis">${rand(p.prev)}</text>`
-    + p.ax.map(([at, t], i) => `<text x="${X(at).toFixed(1)}" y="206" text-anchor="${['start', 'middle', 'end'][i]}" class="axis">${t}</text>`).join('');
-  // the app's trend badge and words (tabs.jsx): "▲ 7% vs last month"
-  const up = n => (n >= 0 ? '▲ ' : '▼ ') + Math.abs(n) + '%', vs = 'vs last ' + k;
+  const p = P[k];
+  // the app's trend badge and words (tabs.jsx): "▲ 7% vs last month"; Independence moves by its shown one-decimal %
+  const up = (n, dp = 0) => (n >= 0 ? '▲ ' : '▼ ') + Math.abs(n).toFixed(dp) + '%', vs = 'vs last ' + k;
   g('st').innerHTML = `<b>${up(Math.round((p.saved / p.prev - 1) * 100))}</b> ${vs}`;
-  g('it').innerHTML = `<b>${up(p.ind - p.indPrev)}</b> ${vs}`;
-  g('ind').textContent = p.ind + '%';
-  g('bar').style.transform = `scaleX(${p.ind / 100})`;
-  g('k1').textContent = p.k1; g('k2').textContent = p.k2;
+  g('it').innerHTML = `<b>${up(p.ind - p.indPrev, 1)}</b> ${vs}`;
+  g('ind').innerHTML = p.ind.toFixed(1) + '<small>%</small>';
   seg.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.k === k));
   cancelAnimationFrame(raf);
   if (!anim || calm) { shown = p.saved; g('saved').textContent = rand(p.saved); return; }
-  const line = document.getElementById('sv-line'), len = line.getTotalLength(), from = shown, t0 = performance.now();
-  line.style.strokeDasharray = len; line.style.strokeDashoffset = len;
-  document.getElementById('sv-area').style.opacity = 0;
+  const from = shown, t0 = performance.now();
   const step = t => {
     const f = Math.min(1, (t - t0) / 900), e = 1 - Math.pow(1 - f, 3);
-    line.style.strokeDashoffset = len * (1 - e);
-    document.getElementById('sv-area').style.opacity = e;
     shown = from + (p.saved - from) * e;
     g('saved').textContent = rand(shown);
     if (f < 1) raf = requestAnimationFrame(step);
@@ -626,7 +605,7 @@ function draw(k, anim) {
 seg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) draw(b.dataset.k, true); });
 draw('month');
 const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); draw(on, true); } }, { threshold: .4 });
-io.observe(svg);
+io.observe(g('saved'));
 })();
 
 /* wall view: the hero's power flow, copied onto a TV, moving through a day */
@@ -662,12 +641,12 @@ function show(n) {
   w('narr').innerHTML = s.off ? `<b>The grid is off.</b> Your ${B_} is powering the home${left}.`
     : bOut ? `Your ${B_} is powering the home.` : `${S_} is covering the home${bIn ? ' and charging the battery' : ''}.`;
   [['Solar', s.solar], ['Grid', s.grid], ['BattW', Math.abs(s.batt)]].forEach(([k, v]) => { const [a, u] = v ? kw(v) : [0, 'W']; w('v' + k).textContent = a; w('u' + k).textContent = u; });
-  w('vHome').textContent = s.home.toFixed(2);
+  { const [a, u] = kw(s.home); w('vHome').textContent = a; w('vHome').nextElementSibling.textContent = u; }
   w('sBatt').innerHTML = battState(bIn - bOut, s.soc / 100);
   w('sGrid').textContent = 'On, not in use';
   w('pGrid').textContent = s.off ? 'Grid off' : 'Grid on';
   w('vBatt').textContent = s.soc + '%';
-  w('bBatt').style.width = s.soc + '%';
+  w('bBatt').style.height = s.soc + '%';
   w('tSolar').classList.toggle('on', s.solar > 0);
   w('tBatt').classList.toggle('on', s.batt !== 0);
   w('tHome').classList.add('on');
@@ -677,8 +656,9 @@ function show(n) {
   lane('Batt', s.batt !== 0, bIn, Math.abs(s.batt));
   lane('Grid', s.grid > 0, 0, s.grid);
   lane('Home', true, 0, s.home);
-  splitTo(w('spSolar'), [['Home', Math.min(s.solar, s.home)], ['Battery', bIn]]);
-  splitTo(w('spHome'), [['Solar', Math.min(s.solar, s.home)], ['Battery', bOut], ['Grid', s.grid]]);
+  const night = +s.t.slice(0, 2) < 6 || +s.t.slice(0, 2) >= 18;
+  w('sSolar').textContent = shareWord(s.solar, [['Home', Math.min(s.solar, s.home)], ['Battery', bIn]], true, night);
+  w('sHome').textContent = shareWord(s.home, [['Solar', Math.min(s.solar, s.home)], ['Battery', bOut], ['Grid', s.grid]], false);
 }
 show(0);
 autoplay(screen, 4200, () => show((cur + 1) % S.length));

@@ -162,22 +162,20 @@ a{color:inherit;text-decoration-color:rgba(242,195,107,.5);text-underline-offset
 .fb-solar{--c:61,220,132;grid-column:1;grid-row:1}.fb-batt{--c:167,139,250;grid-column:1;grid-row:2}
 .fb-grid{--c:250,204,21;grid-column:3;grid-row:1}.fb-home{--c:248,113,113;grid-column:3;grid-row:2}
 /* box parts as the app's flow box (index.html .fbox-*): spaced capitals for names, shares and charge */
-.fb-head{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:#9aa5b3}
-.fb-head svg{flex:none}
+.fb-head{font:600 14px var(--sans);color:#e7ecf2}
 .fb .v{margin-top:8px;font:600 26px/1 var(--sans);color:#7f8da0;display:flex;align-items:baseline;gap:5px;transition:color .5s}
 .fb.on .v{color:rgb(var(--c))}
 .fb .v small{font-size:13px;font-weight:500;color:#9aa5b3}
 .fb .s{flex:none;margin-top:7px;font-size:12.5px;color:#9aa5b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fb .s b{color:#e7ecf2;font-weight:600}
 .fb-foot{margin-top:auto;display:flex;align-items:center;gap:8px;font:600 11.5px var(--sans)}
-.fb-share,.fb-charge{display:block}
-.fb-split,.fb-crow{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;margin-bottom:6px;min-height:15px}
-.fb-split span{display:flex;align-items:baseline;gap:4px}
-.fb-split em,.fb-crow em{font:500 11px var(--sans);font-style:normal;letter-spacing:.1em;text-transform:uppercase;color:#7f8da0}
-.fb-split b{font:600 13px var(--sans)}.fb-crow b{font:700 16px var(--sans)}
-.fb-share .fb-bar,.fb-charge .fb-bar{display:flex}
-.fb-bar{flex:1;display:flex;gap:2px;height:5px;border-radius:4px;background:rgba(255,255,255,.07);overflow:hidden}
-.fb-bar i{display:block;height:100%;border-radius:4px;transition:flex-grow .4s,width .4s}
+/* the app's standing battery (flow.jsx fbox-batt): filled to the charge, the % beside it, the state under */
+.fb-batt-row{align-items:flex-end;gap:10px}.fb-batt-row .s{margin-top:2px}
+.fb-bi{flex:none;display:flex;flex-direction:column;align-items:center}
+.fb-bi span{width:10px;height:3px;border-radius:2px 2px 0 0;background:rgba(167,139,250,.7)}
+.fb-bi div{width:24px;height:40px;box-sizing:border-box;padding:2px;border-radius:7px;border:1.5px solid rgba(167,139,250,.7);display:flex;flex-direction:column;justify-content:flex-end}
+.fb-bi i{display:block;border-radius:4px;background:#a78bfa;transition:height .4s}
+.fb-pct{display:block;font:700 20px/1 var(--sans);color:#e7ecf2;letter-spacing:-.02em}
 .gpill{display:inline-flex;align-items:center;gap:7px;font:400 13px var(--sans);color:#9aa5b3}
 .gpill i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
 .fb-grid.off{border-style:dashed;border-color:rgba(239,68,68,.4);background:rgba(239,68,68,.05)}
@@ -358,7 +356,6 @@ section#features{padding-top:0;scroll-margin-top:140px}
 #batt .bt-big{margin-top:18px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 #batt .bt-big span{font-size:17px}
 #batt .bt-big b{font:700 46px/1 var(--sans);color:var(--batt)}
-#batt .bt-big small{font:500 20px var(--sans);color:#9aa5b3;margin:0 2px 0 3px;letter-spacing:0}
 #batt .bt-sub{margin-top:8px;font-size:15px}
 #batt .bt-row{display:flex;justify-content:space-between;gap:12px;margin-top:18px;font-size:14px;color:#9aa5b3}
 #batt .bt-row b{font:700 15px var(--sans);color:#e7ecf2;transition:color .3s}
@@ -393,22 +390,15 @@ section#features{padding-top:0;scroll-margin-top:140px}
 
 /* savings */
 #save .sv-card{margin-top:56px}
-#save .sv-body{display:grid;grid-template-columns:300px 1fr;gap:40px;margin-top:20px;padding-top:20px;border-top:1px solid var(--hair)}
+/* the app's two overview tiles (tabs.jsx MiniStat): Saved in the text colour, Independence in its cyan, one decimal */
+#save .sv-body{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
+#save .sv-body>div{padding:18px 20px;border:1px solid var(--hair);border-radius:14px;background:rgba(255,255,255,.02)}
 #save .sv-l{font-size:12px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:#9aa5b3}
-#save .sv-v{margin-top:4px;font:700 50px/1 var(--sans);color:var(--batt)}
-#save .sv-t{margin-top:8px;font-size:14px;color:#9aa5b3}
+#save .sv-v{margin-top:8px;font:700 44px/1 var(--sans);color:#e7ecf2}
+#save .sv-v small{font-size:.5em;font-weight:500;margin-left:3px}
+#save .sv-ind{color:#22d3ee}
+#save .sv-t{margin-top:10px;font-size:14px;color:#9aa5b3}
 #save .sv-t b{color:var(--ok);font-weight:600}
-#save .sv-ind{margin-top:26px;padding-top:20px;border-top:1px solid var(--hair)}
-#save .sv-ind .sv-v{font-size:34px;color:#22d3ee}
-#save .sv-meter{height:6px;margin-top:12px;border-radius:4px;background:rgba(34,211,238,.14);overflow:hidden}
-#save .sv-meter i{display:block;width:100%;height:100%;border-radius:4px;background:#22d3ee;transform-origin:left;transition:transform .6s cubic-bezier(.2,.8,.2,1)}
-#save .sv-ch{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:#9aa5b3}
-#save .sv-ch b{color:#e7ecf2;font-weight:600}
-#save .sv-key{display:flex;gap:16px}
-#save .sv-key span{display:inline-flex;align-items:center;gap:6px}
-#save .sv-key i{width:14px;height:0;border-top:2px solid var(--batt)}
-#save .sv-key i.prev{border-top:2px dashed #7f8da0}
-#save svg{display:block;width:100%;height:auto;margin-top:12px;overflow:visible}
 #save .seg{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--hair)}
 #save .seg button{height:32px;padding:0 14px;border-radius:9px;border:0;background:transparent;color:#9aa5b3;font:600 14px var(--sans);cursor:pointer}
 #save .seg button[aria-pressed="true"]{background:rgba(255,255,255,.09);color:#e7ecf2}
@@ -468,10 +458,9 @@ section#features{padding-top:0;scroll-margin-top:140px}
   #faults .fl-head{font-size:19px}
   #faults .fl-tiles{gap:8px}#faults .fl-tile{padding:11px 10px 10px}#faults .fl-tile .v{font-size:24px}
   #save .sv-card{margin-top:36px}
-  #save .sv-body{grid-template-columns:minmax(0,1fr);gap:24px}
-  #save .sv-body>div:first-child{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  #save .sv-ind{margin-top:0;padding-top:0;border-top:0}
-  #save .sv-v,#save .sv-ind .sv-v{font-size:30px}
+  #save .sv-body{gap:10px}
+  #save .sv-body>div{padding:14px}
+  #save .sv-v{font-size:30px}
   #save .demo-top{flex-wrap:wrap}
   #wall .room{margin-top:36px;padding:28px 12px 0;border-radius:20px}
   #wall .tv{padding:6px;border-radius:10px}
@@ -658,7 +647,7 @@ footer a{text-decoration:none}footer a:hover{text-decoration:underline}
   .card-head{font-size:18px}.card-head .plant{font-size:19px}.live{font-size:17px}
   .narr{font-size:20px;min-height:56px}
   .fb-head{font-size:17px}.fb .v{font-size:34px}.fb .v small{font-size:17px}.fb .s{display:none}
-  .fb-foot,.gpill{font-size:16px}.fb-split em,.fb-crow em{font-size:14px}.fb-split b{font-size:16px}.fb-crow b{font-size:19px}.inv-label{font-size:15px}
+  .fb-foot,.gpill{font-size:16px}.fb-pct{font-size:24px}.inv-label{font-size:15px}
   .today-head{font-size:17px}.axis{font-size:16px}
   .stats div{font-size:16px}.stats b{font-size:24px}.stats b small{font-size:16px}
   .brand,.signin,footer nav a{display:inline-flex;align-items:center;min-height:44px}.top .btn{height:44px}
@@ -783,17 +772,17 @@ footer nav a{white-space:nowrap}
         </div>
         <div class="narr" id="narr"></div>
         <div class="flow">
-          <div class="fb fb-solar" id="tSolar"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><g stroke="#3ddc84" stroke-width="1.5" stroke-linecap="round"><circle r="4.2" fill="#3ddc84" fill-opacity=".45"/><line x1="6.50" y1="0.00" x2="9.00" y2="0.00"/><line x1="4.60" y1="4.60" x2="6.36" y2="6.36"/><line x1="0.00" y1="6.50" x2="0.00" y2="9.00"/><line x1="-4.60" y1="4.60" x2="-6.36" y2="6.36"/><line x1="-6.50" y1="0.00" x2="-9.00" y2="0.00"/><line x1="-4.60" y1="-4.60" x2="-6.36" y2="-6.36"/><line x1="0.00" y1="-6.50" x2="0.00" y2="-9.00"/><line x1="4.60" y1="-4.60" x2="6.36" y2="-6.36"/></g></svg>Solar</div><div class="v"><span id="vSolar">0</span><small id="uSolar">W</small></div><div class="fb-foot fb-share" id="spSolar"><div class="fb-split"></div><span class="fb-bar"></span></div></div>
-          <div class="fb fb-batt" id="tBatt"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><rect x="-9.5" y="-6.5" width="16" height="13" rx="3.2" fill="none" stroke="#a78bfa" stroke-width="1.6"/><rect x="7" y="-3" width="3" height="6" rx="1.4" fill="#a78bfa"/><rect id="iBatt" x="-7.3" y="-4.1" width="6" height="8.2" rx="1.6" fill="#a78bfa"/></svg>Battery</div><div class="v"><span id="vBattW">0</span><small id="uBattW">W</small></div><div class="s" id="sBatt">Resting</div><div class="fb-foot fb-charge"><div class="fb-crow"><em>Charge</em><b id="vBatt" style="color:#a78bfa">32%</b></div><span class="fb-bar"><i id="bBatt" style="background:#a78bfa;width:32%"></i></span></div></div>
-          <div class="fb fb-grid" id="tGrid"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><path d="M 2 -8 L -5 1.5 L -0.5 1.5 L -1.5 8 L 5.5 -2 L 1 -2 Z" fill="none" stroke="#facc15" stroke-width="1.5" stroke-linejoin="round"/><line class="slash" x1="-8" y1="-8" x2="8" y2="8" stroke="#9aa5b3" stroke-width="1.6" stroke-linecap="round"/></svg>Grid</div><div class="v"><span id="vGrid">0</span><small id="uGrid">W</small></div><div class="s" id="sGrid">On, not in use</div><div class="fb-foot"><span class="gpill"><i></i><span id="pGrid">Grid on</span></span></div></div>
-          <div class="fb fb-home on" id="tHome"><div class="fb-head"><svg width="18" height="18" viewBox="-11 -11 22 22"><path d="M -8 8 L -8 -2 L 0 -10 L 8 -2 L 8 8 Z" fill="#f87171" fill-opacity=".18" stroke="#f87171" stroke-width="1.5" stroke-linejoin="round"/><rect x="-2.2" y="1" width="4.4" height="4.4" rx=".6" fill="none" stroke="#f87171" stroke-width="1.2"/></svg>Home</div><div class="v"><span id="vHome">1.13</span><small>kW</small></div><div class="fb-foot fb-share" id="spHome"><div class="fb-split"></div><span class="fb-bar"></span></div></div>
+          <div class="fb fb-solar" id="tSolar"><div class="fb-head">Solar</div><div class="v"><span id="vSolar">0</span><small id="uSolar">W</small></div><div class="s" id="sSolar">Sun is down</div></div>
+          <div class="fb fb-batt" id="tBatt"><div class="fb-head">Battery</div><div class="v"><span id="vBattW">0</span><small id="uBattW">W</small></div><div class="fb-foot fb-batt-row"><div class="fb-bi" aria-hidden="true"><span></span><div><i id="bBatt" style="height:32%"></i></div></div><div><b class="fb-pct" id="vBatt">32%</b><div class="s" id="sBatt">Resting</div></div></div></div>
+          <div class="fb fb-grid" id="tGrid"><div class="fb-head">Grid</div><div class="v"><span id="vGrid">0</span><small id="uGrid">W</small></div><div class="s" id="sGrid">On, not in use</div><div class="fb-foot"><span class="gpill"><i></i><span id="pGrid">Grid on</span></span></div></div>
+          <div class="fb fb-home on" id="tHome"><div class="fb-head">Home</div><div class="v"><span id="vHome">1.13</span><small>kW</small></div><div class="s" id="sHome">Mostly from the battery</div></div>
           <div class="lane" aria-hidden="true">
             <span class="inv-label" style="top:86px">INVERTER</span>
             <svg viewBox="0 0 188 288">
               <g style="--c:61,220,132"><path class="band" id="lSolarB" d="M 10 68 C 29.5 68, 29.5 132, 49 132"/><path class="dots" id="lSolar" d="M 10 68 C 29.5 68, 29.5 132, 49 132"/></g><g style="--c:167,139,250"><path class="band" id="lBattB" d="M 10 220 C 29.5 220, 29.5 156, 49 156"/><path class="dots" id="lBatt" d="M 10 220 C 29.5 220, 29.5 156, 49 156"/></g><g style="--c:250,204,21"><path class="band" id="lGridB" d="M 178 68 C 158.5 68, 158.5 132, 139 132"/><path class="dots" id="lGrid" d="M 178 68 C 158.5 68, 158.5 132, 139 132"/></g><g style="--c:248,113,113"><path class="band" id="lHomeB" d="M 139 156 C 158.5 156, 158.5 220, 178 220"/><path class="dots" id="lHome" d="M 139 156 C 158.5 156, 158.5 220, 178 220"/></g>
               <circle cx="94" cy="144" r="34" fill="rgba(255,255,255,.05)" stroke="rgba(255,255,255,.24)" stroke-width="1.3"/>
               <circle cx="94" cy="144" r="34" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="8"/>
-              <g transform="translate(94 144) scale(.72)" stroke-linecap="round"><line x1="0" y1="-20" x2="0" y2="20" stroke="#e7ecf2" stroke-opacity=".16" stroke-width="1.2"/><line x1="-24" y1="-4" x2="-8" y2="-4" stroke="#22d3ee" stroke-width="2.2"/><line x1="-22" y1="4" x2="-10" y2="4" stroke="#22d3ee" stroke-width="2.2" stroke-dasharray="3 3"/><path d="M 7 3 q 5 -11 9.5 0 q 4.5 11 9.5 0" stroke="#3ddc84" stroke-width="2.2" fill="none"/></g>
+              <path transform="translate(94 144) scale(1.25) translate(-12 -12)" fill="none" stroke="#e7ecf2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Zm5 12h6m-7-6V8a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3a5 5 0 0 1-8 0"/>
             </svg>
           </div>
         </div>
@@ -810,7 +799,7 @@ footer nav a{white-space:nowrap}
         <div class="toast" id="toastDown" role="status">
           <div class="from"><span class="orb"></span><span>Prince Solar Hub</span><span class="num">18:00</span></div>
           <p class="tt">Grid off</p>
-          <p class="tb">Went off after 18:00. Battery <span id="toastPct">88%</span>.</p>
+          <p class="tb">Battery <span id="toastPct">88%</span>.</p>
         </div>
         <div class="toast" id="toastBack" role="status">
           <div class="from"><span class="orb"></span><span>Prince Solar Hub</span><span class="num">18:45</span></div>
@@ -834,21 +823,14 @@ footer nav a{white-space:nowrap}
     <div class="demo-top"><span class="plant">Example plant</span><div class="seg" id="sv-seg" role="group" aria-label="Period"><button type="button" data-k="week" aria-pressed="false">Week</button><button type="button" data-k="month" aria-pressed="true">Month</button><button type="button" data-k="year" aria-pressed="false">Year</button></div></div>
     <div class="sv-body">
       <div>
-        <div>
-          <div class="sv-l">Saved</div>
-          <div class="sv-v" id="sv-saved">R1 284</div>
-          <div class="sv-t" id="sv-st"></div>
-        </div>
-        <div class="sv-ind">
-          <div class="sv-l">Independence</div>
-          <div class="sv-v" id="sv-ind">81%</div>
-          <div class="sv-meter"><i id="sv-bar" style="transform:scaleX(.81)"></i></div>
-          <div class="sv-t" id="sv-it"></div>
-        </div>
+        <div class="sv-l">Saved</div>
+        <div class="sv-v" id="sv-saved">R4,509</div>
+        <div class="sv-t" id="sv-st"></div>
       </div>
       <div>
-        <div class="sv-ch"><b id="sv-ct">Saved so far</b><span class="sv-key"><span><i></i><span id="sv-k1">October</span></span><span><i class="prev"></i><span id="sv-k2">September</span></span></span></div>
-        <svg id="sv-svg" viewBox="0 0 560 220" role="img" aria-label="Saved so far, against the time before"></svg>
+        <div class="sv-l">Independence</div>
+        <div class="sv-v sv-ind" id="sv-ind">81.0<small>%</small></div>
+        <div class="sv-t" id="sv-it"></div>
       </div>
     </div>
   </div>
@@ -895,8 +877,8 @@ footer nav a{white-space:nowrap}
   </div>
   <div class="app demo rv d2">
     <div class="demo-top"><span class="plant">Example plant</span><span class="mut num" id="bt-clock">18:00</span></div>
-    <div class="bt-big"><span class="mut">Empty in</span><b id="bt-left">5 h 23 m</b></div>
-    <div class="bt-row"><span>Battery <b id="bt-soc">90%</b></span><span>Home using <b id="bt-load">2.6 kW</b></span></div>
+    <div class="bt-big"><span class="mut">Empty in</span><b id="bt-left">5h 23m</b></div>
+    <div class="bt-row"><span>Battery <b id="bt-soc">90%</b></span><span>Home using <b id="bt-load">2.60 kW</b></span></div>
     <div class="bt-chart">
       <svg id="bt-svg" viewBox="0 0 520 150" aria-hidden="true"></svg>
       <input type="range" id="bt-range" min="0" max="156" value="0" aria-label="Time of night">

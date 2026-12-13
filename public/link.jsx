@@ -313,7 +313,7 @@ function Dialog({ label, onClose, keep = false, busy = false, size = null, child
     document.body.append(g);
     g.showPopover();
     // moved nodes start their CSS animations again: end them at once, or the content slides in while it fades out
-    g.getAnimations({ subtree: true }).forEach(a => { if (a.effect?.target !== g && a.effect?.getTiming().iterations !== Infinity) a.finish(); });
+    g.getAnimations({ subtree: true }).forEach(a => { const e = /** @type {KeyframeEffect} */ (a.effect); if (e?.target !== g && e?.getTiming().iterations !== Infinity) a.finish(); });
     setTimeout(() => g.remove(), ms);
   }, []);
   return (
