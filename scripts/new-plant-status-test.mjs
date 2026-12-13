@@ -54,6 +54,15 @@ try {
     select plants.now_save(${P});`, 'first reading');
   check('first reading: Live', status() === 'live', status());
 
+  // many seat rows of one plant in one transaction: one build, never one per row
+  const calls = must(`begin; set local track_functions = 'pl';
+    update billing.seats set chosen_at = chosen_at where plant = ${P};
+    update billing.seats set chosen_at = chosen_at where plant = ${P};
+    set constraints all immediate;
+    select coalesce((select calls from pg_stat_xact_user_functions where schemaname = 'plants' and funcname = 'now_save'), 0);
+    rollback;`, 'bulk');
+  check('two seat changes, one transaction: one build', calls === '1', calls);
+
   // unchosen: Paused at once, not at the next due build
   must(`update plants.now set due_at = now() + interval '1 hour' where plant = ${P};
     select billing.set_chosen_plants(${A}, array[]::bigint[], now())`, 'unchoose');
