@@ -858,7 +858,7 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
 // why: the line under each question in the pop-up, what the value shows (SOLAR-962, words signed 13 Dec)
 // q, hint: the setup pop-up's question and the line under its box (SOLAR-963); order: the pop-up's
 const STEPS = {
-  grid: { title: 'Connected to the grid', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.', why: 'Tells a power cut apart from off-grid.' },
+  grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.', why: 'Tells a power cut apart from off-grid.' },
   rate: { title: 'Electricity rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', hint: 'On your electricity bill or prepaid slip.', why: 'Shows what solar saved you.', ph: '0.00' },
   size: { title: 'Battery size', q: 'How big is your battery?', how: 'On the battery’s label.', why: 'Shows how long your battery lasts.' },
   reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', hint: 'The % your battery stops at. Often 20%.', why: 'Time left counts down to this.', ph: '0' },
