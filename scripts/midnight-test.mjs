@@ -253,14 +253,19 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   eq('Equipment 1 min before: yesterday\'s', all('draw'), [[1, 25], ['lines', true], ['lines', true]]);
   await d.to(60);
   const note = 'Today’s readings arrive every 10 minutes.';
-  eq('Equipment at midnight, first frame: nothing of yesterday\'s, no skeleton', all('first'), [[0, null], [note, true], [note, true]]);
   // the tiles drawn from the props the page hands them (no hooks inside)
   const gridSub = (el) => { const e = find(el, x => x.props.hist !== undefined); return find(e.type(e.props), x => x.props.label === 'Grid')?.props.sub; };
+  eq('Equipment at midnight, first frame: nothing of yesterday\'s, no skeleton', all('first'), [[0, null], [note, true], [note, true]]);
+  eq('... the grid tile claims nothing before today\'s grid answers (SOLAR-973)', gridSub(tab.first()), null);
   const n0 = d.asks.length; all('draw');
   eq('... the new day is asked', ['api_inverter_history', 'api_grid_today'].map(f => d.asks.slice(n0).includes(f)), [true, true]);
   await d.advance(300);
   eq('... and answered', all('draw'), [[0, 0], [note, true], [note, true]]);
   eq('... the grid tile still says no outage while the grid is on (SOLAR-973)', gridSub(tab.draw()), 'No outage today');
+  // a reading of today came (a cut may have started since), the kept answer still empty: claims nothing
+  const keptDay = d.app.plantNow.lastReadDay; d.app.plantNow.lastReadDay = d.app.plantToday();
+  eq('... not once today has a reading and the answer is still the empty one (SOLAR-973)', gridSub(tab.draw()), null);
+  d.app.plantNow.lastReadDay = keptDay;
   // the same replies failing: still nothing of yesterday's
   const f = await device({ midnight: JHB }), t2 = mount(f.app.InvertersTab, () => ({ snap: f.store.get().snap, today: f.store.get().today, refreshKey: 0 }));
   await f.to(-60000); t2.draw(); await f.advance(300); t2.draw(); await f.advance(300);
