@@ -263,8 +263,9 @@ function BotCheck({ hold }) {
   const key = window.TURNSTILE_SITE_KEY;
   useEffect(() => {
     if (!key) { hold.current = null; return; }
-    let alive = true, tries = 0, id = null, token = null, waiting = null, off = false, s = null;
+    let alive = true, id = null, token = null, waiting = null, off = false, s = null, queue = Promise.resolve();
     const got = (t) => { token = t; if (waiting) { waiting(t); waiting = null; } };
+    const shut = () => box.current?.classList.remove('open');
     const form = box.current.closest('form');
     const start = () => {
       if (s || !alive) return;
@@ -282,19 +283,27 @@ function BotCheck({ hold }) {
       setup();
     };
     const setup = () => {
-      if (!alive) return;
-      // async script: wait up to 10 s, or until it fails to load, then give up on it.
+      if (!alive || id != null) return;
       if (!window.turnstile?.render) {
-        if (s.dataset.failed || ++tries > 50) { off = true; return got(null); }
-        return setTimeout(setup, 200);
+        if (s.dataset.failed) { off = true; return got(null); }
+        // Still loading, however slow: it draws when it arrives; each take waits its own 10 s.
+        s.addEventListener('load', setup, { once: true });
+        s.addEventListener('error', () => { off = true; got(null); }, { once: true });
+        return;
       }
+      // Narrower than Cloudflare's 300px flexible box (a 320px phone): its compact box fits.
+      const p = box.current.parentElement, cs = getComputedStyle(p);
+      const room = p.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       id = window.turnstile.render(box.current, {
-        sitekey: key, size: 'flexible', appearance: 'interaction-only',
+        sitekey: key, size: room < 300 ? 'compact' : 'flexible', appearance: 'interaction-only',
+        // Unseen until Cloudflare needs a tap; gone again once it's tapped (SOLAR-974).
         'before-interactive-callback': () => box.current?.classList.add('open'),
+        'after-interactive-callback': shut,
         theme: document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
         callback: got,
         'expired-callback': () => { token = null; },
-        'error-callback': () => { got(null); return true; },
+        // Cloudflare retries by itself; a waiting take keeps waiting until its 10 s are up.
+        'error-callback': () => { token = null; return true; },
       });
     };
     // A form with no fields to fill (the inbox card's button) is one tap: its check starts at once, so the tap has a token.
@@ -303,7 +312,7 @@ function BotCheck({ hold }) {
       form.addEventListener('focusin', start); form.addEventListener('pointerdown', start);
       window.addEventListener('load', start, { once: true });
     } else start();
-    hold.current = async () => {
+    const take = async () => {
       start();
       // Not ready yet (still checking, or waiting for a tap): give it 10 s. No wait when the script never loaded.
       const t = token || (off ? null : await new Promise((done) => { waiting = done; setTimeout(() => done(null), 10000); }));
@@ -311,11 +320,12 @@ function BotCheck({ hold }) {
       // captcha_failed when it requires one, and lets the call through when it doesn't (SOLAR-536).
       if (!t) return undefined;
       token = null;
-      // The tapped box (now "Success") closes with the take; a new tap needed opens it again.
-      box.current?.classList.remove('open');
+      shut();
       if (id != null) window.turnstile.reset(id);
       return t;
     };
+    // One take at a time: a token works once, so two at once (a toast's link button and a submit) each get their own.
+    hold.current = () => (queue = queue.then(take, take));
     return () => {
       alive = false; hold.current = null; if (id != null) window.turnstile.remove(id);
       form?.removeEventListener('focusin', start); form?.removeEventListener('pointerdown', start);
