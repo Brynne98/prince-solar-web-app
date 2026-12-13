@@ -303,7 +303,9 @@ function BotCheck({ hold }) {
         callback: got,
         'expired-callback': () => { token = null; },
         // Cloudflare retries by itself; a waiting take keeps waiting until its 10 s are up.
-        'error-callback': () => { token = null; return true; },
+        'error-callback': () => { token = null; shut(); return true; },
+        // An untapped box that timed out refreshes itself; it opens again if the new check needs a tap.
+        'timeout-callback': shut,
       });
     };
     // A form with no fields to fill (the inbox card's button) is one tap: its check starts at once, so the tap has a token.
