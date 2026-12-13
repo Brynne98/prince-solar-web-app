@@ -5,7 +5,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
-import { BusyButton, LockIcon, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
+import { BusyButton, LockIcon, Meter, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
 import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
@@ -144,6 +144,7 @@ const NAV_ICONS = {
   system: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   account: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  tour: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
   feedback: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
@@ -311,6 +312,12 @@ function useSlow(waiting, since) {
 // Each plant with its SunSynk login in grey under its name (SOLAR-874; a heading per login before, SOLAR-251). A locked
 // plant (SOLAR-537) has no readings to open; it reads Locked and opens Plants, where it is
 // added or the plan upgraded.
+// A plant's setup still to do, under its name in the plant menu (SOLAR-963): "Setup 1 of 4"
+const setupLine = (me, p) => {
+  const fs = p.view ? null : firstSteps(me, p.id);
+  if (!fs || !fs.left.length || stepMarks(me, p).hidden) return null;
+  return <small className="pm-setup">Setup {fs.steps.length - fs.left.length} of {fs.steps.length}</small>;
+};
 function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onManage, deleting = [] }) {
   const plants = me?.plants || [];
   const current = plants.find(p => p.id === plantId);
@@ -355,7 +362,7 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
                 return (
                   <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === plantId}
                           onClick={() => { setOpen(false); if (p.id !== plantId) onPlant(p.id); }}>
-                    <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}{g.login && <small className="pm-login">{g.login}</small>}</span>
+                    <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}{g.login && <small className="pm-login">{g.login}</small>}{setupLine(me, p)}</span>
                     <StatusPill id={p.id} />
                   </button>
                 );
@@ -374,7 +381,7 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
 // The person: avatar, name and plant count in the sidebar; the avatar alone in a phone's
 // header. A dead SunSynk login or a payment to make puts a red dot on the avatar and on
 // Settings. alert: what needs doing, in words (AccountText.accountAlert), or null.
-function AccountMenu({ user, plantCount, paused, alert, onSettings, active, variant }) {
+function AccountMenu({ user, plantCount, paused, alert, onSettings, onTour, active, variant }) {
   const [open, setOpen, ref] = usePopover();
   // plantCount is null while the plants load: the row shows, its count shimmers
   const sub = alert ? alert : plantCount == null ? '' : plantCount + (plantCount === 1 ? ' plant' : ' plants') + (paused ? ', paused' : '');
@@ -395,6 +402,10 @@ function AccountMenu({ user, plantCount, paused, alert, onSettings, active, vari
             <Icon id="settings" />Settings
             {alert && <span className="dot" aria-label={alert} />}
           </button>
+          {/* the welcome tour again, any time (SOLAR-963) */}
+          {onTour && <button type="button" onClick={() => { setOpen(false); onTour(); }}>
+            <Icon id="tour" />Show the tour
+          </button>}
           <button type="button" onClick={() => { setOpen(false); openFeedback(); }}>
             <Icon id="feedback" />Send feedback
           </button>
@@ -835,17 +846,21 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
   );
 }
 
-// First steps (SOLAR-170): a new plant's rate, battery and panels, one at a time, from a
+// The welcome tour opens unasked only for accounts whose first plant came after it shipped (SOLAR-963)
+const TOUR_FROM = Date.parse('2026-12-13T16:00:00Z');
+
+// First steps (SOLAR-170): a new plant's rate, grid and battery, one at a time, from a
 // card in the sidebar (docked above the bottom bar on a phone). A step is done once its
 // setting is in plant_config, the same columns Settings edits. The reserve starts at 20, so
 // it counts once confirmed here or changed; the confirmation is on the plant too
 // (battery_reserve_confirmed, SOLAR-247). Hidden is the user's, kept in prefs per plant,
 // so it follows the user to every device; no step means no card.
+// why: the card's line under each step, what the value shows (SOLAR-962, words signed 13 Dec)
 const STEPS = {
-  rate: { title: 'Electricity rate', how: 'What you pay per unit.', ph: '0.00' },
-  grid: { title: 'Connected to the grid', how: 'No only if you have no grid supply.' },
-  size: { title: 'Battery size', how: 'On the battery’s label.' },
-  reserve: { title: 'Battery reserve', how: 'The % your battery stops at.', ph: '0' },
+  rate: { title: 'Electricity rate', how: 'What you pay per unit.', why: 'Shows what solar saved you.', ph: '0.00' },
+  grid: { title: 'Connected to the grid', how: 'No only if you have no grid supply.', why: 'Tells a power cut apart from off-grid.' },
+  size: { title: 'Battery size', how: 'On the battery’s label.', why: 'Shows how long your battery lasts.' },
+  reserve: { title: 'Battery reserve', how: 'The % your battery stops at.', why: 'Time left counts down to this.', ph: '0' },
   panels: { title: 'Solar panels', how: 'On the panel’s label.' },
 };
 // Settings shows the same titles and lines; empty boxes show the number's shape, not a sample (SOLAR-400)
@@ -871,7 +886,7 @@ function firstSteps(me, plantId) {
     { id: 'grid', done: c.features_source === 'user' },
     batt && { id: 'size', done: c.battery_kwh > 0 },
     batt && { id: 'reserve', done: !!c.battery_reserve_confirmed || (c.battery_reserve_pct ?? 20) !== 20 },
-    { id: 'panels', done: c.system_kwp > 0 },
+    // no panels step (SOLAR-962): no screen shows the panel size; it stays in Plant settings
   ].filter(Boolean);
   return { cfg: c, mine, steps, left: steps.filter(s => !s.done) };
 }
@@ -987,7 +1002,7 @@ export { rowsFrom };
 // One step's boxes. Save stays off until the value is one the database takes. A step opened
 // again (Back, or a step bar) starts from what is saved.
 // Battery and panel rows are saved (battery_groups, panel_groups), as Settings saves them.
-function StepForm({ id, cfg, busy, onSave, onSkip }) {
+function StepForm({ id, cfg, busy, onSave, onSkip, reuse }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
   const [v, setV] = useState(id === 'grid' ? cfg.usesGrid !== false : saved[id]);
@@ -1010,6 +1025,9 @@ function StepForm({ id, cfg, busy, onSave, onSkip }) {
   return (
     <form className="fs-form" onSubmit={save} ref={box}>
       {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} />}
+      {/* another of the owner's plants has a rate: one tap takes it; only the rate, battery figures differ per plant (SOLAR-963) */}
+      {id === 'rate' && reuse && stepNum(v) !== reuse.rate && <button type="button" className="fs-add" onClick={() => setV(String(reuse.rate))}>
+        Use {sym}{reuse.rate.toFixed(2)} from {reuse.name}</button>}
       {id === 'grid' && <Segmented block label={STEPS.grid.title} value={v} onChange={setV} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
@@ -1023,19 +1041,24 @@ function StepForm({ id, cfg, busy, onSave, onSkip }) {
 
 // The card, and the step it opens: beside the sidebar ('rail'), or a sheet from the bottom ('phone').
 // Back and the step bars move between steps, done ones too; Skip leaves one for later.
-// The card lists every step (SOLAR-252), led by two already done to show progress so far; a
-// row opens its step, done ones too. A tap on the header folds it to the next step; a
-// phone starts folded.
-const STEPS_DONE = ['Sign up', 'Add plant'];
-function FirstSteps({ me, plantId, onSaved, variant }) {
+// The card (SOLAR-962): a bar, "1 of 4" and the next step with what it shows; a tap on the
+// header opens the list of every step, done ones too. Each plant has its own card; finishing
+// one offers the next plant still to set up (SOLAR-963).
+function FirstSteps({ me, plantId, onSaved, onPlant, variant }) {
   const [open, setOpen, ref] = usePopover();
   const [skipped, setSkipped] = useState([]);
   const [cur, setCur] = useState(null);      // the step open; null = the next one waiting
   const [gone, setGone] = useState(false);   // Hide pressed, until prefs come back
   const [busy, setBusy] = useState(false);
-  const [fold, setFold] = useState(variant === 'phone');   // folded to the next step; a phone starts folded
-  useEffect(() => { setOpen(false); setSkipped([]); setCur(null); setGone(false); }, [plantId]);
+  const [fold, setFold] = useState(true);   // folded to the next step: a small card
+  const [doneHere, setDoneHere] = useState(null);   // the plant just finished here, while another waits
+  useEffect(() => { setOpen(false); setSkipped([]); setCur(null); setGone(false); setDoneHere(null); }, [plantId]);
   const fs = firstSteps(me, plantId);
+  const own = (me?.plants || []).filter(p => !p.view);
+  // the owner's next plant with steps left and its card not hidden
+  const nextPlant = own.find(p => p.id !== plantId && (firstSteps(me, p.id)?.left.length > 0) && !stepMarks(me, p).hidden);
+  const ratePlant = own.find(p => p.id !== plantId && p.config?.tariff_import > 0);
+  const reuse = ratePlant ? { rate: ratePlant.config.tariff_import, name: plantLabel(ratePlant) } : null;
   // Every step done, here or in Settings: marked done, so it stays away. Both copies of the
   // card (sidebar and phone) see it; the ref keeps each to one write.
   const marked = useRef(null);
@@ -1043,8 +1066,24 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
   useEffect(() => {
     if (!finished || marked.current === plantId) return;
     marked.current = plantId;
+    if (nextPlant && onPlant) setDoneHere(plantId);
     saveFirstSteps(me, plantId, { done: true }).then(() => { window.track('first_steps_finished_done'); return onSaved(); }).catch(() => { marked.current = null; });
   }, [finished, plantId]);
+  if (doneHere === plantId && nextPlant) {
+    const name = plantLabel(own.find(p => p.id === plantId) || {});
+    return (
+      <div className={'fs-wrap fs-' + variant}>
+        <section className="fs-card" aria-label="Finish setup">
+          <div className="fs-top"><span className="fs-lbl">Finish setup</span>
+            <button type="button" className="fs-x" aria-label="Close" onClick={() => setDoneHere(null)}><Icon id="close" /></button></div>
+          <p className="fs-done">{name} is set up.</p>
+          <button type="button" className="fs-add" onClick={() => { setDoneHere(null); window.track('first_steps_next_plant_done'); onPlant(nextPlant.id); }}>Set up another plant</button>
+        </section>
+        {variant === 'rail' && <button type="button" className="fs-mini" aria-label={name + ' is set up. Set up another plant'}
+          onClick={() => { setDoneHere(null); onPlant(nextPlant.id); }}><Icon id="tick" /></button>}
+      </div>
+    );
+  }
   if (!fs || !fs.left.length || fs.mine.hidden || gone) return null;
   const ids = fs.steps.map(s => s.id);
   // the next step waiting, after `after` where there is one, skipped ones last
@@ -1058,7 +1097,7 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
   const stepId = cur && ids.includes(cur) ? cur : nextId;
   const at = ids.indexOf(stepId);
   const n = ids.length, done = n - fs.left.length;
-  const count = (done + STEPS_DONE.length) + '/' + (n + STEPS_DONE.length);
+  const count = done + ' of ' + n;
   const S = STEPS[stepId];
   const go = (id) => setCur(id);
   const hide = () => {
@@ -1103,7 +1142,7 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
       </div>
       <h2 className="fs-title">{S.title}</h2>
       <p className="fs-how">{S.how}</p>
-      <StepForm key={stepId} id={stepId} cfg={fs.cfg} busy={busy} onSave={save} onSkip={skip} />
+      <StepForm key={stepId} id={stepId} cfg={fs.cfg} busy={busy} onSave={save} onSkip={skip} reuse={reuse} />
     </div>
   );
   return (
@@ -1111,12 +1150,10 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
       <section className={'fs-card' + (open ? ' open' : '')} aria-label="Finish setup">
         <div className="fs-top">
           <button type="button" className="fs-fold" aria-expanded={!fold} onClick={() => setFold(f => !f)}>
-            <span className="fs-lbl">Finish setup</span><span className="fs-n mono">{count}</span><Icon id="chevron" /></button>
+            <span className="fs-lbl">Finish setup</span><Icon id="chevron" /></button>
           <button type="button" className="fs-x" aria-label="Hide" onClick={hide}><Icon id="close" /></button></div>
+        <div className="fs-prog"><Meter pct={100 * done / n} color="var(--accent)" /><span className="fs-n mono">{count}</span></div>
         <ul className="fs-list">
-          {!fold && STEPS_DONE.map(t => (
-            <li key={t}><div className="fs-item done"><span className="fs-tick"><Icon id="tick" /></span><span className="fs-name"><span>{t}</span></span></div></li>
-          ))}
           {fs.steps.map(s => {
             const here = open ? s.id === stepId : s.id === nextId;
             if (fold && !here) return null;
@@ -1125,7 +1162,7 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
                 <button type="button" className={'fs-item' + (s.done ? ' done' : '') + (here ? ' cur' : '')}
                         aria-expanded={open && s.id === stepId} onClick={() => pick(s.id)}>
                   <span className="fs-tick">{s.done && <Icon id="tick" />}</span>
-                  <span className="fs-name"><span>{STEPS[s.id].title}</span></span>
+                  <span className="fs-name"><span>{STEPS[s.id].title}</span><small className="fs-why">{STEPS[s.id].why}</small></span>
                   <Icon id="next" />
                 </button>
               </li>
@@ -1135,7 +1172,7 @@ function FirstSteps({ me, plantId, onSaved, variant }) {
       </section>
       {/* the tablet's narrow sidebar: a ring and the count, opening the same step */}
       {variant === 'rail' && (
-        <button type="button" className="fs-mini" aria-expanded={open} aria-label={'Finish setup, ' + count.replace('/', ' of ') + ' done'} onClick={toggle}>
+        <button type="button" className="fs-mini" aria-expanded={open} aria-label={'Finish setup, ' + count + ' done'} onClick={toggle}>
           <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" className="track" /><circle cx="9" cy="9" r="7" className="fill" strokeDasharray={(44 * done / n) + ' 44'} transform="rotate(-90 9 9)" /></svg>
           <span className="mono">{count}</span>
         </button>
@@ -1885,7 +1922,29 @@ function App({ links }) {
   const bell = <NotifBell data={notifs} pinned={notices} multi={multi} onOpen={loadNotifs} onSeen={readNotifs}
                          onSettings={() => openSettings('notifications')} />;
   // a dead login is said in red once, at the top with its Reconnect: no account dot too (SOLAR-899)
-  const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, false), onSettings: () => go('prefs'), active: isSettings(tab) };
+  // ---- welcome tour (SOLAR-963) ----
+  // Once per account: the first time Live has a reading after the account's first plant, which
+  // must be linked since the tour shipped (accounts from before never see it unasked). Not over
+  // a pop-up or an open setup step; the next update tries again. The account menu opens it again.
+  const ownPlants = (me?.plants || []).filter(p => !p.view);
+  const firstLinked = ownPlants.length ? Math.min(...ownPlants.map(p => Date.parse(p.linkedAt) || 0)) : 0;
+  const [tourAsk, setTourAsk] = useState(false);
+  const [tourOn, setTourOn] = useState(false);
+  const tourSeen = useRef(false);
+  const tourDue = !!me && !me.prefs?.tour && !tourSeen.current && firstLinked >= TOUR_FROM;
+  useEffect(() => {
+    if (tourOn || !(tourAsk || tourDue) || tab !== 'live' || !snap || plantStatus(snap).none || !pages.WelcomeTour) return;
+    if (document.querySelector('dialog[open], .fs-pop')) return;
+    setTourAsk(false); setTourOn(true);
+  });
+  const endTour = (finished, stop) => {
+    setTourOn(false); tourSeen.current = true;
+    window.track('welcome_tour_done', { finished, stop, again: !!me?.prefs?.tour });
+    if (!me?.prefs?.tour) savePrefs({ tour: finished ? 'done' : 'skipped' }).catch(() => {});
+  };
+  const tourPlant = ownPlants.find(p => p.id === plantId);
+  const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, false), onSettings: () => go('prefs'), active: isSettings(tab),
+    onTour: ownPlants.length ? () => { go('live'); setTourAsk(true); } : null };
   const plantMenu = <PlantMenu me={me} plantId={plantId} onPlant={switchPlant} fallback={snap?.plant?.name}
                                accounts={links.accounts} onStopped={() => openSettings('connection')} onManage={() => openSettings('connection')}
                                deleting={(acct?.plants || []).filter(p => p.deleting).map(p => p.plant)} />;
@@ -1899,7 +1958,7 @@ function App({ links }) {
     : <pages.SettingsArea key="settings" page={tab} onPage={(p, section) => (section ? openSettings(section) : go(p))}
         me={me} plantId={plantId} onPlantConfigSaved={reloadPlantConfig} links={links}
         flash={flashSection} onFlashed={() => setFlashSection(null)} />;
-  const steps = me && ((v) => <FirstSteps me={me} plantId={plantId} onSaved={reloadPlantConfig} variant={v} />);
+  const steps = me && ((v) => <FirstSteps me={me} plantId={plantId} onSaved={reloadPlantConfig} onPlant={switchPlant} variant={v} />);
 
   // ---- not-yet-loaded gate ----
   //
@@ -1927,6 +1986,7 @@ function App({ links }) {
         {dataPage && !snap && <pages.TabSkeleton tab={tab} plant={plantId} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
         {Page && <Page snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
       </div>
+      {tourOn && <pages.WelcomeTour plantName={tourPlant && plantLabel(tourPlant)} hasBatt={tourPlant?.config?.has_battery !== false} onEnd={endTour} />}
     </Frame>
   );
 }

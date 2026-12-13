@@ -87,17 +87,34 @@ window._fk=[];window.fetch=async function(u,o){const s=String(u);const m=s.match
 // those steps as not done on every plant, and clears the card's hidden/done marks. Don't press Save.
 ;(() => { const f = window.fetch; let L = ''; try { L = localStorage._steps || ''; } catch (e) {} if (!L) return;
   const miss = L.split(',');
+  let keep = []; try { keep = (localStorage._stepsKeep || '').split(',').map(Number); } catch (e) {}   // plant ids left as saved
+  let other = 0; try { other = +localStorage._otherRate || 0; } catch (e) {}   // this rate on every plant but the one on screen (rate reuse)
   window.fetch = async function (u, o) {
     const r = await f(u, o);
     if (!/\/rpc\/api_me\b/.test(String(u))) return r;
     try { const j = await r.clone().json();
       if (j && j.prefs) delete j.prefs.firstSteps;
-      (j.plants || []).forEach(p => { const c = p.config = p.config || {};
+      (j.plants || []).forEach(p => { if (keep.includes(p.id)) return; const c = p.config = p.config || {};
+        if (other && p.id !== +new URL(location.href).searchParams.get('plant')) { c.tariff_import = other; return; }
         if (miss.includes('rate')) c.tariff_import = 0;
         if (miss.includes('grid')) c.features_source = 'auto';
         if (miss.includes('size')) { c.battery_kwh = null; c.battery_groups = null; }
         if (miss.includes('reserve')) { c.battery_reserve_confirmed = false; c.battery_reserve_pct = 20; }
         if (miss.includes('panels')) { c.system_kwp = null; c.panel_groups = null; } });
+      return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } catch (e) {}
+    return r;
+  };
+})();
+
+// Welcome tour (SOLAR-963): localStorage._tour = '1' makes every plant linked after TOUR_FROM and clears the
+// account's tour mark, so the tour opens by itself on Live.
+;(() => { const f = window.fetch; let T = ''; try { T = localStorage._tour || ''; } catch (e) {} if (!T) return;
+  window.fetch = async function (u, o) {
+    const r = await f(u, o);
+    if (!/\/rpc\/api_me\b/.test(String(u))) return r;
+    try { const j = await r.clone().json();
+      if (j && j.prefs) delete j.prefs.tour;
+      (j.plants || []).forEach(p => { p.linkedAt = new Date(Date.now() + 864e5).toISOString(); });   // after TOUR_FROM, whatever the clock
       return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); } catch (e) {}
     return r;
   };

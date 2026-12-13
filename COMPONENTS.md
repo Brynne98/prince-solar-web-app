@@ -190,6 +190,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `StatusPill` | A plant's status in a word by its `id`: the plant menu's rows and Settings > Plants. The plant on screen reads its snapshot, the others the store's plant states (SOLAR-697). `quiet` (Plants): Live says nothing, the detail goes under the word; `skip`: a reason the login's line already says (SOLAR-954). |
 | `usesGrid(cfg)`, `YES_NO` | "Uses the grid" as the owner set it, else the server's off-grid or not; the Yes/No options (First steps and Settings). |
 | `StepField` | A number box with a unit, as in First steps. |
+| `FirstSteps`, `firstSteps(me, plantId)`, `setupLine(me, p)` | The Finish setup card per plant (SOLAR-962): bar, "1 of 4", each step's `STEPS[id].why` line; finishing one offers the next plant (SOLAR-963). `setupLine`: the plant menu's "Setup 1 of 4" under a plant's name. |
 | `stepNum`, `wholeNum`, `cfgFields`, `sumPatch` | Reading, checking and saving system config (size, panels, reserve, rate). |
 | `savedTab`, `writeTab`, `TAB_KEY` | The last tab and plant, kept across visits. `writeTab` adds a history entry for a new page; pass `replace` for a change the app made itself. |
 | `usePageHistory(tab, plant, onBack)`, `usePageTitle(tab)` | The address follows the page and Back/Forward show the entry's page; the browser tab reads "Solar · Prince Solar Hub" (SOLAR-515). |
@@ -225,6 +226,7 @@ and the sign-in screens already call it; it drops refusals and offline).
 | `LoadFailed` | "Couldn’t load. Try again" for a part of a page whose answer failed (DaysPanel, Equipment). |
 | `TabSkeleton` | A whole tab while it loads. |
 | `ConfirmCard` | Any "are you sure". Inline or `modal`; `danger`, `busy`. Use instead of `confirm()`. |
+| `WelcomeTour` | The welcome box, then a tip at each part of Live (`TOUR_STOPS`, CSS selectors; parts not on screen are left out). The page dims round the part (`.tour-hole`); App opens it (SOLAR-963). |
 | `KeepPicker` | A pick of plants, a card per login as on Plants (`.pl-card`, `acctLogins`): circles for exactly 1, else tick boxes; at `room` the other boxes can't be ticked; `min={0}` lets the last tick go (link.jsx). Inside `ChooseDialog`. `tag(p)`: a word on a plant's row (`Plan needed`, SOLAR-775). `lock(p)`: that row can't be ticked; with a tag the word stands in place of the box (`Deleting history`, SOLAR-659). |
 | `PlanNote` | A tinted note in Billing's Plan card with its buttons right and an optional bold first line (failed payment, plants to choose, a booked change and its undo) (SOLAR-512, SOLAR-955). The Plan card itself is a `SettingsSection`: plan name and price in its shaded head. |
 | `SettingsSection` | A Settings card with title, note and an `action`, all in its shaded head row, its rows under it (SOLAR-956). `head`: the section is the whole page, its title the page's. `bare`: its own cards under the title (Plants' login cards). |
