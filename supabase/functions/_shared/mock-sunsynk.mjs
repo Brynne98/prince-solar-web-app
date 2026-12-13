@@ -273,18 +273,25 @@ function inverterRealtime(plantId, inv, now = new Date()) {
   const dayStr = ymd(p);
   const time = `${dayStr} ${hms(p)}`;
   const s = inv.share;
-  const pv = r.pv * s, load = r.load * s, batt = r.batt * s;
+  let pv = r.pv * s, batt = r.batt * s;
+  const load = r.load * s;
   // Grid: only CT-bearing inverters see it; they share it equally.
   const ctCount = plant.inverters.filter((i) => i.ct).length || 1;
-  const grid = inv.ct ? r.grid / ctCount : 0;
+  let grid = inv.ct ? r.grid / ctCount : 0;
+  const nStrings = 2;
+  // SOLAR-972: the battery takes up what the fault changes, so the row still balances
+  // (solar + grid - battery = home) and the poller's hold keeps what was read
+  const fault = plant.fault && shortFault(plant.tz, at) ? plant.fault : null;
+  const stringW = Array.from({ length: nStrings }, (_, k) =>
+    plant.fault !== "string" ? pv / nStrings : fault && k === 1 ? 0 : Math.max(300, pv / nStrings));
+  if (plant.fault === "string") { const all = stringW[0] + stringW[1]; batt += all - pv; pv = all; }
+  if (fault === "grid") { batt -= grid; grid = 0; }
   const hasBatt = plant.battKwh > 0;
   const sign = plant.battSign === "charging" ? 1 : -1;               // firmware's sign for + charging
   const battPowerRaw = hasBatt ? Math.round(batt * sign) : 0;
   const vBatt = hasBatt ? 48 + (r.soc / 100) * 5 : 0;
-  const nStrings = 2;
-  const fault = plant.fault && shortFault(plant.tz, at) ? plant.fault : null;
   const strings = Array.from({ length: nStrings }, (_, k) => {
-    const ppv = fault === "string" && k === 1 ? 0 : plant.fault === "string" ? Math.max(300, pv / nStrings) : pv / nStrings;
+    const ppv = stringW[k];
     const vpv = ppv > 5 ? 320 + k * 10 : 1.2;
     return { pvNo: k + 1, vpv: r1(vpv), ipv: r2(ppv > 5 ? ppv / vpv : 0), ppv: Math.round(ppv), todayPv: r1(sim.tot.pv * s / nStrings), sn: inv.sn, time };
   });
@@ -295,12 +302,12 @@ function inverterRealtime(plantId, inv, now = new Date()) {
   }));
   const gridGone = plant.gridMode === "off" || fault === "grid";
   const gridPayload = {
-    pac: fault === "grid" ? 0 : Math.round(grid), fac: gridGone ? 0 : 50.0, pf: 0.98, qac: 0,
+    pac: Math.round(grid), fac: gridGone ? 0 : 50.0, pf: 0.98, qac: 0,
     etodayFrom: r1(sim.tot.imp / ctCount), etodayTo: r1(sim.tot.exp / ctCount),
     etotalFrom: r1(4200 + sim.tot.imp / ctCount), etotalTo: r1(plant.gridMode === "export" ? 1800 + sim.tot.exp : 0),
     acRealyStatus: gridGone ? "0" : "1", status: gridGone ? 0 : 1,
   };
-  if (plant.gridMode !== "off") gridPayload.vip = vip(fault === "grid" ? 0 : grid, phaseVolt);
+  if (plant.gridMode !== "off") gridPayload.vip = vip(grid, phaseVolt);
   const batteryPayload = hasBatt ? {
     power: battPowerRaw, soc: Math.round(r.soc), voltage: r1(vBatt), current: r1(battPowerRaw / vBatt), temp: 27 + (p.hh > 12 ? 3 : 0),
     capacity: Math.round(plant.battKwh * 1000 / 51.2 / (plant.banks === "shared" ? 1 : plant.inverters.length)), numberOfBatteries: plant.banks === "shared" ? 6 : 3,
