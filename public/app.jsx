@@ -6,7 +6,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
 import { BusyButton, LockIcon, Meter, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
-import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, periodFigs, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, reconnectAsked, reconnectDone, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
@@ -1864,7 +1864,7 @@ function App({ links }) {
   // The plant on screen; a new one starts empty (the store) with its own empty-state facts.
   const toPlant = (id, cfg) => {
     setCurrentPlant(id, cfg?.currency, cfg?.timezone);
-    if (id !== store.get().plant) { plantNow.days = null; plantNow.sync = null; syncDaysRef.current = null; }
+    if (id !== store.get().plant) { plantNow.days = null; plantNow.sync = null; syncDaysRef.current = null; setCoverage(null); }
     store.setPlant(id);
   };
   const switchPlant = (id) => {
@@ -1882,28 +1882,32 @@ function App({ links }) {
   // with the previous value). When the walk lands more days, the logged-days count
   // that drives "only N days so far" is refreshed too, so it does not stick at 2.
   plantNow.sync = snap?.sync ?? null;
+  // Vendor totals (including today's placeholder) cannot tell us how many
+  // days have covered readings. Only api_plant_days answers that question.
   const syncDaysRef = useRef(null);
+  const [coverage, setCoverage] = useState(null);
+  const importing = !!snap?.sync?.fetching;
+  const step = importing ? snap.sync.days : null;
+  plantNow.days = coverage?.plant === plantId && coverage?.importing === importing ? coverage.days : null;
   useEffect(() => {
     if (!snap) return;
-    // figures.days ends with today, even when today is only a placeholder.
-    // Three finished days suffice for emptyText outside an import. Otherwise
-    // only api_plant_days knows how many days have covered readings.
-    const days = periodFigs(snap).days;
-    const fetching = !!snap.sync?.fetching;
     const previous = syncDaysRef.current;
-    const established = !fetching && days?.length >= 4;
-    const next = { established, fetching, days: snap.sync?.days };
-    if (established) {
-      syncDaysRef.current = next;
-      plantNow.days = days.length - 1;
-    } else if (!previous || previous.established || previous.fetching !== fetching || previous.days !== next.days) {
-      syncDaysRef.current = next;
-      plantNow.days = null;
-      fetchPlantDays().then(d => {
-        if (syncDaysRef.current === next) plantNow.days = d;
-      }).catch(() => { if (syncDaysRef.current === next) syncDaysRef.current = null; });
+    const now = Date.now();
+    // Ask on entry, import start/progress/end and, for thin counts or a
+    // failed read, on the first snapshot after a minute. No extra timer.
+    if (previous && previous.plant === plantId && previous.importing === importing && previous.step === step) {
+      if (previous.pending || previous.days >= 3) return;
+      if (now >= previous.at && now - previous.at < 60000) return;
     }
-  }, [snap]);
+    const request = { plant: plantId, importing, step, at: now, pending: true, days: null };
+    syncDaysRef.current = request;
+    fetchPlantDays().then(days => {
+      if (syncDaysRef.current !== request || !mounted.current) return;
+      request.pending = false;
+      request.days = days;
+      setCoverage({ plant: plantId, importing, days });
+    }).catch(() => { request.pending = false; });
+  }, [snap, plantId, importing, step]);
   // A config save can change which plant is shown (a removed login); the data follows it.
   // A reconnected login also clears the banner, so the gate's list is read again.
   // linked: the link function's answer when a login was just added. A plant it brings that the

@@ -54,12 +54,13 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
   globalThis.sbStub = { auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
     rpc: (fn, p) => new Promise((res) => {
       env.asks.push(fn); (env.calls ||= []).push([fn, p]);
-      const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
+      const count = fn === 'api_plant_days', covered = net.covered ?? 2;
+      const go = () => { const b = env.net.fail || (count && net.countFail) ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
           : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offRuns: gridRuns, offMinutes: 25, asOf: t / 1000 } : { buckets: [], offRuns: [], offMinutes: 0, asOf: t / 1000 })
           : fn === 'api_me' ? { plants: [{ id: 900001, config: { currency: 'ZAR', timezone: tz } }], prefs: {} }
-          : fn === 'api_plant_days' ? { days: 2 } : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
+          : count ? { days: covered } : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };
-      if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, env.net.wait);
+      if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, count ? net.countDelay ?? env.net.wait : env.net.wait);
     }) };
   const add = (f, ms) => { timers.set(++id, { f, at: mono + Math.max(0, ms || 0) }); return id; };
   globalThis.Date = FakeDate; globalThis.setTimeout = add; globalThis.clearTimeout = (x) => timers.delete(x);
@@ -455,22 +456,62 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   const days = () => d.asks.filter(name => name === 'api_plant_days').length;
   ui.draw();
   d.net.status = 'offline';
-  d.net.days = [['2026-11-30'], ['2026-12-01'], ['2026-12-02']];
+  d.net.days = [['2026-11-29'], ['2026-11-30'], ['2026-12-01'], ['2026-12-02']];
+  d.net.covered = 1;
   d.net.sync = { fetching: false, days: 2 };
-  const update = async () => { d.store.request('first'); await d.advance(500); ui.draw(); await d.advance(100); };
+  const update = async () => { d.store.request('first'); await d.advance(500); ui.draw(); await d.advance(100); ui.draw(); };
+  const count = () => [days(), d.app.plantNow.days];
   await update();
   eq('quiet first answer skips redundant login refresh', refreshes, 0);
-  eq('two logged days plus today still asks for the real count', [days(), d.app.plantNow.days], [1, 2]);
+  eq('three vendor totals and today can mean one covered day', count(), [1, 1]);
   d.net.status = 'live';
-  d.net.days = [['2026-11-29'], ...d.net.days];
+  d.net.covered = 2;
   await update();
   eq('first recovery refreshes logins once', refreshes, 1);
-  eq('three finished days need no extra request', days(), 1);
+  eq('thin snapshots cannot storm the count RPC', count(), [1, 1]);
+  await d.advance(MIN); await update();
+  eq('coverage grows outside imports with unchanged sync.days', count(), [2, 2]);
+  d.net.covered = 3;
+  await d.advance(MIN); await update();
+  eq('third covered day ends thin-count refresh', count(), [3, 3]);
+  await d.advance(MIN); await update();
+  eq('established plant stays quiet', count(), [3, 3]);
+
   d.net.sync = { fetching: true, days: 2 };
+  d.net.covered = 4;
   await update();
-  eq('import starts at the same day count: request authoritative count', [days(), d.app.plantNow.days], [2, 2]);
+  eq('import starts at the same day count: fetch immediately', count(), [4, 4]);
   await update();
-  eq('unchanged import and live status stay quiet', [days(), refreshes], [2, 1]);
+  eq('unchanged import and live status stay quiet', [days(), refreshes], [4, 1]);
+  d.net.sync = { fetching: true, days: 3 };
+  d.net.covered = 5;
+  d.net.countDelay = 3000;
+  await update(); await update();
+  eq('one in-flight count per import step', days(), 5);
+  d.net.sync = { fetching: false, days: 3 };
+  d.net.countDelay = 40;
+  d.net.covered = 6;
+  await update(); await d.advance(3500); ui.draw();
+  eq('a late import reply cannot overwrite the finished count', count(), [6, 6]);
+  d.net.sync = { fetching: true, days: 3 };
+  d.net.countFail = true;
+  await update(); await update();
+  eq('failed request cannot start a retry storm', days(), 7);
+  d.net.countFail = false;
+  d.net.covered = 7;
+  await d.advance(MIN); await update();
+  eq('failed count recovers on a later snapshot', count(), [8, 7]);
+  d.net.sync = { fetching: true, days: 4 };
+  d.net.countDelay = 3000;
+  d.net.covered = 8;
+  await update();
+  d.app.setCurrentPlant(900002, 'ZAR', 'Africa/Johannesburg');
+  d.store.setPlant(900002);
+  ui.draw();
+  d.net.countDelay = 40;
+  d.net.covered = 1;
+  await update(); await d.advance(3500); ui.draw();
+  eq('late count cannot overwrite another plant at the same import step', count(), [10, 1]);
   ui.unmount();
 }
 // A running animation must snap on the media change without waiting for another reading.
