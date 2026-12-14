@@ -426,7 +426,7 @@ const FieldLabel = ({ id, label, error, hint }) => (
  *  Returns the message, and the field it belongs to or a follow-up action when there is one. */
 function explain(ex) {
   const code = ex?.code;
-  if (code === 'invalid_credentials') return { text: 'Email or password is wrong.' };
+  if (code === 'invalid_credentials') return { text: 'Check your email and password.' };
   if (code === 'email_not_confirmed') return { text: 'Confirm your email first.', action: 'resend' };
   if (code === 'user_already_exists' || code === 'email_exists') return { text: 'That email already has an account.' };
   if (code === 'weak_password') {
@@ -437,7 +437,7 @@ function explain(ex) {
   if (code === 'same_password') return { field: 'auth-password', text: 'That’s your current password' };
   if (code === 'email_address_invalid') return { field: 'auth-email', text: 'Use a different email' };
   if (code === 'signup_disabled') return { text: 'New accounts are closed right now.' };
-  if (code === 'captcha_failed') return { text: 'The bot check didn’t finish. Try again.' };
+  if (code === 'captcha_failed') return { text: 'The security check didn’t finish. Try again.' };
   if (code === 'over_email_send_rate_limit') return { text: 'Too many emails sent. Try again in a few minutes.' };
   if (code === 'over_request_rate_limit' || ex?.status === 429) return { text: 'Too many tries. Try again in a minute.' };
   if (ex?.name === 'AuthRetryableFetchError' || ex instanceof TypeError) return { text: 'Can’t reach Prince Solar Hub. Check your connection.' };
@@ -482,7 +482,8 @@ function InboxCard({ kind, email, onBack, onSignIn }) {
     else { window.track('email_resend_done', { kind }); toast?.('Email sent again.'); setWait(RESEND_WAIT); }
   };
   return (
-    <AuthCard title="Check your inbox" sub={<>We sent a link to <b>{email}</b>. Tap it to carry on.</>} onSubmit={resend} busy={busy}>
+    <AuthCard title={kind === 'reset' ? 'Check your inbox' : 'Check your email'}
+      sub={kind === 'reset' ? <>We sent a link to <b>{email}</b>. Tap it to carry on.</> : 'Open the link to continue.'} onSubmit={resend} busy={busy}>
       <BotCheck hold={bot} />
       <button type="submit" className="auth-resend" disabled={busy || wait > 0} aria-busy={busy}>
         {busy ? 'Sending…' : wait > 0 ? `Resend in ${wait}s` : 'Resend email'}
