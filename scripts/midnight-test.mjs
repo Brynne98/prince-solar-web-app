@@ -52,16 +52,21 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
     return { date: day, ...(k ? { pv: Array(k).fill(1), load: Array(k).fill(1), peak: {} } : { approx: true }) };
   };
   globalThis.sbStub = { auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange(f) { onAuth?.(f); return { data: { subscription: { unsubscribe() {} } } }; } },
-    rpc: (fn, p) => new Promise((res) => {
+    rpc: (fn, p) => Object.assign(new Promise((res) => {
       env.asks.push(fn); (env.calls ||= []).push([fn, p]);
       const count = fn === 'api_plant_days', covered = net.covered ?? 2;
+      if (count && net.stallCount) return; // never resolves, even if the transport ignores abort
       const go = () => { const b = env.net.fail || (count && net.countFail) ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
           : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offRuns: gridRuns, offMinutes: 25, asOf: t / 1000 } : { buckets: [], offRuns: [], offMinutes: 0, asOf: t / 1000 })
           : fn === 'api_me' ? { plants: [{ id: 900001, config: { currency: 'ZAR', timezone: tz } }], prefs: {} }
           : count ? { days: covered } : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };
       if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, count ? net.countDelay ?? env.net.wait : env.net.wait);
-    }) };
+    }), { abortSignal(signal) {
+      if (fn !== 'api_plant_days') throw new Error('unexpected abort signal on ' + fn);
+      signal.addEventListener('abort', () => { net.aborts = (net.aborts || 0) + 1; }, { once: true });
+      return this;
+    } }) };
   const add = (f, ms) => { timers.set(++id, { f, at: mono + Math.max(0, ms || 0) }); return id; };
   globalThis.Date = FakeDate; globalThis.setTimeout = add; globalThis.clearTimeout = (x) => timers.delete(x);
   const real = async (f) => { globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClear; globalThis.Date = RealDate; try { return await f(); } finally { globalThis.Date = FakeDate; globalThis.setTimeout = add; globalThis.clearTimeout = (x) => timers.delete(x); } };
@@ -513,6 +518,32 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   await update(); await d.advance(3500); ui.draw();
   eq('late count cannot overwrite another plant at the same import step', count(), [10, 1]);
   ui.unmount();
+}
+// SOLAR-1008: only the coverage fetch hangs. Healthy snapshots must eventually recover the count.
+{
+  const d = await device({ midnight: JHB, quiet: true });
+  const ui = mount(d.app.App, () => ({ links: { accounts: [{ status: 'ok', plants: [{ plant_id: 900001 }] }], refresh() {} } }));
+  const calls = name => d.asks.filter(fn => fn === name).length;
+  const update = async () => { d.store.request('first'); await d.advance(500); ui.draw(); await d.advance(100); ui.draw(); };
+  d.net.stallCount = true;
+  ui.draw(); await update();
+  const first = calls('api_overview');
+  await d.advance(14000); await update();
+  eq('coverage deadline has not fired early', [calls('api_plant_days'), d.net.aborts || 0], [1, 0]);
+  await d.advance(1000); await update();
+  eq('stalled count aborted while fresh overviews continue', [d.net.aborts, calls('api_overview') > first, !!d.store.get().snap], [1, true, true]);
+  d.net.stallCount = false;
+  d.net.covered = 4;
+  await d.advance(40000); await update();
+  eq('no retry before the original minute ends', calls('api_plant_days'), 1);
+  await d.advance(4000); await update();
+  eq('next healthy snapshot recovers the count', [calls('api_plant_days'), d.app.plantNow.days], [2, 4]);
+  await d.advance(20000);
+  eq('successful count clears its deadline', d.net.aborts, 1);
+  d.net.sync = { fetching: true, days: 0 };
+  d.net.stallCount = true;
+  await update(); ui.unmount();
+  eq('unmount aborts the outstanding count immediately', d.net.aborts, 2);
 }
 // A running animation must snap on the media change without waiting for another reading.
 {

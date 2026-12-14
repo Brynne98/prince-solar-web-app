@@ -1864,7 +1864,7 @@ function App({ links }) {
   // The plant on screen; a new one starts empty (the store) with its own empty-state facts.
   const toPlant = (id, cfg) => {
     setCurrentPlant(id, cfg?.currency, cfg?.timezone);
-    if (id !== store.get().plant) { plantNow.days = null; plantNow.sync = null; syncDaysRef.current = null; setCoverage(null); }
+    if (id !== store.get().plant) { plantNow.days = null; plantNow.sync = null; syncDaysRef.current?.cancel?.(); syncDaysRef.current = null; setCoverage(null); }
     store.setPlant(id);
   };
   const switchPlant = (id) => {
@@ -1894,19 +1894,30 @@ function App({ links }) {
     const previous = syncDaysRef.current;
     const now = Date.now();
     // Ask on entry, import start/progress/end and, for thin counts or a
-    // failed read, on the first snapshot after a minute. No extra timer.
+    // failed read, on the first snapshot after a minute. The deadline never schedules a retry.
     if (previous && previous.plant === plantId && previous.importing === importing && previous.step === step) {
-      if (previous.pending || previous.days >= 3) return;
+      if (previous.cancel || previous.days >= 3) return;
       if (now >= previous.at && now - previous.at < 60000) return;
     }
-    const request = { plant: plantId, importing, step, at: now, pending: true, days: null };
+    previous?.cancel?.();
+    const controller = new AbortController();
+    const request = { plant: plantId, importing, step, at: now, cancel, days: null };
     syncDaysRef.current = request;
-    fetchPlantDays().then(days => {
-      if (syncDaysRef.current !== request || !mounted.current) return;
-      request.pending = false;
+    // Release the pending slot even if the transport never settles on abort.
+    const deadline = setTimeout(cancel, 15000);
+    function finish() {
+      clearTimeout(deadline);
+      request.cancel = null;
+    }
+    function cancel() {
+      finish();
+      controller.abort();
+    }
+    fetchPlantDays(controller.signal).then(days => {
+      if (controller.signal.aborted || syncDaysRef.current !== request || !mounted.current) return;
       request.days = days;
       setCoverage({ plant: plantId, importing, days });
-    }).catch(() => { request.pending = false; });
+    }).catch(() => {}).finally(finish);
   }, [snap, plantId, importing, step]);
   // A config save can change which plant is shown (a removed login); the data follows it.
   // A reconnected login also clears the banner, so the gate's list is read again.
@@ -1940,7 +1951,7 @@ function App({ links }) {
     loadMe().then((m) => { firstReq(m); pushResync().catch(() => {}); });
     const off = pageClock.on(() => { if (store.get().plant == null) loadMe().then(firstReq); });
     // Setup takes over with no plant on screen: not the last one's day (SOLAR-769)
-    return () => { mounted.current = false; off(); store.stop(); setCurrentPlant(null); };
+    return () => { mounted.current = false; syncDaysRef.current?.cancel?.(); off(); store.stop(); setCurrentPlant(null); };
   }, []);
 
   // A login removed on another device takes its plants with it, and that device's re-read of

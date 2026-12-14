@@ -67,7 +67,7 @@ const ROUTES = {
 };
 
 // early: the call already made for this answer (askSnapshotEarly), else it is made here
-async function getJSON(url, early) {
+async function getJSON(url, early, signal) {
   const [path, qs] = String(url).split('?');
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
 
@@ -78,7 +78,13 @@ async function getJSON(url, early) {
   const turn = plantTurn;
   const stale = () => Object.assign(new Error('plant changed'), { stale: true });
   try {
-    const data = await must(early || sb.rpc(fn, { ...params, p_plant: window.CURRENT_PLANT }), {}, 'RPC ' + fn + ' failed');
+    const call = early || sb.rpc(fn, { ...params, p_plant: window.CURRENT_PLANT });
+    // An intentional coverage cancellation isn't an auth failure.
+    const result = signal ? call.abortSignal(signal).then(r => {
+      if (signal.aborted) throw signal.reason;
+      return r;
+    }) : call;
+    const data = await must(result, {}, 'RPC ' + fn + ' failed');
     if (turn !== plantTurn) throw stale();
     return data;
   } catch (e) { throw turn !== plantTurn ? stale() : e; }
@@ -439,8 +445,8 @@ async function fetchPlantStates() {
   return must(sb.rpc('api_plant_states'), [], 'RPC api_plant_states failed');
 }
 // How many days this plant has logged; drives the "collecting your first day" copy.
-async function fetchPlantDays() {
-  const api = await getJSON('/api/plant/days');
+async function fetchPlantDays(signal) {
+  const api = await getJSON('/api/plant/days', null, signal);
   return api.days ?? null;
 }
 // each used string's kWh today and its usual share by this time of day (0076, SOLAR-51)
