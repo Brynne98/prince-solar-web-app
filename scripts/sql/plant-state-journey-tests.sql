@@ -365,9 +365,11 @@ begin
   perform pg_temp.ok('G4 more Off minutes: still one down', pg_temp.grid_mail(p, 'grid_down') = 1);
   perform pg_temp.ok('G4 never for a plant with Uses the grid off', pg_temp.grid_mail(q, 'grid_down') = 0);
   -- SOLAR-1009: the plant turns off-grid after the email went: no "back" on any channel (was: back still
-  -- went, SOLAR-705)
+  -- went, SOLAR-705). The stored answer may still say outage (a save can leave plants.now due): the
+  -- owner's saved answer decides
   update public.plant_config set has_grid = false, features_source = 'user' where plant_id = p;
-  perform pg_temp.st(p, t + 300);
+  update plants.now set answer = jsonb_set(jsonb_set(answer, '{grid,kind}', '"outage"'), '{grid,uses}', 'null')
+   where plant = p;
   perform private.email_plant_apply(p, t + 360, '{"present": true}');
   perform pg_temp.ok('SOLAR-1009 off-grid after a Grid off went out: no back', pg_temp.grid_mail(p, 'grid_back') = 0);
   for i in 7 .. 9 loop perform private.email_plant_apply(p, t + i * 60, '{"present": true}'); end loop;

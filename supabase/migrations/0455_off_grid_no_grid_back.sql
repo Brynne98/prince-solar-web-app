@@ -1,7 +1,8 @@
 -- SOLAR-1009: a plant marked off-grid (or "Uses the grid" off) after its Grid off went out still got
 -- Grid back (email, push, bell) when the grid returned: the back branch had no off-grid check, and
--- nothing cleared grid_off_key. Now the back branch drops the key and sends nothing when the plant
--- is off-grid then (the same rule as Grid off, G4). Normal plants unchanged.
+-- nothing cleared grid_off_key. Now the back branch drops the key and sends nothing when the owner's
+-- saved answer says off-grid (plant_config: features_source 'user', has_grid false; read there, not
+-- from plants.now, which a save can leave due for a while). Normal plants unchanged.
 -- Going back: email_plant_apply as 0448 left it.
 
 begin;
@@ -53,9 +54,11 @@ begin
           s.grid_off_key := k;
           s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
         end if;
-      elsif s.grid_off_key is not null and exists (select 1 from plants.now n where n.plant = p_plant
-                        and (n.answer->'grid'->>'kind' = 'off_grid' or n.answer->'grid'->>'uses' = 'false')) then
-        s.grid_off_key := null;                     -- SOLAR-1009: off-grid since its Grid off: no Grid back
+      elsif s.grid_off_key is not null and exists (select 1 from public.plant_config c where c.plant_id = p_plant
+                        and c.features_source = 'user' and c.has_grid is false) then
+        -- SOLAR-1009: the owner said off-grid since its Grid off: no Grid back. The saved answer itself
+        -- (plants.now_build's "uses"), not plants.now, which a save can leave due for a while
+        s.grid_off_key := null;
       elsif s.grid_off_key is not null then
         -- SOLAR-835: since and from saved here, so the bell shows them as sent (it worked them out on every
         -- read); the bell shows its Grid off with these too, so Off minutes that landed late move both,
