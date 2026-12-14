@@ -94,7 +94,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       ['0.0kWh info', wk + ' info', wk + ' info', wk + ' info', wk + ' info']);
     eq(name + ': a quiet plant has no readings today', tiles(T, turned({ status: 'offline' })).TODAY, '— none info');
   }
-  eq('Grid off: used today 0.0', tiles(GridTab, turned({ grid: false }))['USED TODAY'], '0.0 kWh');
+  eq('Grid off: used today 0.0', tiles(GridTab, turned({ grid: false }))['USED TODAY'], '0.0 kWh info');
   // THIS YEAR carries the server's year trend for its own figure, as THIS MONTH does; Home and
   // Grid read a rise as bad; none when the server has none (SOLAR-910)
   for (const [T, name, pct, inv] of [[SolarTab, 'Solar', 11, false], [HomeTab, 'Home', 22, true], [GridTab, 'Grid', 33, true]]) {

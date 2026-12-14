@@ -592,10 +592,10 @@ const PAST_TODAY = ['THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME'];
 // none: no reading yet, so a missing figure is a dash, not a load that never ends (SOLAR-623).
 // TODAY with no figure has no reading today yet: a dash too, not a shimmer all day (SOLAR-648).
 // The other periods are null only while their days load.
-const totalTile = (accent, figInfo) => (label, v, sub, none, info = figInfo) => {
+const totalTile = (accent, figInfo) => (label, v, sub, none, info) => {
   const [n, u] = fmtEnergyParts(v);
   const noToday = v == null && label === 'TODAY';
-  return <StatTile label={label} info={info} value={n} unit={u} accent={accent} loading={v == null && !none && !noToday}
+  return <StatTile label={label} info={info ?? figInfo} value={n} unit={u} accent={accent} loading={v == null && !none && !noToday}
     sub={none && v == null ? WAITING : noToday ? 'No readings today' : PAST_TODAY.includes(label) && histLoading() ? HIST_LOADING : sub || NBSP} />;
 };
 
@@ -1209,7 +1209,7 @@ function GridOff({ snap }) {
       <div className="trio">
         <StatTile label="GRID" value="Off" unit="" accent={CC.grid} sub="Not connected" />
         <StatTile label="INDEPENDENCE" info={OV_INFO.suff} loading={!snap} value={selfSuff} unit={pct} accent={CC.soc} sub={NBSP} />
-        <StatTile label="USED TODAY" loading={!snap} value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
+        <StatTile label="USED TODAY" info={OV_INFO.home} loading={!snap} value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
       </div>
       <Card>
         <SectionTitle>OFF-GRID</SectionTitle>
