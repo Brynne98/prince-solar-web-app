@@ -195,16 +195,6 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const cap = snap.config?.battCapacity ?? null;
   // over a day, hours and minutes stop reading as a time: "about 5 days" (SOLAR-630)
   const fmtDur = (hrs) => hrs >= 24 ? (Math.round(hrs / 24) > 1 ? 'about ' + Math.round(hrs / 24) + '\u00a0days' : 'about a day') : fmtDuration(Math.round(hrs * 60));
-  // the clock time it gets there, plant time; none past a day (SOLAR-979)
-  // past the plant's midnight it says so: "about 01:25 tomorrow"
-  const plantDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d);
-  const fmtEta = (hrs) => {
-    if (hrs >= 24) return '';
-    const d = new Date(snap.updated.getTime() + hrs * 3600000);
-    const at = fmtPlantTime(d, tz);
-    // no plant time zone: no clock, rather than "about —"
-    return at === '—' ? '' : ', about ' + at + (plantDay(d) !== plantDay(snap.updated) ? ' tomorrow' : '');
-  };
   // A silent plant's last figures aren't now: no projection from them. Today's tiles keep
   // the stored totals, as Solar's Today does; only live watts show a dash (SOLAR-348).
   const ps = plantStatus(snap);
@@ -212,9 +202,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // as on a silent plant; Today keeps today's figures (SOLAR-386).
   const cut = !!snap.loginCut;
   const silent = ps.status === 'offline' || cut;
-  // battLine: Today's battery line above the Overview cards, so the time left is on the first
-  // screen (SOLAR-979): charge, then the time to reserve or full at current use, or what it's doing
-  let battInfo = null, battLine = null;
+  let battInfo = null;
   if (!hasBatt || silent || ps.faded || ps.none) { /* nothing to estimate */ }
   else if (!cap) { battInfo = 'Add battery size to see this'; } // a link on the flow's battery node
   // The time is the server's (B2): only at 200 W or more, on a fresh reading, size and reserve set.
@@ -222,23 +210,10 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   else if (a.battToEmpty > 0) {
     const hrs = a.battToEmpty / 60;
     battInfo = `${fmtDur(hrs)} to empty`;
-    battLine = <><b>{fmtDur(hrs)}</b> to {RESERVE}% reserve at current use{fmtEta(hrs)}</>;
   } else if (a.battToFull > 0) {
     const hrs = a.battToFull / 60;
     battInfo = `${fmtDur(hrs)} to full`;
-    battLine = <>full in <b>{fmtDur(hrs)}</b>{fmtEta(hrs)}</>;
   }
-  const soc = a.battSoc;
-  const battRow = hasBatt && !ps.none && soc != null && (
-    <p className="batt-line">
-      <span>Battery <b>{Math.round(soc)}%</b></span>
-      {silent || ps.faded ? null
-        : !cap ? <> · <button type="button" className="mini-link" onClick={() => onOpenSettings('battery')}>Add battery size to see time left</button></>
-        : battLine ? <> · <span>{battLine}</span></>
-        // stopped at or under the reserve too, not only while it still discharges there
-        : a.battBelow || (a.battState !== 'charging' && soc <= RESERVE) ? <> · <span>at your {RESERVE}% reserve</span></>
-        : <> · <span>{battWord(a.battState)}</span></>}
-    </p>);
 
   // ---- power-flow fullscreen (wall-dashboard mode) ----
   // Wall mode is a class on the wrapper, with the Fullscreen API asked for on top. An iPad
@@ -442,7 +417,6 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
             options={PERIODS}
             value={period} onChange={setPeriod} />
         </div>
-        {period === 'today' && battRow}
         {strip}
         {period !== 'today' && histLoading() && <p className="overview-loading">{HIST_LOADING}: these totals grow as it comes in.</p>}
       </div>

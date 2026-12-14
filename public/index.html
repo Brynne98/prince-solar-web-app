@@ -533,8 +533,8 @@
      marks what shows today, and the first two tiles on Solar, Home and Grid are NOW and
      TODAY (SOLAR-386). */
   .page.old [data-today] :is(.chart-area, .meter, .legend-val), .page.old :is(.flow-wrap, .wiw[data-today]) :is(svg, .meter) { opacity: 0.45; }
-  .page.old :is([data-today] .mini-value, .solar-stats > :nth-child(-n+2) .stat-value, .trio .stat-value, .flow-wrap, .wiw[data-today], .batt-line),
-  .page.old :is([data-today] .mini-value, .solar-stats > :nth-child(-n+2) .stat-value, .trio .stat-value, .flow-wrap, .wiw[data-today], .batt-line) * { color: var(--muted) !important; }
+  .page.old :is([data-today] .mini-value, .solar-stats > :nth-child(-n+2) .stat-value, .trio .stat-value, .flow-wrap, .wiw[data-today]),
+  .page.old :is([data-today] .mini-value, .solar-stats > :nth-child(-n+2) .stat-value, .trio .stat-value, .flow-wrap, .wiw[data-today]) * { color: var(--muted) !important; }
 
   /* phone-only pieces, hidden wider */
   .phonebar, .sheet { display: none; }
@@ -630,10 +630,6 @@
   .stat-value .unit { font-size: var(--fs-2xl); margin-left: var(--sp-2xs); opacity: 0.85; }
   .stat-sub { font-size: var(--fs-sm); color: var(--muted); margin-top: var(--sp-md); }
   .stat-sub b { color: var(--text); font-weight: 600; }
-  /* Today's battery line above the Overview cards (SOLAR-979) */
-  .batt-line { margin: 0 0 var(--sp-md); font-size: var(--fs-sm); color: var(--muted); text-wrap: pretty; }
-  .batt-line b { color: var(--text); font-weight: 600; font-feature-settings: "tnum"; }
-  .batt-line > span:first-child b { color: var(--soc-text); }
   .meter { height: 7px; border-radius: var(--r-pill); background: rgba(var(--ink-rgb),0.07); overflow: hidden; margin-top: var(--sp-lg); position: relative; }
   /* the fill is full width and slides in from the left (SOLAR-351): a transform, so no relayout,
      and its rounded end keeps its shape at any value, which scaleX would squash */

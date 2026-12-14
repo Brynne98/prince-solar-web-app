@@ -217,8 +217,6 @@ function aggregate(st) {
     battState: st.battery ? st.battery.dir : 'unknown',
     battToEmpty: st.battery ? st.battery.toEmpty : null,
     battToFull: st.battery ? st.battery.toFull : null,
-    // discharging at or below the set reserve: no time to it (SOLAR-848)
-    battBelow: !!st.battery?.belowReserve,
     gridPower: live.grid ?? null,
     // the server's grid now (G1): true On, false Off, null not known
     gridPresent: st.grid ? { on: true, off: false }[st.grid.now] ?? null : null,
