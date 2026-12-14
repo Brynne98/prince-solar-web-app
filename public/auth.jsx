@@ -483,7 +483,7 @@ function InboxCard({ kind, email, onBack, onSignIn }) {
   };
   return (
     <AuthCard title={kind === 'reset' ? 'Check your inbox' : 'Check your email'}
-      sub={kind === 'reset' ? <>We sent a link to <b>{email}</b>. Tap it to carry on.</> : 'Open the link to continue.'} onSubmit={resend} busy={busy}>
+      sub={<>We sent a link to <b>{email}</b>. {kind === 'reset' ? 'Tap it to carry on.' : 'Open the link to continue.'}</>} onSubmit={resend} busy={busy}>
       <BotCheck hold={bot} />
       <button type="submit" className="auth-resend" disabled={busy || wait > 0} aria-busy={busy}>
         {busy ? 'Sending…' : wait > 0 ? `Resend in ${wait}s` : 'Resend email'}
