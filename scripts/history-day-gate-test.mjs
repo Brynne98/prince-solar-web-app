@@ -25,6 +25,45 @@ insert into plants.logins (id, account, user_id, brand, username, status, kind)
   select l, a, u, 'sunsynk', 'gate-' || u, 'ok', 'login' from t_ids;
 insert into plants.login_plants (login, plant, plant_name, last_seen_at) select l, p, 'Gate ' || n, now() from t_ids;
 insert into billing.seats (account, plant, chosen_at) select a, p, now() from t_ids;
+create temp table t_res (label text, pass boolean, detail text);
+-- SOLAR-1008: cron runs at :00, the worker can start calls at :20 through :40.
+-- Pick a minute with no scheduled login. Isolate these cases from the import below.
+do $$
+declare
+  t timestamptz;
+  plant_id bigint := (select p from t_ids limit 1);
+  share_id uuid;
+  owner_id uuid := gen_random_uuid();
+begin
+  select x into strict t from generate_series(date_trunc('minute', now()) + interval '2 minutes', date_trunc('minute', now()) + interval '1 day', interval '1 minute') x
+    where not exists (select 1 from public.sync_logins_due(extract(epoch from x)::bigint)) limit 1;
+  insert into history.days(plant, day, kind, why, due_at, claimed_until)
+    values (plant_id, current_date - 1, 'minutes', 'gap', t, t + interval '15 seconds');
+  insert into t_res values ('day lease expires at :15', history.work_due(t), null);
+  insert into t_res values ('take still waits for expiry', history.take(0, 1, t) = '[]'::jsonb, null);
+  delete from history.days where plant = plant_id;
+  insert into history.totals(plant, due_at, claimed_until) values (plant_id, t, t + interval '15 seconds');
+  insert into t_res values ('totals lease expires at :15', history.work_due(t), null);
+  update history.totals set due_at = t + interval '40 seconds' where plant = plant_id;
+  insert into t_res values ('totals due at :40', history.work_due(t), null);
+  update history.totals set due_at = t + interval '41 seconds' where plant = plant_id;
+  insert into t_res values ('gate ends at :40 even if cron starts late', not history.work_due(t + interval '3 seconds'), null);
+  delete from history.totals where plant = plant_id;
+
+  select id into share_id from plants.logins where kind = 'share';
+  if share_id is null then
+    share_id := gen_random_uuid();
+    insert into auth.users(id, email) values (owner_id, owner_id || '@state.test');
+    insert into plants.logins(id, user_id, brand, username, status, kind)
+      values (share_id, owner_id, 'sunsynk', 'gate-share', 'needs_reconnect', 'share');
+  else
+    update plants.logins set status = 'needs_reconnect' where id = share_id;
+  end if;
+  insert into plants.login_events(account_id, event, at) values (share_id, 'died', t + interval '12 seconds' - interval '55 minutes');
+  insert into t_res values ('share crosses 55 min at :12', private.sync_due(t), null);
+  insert into plants.login_events(account_id, event, at) values (share_id, 'died', t + interval '40 seconds' - interval '55 minutes');
+  insert into t_res values ('share retry is strictly after 55 min', not private.sync_due(t), null);
+end $$;
 create temp table t_imp as select history.start(p, a, 'switch') as imp from t_ids;
 -- day steps only at first: the kWh totals steps come back below
 delete from history.totals where plant in (select p from t_ids);
@@ -32,7 +71,7 @@ delete from history.totals where plant in (select p from t_ids);
 update history.days set claimed_until = null where status = 'queued' and plant not in (select p from t_ids);
 update history.days set taken_at = null where plant not in (select p from t_ids);
 
-create temp table t_res (label text, pass boolean, detail text);
+
 create function pg_temp.days(w jsonb) returns int language sql as $f$
   select count(*)::int from jsonb_array_elements(w) x where x->>'step' = 'day'
 $f$;

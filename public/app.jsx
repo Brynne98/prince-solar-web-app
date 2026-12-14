@@ -1739,16 +1739,17 @@ function App({ links }) {
   // Readings starting or stopping can mean a login came back or died: read the logins
   // again at once, so the sidebar's "Reconnect a login" turns with the header instead of
   // on the next minute's read (SOLAR-389).
-  const readingLive = !!rawSnap && plantStatus(rawSnap).status === 'live';
+  const hasSnapshot = !!rawSnap;
+  const readingLive = hasSnapshot && plantStatus(rawSnap).status === 'live';
   // a refusal while the readings are fresh leaves Live as it is: the reason turns too (SOLAR-736)
   // SOLAR-1008: LinkGate just loaded api_logins; only re-read when live/cut state turns after the
   // first snapshot arrives (or immediately if the first snapshot already reports a cut).
   const hadSnap = useRef(false);
   useEffect(() => {
-    if (!rawSnap) return;
+    if (!hasSnapshot) return;
     if (!hadSnap.current) { hadSnap.current = true; if (!loginCut) return; }
     links.refresh();
-  }, [readingLive, loginCut]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hasSnapshot, readingLive, loginCut]); // eslint-disable-line react-hooks/exhaustive-deps
   const [flashSection, setFlashSection] = useState(null); // a Settings section to flash once on arrival
   // The account's state: the notices on Live and in the bell come from it (SOLAR-641).
   const acct = useAccount();
@@ -1884,16 +1885,24 @@ function App({ links }) {
   const syncDaysRef = useRef(null);
   useEffect(() => {
     if (!snap) return;
-    // SOLAR-1008: emptyText only needs day counts < 3 or during an active import; established
-    // plants already carry >= 3 days in api_overview's figures.days so skip api_plant_days.
-    const fDays = periodFigs(snap).days;
-    const sync = snap.sync ?? null;
-    if (Array.isArray(fDays) && fDays.length >= 3 && !sync?.fetching) {
-      plantNow.days = fDays.length;
-    } else if (plantNow.days == null || (sync && syncDaysRef.current != null && sync.days !== syncDaysRef.current)) {
-      fetchPlantDays().then(d => { plantNow.days = d; }).catch(() => {});
+    // figures.days ends with today, even when today is only a placeholder.
+    // Three finished days suffice for emptyText outside an import. Otherwise
+    // only api_plant_days knows how many days have covered readings.
+    const days = periodFigs(snap).days;
+    const fetching = !!snap.sync?.fetching;
+    const previous = syncDaysRef.current;
+    const established = !fetching && days?.length >= 4;
+    const next = { established, fetching, days: snap.sync?.days };
+    if (established) {
+      syncDaysRef.current = next;
+      plantNow.days = days.length - 1;
+    } else if (!previous || previous.established || previous.fetching !== fetching || previous.days !== next.days) {
+      syncDaysRef.current = next;
+      plantNow.days = null;
+      fetchPlantDays().then(d => {
+        if (syncDaysRef.current === next) plantNow.days = d;
+      }).catch(() => { if (syncDaysRef.current === next) syncDaysRef.current = null; });
     }
-    if (sync) syncDaysRef.current = sync.days;
   }, [snap]);
   // A config save can change which plant is shown (a removed login); the data follows it.
   // A reconnected login also clears the banner, so the gate's list is read again.

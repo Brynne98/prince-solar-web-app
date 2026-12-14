@@ -80,14 +80,14 @@ export function niceScale(min, max, targetTicks) {
 // SOLAR-1008: cache --dur-slow instead of calling getComputedStyle() on every hover frame;
 // reset if prefers-reduced-motion flips at runtime.
 let cachedGlideMs = null;
-let glideWatchInit = false;
+let glideMedia = null;
 const glideMs = () => {
   if (typeof getComputedStyle !== 'function') return 0;
-  if (!glideWatchInit && typeof matchMedia === 'function') {
-    glideWatchInit = true;
-    const mq = matchMedia('(prefers-reduced-motion: reduce)');
-    mq.addEventListener?.('change', () => { cachedGlideMs = null; });
+  if (!glideMedia && typeof matchMedia === 'function') {
+    glideMedia = matchMedia('(prefers-reduced-motion: reduce)');
+    glideMedia.addEventListener?.('change', () => { cachedGlideMs = null; });
   }
+  if (glideMedia?.matches) return 0;
   if (cachedGlideMs == null) {
     cachedGlideMs = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-slow')) || 0;
   }
@@ -103,13 +103,25 @@ export function useGlide(target, key) {
     if (was.current !== key || !dur) { was.current = key; now.current = target; setShown(target); return; }
     if (target.every((v, i) => v === from[i])) return;
     const t0 = performance.now();
+    const stop = () => {
+      cancelAnimationFrame(raf);
+      glideMedia?.removeEventListener?.('change', reduce);
+    };
+    const reduce = (event) => {
+      if (!event.matches) return;
+      stop();
+      now.current = target;
+      setShown(target);
+    };
     let raf = requestAnimationFrame(function step(t) {
       const k = Math.max(0, Math.min(1, (t - t0) / dur)), e = 1 - (1 - k) ** 3;
       now.current = from.map((v, i) => v + (target[i] - v) * e);
       setShown(now.current);
       if (k < 1) raf = requestAnimationFrame(step);
+      else glideMedia?.removeEventListener?.('change', reduce);
     });
-    return () => cancelAnimationFrame(raf);
+    glideMedia?.addEventListener?.('change', reduce);
+    return stop;
   }, [key, ...target]);
   return was.current !== key || still ? target : shown;
 }

@@ -42,10 +42,10 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
     // a sending plant's today before its first reading, and what it reads from midnight: the server's 0 (SOLAR-799)
     const wait = { pv: 0, load: 0, imp: 0, exp: 0, chg: null, dischg: null, saved: 0, independence: 100, flows: null, trend: null, waiting: true };
     const today = newDay ? (read >= at ? { pv: 0, load: 0.1, imp: 0, exp: 0, chg: 0, dischg: 0, saved: 0, independence: 100 } : wait) : { pv: 30, load: 15, imp: 1, exp: 0, chg: 2, dischg: 2, saved: 9, independence: 90 };
-    return { generatedAt: new RealDate(t).toISOString(), lastTs: read / 1000, plant: { id: 900001, name: 'Test' }, config: { currency: 'ZAR', timezone: tz }, sync: null,
-      state: { at: built / 1000, day: newDay ? after : before, dayStart: (newDay ? at : at - DAY) / 1000, nextMidnight: (newDay ? at + DAY : at) / 1000, tz, status: 'live', total: 1, notReporting: 0,
+    return { generatedAt: new RealDate(t).toISOString(), lastTs: read / 1000, plant: { id: 900001, name: 'Test' }, config: { currency: 'ZAR', timezone: tz }, sync: net.sync || null,
+      state: { at: built / 1000, day: newDay ? after : before, dayStart: (newDay ? at : at - DAY) / 1000, nextMidnight: (newDay ? at + DAY : at) / 1000, tz, status: net.status || 'live', total: 1, notReporting: 0,
         live: {}, grid: { now: 'on', kind: 'grid' }, gaps: newDay ? [] : [{ from: (at - 4 * 3600000) / 1000, to: (at - 3 * 3600000) / 1000, state: 'lost' }],
-        figures: { days: [], today, turn: wait }, lastTs: read / 1000 } };
+        figures: { days: net.days || [], today, turn: wait }, lastTs: read / 1000 } };
   };
   const series = () => {
     const day = ymd(t), k = day === before ? 288 : t >= at + firstRead ? Math.floor((t - at) / (5 * MIN)) + 2 : 0;
@@ -57,7 +57,7 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
       const go = () => { const b = env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
           : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offRuns: gridRuns, offMinutes: 25, asOf: t / 1000 } : { buckets: [], offRuns: [], offMinutes: 0, asOf: t / 1000 })
           : fn === 'api_me' ? { plants: [{ id: 900001, config: { currency: 'ZAR', timezone: tz } }], prefs: {} }
-          : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
+          : fn === 'api_plant_days' ? { days: 2 } : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };
       if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, env.net.wait);
     }) };
@@ -446,6 +446,55 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   await d.advance(600);
   eq('a tick during the hold: it still ends on time', [ui.asked(), Date.now() - ui.draw() < MIN], [true, true]);
   d.net.wait = 40; ui.unmount(); globalThis.setInterval = si;
+}
+// SOLAR-1008: the first answer may be quiet. Counts on overview include a placeholder for today.
+{
+  const d = await device({ midnight: JHB, quiet: true });
+  let refreshes = 0;
+  const ui = mount(d.app.App, () => ({ links: { accounts: [{ status: 'ok', plants: [{ plant_id: 900001 }] }], refresh() { refreshes++; } } }));
+  const days = () => d.asks.filter(name => name === 'api_plant_days').length;
+  ui.draw();
+  d.net.status = 'offline';
+  d.net.days = [['2026-11-30'], ['2026-12-01'], ['2026-12-02']];
+  d.net.sync = { fetching: false, days: 2 };
+  const update = async () => { d.store.request('first'); await d.advance(500); ui.draw(); await d.advance(100); };
+  await update();
+  eq('quiet first answer skips redundant login refresh', refreshes, 0);
+  eq('two logged days plus today still asks for the real count', [days(), d.app.plantNow.days], [1, 2]);
+  d.net.status = 'live';
+  d.net.days = [['2026-11-29'], ...d.net.days];
+  await update();
+  eq('first recovery refreshes logins once', refreshes, 1);
+  eq('three finished days need no extra request', days(), 1);
+  d.net.sync = { fetching: true, days: 2 };
+  await update();
+  eq('import starts at the same day count: request authoritative count', [days(), d.app.plantNow.days], [2, 2]);
+  await update();
+  eq('unchanged import and live status stay quiet', [days(), refreshes], [2, 1]);
+  ui.unmount();
+}
+// A running animation must snap on the media change without waiting for another reading.
+{
+  const { app } = await device({ midnight: JHB });
+  const old = [globalThis.matchMedia, globalThis.getComputedStyle, globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame];
+  const listeners = new Set(), frames = new Set();
+  const media = { matches: false, addEventListener: (_, f) => listeners.add(f), removeEventListener: (_, f) => listeners.delete(f) };
+  globalThis.matchMedia = () => media;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => media.matches ? '0ms' : '300ms' });
+  globalThis.requestAnimationFrame = f => { frames.add(f); return f; };
+  globalThis.cancelAnimationFrame = f => frames.delete(f);
+  let target = [1];
+  const ui = mount(() => app.useGlide(target, 'day'), () => ({}));
+  ui.draw(); target = [9]; ui.draw(); ui.asked();
+  eq('glide started', frames.size, 1);
+  media.matches = true;
+  for (const f of [...listeners]) f(media);
+  eq('reduce motion cancels the active frame and requests a snap', [frames.size, ui.asked(), ui.draw()], [0, true, [9]]);
+  media.matches = false;
+  for (const f of [...listeners]) f(media);
+  eq('motion restored without reverting to a stale value', ui.draw(), [9]);
+  ui.unmount();
+  [globalThis.matchMedia, globalThis.getComputedStyle, globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = old;
 }
 globalThis.Date = RealDate; globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClear;
 await closeApp();

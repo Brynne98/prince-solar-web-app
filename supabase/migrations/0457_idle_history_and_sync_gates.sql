@@ -1,13 +1,13 @@
 -- SOLAR-1008: work-gate idle history scheduling and plant-sync cron calls.
 -- 1. history.work_due(p_at): O(1) index check for any due unclaimed history.days / history.totals
---    (within 5 s startup margin) or any open history.imports (so history.tidy still runs).
+--    (through the :40 side-job cutoff) or any open history.imports (so history.tidy still runs).
 -- 2. history.shards(p_at): returns 0 rows on idle minutes without scanning billing.reading_routes;
 --    returns the exact same (shard, shards) set when work is due.
 -- 3. history.take(p_shard, p_shards, p_at): runs history.tidy on shard 0 as before, then returns
 --    '[]' early (stamping the history heartbeat on shard 0) when no day or totals step is due,
 --    avoiding temp-table creation, advisory locks, and full reading_routes scans.
 -- 4. private.sync_due(p_at): true only when public.sync_logins_due() has a login due this minute
---    or public.share_retry_due() is due, gating plant-sync cron calls to plant-jobs.
+--    or a share retry becomes due by :40, gating plant-sync cron calls to plant-jobs.
 -- 5. private.schedule_jobs(): gates plant-sync on private.sync_due() and stamps the history
 --    heartbeat on idle minutes (when private.jobs_on()) so billing.alerts never fires job_quiet.
 begin;
@@ -18,18 +18,18 @@ CREATE OR REPLACE FUNCTION history.work_due(p_at timestamp with time zone DEFAUL
  STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-  -- SOLAR-1008: whether History has any work due within the 5 s startup margin (or an open import
+  -- SOLAR-1008: whether History has any work due by the side-job cutoff at :40 (or an open import
   -- that history.tidy may need to close). Uses days_due, totals_pkey, and imports_one_open indexes.
   select exists (
     select 1 from history.days d
      where d.status = 'queued'
-       and d.due_at <= p_at + interval '5 seconds'
-       and (d.claimed_until is null or d.claimed_until <= p_at + interval '5 seconds')
+       and d.due_at <= date_trunc('minute', p_at) + interval '40 seconds'
+       and (d.claimed_until is null or d.claimed_until <= date_trunc('minute', p_at) + interval '40 seconds')
   )
   or exists (
     select 1 from history.totals t
-     where t.due_at <= p_at + interval '5 seconds'
-       and (t.claimed_until is null or t.claimed_until <= p_at + interval '5 seconds')
+     where t.due_at <= date_trunc('minute', p_at) + interval '40 seconds'
+       and (t.claimed_until is null or t.claimed_until <= date_trunc('minute', p_at) + interval '40 seconds')
   )
   or exists (
     select 1 from history.imports i
@@ -254,6 +254,29 @@ begin
   return out;
 end $function$;
 
+CREATE OR REPLACE FUNCTION plants.share_retry_at(p_at timestamp with time zone)
+ RETURNS uuid
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select a.id from plants.logins a
+   where a.kind = 'share' and a.status = 'needs_reconnect'
+     and coalesce((select max(e.at) from plants.login_events e
+                    where e.account_id = a.id and e.event = 'died'), '-infinity') < p_at - interval '55 minutes'
+$function$;
+
+REVOKE ALL ON FUNCTION plants.share_retry_at(timestamp with time zone) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.share_retry_due()
+ RETURNS uuid
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select plants.share_retry_at(now())
+$function$;
+
 CREATE OR REPLACE FUNCTION private.sync_due(p_at timestamp with time zone DEFAULT now())
  RETURNS boolean
  LANGUAGE sql
@@ -265,7 +288,9 @@ AS $function$
   select exists (
     select 1 from public.sync_logins_due(extract(epoch from date_trunc('minute', p_at))::bigint)
   )
-  or public.share_retry_due() is not null;
+  -- A retry may cross 55 minutes between cron and the side-job window. The
+  -- worker calls share_retry_due() again at execution, never retrying early.
+  or plants.share_retry_at(date_trunc('minute', p_at) + interval '40 seconds') is not null;
 $function$;
 
 REVOKE ALL ON FUNCTION private.sync_due(timestamp with time zone) FROM PUBLIC, anon, authenticated, service_role;
