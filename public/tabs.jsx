@@ -2664,7 +2664,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
       </div>}>
       {!unread && mode === 'add' && (
         // A form over the page (SOLAR-286). Cancel re-reads too: a login with no plant yet is saved but not listed.
-        <LinkDialog title="Add plant"
+        <LinkDialog title="Connect your solar system" note="SunSynk calls your solar system a plant."
           onLinked={changed} onCancel={() => { setMode(null); refresh(); }} />
       )}
       {unread ? (

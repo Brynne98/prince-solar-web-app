@@ -1588,8 +1588,8 @@ function Setup({ links, acct }) {
     // One card, the same words on every page (SOLAR-97).
     <div className="setup-empty-box">
       <Icon id="plug" />
-      <h2>{gift ? gift.title : 'Add your plant'}</h2>
-      <p>{gift ? gift.sub : 'Your solar, battery, grid and home show here once it’s added.'}</p>
+      <h2>{gift ? gift.title : 'Connect your solar system'}</h2>
+      <p>{gift ? gift.sub : 'SunSynk calls your solar system a plant. Your solar, battery, grid and home show here once it’s added.'}</p>
       {connectBtn('')}
     </div>
   );
@@ -1609,7 +1609,7 @@ function Setup({ links, acct }) {
       {isSettings(tab) ? <pages.SettingsArea page={tab} onPage={(p, section) => { if (section) setFlash(section); go(p); }} me={me} links={links} onPlantConfigSaved={linked}
                                               flash={flash} onFlashed={() => setFlash(null)} /> : stage}
       {adding && (
-        <LinkDialog title="Add plant" onLinked={addedFromHead} onCancel={() => setAdding(false)} />
+        <LinkDialog title="Connect your solar system" note="SunSynk calls your solar system a plant." onLinked={addedFromHead} onCancel={() => setAdding(false)} />
       )}
       {autoPlans && !isSettings(tab) && pages.PlansDialog && <pages.PlansDialog acct={acct} onClose={() => setAutoPlans(false)} />}
     </Frame>

@@ -985,16 +985,17 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
   return (
     <form className={compact ? 'conn-form link-form' : 'link-form link-card'} onSubmit={submit} noValidate aria-busy={busy}>
       {pick && <ChooseDialog acct={pick.acct} prefill={pick.prefill} from="link" onDone={pick.done} />}
-      {!compact && <h2 className="sset-title">{noPlants ? 'Connected, but no plant yet' : relink ? 'Reconnect SunSynk' : 'Add your plant'}</h2>}
+      {!compact && <h2 className="sset-title">{noPlants ? 'Connected, but no plant yet' : relink ? 'Reconnect SunSynk' : 'Connect your solar system'}</h2>}
+      {!compact && !relink && !noPlants && <p className="sset-note">SunSynk calls your solar system a plant.</p>}{/* reuse-check: allow: owner-approved wording (SOLAR-997) */}
       {!relink && !noPlants && (
         <Segmented block label="How to add it" className="link-mode" value={mode}
           onChange={(m) => { setMode(m); setBad({}); setTaken(null); window.track('link_mode_picked', { mode: m }); }}
           options={[{ value: 'login', label: 'SunSynk login' }, { value: 'share', label: 'Share plant' }]} />
       )}
       {share ? (<>
-        <p className="sset-note">No password needed. In the SunSynk Connect app, share your plant with <b>{SHARE_TO}</b> as Visitor.</p>
+        <p className="sset-note">No password needed. In SunSynk Connect, share your plant with <b>{SHARE_TO}</b> as a Visitor.</p>
         <div className="field link-last">
-          <FieldLabel id="ss-ref" label="Plant ID or inverter serial" error={bad['ss-ref']} />
+          <FieldLabel id="ss-ref" label="Plant ID or inverter serial number" error={bad['ss-ref']} />
           <input id="ss-ref" className="input" type="text" inputMode="text" autoComplete="off" placeholder="123456" value={ref}
                  onChange={(e) => { setRef(e.target.value); edited('ss-ref'); setTaken(null); }} {...invalid('ss-ref')} />
         </div>
@@ -1015,7 +1016,7 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
         {/* changing: a new SunSynk password for a login that still works, so nothing stopped */}
         {!changing && <p className="sset-note">{relink
           ? 'SunSynk disconnected. Your history is safe.'
-          : 'Use the login from the SunSynk Connect app.'}</p>}
+          : 'Use your SunSynk Connect login. We never store your password.'}</p>}
         {/* In Account the two fields share one line, as they did before (SOLAR-97); a phone
             stacks them. On the Connect card they stack. */}
         <div className={compact ? 'field-row' : undefined}>
@@ -1031,6 +1032,7 @@ function LinkForm({ relink, changing, onLinked, compact, onCancel, initialUserna
         </div>
         {!compact && <div className="field-note link-note">Disconnect any time in Plants.</div>}
       </>)}
+      {!relink && !noPlants && <div className="field-note link-note">We only read your solar data. We never change your inverter settings.</div>}
       <div className="conn-form-actions link-actions">
         {noPlants
           ? <button type="button" className="ghost-btn" disabled={busy} onClick={() => { setNoPlants(false); setPassword(''); }}>Use a different login</button>

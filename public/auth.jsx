@@ -338,13 +338,13 @@ function BotCheck({ hold }) {
 }
 
 /** The product's mark, shared by every gate screen. */
-function AuthBrand() {
+function AuthBrand({ tag = 'Every day of your solar, in one place.' }) {
   return (
     <div className="auth-brand">
       <span className="sun" />
       <div>
         <div className="auth-brand-name">Prince Solar Hub</div>
-        <div className="auth-brand-tag">Every day of your solar, in one place.</div>
+        <div className="auth-brand-tag">{tag}</div>
       </div>
     </div>
   );
@@ -354,10 +354,10 @@ function AuthBrand() {
  *  matters: inside a form a bare <button> submits, so revealing would sign in half-typed.
  *  `aria` is the input's invalid and describedby. */
 /** The signed-out card: a form under the brand, with its title and a line under it (sub). */
-function AuthCard({ title, sub, onSubmit, busy, noValidate, children }) {
+function AuthCard({ title, sub, tag, onSubmit, busy, noValidate, children }) {
   return (
     <form className="login-card" onSubmit={onSubmit} noValidate={noValidate} aria-busy={!!busy}>
-      <AuthBrand />
+      <AuthBrand tag={tag} />
       <div className="login-title">{title}</div>
       {sub && <div className="login-sub">{sub}</div>}
       {children}
@@ -669,7 +669,7 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
 
   return (
     <div className="login-wrap">
-      <AuthCard title={copy.h} sub={copy.p} onSubmit={submit} noValidate busy={busy}>
+      <AuthCard title={copy.h} sub={copy.p} tag={mode === 'signup' ? 'Create your account, then connect your SunSynk system.' : undefined} onSubmit={submit} noValidate busy={busy}>{/* reuse-check: allow: owner-approved wording (SOLAR-997) */}
         {/* Google first on sign-in and sign-up (SOLAR-118): one tap, and no confirmation
             email to wait for. */}
         {link && (mode === 'signup' || mode === 'signin') && <PlanGift link={link} />}
