@@ -309,7 +309,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
   else if (hasBatt && agg.battPower > 5 && !charging && gridImport < 50) narrative = agg.pvNow > 50
     ? <><b style={{ color: T.pv }}>Solar</b> and your <b style={{ color: T.batt }}>battery</b> are powering the home.</>
     : <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
-  else if (gridImport > 50) narrative = <>The <b style={{ color: T.grid }}>grid</b> is powering the home.</>;
+  else if (gridImport > 50) narrative = <>Using power from the <b style={{ color: T.grid }}>grid</b>.</>;
   else if (!hasGrid && agg.pvNow < 50) narrative = <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
   else if (!hasBatt) narrative = <><b style={{ color: T.pv }}>Solar</b> covers what it can; the grid covers the rest.</>;
   else narrative = null;

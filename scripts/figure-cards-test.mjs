@@ -91,8 +91,8 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   for (const [T, name, wk] of [[SolarTab, 'Solar', '101.7kWh'], [HomeTab, 'Home', '52.5kWh'], [GridTab, 'Grid', '8.6kWh']]) {
     const t = tiles(T, turned());
     eq(name + ': TODAY 0.0, the rest last night\'s, LIFETIME with its (?)', [t.TODAY, t['THIS WEEK'], t['THIS MONTH'], t['THIS YEAR'], t.LIFETIME],
-      ['0.0kWh', wk, wk, wk, wk + ' info']);
-    eq(name + ': a quiet plant has no readings today', tiles(T, turned({ status: 'offline' })).TODAY, '— none');
+      ['0.0kWh info', wk + ' info', wk + ' info', wk + ' info', wk + ' info']);
+    eq(name + ': a quiet plant has no readings today', tiles(T, turned({ status: 'offline' })).TODAY, '— none info');
   }
   eq('Grid off: used today 0.0', tiles(GridTab, turned({ grid: false }))['USED TODAY'], '0.0 kWh');
   // THIS YEAR carries the server's year trend for its own figure, as THIS MONTH does; Home and
@@ -216,7 +216,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   }
   // no grid: today's import is 0 and its independence the server's (SOLAR-799)
   const off = snapOf({ grid: false, today: { ...day, imp: 0, independence: 100 } });
-  eq('Grid off: independence the server\'s', tiles(GridTab, off).INDEPENDENCE, '100.0%');
+  eq('Grid off: independence the server\'s', tiles(GridTab, off).INDEPENDENCE, '100.0% info');
   eq('... no Imported card', 'Imported' in cards(off), false);
   // a week that imported, grid switched off now: still no Imported card (SOLAR-909)
   eq('... nor on a week that imported', 'Imported' in cards(off, 'week'), false);

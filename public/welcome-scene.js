@@ -415,7 +415,7 @@ const card=c=>`<div class="ib-card"><div class="ib-l">${c.l}</div><div class="ib
 const MAIL=[
  {k:'week',dot:C.solar,time:exDM(exDay(2026,9,26)),at:exWDM(exDay(2026,9,26))+', 07:00',subject:'Weekly solar report for Example plant: '+exRange(exDay(2026,9,19),exDay(2026,9,25)),preview:'Made 341 kWh, est. saved R1,027',
   title:exRange(exDay(2026,9,19),exDay(2026,9,25)),sub:'Example plant',
-  stats:[{l:'Made',v:'341',u:'kWh',tone:'solar',delta:d(6,'last week',true)},{l:'Home',v:'367',u:'kWh',tone:'home',delta:d(-3,'last week',true)},{l:'Imported',v:'70.0',u:'kWh',tone:'grid',delta:d(-12,'last week',true)},{l:'Independence',v:'81.0',u:'%',tone:'cyan',delta:d(4,'last week',true)},{l:'Est. saved',v:'R1,027',delta:d(5,'last week',true)}],
+  stats:[{l:'Made',v:'341',u:'kWh',tone:'solar',delta:d(6,'last week',true)},{l:'Home',v:'367',u:'kWh',tone:'home',delta:d(-3,'last week',true)},{l:'Imported',v:'70.0',u:'kWh',tone:'grid',delta:d(-12,'last week',true)},{l:'Independence',v:'81.0',u:'%',tone:'cyan',delta:d(4,'last week',true)},{l:'Saved',v:'R1,027',delta:d(5,'last week',true)}],
   bars:{title:'Solar each day',side:'Average 48.7 kWh a day',labels:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],vals:[46.2,51.3,38.4,49.8,48.1,55.6,51.6]},
   facts:[{l:'Best day',v:'55.6',u:'kWh',tone:'solar',sub:exWDM(exDay(2026,9,24))},{l:'Busiest day',v:'58.9',u:'kWh',tone:'home',sub:exWDM(exDay(2026,9,25))}],
   btn:'Open Live'},

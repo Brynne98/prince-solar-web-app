@@ -592,7 +592,7 @@ const PAST_TODAY = ['THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME'];
 // none: no reading yet, so a missing figure is a dash, not a load that never ends (SOLAR-623).
 // TODAY with no figure has no reading today yet: a dash too, not a shimmer all day (SOLAR-648).
 // The other periods are null only while their days load.
-const totalTile = (accent) => (label, v, sub, none, info) => {
+const totalTile = (accent, figInfo) => (label, v, sub, none, info = figInfo) => {
   const [n, u] = fmtEnergyParts(v);
   const noToday = v == null && label === 'TODAY';
   return <StatTile label={label} info={info} value={n} unit={u} accent={accent} loading={v == null && !none && !noToday}
@@ -994,7 +994,7 @@ function EnergySkeleton({ tab, shape = shapeOf(null) }) {
       {grid && <TileSwitchRow />}
       <div className="solar-stats">
         {[word + ' NOW', 'TODAY', 'THIS WEEK', 'THIS MONTH', 'THIS YEAR', 'LIFETIME']
-          .map(l => <StatTile key={l} label={l} loading sub={NBSP} />)}
+          .map(l => <StatTile key={l} label={l} loading sub={NBSP} info={l.endsWith(' NOW') ? undefined : OV_INFO[tab === 'solar' ? 'made' : tab === 'home' ? 'home' : 'imp']} />)}
       </div>
       {/* the day card's id, so its title row is styled as the loaded one's; the peak's blank line
           on all three, as the loaded title always holds one (SOLAR-919) */}
@@ -1034,7 +1034,7 @@ function SolarTab({ snap, today, refreshKey }) {
   const tot = periodFig(pf, 'pv');
   // Every tile keeps its second line, empty or not: the trends and the since-date land after
   // the totals, and a row whose tiles had none yet was 29px short until they did.
-  const tile = totalTile(CC.pv);
+  const tile = totalTile(CC.pv, OV_INFO.made);
   const trend = (k, word) => periodTrend(pf, k, 'pv', word);
   const [nowN, nowU] = fmtPowerParts(a.pvNow);
 
@@ -1129,7 +1129,7 @@ function HomeTab({ snap, today, refreshKey }) {
   const [earliest, setEarliest] = React.useState(null);
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
   const tot = periodFig(pf, 'load');
-  const tile = totalTile(CC.load);
+  const tile = totalTile(CC.load, OV_INFO.home);
   // less used is better, as on Grid
   const trend = (k, word) => periodTrend(pf, k, 'load', word, true);
   const [nowN, nowU] = fmtPowerParts(a.loadNow);
@@ -1208,7 +1208,7 @@ function GridOff({ snap }) {
     <div className="stack">
       <div className="trio">
         <StatTile label="GRID" value="Off" unit="" accent={CC.grid} sub="Not connected" />
-        <StatTile label="INDEPENDENCE" loading={!snap} value={selfSuff} unit={pct} accent={CC.soc} sub={NBSP} />
+        <StatTile label="INDEPENDENCE" info={OV_INFO.suff} loading={!snap} value={selfSuff} unit={pct} accent={CC.soc} sub={NBSP} />
         <StatTile label="USED TODAY" loading={!snap} value={fmtEnergyParts(used)[0]} unit={' ' + fmtEnergyParts(used)[1]} accent={CC.load} sub={NBSP} />
       </div>
       <Card>
@@ -1239,7 +1239,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // tiles to what was sent out and its trend. Earned stays on the Overview only (Brynne)
   const [shown, setTileView] = React.useState('imp');
   const tot = periodFig(pf, shown);
-  const tile = totalTile(CC.grid);
+  const tile = totalTile(CC.grid, OV_INFO[shown]);
   const trend = (k, word) => periodTrend(pf, k, shown, word, shown === 'imp');
   // no sign: the line under it says which way; any power out is exporting, as Live's Grid box
   // says (no deadband, SOLAR-628; SOLAR-791)
