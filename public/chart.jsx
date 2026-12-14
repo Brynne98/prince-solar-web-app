@@ -269,8 +269,8 @@ function xTicksFor(mobile) {
   return ticks;
 }
 /** Pointer → bucket index on the day axis, held to 0..lastIdx (the last bucket with data). */
-const idxFromPointer = (clientX, el, m, innerW, lastIdx, left) => {
-  const mx = clientX - (left ?? el.getBoundingClientRect().left);
+const idxFromPointer = (clientX, el, m, innerW, lastIdx) => {
+  const mx = clientX - el.getBoundingClientRect().left;
   return Math.max(0, Math.min(lastIdx, Math.round(((mx - m.l) / innerW) * DAY_LAST)));
 };
 /** Runs of 30 min or more with no reading, as [from, to] buckets: the last reading before
@@ -499,13 +499,10 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
   const fVal = fInv ? valAt(fInv, fKey[1]) : null;
   const fColor = kind === 'output' ? 'var(--muted)' : C.grid;
 
-  const svgLeftRef = React.useRef(null);
-  React.useEffect(() => { svgLeftRef.current = null; }, [width]);
   // the pointer reaches an off run past the last reading too (today's grid minutes run ahead of the
   // inverters' history, which comes every 6 hours); elsewhere past it, the last reading (SOLAR-822)
   const pointAt = (clientX, el) => {
-    if (svgLeftRef.current == null) svgLeftRef.current = el.getBoundingClientRect().left;
-    const i = idxFromPointer(clientX, el, m, innerW, DAY_LAST, svgLeftRef.current);
+    const i = idxFromPointer(clientX, el, m, innerW, DAY_LAST);
     return i <= lastIdx || outages.some(([a, b]) => i >= a && i <= b) ? i : lastIdx;
   };
   const onMove = e => setHover(pointAt(e.clientX, e.currentTarget));
@@ -639,9 +636,8 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
     <ChartShell today={isToday} bar={bar} chips={chips} plotRef={ref} height={h} loading={invs == null} empty={emptyMsg}
       plot={nInv > 0 && (
           <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
-            onMouseEnter={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; }}
-            onMouseMove={onMove} onMouseLeave={() => { svgLeftRef.current = null; setHover(null); }}
-            onTouchStart={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; if (e.touches[0]) setHover(pointAt(e.touches[0].clientX, e.currentTarget)); }}
+            onMouseMove={onMove} onMouseLeave={() => { setHover(null); }}
+            onTouchStart={e => { if (e.touches[0]) setHover(pointAt(e.touches[0].clientX, e.currentTarget)); }}
             onTouchMove={e => e.touches[0] && setHover(pointAt(e.touches[0].clientX, e.currentTarget))}>
             {staticPlot}
             {hp != null && <line x1={x(hp)} x2={x(hp)} y1={m.t - 8} y2={m.t + innerH} stroke="rgba(var(--ink-rgb),0.25)" />}
@@ -748,8 +744,6 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
 
   const held = isToday ? heldGaps(todayStr) : [];
   const heldKey = held.map(h => h.join(':')).join(',');
-  const svgLeftRef = React.useRef(null);
-  React.useEffect(() => { svgLeftRef.current = null; }, [width]);
 
   // SOLAR-1008: memoize static axes, gap shading, and all 5 SVG series paths so mouse/touch
   // scrubbing only updates the lightweight crosshair/dots/band overlay instead of rebuilding
@@ -825,23 +819,21 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     const hp = hover != null ? pts[hover] : null;
     const idxFromX = (clientX, el) => {
       if (lastIdx < 0) return null;
-      if (svgLeftRef.current == null) svgLeftRef.current = el.getBoundingClientRect().left;
-      return idxFromPointer(clientX, el, m, innerW, lastIdx, svgLeftRef.current);
+      return idxFromPointer(clientX, el, m, innerW, lastIdx);
     };
     // drag-to-range is a mouse interaction; on touch layouts the synthetic mouse
     // events from taps would pop the range panel over the plot, so skip it
-    const onDown = e => { if (lastIdx < 0) return; svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; if (mobile) { setHover(idxFromX(e.clientX, e.currentTarget)); return; } const i = idxFromX(e.clientX, e.currentTarget); dragRef.current = { i0: i, i1: i }; setSel(null); setHover(null); setDrag({ i0: i, i1: i }); };
+    const onDown = e => { if (lastIdx < 0) return; if (mobile) { setHover(idxFromX(e.clientX, e.currentTarget)); return; } const i = idxFromX(e.clientX, e.currentTarget); dragRef.current = { i0: i, i1: i }; setSel(null); setHover(null); setDrag({ i0: i, i1: i }); };
     const onMove = e => { const i = idxFromX(e.clientX, e.currentTarget); if (dragRef.current) { if (i !== dragRef.current.i1) { dragRef.current = { i0: dragRef.current.i0, i1: i }; setDrag({ i0: dragRef.current.i0, i1: i }); } } else setHover(i); };
     const onUp = () => { const d = dragRef.current; if (d) { dragRef.current = null; const a = Math.min(d.i0, d.i1), b = Math.max(d.i0, d.i1); setDrag(null); setSel(b - a >= 1 ? [a, b] : null); } };
     const band = drag ? [Math.min(drag.i0, drag.i1), Math.max(drag.i0, drag.i1)] : sel;
     return (
       <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
-        onMouseEnter={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; }}
         onMouseDown={onDown}
         onMouseUp={onUp}
-        onMouseLeave={() => { svgLeftRef.current = null; setHover(null); onUp(); }}
+        onMouseLeave={() => { setHover(null); onUp(); }}
         onMouseMove={onMove}
-        onTouchStart={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; if (e.touches[0]) setHover(idxFromX(e.touches[0].clientX, e.currentTarget)); }}
+        onTouchStart={e => { if (e.touches[0]) setHover(idxFromX(e.touches[0].clientX, e.currentTarget)); }}
         onTouchMove={e => e.touches[0] && setHover(idxFromX(e.touches[0].clientX, e.currentTarget))}>
         {staticPlot}
 

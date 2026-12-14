@@ -79,12 +79,7 @@ async function getJSON(url, early, signal) {
   const stale = () => Object.assign(new Error('plant changed'), { stale: true });
   try {
     const call = early || sb.rpc(fn, { ...params, p_plant: window.CURRENT_PLANT });
-    // An intentional coverage cancellation isn't an auth failure.
-    const result = signal ? call.abortSignal(signal).then(r => {
-      if (signal.aborted) throw signal.reason;
-      return r;
-    }) : call;
-    const data = await must(result, {}, 'RPC ' + fn + ' failed');
+    const data = await must(call, {}, 'RPC ' + fn + ' failed', signal);
     if (turn !== plantTurn) throw stale();
     return data;
   } catch (e) { throw turn !== plantTurn ? stale() : e; }
@@ -95,9 +90,11 @@ export const isStale = (e) => !!e?.stale;
 // A server or database error also goes to PostHog with the RPC or table name and code,
 // since many callers fall back to empty data without a word (SOLAR-243, SOLAR-472).
 // reportServerError in config.js leaves out no connection and deliberate refusals.
-async function must(call, fallback, failed = 'failed') {
+async function must(call, fallback, failed = 'failed', signal) {
   const name = String(call?.url?.pathname || '').replace(/^.*\/rest\/v1\//, '') || 'supabase';
-  const { data, error, status } = await call;
+  const { data, error, status } = await (signal ? call.abortSignal(signal) : call);
+  // Supabase can return an intentional cancellation as an error response.
+  if (signal?.aborted) throw signal.reason;
   if (error) {
     window.reportServerError?.(name, error, status);
     // the cause may be a session ended elsewhere or a deleted account (SOLAR-520)

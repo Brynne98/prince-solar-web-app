@@ -56,13 +56,13 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
       env.asks.push(fn); (env.calls ||= []).push([fn, p]);
       const count = fn === 'api_plant_days', covered = net.covered ?? 2;
       if (count && net.stallCount) return; // never resolves, even if the transport ignores abort
-      const go = () => { const b = env.net.fail || (count && net.countFail) ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
+      const go = () => { const b = count && net.countFail ? { data: null, error: { message: 'down', code: 'XX000' }, status: 500 } : env.net.fail ? { data: null, error: { message: 'down' }, status: 0 } : { data: fn === 'api_inverter_history' ? { inverters: (p.p_date || ymd(t)) === before ? [{ sn: 'S1', alias: 'S1', hot: { ac: 60, dc: 75 }, temp: { ac: 41, dc: null, at: 1435, hot: null }, points: Array.from({ length: 288 }, (_, i) => i < histTo ? { ac: 41, dc: null, v: 230, vmin: 229, vmax: 231, gmin: 50, gmax: 50 } : {}) }] : [] }
           : fn === 'api_grid_today' ? ((p.p_date || ymd(t)) === before ? { buckets: [{ i: 100, v: null, off: true }], offRuns: gridRuns, offMinutes: 25, asOf: t / 1000 } : { buckets: [], offRuns: [], offMinutes: 0, asOf: t / 1000 })
           : fn === 'api_me' ? { plants: [{ id: 900001, config: { currency: 'ZAR', timezone: tz } }], prefs: {} }
           : count ? { days: covered } : fn === 'api_overview' ? overview() : fn === 'api_day' ? series() : fn === 'api_notifications' ? { pinned: [] } : fn === 'api_alerts' ? { items: [] } : [], error: null };
         add(() => res(b), env.net.back ?? 20); };
       if (env.net.wait !== Infinity && !(slowDay && fn === 'api_day')) add(go, count ? net.countDelay ?? env.net.wait : env.net.wait);
-    }), { abortSignal(signal) {
+    }), { url: new URL('/rest/v1/rpc/' + fn, 'https://example.test'), abortSignal(signal) {
       if (fn !== 'api_plant_days') throw new Error('unexpected abort signal on ' + fn);
       signal.addEventListener('abort', () => { net.aborts = (net.aborts || 0) + 1; }, { once: true });
       return this;
@@ -299,6 +299,27 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     ['10:00–11:45', null, '12:30–12:35', null, null]);
   globalThis.setInterval = si;
 }
+// A centred SVG can move without a resize while the pointer is still over it.
+{
+  const d = await device({ midnight: JHB }), si = globalThis.setInterval;
+  globalThis.setInterval = () => 0;
+  for (const Chart of [d.app.InverterHistoryChart, d.app.HistoryView]) {
+    const chart = mount(Chart, () => ({ kind: 'ac', refreshKey: 0, today: d.store.get().today }));
+    chart.draw(); await d.advance(300); chart.draw(); await d.advance(300);
+    const svg = find(chart.draw().props.plot, e => e.props.onMouseMove);
+    let left = 120;
+    const currentTarget = { getBoundingClientRect: () => ({ left, width: 360 }) };
+    const hover = x => {
+      svg.props.onMouseMove({ clientX: left + x, currentTarget });
+      return find(chart.draw(), e => e.props.className === 'tip-time')?.props.children;
+    };
+    const initial = hover(150);
+    left = 60;
+    eq(Chart.name + ' keeps the same time after a same-width layout shift', [!!initial, hover(150)], [true, initial]);
+    chart.unmount();
+  }
+  globalThis.setInterval = si;
+}
 // loading, before the plant's zone or the server's time: a blank date, never the device's
 {
   const shown = (app) => { const el = mount(app.DateBar, () => ({ pick: app.useDayPicker ? { date: '2026-12-02', todayStr: '2026-12-02', setDate() {} } : null, earliest: null, locked: true })).first(); return find(el, e => e.props.className === 'hv-dateface').props.style?.visibility !== 'hidden'; };
@@ -518,6 +539,27 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
   await update(); await d.advance(3500); ui.draw();
   eq('late count cannot overwrite another plant at the same import step', count(), [10, 1]);
   ui.unmount();
+}
+// Exercise the RPC builder, error reporting and signed-in session check together.
+{
+  const d = await device({ midnight: JHB, quiet: true, onAuth: f => f('SIGNED_IN', {}) });
+  const reports = [];
+  let checks = 0;
+  globalThis.reportServerError = (name, error, status) => reports.push([name, error.code, status]);
+  globalThis.sbStub.auth.getSession = async () => { checks++; return { data: { session: {} } }; };
+  globalThis.sbStub.auth.getUser = async () => ({ error: null });
+  d.net.countFail = true;
+  const read = controller => d.app.fetchPlantDays(controller.signal).catch(e => e.name);
+  const failure = read(new AbortController());
+  await d.advance(100);
+  eq('coverage failure retains the builder fingerprint and checks session', [await failure, reports, checks],
+    ['Error', [['rpc/api_plant_days', 'XX000', 500]], 1]);
+  reports.length = checks = 0;
+  const controller = new AbortController();
+  const aborted = read(controller);
+  controller.abort();
+  await d.advance(100);
+  eq('intentional coverage abort skips reporting and session checks', [await aborted, reports, checks], ['AbortError', [], 0]);
 }
 // SOLAR-1008: only the coverage fetch hangs. Healthy snapshots must eventually recover the count.
 {
