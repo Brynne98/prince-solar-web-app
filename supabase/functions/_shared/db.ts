@@ -49,24 +49,33 @@ const READS = new Set(["inverters_cached", "inverters_cached_many", "poll_jobs_v
   "account_refresh_get", "sync_logins", "sync_logins_due", "temps_due"]);
 const gatewayFailed = (status: number) => status === 502 || status === 503 || status === 504;
 
-// SOLAR-1007: PostgREST caps set-returning RPC responses at max_rows (1,000 by default). These
-// fleet-wide set-returning functions have deterministic ORDER BY clauses; range-paginate them so
-// no row past 1,000 is silently dropped, deduplicating by natural key in case a concurrent write
-// shifts a page boundary. Below the cap, a single request runs as before.
+// SOLAR-1007: order and seek on immutable, unique keys. An OFFSET would skip a
+// still-due row if an earlier login disappeared while we read the previous page.
 const PAGE_SIZE = 1000;
 const INV_ACCOUNT_CHUNK = 200;
-const PAGED_KEYS: Record<string, (r: any) => string> = {
-  poll_jobs_v2: (r) => String(r.plant_id),
-  inverters_cached_many: (r) => `${r.account_id}:${r.sn}`,
-  sync_logins: (r) => String(r.id),
-  sync_logins_due: (r) => String(r.id),
-  temps_due: (r) => String(r.sn),
-};
+const PAGED_KEYS = new Map([
+  ["poll_jobs_v2", "plant_id"],
+  ["inverters_cached_many", "account_id"],
+  ["sync_logins", "id"],
+  ["sync_logins_due", "id"],
+  ["temps_due", "sn"],
+]);
 
-async function rpcPageOnce(fn: string, args: Record<string, unknown>, from?: number, to?: number) {
+type Cursor = { key: string; last?: Record<string, string | number> };
+
+async function rpcPageOnce(fn: string, args: Record<string, unknown>, cursor?: Cursor) {
   const run = () => {
-    const q = from != null && to != null ? db.rpc(fn, args, { count: "exact" }).range(from, to) : db.rpc(fn, args);
-    return q;
+    if (!cursor) return db.rpc(fn, args);
+    const { key, last } = cursor;
+    const q = db.rpc(fn, args, { count: "exact" }).order(key).limit(PAGE_SIZE);
+    if (fn !== "inverters_cached_many") return last ? q.gt(key, last[key]) : q;
+
+    // One serial can be visible through several accounts. Quote arbitrary serials
+    // in the PostgREST logic expression; account_id is a database UUID.
+    q.order("sn");
+    if (!last) return q;
+    const id = last.account_id;
+    return q.or(`account_id.gt.${id},and(account_id.eq.${id},sn.gt.${JSON.stringify(last.sn)})`);
   };
   let { data, error, status, count } = await run();
   if (error && READS.has(fn) && gatewayFailed(status)) ({ data, error, count } = await run());
@@ -75,54 +84,39 @@ async function rpcPageOnce(fn: string, args: Record<string, unknown>, from?: num
   return { data, count };
 }
 
-async function rpcPaged(fn: string, args: Record<string, unknown>, keyOf: (r: any) => string) {
-  // Chunk large p_accounts arrays for inverters_cached_many so each page scans only its slice
-  // instead of re-evaluating the full fleet per OFFSET, while still range-paginating any slice
-  // that itself exceeds max_rows (e.g. an installer login with >1,000 inverters).
-  if (fn === "inverters_cached_many" && Array.isArray(args.p_accounts)) {
-    const accts = args.p_accounts as string[];
-    if (!accts.length) return [];
-    if (accts.length > INV_ACCOUNT_CHUNK) {
-      const sorted = [...new Set(accts)].sort();
-      const out: any[] = [];
-      const seen = new Set<string>();
-      for (let i = 0; i < sorted.length; i += INV_ACCOUNT_CHUNK) {
-        const rows = await rpcRangeAll(fn, { ...args, p_accounts: sorted.slice(i, i + INV_ACCOUNT_CHUNK) }, keyOf);
-        if (Array.isArray(rows)) {
-          for (const r of rows) {
-            const k = keyOf(r);
-            if (!seen.has(k)) { seen.add(k); out.push(r); }
-          }
-        }
-      }
-      return out;
-    }
-  }
-  return rpcRangeAll(fn, args, keyOf);
-}
-
-async function rpcRangeAll(fn: string, args: Record<string, unknown>, keyOf: (r: any) => string) {
+async function rpcPaged(fn: string, args: Record<string, unknown>, key: string) {
+  // Bound the work of inverters_cached_many. A single account can still span pages.
+  const accounts = fn === "inverters_cached_many" && Array.isArray(args.p_accounts)
+    ? [...new Set<string>(args.p_accounts)].sort() : null;
   const out: any[] = [];
-  const seen = new Set<string>();
-  let offset = 0;
-  for (;;) {
-    const { data, count } = await rpcPageOnce(fn, args, offset, offset + PAGE_SIZE - 1);
-    if (!Array.isArray(data)) return data;
-    for (const r of data) {
-      const k = keyOf(r);
-      if (!seen.has(k)) { seen.add(k); out.push(r); }
+  for (let i = 0; i < (accounts?.length ?? 1); i += INV_ACCOUNT_CHUNK) {
+    const params = accounts ? { ...args, p_accounts: accounts.slice(i, i + INV_ACCOUNT_CHUNK) } : args;
+    const cursor: Cursor = { key };
+    for (;;) {
+      const { data, count } = await rpcPageOnce(fn, params, cursor);
+      if (!Array.isArray(data)) throw new Error(fn + ": expected rows");
+      if (!data.length) break;
+      const last = data[data.length - 1];
+      if (cursor.last && last[key] === cursor.last[key] && last.sn === cursor.last.sn) {
+        throw new Error(fn + ": pagination did not advance");
+      }
+      out.push(...data);
+      // Exact count is for the remaining keys on THIS request. The server's cap
+      // may be lower than PAGE_SIZE. Without a count, seek until an empty page.
+      if (count != null && data.length >= count) break;
+      cursor.last = last;
     }
-    if (!data.length) break;
-    offset += data.length;
-    if (count != null ? offset >= count : data.length < PAGE_SIZE) break;
   }
+  // Restore the RPC's display order without using mutable ord as a cursor.
+  if (accounts) out.sort((a, b) => a.account_id === b.account_id
+    ? (a.ord ?? 9999) - (b.ord ?? 9999) : a.account_id < b.account_id ? -1 : 1);
   return out;
 }
 
 export const postgrest: Db = {
   async rpc(fn, args) {
-    const keyOf = PAGED_KEYS[fn];
-    if (keyOf) return rpcPaged(fn, args, keyOf);
+    const key = PAGED_KEYS.get(fn);
+    if (key) return rpcPaged(fn, args, key);
     return (await rpcPageOnce(fn, args)).data;
   },
   async configuredPlants(ids) {

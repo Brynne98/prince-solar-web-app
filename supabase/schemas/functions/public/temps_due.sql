@@ -47,7 +47,10 @@ begin
          order by r.ts desc
          limit 1
       ) lr on true
-     where coalesce((select sum(ascii(ch)) from regexp_split_to_table(i.sn, '') ch), 0) % 30 = v_bucket
+     -- JS [...sn] iterates code points, then charCodeAt(0) takes only the high
+     -- surrogate for supplementary characters. PostgreSQL ascii returns the whole point.
+     where coalesce((select sum(case when cp < 65536 then cp else 55296 + (cp - 65536) / 1024 end)
+                       from (select ascii(ch) as cp from regexp_split_to_table(i.sn, '') ch) chars), 0) % 30 = v_bucket
        and lr.ts >= p_ts - 120
        and lr.carried is false
   ),
