@@ -364,13 +364,22 @@ begin
   end loop;
   perform pg_temp.ok('G4 more Off minutes: still one down', pg_temp.grid_mail(p, 'grid_down') = 1);
   perform pg_temp.ok('G4 never for a plant with Uses the grid off', pg_temp.grid_mail(q, 'grid_down') = 0);
-  -- the plant turns off-grid after the email went: "back" still goes, on the first On minute
+  -- SOLAR-1009: the plant turns off-grid after the email went: no "back" on any channel (was: back still
+  -- went, SOLAR-705)
   update public.plant_config set has_grid = false, features_source = 'user' where plant_id = p;
   perform pg_temp.st(p, t + 300);
   perform private.email_plant_apply(p, t + 360, '{"present": true}');
-  perform pg_temp.ok('G4 back on the first On minute, even off-grid, as a down went out', pg_temp.grid_mail(p, 'grid_back') = 1);
+  perform pg_temp.ok('SOLAR-1009 off-grid after a Grid off went out: no back', pg_temp.grid_mail(p, 'grid_back') = 0);
   for i in 7 .. 9 loop perform private.email_plant_apply(p, t + i * 60, '{"present": true}'); end loop;
-  perform pg_temp.ok('G4 more On minutes: still one back', pg_temp.grid_mail(p, 'grid_back') = 1);
+  perform pg_temp.ok('SOLAR-1009 more On minutes: still no back', pg_temp.grid_mail(p, 'grid_back') = 0
+    and (select grid_off_key from private.plant_alert_state where plant_id = p) is null);
+  -- back on the grid: a new outage is down and back as normal
+  update public.plant_config set has_grid = true, features_source = 'user' where plant_id = p;
+  perform pg_temp.st(p, t + 600);
+  perform private.email_plant_apply(p, t + 660, '{"present": false}');
+  perform private.email_plant_apply(p, t + 720, '{"present": true}');
+  perform pg_temp.ok('SOLAR-1009 a grid plant again: down and back', pg_temp.grid_mail(p, 'grid_down') = 2
+    and pg_temp.grid_mail(p, 'grid_back') = 1);
 end $$;
 do $$
 declare p bigint := pg_temp.plant('990705009'); t bigint := pg_temp.noon(); r jsonb;

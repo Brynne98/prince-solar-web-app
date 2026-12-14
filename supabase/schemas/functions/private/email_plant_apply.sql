@@ -44,6 +44,9 @@ begin
           s.grid_off_key := k;
           s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
         end if;
+      elsif s.grid_off_key is not null and exists (select 1 from plants.now n where n.plant = p_plant
+                        and (n.answer->'grid'->>'kind' = 'off_grid' or n.answer->'grid'->>'uses' = 'false')) then
+        s.grid_off_key := null;                     -- SOLAR-1009: off-grid since its Grid off: no Grid back
       elsif s.grid_off_key is not null then
         -- SOLAR-835: since and from saved here, so the bell shows them as sent (it worked them out on every
         -- read); the bell shows its Grid off with these too, so Off minutes that landed late move both,
