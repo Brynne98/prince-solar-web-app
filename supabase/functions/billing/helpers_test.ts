@@ -1,6 +1,6 @@
 // deno test supabase/functions/billing/helpers_test.ts
 import { assertEquals } from "jsr:@std/assert@1";
-import { commandFailed, heldRefunds, notFound, pool, refundIds, RUN_BUDGET_MS, RUN_CALLS, RUN_PARALLEL, verifyStatus } from "./helpers.ts";
+import { cardNotSaved, commandFailed, heldRefunds, notFound, pool, refundIds, RUN_BUDGET_MS, RUN_CALLS, RUN_PARALLEL, verifyStatus } from "./helpers.ts";
 
 Deno.test("pool stops starting work once the budget is spent and returns what is left", async () => {
   let t = 0;
@@ -24,6 +24,12 @@ Deno.test("verify reports how a try already settled by the webhook ended", () =>
   assertEquals(verifyStatus({ action: "again", status: "void" }), "void");
   assertEquals(verifyStatus({ action: "applied" }), "applied");
   assertEquals(verifyStatus(null), "error");
+  const card = { kind: "card_check", reason: "card_check" };
+  assertEquals(cardNotSaved({ ...card, action: "refund" }), true);
+  assertEquals(cardNotSaved({ ...card, action: "again", status: "not_applied" }), true);
+  assertEquals(cardNotSaved({ ...card, action: "again", status: "reversed" }), false);
+  assertEquals(cardNotSaved({ ...card, action: "refund", reason: "duplicate" }), false);
+  assertEquals(verifyStatus({ kind: "card_check", action: "recorded" }), "refund");
 });
 
 Deno.test("refund ids: id and refund_reference apart", () => {

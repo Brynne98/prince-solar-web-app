@@ -35,7 +35,7 @@ import { corsHeaders, json } from "../_shared/cors.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { payClosed } from "../_shared/gate.ts";
-import { commandFailed, heldRefunds, notFound, pool, REFUND_PAGE, refundIds, RUN_BUDGET_MS, RUN_PARALLEL, verifyStatus } from "./helpers.ts";
+import { cardNotSaved, commandFailed, heldRefunds, notFound, pool, REFUND_PAGE, refundIds, RUN_BUDGET_MS, RUN_PARALLEL, verifyStatus } from "./helpers.ts";
 
 const SECRET = Deno.env.get("PAYSTACK_SECRET_KEY") ?? "";
 // Local tests point this at a stand-in server.
@@ -356,7 +356,7 @@ serve("billing", async (req) => {
     if (owner?.user !== user.id) return json({ error: "unknown reference" }, 400, cors);
     const r = await verify(ref);
     // the bill's own facts, so the paid message is right even when the webhook settled it first
-    return json({ status: verifyStatus(r), kind: r?.kind ?? owner.kind ?? null, plan: owner.plan ?? null,
+    return json({ status: verifyStatus(r), card_not_saved: cardNotSaved(r), kind: r?.kind ?? owner.kind ?? null, plan: owner.plan ?? null,
       plan_name: owner.plan_name ?? null, period: owner.interval ?? null, changed: owner.changed ?? false }, 200, cors);
   }
 

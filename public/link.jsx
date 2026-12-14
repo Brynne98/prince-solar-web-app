@@ -584,7 +584,7 @@ async function payResult(v, paidEvent = null, polled = false) {
     freshAccount().catch(() => {});   // Billing's red note goes
     return paidNow(AT.paidText(v));
   }
-  if (status === 'refund') return toast(kind === 'card_check' ? AT.pay.cardNotSaved : AT.pay.refund, { error: true });
+  if (status === 'refund') return toast(kind === 'card_check' ? (v.card_not_saved ? AT.pay.cardNotSaved : AT.pay.cardRefund) : AT.pay.refund, { error: true });
   if (status === 'failed') return toast(AT.pay.failed, { error: true });
   if (status === 'void') return toast(AT.pay.void, { info: true });
   if (status === 'error') return toast(AT.pay.checkFailed, { error: true, action: { label: AT.pay.checkAgain, onClick: again } });

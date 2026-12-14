@@ -6864,6 +6864,7 @@ begin
   perform pg_temp.ok('B21 owner and all metadata unchanged',to_jsonb(billing.active_method(a))=before_card);
   perform pg_temp.eq('B21 previous card stays active',(billing.active_method(b)).auth_ref,'AUTH_b21b');
   perform pg_temp.eq('B21 replay rejected',billing.apply_payment(ref,tx,t)->>'status','not_applied');
+  perform pg_temp.eq('B21 replay identifies unusable card',billing.apply_payment(ref,tx,t)->>'reason','card_check');
   perform pg_temp.eq('B21 single refund',(select count(*)::text from billing.refunds where reference=ref),'1');
 
   perform pg_temp.ok('B21 missing reference refused',
@@ -6940,17 +6941,23 @@ begin
     not (batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',rf))));
   batch := billing.run_batch(t+interval '61 minutes',true);
   perform pg_temp.ok('B20 verify unanswered',batch->'verify' ? ref);
-  perform billing.verify_unanswered(ref,t+interval '61 minutes 5 seconds');
+  perform pg_temp.ok('B20 adjacent tick cannot start a second verification',
+    not (billing.run_batch(t+interval '62 minutes',true)->'verify' ? ref));
+  perform pg_temp.ok('B20 dropped batch becomes eligible after the verification lease',
+    billing.run_batch(t+interval '63 minutes',true)->'verify' ? ref);
+  perform billing.verify_unanswered(ref,t+interval '63 minutes 5 seconds');
   perform pg_temp.ok('B20 timeout waits another hour',
-    not (billing.run_batch(t+interval '121 minutes',true)->'verify' ? ref));
+    not (billing.run_batch(t+interval '123 minutes',true)->'verify' ? ref));
   perform pg_temp.ok('B20 timeout retried next minute',
-    billing.run_batch(t+interval '122 minutes',true)->'verify' ? ref);
+    billing.run_batch(t+interval '124 minutes',true)->'verify' ? ref);
   perform pg_temp.ok('B20 automatic retry',batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',rf)));
   perform pg_temp.ok('B20 manual untouched',not (batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',man)))
     and billing.claim_refund(man,t+interval '2 hours') is null);
   perform pg_temp.ok('B20 no new charges',batch->'charges'='[]'::jsonb and pg_temp.tries(b)=n);
   perform pg_temp.ok('B20 first checks provider',(billing.claim_refund(rf,t+interval '2 hours')->>'ask')::boolean);
   perform pg_temp.ok('B20 cannot double claim',billing.claim_refund(rf,t+interval '2 hours') is null);
+  perform pg_temp.ok('B20 daily transition respects the verification lease',
+    not (billing.run_batch(t+interval '125 minutes',false)->'verify' ? ref));
 end $$;
 
 do $$

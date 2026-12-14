@@ -26,7 +26,13 @@ export async function pool<T, R>(items: T[], parallel: number, budgetMs: number,
 /** What /verify tells the app. "again" means the webhook settled the try first: say how it ended
  *  (a card page closed without paying: "void", every time it is asked).
  *  No answer from Paystack: "error" (the app says it couldn't check, not that it is still checking). */
-export function verifyStatus(r: { action: string; status?: string } | null): string {
+type Verification = { action: string; status?: string; kind?: string; reason?: string };
+export function cardNotSaved(r: Verification | null): boolean {
+  return r?.kind === "card_check" && r.reason === "card_check" &&
+    (r.action === "refund" || (r.action === "again" && r.status === "not_applied"));
+}
+export function verifyStatus(r: Verification | null): string {
+  if (r?.kind === "card_check" && r.action === "recorded") return "refund";
   if (!r) return "error";
   if (r.action !== "again") return r.action;
   return r.status === "success" ? "applied"

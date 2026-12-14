@@ -72,6 +72,13 @@ begin
       end if;
       return billing.money_back(att, inv, null, 'reversed', 'reversed', p_at) || jsonb_build_object('kind', inv.kind);
     end if;
+    -- Preserve the specific refusal on replay, without treating later reversals
+    -- of a successful check as a failure to save the card.
+    if att.status = 'not_applied' and inv.kind = 'card_check' and exists (
+      select 1 from billing.refunds rf where rf.attempt = att.id and rf.reason = 'card_check'
+    ) then
+      return jsonb_build_object('action', 'again', 'status', att.status, 'kind', inv.kind, 'reason', 'card_check');
+    end if;
     return jsonb_build_object('action', 'again', 'status', att.status, 'kind', inv.kind);
   end if;
   -- a saved-card charge Paystack calls abandoned did not pay: a failed try (not a hard

@@ -8,7 +8,9 @@ takes one commit through five stages and stops at the first failure:
 1. **Checks**: on `main`, clean tree, HEAD equals `origin/main`, and every GitHub check for that
    commit green (node, deno, sql, staging).
 2. **Database**: the `functions_url` Vault secret if missing; every live function compared with
-   its file, except those the pending migrations change; `supabase db push`.
+   its file, except those the pending migrations change. When 0460 is pending, the release
+   installs the backward-compatible billing handler first so the new cron route exists
+   when the migration registers it. A failed install stops the release before `supabase db push`.
 3. **Functions**: `supabase functions deploy` (unchanged ones are skipped), then every live
    database function compared with its file (`node scripts/db-files.mjs --live`).
 4. **Frontend**: built from a clean copy of the commit with content-named files and source

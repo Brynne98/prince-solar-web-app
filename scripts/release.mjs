@@ -72,6 +72,12 @@ const changing = new Set(pending.flatMap((f) => [...fs.readFileSync(path.join(RE
   .matchAll(/(?:function|procedure)\s+(?:if\s+exists\s+)?"?(\w+)"?\."?(\w+)"?\s*\(/gi)].map((m) => `${m[1].toLowerCase()}/${m[2].toLowerCase()}.sql`)));
 run('node', ['scripts/db-files.mjs', '--live', ...[...changing].flatMap((f) => ['--except', f])], { env: { ...process.env, SUPABASE_PROJECT_REF: ref } });
 if (pending.length && FRONTEND_ONLY) fail('--frontend-only with pending migrations: release in full');
+// 0460 registers a minute job immediately. Install its backwards-compatible
+// handler after all preflight checks, before cron can dispatch the first call.
+// The normal full deployment and post-deployment checks still run below.
+if (pending.includes('0460_billing_follow_up.sql')) {
+  run('supabase', ['functions', 'deploy', 'billing', `--remote=${ref}`, '--use-api', '--yes']);
+}
 if (pending.length) run('supabase', ['db', 'push', `--remote=${ref}`, '--yes']);
 
 // ---- 3. functions ----
