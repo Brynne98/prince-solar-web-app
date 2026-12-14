@@ -294,20 +294,17 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
     // the rest: charging and export, each only while it is happening
     const rest = [hasBatt && charging && agg.battPower > 0 && <>charging the {B}</>, exp && <>sending power to the {G}</>].filter(Boolean);
     const andRest = rest.length === 2 ? <>, {rest[0]} and {rest[1]}</> : rest.length ? <> and {rest[0]}</> : null;
-    // with nothing feeding the home (or charging from a source not measured here), the rest alone
-    const restOnly = !rest.length ? null : sun || batt ? <>{sun ? S : <>Your {B}</>} is {rest.length === 2 ? <>{rest[0]} and {rest[1]}</> : rest[0]}.</>
+    // The same sources can charge or export even when the home draws nothing.
+    const sources = sun && grid ? <>{S}{batt ? <>, your {B}</> : null} and the {G} are</>
+      : sun && batt ? <>{S} and your {B} are</>
+      : batt && grid ? <>Your {B} and the {G} are</>
+      : sun ? <>{S} is</> : batt ? <>Your {B} is</> : grid ? <>The {G} is</> : null;
+    const restOnly = !rest.length ? null : sources ? <>{sources} {rest[0]}{rest.length === 2 && <> and {rest[1]}</>}.</>
       : <>{rest.length === 2 ? <>Charging the {B} and sending power to the {G}</> : exp ? <>Sending power to the {G}</> : <>Charging the {B}</>}.</>;
     // The home reads 0 W (its box says Not using power): nothing is powering it.
-    const what = agg.loadNow === 0 ? restOnly
-      // Solar alone covers the home only when it is at least the home's draw; less, and an unmeasured
-      // source (a battery whose direction isn't known) makes up the rest
-      : sun && !batt && !grid ? <>{S} is {agg.loadNow == null || agg.pvNow >= agg.loadNow ? 'covering' : 'powering'} the home{andRest}.</>
-      : sun && batt && !grid ? <>{S} and your {B} are powering the home{timeLeft}{andRest}.</>
-      : sun && grid ? <>{S}{batt ? <>, your {B}</> : null} and the {G} are powering the home{andRest}.</>
-      : batt && grid ? <>Your {B} and the {G} are powering the home{andRest}.</>
-      : batt ? <>Your {B} is powering the home{timeLeft}{andRest}.</>
-      : grid ? <>Using power from the {G}{andRest}.</>
-      : restOnly;
+    const what = agg.loadNow === 0 || !sources ? restOnly
+      : grid && !sun && !batt ? <>Using power from the {G}{andRest}.</>
+      : <>{sources} {sun && !batt && !grid && (agg.loadNow == null || agg.pvNow >= agg.loadNow) ? 'covering' : 'powering'} the home{timeLeft}{andRest}.</>;
     // The header's Grid off tag says it; fullscreen covers the header (SOLAR-91).
     narrative = gridOff && wall ? <><b>The grid is off.</b>{what && <> {what}</>}</> : what;
   }

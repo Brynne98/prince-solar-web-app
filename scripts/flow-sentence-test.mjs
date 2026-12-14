@@ -40,6 +40,9 @@ const cases = [
   // Neon's review: charging with nothing feeding the home, a home at 0 W, a battery whose direction isn't known
   ['charging from an unmeasured source', A(0, 300, 1000, 'charging', 0), 'Charging the battery.'],
   ['home at 0 W, solar charges', A(1500, 0, 1500, 'charging', 0), 'Solar is charging the battery.'],
+  ['home at 0 W, grid charges', A(0, 0, 1500, 'charging', 1500), 'The grid is charging the battery.'],
+  ['home at 0 W, solar and grid charge', A(500, 0, 1500, 'charging', 1000), 'Solar and the grid are charging the battery.'],
+  ['home at 0 W, solar and battery export', A(500, 0, 500, 'discharging', -1000), 'Solar and your battery are sending power to the grid.'],
   ['home at 0 W, solar charges and exports', A(2000, 0, 1500, 'charging', -500), 'Solar is charging the battery and sending power to the grid.'],
   ['home at 0 W, battery exports', A(0, 0, 500, 'discharging', -500), 'Your battery is sending power to the grid.'],
   ['home at 0 W, nothing else', A(800, 0, 0, 'idle', 0), null],
