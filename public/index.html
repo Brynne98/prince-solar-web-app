@@ -1672,8 +1672,9 @@
     .overview-head .segmented { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
     .overview-head .seg-btn { flex: 1; } /* the periods share the full row */
     .overview-head .segmented::-webkit-scrollbar { display: none; }
-    /* the narrowest phones: all five periods fit, Lifetime not cut off (SOLAR-979) */
-    @media (max-width: 359px) { .overview-head .seg-btn { padding-inline: var(--sp-2xs); } }
+    /* every phone: the five periods share the row with little side padding, so Lifetime is never cut
+       off, with or without a scrollbar taking width (SOLAR-979) */
+    .overview-head .seg-btn { padding-inline: var(--sp-2xs); }
 
 
     /* battery banner on phones: status on row 1, stats forced to their own row
