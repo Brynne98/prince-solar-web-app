@@ -44,7 +44,7 @@ begin
           s.grid_off_key := k;
           s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
         end if;
-      elsif s.grid_off_key is not null and exists (select 1 from public.plant_config c where c.plant_id = p_plant
+      elsif s.grid_off_key is not null and exists (select 1 from plants.settings c where c.plant_id = p_plant
                         and c.features_source = 'user' and c.has_grid is false) then
         -- SOLAR-1009: the owner said off-grid since its Grid off: no Grid back. The saved answer itself
         -- (plants.now_build's "uses"), not plants.now, which a save can leave due for a while

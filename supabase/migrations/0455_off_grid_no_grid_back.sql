@@ -1,7 +1,7 @@
 -- SOLAR-1009: a plant marked off-grid (or "Uses the grid" off) after its Grid off went out still got
 -- Grid back (email, push, bell) when the grid returned: the back branch had no off-grid check, and
 -- nothing cleared grid_off_key. Now the back branch drops the key and sends nothing when the owner's
--- saved answer says off-grid (plant_config: features_source 'user', has_grid false; read there, not
+-- saved answer says off-grid (plants.settings: features_source 'user', has_grid false; read there, not
 -- from plants.now, which a save can leave due for a while). Normal plants unchanged.
 -- Going back: email_plant_apply as 0448 left it.
 
@@ -54,7 +54,7 @@ begin
           s.grid_off_key := k;
           s.grid_run_start := (off->>'since')::bigint;                                 -- 0164: grid back counts from here
         end if;
-      elsif s.grid_off_key is not null and exists (select 1 from public.plant_config c where c.plant_id = p_plant
+      elsif s.grid_off_key is not null and exists (select 1 from plants.settings c where c.plant_id = p_plant
                         and c.features_source = 'user' and c.has_grid is false) then
         -- SOLAR-1009: the owner said off-grid since its Grid off: no Grid back. The saved answer itself
         -- (plants.now_build's "uses"), not plants.now, which a save can leave due for a while
