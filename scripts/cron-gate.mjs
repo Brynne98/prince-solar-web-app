@@ -74,9 +74,8 @@ const EDGE = {
       select public.poll_commit_v2('{}'::jsonb, (select id from plants.logins where status = 'ok' order by id limit 1),
         extract(epoch from date_trunc('minute', now()))::bigint, '[]', '[]', '[]', '[]', '[]', null, null);
       rollback;`)),
-  'plant-jobs:sync': [svc('select count(*) from public.sync_logins()')],
-  'history:temps': [svc('select count(*) from public.poll_jobs_v2(0, 1)'),
-                    svc(`select count(*) from public.inverters_cached_many(array(select id from plants.logins where status = 'ok'))`)],
+  'plant-jobs:sync': [svc(`select count(*) from public.sync_logins_due(extract(epoch from date_trunc('minute', now()))::bigint)`)],
+  'history:temps': [svc(`select count(*) from public.temps_due(extract(epoch from date_trunc('minute', now()))::bigint)`)],
   'history:queue': [svc(`begin; select public.history_jobs('take', '{"shard": 0, "shards": 1}'); rollback;`),
                     svc(`select public.history_jobs('next', '{}')`)],
   'history:check': [svc(`begin; select public.history_jobs('check', '{}'); rollback;`)],

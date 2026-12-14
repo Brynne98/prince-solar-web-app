@@ -11,7 +11,6 @@ import { db, rpc } from "./db.ts";
 import { type Account, brandOf, faultOf, saveAllCalls } from "./brands/index.ts";
 import { liveInverters, shareAccount, shareSync, syncPlants } from "./plants.ts";
 import { accountFailed } from "./poller.ts";
-import { isSyncMinute } from "../poll/minutes.mts";
 import { PastCallWindow } from "./side_window.ts";
 
 const IN_FLIGHT = 10;
@@ -28,11 +27,12 @@ async function pool<T>(n: number, items: T[], work: (t: T) => Promise<void>) {
 export async function runSync(ts: number, until?: number) {
   const out = { lists: 0, plantLists: 0, failed: 0, cut: 0 };
   try {
-    // every working login, read now or not: a paused login still finds a plant added at the brand
-    const logins = ((await rpc<any[]>("sync_logins", {})) ?? []).map((r): Account => ({
+    // every working login whose daily sync minute is now (SOLAR-1007: filtered in SQL so the
+    // PostgREST 1,000-row cap never omits logins past row 1,000; paused logins stay included)
+    const logins = ((await rpc<any[]>("sync_logins_due", { p_ts: ts })) ?? []).map((r): Account => ({
       id: r.id, user_id: r.user_id, username: r.username, brand: r.brand, access_token: r.access_token, access_expires_at: r.access_expires_at,
       callUntil: until,
-    })).filter((acc) => isSyncMinute(acc.id, ts));
+    }));
     await pool(IN_FLIGHT, logins, async (acc: Account) => {
       try {
         // the login-wide list only, no own-list asks (SOLAR-794): a read plant the brand leaves off it

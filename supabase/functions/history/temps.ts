@@ -3,9 +3,8 @@
 // through the login that reads the plant now; and today's grid Hz once an hour (it only ran in
 // recover before). Its calls fall in the side-job window (side_window.ts).
 import { rpc } from "../_shared/db.ts";
-import { type Account, brandOf, faultOf, type InverterInfo, saveAllCalls } from "../_shared/brands/index.ts";
+import { type Account, brandOf, DEFAULT_BRAND, faultOf, type InverterInfo, saveAllCalls } from "../_shared/brands/index.ts";
 import { accountFailed } from "../_shared/poller.ts";
-import { pollJobs } from "../_shared/plants.ts";
 import { dayClock, localDate } from "../_shared/localtime.ts";
 import { noteError } from "../_shared/errors.ts";
 import { PastCallWindow } from "../_shared/side_window.ts";
@@ -30,31 +29,38 @@ export async function runTemps(ts: number, until?: number) {
   const minute = Math.floor(ts / 60);
   const dead = new Set<string>();   // a refused login is marked once a run, however many inverters fail (SOLAR-701)
   try {
-    const jobs = await pollJobs(0, 1);
-    const jobOf = new Map(jobs.map((j) => [j.plantId, j]));
-    for (const j of jobs) j.account.callUntil = until;
-    const accs = new Map<string, Account>(jobs.map((j) => [j.account.id, j.account]));
-    const rows = (await rpc<any[]>("inverters_cached_many", { p_accounts: [...accs.keys()] })) ?? [];
-    // a logger that sent something new in the last two minutes: its day so far is worth one call,
-    // once, through the login that reads the plant now
-    const seen = new Set<string>();
-    const due = rows.filter((r) => tempMinute(r.sn) === minute % TEMP_EVERY_MIN && jobOf.has(Number(r.plant_id))
-      && jobOf.get(Number(r.plant_id))!.account.id === r.account_id
-      && r.last_reading && r.last_reading.carried === false && Number(r.last_reading.ts) >= ts - 120
-      && !seen.has(r.sn) && seen.add(r.sn));
+    // SOLAR-1007: read only the ~1/30th of inverters due this minute (exact tempMinute + non-carried
+    // reading within 120 s parity), avoiding PostgREST's 1,000-row cap on fleet-wide reads.
+    const due = (await rpc<any[]>("temps_due", { p_ts: ts })) ?? [];
+    // one Account object per login so a token refresh is shared across its inverters in this run
+    const accs = new Map<string, Account>();
+    for (const r of due) {
+      if (!accs.has(r.account_id)) {
+        accs.set(r.account_id, {
+          id: r.account_id,
+          user_id: r.user_id,
+          brand: r.brand ?? DEFAULT_BRAND,
+          username: r.username,
+          access_token: r.access_token,
+          access_expires_at: r.access_expires_at,
+          callUntil: until,
+        });
+      }
+    }
     await pool(IN_FLIGHT, due, async (r) => {
-      const job = jobOf.get(Number(r.plant_id))!;
-      const acc = accs.get(r.account_id) ?? job.account;
+      const acc = accs.get(r.account_id)!;
       const inv: InverterInfo = { sn: r.sn, plantId: Number(r.plant_id) };
+      const version = r.plant_version == null ? null : Number(r.plant_version);
+      const timezone = String(r.timezone);
       const b = brandOf(acc.brand);
       try {
-        out.rows += await bank(inv, job.version, await b.todayTemps(inv, acc, job.timezone));
+        out.rows += await bank(inv, version, await b.todayTemps(inv, acc, timezone));
         out.inverters++;
         // the first turn of each hour also takes today's grid Hz (one call)
         if (minute % 60 < TEMP_EVERY_MIN) {
-          const day = localDate(job.timezone);
+          const day = localDate(timezone);
           const x = await b.history.inverterExtras(acc, inv.sn, day, true);
-          out.gridHz += await bank(inv, job.version, b.history.historyRows(x, dayClock(job.timezone, day)));
+          out.gridHz += await bank(inv, version, b.history.historyRows(x, dayClock(timezone, day)));
           if (x.failed?.length) {
             out.failed++;
             noteError("grid_hz_failed", new Error(`${inv.sn}: ${x.failed.join("; ")}`), { plant: inv.plantId!, hourly: true });

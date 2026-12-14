@@ -46,16 +46,84 @@ export type Db = {
 // so one hiccup does not cost the minute (SOLAR-681 R22: 4 plant-minutes in 14,500 were lost to
 // "invalid response from the upstream server"). Writes are not retried here.
 const READS = new Set(["inverters_cached", "inverters_cached_many", "poll_jobs_v2", "plants_of_login", "plant_vendor",
-  "account_refresh_get"]);
+  "account_refresh_get", "sync_logins", "sync_logins_due", "temps_due"]);
 const gatewayFailed = (status: number) => status === 502 || status === 503 || status === 504;
+
+// SOLAR-1007: PostgREST caps set-returning RPC responses at max_rows (1,000 by default). These
+// fleet-wide set-returning functions have deterministic ORDER BY clauses; range-paginate them so
+// no row past 1,000 is silently dropped, deduplicating by natural key in case a concurrent write
+// shifts a page boundary. Below the cap, a single request runs as before.
+const PAGE_SIZE = 1000;
+const INV_ACCOUNT_CHUNK = 200;
+const PAGED_KEYS: Record<string, (r: any) => string> = {
+  poll_jobs_v2: (r) => String(r.plant_id),
+  inverters_cached_many: (r) => `${r.account_id}:${r.sn}`,
+  sync_logins: (r) => String(r.id),
+  sync_logins_due: (r) => String(r.id),
+  temps_due: (r) => String(r.sn),
+};
+
+async function rpcPageOnce(fn: string, args: Record<string, unknown>, from?: number, to?: number) {
+  const run = () => {
+    const q = from != null && to != null ? db.rpc(fn, args, { count: "exact" }).range(from, to) : db.rpc(fn, args);
+    return q;
+  };
+  let { data, error, status, count } = await run();
+  if (error && READS.has(fn) && gatewayFailed(status)) ({ data, error, count } = await run());
+  // the Postgres error code goes along (57014: statement timeout), as pgdb.ts DbError does
+  if (error) throw Object.assign(new Error(`${fn}: ${error.message}`), { code: error.code });
+  return { data, count };
+}
+
+async function rpcPaged(fn: string, args: Record<string, unknown>, keyOf: (r: any) => string) {
+  // Chunk large p_accounts arrays for inverters_cached_many so each page scans only its slice
+  // instead of re-evaluating the full fleet per OFFSET, while still range-paginating any slice
+  // that itself exceeds max_rows (e.g. an installer login with >1,000 inverters).
+  if (fn === "inverters_cached_many" && Array.isArray(args.p_accounts)) {
+    const accts = args.p_accounts as string[];
+    if (!accts.length) return [];
+    if (accts.length > INV_ACCOUNT_CHUNK) {
+      const sorted = [...new Set(accts)].sort();
+      const out: any[] = [];
+      const seen = new Set<string>();
+      for (let i = 0; i < sorted.length; i += INV_ACCOUNT_CHUNK) {
+        const rows = await rpcRangeAll(fn, { ...args, p_accounts: sorted.slice(i, i + INV_ACCOUNT_CHUNK) }, keyOf);
+        if (Array.isArray(rows)) {
+          for (const r of rows) {
+            const k = keyOf(r);
+            if (!seen.has(k)) { seen.add(k); out.push(r); }
+          }
+        }
+      }
+      return out;
+    }
+  }
+  return rpcRangeAll(fn, args, keyOf);
+}
+
+async function rpcRangeAll(fn: string, args: Record<string, unknown>, keyOf: (r: any) => string) {
+  const out: any[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  for (;;) {
+    const { data, count } = await rpcPageOnce(fn, args, offset, offset + PAGE_SIZE - 1);
+    if (!Array.isArray(data)) return data;
+    for (const r of data) {
+      const k = keyOf(r);
+      if (!seen.has(k)) { seen.add(k); out.push(r); }
+    }
+    if (!data.length) break;
+    offset += data.length;
+    if (count != null ? offset >= count : data.length < PAGE_SIZE) break;
+  }
+  return out;
+}
 
 export const postgrest: Db = {
   async rpc(fn, args) {
-    let { data, error, status } = await db.rpc(fn, args);
-    if (error && READS.has(fn) && gatewayFailed(status)) ({ data, error } = await db.rpc(fn, args));
-    // the Postgres error code goes along (57014: statement timeout), as pgdb.ts DbError does
-    if (error) throw Object.assign(new Error(`${fn}: ${error.message}`), { code: error.code });
-    return data;
+    const keyOf = PAGED_KEYS[fn];
+    if (keyOf) return rpcPaged(fn, args, keyOf);
+    return (await rpcPageOnce(fn, args)).data;
   },
   async configuredPlants(ids) {
     const { data, error } = await db.rpc("plants_configured", { p_plants: ids });

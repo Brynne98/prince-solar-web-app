@@ -813,6 +813,7 @@
     "supabase/schemas/functions/public/login_outcomes.sql",
     "supabase/schemas/functions/private/plant_checks.sql",
     "supabase/schemas/functions/public/inverters_cached_many.sql",
+    "supabase/schemas/functions/public/temps_due.sql",
     "supabase/schemas/functions/public/inverters_cached.sql",
     "supabase/schemas/functions/public/plant_cfg.sql",
     "supabase/schemas/functions/public/plant_inverters.sql",

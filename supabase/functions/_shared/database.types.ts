@@ -753,6 +753,16 @@ export type Database = {
               "access_expires_at": number,"access_token": string,"brand": string,"id": string,"user_id": string,"username": string
             }[]
                            },
+"sync_logins_due":
+{ Args: { "p_ts": number }; Returns: {
+              "access_expires_at": number,"access_token": string,"brand": string,"id": string,"user_id": string,"username": string
+            }[]
+                           },
+"temps_due":
+{ Args: { "p_at"?: string,"p_ts": number }; Returns: {
+              "access_expires_at": number,"access_token": string,"account_id": string,"brand": string,"plant_id": number,"plant_name": string,"plant_version": number,"sn": string,"timezone": string,"user_id": string,"username": string
+            }[]
+                           },
 "today_tz":
 { Args: { "tz": string }; Returns: string
                            },

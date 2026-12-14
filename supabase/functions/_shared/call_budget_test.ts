@@ -37,7 +37,7 @@ useDb({
     if (fn === "plants_of_login") { const s = shapeOf(a.p_login); return [{ vendor_id: String(ours(s.plant)), id: ours(s.plant) }]; }
     if (fn === "plants_list_seen") return { plants: a.p_plants.map((p: any) => ({ id: Number(p.vendor_id), vendor_id: p.vendor_id, name: p.name })) };
     if (fn === "chosen_plant_ids") return SHAPES.map((s) => ours(s.plant));
-    if (fn === "sync_logins") return SHAPES.map((s) => ({ ...account(s.login), user_id: `u-${s.login}` }));
+    if (fn === "sync_logins_due") return SHAPES.map((s) => ({ ...account(s.login), user_id: `u-${s.login}` })).filter((x) => isSyncMinute(x.id, Number(a.p_ts)));
     if (fn === "account_refresh_get") return `rt:${shapeOf(a.p_account).login}`;
     return null;
   },

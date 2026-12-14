@@ -15,11 +15,17 @@ useDb({
   rpc: async (fn: string, args: Record<string, unknown>) => {
     if (fn === "account_mark") marks.push(args);
     if (fn === "account_refresh_get") return "rt-old";
-    if (fn === "poll_jobs_v2") return [{ account_id: LOGIN, user_id: "u1", brand: "sunsynk", username: "owner@example.test", access_token: "at-old", access_expires_at: 1, plant_id: 495944, timezone: "Africa/Johannesburg", plant_version: 1 }];
-    if (fn === "inverters_cached_many") {
-      return ["2303222237", "2303222273"].map((sn) => ({ sn, plant_id: 495944, account_id: LOGIN, last_reading: { carried: false, ts: tempTs } }));
+    if (fn === "temps_due") {
+      const m = Math.floor(Number(args.p_ts) / 60) % TEMP_EVERY_MIN;
+      return ["2303222237", "2303222273"]
+        .filter((sn) => tempMinute(sn) === m)
+        .map((sn) => ({ account_id: LOGIN, user_id: "u1", brand: "sunsynk", username: "owner@example.test", access_token: "at-old", access_expires_at: 1, plant_id: 495944, timezone: "Africa/Johannesburg", plant_version: 1, sn }));
     }
-    if (fn === "sync_logins") return [{ id: LOGIN, user_id: "u1", username: "owner@example.test", brand: "sunsynk", access_token: "at-old", access_expires_at: 1 }];
+    if (fn === "sync_logins_due") {
+      return isSyncMinute(LOGIN, Number(args.p_ts))
+        ? [{ id: LOGIN, user_id: "u1", username: "owner@example.test", brand: "sunsynk", access_token: "at-old", access_expires_at: 1 }]
+        : [];
+    }
     return [];
   },
   configuredPlants: async () => [],
@@ -27,7 +33,6 @@ useDb({
 } as any);
 
 const LOGIN = "11111111-2222-3333-4444-555555555555";
-let tempTs = 0;
 const realFetch = globalThis.fetch;
 // SunSynk answers the refresh normally and refuses it (no access_token in data); input may 404
 function brand(inputStatus = 200, otherStatus = 200, inputTime: string | null = "2026-11-28 10:00:00") {
@@ -126,7 +131,6 @@ Deno.test({ name: "history temps marks a refused login once, however many of its
   brand();
   let t = ts;
   while (tempMinute("2303222237") !== Math.floor(t / 60) % TEMP_EVERY_MIN) t += 60;   // both serials share the minute
-  tempTs = t;
   const out = await runTemps(t);
   assertEquals(out.failed, 2);
   assertEquals(marks.length, 1);
