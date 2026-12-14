@@ -9,7 +9,7 @@ const hrsMin = h => { const m = Math.round(h * 60); return m >= 60 ? Math.floor(
 // the app's battery words (tabs.jsx): a time only at 200 W or more, a day or more in days
 const dur = h => h >= 24 ? (Math.round(h / 24) > 1 ? 'about ' + Math.round(h / 24) + ' days' : 'about a day') : hrsMin(h);
 const battState = (kw, soc) => kw >= .2 ? (soc > .995 ? 'Charging' : 'Full in <b>' + dur((1 - soc) * CAP / kw) + '</b>')
-  : kw <= -.2 ? 'Empty in <b>' + dur((soc - RES) * CAP / -kw) + '</b>' : kw > .005 ? 'Charging' : kw < -.005 ? 'Powering the house' : 'Resting';
+  : kw <= -.2 ? '<b>' + dur((soc - RES) * CAP / -kw) + '</b> to ' + Math.round(RES * 100) + '% reserve' : kw > .005 ? 'Charging' : kw < -.005 ? 'Powering the house' : 'Resting';
 // the app's line under Solar and Home (components.jsx solarWord / homeWord): the biggest share names it
 const SUN_W = { Home: 'powering the house', Battery: 'charging the battery', Grid: 'sending to the grid' }, FROM_W = { Solar: 'solar', Battery: 'the battery', Grid: 'the grid' };
 function shareWord(kw, parts, sun, night) {
@@ -173,7 +173,7 @@ for (let i = 0; i < 140; i++) { const s = document.createElement('i'); s.style.l
 
 /* ---------- five moments: each one sets the sky and the card once ---------- */
 const MO = [[13.5, 810], [18.333, 1100], [21.5, 1290]];
-$('chEmpty').textContent = 'Empty in ' + hrsMin((D.soc[1290] - RES) * CAP / -D.bat[1290]);
+$('chEmpty').textContent = hrsMin((D.soc[1290] - RES) * CAP / -D.bat[1290]) + ' to ' + Math.round(RES * 100) + '% reserve';
 const day = $('day'), stage = $('stage'), top = $('top'), cardEl = $('card');
 const card = { tGrid: $('tGrid') };
 const moments = [...document.querySelectorAll('.moment')];
@@ -529,7 +529,7 @@ function show(n, ms) {
   g('load').classList.toggle('hi', p.k >= 3);
   glide(X(p.m), Y(p.soc), ms);
   g('range').value = n;
-  g('range').setAttribute('aria-valuetext', hm(p.m) + ', empty in ' + dur(left));
+  g('range').setAttribute('aria-valuetext', hm(p.m) + ', ' + dur(left) + ' to ' + RES + '% reserve');
 }
 g('range').max = pts.length - 1;
 const stop = autoplay(svg.parentNode, 160, () => { if (i === pts.length - 1 && hold++ < 16) return; hold = 0; show((i + 1) % pts.length, 160); });
@@ -639,7 +639,7 @@ function show(n) {
   w('clock').textContent = s.t;
   // the app's fullscreen narrative (flow.jsx), word for word
   const B_ = '<b style="color:#a78bfa">battery</b>', S_ = '<b style="color:#3ddc84">Solar</b>';
-  const left = bOut >= .2 ? `, with about ${dur((s.soc / 100 - RES) * CAP / bOut)} left` : '';
+  const left = bOut >= .2 ? `, with about ${dur((s.soc / 100 - RES) * CAP / bOut)} to reserve` : '';
   w('narr').innerHTML = s.off ? `<b>The grid is off.</b> Your ${B_} is powering the home${left}.`
     : bOut ? `Your ${B_} is powering the home.` : `${S_} is covering the home${bIn ? ' and charging the battery' : ''}.`;
   [['Solar', s.solar], ['Grid', s.grid], ['BattW', Math.abs(s.batt)]].forEach(([k, v]) => { const [a, u] = v ? kw(v) : [0, 'W']; w('v' + k).textContent = a; w('u' + k).textContent = u; });
