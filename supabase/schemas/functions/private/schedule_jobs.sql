@@ -25,7 +25,8 @@ begin
     -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
     ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
     -- The daily run already follows up payments during hours 4 and 5 UTC.
-    ('billing-follow-up',    '7 0-3,6-23 * * *',   $c$select private.call_fn('billing/follow-up', '{}', 120000)$c$),
+    ('billing-follow-up',    '* 0-3,6-23 * * *',   $c$select private.call_fn('billing/follow-up', '{}', 120000)
+      where private.jobs_on() and private.billing_follow_up_due(now())$c$),
     -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
     -- SOLAR-869: the take runs here every minute (its windows and summary keep time); the function is
     -- called only when it gave an email, and takes the same pending one. A restored database takes nothing

@@ -6807,12 +6807,12 @@ begin
     ref := billing.begin_attempt(inv,'card_page',t)->>'reference';
     perform pg_temp.ok(tag || ' no explicit plants', (select plants is null from billing.invoices where id=inv));
     if n = 1 then
-      perform plants.unclaim(a,array[p],t + interval '1 minute');
+      perform plants.unclaim(a,array[p],t);
     elsif n = 2 then
       perform plants.remove_login(a,l,t + interval '1 minute');
     else
       q := pg_temp.pid(9987101210+n);
-      perform billing.set_chosen_plants(a,array[q],t + interval '1 minute');
+      perform billing.set_chosen_plants(a,array[q],t);
     end if;
     perform pg_temp.ok(tag || ' closed', not exists(select 1 from billing.seats where plant=p and closed_at is null));
     perform pg_temp.ok(tag || ' no purge', not exists(select 1 from private.history_delete_queue where plant_id=p)
@@ -6832,6 +6832,21 @@ begin
     perform pg_temp.ok(tag || ' settled', not billing.payment_hold(p,t + interval '3 minutes'));
     perform pg_temp.ok(tag || ' ordinary purge', billing.purge_now(p,t + interval '3 minutes') is not null);
   end loop;
+end $$;
+
+-- A login lock can delay removal until after a later transaction starts a payment.
+do $$
+declare a uuid := pg_temp.acct('B25wait'); l uuid; p bigint; t timestamptz; ref text;
+begin
+  l := pg_temp.link(a,'B25wait','{9987101222}',now()-interval '32 days');
+  p := pg_temp.pid(9987101222);
+  perform pg_temp.buy(a,'home','month',array[p],now()-interval '32 days','AUTH_wait');
+  t := clock_timestamp();
+  ref := billing.begin_attempt((billing.pay_now(a,t)->>'invoice')::uuid,'card_page',t)->>'reference';
+  perform plants.remove_login(a,l);
+  perform pg_temp.ok('B25 later payment survives lock wait',t>now() and billing.payment_hold(p,clock_timestamp())
+    and not exists(select 1 from private.history_delete_queue where plant_id=p));
+  perform pg_temp.ok('B25 delay does not extend cutoff',not billing.payment_hold(p,t+interval '24 hours'));
 end $$;
 
 -- SOLAR-1013 B21. Ownership is the provider reference, never the last payer to present it.
@@ -6869,8 +6884,17 @@ begin
   perform pg_temp.ok('B21 one R1 refund',(select count(*)=1 and min(coalesce(rf.amount_minor,pa.amount_minor))=100
     from billing.refunds rf join billing.payment_attempts pa on pa.id=rf.attempt where rf.reference=ref));
 
+  ref := billing.begin_attempt((billing.start_card_check(b,t)->>'invoice')::uuid,'card_page',t)->>'reference';
+  tx := jsonb_set(pg_temp.tx_ok(ref,'AUTH_invalid'),'{authorization,authorization_code}','false');
+  r := billing.apply_payment(ref,tx,t);
+  perform pg_temp.eq('B21 invalid code refunded',r->>'action','refund');
+  perform billing.apply_payment(ref,tx,t);
+  perform pg_temp.ok('B21 invalid replay retains prior card and one refund',
+    (billing.active_method(b)).auth_ref='AUTH_b21b' and (select count(*)=1 from billing.refunds f where f.reference=ref));
+  perform pg_temp.ok('B21 malformed expiry ignored',billing.save_method(b,
+    jsonb_set(jsonb_set(pg_temp.tx_ok(ref,'AUTH_b21b'),'{authorization,exp_month}','13'),'{authorization,exp_year}','"N/A"'),t) is not null);
   ref := billing.begin_attempt((billing.start_card_check(b,pe)->>'invoice')::uuid,'card_page',pe)->>'reference';
-  tx := jsonb_set(pg_temp.tx_ok(ref,'AUTH_one_use'),'{authorization,reusable}','false');
+  tx := jsonb_set(jsonb_set(pg_temp.tx_ok(ref,'AUTH_b21b'),'{authorization,exp_month}','"N/A"'),'{authorization,exp_year}','999999');
   r := billing.apply_payment(ref,tx,pe);
   perform pg_temp.eq('B21 legitimate renewal applied',r->>'action','applied');
   perform pg_temp.ok('B21 no refund on renewal',r->>'refund' is null and (pg_temp.sub(b)).period_end > pe);
@@ -6890,7 +6914,7 @@ begin
   perform pg_temp.ok('B20 repeat notice keeps pending age',pg_temp.alert('refund_pending','psh_b20',t + interval '49 hours'));
   update billing.refunds set status='processed',updated_at=t+interval '50 hours' where id=rf;
   perform pg_temp.ok('B20 cleared',not pg_temp.alert('refund_pending','psh_b20',t + interval '51 hours'));
-  perform pg_temp.ok('B20 outside daily window',position('7 0-3,6-23 * * *' in pg_get_functiondef('private.schedule_jobs'::regproc)) > 0);
+  perform pg_temp.ok('B20 outside daily window',position('* 0-3,6-23 * * *' in pg_get_functiondef('private.schedule_jobs'::regproc)) > 0);
   perform pg_temp.member(a,'b20a',9987101401);
   perform pg_temp.member(b,'b20b',9987101402);
   ref := billing.begin_attempt((billing.pay_now(a,t)->>'invoice')::uuid,'card_page',t)->>'reference';
@@ -6899,8 +6923,19 @@ begin
   insert into billing.refunds(reference,currency,reason,status,created_at,updated_at)
     values ('psh_b20manual','ZAR','manual','failed',t,t) returning id into man;
   n := pg_temp.tries(b);
-  batch := billing.run_batch(t+interval '2 hours',true);
+  update billing.refunds set next_try_at=t+interval '1 hour 5 seconds' where id=rf;
+  update billing.payment_attempts set claimed_until=t+interval '1 hour 5 seconds' where reference=ref;
+  perform pg_temp.ok('B20 next minute after delayed response',private.billing_follow_up_due(t+interval '61 minutes'));
+  batch := billing.run_batch(t+interval '1 hour',true);
+  perform pg_temp.ok('B20 no early retry',not (batch->'verify' ? ref) and
+    not (batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',rf))));
+  batch := billing.run_batch(t+interval '61 minutes',true);
   perform pg_temp.ok('B20 verify unanswered',batch->'verify' ? ref);
+  perform billing.verify_unanswered(ref,t+interval '61 minutes 5 seconds');
+  perform pg_temp.ok('B20 timeout waits another hour',
+    not (billing.run_batch(t+interval '121 minutes',true)->'verify' ? ref));
+  perform pg_temp.ok('B20 timeout retried next minute',
+    billing.run_batch(t+interval '122 minutes',true)->'verify' ? ref);
   perform pg_temp.ok('B20 automatic retry',batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',rf)));
   perform pg_temp.ok('B20 manual untouched',not (batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',man)))
     and billing.claim_refund(man,t+interval '2 hours') is null);

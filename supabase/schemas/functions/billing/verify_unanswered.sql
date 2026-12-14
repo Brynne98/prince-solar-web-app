@@ -17,6 +17,9 @@ begin
   if inv.account is not null then perform billing.lock_account(inv.account); end if;
   select * into att from billing.payment_attempts where id = att.id for update;
   if att.status not in ('created', 'pending', 'unknown') then return jsonb_build_object('action', 'unanswered'); end if;
+  -- A transport failure must not turn minute-level due checks into minute-level retries.
+  -- Keep this separate from the payment lease and the first unanswered timestamp.
+  update billing.payment_attempts set follow_up_after = p_at + interval '1 hour' where id = att.id;
   -- a saved-card charge waits for the card service however long (B16): marked, so the daily run asks the
   -- others first next time
   if att.channel = 'saved_card' then

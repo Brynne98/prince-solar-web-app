@@ -9,6 +9,7 @@ begin
   perform pg_advisory_xact_lock_shared(3, 0);   -- waits for a billing run (SOLAR-438)
   perform billing.lock_account(p_account);
   perform billing.lock_plants(p_plants);
+  p_at := billing.seat_decision_at(p_account, p_at);
   delete from plants.claims where account = p_account and plant = any (p_plants);
   with c as (
     update billing.seats set closed_at = p_at, close_reason = 'login_removed'

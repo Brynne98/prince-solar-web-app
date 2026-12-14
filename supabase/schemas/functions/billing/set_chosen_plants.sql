@@ -19,6 +19,7 @@ begin
   want := array(select distinct x from unnest(coalesce(p_plants, '{}')) x order by 1);
   had := array(select plant from billing.seats where account = p_account and closed_at is null order by 1);
   perform billing.lock_plants(want || had);
+  p_at := billing.seat_decision_at(p_account, p_at);
   st := billing.account_status(p_account, p_at);
 
   if st.state not in ('none', 'trialing', 'active') then

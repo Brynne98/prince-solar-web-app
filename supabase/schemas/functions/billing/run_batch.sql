@@ -22,6 +22,7 @@ begin
   select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at), '[]') into verify from (
     select reference, created_at, verify_unanswered_at from billing.payment_attempts
      where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
+       and (not p_follow_up or follow_up_after is null or follow_up_after <= p_at)
      -- tries the card service did not answer last time go to the back, so they cannot starve the rest
      order by verify_unanswered_at nulls first, created_at limit 200) v;
   -- Only the daily run may create charges or advance a subscription.

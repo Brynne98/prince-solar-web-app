@@ -6,6 +6,7 @@ do $$ begin
   end if;
 end $$;
 
+alter table billing.payment_attempts add column follow_up_after timestamptz;
 alter table billing.refunds add column pending_since timestamptz;
 CREATE OR REPLACE FUNCTION billing.refund_pending_since()
  RETURNS trigger
@@ -114,6 +115,47 @@ AS $function$
        and coalesce(h.last_run_at, so.switched_at) <= p_at - j.quiet
   ) x
 $function$;
+CREATE OR REPLACE FUNCTION billing.verify_unanswered(p_reference text, p_at timestamp with time zone DEFAULT now())
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'billing', 'pg_temp'
+AS $function$
+declare att billing.payment_attempts; inv billing.invoices;
+begin
+  -- on hold for the way back (billing.pause_payments): no try changes, as in apply_payment
+  lock table billing.payments_pause in share mode;
+  if exists (select 1 from billing.payments_pause) then
+    raise exception 'payments are on hold for an update' using errcode = '55000';
+  end if;
+  select * into att from billing.payment_attempts where reference = p_reference;
+  if not found then return jsonb_build_object('action', 'ignored'); end if;
+  select * into inv from billing.invoices where id = att.invoice;
+  if inv.account is not null then perform billing.lock_account(inv.account); end if;
+  select * into att from billing.payment_attempts where id = att.id for update;
+  if att.status not in ('created', 'pending', 'unknown') then return jsonb_build_object('action', 'unanswered'); end if;
+  -- A transport failure must not turn minute-level due checks into minute-level retries.
+  -- Keep this separate from the payment lease and the first unanswered timestamp.
+  update billing.payment_attempts set follow_up_after = p_at + interval '1 hour' where id = att.id;
+  -- a saved-card charge waits for the card service however long (B16): marked, so the daily run asks the
+  -- others first next time
+  if att.channel = 'saved_card' then
+    update billing.payment_attempts set verify_unanswered_at = p_at where id = att.id;
+    return jsonb_build_object('action', 'unanswered');
+  end if;
+  if att.channel <> 'card_page' or inv.kind not in ('renewal', 'owed') then
+    return jsonb_build_object('action', 'unanswered');
+  end if;
+  if p_at >= billing.card_page_end(att, inv) then   -- null (no end yet): marked unanswered below
+    update billing.payment_attempts
+       set status = 'failed', gateway_response = 'timeout: no final answer by the page''s end',
+           settled_at = p_at, claimed_until = null, verified_processing = false, verify_unanswered_at = null
+     where id = att.id;
+    return jsonb_build_object('action', 'failed', 'kind', inv.kind, 'declined', false, 'hard', false);
+  end if;
+  update billing.payment_attempts set verify_unanswered_at = coalesce(verify_unanswered_at, p_at) where id = att.id;
+  return jsonb_build_object('action', 'unanswered');
+end $function$;
 CREATE OR REPLACE FUNCTION billing.run_batch(p_at timestamp with time zone, p_follow_up boolean)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -138,6 +180,7 @@ begin
   select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at), '[]') into verify from (
     select reference, created_at, verify_unanswered_at from billing.payment_attempts
      where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
+       and (not p_follow_up or follow_up_after is null or follow_up_after <= p_at)
      -- tries the card service did not answer last time go to the back, so they cannot starve the rest
      order by verify_unanswered_at nulls first, created_at limit 200) v;
   -- Only the daily run may create charges or advance a subscription.
@@ -268,6 +311,21 @@ begin
                                   where pa.reference = p_args->>'reference')
   end;
 end $function$;
+CREATE OR REPLACE FUNCTION private.billing_follow_up_due(p_at timestamp with time zone)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  -- Mirror run_batch's eligibility. Claims and the pause are checked again by the worker.
+  select not exists (select 1 from billing.payments_pause) and (
+    exists (select 1 from billing.payment_attempts
+             where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
+       and (follow_up_after is null or follow_up_after <= p_at))
+    or exists (select 1 from billing.refunds r
+                where (r.status in ('due', 'failed', 'sending') or (r.status = 'pending' and r.bank_back <> '{}'))
+                  and billing.refund_sendable(r, p_at)))
+$function$;
 CREATE OR REPLACE FUNCTION private.schedule_jobs()
  RETURNS void
  LANGUAGE plpgsql
@@ -295,7 +353,8 @@ begin
     -- two never overlap (SOLAR-719). Its last start is billing.next_run_at's 05:58.
     ('billing-run',          '1-58/3 4-5 * * *',   $c$select private.call_fn('billing/run', '{}', 120000)$c$),
     -- The daily run already follows up payments during hours 4 and 5 UTC.
-    ('billing-follow-up',    '7 0-3,6-23 * * *',   $c$select private.call_fn('billing/follow-up', '{}', 120000)$c$),
+    ('billing-follow-up',    '* 0-3,6-23 * * *',   $c$select private.call_fn('billing/follow-up', '{}', 120000)
+      where private.jobs_on() and private.billing_follow_up_due(now())$c$),
     -- error emails to admin@ by the 28 Nov rules (SOLAR-682), sent directly, not through the owner queue
     -- SOLAR-869: the take runs here every minute (its windows and summary keep time); the function is
     -- called only when it gave an email, and takes the same pending one. A restored database takes nothing
@@ -345,7 +404,7 @@ begin
     -- SOLAR-790 plan 3b: public.agg_minute is no longer written
     'agg-minute-rollup');
 end $function$;
-revoke all on function billing.run_batch(timestamptz, boolean), billing.refund_pending_since()
+revoke all on function private.billing_follow_up_due(timestamptz), billing.run_batch(timestamptz, boolean), billing.refund_pending_since()
   from public, anon, authenticated, service_role;
 create trigger refund_pending_clock before insert or update on billing.refunds
   for each row execute function billing.refund_pending_since();

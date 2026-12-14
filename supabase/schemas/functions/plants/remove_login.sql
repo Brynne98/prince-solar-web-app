@@ -16,10 +16,11 @@ begin
   perform billing.lock_account(p_account);
   select l.refresh_secret_id into v_secret from plants.logins l where l.id = p_login and l.account = p_account;
   if not found then raise exception 'no such login on this account' using errcode = 'P0002'; end if;
-  st := billing.account_status(p_account, p_at);
   reached := array(select plant from plants.login_plants where login = p_login order by 1);
   perform billing.lock_plants(reached);
+  p_at := billing.seat_decision_at(p_account, p_at);
 
+  st := billing.account_status(p_account, p_at);
   delete from plants.logins where id = p_login;   -- its list and events go with it
   if v_secret is not null and not exists (select 1 from plants.logins o where o.refresh_secret_id = v_secret) then
     delete from vault.secrets s where s.id = v_secret;
