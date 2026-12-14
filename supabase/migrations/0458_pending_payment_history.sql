@@ -17,7 +17,6 @@ $function$;
 CREATE OR REPLACE FUNCTION billing.seat_decision_at(p_account uuid, p_at timestamp with time zone)
  RETURNS timestamp with time zone
  LANGUAGE sql
- VOLATILE
  SET search_path TO ''
 AS $function$
   -- After acquiring account and plant locks, advance the transaction clock only if
