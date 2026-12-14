@@ -762,7 +762,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     };
     const socD = vis.soc ? seriesPath(0, pts.length - 1, xFn, at('soc', ysocFn)) : '';
     const xticks = xTicksFor(mobile);
-    return (
+    const background = (
       <>
         <defs>
           <clipPath id="plotclip"><rect x={m.l} y={m.t - 8} width={innerW} height={innerH + 16} /></clipPath>
@@ -791,6 +791,10 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
           <text key={'gx' + t} x={xFn(t / 5)} y={m.t + innerH + 22} textAnchor="middle" className="ax">{HM(t)}</text>
         ))}
         <line x1={m.l} x2={m.l + innerW} y1={yFn(0)} y2={yFn(0)} stroke="rgba(var(--ink-rgb),0.16)" />
+      </>
+    );
+    const series = (
+      <>
         <g clipPath="url(#plotclip)">
           {vis.pv && areaFill('pv', C.pv)}
           {vis.load && areaFill('load', C.load)}
@@ -805,6 +809,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
         {vis.soc && <path d={socD} fill="none" stroke={C.soc} strokeWidth="1.1" strokeOpacity="0.9" />}
       </>
     );
+    return { background, series };
   }, [hasData, pts, scale.ticks, lo, hi, m.l, m.t, innerW, innerH, mobile, gaps, heldKey, vis.pv, vis.load, vis.grid, vis.batt, vis.soc]);
 
   // ---------------------------- DAY (power) ----------------------------
@@ -835,7 +840,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
         onMouseMove={onMove}
         onTouchStart={e => { if (e.touches[0]) setHover(idxFromX(e.touches[0].clientX, e.currentTarget)); }}
         onTouchMove={e => e.touches[0] && setHover(idxFromX(e.touches[0].clientX, e.currentTarget))}>
-        {staticPlot}
+        {staticPlot.background}
 
         {band && (
           <g>
@@ -864,6 +869,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
           </g>
         )}
 
+        {staticPlot.series}
         {hp && (
           <g>
             <line x1={x(hover)} x2={x(hover)} y1={m.t} y2={m.t + innerH} stroke="rgba(var(--ink-rgb),0.25)" />

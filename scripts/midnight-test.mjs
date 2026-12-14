@@ -108,12 +108,12 @@ async function device({ midnight, tz = 'Africa/Johannesburg', lead = 0, start = 
 }
 // A component drawn with React's hooks kept between draws: draw() returns its element, with the first
 // frame after a change (before its effects) in first().
-function mount(Comp, props) {
+function mount(Comp, props, useLayoutEffect = () => {}) {
   const slots = []; let i = 0, dirty = false, queue = [], asked = false;
   const same = (a, b) => a && b && a.length === b.length && a.every((x, k) => Object.is(x, b[k]));
   const slot = (init) => { if (i >= slots.length) slots.push(init()); return slots[i++]; };
   const hooks = { useState: (v) => { const s = slot(() => { const o = { v: typeof v === 'function' ? v() : v }; o.set = (x) => { const n = typeof x === 'function' ? x(o.v) : x; if (!Object.is(n, o.v)) { o.v = n; dirty = true; asked = true; } }; return o; }); return [s.v, s.set]; },
-    useRef: (v) => slot(() => ({ current: v })), useId: () => 'id', useCallback: (f) => f, useLayoutEffect() {}, useSyncExternalStore: (a, get) => get(),
+    useRef: (v) => slot(() => ({ current: v })), useId: () => 'id', useCallback: (f) => f, useLayoutEffect, useSyncExternalStore: (a, get) => get(),
     useMemo: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) Object.assign(s, { d, v: f() }); return s.v; },
     useEffect: (f, d) => { const s = slot(() => ({})); if (!same(s.d, d)) queue.push(() => { s.d = d; s.off?.(); s.off = f(); }); } };
   const pass = () => { globalThis.reactStub = hooks; try { let el; do { dirty = false; i = 0; queue = []; el = Comp(props()); } while (dirty); return el; } finally { delete globalThis.reactStub; } };
@@ -319,6 +319,41 @@ for (const lead of [0, -5 * MIN]) for (const [name, net] of [['hang', { wait: In
     chart.unmount();
   }
   globalThis.setInterval = si;
+}
+// History selection must leave the power and charge colours untinted.
+{
+  const d = await device({ midnight: JHB });
+  const layout = [], oldObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const day = d.store.get().today;
+  const today = { ...day, points: day.points.map(p => ({ ...p, soc: 65 })) };
+  const chart = mount(d.app.HistoryView, () => ({ today, refreshKey: 0 }), f => layout.push(f));
+  const first = chart.draw();
+  first.props.plotRef.current = { clientWidth: 900 };
+  const cleanups = layout.splice(0).map(f => f());
+  const plot = () => chart.draw().props.plot;
+  const event = clientX => ({ clientX, currentTarget: { getBoundingClientRect: () => ({ left: 0 }) } });
+  const layers = () => {
+    const order = [];
+    find(plot(), ({ type, props }) => {
+      if (type === 'text' && props.children === 'kW') order.push('axis');
+      if (type === 'rect' && props.strokeDasharray) order.push('band');
+      if (type === 'g' && props.clipPath) order.push('power');
+      if (type === 'path' && props.d && props.strokeOpacity) order.push('SOC');
+      if (type === 'circle' && !order.includes('hover')) order.push('hover');
+      return false;
+    });
+    return order;
+  };
+  plot().props.onMouseDown(event(150));
+  plot().props.onMouseMove(event(450));
+  eq('History paint order during drag', layers(), ['axis', 'band', 'power', 'SOC']);
+  plot().props.onMouseUp();
+  plot().props.onMouseMove(event(300));
+  eq('History paint order with selection and hover', layers(), ['axis', 'band', 'power', 'SOC', 'hover']);
+  cleanups.forEach(f => f?.());
+  globalThis.ResizeObserver = oldObserver;
+  chart.unmount();
 }
 // loading, before the plant's zone or the server's time: a blank date, never the device's
 {
