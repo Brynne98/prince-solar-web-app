@@ -6,7 +6,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, FieldLabel, SignOutButton, invalidProps, resetAsked, useFieldErrors } from './auth.jsx';
 import { BusyButton, LockIcon, Meter, Segmented, Skeleton, SkelLine, Switch, Tip, dayText, fmtTime, moneySymbol, plantLabel, shiftDate } from './components.jsx';
-import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
+import { askSnapshotEarly, dayFor, fetchDay, fetchMe, planLinkTold, fetchNotifications, fetchNotificationsIfChanged, fetchPlantDays, fetchPlantStates, fetchSnapshot, isStale, periodFigs, plantNow, plantSending, plantToday, pushResync, readNotifications, realPoints, savePlantConfig, savePrefs, sendFeedback, setCurrentPlant, syncProgress } from './data.jsx';
 import { plantDateStr, plantTime, serverClock } from './plant-day.mjs';
 import { PlanLinkCard, clearPageHash } from './plan-link.jsx';
 import { AT, Dialog, LinkDialog, LinkForm, LinkGate, accountNow, addAsked, askReconnect, reconnectAsked, reconnectDone, billingReturn, checkReturn, hasActivePlant, mayPick, mountNode, reloadAccount, settlePayment, takeAddAsk, useAccount, useAccountWatch } from './link.jsx';
@@ -1741,7 +1741,14 @@ function App({ links }) {
   // on the next minute's read (SOLAR-389).
   const readingLive = !!rawSnap && plantStatus(rawSnap).status === 'live';
   // a refusal while the readings are fresh leaves Live as it is: the reason turns too (SOLAR-736)
-  useEffect(() => { if (rawSnap) links.refresh(); }, [readingLive, loginCut]); // eslint-disable-line react-hooks/exhaustive-deps
+  // SOLAR-1008: LinkGate just loaded api_logins; only re-read when live/cut state turns after the
+  // first snapshot arrives (or immediately if the first snapshot already reports a cut).
+  const hadSnap = useRef(false);
+  useEffect(() => {
+    if (!rawSnap) return;
+    if (!hadSnap.current) { hadSnap.current = true; if (!loginCut) return; }
+    links.refresh();
+  }, [readingLive, loginCut]); // eslint-disable-line react-hooks/exhaustive-deps
   const [flashSection, setFlashSection] = useState(null); // a Settings section to flash once on arrival
   // The account's state: the notices on Live and in the bell come from it (SOLAR-641).
   const acct = useAccount();
@@ -1808,12 +1815,12 @@ function App({ links }) {
       const listed = new Set(links.accounts.flatMap(a => (a.plants || []).map(p => Number(p.plant_id))));
       let m = await (early || fetchMe());
       if (early && (m.plants || []).some(p => !p.view && !listed.has(p.id))) m = await fetchMe();
-      const acct = reloadAccount().catch(() => null);
-      const a = early ? null : await acct;
-      if (early) acct.then(x => { if (mounted.current && x && x.state === 'ended') location.reload(); });
+      // SOLAR-1008: on first load (early != null), SignedIn just finished reloadAccount() before
+      // mounting App; reuse accountNow() instead of firing a duplicate api_account_state RPC.
+      const a = early && accountNow() ? accountNow() : await reloadAccount().catch(() => null);
       // signed out meanwhile: App is gone
-      if (!mounted.current) return;
-      if (a && a.state === 'ended') { location.reload(); return; }
+      if (!mounted.current) return null;
+      if (a && a.state === 'ended') { location.reload(); return null; }
       setMe(m);
       const ids = (m.plants || []).map(p => p.id);
       // The address names its plant (?plant=, from an email or a reload); one that isn't the
@@ -1839,7 +1846,8 @@ function App({ links }) {
       // The plant on screen stopped (SOLAR-251): clear its readings, as a switch does.
       toPlant(wanted, cfg);
       setMeErr(null);
-    } catch (e) { setMeErr(e.message); }
+      return m;
+    } catch (e) { setMeErr(e.message); return null; }
   }, []);
   // Name of the plant just switched to, shown in the status pill until the new
   // snapshot has been on screen for a moment; null the rest of the time.
@@ -1857,8 +1865,6 @@ function App({ links }) {
     setCurrentPlant(id, cfg?.currency, cfg?.timezone);
     if (id !== store.get().plant) { plantNow.days = null; plantNow.sync = null; syncDaysRef.current = null; }
     store.setPlant(id);
-    // how much history this plant has: the empty-state copy reads it
-    fetchPlantDays().then(d => { plantNow.days = d; }).catch(() => {});
   };
   const switchPlant = (id) => {
     if (tab === 'system' && settingsDirty.current) { setSwitchBlocked(n => n + 1); return; }
@@ -1877,12 +1883,17 @@ function App({ links }) {
   plantNow.sync = snap?.sync ?? null;
   const syncDaysRef = useRef(null);
   useEffect(() => {
-    const sync = snap?.sync ?? null;
-    if (!sync) return;
-    if (syncDaysRef.current != null && sync.days !== syncDaysRef.current) {
+    if (!snap) return;
+    // SOLAR-1008: emptyText only needs day counts < 3 or during an active import; established
+    // plants already carry >= 3 days in api_overview's figures.days so skip api_plant_days.
+    const fDays = periodFigs(snap).days;
+    const sync = snap.sync ?? null;
+    if (Array.isArray(fDays) && fDays.length >= 3 && !sync?.fetching) {
+      plantNow.days = fDays.length;
+    } else if (plantNow.days == null || (sync && syncDaysRef.current != null && sync.days !== syncDaysRef.current)) {
       fetchPlantDays().then(d => { plantNow.days = d; }).catch(() => {});
     }
-    syncDaysRef.current = sync.days;
+    if (sync) syncDaysRef.current = sync.days;
   }, [snap]);
   // A config save can change which plant is shown (a removed login); the data follows it.
   // A reconnected login also clears the banner, so the gate's list is read again.
@@ -1906,8 +1917,15 @@ function App({ links }) {
   const mounted = useRef(true);
   useEffect(() => {
     store.start();
-    loadMe().then(() => { store.request('first'); pushResync().catch(() => {}); });
-    const off = pageClock.on(() => { if (store.get().plant == null) loadMe().then(() => store.request('first')); });
+    const firstReq = (m) => {
+      // SOLAR-1008: single-plant non-admin accounts show their only plant from api_overview;
+      // Plants / About still call requestStates() when opened.
+      const ps = m?.plants || [];
+      const needStates = ps.length > 1 || ps.some(p => p.view);
+      store.request('first', needStates ? undefined : { states: 0 });
+    };
+    loadMe().then((m) => { firstReq(m); pushResync().catch(() => {}); });
+    const off = pageClock.on(() => { if (store.get().plant == null) loadMe().then(firstReq); });
     // Setup takes over with no plant on screen: not the last one's day (SOLAR-769)
     return () => { mounted.current = false; off(); store.stop(); setCurrentPlant(null); };
   }, []);

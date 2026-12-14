@@ -77,7 +77,22 @@ export function niceScale(min, max, targetTicks) {
 /** Numbers that glide to their new values over --dur-slow when a new reading moves them, so a
  *  graph's scale or a bar moves rather than jumps (SOLAR-960). A new `key` (another day or plant,
  *  the first data) takes the new values at once, as does reduce-motion (--dur-slow is 0 then). */
-const glideMs = () => typeof getComputedStyle !== 'function' ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-slow')) || 0;
+// SOLAR-1008: cache --dur-slow instead of calling getComputedStyle() on every hover frame;
+// reset if prefers-reduced-motion flips at runtime.
+let cachedGlideMs = null;
+let glideWatchInit = false;
+const glideMs = () => {
+  if (typeof getComputedStyle !== 'function') return 0;
+  if (!glideWatchInit && typeof matchMedia === 'function') {
+    glideWatchInit = true;
+    const mq = matchMedia('(prefers-reduced-motion: reduce)');
+    mq.addEventListener?.('change', () => { cachedGlideMs = null; });
+  }
+  if (cachedGlideMs == null) {
+    cachedGlideMs = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-slow')) || 0;
+  }
+  return cachedGlideMs;
+};
 export function useGlide(target, key) {
   const [shown, setShown] = React.useState(target);
   const now = React.useRef(target), was = React.useRef(key);
@@ -242,8 +257,8 @@ function xTicksFor(mobile) {
   return ticks;
 }
 /** Pointer → bucket index on the day axis, held to 0..lastIdx (the last bucket with data). */
-const idxFromPointer = (clientX, el, m, innerW, lastIdx) => {
-  const mx = clientX - el.getBoundingClientRect().left;
+const idxFromPointer = (clientX, el, m, innerW, lastIdx, left) => {
+  const mx = clientX - (left ?? el.getBoundingClientRect().left);
   return Math.max(0, Math.min(lastIdx, Math.round(((mx - m.l) / innerW) * DAY_LAST)));
 };
 /** Runs of 30 min or more with no reading, as [from, to] buckets: the last reading before
@@ -406,58 +421,47 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
 
   const isTemp = kind === 'temp';
   const fKey = kind === 'output' ? ['fmin', 'fmax'] : ['gmin', 'gmax'];
+  const fKey0 = fKey[0], fKey1 = fKey[1];
   // the grid's voltage graph draws the inverters' volts only; its frequency is a row in Grid supply (SOLAR-936, pick 10)
   const withF = kind === 'output';
-  const has = (i, p) => isTemp ? (p.ac != null || (p.dc != null && !i.dcFlat)) : (p.v != null || (withF && p[fKey[0]] != null));
-  const at = i => order ? (order.indexOf(i.sn) + 1 || order.length + 1) : 0;
-  const shown = (invs || []).filter(i => i.points && i.points.some(p => has(i, p))).sort((x, y) => at(x) - at(y));
+  const orderKey = order ? order.join(',') : '';
+  const { shown, lastData, lastIdx, hasV, hasF, ys, fs, fInv } = React.useMemo(() => {
+    const hasPt = (i, p) => isTemp ? (p.ac != null || (p.dc != null && !i.dcFlat)) : (p.v != null || (withF && p[fKey0] != null));
+    const at = i => order ? (order.indexOf(i.sn) + 1 || order.length + 1) : 0;
+    const list = (invs || []).filter(i => i.points && i.points.some(p => hasPt(i, p))).sort((x, y) => at(x) - at(y));
+    let lastD = -1;
+    list.forEach(i => i.points.forEach((p, k) => { if (hasPt(i, p) && k > lastD) lastD = k; }));
+    const lIdx = isToday ? Math.max(1, lastD) : DAY_LAST;
+    let lo = Infinity, hi = -Infinity, flo = Infinity, fhi = -Infinity;
+    list.forEach(i => i.points.forEach((p, k) => {
+      if (k > lIdx) return;
+      if (isTemp) {
+        if (p.ac != null) { lo = Math.min(lo, p.ac); hi = Math.max(hi, p.ac); }
+        if (!i.dcFlat && p.dc != null) { lo = Math.min(lo, p.dc); hi = Math.max(hi, p.dc); }
+      } else {
+        // a 0 V / 0 Hz sample is an outage, drawn as shading, not as a point on the axis
+        if (p.vmin != null && p.vmin > 50) lo = Math.min(lo, p.vmin);
+        if (p.vmax != null && p.vmax > 50) hi = Math.max(hi, p.vmax);
+        if (p[fKey0] != null && p[fKey0] > 10) flo = Math.min(flo, p[fKey0]);
+        if (p[fKey1] != null && p[fKey1] > 10) fhi = Math.max(fhi, p[fKey1]);
+      }
+    }));
+    const fi = withF && list.find(i => i.points.some(p => p[fKey0] != null)) || null;
+    return {
+      shown: list, lastData: lastD, lastIdx: lIdx,
+      hasV: isFinite(lo), hasF: withF && isFinite(flo),
+      ys: fitScale(lo, hi, 5), fs: fitScale(flo, fhi, 0.1), fInv: fi,
+    };
+  }, [invs, isTemp, withF, fKey0, fKey1, isToday, orderKey]);
   // a plant of one inverter needs no name on its lines
   const many = Math.max(order ? order.length : 0, shown.length) > 1;
   const nInv = shown.length;
-
-  // the axis is always the whole day; today draws up to the last bucket with data
-  let lastData = -1;
-  shown.forEach(i => i.points.forEach((p, k) => { if (has(i, p) && k > lastData) lastData = k; }));
-  const lastIdx = isToday ? Math.max(1, lastData) : DAY_LAST;
 
   const m = { l: mobile ? 34 : 42, r: !withF ? (mobile ? 12 : 16) : (mobile ? 40 : 46), t: 24, b: 34 };
   const innerW = Math.max(40, width - m.l - m.r);
   const innerH = height - m.t - m.b;
   const x = i => m.l + (i / DAY_LAST) * innerW;
 
-  // left axis: °C or V, fitted to the data; right axis: Hz, fitted
-  let lo = Infinity, hi = -Infinity, flo = Infinity, fhi = -Infinity;
-  shown.forEach(i => i.points.forEach((p, k) => {
-    if (k > lastIdx) return;
-    if (isTemp) {
-      if (p.ac != null) { lo = Math.min(lo, p.ac); hi = Math.max(hi, p.ac); }
-      if (!i.dcFlat && p.dc != null) { lo = Math.min(lo, p.dc); hi = Math.max(hi, p.dc); }
-    } else {
-      // a 0 V / 0 Hz sample is an outage, drawn as shading, not as a point on the axis
-      if (p.vmin != null && p.vmin > 50) lo = Math.min(lo, p.vmin);
-      if (p.vmax != null && p.vmax > 50) hi = Math.max(hi, p.vmax);
-      if (p[fKey[0]] != null && p[fKey[0]] > 10) flo = Math.min(flo, p[fKey[0]]);
-      if (p[fKey[1]] != null && p[fKey[1]] > 10) fhi = Math.max(fhi, p[fKey[1]]);
-    }
-  }));
-  const hasV = isFinite(lo), hasF = withF && isFinite(flo);
-  const ys = fitScale(lo, hi, 5);
-  const fs = fitScale(flo, fhi, 0.1);
-  const y = v => m.t + innerH - ((v - ys.lo) / (ys.hi - ys.lo)) * innerH;
-  const yf = v => m.t + innerH - ((v - fs.lo) / (fs.hi - fs.lo)) * innerH;
-
-  const line = (pts, k, yFn, ok) => seriesPath(0, Math.min(pts.length - 1, lastIdx), x,
-    i => pts[i][k] == null || (ok && !ok(pts[i][k])) ? null : yFn(pts[i][k]));
-  // band between two keys, as closed segments that break at nulls
-  const band = (pts, kLo, kHi, yFn, ok) => {
-    const segs = []; let seg = null;
-    pts.forEach((p, i) => {
-      if (i > lastIdx || p[kLo] == null || p[kHi] == null || (ok && !(ok(p[kLo]) && ok(p[kHi])))) { seg = null; return; }
-      if (!seg) { seg = []; segs.push(seg); }
-      seg.push([x(i), yFn(p[kLo]), yFn(p[kHi])]);
-    });
-    return segs.map(sg => 'M' + sg.map(q => q[0].toFixed(1) + ' ' + q[2].toFixed(1)).join(' L') + ' L' + [...sg].reverse().map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' L') + ' Z').join(' ');
-  };
   const outages = isTemp ? [] : kind === 'ac' ? (gridDay && gridDay.offRuns) || [] : (got && got.date === date && got.outRuns) || [];
   const outageMin = kind === 'ac' ? gridOffMinutes(gridDay) || 0 : outageMinutes(outages);
   const offWord = kind === 'output' ? 'Output' : 'Grid';
@@ -480,19 +484,94 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
   const freqLabel = kind === 'output' ? 'Frequency' : 'Grid frequency';
   // frequency chip and line: one series across inverters (grid) or per inverter (output);
   // drawn from the first inverter that actually carries it
-  const fInv = withF && shown.find(i => i.points.some(p => p[fKey[0]] != null)) || null;
   const fVal = fInv ? valAt(fInv, fKey[1]) : null;
   const fColor = kind === 'output' ? 'var(--muted)' : C.grid;
 
+  const svgLeftRef = React.useRef(null);
+  React.useEffect(() => { svgLeftRef.current = null; }, [width]);
   // the pointer reaches an off run past the last reading too (today's grid minutes run ahead of the
   // inverters' history, which comes every 6 hours); elsewhere past it, the last reading (SOLAR-822)
   const pointAt = (clientX, el) => {
-    const i = idxFromPointer(clientX, el, m, innerW, DAY_LAST);
+    if (svgLeftRef.current == null) svgLeftRef.current = el.getBoundingClientRect().left;
+    const i = idxFromPointer(clientX, el, m, innerW, DAY_LAST, svgLeftRef.current);
     return i <= lastIdx || outages.some(([a, b]) => i >= a && i <= b) ? i : lastIdx;
   };
   const onMove = e => setHover(pointAt(e.clientX, e.currentTarget));
   const hp = hover != null && nInv ? hover : null;
-  const xticks = xTicksFor(mobile);
+
+  // SOLAR-1008: memoize static SVG geometry so hover moves only update the crosshair line and tooltip
+  const staticPlot = React.useMemo(() => {
+    if (!nInv) return null;
+    const xFn = i => m.l + (i / DAY_LAST) * innerW;
+    const yFn = v => m.t + innerH - ((v - ys.lo) / (ys.hi - ys.lo)) * innerH;
+    const yfFn = v => m.t + innerH - ((v - fs.lo) / (fs.hi - fs.lo)) * innerH;
+    const line = (pts, k, fn, ok) => seriesPath(0, Math.min(pts.length - 1, lastIdx), xFn,
+      i => pts[i][k] == null || (ok && !ok(pts[i][k])) ? null : fn(pts[i][k]));
+    const band = (pts, kLo, kHi, fn, ok) => {
+      const segs = []; let seg = null;
+      pts.forEach((p, i) => {
+        if (i > lastIdx || p[kLo] == null || p[kHi] == null || (ok && !(ok(p[kLo]) && ok(p[kHi])))) { seg = null; return; }
+        if (!seg) { seg = []; segs.push(seg); }
+        seg.push([xFn(i), fn(p[kLo]), fn(p[kHi])]);
+      });
+      return segs.map(sg => 'M' + sg.map(q => q[0].toFixed(1) + ' ' + q[2].toFixed(1)).join(' L') + ' L' + [...sg].reverse().map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' L') + ' Z').join(' ');
+    };
+    const xticks = xTicksFor(mobile);
+    return (
+      <>
+        {isTemp && hasV && (
+          <defs>
+            {/* red above the server's hot limits (api_inverter_history hot, SOLAR-794) */}
+            {shown.flatMap((inv, k) => /** @type {[string, number][]} */ (inv.hot ? [['ac', inv.hot.ac], ['dc', inv.hot.dc]] : []).map(([knd, lim]) => (
+              <linearGradient key={knd + k} id={gradId + knd + k} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={yFn(lim)} y2={yFn(lim - 20)}>
+                <stop offset="0" style={{ stopColor: 'var(--bad)' }} />
+                <stop offset="0.5" style={{ stopColor: HEAT_WARM }} />
+                <stop offset="1" style={{ stopColor: color(k) }} />
+              </linearGradient>
+            )))}
+          </defs>
+        )}
+        {hasV && ys.ticks.map(v => (
+          <g key={'y' + v}>
+            <line x1={m.l} x2={m.l + innerW} y1={yFn(v)} y2={yFn(v)} stroke="rgba(var(--ink-rgb),0.05)" />
+            <text x={m.l - 10} y={yFn(v) + 3} textAnchor="end" className="ax">{v}</text>
+          </g>
+        ))}
+        {hasV && <text x={m.l - 10} y={m.t - 9} textAnchor="end" className="ax" fillOpacity="0.55">{isTemp ? '°C' : 'V'}</text>}
+        {!isTemp && hasF && fs.ticks.map(v => (
+          <text key={'f' + v} x={m.l + innerW + 10} y={yfFn(v) + 3} className="ax" fill={fColor} fillOpacity="0.75">{v.toFixed(1)}</text>
+        ))}
+        {!isTemp && hasF && <text x={m.l + innerW + 10} y={m.t - 9} className="ax" fill={fColor} fillOpacity="0.55">Hz</text>}
+        {outages.map(([a, b], i) => (
+          <rect key={'o' + i} x={xFn(Math.max(0, a - 0.5))} y={m.t} width={Math.max(2, xFn(Math.min(DAY_LAST, b + 0.5)) - xFn(Math.max(0, a - 0.5)))} height={innerH} fill="var(--bad)" fillOpacity="0.18" />
+        ))}
+        {shown.map((inv, k) => {
+          const c = color(k);
+          return isTemp ? (
+            <g key={inv.sn}>
+              {!inv.dcFlat && <path d={line(inv.points, 'dc', yFn)} fill="none" stroke={`url(#${gradId}dc${k}) ${color(k)}`} strokeWidth="1" strokeOpacity="0.8" strokeDasharray="3 3" />}
+              <path d={line(inv.points, 'ac', yFn)} fill="none" stroke={`url(#${gradId}ac${k}) ${color(k)}`} strokeWidth="1.4" strokeLinejoin="round" />
+            </g>
+          ) : (
+            <g key={inv.sn}>
+              <path d={band(inv.points, 'vmin', 'vmax', yFn, v => v > 50)} fill={c} fillOpacity="0.22" />
+              <path d={line(inv.points, 'v', yFn, v => v > 50)} fill="none" stroke={c} strokeWidth="1.2" strokeLinejoin="round" />
+            </g>
+          );
+        })}
+        {!isTemp && fInv && (
+          <g>
+            <path d={band(fInv.points, fKey0, fKey1, yfFn, v => v > 10)} fill={fColor} fillOpacity="0.18" />
+            <path d={line(fInv.points, fKey1, yfFn, v => v > 10)} fill="none" stroke={fColor} strokeWidth="1" strokeOpacity="0.9" />
+          </g>
+        )}
+        {xticks.map(t => (
+          // with no right scale (temperature, voltage) its 24:00 ends at the edge, as the day graphs' does
+          <text key={'gx' + t} x={xFn(t / 5)} y={m.t + innerH + 22} textAnchor={!withF && t === 1440 ? 'end' : 'middle'} className="ax">{HM(t)}</text>
+        ))}
+      </>
+    );
+  }, [nInv, shown, lastIdx, isTemp, withF, hasV, hasF, ys, fs, fInv, fKey0, fKey1, fColor, outages, gradId, m.l, m.t, innerW, innerH, mobile]);
 
   const tooltip = () => {
     if (hp == null) return null;
@@ -548,59 +627,11 @@ function InverterHistoryChart({ kind, refreshKey, dayPick, plantInvs }) {
     <ChartShell today={isToday} bar={bar} chips={chips} plotRef={ref} height={h} loading={invs == null} empty={emptyMsg}
       plot={nInv > 0 && (
           <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
-            onMouseMove={onMove} onMouseLeave={() => setHover(null)}
-            onTouchStart={e => e.touches[0] && setHover(pointAt(e.touches[0].clientX, e.currentTarget))}
+            onMouseEnter={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; }}
+            onMouseMove={onMove} onMouseLeave={() => { svgLeftRef.current = null; setHover(null); }}
+            onTouchStart={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; if (e.touches[0]) setHover(pointAt(e.touches[0].clientX, e.currentTarget)); }}
             onTouchMove={e => e.touches[0] && setHover(pointAt(e.touches[0].clientX, e.currentTarget))}>
-            {isTemp && hasV && (
-              <defs>
-                {/* red above the server's hot limits (api_inverter_history hot, SOLAR-794) */}
-                {shown.flatMap((inv, k) => /** @type {[string, number][]} */ (inv.hot ? [['ac', inv.hot.ac], ['dc', inv.hot.dc]] : []).map(([kind, lim]) => (
-                  <linearGradient key={kind + k} id={gradId + kind + k} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={y(lim)} y2={y(lim - 20)}>
-                    <stop offset="0" style={{ stopColor: 'var(--bad)' }} />
-                    <stop offset="0.5" style={{ stopColor: HEAT_WARM }} />
-                    <stop offset="1" style={{ stopColor: color(k) }} />
-                  </linearGradient>
-                )))}
-              </defs>
-            )}
-            {hasV && ys.ticks.map(v => (
-              <g key={'y' + v}>
-                <line x1={m.l} x2={m.l + innerW} y1={y(v)} y2={y(v)} stroke="rgba(var(--ink-rgb),0.05)" />
-                <text x={m.l - 10} y={y(v) + 3} textAnchor="end" className="ax">{v}</text>
-              </g>
-            ))}
-            {hasV && <text x={m.l - 10} y={m.t - 9} textAnchor="end" className="ax" fillOpacity="0.55">{isTemp ? '°C' : 'V'}</text>}
-            {!isTemp && hasF && fs.ticks.map(v => (
-              <text key={'f' + v} x={m.l + innerW + 10} y={yf(v) + 3} className="ax" fill={fColor} fillOpacity="0.75">{v.toFixed(1)}</text>
-            ))}
-            {!isTemp && hasF && <text x={m.l + innerW + 10} y={m.t - 9} className="ax" fill={fColor} fillOpacity="0.55">Hz</text>}
-            {outages.map(([a, b], i) => (
-              <rect key={'o' + i} x={x(Math.max(0, a - 0.5))} y={m.t} width={Math.max(2, x(Math.min(DAY_LAST, b + 0.5)) - x(Math.max(0, a - 0.5)))} height={innerH} fill="var(--bad)" fillOpacity="0.18" />
-            ))}
-            {shown.map((inv, k) => {
-              const c = color(k);
-              return isTemp ? (
-                <g key={inv.sn}>
-                  {!inv.dcFlat && <path d={line(inv.points, 'dc', y)} fill="none" stroke={`url(#${gradId}dc${k}) ${color(k)}`} strokeWidth="1" strokeOpacity="0.8" strokeDasharray="3 3" />}
-                  <path d={line(inv.points, 'ac', y)} fill="none" stroke={`url(#${gradId}ac${k}) ${color(k)}`} strokeWidth="1.4" strokeLinejoin="round" />
-                </g>
-              ) : (
-                <g key={inv.sn}>
-                  <path d={band(inv.points, 'vmin', 'vmax', y, v => v > 50)} fill={c} fillOpacity="0.22" />
-                  <path d={line(inv.points, 'v', y, v => v > 50)} fill="none" stroke={c} strokeWidth="1.2" strokeLinejoin="round" />
-                </g>
-              );
-            })}
-            {!isTemp && fInv && (
-              <g>
-                <path d={band(fInv.points, fKey[0], fKey[1], yf, v => v > 10)} fill={fColor} fillOpacity="0.18" />
-                <path d={line(fInv.points, fKey[1], yf, v => v > 10)} fill="none" stroke={fColor} strokeWidth="1" strokeOpacity="0.9" />
-              </g>
-            )}
-            {xticks.map(t => (
-              // with no right scale (temperature, voltage) its 24:00 ends at the edge, as the day graphs' does
-              <text key={'gx' + t} x={x(t / 5)} y={m.t + innerH + 22} textAnchor={!withF && t === 1440 ? 'end' : 'middle'} className="ax">{HM(t)}</text>
-            ))}
+            {staticPlot}
             {hp != null && <line x1={x(hp)} x2={x(hp)} y1={m.t - 8} y2={m.t + innerH} stroke="rgba(var(--ink-rgb),0.25)" />}
           </svg>
       )}>
@@ -664,7 +695,19 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   // The battery series is + = the house is using it, − = charging, as the brand sends it, with no
   // threshold (B1). Gaps stay null.
   const pts = raw;
-  const real = pts.filter(p => p.pv != null); // anything with data (est = cloud-sourced, drawn dotted)
+  // SOLAR-1008: memoize domain scan, scale, and gap detection so pointer hover never re-scans 288 points
+  const { real, scale, gaps } = React.useMemo(() => {
+    const r = pts.filter(p => p.pv != null);
+    let dmin = 0, dmax = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (p.pv != null) { if (p.pv > dmax) dmax = p.pv; if (p.pv < dmin) dmin = p.pv; }
+      if (p.load != null) { if (p.load > dmax) dmax = p.load; if (p.load < dmin) dmin = p.load; }
+      if (p.batt != null) { if (p.batt > dmax) dmax = p.batt; if (p.batt < dmin) dmin = p.batt; }
+      if (p.grid != null) { if (p.grid > dmax) dmax = p.grid; if (p.grid < dmin) dmin = p.grid; }
+    }
+    return { real: r, scale: niceScale(dmin, dmax, 8), gaps: gapRuns(0, pts.length - 1, i => pts[i].pv == null) };
+  }, [pts]);
   // today draws its whole 00:00 to 24:00 day from its first moment, empty until the first
   // points arrive: no skeleton, no "collecting" (SOLAR-705 D2)
   const hasData = real.length > 1 || (isToday && !!dayData && !silent && !loading);
@@ -683,16 +726,6 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     return v != null ? fmtPower(k === 'grid' ? Math.abs(v) : v) : null;
   };
 
-  // y-left domain — scan ALL power series (not just visible, including the
-  // dotted est fill) so toggling a pill on/off never rescales the axis.
-  // Then snap to a nice zero-anchored scale, whose ends glide to a new reading's (SOLAR-960).
-  let dmin = 0, dmax = 0;
-  pts.forEach(p => {
-    [p.pv, p.load, p.batt, p.grid].forEach(v => {
-      if (v == null) return; dmax = Math.max(dmax, v); dmin = Math.min(dmin, v);
-    });
-  });
-  const scale = niceScale(dmin, dmax, 8);
   const [lo, hi] = useGlide([scale.lo, scale.hi], plantNow.plant + '|' + date + '|' + (real.length > 0));
   // the right margin holds the charge axis: "100%" is ~31 px wide, 10 px off the plot (SOLAR-915);
   // the left grows on a phone for a four-character label such as "-0.5" (SOLAR-700)
@@ -701,79 +734,104 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   const innerW = Math.max(40, width - m.l - m.r);
   const innerH = height - m.t - m.b;
 
-  // ---------------------------- DAY (power) ----------------------------
-  function renderDay() {
-    // Index over ALL points: the series is a complete 5-min grid with nulls where
-    // the logger was offline, so index ↔ time-of-day stays aligned across gaps.
-    const lastIdx = pts.length - 1;
+  const held = isToday ? heldGaps(todayStr) : [];
+  const heldKey = held.map(h => h.join(':')).join(',');
+  const svgLeftRef = React.useRef(null);
+  React.useEffect(() => { svgLeftRef.current = null; }, [width]);
 
+  // SOLAR-1008: memoize static axes, gap shading, and all 5 SVG series paths so mouse/touch
+  // scrubbing only updates the lightweight crosshair/dots/band overlay instead of rebuilding
+  // ~45 KB of SVG path strings on every frame.
+  const staticPlot = React.useMemo(() => {
+    if (!hasData) return null;
     const yticks = ticksIn(scale.ticks, lo, hi);
-    const x = i => m.l + (i / DAY_LAST) * innerW;
-    const y = v => m.t + innerH - ((v - lo) / (hi - lo)) * innerH;   // power → left axis (kW)
-    const ysoc = s => m.t + innerH - (s / 100) * innerH;            // SOC → right axis (independent, 0–100%)
-
-    // Cloud-recovered (est) points render exactly like measured ones — the
-    // "cloud-filled" pill and the hover tooltip carry the provenance. Lines
-    // still BREAK at nulls (minutes with no data anywhere): those can't be drawn.
-    const at = (key, yFn = y) => i => pts[i][key] == null ? null : yFn(pts[i][key]);
-    const line = (key, color) => <path d={seriesPath(0, pts.length - 1, x, at(key))} fill="none" stroke={color} strokeWidth="1.1" strokeLinejoin="round" strokeLinecap="round" />;
+    const xFn = i => m.l + (i / DAY_LAST) * innerW;
+    const yFn = v => m.t + innerH - ((v - lo) / (hi - lo)) * innerH;
+    const ysocFn = s => m.t + innerH - (s / 100) * innerH;
+    const at = (key, fn = yFn) => i => pts[i][key] == null ? null : fn(pts[i][key]);
+    const line = (key, color) => <path d={seriesPath(0, pts.length - 1, xFn, at(key))} fill="none" stroke={color} strokeWidth="1.1" strokeLinejoin="round" strokeLinecap="round" />;
     const areaFill = (key, color) => {
-      const d = seriesArea(0, pts.length - 1, x, at(key), y(0));
+      const d = seriesArea(0, pts.length - 1, xFn, at(key), yFn(0));
       return d ? <path d={d} fill={color} fillOpacity="0.13" /> : null;
     };
-
-    // SOC line — overlaid on the power series, mapped to the independent right axis
-    const socD = vis.soc ? seriesPath(0, pts.length - 1, x, at('soc', ysoc)) : '';
-
-    const gaps = gapRuns(0, lastIdx, i => pts[i].pv == null);
-    const held = isToday ? heldGaps(todayStr) : [];
-
-    // axes
+    const socD = vis.soc ? seriesPath(0, pts.length - 1, xFn, at('soc', ysocFn)) : '';
     const xticks = xTicksFor(mobile);
-
-    const hp = hover != null ? pts[hover] : null;
-    const idxFromX = (clientX, el) => (lastIdx < 0 ? null : idxFromPointer(clientX, el, m, innerW, lastIdx));
-    // drag-to-range is a mouse interaction; on touch layouts the synthetic mouse
-    // events from taps would pop the range panel over the plot, so skip it
-    const onDown = e => { if (lastIdx < 0) return; if (mobile) { setHover(idxFromX(e.clientX, e.currentTarget)); return; } const i = idxFromX(e.clientX, e.currentTarget); dragRef.current = { i0: i, i1: i }; setSel(null); setHover(null); setDrag({ i0: i, i1: i }); };
-    const onMove = e => { const i = idxFromX(e.clientX, e.currentTarget); if (dragRef.current) { dragRef.current = { ...dragRef.current, i1: i }; setDrag({ ...dragRef.current }); } else setHover(i); };
-    const onUp = () => { const d = dragRef.current; if (d) { dragRef.current = null; const a = Math.min(d.i0, d.i1), b = Math.max(d.i0, d.i1); setDrag(null); setSel(b - a >= 1 ? [a, b] : null); } };
-    const band = drag ? [Math.min(drag.i0, drag.i1), Math.max(drag.i0, drag.i1)] : sel;
     return (
-      <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
-        onMouseDown={onDown}
-        onMouseUp={onUp}
-        onMouseLeave={() => { setHover(null); onUp(); }}
-        onMouseMove={onMove}
-        onTouchStart={e => e.touches[0] && setHover(idxFromX(e.touches[0].clientX, e.currentTarget))}
-        onTouchMove={e => e.touches[0] && setHover(idxFromX(e.touches[0].clientX, e.currentTarget))}>
+      <>
         <defs>
           <clipPath id="plotclip"><rect x={m.l} y={m.t - 8} width={innerW} height={innerH + 16} /></clipPath>
           <GapHatch />
         </defs>
-        {gaps.map(([a, b]) => <rect key={'gap' + a} x={x(a)} y={m.t} width={x(b) - x(a)} height={innerH} fill="url(#gaphatch)" />)}
+        {gaps.map(([a, b]) => <rect key={'gap' + a} x={xFn(a)} y={m.t} width={xFn(b) - xFn(a)} height={innerH} fill="url(#gaphatch)" />)}
         {held.map(([a, b, st]) => (
           <g key={'held' + a}>
-            <rect x={x(a)} y={m.t} width={x(b) - x(a)} height={innerH} fill="url(#gaphatch)" />
-            {st === 'lost' && <text x={(x(a) + x(b)) / 2} y={m.t + 12} textAnchor="middle" className="ax">No data</text>}
+            <rect x={xFn(a)} y={m.t} width={xFn(b) - xFn(a)} height={innerH} fill="url(#gaphatch)" />
+            {st === 'lost' && <text x={(xFn(a) + xFn(b)) / 2} y={m.t + 12} textAnchor="middle" className="ax">No data</text>}
           </g>
         ))}
         {/* left axis: power (kW) */}
         {yticks.map((v, i) => (
           <g key={'gy' + i}>
-            <line x1={m.l} x2={m.l + innerW} y1={y(v)} y2={y(v)} stroke={v === 0 ? 'rgba(var(--ink-rgb),0.14)' : 'rgba(var(--ink-rgb),0.05)'} />
-            <text x={m.l - 10} y={y(v) + 3} textAnchor="end" className={'ax' + (v === 0 ? ' ax-hi' : '')}>{+(v / 1000).toFixed(1)}</text>
+            <line x1={m.l} x2={m.l + innerW} y1={yFn(v)} y2={yFn(v)} stroke={v === 0 ? 'rgba(var(--ink-rgb),0.14)' : 'rgba(var(--ink-rgb),0.05)'} />
+            <text x={m.l - 10} y={yFn(v) + 3} textAnchor="end" className={'ax' + (v === 0 ? ' ax-hi' : '')}>{+(v / 1000).toFixed(1)}</text>
           </g>
         ))}
         <text x={m.l - 10} y={m.t - 9} textAnchor="end" className="ax" fillOpacity="0.55">kW</text>
         {/* right axis: SOC — independent 0–100% scale */}
         {vis.soc && [0, 25, 50, 75, 100].map(s => (
-          <text key={'sc' + s} x={m.l + innerW + 10} y={ysoc(s) + 3} className="ax" fill={C.soc} fillOpacity="0.75">{s}%</text>
+          <text key={'sc' + s} x={m.l + innerW + 10} y={ysocFn(s) + 3} className="ax" fill={C.soc} fillOpacity="0.75">{s}%</text>
         ))}
         {xticks.map(t => (
-          <text key={'gx' + t} x={x(t / 5)} y={m.t + innerH + 22} textAnchor="middle" className="ax">{HM(t)}</text>
+          <text key={'gx' + t} x={xFn(t / 5)} y={m.t + innerH + 22} textAnchor="middle" className="ax">{HM(t)}</text>
         ))}
-        <line x1={m.l} x2={m.l + innerW} y1={y(0)} y2={y(0)} stroke="rgba(var(--ink-rgb),0.16)" />
+        <line x1={m.l} x2={m.l + innerW} y1={yFn(0)} y2={yFn(0)} stroke="rgba(var(--ink-rgb),0.16)" />
+        <g clipPath="url(#plotclip)">
+          {vis.pv && areaFill('pv', C.pv)}
+          {vis.load && areaFill('load', C.load)}
+          {vis.grid && areaFill('grid', C.grid)}
+          {vis.batt && areaFill('batt', C.batt)}
+          {vis.grid && line('grid', C.grid)}
+          {vis.batt && line('batt', C.batt)}
+          {vis.load && line('load', C.load)}
+          {vis.pv && line('pv', C.pv)}
+        </g>
+        {/* SOC drawn last so it sits on top of the power series (right axis) */}
+        {vis.soc && <path d={socD} fill="none" stroke={C.soc} strokeWidth="1.1" strokeOpacity="0.9" />}
+      </>
+    );
+  }, [hasData, pts, scale.ticks, lo, hi, m.l, m.t, innerW, innerH, mobile, gaps, heldKey, vis.pv, vis.load, vis.grid, vis.batt, vis.soc]);
+
+  // ---------------------------- DAY (power) ----------------------------
+  function renderDay() {
+    // Index over ALL points: the series is a complete 5-min grid with nulls where
+    // the logger was offline, so index ↔ time-of-day stays aligned across gaps.
+    const lastIdx = pts.length - 1;
+    const x = i => m.l + (i / DAY_LAST) * innerW;
+    const y = v => m.t + innerH - ((v - lo) / (hi - lo)) * innerH;   // power → left axis (kW)
+    const ysoc = s => m.t + innerH - (s / 100) * innerH;            // SOC → right axis (independent, 0–100%)
+
+    const hp = hover != null ? pts[hover] : null;
+    const idxFromX = (clientX, el) => {
+      if (lastIdx < 0) return null;
+      if (svgLeftRef.current == null) svgLeftRef.current = el.getBoundingClientRect().left;
+      return idxFromPointer(clientX, el, m, innerW, lastIdx, svgLeftRef.current);
+    };
+    // drag-to-range is a mouse interaction; on touch layouts the synthetic mouse
+    // events from taps would pop the range panel over the plot, so skip it
+    const onDown = e => { if (lastIdx < 0) return; svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; if (mobile) { setHover(idxFromX(e.clientX, e.currentTarget)); return; } const i = idxFromX(e.clientX, e.currentTarget); dragRef.current = { i0: i, i1: i }; setSel(null); setHover(null); setDrag({ i0: i, i1: i }); };
+    const onMove = e => { const i = idxFromX(e.clientX, e.currentTarget); if (dragRef.current) { if (i !== dragRef.current.i1) { dragRef.current = { i0: dragRef.current.i0, i1: i }; setDrag({ i0: dragRef.current.i0, i1: i }); } } else setHover(i); };
+    const onUp = () => { const d = dragRef.current; if (d) { dragRef.current = null; const a = Math.min(d.i0, d.i1), b = Math.max(d.i0, d.i1); setDrag(null); setSel(b - a >= 1 ? [a, b] : null); } };
+    const band = drag ? [Math.min(drag.i0, drag.i1), Math.max(drag.i0, drag.i1)] : sel;
+    return (
+      <svg width={width} height={height} className="chart-svg" style={{ cursor: 'crosshair' }}
+        onMouseEnter={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; }}
+        onMouseDown={onDown}
+        onMouseUp={onUp}
+        onMouseLeave={() => { svgLeftRef.current = null; setHover(null); onUp(); }}
+        onMouseMove={onMove}
+        onTouchStart={e => { svgLeftRef.current = e.currentTarget.getBoundingClientRect().left; if (e.touches[0]) setHover(idxFromX(e.touches[0].clientX, e.currentTarget)); }}
+        onTouchMove={e => e.touches[0] && setHover(idxFromX(e.touches[0].clientX, e.currentTarget))}>
+        {staticPlot}
 
         {band && (
           <g>
@@ -801,20 +859,6 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
             })()}
           </g>
         )}
-
-        <g clipPath="url(#plotclip)">
-          {vis.pv && areaFill('pv', C.pv)}
-          {vis.load && areaFill('load', C.load)}
-          {vis.grid && areaFill('grid', C.grid)}
-          {vis.batt && areaFill('batt', C.batt)}
-          {vis.grid && line('grid', C.grid)}
-          {vis.batt && line('batt', C.batt)}
-          {vis.load && line('load', C.load)}
-          {vis.pv && line('pv', C.pv)}
-        </g>
-
-        {/* SOC drawn last so it sits on top of the power series (right axis) */}
-        {vis.soc && <path d={socD} fill="none" stroke={C.soc} strokeWidth="1.1" strokeOpacity="0.9" />}
 
         {hp && (
           <g>

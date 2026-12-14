@@ -33,8 +33,14 @@ function pages() {
       const src = fs.readFileSync(path.join(ROOT, 'node_modules/posthog-js/dist/array.js'));
       const fileName = HASHED ? `posthog.${hash(src)}.js` : 'posthog.js';
       this.emitFile({ type: 'asset', fileName, source: src });
-      names = { posthog: fileName };
-      for (const c of Object.values(bundle)) if (c.type === 'chunk' && c.isEntry) names[c.name] = c.fileName;
+      names = { 'posthog.js': fileName };
+      for (const c of Object.values(bundle)) {
+        if (c.type === 'chunk' && c.isEntry) names[c.name + '.js'] = c.fileName;
+        if (c.type === 'asset' && c.fileName.endsWith('.css')) {
+          const base = path.basename(c.names?.[0] || c.name || c.fileName);
+          names[base] = c.fileName;
+        }
+      }
     },
     writeBundle() {
       // the release's version alone, for an open app's check (SOLAR-885: was all of config.js, 11.5 kB)
@@ -43,8 +49,8 @@ function pages() {
       for (const page of fs.readdirSync(PUB).filter(f => f.endsWith('.html'))) {
         const file = path.join(PUB, page);
         const html = fs.readFileSync(file, 'utf8');
-        const next = html.replace(/build\/([\w-]+)\.js/g, (m, name) => {
-          if (!names[name]) throw new Error(`${page} names build/${name}.js, which was not built`);
+        const next = html.replace(/build\/([\w-]+\.(?:js|css))/g, (m, name) => {
+          if (!names[name]) throw new Error(`${page} names build/${name}, which was not built`);
           return 'build/' + names[name];
         });
         if (next !== html) fs.writeFileSync(file, next);
@@ -76,10 +82,11 @@ export default defineConfig({
     chunkSizeWarningLimit: 600, // app.js is ~500 KB: React and supabase-js, as the CDN scripts were
     sourcemap: process.env.SOURCEMAPS === '1' ? 'hidden' : false,
     rolldownOptions: {
-      input: { app: 'public/app.jsx' },
+      input: { app: 'public/app.jsx', style: 'public/app.css' },
       output: {
         entryFileNames: HASHED ? '[name].[hash].js' : '[name].js',
         chunkFileNames: '[name].[hash].js',
+        assetFileNames: HASHED ? '[name].[hash][extname]' : '[name][extname]',
       },
     },
   },

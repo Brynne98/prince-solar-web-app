@@ -16,7 +16,8 @@ begin
     ('alerts',               '* * * * *',          $c$select private.alerts_minute()$c$),
     ('plant-check',          '* * * * *',          $c$select private.plant_checks()$c$),
     ('plant-now',            '* * * * *',          $c$call plants.now_due_run()$c$),
-    ('plant-sync',           '* * * * *',          $c$select private.call_fn('plant-jobs', '{"task":"sync"}', 55000)$c$),
+    -- SOLAR-1008: called only when a login's daily sync minute is now or the share login retry is due
+    ('plant-sync',           '* * * * *',          $c$select private.call_fn('plant-jobs', '{"task":"sync"}', 55000) where private.sync_due()$c$),
     ('temps',                '* * * * *',          $c$select private.call_fn('history', '{"task":"temps"}', 55000)$c$),
     ('billing-delete',       '4-59/5 * * * *',     $c$select billing.delete_due()$c$),
     -- every 3 minutes, 04:01-05:58 UTC (40 calls; was 24 every 5): at 5-10 s a charge one call starts
@@ -28,7 +29,8 @@ begin
     -- called only when it gave an email, and takes the same pending one. A restored database takes nothing
     ('error-mail',           '* * * * *',          $c$select private.call_fn('error-alert', '{}', 55000) where case when private.jobs_on() then public.error_mail_take() is not null end$c$),
     ('ensure-partitions',    '7 3 * * *',          $c$select private.ensure_partitions()$c$),
-    ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s$c$),
+    -- SOLAR-1008: shards() returns 0 rows when idle; stamp the heartbeat in SQL when jobs are on
+    ('history',              '* * * * *',          $c$select private.call_fn('history', jsonb_build_object('task', 'queue', 'shard', s.shard, 'shards', s.shards), 60000) from history.shards() s; select billing.heartbeat('history', now(), '{"handed_out":0}'::jsonb) where private.jobs_on() and not history.work_due()$c$),
     -- :36, off the local day turn (22:00 UTC = 00:00 SAST) the :06 run met (SOLAR-843)
     ('history-check',        '36 4,10,16,22 * * *', $c$select private.call_fn('history', '{"task":"check"}', 60000)$c$),
     -- SOLAR-715: each finished day's figures, and the first fill of every past day; off the reader's :00 and :30 (SOLAR-711)

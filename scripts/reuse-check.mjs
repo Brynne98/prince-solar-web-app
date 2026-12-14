@@ -51,13 +51,18 @@ for (const f of src.filter(f => f.endsWith('.html'))) {
 }
 
 // ---- 1. dead CSS ----
+// SOLAR-1008: app styles live in public/app.css (bundled into public/build/app.<hash>.css);
+// fall back to index.html's <style> if present.
 const html = read('index.html');
-const styleStart = html.indexOf('<style>'), styleEnd = html.indexOf('</style>');
-const css = html.slice(styleStart, styleEnd).replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
-const corpus = src.map(f => f === 'index.html' ? html.slice(0, styleStart) + html.slice(styleEnd) : read(f)).join('\n');
+const cssFile = fs.existsSync(path.join(PUB, 'app.css')) ? 'app.css' : 'index.html';
+const styleStart = cssFile === 'app.css' ? 0 : html.indexOf('<style>');
+const styleEnd = cssFile === 'app.css' ? 0 : html.indexOf('</style>');
+const rawCss = cssFile === 'app.css' ? read('app.css') : html.slice(styleStart, styleEnd);
+const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
+const corpus = src.map(f => f === 'index.html' && cssFile === 'index.html' ? html.slice(0, styleStart) + html.slice(styleEnd) : read(f)).join('\n');
 const used = new Set(corpus.match(/[A-Za-z_][\w-]*/g));
 const prefixes = [...corpus.matchAll(/([a-z][\w-]*-)['"`]\s*\+|([a-z][\w-]*-)\$\{/g)].map(m => m[1] || m[2]);
-const lineOf = (i) => css.slice(0, i).split('\n').length + html.slice(0, styleStart).split('\n').length - 1;
+const lineOf = (i) => css.slice(0, i).split('\n').length + (cssFile === 'app.css' ? 0 : html.slice(0, styleStart).split('\n').length - 1);
 const dead = new Map();
 for (const m of css.matchAll(/([^{}]+)\{/g)) {
   const sel = m[1];
@@ -68,7 +73,7 @@ for (const m of css.matchAll(/([^{}]+)\{/g)) {
     if (!dead.has(name)) dead.set(name, lineOf(m.index + sel.search(/\S/)));
   }
 }
-for (const [name, line] of dead) problems.push(`index.html:${line} .${name} is not used anywhere: delete the rule`);
+for (const [name, line] of dead) problems.push(`${cssFile}:${line} .${name} is not used anywhere: delete the rule`);
 
 // ---- 2. rebuilt components ----
 const rules = [

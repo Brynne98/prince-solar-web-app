@@ -27,6 +27,22 @@ begin
     raise exception 'history.take: shard % of %', p_shard, p_shards;
   end if;
   if p_shard = 0 then perform history.tidy(p_at); end if;
+  -- SOLAR-1008: idle fast-path — when no queued day or totals step is due at p_at, skip advisory
+  -- locks, temp-table creation, and full billing.reading_routes scan; still stamp the heartbeat.
+  if not exists (
+    select 1 from history.days d
+     where d.status = 'queued' and d.due_at <= p_at
+       and (d.claimed_until is null or d.claimed_until <= p_at)
+  ) and not exists (
+    select 1 from history.totals t
+     where t.due_at <= p_at
+       and (t.claimed_until is null or t.claimed_until <= p_at)
+  ) then
+    if p_shard = 0 then
+      perform billing.heartbeat('history', p_at, '{"handed_out": 0}'::jsonb);
+    end if;
+    return '[]'::jsonb;
+  end if;
   used := coalesce((select hc.calls from history.calls hc where hc.minute = date_trunc('minute', p_at) and hc.shard = p_shard), 0);
   used0 := used;
   -- one take decides at a time: another shard's take waits up to ~1 s for this one to commit, then
