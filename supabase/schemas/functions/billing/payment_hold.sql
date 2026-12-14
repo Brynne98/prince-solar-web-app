@@ -10,5 +10,7 @@ AS $function$
        and pa.created_at <= p_at and pa.created_at > p_at - interval '24 hours'
        and (p_plant = any (i.plants)
             or exists (select 1 from billing.seats s where s.account = i.account and s.plant = p_plant
-                          and s.closed_at is null)))
+                          -- A renewal or debt has no plant list. Keep the seats that overlapped
+                          -- the attempt, even after switching, unclaiming or removing a login.
+                          and s.chosen_at <= p_at and (s.closed_at is null or s.closed_at > pa.created_at))))
 $function$;

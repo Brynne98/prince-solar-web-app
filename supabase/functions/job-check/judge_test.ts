@@ -132,9 +132,21 @@ Deno.test("each new failed refund or stuck payment is a check of its own, with n
   const open = { [one[0]]: { failing: true, since: base.now } };
   eq(pick(judge({ ...base, billing: [], checks: open }), one[0])?.failing, false, "cleared");
   eq(pick(judge({ ...base, billing: null, checks: open }), one[0]), undefined, "not read: kept");
-  for (const kind of ["refund_held", "attempt_pending", "event_unprocessed", "offer_over_cap", "job_quiet"]) {
+  for (const kind of ["refund_pending", "refund_held", "attempt_pending", "event_unprocessed", "offer_over_cap", "job_quiet"]) {
     eq(names(judge({ ...base, billing: [{ kind, ref: "a" }, { kind, ref: "b" }] })).length, 2, kind);
   }
+});
+
+Deno.test("SOLAR-1014 pending refund keeps one check through repeated reads and clears on settlement", () => {
+  const hit = { kind: "refund_pending", ref: "psh_one", id: "r1" };
+  const billing = [hit];
+  const first = judge({ ...base, billing }).filter(x => x.name.startsWith("billing:refund_pending#"));
+  eq(first.length, 1, "one alert");
+  const name = first[0].name;
+  const checks = { [name]: { failing: true, since: base.now } };
+  eq(pick(judge({ ...base, billing, checks }), name)?.failing, true, "same check");
+  eq(pick(judge({ ...base, billing: null, checks }), name), undefined, "no read keeps state");
+  eq(pick(judge({ ...base, billing: [], checks }), name)?.failing, false, "resolved");
 });
 
 // SOLAR-794 C: cost and timing

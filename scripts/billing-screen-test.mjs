@@ -632,6 +632,7 @@ test('pay flow words: refusals, paid, closed (SOLAR-644 §6)', () => {
   eq(T().paidText({ kind: 'renewal', plan_name: 'Family', changed: false }), 'Payment received. Family carries on.');
   eq(T().paidText({ kind: 'renewal', plan_name: 'Home', changed: true }), 'Payment received. Home is now your plan.');
   eq(T().paidText({ kind: 'purchase', plan_name: 'Home' }), 'Payment received.');
+  eq(T().pay.cardNotSaved, "We couldn't save this card. The card check will be refunded. Try another card.");
   eq(T().pay.void, 'Payment not completed.');
 });
 

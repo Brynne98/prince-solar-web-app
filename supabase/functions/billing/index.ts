@@ -20,6 +20,7 @@
 //   POST /billing/webhook  Paystack's notice of a payment, refund or dispute (HMAC-signed).
 //                          Stored first (deduped on type, entity and status); answers non-2xx
 //                          when it could not be processed, so Paystack sends it again.
+//   POST /billing/follow-up  hourly outside the daily window. Verify and refund only.
 //   POST /billing/run      pg_cron: the daily job (billing.run). Tries whose lease ran out
 //                          are verified first, then the due charges, RUN_PARALLEL at a time for
 //                          RUN_BUDGET_MS, then refunds owed or failed before, then stored notices
@@ -288,18 +289,19 @@ serve("billing", async (req) => {
     return json({ ok: true }, 200);
   }
 
-  if (route === "run") {
+  if (route === "run" || route === "follow-up") {
     const deny = denyUnlessServer(req);
     if (deny) return deny;
+    const followUp = route === "follow-up";
     const r = await bill<{ busy?: boolean; verify: string[]; charges: Charge[]; refunds: { refund: string; reference: string }[];
-      steps: Record<string, number> }>("run", { claims: true });   // claims: each refund is claimed before it is sent
+      steps: Record<string, number> }>(followUp ? "follow_up" : "run", { claims: true });   // claims: each refund is claimed before it is sent
     if (r.busy) return json({ busy: true }, 200);
     const out = { verified: 0, charged: 0, applied: 0, failed: 0, pending: 0, unknown: 0, refund: 0, void: 0, left: 0, refunds: 0, replayed: 0, replay_left: 0 };
     // Unanswered tries first, on their own budget, so a slow Paystack cannot eat the charges'.
     const v = await pool(r.verify, VERIFY_PARALLEL, VERIFY_BUDGET_MS,
       (ref) => verify(ref).catch((e) => noteError("run_verify_failed", e, { ref })));
     out.verified = v.done.length;
-    const c = await pool(r.charges, RUN_PARALLEL, RUN_BUDGET_MS, async (ch) => {
+    const c = await pool(followUp ? [] : r.charges, RUN_PARALLEL, RUN_BUDGET_MS, async (ch) => {
       out.charged++;
       const a = await charge(ch).catch((e) => {
         console.error(`billing run ${ch.reference}: ${e instanceof Error ? e.message : e}`);
@@ -318,6 +320,8 @@ serve("billing", async (req) => {
       await sendRefund(f.refund).catch((e) => noteError("run_refund_failed", e, { ref: f.reference }));
       out.refunds++;
     }
+    // A follow-up never replays unrelated events or masks a missed daily run.
+    if (followUp) return json(out, 200);
     // notices stored but never finished, an hour on: handled again (SOLAR-683)
     const replay = await bill<{ id: number; payload: Record<string, any> }[]>("events_to_replay")
       .catch((e) => { noteError("run_replay_failed", e); return []; });

@@ -16,6 +16,12 @@ AS $function$
             or (r.status in ('due', 'sending') and r.created_at <= p_at - interval '26 hours'))
        and not billing.refund_held(r)
     union all
+    select jsonb_build_object('kind', 'refund_pending', 'ref', r.reference, 'id', r.id,
+                              'since', coalesce(r.pending_since, r.updated_at))
+      from billing.refunds r
+     where r.status = 'pending' and coalesce(r.pending_since, r.updated_at) <= p_at - interval '48 hours'
+       and not billing.refund_held(r)
+    union all
     -- owed, and held by a dispute on its payment (SOLAR-766)
     select jsonb_build_object('kind', 'refund_held', 'ref', r.reference, 'id', r.id, 'since', r.created_at)
       from billing.refunds r where r.status in ('due', 'failed', 'sending', 'pending') and billing.refund_held(r)

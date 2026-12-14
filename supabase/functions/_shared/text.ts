@@ -595,6 +595,7 @@ export const pay = {
   startFailed: "Couldn't start the payment. Try again.",
   cardFailed: "Couldn't open Paystack. Try again.",
   cardChanged: "Card changed.",
+  cardNotSaved: "We couldn't save this card. The card check will be refunded. Try another card.",
   undone: "Your plan carries on as before.",
   booked: "Booked.",
 };

@@ -152,6 +152,12 @@ begin
       when inv.kind = 'upgrade' and (inv.period_end <= paid or (s.period_start <> inv.period_start and not year)) then 'stale'
       when inv.kind = 'renewal' and s.period_end <> inv.period_start then 'duplicate'
     end;
+    -- A valid payment still pays its bill when the card cannot be stored. A card
+    -- check alone must not succeed or book a plan without a reusable card.
+    if why is null and att.channel <> 'saved_card' then
+      pm := billing.save_method(a.id, p_tx, p_at);
+      if inv.kind = 'card_check' and pm is null then why := 'card_check'; end if;
+    end if;
     if why is not null then
       update billing.payment_attempts set status = 'not_applied', settled_at = p_at, claimed_until = null,
                                           gateway_response = msg, verified_processing = false,
@@ -165,9 +171,6 @@ begin
                                 'refund_minor', (select amount_minor from billing.refunds where id = rid));
     end if;
 
-    -- a card the owner gave on a card page is saved; a saved-card charge saves nothing, so a
-    -- card switched off meanwhile (money taken back, a new card) stays off
-    if att.channel <> 'saved_card' then pm := billing.save_method(a.id, p_tx, p_at); end if;
     update billing.payment_attempts set status = 'success', settled_at = paid, claimed_until = null,
                                         payment_method = coalesce(pm, payment_method), gateway_response = msg,
                                         verified_processing = false, verify_unanswered_at = null

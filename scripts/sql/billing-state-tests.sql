@@ -720,15 +720,21 @@ end $$;
 -- are made here (pg_temp.tx_ok and pg_temp.answer) and handed to apply_payment.
 -- Phase 1's rows are rolled back before it, so the billing tables start empty.
 -- ===========================================================================
-create function pg_temp.tx_ok(p_ref text, p_card text default 'AUTH_main', p_amount bigint default null,
+create function pg_temp.tx_ok(p_ref text, p_card text default null, p_amount bigint default null,
                               p_currency text default 'ZAR') returns jsonb language sql as $$
+  -- Provider references are private to one account. Explicit values still exercise collisions.
+  with fixture as (
+    select coalesce(p_card, 'AUTH_' || (select i.account::text || '_main' from billing.payment_attempts pa
+      join billing.invoices i on i.id=pa.invoice where pa.reference=p_ref)) as card
+  )
   select jsonb_build_object('status', 'success', 'reference', p_ref, 'currency', p_currency, 'gateway_response', 'Approved',
     'amount', coalesce(p_amount, (select amount_minor from billing.payment_attempts where reference = p_ref)),
-    'authorization', jsonb_build_object('authorization_code', p_card, 'reusable', true, 'last4', right(p_card, 4),
-                                        'exp_month', '12', 'exp_year', (pg_temp.y() + 4)::text, 'card_type', 'visa', 'signature', 'SIG_' || p_card),
-    'customer', jsonb_build_object('email', 'owner@state.test', 'customer_code', 'CUS_' || p_card))
+    'authorization', jsonb_build_object('authorization_code', card, 'reusable', true, 'last4', right(card, 4),
+                                        'exp_month', '12', 'exp_year', (pg_temp.y() + 4)::text, 'card_type', 'visa', 'signature', 'SIG_' || card),
+    'customer', jsonb_build_object('email', 'owner@state.test', 'customer_code', 'CUS_' || card))
+  from fixture
 $$;
-create function pg_temp.answer(p_ref text, p_how text, p_at timestamptz, p_card text default 'AUTH_main') returns jsonb language sql as $$
+create function pg_temp.answer(p_ref text, p_how text, p_at timestamptz, p_card text default null) returns jsonb language sql as $$
   select billing.apply_payment(p_ref, case p_how
     when 'ok' then pg_temp.tx_ok(p_ref, p_card)
     when 'fail' then jsonb_build_object('status', 'failed', 'reference', p_ref, 'gateway_response', 'Insufficient Funds')
@@ -740,7 +746,7 @@ create function pg_temp.answer(p_ref text, p_how text, p_at timestamptz, p_card 
 $$;
 -- start_checkout + a card page try + Paystack's success
 create function pg_temp.buy(p_acc uuid, p_plan text, p_interval text, p_plants bigint[], p_at timestamptz,
-                            p_card text default 'AUTH_main', p_extras int default 0) returns jsonb language plpgsql as $$
+                            p_card text default null, p_extras int default 0) returns jsonb language plpgsql as $$
 declare inv uuid; ref text;
 begin
   inv := (billing.start_checkout(p_acc, p_plan, p_interval, p_extras, p_plants, p_at)->>'invoice')::uuid;
@@ -4356,8 +4362,9 @@ begin
   perform pg_temp.ok('Z10 begin_attempt and run lock the pause before reading it', (
     select bool_and(strpos(prosrc, 'lock table billing.payments_pause in share mode') between 1
                     and strpos(prosrc, 'exists (select 1 from billing.payments_pause)'))
-      from pg_proc where oid in ('billing.begin_attempt(uuid,text,timestamptz,uuid)'::regprocedure, 'billing.run(timestamptz)'::regprocedure)));
+      from pg_proc where oid in ('billing.begin_attempt(uuid,text,timestamptz,uuid)'::regprocedure, 'billing.run_batch(timestamptz,boolean)'::regprocedure)));
   insert into billing.payments_pause default values;
+  perform pg_temp.eq('Z10 paused: the follow-up does nothing', public.billing_v2('follow_up')->>'busy', 'true');
   perform pg_temp.eq('Z10 paused: the daily run charges nothing', billing.run()->>'busy', 'true');
   perform pg_temp.fails('Z10 paused: no new try starts', $q$select billing.begin_attempt(
     (select id from billing.invoices where status = 'open' limit 1), 'card_page')$q$, 'on hold');
@@ -5032,7 +5039,7 @@ create function pg_temp.owed(p_acc uuid) returns uuid language sql as $$
   select id from billing.invoices where account = p_acc and kind = 'owed' and status = 'open' order by created_at, id limit 1 $$;
 create function pg_temp.lose(p_ref text, p_at timestamptz, p_id text, p_amount int default null) returns jsonb language sql as $$
   select billing.record_dispute(p_ref, 'charge.dispute.resolve', 'lost', true, p_amount, p_at, p_id) $$;
--- the owner pays one bill on a card page (a new card, AUTH_main)
+-- the owner pays one bill on a card page (a new card)
 create function pg_temp.pay_page(p_inv uuid, p_at timestamptz, p_how text default 'ok') returns jsonb language plpgsql as $$
 declare ref text := billing.begin_attempt(p_inv, 'card_page', p_at)->>'reference';
 begin return pg_temp.answer(ref, p_how, p_at) || jsonb_build_object('reference', ref); end $$;
@@ -6776,6 +6783,132 @@ exception when others then perform pg_temp.ok('E850 runs', false, sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- SOLAR-1012 B25: the original seat protects a pending renewal or debt even after it closes.
+do $$
+declare a uuid; b uuid; l uuid; p bigint; q bigint; t timestamptz; ref text; inv uuid; n int; tag text;
+begin
+  for n in 1..3 loop
+    tag := 'B25-' || n;
+    a := pg_temp.acct(tag);
+    if n = 1 then
+      perform pg_temp.share_login();
+      perform plants.claim(a, 'sunsynk', '9987101201', 'Shared', pg_temp.t(0));
+    else
+      l := pg_temp.link(a, tag, array[9987101200+n,9987101210+n]::bigint[], pg_temp.t(0));
+    end if;
+    p := pg_temp.pid(9987101200+n);
+    perform pg_temp.buy(a, 'home', 'month', array[p], pg_temp.t(0), 'AUTH_' || tag);
+    t := (pg_temp.sub(a)).period_end;
+    if n = 2 then
+      t := pg_temp.t(3);
+      perform pg_temp.lose(pg_temp.buy_ref(a), t, 'DSP_B25');
+    end if;
+    inv := (billing.pay_now(a,t)->>'invoice')::uuid;
+    ref := billing.begin_attempt(inv,'card_page',t)->>'reference';
+    perform pg_temp.ok(tag || ' no explicit plants', (select plants is null from billing.invoices where id=inv));
+    if n = 1 then
+      perform plants.unclaim(a,array[p],t + interval '1 minute');
+    elsif n = 2 then
+      perform plants.remove_login(a,l,t + interval '1 minute');
+    else
+      q := pg_temp.pid(9987101210+n);
+      perform billing.set_chosen_plants(a,array[q],t + interval '1 minute');
+    end if;
+    perform pg_temp.ok(tag || ' closed', not exists(select 1 from billing.seats where plant=p and closed_at is null));
+    perform pg_temp.ok(tag || ' no purge', not exists(select 1 from private.history_delete_queue where plant_id=p)
+      and (select history_purged_at is null from billing.plant_facts where plant=p));
+    perform pg_temp.ok(tag || ' before cutoff', billing.payment_hold(p,t + interval '23:59:59'));
+    perform pg_temp.ok(tag || ' exact cutoff', not billing.payment_hold(p,t + interval '24 hours'));
+    if n = 3 then
+      -- A second owner still has access when the first owner's attempt settles.
+      b := pg_temp.acct('B25-other');
+      perform pg_temp.member(b,'B25-other',9987101203);
+      perform pg_temp.answer(ref,'ok',t + interval '2 minutes','AUTH_B25-new');
+      perform pg_temp.ok(tag || ' co-owner kept', billing.purge_now(p,t + interval '3 minutes') is null);
+      perform pg_temp.ok(tag || ' paid hold ends', not billing.payment_hold(p,t + interval '3 minutes'));
+      continue;
+    end if;
+    perform pg_temp.answer(ref,'fail',t + interval '2 minutes');
+    perform pg_temp.ok(tag || ' settled', not billing.payment_hold(p,t + interval '3 minutes'));
+    perform pg_temp.ok(tag || ' ordinary purge', billing.purge_now(p,t + interval '3 minutes') is not null);
+  end loop;
+end $$;
+
+-- SOLAR-1013 B21. Ownership is the provider reference, never the last payer to present it.
+do $$
+declare a uuid := pg_temp.acct('b21a'); b uuid := pg_temp.acct('b21b'); g uuid;
+  pe timestamptz; t timestamptz := pg_temp.t(4); ref text; tx jsonb; r jsonb; before_card jsonb;
+begin
+  perform pg_temp.member(a,'b21a',9987101301);
+  pe := pg_temp.member(b,'b21b',9987101302);
+  before_card := to_jsonb(billing.active_method(a));
+  ref := billing.begin_attempt((billing.start_card_check(b,t)->>'invoice')::uuid,'card_page',t)->>'reference';
+  tx := jsonb_set(jsonb_set(pg_temp.tx_ok(ref,'AUTH_b21a'),'{customer,email}','"other@state.test"'),'{customer,customer_code}','"other"');
+  r := billing.apply_payment(ref,tx,t);
+  perform pg_temp.eq('B21 cross-account check rejected',r->>'action','refund');
+  perform pg_temp.ok('B21 owner and all metadata unchanged',to_jsonb(billing.active_method(a))=before_card);
+  perform pg_temp.eq('B21 previous card stays active',(billing.active_method(b)).auth_ref,'AUTH_b21b');
+  perform pg_temp.eq('B21 replay rejected',billing.apply_payment(ref,tx,t)->>'status','not_applied');
+  perform pg_temp.eq('B21 single refund',(select count(*)::text from billing.refunds where reference=ref),'1');
+
+  perform pg_temp.ok('B21 missing reference refused',
+    billing.save_method(b,'{"authorization":{"reusable":true}}',t) is null);
+  perform pg_temp.ok('B21 blank reference refused',
+    billing.save_method(b,'{"authorization":{"reusable":true,"authorization_code":" "}}',t) is null);
+  perform pg_temp.ok('B21 same owner can use its card again',
+    billing.save_method(b,pg_temp.tx_ok(ref,'AUTH_b21b'),t)=(billing.active_method(b)).id);
+  g := pg_temp.freed('b21g','{9987101303}',pg_temp.t(180),false);
+  r := pg_temp.book(g,'home','month','{9987101303}',t);
+  ref := billing.begin_attempt((r->>'invoice')::uuid,'card_page',t)->>'reference';
+  tx := jsonb_set(pg_temp.tx_ok(ref,'AUTH_b21g'),'{authorization,reusable}','false');
+  r := billing.apply_payment(ref,tx,t);
+  perform pg_temp.eq('B21 non-reusable check refunded',r->>'action','refund');
+  perform pg_temp.ok('B21 no booking',pg_temp.st(g,t,'booked') is null);
+  perform pg_temp.ok('B21 no saved card',(billing.active_method(g)).id is null);
+  perform billing.apply_payment(ref,tx,t);
+  perform pg_temp.ok('B21 one R1 refund',(select count(*)=1 and min(coalesce(rf.amount_minor,pa.amount_minor))=100
+    from billing.refunds rf join billing.payment_attempts pa on pa.id=rf.attempt where rf.reference=ref));
+
+  ref := billing.begin_attempt((billing.start_card_check(b,pe)->>'invoice')::uuid,'card_page',pe)->>'reference';
+  tx := jsonb_set(pg_temp.tx_ok(ref,'AUTH_one_use'),'{authorization,reusable}','false');
+  r := billing.apply_payment(ref,tx,pe);
+  perform pg_temp.eq('B21 legitimate renewal applied',r->>'action','applied');
+  perform pg_temp.ok('B21 no refund on renewal',r->>'refund' is null and (pg_temp.sub(b)).period_end > pe);
+  perform pg_temp.eq('B21 no replacement on renewal',(billing.active_method(b)).auth_ref,'AUTH_b21b');
+end $$;
+
+-- SOLAR-1014 B20. The follow-up never starts a renewal, even with another account due.
+do $$
+declare a uuid := pg_temp.acct('b20a'); b uuid := pg_temp.acct('b20b');
+  t timestamptz := pg_temp.t(40); ref text; rf uuid; man uuid; batch jsonb; n int;
+begin
+  insert into billing.refunds(reference,currency,reason,status,created_at,updated_at)
+    values ('psh_b20','ZAR','card_check','pending',t - interval '1 day',t) returning id into rf;
+  perform pg_temp.ok('B20 not early',not pg_temp.alert('refund_pending','psh_b20',t + interval '47:59:59'));
+  perform pg_temp.ok('B20 at 48 hours',pg_temp.alert('refund_pending','psh_b20',t + interval '48 hours'));
+  update billing.refunds set updated_at=t+interval '25 hours' where id=rf;
+  perform pg_temp.ok('B20 repeat notice keeps pending age',pg_temp.alert('refund_pending','psh_b20',t + interval '49 hours'));
+  update billing.refunds set status='processed',updated_at=t+interval '50 hours' where id=rf;
+  perform pg_temp.ok('B20 cleared',not pg_temp.alert('refund_pending','psh_b20',t + interval '51 hours'));
+  perform pg_temp.ok('B20 outside daily window',position('7 0-3,6-23 * * *' in pg_get_functiondef('private.schedule_jobs'::regproc)) > 0);
+  perform pg_temp.member(a,'b20a',9987101401);
+  perform pg_temp.member(b,'b20b',9987101402);
+  ref := billing.begin_attempt((billing.pay_now(a,t)->>'invoice')::uuid,'card_page',t)->>'reference';
+  insert into billing.refunds(reference,currency,reason,status,created_at,updated_at,next_try_at)
+    values ('psh_b20auto','ZAR','stale','failed',t,t,t+interval '1 hour') returning id into rf;
+  insert into billing.refunds(reference,currency,reason,status,created_at,updated_at)
+    values ('psh_b20manual','ZAR','manual','failed',t,t) returning id into man;
+  n := pg_temp.tries(b);
+  batch := billing.run_batch(t+interval '2 hours',true);
+  perform pg_temp.ok('B20 verify unanswered',batch->'verify' ? ref);
+  perform pg_temp.ok('B20 automatic retry',batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',rf)));
+  perform pg_temp.ok('B20 manual untouched',not (batch->'refunds' @> jsonb_build_array(jsonb_build_object('refund',man)))
+    and billing.claim_refund(man,t+interval '2 hours') is null);
+  perform pg_temp.ok('B20 no new charges',batch->'charges'='[]'::jsonb and pg_temp.tries(b)=n);
+  perform pg_temp.ok('B20 first checks provider',(billing.claim_refund(rf,t+interval '2 hours')->>'ask')::boolean);
+  perform pg_temp.ok('B20 cannot double claim',billing.claim_refund(rf,t+interval '2 hours') is null);
+end $$;
+
 do $$
 declare r record; f int; n int;
 begin

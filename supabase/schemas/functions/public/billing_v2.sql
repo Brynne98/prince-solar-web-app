@@ -41,6 +41,10 @@ begin
     end if;
     return out || jsonb_build_object('user', uid);
   end if;
+  if p_cmd = 'follow_up' then
+    if not private.jobs_on() then return jsonb_build_object('busy', true); end if;
+    return billing.run_batch(now(), true);
+  end if;
   if p_cmd = 'run' then
     out := billing.run();
     if p_args->'claims' is null and out ? 'refunds' then
