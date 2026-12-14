@@ -851,6 +851,8 @@
   .mflow .fbox-state { font-size: var(--fs-xs); margin-top: var(--sp-sm); }
   .mflow .fbox-state b { font-size: var(--fs-xs); margin-left: var(--sp-2xs); }
   .mflow .fbox-state b.fbox-v1 { margin-left: 0; }
+  /* "to 20% reserve" may break inside on the narrowest phones rather than be cut off */
+  .mflow .fbox-state b.fbox-v1 + .fbox-k { white-space: normal; }
   /* SOLAR-914: the grey words stay whole; the time goes under it when the line is full, and
      wraps inside itself only on the narrowest phones ("about" / "12 days") */
   .mflow .fbox-state .fbox-k { white-space: nowrap; }

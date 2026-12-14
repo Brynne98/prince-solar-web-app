@@ -196,7 +196,13 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // over a day, hours and minutes stop reading as a time: "about 5 days" (SOLAR-630)
   const fmtDur = (hrs) => hrs >= 24 ? (Math.round(hrs / 24) > 1 ? 'about ' + Math.round(hrs / 24) + '\u00a0days' : 'about a day') : fmtDuration(Math.round(hrs * 60));
   // the clock time it gets there, plant time; none past a day (SOLAR-979)
-  const fmtEta = (hrs) => hrs >= 24 ? '' : ', about ' + fmtPlantTime(new Date(snap.updated.getTime() + hrs * 3600000), tz);
+  // past the plant's midnight it says so: "about 01:25 tomorrow"
+  const plantDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d);
+  const fmtEta = (hrs) => {
+    if (hrs >= 24) return '';
+    const d = new Date(snap.updated.getTime() + hrs * 3600000);
+    return ', about ' + fmtPlantTime(d, tz) + (plantDay(d) !== plantDay(snap.updated) ? ' tomorrow' : '');
+  };
   // A silent plant's last figures aren't now: no projection from them. Today's tiles keep
   // the stored totals, as Solar's Today does; only live watts show a dash (SOLAR-348).
   const ps = plantStatus(snap);

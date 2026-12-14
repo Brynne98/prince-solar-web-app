@@ -60,7 +60,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
     if (blank || pausedSince) return { k: '', v: '' }; // a silent plant's battery is doing nothing we know of
     const m = battInfo && /^(.*) to (empty|full)$/.exec(battInfo);
     // discharging: the time first, then what it runs to (SOLAR-979): "3h 40m to 20% reserve"
-    if (m) return m[2] === 'empty' ? { k: 'to ' + reserve + '% reserve', v: m[1], first: true, left: true } : { k: 'Full in', v: m[1] };
+    if (m) return m[2] === 'empty' ? { k: 'to ' + reserve + '%\u00a0reserve', v: m[1], first: true, left: true } : { k: 'Full in', v: m[1] };
     // "Set pack size" stands alone, a link to Settings (SOLAR-23)
     // with no link (fullscreen) it is plain words, not a value: a value never wraps (SOLAR-550)
     if (battInfo) return onBattInfo ? { k: '', v: battInfo, on: onBattInfo } : { k: battInfo, v: '' };
