@@ -201,6 +201,7 @@ await test('coming back holds the shown time until the wake\'s answer, at most W
 
 await test('every 5th minute: series too', async () => {
   const t = setup(Date.UTC(2026, 10, 29, 10, 4, 0));
+  t.io.sending = () => false; // a sending plant asks it each minute (SOLAR-980)
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
   const a = { ...t.asks };
@@ -208,10 +209,41 @@ await test('every 5th minute: series too', async () => {
   assert.equal(t.asks.day - a.day, 1);
 });
 
+await test('SOLAR-980: today\'s series each minute while sending; a quiet plant waits for the 5th', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 1, 0));
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  let a = t.asks.day;
+  await t.env.advance(60000); // minute 2
+  await t.env.advance(60000); // minute 3
+  assert.equal(t.asks.day - a, 2, 'one series a minute');
+  t.io.sending = () => false;
+  a = t.asks.day;
+  await t.env.advance(60000); // minute 4, quiet
+  assert.equal(t.asks.day - a, 0, 'quiet: no series off the 5th');
+  await t.env.advance(60000 + 30000); // through minute 5's tick (this plant's second is 26)
+  assert.equal(t.asks.day - a, 1, 'quiet: the 5th asks it');
+});
+
+await test('SOLAR-980: the minute\'s retry asks the series again with the reading', async () => {
+  const t = setup(Date.UTC(2026, 10, 29, 10, 1, 0));
+  let late = true;
+  const snap = t.io.snapshot;
+  t.io.snapshot = async () => { const r = await snap(); if (late) { late = false; return { ...r, lastReading: new Date(r.lastReading - 60000) }; } return r; };
+  t.store.setPlant(1); t.store.start();
+  t.store.request('first'); await t.env.advance(10);
+  late = true;
+  const a = { ...t.asks };
+  await t.env.advance(60000 + 10000); // minute 2's ask finds minute 1, the retry 5 s on finds minute 2
+  assert.equal(t.asks.snapshot - a.snapshot, 2, 'the minute and its retry');
+  assert.equal(t.asks.day - a.day, 2, 'the series with each');
+});
+
 await test('SOLAR-901: a hole filled in asks today\'s series that minute, not at the 5th', async () => {
   const t = setup(Date.UTC(2026, 10, 29, 10, 1, 0));
   const at = Date.UTC(2026, 10, 29, 9, 0, 0) / 1000;
   t.setGaps([{ from: at, to: at + 600, state: 'fetching' }]);
+  t.io.sending = () => false; // a quiet plant: only a filled hole asks the series before the 5th (SOLAR-980)
   t.store.setPlant(1); t.store.start();
   t.store.request('first'); await t.env.advance(10);
   const a = { ...t.asks };
@@ -241,7 +273,7 @@ await test('every minute: the alerts\' mark, the alerts only when it moved (SOLA
   t.store.request('first'); await t.env.advance(10);
   const a = { ...t.asks };
   await t.env.advance(60000); // one tick, at minute 1: nothing new
-  assert.equal(t.asks.day - a.day, 0, 'not the 5th minute: no series');
+  assert.equal(t.asks.day - a.day, 1, 'a sending plant: today\'s series each minute (SOLAR-980)');
   assert.equal(t.asks.mark - a.mark, 1, 'the mark asked');
   assert.equal(t.asks.notifs - a.notifs, 0, 'no lists: the mark did not move');
   const kept = t.store.get().notifs;

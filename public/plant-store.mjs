@@ -150,9 +150,9 @@ export function createPlantStore(io, clock) {
     if (!running && !merge) merge = io.setTimeout(run, w.now ? 0 : MERGE_MS);
     else if (!running && w.now) { io.clearTimeout(merge); merge = io.setTimeout(run, 0); }
   }
-  const later = (ms) => {
+  const later = (ms, extra) => {
     io.clearTimeout(retry);
-    retry = io.setTimeout(() => { if (io.visible()) request('retry'); }, ms);
+    retry = io.setTimeout(() => { if (io.visible()) request('retry', extra); }, ms);
   };
   const ask = (on, f) => (on ? f().then(v => ({ v }), e => ({ e })) : null);
 
@@ -211,8 +211,9 @@ export function createPlantStore(io, clock) {
       const behind = todayBehind(st);
       if (!behind) dayTries = 0;
       else if (dayTries < 3) { dayTries += 1; later(8000); }
-      // the minute's ask found the minute before: once more 5 s later, then the next minute (R22)
-      if (w.minute && !behind && minuteMissing(live.v.lastReading, live.v.updated, io.sending(live.v))) later(RETRY_MS);
+      // the minute's ask found the minute before: once more 5 s later, then the next minute (R22); the
+      // series with it when it was asked, so the graph ends at the same minute as Power flow (SOLAR-980)
+      if (w.minute && !behind && minuteMissing(live.v.lastReading, live.v.updated, io.sending(live.v))) later(RETRY_MS, w.day ? { day: 1 } : undefined);
       checkDay();
     } else if (failed && fails <= 3) later(10000); // a tablet waking: wifi may still be on its way
     updates.forEach(f => f(w));
@@ -274,7 +275,9 @@ export function createPlantStore(io, clock) {
         const age = io.now() - heard; // (below 0: the clock moved back, so ask)
         if (b.kind === 'wake' && !b.tick && age >= 0 && age < WAKE_FRESH_MS) { clock.release?.(); return; }
         if (b.kind === 'wake') request('wake', { now: 1, minute: b.tick ? 1 : 0 });
-        else request(b.fifth ? 'fifth' : 'tick', { now: 1, day: b.fifth || io.thin(s) ? 1 : 0 });
+        // today's series each minute while the plant sends: its newest 5 minutes fill minute by minute
+        // on the server, so the graph and its legend keep up with Power flow (SOLAR-980). A quiet plant: the 5th
+        else request(b.fifth ? 'fifth' : 'tick', { now: 1, day: b.fifth || io.thin(s) || (s.snap && io.sending(s.snap)) ? 1 : 0 });
       });
     },
     // signed out: nothing kept for the next user
