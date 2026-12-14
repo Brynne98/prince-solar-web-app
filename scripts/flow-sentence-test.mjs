@@ -37,6 +37,13 @@ const cases = [
   ['battery exports at night', A(0, 300, 1200, 'discharging', -900), 'Your battery is powering the home and sending power to the grid.'],
   ['nothing moving', A(0, 0, 0, 'idle', 0), null],
   ['grid off, battery', A(0, 400, 400, 'discharging', 0, false), 'Your battery is powering the home.'],
+  // Neon's review: charging with nothing feeding the home, a home at 0 W, a battery whose direction isn't known
+  ['charging from an unmeasured source', A(0, 300, 1000, 'charging', 0), 'Charging the battery.'],
+  ['home at 0 W, solar charges', A(1500, 0, 1500, 'charging', 0), 'Solar is charging the battery.'],
+  ['home at 0 W, solar charges and exports', A(2000, 0, 1500, 'charging', -500), 'Solar is charging the battery and sending power to the grid.'],
+  ['home at 0 W, battery exports', A(0, 0, 500, 'discharging', -500), 'Your battery is sending power to the grid.'],
+  ['home at 0 W, nothing else', A(800, 0, 0, 'idle', 0), null],
+  ['solar under the home, battery unknown', A(200, 800, 600, 'unknown', 0), 'Solar is powering the home.'],
 ];
 let failed = 0;
 for (const [name, agg, want] of cases) {
@@ -47,6 +54,12 @@ const wall = say(A(0, 400, 400, 'discharging', 0, false), { wall: true, battInfo
 if (wall !== 'The grid is off. Your battery is powering the home, with about 3h 40m to reserve.') { failed++; console.log('FAIL wall, grid off: got ' + JSON.stringify(wall)); }
 const noBatt = say(A(300, 800, 0, null, 500), { features: { hasBattery: false } });
 if (noBatt !== 'Solar and the grid are powering the home.') { failed++; console.log('FAIL no battery: got ' + JSON.stringify(noBatt)); }
+// no grid on this plant: its meter's reading is never named
+const noGrid = [say(A(500, 500, 0, 'idle', 20, false), { features: { hasGrid: false } }), say(A(500, 500, 0, 'idle', -20, false), { features: { hasGrid: false } })];
+if (noGrid.some((s) => s !== 'Solar is covering the home.')) { failed++; console.log('FAIL no grid: got ' + JSON.stringify(noGrid)); }
+// grid off: the time to reserve stays when solar helps the battery
+const wallBoth = say(A(400, 1200, 800, 'discharging', 0, false), { wall: true, battInfo: '3h 40m to empty' });
+if (wallBoth !== 'The grid is off. Solar and your battery are powering the home, with about 3h 40m to reserve.') { failed++; console.log('FAIL wall, solar and battery: got ' + JSON.stringify(wallBoth)); }
 await closeApp();
-console.log(failed ? `flow sentence: ${failed} failed` : `flow sentence: ${cases.length + 2} cases passed`);
+console.log(failed ? `flow sentence: ${failed} failed` : `flow sentence: ${cases.length + 4} cases passed`);
 process.exit(failed ? 1 : 0);
