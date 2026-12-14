@@ -285,7 +285,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
     const timeLeft = battRow.left ? battRow.v : null;
     // The header's Grid off tag says it; fullscreen covers the header (SOLAR-91).
     const what = hasBatt && agg.battPower > 5 && !charging
-      ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home{timeLeft ? <>, with about {timeLeft} to reserve</> : ''}.</>
+      ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home{timeLeft ? <>, with {/^about /.test(timeLeft) ? '' : 'about '}{timeLeft} to reserve</> : ''}.</>
       : agg.pvNow > 50 ? <><b style={{ color: T.pv }}>Solar</b> is powering the home.</> : null;
     narrative = wall ? <><b>The grid is off.</b>{what && <> {what}</>}</> : what;
   }

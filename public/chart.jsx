@@ -906,7 +906,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   // Today: the start of the last 5-minute slot drawn, so the chart says how old its end is; none while
   // hovering (the tip has its time) or on a past day (SOLAR-979)
   // hidden, not removed, so the bar keeps its height and the plot doesn't move
-  const lastAt = isToday && real.length > 0
+  const lastAt = isToday && hasData && real.length > 0
     && <span className="hv-lag mono" style={hover != null ? { visibility: 'hidden' } : undefined}>5-min average, {HM(real[real.length - 1].t)}</span>;
   // No count of missing minutes: most are single minutes inside a five-minute bucket the graph
   // cannot show, and a hole long enough to matter already breaks the lines.

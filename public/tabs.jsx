@@ -201,7 +201,9 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const fmtEta = (hrs) => {
     if (hrs >= 24) return '';
     const d = new Date(snap.updated.getTime() + hrs * 3600000);
-    return ', about ' + fmtPlantTime(d, tz) + (plantDay(d) !== plantDay(snap.updated) ? ' tomorrow' : '');
+    const at = fmtPlantTime(d, tz);
+    // no plant time zone: no clock, rather than "about —"
+    return at === '—' ? '' : ', about ' + at + (plantDay(d) !== plantDay(snap.updated) ? ' tomorrow' : '');
   };
   // A silent plant's last figures aren't now: no projection from them. Today's tiles keep
   // the stored totals, as Solar's Today does; only live watts show a dash (SOLAR-348).
@@ -216,11 +218,12 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   if (!hasBatt || silent || ps.faded || ps.none) { /* nothing to estimate */ }
   else if (!cap) { battInfo = 'Add battery size to see this'; } // a link on the flow's battery node
   // The time is the server's (B2): only at 200 W or more, on a fresh reading, size and reserve set.
-  else if (a.battToEmpty != null) {
+  // 0 is no time: a full battery still taking a balancing charge says it's charging, not "full in 0 min"
+  else if (a.battToEmpty > 0) {
     const hrs = a.battToEmpty / 60;
     battInfo = `${fmtDur(hrs)} to empty`;
     battLine = <><b>{fmtDur(hrs)}</b> to {RESERVE}% reserve at current use{fmtEta(hrs)}</>;
-  } else if (a.battToFull != null) {
+  } else if (a.battToFull > 0) {
     const hrs = a.battToFull / 60;
     battInfo = `${fmtDur(hrs)} to full`;
     battLine = <>full in <b>{fmtDur(hrs)}</b>{fmtEta(hrs)}</>;
@@ -232,7 +235,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
       {silent || ps.faded ? null
         : !cap ? <> · <button type="button" className="mini-link" onClick={() => onOpenSettings('battery')}>Add battery size to see time left</button></>
         : battLine ? <> · <span>{battLine}</span></>
-        : a.battBelow ? <> · <span>at your {RESERVE}% reserve</span></>
+        // stopped at or under the reserve too, not only while it still discharges there
+        : a.battBelow || (a.battState !== 'charging' && soc <= RESERVE) ? <> · <span>at your {RESERVE}% reserve</span></>
         : <> · <span>{battWord(a.battState)}</span></>}
     </p>);
 
