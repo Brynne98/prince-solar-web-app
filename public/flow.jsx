@@ -72,7 +72,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
   const battState = battRow.on
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
     // a phone breaks only between the grey words and the white time, never inside them (SOLAR-914)
-    : battRow.first ? <span title={'At current use. Stops at your ' + reserve + '% reserve.'}><b className="fbox-v1">{battRow.v}</b> <span className="fbox-k">{battRow.k}</span></span>
+    : battRow.first ? <span title={"Based on how much power you're using now. The time changes as your usage changes."}><b className="fbox-v1">{battRow.v}</b> <span className="fbox-k">{battRow.k}</span></span>
     : battRow.k || battRow.v ? <>{battRow.v ? <span className="fbox-k">{battRow.k}</span> : battRow.k}{battRow.v && <>{mobile ? ' ' : null}<b>{battRow.v}</b></>}</> : null;
 
   const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
@@ -293,13 +293,13 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
   // Solar is only named when it is making something; a battery can export after dark (SOLAR-63).
   // any export is named, as the Grid box shows it (no deadband; SOLAR-628)
   else if (gridExport > 0) {
-    const sending = <>sending <b style={{ color: T.grid }}>{fmtPower(gridExport)}</b> to the grid</>;
+    const sending = <>sending power to the <b style={{ color: T.grid }}>grid</b></>;
     const sun = agg.pvNow > 50;
     narrative = sun && battIn > 50
       ? <><b style={{ color: T.pv }}>Solar</b> and your <b style={{ color: T.batt }}>battery</b> are powering the home and {sending}.</>
       : sun ? <><b style={{ color: T.pv }}>Solar</b> is covering the home{hasBatt && charging ? ', charging the battery' : ''} and {sending}.</>
       : battIn > 50 ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home and {sending}.</>
-      : <>Sending <b style={{ color: T.grid }}>{fmtPower(gridExport)}</b> to the grid.</>;
+      : <>Sending power to the <b style={{ color: T.grid }}>grid</b>.</>;
   }
   // >= home - 50, not > home + 50: a home drawing exactly what the panels make is the
   // commonest sunny-afternoon state and fell through to the vague fallback.
@@ -309,10 +309,10 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
   else if (hasBatt && agg.battPower > 5 && !charging && gridImport < 50) narrative = agg.pvNow > 50
     ? <><b style={{ color: T.pv }}>Solar</b> and your <b style={{ color: T.batt }}>battery</b> are powering the home.</>
     : <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
-  else if (gridImport > 50) narrative = <>Using <b style={{ color: T.grid }}>{fmtPower(gridImport)}</b> from the grid.</>;
+  else if (gridImport > 50) narrative = <>The <b style={{ color: T.grid }}>grid</b> is powering the home.</>;
   else if (!hasGrid && agg.pvNow < 50) narrative = <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
   else if (!hasBatt) narrative = <><b style={{ color: T.pv }}>Solar</b> covers what it can; the grid covers the rest.</>;
-  else narrative = <>Solar, battery and grid are <b>all powering the home</b>.</>;
+  else narrative = null;
 
   // An inverter silent while another reports: the live figures are only the reporting ones' (SOLAR-599)
   const partial = !blank && total > 1 && inverters > 0 && inverters < total

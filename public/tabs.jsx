@@ -24,13 +24,13 @@ const FsExitIcon = () => <svg className="ico ico-sm" viewBox="0 0 16 16" aria-hi
 const PERIODS = [{ value: 'today', label: 'Today' }, { value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }, { value: 'year', label: 'Year' }, { value: 'lifetime', label: 'Lifetime' }];
 // What each Overview card is, for its (?) here and in the loading row alike.
 const OV_INFO = {
-  made: 'What your panels made, across all inverters.',
-  home: 'What your home used, across all inverters.',
-  suff: 'How much of what your home used didn’t come from the grid.',
-  exp: 'Sent to the grid, paid at your feed-in rate.',
-  imp: 'What you bought from the grid.',
-  saved: 'An estimate: what your home used that didn’t come from the grid, at your electricity rate.',
-  earned: 'What you were paid for what you sent to the grid, at your export rate.',
+  made: 'Electricity your solar panels generated.',
+  home: 'Electricity your home used.',
+  suff: 'How much of your home’s electricity came from your own system.',
+  exp: 'Electricity you sent to the grid.',
+  imp: 'Electricity you bought from the grid.',
+  saved: 'What you saved by using your own power, estimated at your electricity rate.',
+  earned: 'The estimated value of electricity you sent to the grid.',
 };
 
 // ---------------------------------------------------------------- LIVE
@@ -114,7 +114,7 @@ function useShapeSave(snap, more) {
   React.useEffect(() => { if (plant != null) shapeMemo.save(plant, { ...shapeMemo.read(plant), ...JSON.parse(v) }); }, [plant, v]);
 }
 // cfg: the plant's saved settings from api_me: the guess for a plant not drawn on this browser yet
-const RATE_ASK = 'Add your rate to see this'; // Saved's line with no rate set, in place of its figure, also in its skeleton
+const RATE_ASK = 'Add your electricity rate'; // Saved's line with no rate set, in place of its figure, also in its skeleton
 // plant: the plant about to draw (App's pick, or on a reload the one last open)
 function LiveSkeleton({ cfg, plant }) {
   const shape = shapeOf(plant, cfg);
@@ -204,7 +204,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const silent = ps.status === 'offline' || cut;
   let battInfo = null;
   if (!hasBatt || silent || ps.faded || ps.none) { /* nothing to estimate */ }
-  else if (!cap) { battInfo = 'Add battery size to see this'; } // a link on the flow's battery node
+  else if (!cap) { battInfo = 'Add battery size for time left'; } // a link on the flow's battery node
   // The time is the server's (B2): only at 200 W or more, on a fresh reading, size and reserve set.
   // 0 is no time: a full battery still taking a balancing charge says it's charging, not "full in 0 min"
   else if (a.battToEmpty > 0) {

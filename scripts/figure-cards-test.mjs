@@ -60,7 +60,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     const saved = (s, period) => draw(LiveTab, s, period).find(e => e.type === MiniStat && e.props.label === 'Saved');
     const rows = (el) => [].concat(MiniStat(el.props).props.children).filter(Boolean).map(c => c.props.className);
     const cut = saved(turned({ rate: 0 }));
-    eq('... drawn as label and link only', [rows(cut), cut.props.sub.props.children], [['mini-label', 'mini-sub'], 'Add your rate to see this']);
+    eq('... drawn as label and link only', [rows(cut), cut.props.sub.props.children], [['mini-label', 'mini-sub'], 'Add your electricity rate']);
     const wk = snapOf({ rate: 0, today: day }); wk.state.figures.week = null;
     eq('... no shimmer while the week loads', saved(wk, 'week').props.loading, false);
     // no trend words in its (?) either: there is no figure to compare (Neon)
@@ -167,7 +167,7 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     eq('Tiny home lines', [homeWord(10, [['solar', 50], ['grid', 50]]), homeWord(10, [['solar', 40], ['grid', 60]])],
       ['From solar and the grid', 'Mostly from the grid']);
     // SOLAR-904: Solar and Home's line from the biggest share; the battery's under its %, then the grid's
-    eq('Power flow state lines', flowEls.filter(e => e.props.className === 'fbox-state').map(flat), ['Mostly powering the house', 'Add battery size to see this', 'Not known yet', 'All from solar']);
+    eq('Power flow state lines', flowEls.filter(e => e.props.className === 'fbox-state').map(flat), ['Mostly powering the house', 'Add battery size for time left', 'Not known yet', 'All from solar']);
     const tile = (T, label) => { const p = tab(T).find(e => e.props.label === label).props; return p.value + p.unit; };
     const pie = (T, word) => { const e = tab(T).find(x => x.props?.word === word && 'parts' in x.props); return flat(render(e.type, e.props).find(x => x.props.className === 'pie-num')); };
     const st = equipmentState(s, null, now);
