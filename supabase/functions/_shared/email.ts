@@ -544,19 +544,17 @@ export type Report = {
   madeKwh: number;
   homeKwh: number;
   importKwh: number | null; // null: no grid, so the tile is left out
-  exportKwh: number | null; // null: export not shown (the owner's switch off, or no grid), so the tile is left out
-  earnedRand?: number | null; // Exported at the export rate; null: export not shown or no export rate (SOLAR-976)
+  exportKwh: number | null; // null: the plant doesn't export, so the tile is left out
   independencePct: number;
   savedRand: number | null; // null: no tariff set
   currency?: string | null; // the plant's; none: the home market's
   // each change vs prevLabel, the app's (public.period_trends, SOLAR-729); none unless every day of both has readings (a day of zeros is none)
-  change: { made?: Change | null; home?: Change | null; import?: Change | null; independence?: Change | null; saved?: Change | null;
-    export?: Change | null; earned?: Change | null };
+  change: { made?: Change | null; home?: Change | null; import?: Change | null; independence?: Change | null; saved?: Change | null };
   bestDay?: { label: string; kwh: number };
   highestUse?: { label: string; kwh: number }; // the day the home used the most ("Busiest day")
   daily?: Bars; // solar kWh per day (per month for a year)
   avgKwh?: number | null; // solar a day (a month for a year), the server's (public.period_figures, SOLAR-807)
-  unit?: string; // the one unit Made, Home, Imported and Exported share (public.period_figures, plants.shown_unit)
+  unit?: string; // the one unit Made, Home and Imported share (public.period_figures, plants.shown_unit)
   partialFrom?: string; // first day counted, when after the period starts: "20 Oct" (SOLAR-273)
 };
 
@@ -584,10 +582,9 @@ export function report(r: Report): Email {
     { label: "Made", value: mv, unit: mu, tone: "solar", ...trend(r.change.made, r.prevLabel, "up") },
     { label: "Home", value: kwh(r.homeKwh, r.unit)[0], unit: kwh(r.homeKwh, r.unit)[1], tone: "home", ...trend(r.change.home, r.prevLabel, "down") },
     ...(r.importKwh != null ? [{ label: "Imported", value: kwh(r.importKwh, r.unit)[0], unit: kwh(r.importKwh, r.unit)[1], tone: "grid" as Tone, ...trend(r.change.import, r.prevLabel, "down") }] : []),
-    ...(r.exportKwh != null ? [{ label: "Exported", value: kwh(r.exportKwh, r.unit)[0], unit: kwh(r.exportKwh, r.unit)[1], tone: "grid" as Tone, ...trend(r.change.export, r.prevLabel, "up") }] : []),
+    ...(r.exportKwh != null ? [{ label: "Exported", value: kwh(r.exportKwh, r.unit)[0], unit: kwh(r.exportKwh, r.unit)[1], tone: "grid" as Tone }] : []),
     { label: "Independence", value: pctParts(r.independencePct).join(""), tone: "cyan", ...trend(r.change.independence, r.prevLabel, "up") },
     ...(r.savedRand != null ? [{ label: "Est. saved", value: moneyText(r.savedRand, r.currency), ...trend(r.change.saved, r.prevLabel, "up", (v) => moneyText(v, r.currency)) }] : []),
-    ...(r.earnedRand != null ? [{ label: "Earned", value: moneyText(r.earnedRand, r.currency), ...trend(r.change.earned, r.prevLabel, "up", (v) => moneyText(v, r.currency)) }] : []),
   ];
   const parts: Part[] = [];
   if (r.partialFrom) parts.push({ note: `From ${r.partialFrom}, when your history starts.` });

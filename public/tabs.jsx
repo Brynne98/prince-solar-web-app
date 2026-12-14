@@ -2741,7 +2741,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 // (StepField, SumBox in app.jsx, SOLAR-170), so a value is entered the same way in both.
 // SOLAR-884: Settings' export rows (wording drafts, to control)
 const EXPORT_RATE = { title: 'Export rate', how: 'What you’re paid per unit.' };
-const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported and Earned to Live and to report emails.' };
+const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported and Earned to Live.' };
 // Plant settings in four groups, titled as the data pages' cards (SOLAR-943); the first keeps the
 // id the deep links (system, steps, tariff…) scroll to. Battery and panels name their total.
 const PLANT_SECS = [['system', 'Money'], ['system-grid', 'Grid'], ['system-battery', 'Battery'], ['system-panels', 'Solar panels']];

@@ -83,8 +83,6 @@ const dayEnergy = (plant: number, from: string, to: string, months = false) =>
 // saved_rand null with no rate. Best and busiest day (plants.best_day, the app's rule, SOLAR-800), averages and currency: the server's too (SOLAR-807).
 type Day = { day: string; kwh: number } | null;
 type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independence_pct: number; saved_rand: number | null;
-  // SOLAR-976: Exported as shown, Earned at the export rate (null: none), the owner's "Show export" switch (0454)
-  export_kwh?: number; earned_rand?: number | null; show_export?: boolean; unit_all?: string;
   currency: string | null; best_day: Day; busiest_day: Day; day_avg_kwh: number | null; month_avg_kwh: number | null; unit: string };
 const spanFigures = (plant: number, from: string, to: string) =>
   rpc<Span>("period_figures", { p_plant: plant, p_from: from, p_to: to });
@@ -158,7 +156,6 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
   const grid = await hasGrid(p.id);
   const fig = await spanFigures(p.id, from, to);
   const made = fig.made_kwh, home = fig.home_kwh, imp = fig.import_kwh;
-  const exp = grid && fig.show_export === true;
   const dayLabel = (d: string) => fmtDay(d, period === "week" ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short" });
   const days = perDay(cur, from, to, "pv_kwh");
   let daily: Report["daily"];
@@ -177,20 +174,18 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
   }
   // each change by the app's rule and function, from the figures as shown (SOLAR-729): none unless
   // every day of both periods has figures (SOLAR-793)
-  const t = await rpc<Record<"pv" | "load" | "imp" | "exp" | "earned" | "independence" | "saved", Change | null> | null>("period_trends",
+  const t = await rpc<Record<"pv" | "load" | "imp" | "independence" | "saved", Change | null> | null>("period_trends",
     { p_plant: p.id, p_from: from, p_to: to, p_prev_from: pFrom, p_prev_to: pTo });
   // History that starts after the period starts gets a note (SOLAR-273); a gap after earlier days doesn't.
   const first = cur.reduce((d, r) => (r.period < d ? r.period : d), to);
   return {
     ...(first > from && !prev.length ? { partialFrom: fmtDay(first, { day: "numeric", month: "short" }) } : {}),
     plantId: p.id, period, label, prevLabel, plant: p.name,
-    madeKwh: made, homeKwh: home, importKwh: grid ? imp : null,
-    // Exported and Earned only with the owner's switch on and a grid, as the app (SOLAR-976)
-    exportKwh: exp ? fig.export_kwh ?? 0 : null, earnedRand: exp ? fig.earned_rand ?? null : null,
+    madeKwh: made, homeKwh: home, importKwh: grid ? imp : null, exportKwh: null,
     independencePct: fig.independence_pct, savedRand: fig.saved_rand, currency: fig.currency,
-    change: t ? { made: t.pv, home: t.load, import: t.imp, export: t.exp, earned: t.earned, independence: t.independence, saved: t.saved } : {},
+    change: t ? { made: t.pv, home: t.load, import: t.imp, independence: t.independence, saved: t.saved } : {},
     bestDay: named(fig.best_day, dayLabel), highestUse: named(fig.busiest_day, dayLabel), daily,
-    avgKwh: period === "year" ? fig.month_avg_kwh : fig.day_avg_kwh, unit: fig.unit_all ?? fig.unit,
+    avgKwh: period === "year" ? fig.month_avg_kwh : fig.day_avg_kwh, unit: fig.unit,
   };
 }
 
