@@ -107,8 +107,9 @@ async function rpcPaged(fn: string, args: Record<string, unknown>, key: string) 
       cursor.last = last;
     }
   }
-  // Restore the RPC's display order without using mutable ord as a cursor.
-  if (accounts) out.sort((a, b) => a.account_id === b.account_id
+  // Restore SQL priority before the temperature pool's cutoff. The stable sort
+  // keeps the database's serial order for ties, without paging on mutable ord.
+  if (accounts || fn === "temps_due") out.sort((a, b) => a.account_id === b.account_id
     ? (a.ord ?? 9999) - (b.ord ?? 9999) : a.account_id < b.account_id ? -1 : 1);
   return out;
 }

@@ -760,7 +760,7 @@ export type Database = {
                            },
 "temps_due":
 { Args: { "p_at"?: string,"p_ts": number }; Returns: {
-              "access_expires_at": number,"access_token": string,"account_id": string,"brand": string,"plant_id": number,"plant_name": string,"plant_version": number,"sn": string,"timezone": string,"user_id": string,"username": string
+              "access_expires_at": number,"access_token": string,"account_id": string,"brand": string,"ord": number,"plant_id": number,"plant_name": string,"plant_version": number,"sn": string,"timezone": string,"user_id": string,"username": string
             }[]
                            },
 "today_tz":

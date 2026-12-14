@@ -16,7 +16,7 @@
 begin;
 
 CREATE OR REPLACE FUNCTION public.temps_due(p_ts bigint, p_at timestamp with time zone DEFAULT now())
- RETURNS TABLE(account_id uuid, user_id uuid, username text, brand text, access_token text, access_expires_at bigint, plant_id bigint, plant_name text, timezone text, plant_version bigint, sn text)
+ RETURNS TABLE(account_id uuid, user_id uuid, username text, brand text, access_token text, access_expires_at bigint, plant_id bigint, plant_name text, timezone text, plant_version bigint, sn text, ord integer)
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'private', 'pg_temp'
@@ -77,7 +77,7 @@ begin
      order by d.sn, d.account_id, d.ord, d.plant_id
   )
   select d.account_id, d.user_id, d.username, d.brand, d.access_token, d.access_expires_at,
-         d.plant_id, d.plant_name, d.timezone, d.plant_version, d.sn
+         d.plant_id, d.plant_name, d.timezone, d.plant_version, d.sn, d.ord
     from dedup d
    order by d.account_id, d.ord, d.sn;
 end $function$;

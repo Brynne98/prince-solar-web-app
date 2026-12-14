@@ -222,3 +222,29 @@ Deno.test("SOLAR-1007 seek by account and serial across shared devices and mutab
     await server.shutdown();
   }
 });
+
+for (const maxRows of [1000, 2]) {
+  Deno.test(`SOLAR-1007 temperatures keep SQL priority before cutoff (cap ${maxRows})`, async () => {
+    const a = "00000000-0000-4000-8000-000000000001", b = "00000000-0000-4000-8000-000000000002";
+    // Serial order is the cursor, not the order in which the side-job pool must start work.
+    const rows = [
+      { account_id: a, ord: 1, sn: "Z" }, { account_id: a, ord: 2, sn: "C" },
+      { account_id: a, ord: 2, sn: "D" }, { account_id: a, ord: 9999, sn: "B" },
+      { account_id: b, ord: 1, sn: "A" },
+    ];
+    const { server, calls } = startMockPostgrest({
+      maxRows, pollJobs: [], syncLogins: [],
+      invertersByAccount: new Map([[a, rows.slice(0, 4)], [b, rows.slice(4)]]),
+    });
+    try {
+      Deno.env.set("SUPABASE_URL", `http://127.0.0.1:${server.addr.port}`);
+      const { postgrest, db } = await import(`./db.ts?priority_${maxRows}`);
+      const due = await postgrest.rpc("temps_due", { p_ts: 120 });
+      await db.auth.stopAutoRefresh();
+      assertEquals(calls.map(c => c.after), maxRows === 2 ? [null, "gt.B", "gt.D"] : [null]);
+      assertEquals(due, rows);
+    } finally {
+      await server.shutdown();
+    }
+  });
+}
