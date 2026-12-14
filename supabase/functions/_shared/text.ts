@@ -124,7 +124,7 @@ export const planPrice = (s: AccountState) => s.amount_minor != null ? `${money(
 
 /** The one line under the plan's name: what happens next and when. */
 export function planStatus(s: AccountState): string | null {
-  if (s.state !== "trialing" && planLink.waiting(s)) return `Add your plant by ${day(s, s.plan_link!.by)} to start it`;
+  if (s.state !== "trialing" && planLink.waiting(s)) return `Connect your solar system by ${day(s, s.plan_link!.by)} to start your plan`;
   switch (s.state) {
     case "trialing": return `Free until ${weekday(s, s.trial_ends_at)}`;
     case "active":
@@ -433,7 +433,7 @@ export const planLink = {
   waiting: (s: AccountState): { title: string; sub: string } | null => {
     const l = s.plan_link;
     if (!l || s.linked || s.state === "active" || s.state === "past_due" || s.owed_minor) return null;
-    return { title: giftTitle(l), sub: `${upTo(l.places)} Add your plant by ${day(s, l.by)} to start the ${l.months} months.` };
+    return { title: giftTitle(l), sub: `${upTo(l.places)} Connect your solar system by ${day(s, l.by)} to start your ${l.months}-month plan.` };
   },
   ask: (l: PlanGift, who: unknown) => ({ title: giftTitle(l), sub: [`${upTo(l.places)} Use this link on `, who, "?"] }),
   /** Used by an account that has a plant: it runs. */
