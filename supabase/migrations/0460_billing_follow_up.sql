@@ -177,21 +177,33 @@ begin
   -- only the card service's final answer settles a saved-card charge, however long (B16; alerted
   -- as attempt_pending). Every change to a try goes through apply_payment under its account lock.
   -- tries whose lease ran out: the card service is asked before anything new is charged
-  -- The batch lock ends before Edge calls the provider. Reserve the selected
-  -- follow-ups across adjacent ticks, without extending the payment or history
-  -- lease. A dropped worker or an unstarted item becomes eligible again.
-  with due as materialized (
-    select id, reference, created_at, verify_unanswered_at from billing.payment_attempts
-     where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
-       and (verify_lease_until is null or verify_lease_until <= p_at)
-       and (not p_follow_up or follow_up_after is null or follow_up_after <= p_at)
-     order by verify_unanswered_at nulls first, created_at, id limit 200 for update skip locked
-  ), reserved as (
-    update billing.payment_attempts pa set verify_lease_until = p_at + interval '2 minutes'
-     from due where p_follow_up and pa.id = due.id
-  )
-  select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at, id), '[]')
-    into verify from due;
+  if p_follow_up then
+    -- The batch lock ends before Edge calls the provider. Reserve the selected
+    -- follow-ups across adjacent ticks, without extending the payment or history
+    -- lease. A dropped worker or an unstarted item becomes eligible again.
+    with due as materialized (
+      select id, reference, created_at, verify_unanswered_at from billing.payment_attempts
+       where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
+         and (verify_lease_until is null or verify_lease_until <= p_at)
+         and (follow_up_after is null or follow_up_after <= p_at)
+       order by verify_unanswered_at nulls first, created_at, id limit 200 for update skip locked
+    ), reserved as (
+      update billing.payment_attempts pa set verify_lease_until = p_at + interval '2 minutes'
+       from due where pa.id = due.id
+    )
+    select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at, id), '[]')
+      into verify from due;
+  else
+    -- run_one takes account locks below. Locking attempts here first would
+    -- invert apply_payment's account-before-attempt order.
+    select coalesce(jsonb_agg(reference order by verify_unanswered_at nulls first, created_at, id), '[]')
+      into verify from (
+        select id, reference, created_at, verify_unanswered_at from billing.payment_attempts
+         where status in ('created', 'pending', 'unknown') and claimed_until <= p_at
+           and (verify_lease_until is null or verify_lease_until <= p_at)
+         order by verify_unanswered_at nulls first, created_at, id limit 200
+      ) due;
+  end if;
   -- Only the daily run may create charges or advance a subscription.
   if not p_follow_up then
     for r in select id from billing.subscriptions where status in ('active', 'past_due')

@@ -93,6 +93,20 @@ const reconnect = `select public.link_login_live('${u1}', '${name}', 'lock-acces
 const tx = (body) => `begin;\n${body}\nrollback;`;
 // gate: what it holds for 2 s; first: starts at 0.3 s; second: at 0.8 s
 const races = [
+  // A webhook takes the account before the attempt. The daily job must not
+  // hold the attempt while it waits for that same account in run_one.
+  { name: '11. daily verification list vs payment webhook',
+    before: `with inv as (
+      insert into billing.invoices(account,kind,amount_minor,currency,created_at)
+      values ('${a4}','card_check',100,'ZAR',now()) returning id)
+      insert into billing.payment_attempts(invoice,reference,provider,channel,amount_minor,currency,status,claimed_until,created_at)
+      select id,'psh_${u4}','paystack','card_page',100,'ZAR','pending',now()-interval '1 minute',now() from inv;`,
+    gate: 'select pg_sleep(0);',
+    first: tx(`select billing.lock_account('${a4}'); select pg_sleep(1.5);
+      select billing.apply_payment('psh_${u4}', '{"status":"pending"}');`),
+    second: tx(`do $$ begin if not (billing.run()->'verify' ? 'psh_${u4}') then raise exception 'attempt missing'; end if; end $$;`),
+    after: `delete from billing.payment_attempts where reference='psh_${u4}';
+      delete from billing.invoices where account='${a4}' and kind='card_check';` },
   { name: '1. reconnect vs account delete',
     gate: `select 1 from billing.accounts where id = '${a1}' for update;`,
     first: tx(`${as(u1)} select public.api_account_delete();`),
