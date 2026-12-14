@@ -210,10 +210,10 @@ export function createPlantStore(io, clock) {
       const st = live.v.state || {};
       const behind = todayBehind(st);
       if (!behind) dayTries = 0;
-      else if (dayTries < 3) { dayTries += 1; later(8000); }
+      else if (dayTries < 3) { dayTries += 1; later(8000, { day: 1 }); } // the series too (SOLAR-980)
       // the minute's ask found the minute before: once more 5 s later, then the next minute (R22); the
-      // series with it when it was asked, so the graph ends at the same minute as Power flow (SOLAR-980)
-      if (w.minute && !behind && minuteMissing(live.v.lastReading, live.v.updated, io.sending(live.v))) later(RETRY_MS, w.day ? { day: 1 } : undefined);
+      // series with it, so the graph ends at the same minute as Power flow (SOLAR-980)
+      if (w.minute && !behind && minuteMissing(live.v.lastReading, live.v.updated, io.sending(live.v))) later(RETRY_MS, { day: 1 });
       checkDay();
     } else if (failed && fails <= 3) later(10000); // a tablet waking: wifi may still be on its way
     updates.forEach(f => f(w));
