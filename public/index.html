@@ -630,10 +630,10 @@
   .stat-value .unit { font-size: var(--fs-2xl); margin-left: var(--sp-2xs); opacity: 0.85; }
   .stat-sub { font-size: var(--fs-sm); color: var(--muted); margin-top: var(--sp-md); }
   .stat-sub b { color: var(--text); font-weight: 600; }
-  .batt-eta { display: block; margin-top: var(--sp-sm); font-size: var(--fs-xs); color: var(--soc-text); font-family: var(--display); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
-  .batt-eta b { color: var(--soc-text); font-weight: 700; }
-  .batt-eta .bel { display: block; }
-  .batt-eta .bel.sub { color: var(--muted); margin-top: 1px; }
+  /* Today's battery line above the Overview cards (SOLAR-979) */
+  .batt-line { margin: 0 0 var(--sp-md); font-size: var(--fs-sm); color: var(--muted); text-wrap: pretty; }
+  .batt-line b { color: var(--text); font-weight: 600; font-feature-settings: "tnum"; }
+  .batt-line > span:first-child b { color: var(--soc-text); }
   .meter { height: 7px; border-radius: var(--r-pill); background: rgba(var(--ink-rgb),0.07); overflow: hidden; margin-top: var(--sp-lg); position: relative; }
   /* the fill is full width and slides in from the left (SOLAR-351): a transform, so no relayout,
      and its rounded end keeps its shape at any value, which scaleX would squash */
@@ -781,6 +781,8 @@
   /* wraps: Home's "From the grid, solar and the battery" is two lines in a narrow box (SOLAR-904) */
   .fbox-state { font-size: var(--fs-sm); font-weight: 500; color: var(--muted); margin-top: var(--sp-sm); text-wrap: pretty; }
   .fbox-state b { font: 600 var(--fs-sm) var(--display); color: var(--text); margin-left: var(--sp-2xs); white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
+  /* the time first, "3h 40m to 20% reserve" (SOLAR-979) */
+  .fbox-state b.fbox-v1 { margin-left: 0; }
   /* the foot sits on the box's bottom edge whatever is above it */
   .fbox-foot { margin-top: auto; padding-top: var(--sp-sm); }
   .fbox-today span { font: 500 var(--fs-2xs) var(--display); font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
@@ -848,7 +850,8 @@
   .mflow .fbox-val .u { font-size: var(--fs-md); margin-left: var(--sp-2xs); }
   .mflow .fbox-state { font-size: var(--fs-xs); margin-top: var(--sp-sm); }
   .mflow .fbox-state b { font-size: var(--fs-xs); margin-left: var(--sp-2xs); }
-  /* SOLAR-914: "Empty in" stays whole; the time goes under it when the line is full, and
+  .mflow .fbox-state b.fbox-v1 { margin-left: 0; }
+  /* SOLAR-914: the grey words stay whole; the time goes under it when the line is full, and
      wraps inside itself only on the narrowest phones ("about" / "12 days") */
   .mflow .fbox-state .fbox-k { white-space: nowrap; }
   .mflow .fbox-batt .fbox-state b { margin-left: 0; display: inline-block; white-space: normal; }
@@ -1617,8 +1620,6 @@
       border-radius: 0; padding: var(--sp-3xs) 0 var(--sp-3xs) var(--sp-sm); color: var(--accent); font: 500 var(--fs-xs) var(--display);
       text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
     .legend-chip { min-height: 44px; padding: var(--sp-2xs) var(--sp-sm); font-size: var(--fs-xs); }
-    /* no (?) on a phone's Overview cards: the label and its arrow keep one line */
-    .mini-stat .info-dot { display: none; }
     /* Live's chips in one row, name over value, so five never wrap 2-2-1 */
     .hv-root .legend-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-xs); }
     .hv-root .legend-chip { flex-direction: column; justify-content: center; gap: var(--sp-2xs); padding: var(--sp-sm) var(--sp-3xs); font-size: var(--fs-2xs); min-width: 0; }
@@ -1669,6 +1670,8 @@
     .overview-head .segmented { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
     .overview-head .seg-btn { flex: 1; } /* the periods share the full row */
     .overview-head .segmented::-webkit-scrollbar { display: none; }
+    /* the narrowest phones: all five periods fit, Lifetime not cut off (SOLAR-979) */
+    @media (max-width: 359px) { .overview-head .seg-btn { padding-inline: var(--sp-2xs); } }
 
 
     /* battery banner on phones: status on row 1, stats forced to their own row

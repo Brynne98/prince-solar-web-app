@@ -10,7 +10,7 @@ import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, i
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, ticksIn, tipLeftFor, useChartSize, useDayPicker, useGlide, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
 import { EMAIL_KINDS, PUSH_KINDS, dayFor, dayKnown, dayPeak, deleteAccount, emptyText, fetchEarliest, fetchEmailPrefs, fetchGridToday, fetchHourly, fetchInverterHistory, fetchInverters, fetchPushPrefs, fetchStringHealth, isStale, plantNow, plantToday as plantDayNow, pushState, pushTurnOff, pushTurnOn, realPoints, saveEmailPref, saveLinkRemove, savePlantConfig, savePushPref, syncProgress, withInverters, periodFigs } from './data.jsx';
-import { plantTime, serverClock } from './plant-day.mjs';
+import { serverClock } from './plant-day.mjs';
 import { changeWords, pctParts } from '../supabase/functions/_shared/figures.ts';
 import { PowerFlow, useFlowMobile } from './flow.jsx';
 import { AT, ChooseDialog, Dialog, LinkDialog, PickAfterPay, accountLoading, addAsked, reconnectAsked, reconnectDone, billingReturn, bookChange, changeCard, mayPick, pickLogins, reloadAccount, settlePayment, startPlan, takeAddAsk, takeWantPlan, useAccount } from './link.jsx';
@@ -195,11 +195,8 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   const cap = snap.config?.battCapacity ?? null;
   // over a day, hours and minutes stop reading as a time: "about 5 days" (SOLAR-630)
   const fmtDur = (hrs) => hrs >= 24 ? (Math.round(hrs / 24) > 1 ? 'about ' + Math.round(hrs / 24) + '\u00a0days' : 'about a day') : fmtDuration(Math.round(hrs * 60));
-  const approx = (hrs) => hrs >= 24 ? '' : '≈ ';
-  const fmtEta = (hrs) => {
-    const d = new Date(snap.updated.getTime() + hrs * 3600000);
-    return fmtPlantTime(d, tz) + ', ' + plantTime(d, tz, { weekday: 'short', day: 'numeric', month: 'short' }, 'en');
-  };
+  // the clock time it gets there, plant time; none past a day (SOLAR-979)
+  const fmtEta = (hrs) => hrs >= 24 ? '' : ', about ' + fmtPlantTime(new Date(snap.updated.getTime() + hrs * 3600000), tz);
   // A silent plant's last figures aren't now: no projection from them. Today's tiles keep
   // the stored totals, as Solar's Today does; only live watts show a dash (SOLAR-348).
   const ps = plantStatus(snap);
@@ -207,19 +204,31 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
   // as on a silent plant; Today keeps today's figures (SOLAR-386).
   const cut = !!snap.loginCut;
   const silent = ps.status === 'offline' || cut;
-  let battEta = null, battInfo = null;
+  // battLine: Today's battery line above the Overview cards, so the time left is on the first
+  // screen (SOLAR-979): charge, then the time to reserve or full at current use, or what it's doing
+  let battInfo = null, battLine = null;
   if (!hasBatt || silent || ps.faded || ps.none) { /* nothing to estimate */ }
   else if (!cap) { battInfo = 'Add battery size to see this'; } // a link on the flow's battery node
   // The time is the server's (B2): only at 200 W or more, on a fresh reading, size and reserve set.
   else if (a.battToEmpty != null) {
     const hrs = a.battToEmpty / 60;
-    battEta = <span className="batt-eta"><span className="bel">{approx(hrs)}<b>{fmtDur(hrs)}</b> until {RESERVE}% reserve</span><span className="bel sub">~{fmtEta(hrs)}</span></span>;
     battInfo = `${fmtDur(hrs)} to empty`;
+    battLine = <><b>{fmtDur(hrs)}</b> to {RESERVE}% reserve at current use{fmtEta(hrs)}</>;
   } else if (a.battToFull != null) {
     const hrs = a.battToFull / 60;
-    battEta = <span className="batt-eta"><span className="bel">{approx(hrs)}<b>{fmtDur(hrs)}</b> to full</span><span className="bel sub">~{fmtEta(hrs)}</span></span>;
     battInfo = `${fmtDur(hrs)} to full`;
+    battLine = <>full in <b>{fmtDur(hrs)}</b>{fmtEta(hrs)}</>;
   }
+  const soc = a.battSoc;
+  const battRow = hasBatt && !ps.none && soc != null && (
+    <p className="batt-line">
+      <span>Battery <b>{Math.round(soc)}%</b></span>
+      {silent || ps.faded ? null
+        : !cap ? <> · <button type="button" className="mini-link" onClick={() => onOpenSettings('battery')}>Add battery size to see time left</button></>
+        : battLine ? <> · <span>{battLine}</span></>
+        : a.battBelow ? <> · <span>at your {RESERVE}% reserve</span></>
+        : <> · <span>{battWord(a.battState)}</span></>}
+    </p>);
 
   // ---- power-flow fullscreen (wall-dashboard mode) ----
   // Wall mode is a class on the wrapper, with the Fullscreen API asked for on top. An iPad
@@ -423,6 +432,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
             options={PERIODS}
             value={period} onChange={setPeriod} />
         </div>
+        {period === 'today' && battRow}
         {strip}
         {period !== 'today' && histLoading() && <p className="overview-loading">{HIST_LOADING}: these totals grow as it comes in.</p>}
       </div>
@@ -444,7 +454,7 @@ function LiveTab({ snap, today, refreshKey, onOpenSettings }) {
               <FsEnterIcon /><span>Fullscreen</span>
             </button>
           }>POWER FLOW</SectionTitle>}
-          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalAt={typicalAt} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null} loginCut={cut}
+          <PowerFlow agg={a} day={pf.today} inverters={(snap.state.total || 0) - (snap.state.notReporting || 0)} total={snap.state.total || 0} battInfo={battInfo} reserve={RESERVE} onBattInfo={hasBatt && !cap && !wall ? () => onOpenSettings('battery') : undefined} typicalSoc={typicalSoc} typicalAt={typicalAt} features={feat} wall={wall} waiting={ps.none} silentSince={silent ? readAgo(ps.last.getTime()) : null} loginCut={cut}
             pausedSince={!silent && ps.faded ? readAgo(ps.last.getTime()) : null} />
         </Card>
       </div>
@@ -2020,7 +2030,7 @@ function InvertersTab({ snap: plant, today, refreshKey }) {
   // stays the heading even with an alert from its last figures; the alerts still list below
   const cut = !!snap.loginCut;
   const head = cut ? 'Disconnected' : st.ps.none && n === 0 ? 'No reading yet' : st.ps.waiting && n === 0 ? 'Reconnecting' : late ? st.ps.word
-    : n === 0 ? 'Everything is working' : n === 1 ? '1 thing needs a look' : n + ' things need a look';
+    : n === 0 ? 'No problems found' : n === 1 ? '1 thing needs a look' : n + ' things need a look';
 
   return (
     <div className="stack eq-tab">
@@ -3245,7 +3255,7 @@ const NOTIF_CHANNELS = [
 const notifAlerts = (brand) => [
   ['grid', 'Grid', 'Goes off or comes back'],
   ['battery', 'Battery', 'Too hot or charging unevenly'],
-  ['panels', 'Panels', 'A string stops'],
+  ['panels', 'Panels', 'Some panels stop producing'],
   ['readings', 'No readings', 'For an hour'],
   ['brand', brand, brand.includes(' and ') ? 'An online service is down' : 'Its online service is down']];
 const NOTIF_REPORTS = [['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly']];

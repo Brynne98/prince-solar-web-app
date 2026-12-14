@@ -903,10 +903,14 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
     : isToday && silent ? 'No readings today.'
     : isToday ? emptyText(plantNow.days, 'Loading today’s data…') : pastMsg;
 
+  // Today: the start of the last 5-minute slot drawn, so the chart says how old its end is; none while
+  // hovering (the tip has its time) or on a past day (SOLAR-979)
+  const lastAt = isToday && hover == null && real.length > 0
+    && <span className="hv-lag mono">5-min average, {HM(real[real.length - 1].t)}</span>;
   // No count of missing minutes: most are single minutes inside a five-minute bucket the graph
   // cannot show, and a hole long enough to matter already breaks the lines.
   return (
-    <ChartShell today={isToday} bar={<DateBar pick={pick} earliest={earliest} locked={locked} />} plotRef={ref} height={height}
+    <ChartShell today={isToday} bar={<DateBar pick={pick} earliest={earliest} locked={locked}>{lastAt}</DateBar>} plotRef={ref} height={height}
       chips={legend.map(([k, l, c]) => ({ key: k, color: c, label: l, value: chipVal(k), active: vis[k], onClick: () => toggle(k) }))}
       plot={hasData && renderDay()} loading={loading || (isToday && !dayData)} empty={emptyMsg}>
       {tooltip()}

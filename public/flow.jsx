@@ -32,7 +32,7 @@ function flowAlpha(color, a) {
   return `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
 }
 
-function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSoc, typicalAt, features, wall, silentSince, pausedSince, waiting, loginCut }) {
+function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, typicalSoc, typicalAt, features, wall, silentSince, pausedSince, waiting, loginCut }) {
   // no reading yet (SOLAR-623): dashes, as on a silent plant, and no sentence
   const blank = !!silentSince || !!waiting;
   const C = COLORS, T = COLORS_TEXT;
@@ -59,7 +59,8 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   const battRow = (() => {
     if (blank || pausedSince) return { k: '', v: '' }; // a silent plant's battery is doing nothing we know of
     const m = battInfo && /^(.*) to (empty|full)$/.exec(battInfo);
-    if (m) return { k: m[2] === 'empty' ? 'Empty in' : 'Full in', v: m[1] };
+    // discharging: the time first, then what it runs to (SOLAR-979): "3h 40m to 20% reserve"
+    if (m) return m[2] === 'empty' ? { k: 'to ' + reserve + '% reserve', v: m[1], first: true, left: true } : { k: 'Full in', v: m[1] };
     // "Set pack size" stands alone, a link to Settings (SOLAR-23)
     // with no link (fullscreen) it is plain words, not a value: a value never wraps (SOLAR-550)
     if (battInfo) return onBattInfo ? { k: '', v: battInfo, on: onBattInfo } : { k: battInfo, v: '' };
@@ -70,7 +71,8 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   // nothing to say is no line, not an empty one that lifts the % (SOLAR-904)
   const battState = battRow.on
     ? <button type="button" className="mini-link" onClick={battRow.on}>{battRow.v}</button>
-    // a phone breaks only between the grey words and the white time, never inside "Empty in" (SOLAR-914)
+    // a phone breaks only between the grey words and the white time, never inside them (SOLAR-914)
+    : battRow.first ? <span title={'At current use. Stops at your ' + reserve + '% reserve.'}><b className="fbox-v1">{battRow.v}</b> <span className="fbox-k">{battRow.k}</span></span>
     : battRow.k || battRow.v ? <>{battRow.v ? <span className="fbox-k">{battRow.k}</span> : battRow.k}{battRow.v && <>{mobile ? ' ' : null}<b>{battRow.v}</b></>}</> : null;
 
   const battIn = hasBatt && agg.battState === 'discharging' ? agg.battPower : 0;
@@ -87,7 +89,7 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
       state: said(solarWord(agg.pvNow, agg.shares?.sun, agg.night)),
       today: today(['Made', day?.pv]) },
     // w stays the magnitude (animation, stroke). The box prints no sign: the state line
-    // (Full in, Empty in) says which way it flows (SOLAR-91).
+    // (Full in, to reserve) says which way it flows (SOLAR-91).
     bat: hasBatt && { key: 'bat', label: 'Battery', color: C.batt, w: agg.battPower, val: agg.battPower,
       reverse: charging, state: battState, charge: agg.battSoc,
       today: today(['Charged', day?.chg], ['Discharged', day?.dischg]) },
@@ -280,10 +282,10 @@ function PowerFlow({ agg, day, inverters, total, battInfo, onBattInfo, typicalSo
   // Stale (SOLAR-386): the last figures stay (the page greys them); the header says since when.
   else if (pausedSince) narrative = wall ? <>Last reading {pausedSince}.</> : null;
   else if (gridOff) {
-    const timeLeft = battRow.k === 'Empty in' ? battRow.v : null;
+    const timeLeft = battRow.left ? battRow.v : null;
     // The header's Grid off tag says it; fullscreen covers the header (SOLAR-91).
     const what = hasBatt && agg.battPower > 5 && !charging
-      ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home{timeLeft ? <>, with about {timeLeft} left</> : ''}.</>
+      ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home{timeLeft ? <>, with about {timeLeft} to reserve</> : ''}.</>
       : agg.pvNow > 50 ? <><b style={{ color: T.pv }}>Solar</b> is powering the home.</> : null;
     narrative = wall ? <><b>The grid is off.</b>{what && <> {what}</>}</> : what;
   }

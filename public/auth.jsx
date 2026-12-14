@@ -638,7 +638,8 @@ function AuthScreen({ initialMode = 'signin', onRecovered, link = null }) {
 
   const copy = {
     signin:   { h: 'Sign in',               p: null,                                                   cta: 'Sign in',         busy: 'Signing in…' },
-    signup:   { h: 'Create your account',   p: null,                                                   cta: 'Create account',  busy: 'Creating account…' },
+    // when the free week starts and that it needs no card (SOLAR-979); a plan link says its own
+    signup:   { h: 'Create your account',   p: link ? null : '7 days free from when you add your plant. No card needed.', cta: 'Create account', busy: 'Creating account…' },
     forgot:   { h: 'Reset your password',   p: 'We’ll email you a link to choose a new one.',          cta: 'Send reset link', busy: 'Sending…' },
     recovery: { h: 'Choose a new password', p: 'Set a new password to continue.',                      cta: 'Save password',   busy: 'Saving…' },
     link:     linkType === 'recovery'
