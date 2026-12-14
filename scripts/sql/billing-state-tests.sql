@@ -6899,6 +6899,15 @@ begin
   perform pg_temp.eq('B21 legitimate renewal applied',r->>'action','applied');
   perform pg_temp.ok('B21 no refund on renewal',r->>'refund' is null and (pg_temp.sub(b)).period_end > pe);
   perform pg_temp.eq('B21 no replacement on renewal',(billing.active_method(b)).auth_ref,'AUTH_b21b');
+
+  -- A genuine renewal also stands when the provider cannot save this card at all.
+  pe := (pg_temp.sub(b)).period_end;
+  ref := billing.begin_attempt((billing.start_card_check(b,pe)->>'invoice')::uuid,'card_page',pe)->>'reference';
+  tx := jsonb_set(pg_temp.tx_ok(ref,'AUTH_one_use'),'{authorization,reusable}','false');
+  r := billing.apply_payment(ref,tx,pe);
+  perform pg_temp.eq('B21 one-use renewal applied',r->>'action','applied');
+  perform pg_temp.ok('B21 one-use renewal advances without refund',r->>'refund' is null and (pg_temp.sub(b)).period_end > pe);
+  perform pg_temp.eq('B21 one-use renewal retains prior card',(billing.active_method(b)).auth_ref,'AUTH_b21b');
 end $$;
 
 -- SOLAR-1014 B20. The follow-up never starts a renewal, even with another account due.
