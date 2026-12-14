@@ -281,38 +281,27 @@ function PowerFlow({ agg, day, inverters, total, battInfo, reserve, onBattInfo, 
   else if (silentSince) narrative = wall ? <>No readings since {silentSince}.</> : loginCut ? <>Last reading {silentSince}.</> : null;
   // Stale (SOLAR-386): the last figures stay (the page greys them); the header says since when.
   else if (pausedSince) narrative = wall ? <>Last reading {pausedSince}.</> : null;
-  else if (gridOff) {
-    const timeLeft = battRow.left ? battRow.v : null;
+  else {
+    // SOLAR-1006: named from what is measured now, with no thresholds (non-zero power is real,
+    // SOLAR-628): every source feeding the home, then where the rest goes. 480 W solar, 500 W home
+    // and 20 W import is solar and the grid; a 49 W discharge is the battery.
+    const sun = agg.pvNow > 0, batt = battIn > 0, grid = gridImport > 0;
+    const S = <b style={{ color: T.pv }}>Solar</b>, B = <b style={{ color: T.batt }}>battery</b>, G = <b style={{ color: T.grid }}>grid</b>;
+    const timeLeft = gridOff && battRow.left ? battRow.v : null;
+    // the rest: charging and export, each only while it is happening
+    const rest = [hasBatt && charging && agg.battPower > 0 && <>charging the {B}</>, gridExport > 0 && <>sending power to the {G}</>].filter(Boolean);
+    const andRest = rest.length === 2 ? <>, {rest[0]} and {rest[1]}</> : rest.length ? <> and {rest[0]}</> : null;
+    const what = sun && !batt && !grid ? <>{S} is covering the home{andRest}.</>
+      : sun && batt && !grid ? <>{S} and your {B} are powering the home{andRest}.</>
+      : sun && grid ? <>{S}{batt ? <>, your {B}</> : null} and the {G} are powering the home{andRest}.</>
+      : batt && grid ? <>Your {B} and the {G} are powering the home{andRest}.</>
+      : batt ? <>Your {B} is powering the home{timeLeft ? <>, with {/^about /.test(timeLeft) ? '' : 'about '}{timeLeft} to reserve</> : null}{andRest}.</>
+      : grid ? <>Using power from the {G}{andRest}.</>
+      : gridExport > 0 ? <>Sending power to the {G}.</>
+      : null;
     // The header's Grid off tag says it; fullscreen covers the header (SOLAR-91).
-    const what = hasBatt && agg.battPower > 5 && !charging
-      ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home{timeLeft ? <>, with {/^about /.test(timeLeft) ? '' : 'about '}{timeLeft} to reserve</> : ''}.</>
-      : agg.pvNow > 50 ? <><b style={{ color: T.pv }}>Solar</b> is powering the home.</> : null;
-    narrative = wall ? <><b>The grid is off.</b>{what && <> {what}</>}</> : what;
+    narrative = gridOff && wall ? <><b>The grid is off.</b>{what && <> {what}</>}</> : what;
   }
-  // Exporting while the battery also feeds the home: solar alone isn't covering it (SOLAR-46).
-  // Solar is only named when it is making something; a battery can export after dark (SOLAR-63).
-  // any export is named, as the Grid box shows it (no deadband; SOLAR-628)
-  else if (gridExport > 0) {
-    const sending = <>sending power to the <b style={{ color: T.grid }}>grid</b></>;
-    const sun = agg.pvNow > 50;
-    narrative = sun && battIn > 50
-      ? <><b style={{ color: T.pv }}>Solar</b> and your <b style={{ color: T.batt }}>battery</b> are powering the home and {sending}.</>
-      : sun ? <><b style={{ color: T.pv }}>Solar</b> is covering the home{hasBatt && charging ? ', charging the battery' : ''} and {sending}.</>
-      : battIn > 50 ? <>Your <b style={{ color: T.batt }}>battery</b> is powering the home and {sending}.</>
-      : <>Sending power to the <b style={{ color: T.grid }}>grid</b>.</>;
-  }
-  // >= home - 50, not > home + 50: a home drawing exactly what the panels make is the
-  // commonest sunny-afternoon state and fell through to the vague fallback.
-  else if (agg.pvNow > 50 && agg.pvNow >= agg.loadNow - 50) narrative = <><b style={{ color: T.pv }}>Solar</b> is covering the home{hasBatt && charging ? ' and charging the battery' : ''}.</>;
-  // Solar can still be making something here, just less than the home draws, so only
-  // leave it out when it is effectively zero.
-  else if (hasBatt && agg.battPower > 5 && !charging && gridImport < 50) narrative = agg.pvNow > 50
-    ? <><b style={{ color: T.pv }}>Solar</b> and your <b style={{ color: T.batt }}>battery</b> are powering the home.</>
-    : <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
-  else if (gridImport > 50) narrative = <>Using power from the <b style={{ color: T.grid }}>grid</b>.</>;
-  else if (!hasGrid && agg.pvNow < 50) narrative = <>Your <b style={{ color: T.batt }}>battery</b> is powering the home.</>;
-  else if (!hasBatt) narrative = <><b style={{ color: T.pv }}>Solar</b> covers what it can; the grid covers the rest.</>;
-  else narrative = null;
 
   // An inverter silent while another reports: the live figures are only the reporting ones' (SOLAR-599)
   const partial = !blank && total > 1 && inverters > 0 && inverters < total
