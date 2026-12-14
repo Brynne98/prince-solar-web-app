@@ -1060,6 +1060,7 @@ export function alertPush(kind: string, t: AlertLine, plantName: string | null, 
 
 // An alert's email. Times come formatted ("08:15"); on: "today", or the day it happened
 // ("Tue 21 Oct") when the email reaches the owner on a later day.
+//  *_back        sinceDay: the day it started, when the email's day (on) is the day it ended
 //  grid_down     from: set when the grid went off inside a gap in readings and the refill can't
 //                say when (SOLAR-416): it went off between from and at
 //  batt_hot      limitC: the hot limit (plants.batt_hot_c); hotDays: days over it in the last 30, today included, counted at send time
@@ -1069,32 +1070,32 @@ export function alertPush(kind: string, t: AlertLine, plantName: string | null, 
 //  batt_hot_back and bank_drift_back stay in the list but send no email (SOLAR-415).
 export type PlantEvent =
   | { kind: "grid_down"; at: string; from?: string; chargePct?: number }
-  | { kind: "grid_back"; since: string; at: string; lasted?: string; chargePct?: number }
+  | { kind: "grid_back"; since: string; sinceDay?: string; at: string; lasted?: string; chargePct?: number }
   | { kind: "batt_hot"; at: string; tempC: number; limitC?: number; hotDays?: number }
   | { kind: "bank_drift"; banks: { name: string; chargePct: number }[] }
   // SOLAR-862: left: time to the reserve as Live showed it ("1h 40m"), none when Live had none
   | { kind: "battery_low"; at: string; chargePct: number; levelPct: number; reservePct?: number; left?: string }
   | { kind: "string_dead"; string: string; inverter?: string; since: string }
-  | { kind: "string_back"; string: string; inverter?: string; since: string; at: string; lasted: string }
+  | { kind: "string_back"; string: string; inverter?: string; since: string; sinceDay?: string; at: string; lasted: string }
   | { kind: "logger_stale"; since: string; inverter?: string; inverters?: { name: string; last: string | null }[] }
-  | { kind: "logger_back"; since: string; at: string; lasted: string; inverter?: string };
+  | { kind: "logger_back"; since: string; sinceDay?: string; at: string; lasted: string; inverter?: string };
 // A brand login stopped working (needs_relink) or works again (relinked), SOLAR-380: one
 // email per login, naming every plant on it (0158). at: when it stopped / came back; since:
 // when it stopped (relinked).
 export type LoginEvent =
   | { kind: "needs_relink"; plants: string[]; at?: string }
-  | { kind: "relinked"; plants: string[]; since?: string; at: string; lasted: string; login?: string; plant?: string }
+  | { kind: "relinked"; plants: string[]; since?: string; sinceDay?: string; at: string; lasted: string; login?: string; plant?: string }
   // the owner removed the plant's share to our login (SOLAR-310, 0172)
   | { kind: "share_removed"; plants: string[] }
   // the brand no longer lists the plant on its password login (SOLAR-537, 0197): shown, not read
   | { kind: "plant_off_login"; plants: string[]; login?: string }
   // the share login stopped / works again (SOLAR-451, 0177): owners can't act, so no sign-in
   | { kind: "share_down"; plants: string[]; at?: string }
-  | { kind: "share_back"; plants: string[]; since?: string; at: string; lasted: string };
+  | { kind: "share_back"; plants: string[]; since?: string; sinceDay?: string; at: string; lasted: string };
 // The brand's own service is down: every plant is affected, not one inverter.
 export type BrandEvent =
   | { kind: "brand_down"; since: string }
-  | { kind: "brand_back"; since: string; at: string; lasted: string };
+  | { kind: "brand_back"; since: string; sinceDay?: string; at: string; lasted: string };
 export type AlertEvent = PlantEvent | LoginEvent | BrandEvent;
 
 /** The app's page names, as buttons say them: "Open Grid". */
@@ -1124,7 +1125,8 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
   // rest is fine" lines and no "we'll email you when" lines. An inverter is "Inverter 2 (2508290476)":
   // email.ts sets the serial in regular weight in titles and box rows.
   const b = (s: string) => `\u0001${s}\u0002`;
-  const range = (from: string, to: string) => `(${from} to ${to} ${on})`;
+  // sinceDay: the day it started, when not the day it ended ("23:50 Sat 13 Dec to 00:10 today")
+  const range = (from: string, to: string, fromDay?: string) => `(${from}${fromDay && fromDay !== on ? ` ${fromDay}` : ""} to ${to} ${on})`;
   const strOn = (s: string, inv?: string) => inv ? `${s} on ${inv}` : s;
   const batt = (p?: number | null) => p != null ? ` Your battery was at ${p}%.` : "";
   const footer = (what: string) => `You get ${what} alerts for ${plant}. Turn them off in notification settings.`;
@@ -1137,7 +1139,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         ? `The grid went off between ${b(e.from)} and ${b(e.at)} ${on}.`
         : `The grid went off at ${b(e.at)} ${on}.`) + batt(e.chargePct) }]);
     case "grid_back":
-      return alert(`Grid back at ${plant}`, "grid", "grid", [{ lead: `The grid was off for ${b(e.lasted ?? "a while")} ${range(e.since, e.at)}.` + batt(e.chargePct) }]);
+      return alert(`Grid back at ${plant}`, "grid", "grid", [{ lead: `The grid was off for ${b(e.lasted ?? "a while")} ${range(e.since, e.at, e.sinceDay)}.` + batt(e.chargePct) }]);
     case "batt_hot":
       return alert(`Battery hot at ${plant}`, "inverters", "battery", [{ lead: `Your battery reached ${b(`${e.tempC}°C`)} at ${e.at} ${on}.` +
         ((e.hotDays ?? 1) > 1 && e.limitC != null ? ` It went over ${e.limitC}°C on ${e.hotDays} of the last 30 days.` : "") }]);
@@ -1154,7 +1156,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
     case "string_dead":
       return alert(`Some panels stopped producing at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} ${/^Strings /.test(e.string) ? "have" : "has"} made no power since ${b(e.since)} ${on}.` }]);
     case "string_back":
-      return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} made no power for ${b(e.lasted)} ${range(e.since, e.at)}.` }]);
+      return alert(`Panels producing again at ${plant}`, "inverters", "panel", [{ lead: `${strOn(e.string, e.inverter)} made no power for ${b(e.lasted)} ${range(e.since, e.at, e.sinceDay)}.` }]);
     case "logger_stale": {
       // one inverter of several stopped: named in the title; the whole plant: a box when it has several
       // several inverters: each one's last reading in a box, so the lead gives no single time
@@ -1167,14 +1169,14 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
     }
     case "logger_back":
       return alert(e.inverter ? `Readings back from ${e.inverter}` : `Readings back at ${plant}`, "live", "reading", [
-        { lead: `Readings stopped for ${b(e.lasted)} ${range(e.since, e.at)}. ${GAP}` }]);
+        { lead: `Readings stopped for ${b(e.lasted)} ${range(e.since, e.at, e.sinceDay)}. ${GAP}` }]);
     case "brand_down":
       // 3.8: what's down and since when, then what it means; no "isn't answering for anyone". Alerts inform only: no "your power isn't affected" (control 33)
       return { subject: `${brand} is down`, title: `${brand} is down`, footer: footer(brand), parts: [
         { lead: `${brand} has been down since ${b(e.since)} ${on}, so no readings are coming in.` }, openPage("live")] };
     case "brand_back":
       return { subject: `${brand} is back`, title: `${brand} is back`, footer: footer(brand), parts: [
-        { lead: `${brand} was down for ${b(e.lasted)} ${range(e.since, e.at)}. ${GAP}` }, openPage("live")] };
+        { lead: `${brand} was down for ${b(e.lasted)} ${range(e.since, e.at, e.sinceDay)}. ${GAP}` }, openPage("live")] };
   }
   const plants = andList(e.plants.length ? e.plants : ["your plant"]);
   const many = e.plants.length > 1;
@@ -1187,7 +1189,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
         { button: { label: "Reconnect", page: "reconnect" } }]);
     case "share_removed":
       return note(`Sharing stopped for ${plants}`, "Sharing stopped", [
-        { lead: `${plants[0].toUpperCase()}${plants.slice(1)} ${many ? "are" : "is"} no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading ${many ? "them" : "it"}. Your history is safe.` },
+        { lead: `${plants.charAt(0).toUpperCase()}${plants.slice(1)} ${many ? "are" : "is"} no longer shared with admin@princesolarhub.co.za in ${brand}, so we stopped reading ${many ? "them" : "it"}. Your history is safe.` },
         { lead: `To start again, share ${many ? "them" : "it"} as Visitor, then add ${many ? "them" : "it"} in the app with Share plant.` },
         { button: { label: "Open Prince Solar Hub", page: "logins" } }]);
     case "plant_off_login":
@@ -1207,7 +1209,7 @@ export function alertMail(e: AlertEvent, plant: string, brand: string, on = "tod
   // 1A (SOLAR-682): which plant reads again, when the login has more than one
   const again = e.kind === "relinked" && e.plant && (e.plants.length > 1 || e.plants[0] !== e.plant) ? ` ${e.plant} is reading again.` : "";
   return note(`${back[0]} ${plants}`, back[1], [
-    { lead: `No readings came in from ${plants}${login} for ${b(e.lasted)} ${e.since ? range(e.since, e.at) : `(until ${e.at} ${on})`}.${again} ${GAP}` },
+    { lead: `No readings came in from ${plants}${login} for ${b(e.lasted)} ${e.since ? range(e.since, e.at, e.sinceDay) : `(until ${e.at} ${on})`}.${again} ${GAP}` },
     openPage("live")]);
 }
 

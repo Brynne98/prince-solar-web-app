@@ -116,6 +116,16 @@ Deno.test("alert email: a name's ** stays as typed; several plants read as plura
   assertEquals(lead({ kind: "plant_off_login", plants: ["Home", "Cabin"] }), "We can't find Home and Cabin on your Deye login. Their history stays, but no new readings come in.");
 });
 
+// SOLAR-975 (Sol): an outage across midnight names the day it started
+Deno.test("alert email: a back email across midnight names both days", () => {
+  const lead = (sinceDay?: string, on = "today") => bold((alertMail({ kind: "grid_back", since: "23:50", sinceDay, at: "00:10", lasted: "20 min" }, "Home", "Deye", on).parts[0] as { lead: string }).lead);
+  assertEquals([lead("Sat 13 Dec"), lead("today"), lead(undefined)],
+    ["The grid was off for **20 min** (23:50 Sat 13 Dec to 00:10 today).", "The grid was off for **20 min** (23:50 to 00:10 today).",
+     "The grid was off for **20 min** (23:50 to 00:10 today)."]);
+  const html = plantEvent("Home", 1, "Deye", { kind: "string_dead", string: "String 3", inverter: "A\u0001B", since: "11:40" });
+  assertEquals([html.html.includes("\u0001"), html.text.includes("\u0001")], [false, false]);
+});
+
 Deno.test("reconnected email: names the login, and the plant reading again when there are more (1A)", () => {
   const lead = (e: Parameters<typeof alertMail>[0]) => bold((alertMail(e, "", "Deye").parts[0] as { lead: string }).lead);
   const gap = "We'll add back missed readings where we can.";

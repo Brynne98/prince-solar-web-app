@@ -528,8 +528,8 @@ export const historySynced = (h: History) => {
 // The brand's own service is down (words: text.ts alertMail).
 export const brandDown = (plant: string, plantId: number, brand: string, since: string, day = "today") =>
   alertEmail(alertMail({ kind: "brand_down", since }, plant, brand, day), plantId);
-export const brandBack = (plant: string, plantId: number, brand: string, since: string, at: string, lasted: string, day = "today") =>
-  alertEmail(alertMail({ kind: "brand_back", since, at, lasted }, plant, brand, day), plantId);
+export const brandBack = (plant: string, plantId: number, brand: string, since: string, at: string, lasted: string, day = "today", sinceDay?: string) =>
+  alertEmail(alertMail({ kind: "brand_back", since, sinceDay, at, lasted }, plant, brand, day), plantId);
 
 // --------------------------------------------------------------------- reports
 
@@ -628,7 +628,7 @@ export type { LoginEvent, PlantEvent } from "./text.ts";
 /** An alert email from text.ts's parts. plantId: the plant its button opens. */
 export function alertEmail(m: AlertMail, plantId: number): Email {
   const parts = m.parts.map((x): Part => {
-    if ("lead" in x) return { lead: esc(x.lead).replace(/\u0001(.*?)\u0002/g, "<b>$1</b>") };
+    if ("lead" in x) return { lead: esc(x.lead).replace(/\u0001(.*?)\u0002/g, "<b>$1</b>").replace(/[\u0001\u0002]/g, "") };
     if ("heading" in x) return x;
     if ("button" in x) return { button: { label: x.button.label,
       href: x.button.page === "logins" ? LOGINS : x.button.page === "reconnect" ? `${LOGINS}&reconnect=1&plant=${plantId}` : `${APP}/?tab=${x.button.page}&plant=${plantId}` } };

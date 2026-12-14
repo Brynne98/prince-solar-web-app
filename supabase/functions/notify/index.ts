@@ -264,14 +264,15 @@ export async function build(r: Row): Promise<Email | null> {
     const by = (await invs()).filter((i) => i.name === name);
     return snName(name, sn || (by.length === 1 ? by[0].sn : undefined));
   };
-  const keySn = () => String(r.key).split(":")[2];   // string_dead|string_back|logger_back:<plant>:<sn>:...
+  // string_dead|string_back:<plant>:<sn>:<no>:..., logger_back:<plant>:<sn>:<last_dev> (a whole plant's has no sn)
+  const keySn = () => { const k = String(r.key).split(":"); return k.length >= 4 ? k[2] : undefined; };
   if (d.billing) {
     const m = accountMail({ ...d, key: r.kind } as MailInput);
     return m && outboxMail(m, unsubUrl(r));
   }
   switch (r.kind) {
     case "grid_down": return ev({ kind: "grid_down", at: hhmm(d.since, tz), from: d.from == null ? undefined : hhmm(d.from, tz), chargePct: d.chargePct ?? undefined }, d.since);
-    case "grid_back": return ev({ kind: "grid_back", since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
+    case "grid_back": return ev({ kind: "grid_back", since: hhmm(d.since, tz), sinceDay: dayOf(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
       chargePct: (await socAt(p.id, d.at)) ?? undefined }, d.at);
     case "batt_hot":
       // Counted only when the email goes: a 30-day scan, not one per minute while it stays hot.
@@ -282,7 +283,7 @@ export async function build(r: Row): Promise<Email | null> {
       ({ ...b, name: (await withSn(b.name)) ?? b.name }))) }, null);
     case "battery_low": return ev({ kind: "battery_low", at: hhmm(d.at, tz), chargePct: d.chargePct, levelPct: d.levelPct,
       reservePct: d.reservePct ?? undefined, left: d.toEmpty == null ? undefined : minutesText(d.toEmpty) }, d.at);
-    case "string_back": return ev({ kind: "string_back", string: d.string, inverter: await withSn(invLabel(d.inverter), keySn()), since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at) }, d.at);
+    case "string_back": return ev({ kind: "string_back", string: d.string, inverter: await withSn(invLabel(d.inverter), keySn()), since: hhmm(d.since, tz), sinceDay: dayOf(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at) }, d.at);
     case "string_dead": return ev({ kind: "string_dead", string: d.string, inverter: await withSn(invLabel(d.inverter), keySn()), since: hhmm(d.since, tz) }, d.since);
     case "logger_stale": {
       // Every inverter by its name in the app with its last reading, so the owner sees which one
@@ -296,21 +297,21 @@ export async function build(r: Row): Promise<Email | null> {
           last: stale ? (i.sn === stale ? hhmm(d.since, tz) : null) : `${hhmm(i.last_dev ?? d.since, tz)} ${dayOf(i.last_dev ?? d.since, tz)}` })) }, d.since);
     }
     case "logger_back": {
-      return ev({ kind: "logger_back", since: hhmm(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
+      return ev({ kind: "logger_back", since: hhmm(d.since, tz), sinceDay: dayOf(d.since, tz), at: hhmm(d.at, tz), lasted: lasted(d.since, d.at),
         inverter: await withSn(invLabel(d.inverter), d.inverter ? keySn() : null) }, d.at);
     }
     // one email per login, naming it and every plant on it (0158); old rows have neither
     case "needs_relink": return loginEvent({ kind: "needs_relink", plants: d.plants ?? (r.plant_name ? [r.plant_name] : []),
       at: d.since == null ? undefined : hhmm(d.since, tz) }, p.id, brand, d.since == null ? "today" : dayOf(d.since, tz));
-    case "relinked": return loginEvent({ kind: "relinked", plants: d.plants ?? [], since: d.since == null ? undefined : hhmm(d.since, tz), at: hhmm(d.at, tz),
+    case "relinked": return loginEvent({ kind: "relinked", plants: d.plants ?? [], since: d.since == null ? undefined : hhmm(d.since, tz), sinceDay: d.since == null ? undefined : dayOf(d.since, tz), at: hhmm(d.at, tz),
       lasted: lasted(d.since, d.at), login: d.login ?? undefined, plant: d.plant ?? undefined }, p.id, brand, dayOf(d.at, tz));
     case "share_removed": return loginEvent({ kind: "share_removed", plants: d.plants ?? [] }, p.id, brand);
     case "plant_off_login": return loginEvent({ kind: "plant_off_login", plants: d.plants ?? [], login: d.login ?? undefined }, p.id, brand);
     case "share_down": return loginEvent({ kind: "share_down", plants: d.plants ?? [], at: hhmm(d.since, tz) }, p.id, brand, dayOf(d.since, tz));
-    case "share_back": return loginEvent({ kind: "share_back", plants: d.plants ?? [], since: hhmm(d.since, tz), at: hhmm(d.at, tz),
+    case "share_back": return loginEvent({ kind: "share_back", plants: d.plants ?? [], since: hhmm(d.since, tz), sinceDay: dayOf(d.since, tz), at: hhmm(d.at, tz),
       lasted: lasted(d.since, d.at) }, p.id, brand, dayOf(d.at, tz));
     case "brand_down": return brandDown(p.name, p.id, brand, hhmm(d.since, tz), dayOf(d.since, tz));
-    case "brand_back": return brandBack(p.name, p.id, brand, hhmm(d.since, tz), hhmm(d.at, tz), lasted(d.since, d.at), dayOf(d.at, tz));
+    case "brand_back": return brandBack(p.name, p.id, brand, hhmm(d.since, tz), hhmm(d.at, tz), lasted(d.since, d.at), dayOf(d.at, tz), dayOf(d.since, tz));
     case "welcome": return welcome(brand);
     case "history": { const h = await buildHistory(p); return h && historySynced(h); }
     case "report_week": case "report_month": case "report_year": {
