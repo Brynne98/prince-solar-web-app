@@ -1,7 +1,7 @@
 -- SOLAR-976: the report emails show Exported and Earned when the owner's "Show export" switch
 -- (plant_config.show_export, SOLAR-884) is on. public.period_figures adds export_kwh (as shown),
 -- earned_rand (that kWh at the export rate, as the app's Earned; null at no rate) and show_export.
--- unit now counts Exported too, as the app's (plants.now_figures). Every other field stays the same.
+-- unit_all: the tiles' one unit with Exported counted, as the app's. Every other field stays the same.
 begin;
 
 CREATE OR REPLACE FUNCTION public.period_figures(p_plant bigint, p_from date, p_to date)
@@ -26,8 +26,10 @@ AS $function$
            'export_kwh', coalesce(plants.shown_kwh(f.exp), 0),
            'earned_rand', case when c.tariff_export > 0 then plants.shown_money(coalesce(plants.shown_kwh(f.exp), 0) * c.tariff_export) end,
            'show_export', coalesce((select s.show_export from public.plant_config s where s.plant_id = p_plant), false),
-           -- the one unit the email's energy tiles share (plants.shown_unit), Exported counted as the app's
-           'unit', plants.shown_unit(array[f.pv, f.load, f.imp, f.exp]),
+           'unit', plants.shown_unit(array[f.pv, f.load, f.imp]),
+           -- the one unit the email's energy tiles share with Exported counted, as the app's
+           -- (plants.now_figures); unit above stays for the function deployed before this
+           'unit_all', plants.shown_unit(array[f.pv, f.load, f.imp, f.exp]),
            'best_day', (select b || jsonb_build_object('kwh', plants.shown_kwh((b->>'kwh')::float8))
                           from (select plants.best_day(jsonb_agg(jsonb_build_array(d.day, d.pv))) as b
                                   from plants.days_read(p_plant, p_from, p_to) d) x where b is not null),

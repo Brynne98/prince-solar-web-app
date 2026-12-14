@@ -84,7 +84,7 @@ const dayEnergy = (plant: number, from: string, to: string, months = false) =>
 type Day = { day: string; kwh: number } | null;
 type Span = { made_kwh: number; home_kwh: number; import_kwh: number; independence_pct: number; saved_rand: number | null;
   // SOLAR-976: Exported as shown, Earned at the export rate (null: none), the owner's "Show export" switch (0454)
-  export_kwh?: number; earned_rand?: number | null; show_export?: boolean;
+  export_kwh?: number; earned_rand?: number | null; show_export?: boolean; unit_all?: string;
   currency: string | null; best_day: Day; busiest_day: Day; day_avg_kwh: number | null; month_avg_kwh: number | null; unit: string };
 const spanFigures = (plant: number, from: string, to: string) =>
   rpc<Span>("period_figures", { p_plant: plant, p_from: from, p_to: to });
@@ -190,7 +190,7 @@ async function buildReport(p: Plant, period: Period, today: string): Promise<Rep
     independencePct: fig.independence_pct, savedRand: fig.saved_rand, currency: fig.currency,
     change: t ? { made: t.pv, home: t.load, import: t.imp, export: t.exp, earned: t.earned, independence: t.independence, saved: t.saved } : {},
     bestDay: named(fig.best_day, dayLabel), highestUse: named(fig.busiest_day, dayLabel), daily,
-    avgKwh: period === "year" ? fig.month_avg_kwh : fig.day_avg_kwh, unit: fig.unit,
+    avgKwh: period === "year" ? fig.month_avg_kwh : fig.day_avg_kwh, unit: fig.unit_all ?? fig.unit,
   };
 }
 

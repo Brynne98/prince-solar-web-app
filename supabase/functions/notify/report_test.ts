@@ -169,6 +169,11 @@ Deno.test("Exported and Earned follow the owner's Show export switch, in week, m
   eq(m.exp.includes("↑ 5% vs October"), true, `Exported change: ${m.exp}`);
   eq(m.earned.includes("48"), true, `Earned at 0.8 a kWh: ${m.earned}`);
   eq(m.earned.includes("↑ 5% vs October"), true, `Earned change: ${m.earned}`);
+  // the year (Oct to Dec in it): 92 days, 2 kWh each, at 0.8
+  const y = await lines("report_year", "2027-01-05");
+  eq(y.exp.includes("184.0 kWh"), true, `Exported for the year: ${y.exp}`);
+  eq(y.earned.includes("147"), true, `Earned for the year: ${y.earned}`);
+  eq(y.html.includes("Earned"), true, "Earned tile in the html");
   // on with no export rate: Exported only
   rateExp = 0;
   const n = await lines("report_month", "2026-12-01");
