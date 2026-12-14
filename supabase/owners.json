@@ -79,6 +79,7 @@
     "supabase/schemas/functions/billing/begin_attempt.sql",
     "supabase/schemas/functions/billing/record_dispute.sql",
     "supabase/schemas/functions/billing/replace_card_pages.sql",
+    "supabase/schemas/functions/billing/run_batch.sql",
     "supabase/schemas/functions/billing/run_one.sql",
     "supabase/schemas/functions/billing/verify_unanswered.sql"
    ]
