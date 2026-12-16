@@ -7,6 +7,8 @@ AS $function$
   select case
            when p_o.expires_at <= now() then 'too old'
            when q.id is null then 'event gone'
+           -- Mock readings include scripted outages. Keep the events in the bell and off email.
+           when q.kind in ('logger_stale', 'logger_back') and plants.brand_of(q.plant_id) = 'mock' then 'mock readings'
            -- billing's own holds and send-time check (SOLAR-682): 'wait' holds the row
            when b.why is not null then b.why
            when msg.folded(q, 'email') is not null then msg.folded(q, 'email')

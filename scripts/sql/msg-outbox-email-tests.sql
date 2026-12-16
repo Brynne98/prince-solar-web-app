@@ -23,21 +23,22 @@ begin perform plants.link_login(a, b, n, p, at, actor, lid); return billing.acco
 create function pg_temp.ep(p timestamptz) returns bigint language sql immutable as $$ select extract(epoch from p)::bigint $$;
 
 -- an owner with chosen plants and a stored login (as msg-outbox-tests)
-create function pg_temp.owner(p_name text, p_plants bigint[], p_at timestamptz default now() - interval '2 days')
+create function pg_temp.owner(p_name text, p_plants bigint[], p_at timestamptz default now() - interval '2 days',
+                              p_brand text default 'sunsynk')
 returns uuid language plpgsql as $$
 declare u uuid := gen_random_uuid(); a uuid; l uuid := gen_random_uuid(); i int;
 begin
   insert into auth.users (id, email, created_at) values (u, p_name || '@msge.test', p_at);
   insert into billing.accounts (user_id, market, created_at) values (u, 'ZA', p_at) returning id into a;
-  perform plants.link_login(a, 'sunsynk', p_name,
+  perform plants.link_login(a, p_brand, p_name,
     (select jsonb_agg(jsonb_build_object('id', x, 'name', 'Plant ' || x)) from unnest(p_plants) x), p_at, 'owner', l);
   update plants.logins set last_ok_at = now(), last_try = 'ok', last_try_at = now() where id = l;
   for i in 1 .. cardinality(p_plants) loop
     update plants.login_plants set linked_at = p_at + (i - 1) * interval '1 hour'
-     where login = l and plant = pg_temp.pid(p_plants[i]);
+     where login = l and plant = plants.plant_for(p_brand, p_plants[i]::text);
   end loop;
-  insert into public.plant_config (plant_id) select pg_temp.pid(x) from unnest(p_plants) x on conflict (plant_id) do nothing;
-  perform billing.set_chosen_plants(a, pg_temp.pids(p_plants::text), p_at);
+  insert into public.plant_config (plant_id) select plants.plant_for(p_brand, x::text) from unnest(p_plants) x on conflict (plant_id) do nothing;
+  perform billing.set_chosen_plants(a, array(select plants.plant_for(p_brand, x::text) from unnest(p_plants) x), p_at);
   return u;
 end $$;
 create function pg_temp.acc(p_user uuid) returns uuid language sql as $$ select id from billing.accounts where user_id = p_user $$;
@@ -481,6 +482,59 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- The mock feed deliberately cycles through outages. Only its readings emails are suppressed.
+do $$
+declare
+  u uuid := pg_temp.owner('mockmail', '{990067101}');
+  p bigint := plants.plant_for('mock', '990067102');
+  r bigint := pg_temp.pid(990067101);
+  v uuid := pg_temp.owner('demomail', '{990067102}', p_brand => 'mock');
+  d bigint; b bigint; g bigint; s bigint;
+begin
+  for i in 1..2 loop
+    d := pg_temp.ev(v, p, 'logger_stale', 'mock:down:' || i);
+    if i = 2 then
+      -- A retry already bound before the guard changed.
+      update msg.outbox set batch_key = 'mock-retry', tries = 1 where event_id = d and channel = 'email';
+    end if;
+    perform pg_temp.take();
+    perform pg_temp.ok('mock outage suppressed on tick ' || i, not pg_temp.taken(d)
+      and (pg_temp.ob(d)).drop_reason = 'mock readings' and (pg_temp.ob(d)).tries = i - 1);
+    b := pg_temp.ev(v, p, 'logger_back', 'mock:back:' || i, 'mock:down:' || i);
+    perform pg_temp.take();
+    perform pg_temp.ok('mock recovery suppressed on tick ' || i, not pg_temp.taken(b)
+      and (pg_temp.ob(b)).drop_reason = 'mock readings' and (pg_temp.ob(b)).tries = 0);
+    perform pg_temp.ok('mock bell and push events retained ' || i,
+      (select count(*) = 2 from public.email_queue where id in (d,b) and status = 'outbox')
+      and (select count(*) = 2 from msg.outbox where event_id in (d,b) and channel = 'push' and status = 'queued'));
+  end loop;
+  perform set_config('request.jwt.claim.sub', v::text, true);
+  perform pg_temp.ok('all mock readings alerts visible in the bell',
+    (select count(*) = 4 from jsonb_array_elements(public.api_alerts()->'items') item
+      where item->>'kind' in ('logger_stale','logger_back')));
+  perform set_config('request.jwt.claim.sub', '', true);
+  g := pg_temp.ev(v, p, 'grid_down', 'mock:grid');
+  s := pg_temp.ev(v, p, 'share_down', 'mock:share');
+  perform pg_temp.take();
+  perform pg_temp.ok('other mock emails still taken', pg_temp.taken(g) and pg_temp.taken(s));
+  for i in 1..2 loop
+    d := pg_temp.ev(u, r, 'logger_stale', 'real:down:' || i);
+    b := pg_temp.ev(u, r, 'logger_back', 'real:back:' || i, 'real:down:' || i);
+    perform pg_temp.take();
+    perform pg_temp.ok('real outage first ' || i, pg_temp.taken(d) and not pg_temp.taken(b));
+    perform pg_temp.done(d, '{"code":200}');
+    perform pg_temp.take();
+    perform pg_temp.ok('real recovery follows once ' || i, pg_temp.taken(b));
+    perform pg_temp.done(b, '{"code":200}');
+    perform pg_temp.take();
+    perform pg_temp.ok('no repeat deliveries ' || i, not pg_temp.taken(d) and not pg_temp.taken(b));
+  end loop;
+  d := pg_temp.ev(u, r, 'logger_stale', 'real:off');
+  insert into public.email_prefs (user_id, readings) values (u, false) on conflict (user_id) do update set readings = false;
+  perform pg_temp.take();
+  perform pg_temp.ok('real readings preference rechecked', (pg_temp.ob(d)).drop_reason = 'switched off');
+end $$;
+
 do $$ begin
   perform pg_temp.ok('E1 email gate: every take it called no work returned nothing and changed nothing (SOLAR-869)',
     not exists (select 1 from t_gate where not due and (n > 0 or not same)),
