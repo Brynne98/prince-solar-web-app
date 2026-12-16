@@ -319,11 +319,6 @@ function useSlow(waiting, since) {
   useEffect(() => { if (!waiting || left <= 0) return; const t = setTimeout(() => tick(n => n + 1), left); return () => clearTimeout(t); }, [waiting, left <= 0]);
   return waiting && left <= 0;
 }
-// The plant on screen, left in the header; a menu once there is more than one. Each row
-// says how its plant is doing (StatusPill), asked again when the menu opens (SOLAR-182).
-// Each plant with its SunSynk login in grey under its name (SOLAR-874; a heading per login before, SOLAR-251). A locked
-// plant (SOLAR-537) has no readings to open; it reads Locked and opens Plants, where it is
-// added or the plan upgraded.
 // A plant's setup still to do, under its name in the plant menu (SOLAR-963): "Setup 1 of 4"
 const setupLine = (me, p) => {
   const fs = p.view ? null : firstSteps(me, p.id);
@@ -336,7 +331,6 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
   const name = current ? plantLabel(current) : (fallback || '');
   useEffect(() => { if (current) savePlantName(plantLabel(current), current.id); }, [current && plantLabel(current), current?.id]);
   const [open, setOpen, ref] = usePopover();
-  useEffect(() => { if (open) store.request('states'); }, [open]);
   // Each plant once, under the first login that brings it.
   const seen = new Set();
   const groups = [];
@@ -362,10 +356,14 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
   }
   if (viewed.length) groups.push({ login: AT.viewPlantsHeading, plants: viewed });
   const total = groups.reduce((n, g) => n + g.plants.length, 0);
-  if (Math.max(total, plants.length) < 2 || !onPlant) return <div className="plant"><span className="plant-btn static"><span className="plant-name">{name}</span></span></div>;
+  const multi = Math.max(total, plants.length) > 1;
+  // A single plant already has its header status. Open it for Manage plants only.
+  useEffect(() => { if (open && multi) store.request('states'); }, [open, multi]);
+  const canOpen = multi ? onPlant : onManage && current && groups[0]?.plants[0].plant_id === plantId;
+  if (!canOpen) return <div className="plant"><span className="plant-btn static"><span className="plant-name">{name}</span></span></div>;
   return (
     <div className="plant" ref={ref}>
-      <button type="button" className="plant-btn" aria-haspopup="menu" aria-expanded={open} aria-label={'Plant: ' + name + '. Switch plant'} onClick={() => setOpen(o => !o)}>
+      <button type="button" className="plant-btn" aria-haspopup="menu" aria-expanded={open} aria-label={'Plant: ' + name + (multi ? '. Switch plant' : '. Manage plants')} onClick={() => setOpen(o => !o)}>
         <span className="plant-name">{name}</span><Icon id="chevron" />
       </button>
       {open && (
