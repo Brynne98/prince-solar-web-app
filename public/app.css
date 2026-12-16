@@ -269,6 +269,11 @@
   .plant-menu [role="group"] + [role="group"] { border-top: 1px solid var(--line); margin-top: var(--sp-2xs); }
   .plant-menu .pm-login { padding: var(--sp-sm) var(--sp-md) var(--sp-xs); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
   .plant-menu button { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; row-gap: var(--sp-sm); padding: var(--sp-sm) var(--sp-md); white-space: nowrap; }
+  /* Full header detail below the plant, with the tick aligned to its name. */
+  .plant-menu [role="menuitemradio"] { grid-template-columns: 18px minmax(0, 1fr); row-gap: var(--sp-2xs); }
+  .plant-menu .status { grid-column: 2; display: block; white-space: normal; overflow-wrap: anywhere; font-weight: 400; }
+  .plant-menu .status > .sync-arc { display: inline-block; vertical-align: -1px; margin-right: var(--sp-xs); }
+  .plant-menu .status-age { margin-left: var(--sp-xs); overflow: visible; }
   /* each plant's state on the right; a turning ring while it sets up (SOLAR-182) */
   .pm-state { display: inline-flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
   .pm-pct { font-weight: 500; }
@@ -2081,6 +2086,9 @@
     :is(.tip, .switch, .bell-btn, .acct-btn, .plant-btn, .pop-x, .hv-today-in, .hv-datepick, .app-version a, .login-fine a, .pl-link) { position: relative; }
     :is(.tip, .switch, .bell-btn, .acct-btn, .plant-btn, .pop-x, .hv-today-in, .hv-datepick, .app-version a, .login-fine a, .pl-link)::before {
       content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+    /* The offline tip and plant switcher share two stacked rows. Keep the tip's
+       invisible hit area below the switcher, including on short phone headers. */
+    .head > .plant:has(button.plant-btn) + .status.tip::before { top: 0; height: 24px; transform: translateX(-50%); }
     .back-link, .login-manage, .cal-day, .menu button { min-height: 44px; }
     .cal-pop { width: min(344px, calc(100vw - 32px)); padding: var(--sp-sm); }   /* seven 44px days across */
     .fs-in, .fs-cnt, .skel.fs-in { height: 46px !important; }   /* the box less its border: a 44px field */

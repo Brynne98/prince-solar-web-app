@@ -72,7 +72,7 @@ const REASON_WORD = (st) => ({
 })[st.reason];
 // the tone (colour class) for each status; Setting up and Paused read grey
 const STATUS_TONE = { live: 'live', delayed: 'delayed', offline: 'offline', setting_up: 'loading', no_reading: 'loading', paused: 'loading' };
-function plantStatus(snap, now = shownNow()) {
+function plantStatus(snap, now = shownNow(), fallbackZone = plantNow.tz) {
   const st = snap.state || {};
   const code = st.status || 'no_reading';
   const cut = st.reason === 'login_refused';
@@ -91,7 +91,7 @@ function plantStatus(snap, now = shownNow()) {
   const reason = st.reason ? REASON_WORD(st) : null;
   // the status line's second part (SOLAR-872, words signed 9 Dec): how old, which inverters, what is shown
   // times at the plant's own zone: Plants lists other plants than the one on screen (SOLAR-954)
-  const tz = st.tz || plantNow.tz;
+  const tz = st.tz || fallbackZone;
   const age = (t) => fmtAgo(t, now, tz).replace(' ago', '');
   // per-inverter reading times (seconds) are in the plant state; snap.inverters is Equipment's
   const shown = (failed || st.reason === 'our_side') && last ? readAgo(last.getTime(), now, tz) : '—';
@@ -330,7 +330,7 @@ const setupLine = (me, p) => {
   if (!fs || !fs.left.length || stepMarks(me, p).hidden) return null;
   return <small className="pm-setup">Setup {fs.steps.length - fs.left.length} of {fs.steps.length}</small>;
 };
-function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onManage, deleting = [] }) {
+function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onManage, deleting = [], snap, idleWord, err }) {
   const plants = me?.plants || [];
   const current = plants.find(p => p.id === plantId);
   const name = current ? plantLabel(current) : (fallback || '');
@@ -370,36 +370,57 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
       </button>
       {open && (
         <MenuList className="plant-menu" label="Plants">
-          <div className="pm-list" role="none">
-            {groups.map(g => (
-              <div key={g.plants[0].plant_id} role="group" aria-label={groups.length > 1 && g.login ? g.login : 'Plants'}>
-                {groups.length > 1 && g.login && <div className="pm-login" aria-hidden="true">{g.login}</div>}
-                {g.plants.map(row => {
-                  const p = plants.find(x => x.id === row.plant_id);
-                  if (!p) {
-                    return (
-                      <button key={row.plant_id} type="button" role="menuitem" className="pm-stopped"
-                              onClick={() => { setOpen(false); onStopped && onStopped(); }}>
-                        <span className="tick" aria-hidden="true" /><span className="nm">{plantLabel(row)}</span>
-                        <span className="pm-state">{deleting.includes(row.plant_id) ? AT.deletingWord : <><LockIcon />{AT.lockedWord}</>}</span>
-                      </button>
-                    );
-                  }
-                  return (
-                    <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === plantId}
-                            onClick={() => { setOpen(false); if (p.id !== plantId) onPlant(p.id); }}>
-                      <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}{setupLine(me, p)}</span>
-                      <StatusPill id={p.id} />
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
+          <PlantMenuRows {...{ groups, me, plants, plantId, snap, idleWord, err, deleting, onPlant, onStopped, setOpen }} />
           {onManage && <button type="button" role="menuitem" className="pm-manage" onClick={() => { setOpen(false); onManage(); }}>
             <Icon id="settings" /><span className="nm">Manage plants</span></button>}
         </MenuList>
       )}
+    </div>
+  );
+}
+
+// The open menu shares one clock. Only the selected plant gets the header's
+// snapshot and connection errors. Other readings come from api_plant_states.
+function PlantMenuRows({ groups, me, plants, plantId, snap, idleWord, err, deleting, onPlant, onStopped, setOpen }) {
+  const { states } = usePlantStore();
+  const now = useNow(15000);
+  const status = p => {
+    if (p.id === plantId) return <StatusLine menu now={now} snap={snap} idleWord={idleWord} err={err} />;
+    const row = states?.[p.id];
+    if (!row) return null;
+    const state = row.state || {};
+    const other = {
+      state, lastReading: state.lastTs ? new Date(state.lastTs * 1000) : null,
+      updated: new Date(states.at), sync: state.reason === 'login_refused' ? null : row.sync,
+    };
+    return <StatusLine menu now={now} snap={other} fallbackZone={p.config?.timezone || null} />;
+  };
+  return (
+    <div className="pm-list" role="none">
+      {groups.map(g => (
+        <div key={g.plants[0].plant_id} role="group" aria-label={groups.length > 1 && g.login ? g.login : 'Plants'}>
+          {groups.length > 1 && g.login && <div className="pm-login" aria-hidden="true">{g.login}</div>}
+          {g.plants.map(row => {
+            const p = plants.find(x => x.id === row.plant_id);
+            if (!p) {
+              return (
+                <button key={row.plant_id} type="button" role="menuitem" className="pm-stopped"
+                        onClick={() => { setOpen(false); onStopped && onStopped(); }}>
+                  <span className="tick" aria-hidden="true" /><span className="nm">{plantLabel(row)}</span>
+                  <span className="pm-state">{deleting.includes(row.plant_id) ? AT.deletingWord : <><LockIcon />{AT.lockedWord}</>}</span>
+                </button>
+              );
+            }
+            return (
+              <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === plantId}
+                      onClick={() => { setOpen(false); if (p.id !== plantId) onPlant(p.id); }}>
+                <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}{setupLine(me, p)}</span>
+                {status(p)}
+              </button>
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 }
@@ -823,19 +844,25 @@ function NotifRows({ items, multi, from = null }) {
 // shortens with "…". No connection, couldn't refresh and reconnected are said here too; a stopped
 // sign-in, a removed plant and the grid off are the strip's (HeadStrip).
 function HeaderStatus({ snap, idleWord, err }) {
-  const now = useNow(15000);
+  return <StatusLine snap={snap} idleWord={idleWord} err={err} now={useNow(15000)} />;
+}
+
+// Inside a menu button use plain text spans, without extra live regions or focus stops.
+function StatusLine({ snap, idleWord, err, now, menu = false, fallbackZone = plantNow.tz }) {
+  const Tag = menu ? 'span' : 'div';
+  const role = menu ? undefined : 'status';
   if (!snap) {
     // the server isn't answering: say so plainly, not the Postgres or JWT string behind it
     const tone = err ? 'offline' : 'idle';
     return (
-      <Tip as="div" className={'status below status-' + tone} text={err ? 'Can’t reach the server. Retrying every minute.' : null} role="status">
+      <Tip as={Tag} className={'status below status-' + tone} text={err && !menu ? 'Can’t reach the server. Retrying every minute.' : null} role={role}>
         {!err && <span className="sync-arc" aria-hidden="true" />}
         <StatusBits word={err ? 'No connection' : idleWord + '…'} />
         {err && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>Retrying</span>}
       </Tip>
     );
   }
-  const s = plantStatus(snap, now);
+  const s = plantStatus(snap, now, fallbackZone);
   const sync = syncProgress(snap.sync), pct = sync == null ? null : Math.round(100 * sync);
   // Reconnected, Couldn't refresh and Sign-in stopped come from plantStatus, so fullscreen and the menu say the same
   const { tone, word } = s;
@@ -848,11 +875,11 @@ function HeaderStatus({ snap, idleWord, err }) {
     : s.detail;
   // no hover box: the line already says how old the reading is (SOLAR-876)
   return (
-    <div className={'status status-' + tone} role="status">
+    <Tag className={'status status-' + tone} role={role}>
       {(s.none || s.waiting) && <span className="sync-arc" aria-hidden="true" />}
       <StatusBits word={word} />
       {more && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>{more}</span>}
-    </div>
+    </Tag>
   );
 }
 
@@ -2000,7 +2027,8 @@ function App({ links }) {
                          onSettings={() => openSettings('notifications')} />;
   // a dead login is said in red once, at the top with its Reconnect: no account dot too (SOLAR-899)
   const account = { user, plantCount: me ? (me.plants || []).filter(p => !p.view).length : null, alert: AT.accountAlert(acct, false), onSettings: () => go('prefs'), active: isSettings(tab) };
-  const plantMenu = <PlantMenu me={me} plantId={plantId} onPlant={switchPlant} fallback={snap?.plant?.name}
+  const plantMenu = <PlantMenu me={me} plantId={plantId} snap={snap} idleWord={notice ? 'Switching' : 'Connecting'} err={err || slow}
+                               onPlant={switchPlant} fallback={snap?.plant?.name}
                                accounts={links.accounts} onStopped={() => openSettings('connection')} onManage={() => openSettings('connection')}
                                deleting={(acct?.plants || []).filter(p => p.deleting).map(p => p.plant)} />;
   // A page's section, from Billing's Reconnect: openSettings; otherwise the page itself
