@@ -508,6 +508,24 @@
     .live-notices.strip .nc-acts > button { padding-inline: var(--sp-md); }
     .live-notices .nc-acts > button { flex: none; max-width: 100%; }
   }
+  /* Live phone reminders and single actions. Grid questions retain their paired layout. */
+  @media (max-width: 599px) {
+    .live-notices .notice-card:not(:has(.nc-acts > button + button)) {
+      grid-template-columns: 32px minmax(0, 1fr); gap: 0 calc(var(--sp-sm) + var(--sp-3xs));
+      padding: calc(var(--sp-md) + var(--sp-3xs)) var(--sp-sm) var(--sp-md) var(--sp-md);
+      border-radius: calc(var(--r-lg) + var(--sp-3xs));
+    }
+    .live-notices .notice-card:not(:has(.nc-acts > button + button)) .nc-badge { width: 32px; height: 32px; }
+    .live-notices .notice-card:not(:has(.nc-acts > button + button)) .nc-text b {
+      font-size: var(--fs-lg); line-height: 1.25; font-weight: 700; letter-spacing: -.25px;
+    }
+    .live-notices .notice-card:not(:has(.nc-acts > button + button)) .nc-text p { margin-top: var(--sp-2xs); }
+    .live-notices .notice-card.closable .nc-text { padding-right: calc(var(--sp-4xl) + var(--sp-2xs)); }
+    .live-notices.bill .notice-card.bad { --tone: var(--warn); --tone-rgb: var(--warn-rgb); }
+    .live-notices .notice-x { top: 0; right: 0; bottom: auto; margin: 0; }
+    .live-notices .notice-card .nc-acts:has(> button:only-child) { grid-column: 2; justify-self: start; margin-bottom: calc(-1 * (var(--sp-sm) + var(--sp-3xs))); }
+    .live-notices .nc-acts > button:only-child { min-width: 44px; justify-content: flex-start; padding: 0; background: none; color: var(--info); text-align: left; }
+  }
   /* On phones give both answers to a Live grid question equal space and weight. */
   @media (max-width: 599px) {
     .live-notices.strip .nc-acts:has(> button + button) {

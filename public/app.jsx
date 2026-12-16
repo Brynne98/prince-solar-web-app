@@ -636,28 +636,55 @@ function livePayment(n, acct) {
 
 // Only Live uses the shorter wording. Keep cancellation exceptions (continued
 // free coverage or retained history) and the account's actual monthly price.
-function liveBanner(n, acct) {
+function liveBanner(n, acct, phone = false) {
+  let title = n.short || n.title, button = n.button;
   const icon = { must_choose: 'plants', free_ends_soon: 'calendar', owed: 'card' }[n.kind];
   let body = n.body;
   if (n.kind === 'past_due' || n.kind === 'owed') body = livePayment(n, acct);
-  if (n.kind === 'must_choose') body = 'Nothing is read until you choose.';
+  if (n.kind === 'must_choose') {
+    body = phone ? 'Readings are paused until you choose.' : 'Nothing is read until you choose.';
+    if (phone && acct.places === 1) button = 'Choose plant';
+  }
+  if (phone && n.kind === 'cancel_soon') {
+    button = 'Manage plan';
+    if (!acct.free_after && acct.if_cancelled_delete_at && acct.cancel_at) {
+      body = 'Readings stop then.';
+      if (Number.isInteger(acct.retention_days) && acct.retention_days > 0) {
+        const days = AT.forms(acct.retention_days, { one: '1 day', many: '{n} days' });
+        body += ` We keep your history for ${days}.`;
+      }
+    }
+  }
   if (['trial', 'trial_ends_soon', 'free_ends_soon'].includes(n.kind)) {
     const price = acct.prices.find(p => p.plan === acct.fit_all_plan && p.interval === 'month');
     const fit = price?.name && price.currency && price.amount_minor != null ? AT.fitLine(acct) : null;
+    if (phone) button = 'View plans';
+    const end = phone && n.kind !== 'free_ends_soon' && AT.weekday(acct, acct.trial_ends_at).replace(/^([A-Za-z]+) /, '$1, ');
     if (n.kind === 'trial') {
       const count = Number.isInteger(acct.places) && acct.places > 0
         ? AT.forms(acct.places, { one: '1 plant', many: '{n} plants' }) : null;
       body = count && `Your free week covers ${count}.`;
-    } else body = n.kind === 'trial_ends_soon' ? 'Choose a plan to keep your readings.' : 'Readings, alerts and reports stop then.';
+      if (end && count) {
+        title = `Free for ${count}`;
+        body = `Your trial ends ${end}.`;
+      }
+    } else if (n.kind === 'trial_ends_soon') {
+      if (end) title = `Free week ends ${end}`;
+      body = 'Choose a plan to keep your readings.';
+    } else body = 'Readings, alerts and reports stop then.';
     body = [body, fit && fit + '.'].filter(Boolean).join(' ');
   }
-  return { icon: icon || NOTICE_ICON[n.kind] || 'calendar', title: n.short || n.title, body };
+  if (phone) {
+    const reminder = ['trial', 'trial_ends_soon', 'must_choose'].includes(n.kind);
+    return { icon: reminder ? 'clock' : 'alert', tone: reminder ? 'info' : n.tone, title, body, button };
+  }
+  return { icon: icon || NOTICE_ICON[n.kind] || 'calendar', title, body, button };
 }
 
 function acctNotices(acct, act) {
   if (!acct) return [];
   return AT.notices(acct).map(n => ({ ...n, id: n.kind, read: true, banner: true, icon: NOTICE_ICON[n.kind] || 'calendar',
-    live: liveBanner(n, acct),
+    live: liveBanner(n, acct), phone: () => liveBanner(n, acct, true),
     act: (where) => { window.track('notice_action_done', { kind: n.kind, where }); act[n.action](); } }));
 }
 
@@ -690,6 +717,14 @@ const NOTICE_CLOSED = 'synsynk.noticeClosed';
 const WEEK_CARDS = { trial: 'price', trial_ends_soon: 'ends_soon' };
 const weekCardsSeen = new Set();
 function BillCards({ notices, tab }) {
+  const [media] = useState(() => window.matchMedia('(max-width: 599px)'));
+  const [phone, setPhone] = useState(media.matches);
+  useEffect(() => {
+    const update = () => setPhone(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, [media]);
   const [closed, setClosed] = useState(() => { try { return localStorage.getItem(NOTICE_CLOSED); } catch (e) { return null; } });
   const close = (n) => {
     window.track('notice_closed', { kind: n.kind });
@@ -703,8 +738,12 @@ function BillCards({ notices, tab }) {
   if (!shown.length) return null;
   return (
     <div className={'notice-cards bill' + (tab === 'live' ? ' live-notices' : '')}>
-      {shown.map(n => <NoticeCard key={n.kind} {...(tab === 'live' ? n.live : n)} tone={n.tone}
-        acts={[[n.button, () => n.act('banner')]]} onClose={n.closable ? () => close(n) : undefined} />)}
+      {shown.map(n => {
+        const mobileLive = phone && tab === 'live';
+        const card = mobileLive ? n.phone() : tab === 'live' ? n.live : n;
+        return <NoticeCard key={n.kind} {...card} tone={card.tone || n.tone}
+          acts={[[card.button, () => n.act('banner')]]} onClose={n.closable ? () => close(n) : undefined} />;
+      })}
     </div>
   );
 }
