@@ -6,7 +6,7 @@
 import { browser, drawTab, loadApp } from './app-modules.mjs';
 
 browser();
-const { dayTurned, withInverters, PowerFlow, solarWord, homeWord, EqPanelsCard, EqBatteryCard, equipmentState, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, LiveTab, MiniStat, plantNow, SolarTab, TabSkeleton } = await loadApp();
+const { dayTurned, withInverters, PowerFlow, solarWord, homeWord, EqPanelsCard, EqBatteryCard, equipmentState, fmtGridPower, fmtGridPowerParts, gridWord, fmtKwh, fmtEnergyParts, fmtMoneySmart, GridTab, HistoryView, HomeTab, InfoDot, LiveTab, MiniStat, plantNow, SolarTab, TabSkeleton } = await loadApp();
 let bad = 0, n = 0;
 const eq = (name, got, want) => {
   n++;
@@ -148,6 +148,32 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
     Object.assign(plantNow, { day: '2026-12-03', tz: 'Africa/Johannesburg' });
     const kw = (v) => text(fmtEnergyParts(v));
     const tab = (T) => draw((p) => T({ ...p, today: { date: '2026-12-03', approx: false, peak: null, points: [] } }), s);
+    // SOLAR-700: the Grid chart has no help dot, but its neighbouring breakdown still does.
+    const loading = TabSkeleton({ tab: 'grid', cfg: {}, plant: 700 });
+    for (const [phase, els] of [['loading', render(loading.type, loading.props)], ['ready', tab(GridTab)]]) {
+      const dots = cls => {
+        const heading = els.find(e => e.props.className === cls).props.children[0];
+        return render(heading.type, heading.props).filter(e => e.type === InfoDot).length;
+      };
+      eq('Grid ' + phase + ': help only on the breakdown', [dots('grid-day'), dots('wiw')], [0, 1]);
+    }
+    // A missing day and the placeholder before today's first reading are not measured zeroes.
+    const daily = (date, v, measured) => [date, v, v, v, ...Array(10).fill(0), measured];
+    s.state.figures.days = [daily('2026-11-28', 0, 1), daily('2026-11-29', null, 1),
+      daily('2026-11-30', 0, undefined), daily('2026-12-01', 0.01, 1), daily('2026-12-02', 5, 0), daily('2026-12-03', 0, 0)];
+    for (const T of [SolarTab, HomeTab, GridTab]) {
+      const panel = tab(T).find(e => e.props.daily);
+      const bars = panel.type(panel.props);
+      const { rows, field, color } = bars.props;
+      eq(field + ': measured, missing, legacy, small, counter-only, waiting', rows.map(r => r[field]), [0, null, null, 0.01, 5, null]);
+      const rects = render(bars.type, bars.props).filter(e => e.type === 'rect').map(e => e.props);
+      const [zero, small, counter] = rects;
+      eq(field + ': only measured zero gets a slim baseline mark', [rects.length, zero?.height, zero?.fill], [3, 2, color]);
+      eq(field + ': small positives keep their scale', small?.height > 0 && Math.abs(small.height * 500 - counter?.height) < 1e-8, true);
+      const selected = render(bars.type, { ...bars.props, selected: rows[0].date }).find(e => e.type === 'rect');
+      eq(field + ': picking the measured zero keeps its outline', selected?.props.stroke, 'var(--text)');
+    }
+    s.state.figures.days = [];
     const live = draw(LiveTab, s), mini = Object.fromEntries(live.filter(e => e.type === MiniStat).map(({ props: p }) => [p.label, text(p.value)]));
     const flow = Object.fromEntries(render(PowerFlow, live.find(e => e.type === PowerFlow).props)
       .filter(e => e.type === 'div' && e.props.className === 'fbox-today').flatMap(e => e.props.children[1].map(r => [flat(r.props.children[0]), flat(r.props.children[1])])));

@@ -633,7 +633,7 @@
   .overview-loading { margin: var(--sp-md) 0 0; font-size: var(--fs-md); color: var(--muted); }
   .mini-stat { padding: var(--sp-xl) var(--sp-lg); }
   .mini-label { font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); display: flex; }
-  .ml-text { display: flex; align-items: center; min-width: 0; line-height: 1.35; }
+  .ml-text { display: flex; align-items: flex-start; justify-content: space-between; width: 100%; min-width: 0; line-height: 1.35; }
   /* the trend in words under the number: "▲ 8% vs yesterday" (SOLAR-419) */
   .mini-trend { font-size: var(--fs-sm); color: var(--dim); margin-top: var(--sp-2xs); line-height: 1.35; }
   .mini-trend .trend-badge { margin: 0 var(--sp-2xs) 0 0; top: 0; font-size: inherit; }
@@ -950,7 +950,6 @@
   .solar-stats .stat-tile { padding: var(--sp-2xl) var(--sp-2xl); }
   .stat-sub .trend-badge { margin: 0 var(--sp-2xs) 0 0; top: 0; font-size: inherit; }
   .mini-sub .trend-badge { font-size: inherit; }
-  .solar-tab .section-title .info-dot { margin-left: var(--sp-sm); }
   :is(.solar-tab, .eq-tab) .section-right { text-transform: none; letter-spacing: 0; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
   :is(.solar-tab, .eq-tab) .section-right b { font-family: var(--display); font-weight: 600; color: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .solar-row { display: grid; grid-template-columns: minmax(0, 35fr) minmax(0, 65fr); gap: var(--sp-xl); align-items: stretch; }
@@ -964,7 +963,8 @@
      middle and each part's kWh beside it. The card stretches to the row; the pie sits centred. */
   .solar-tab .wiw, .wiw-body { display: flex; flex-direction: column; }
   .wiw-body { flex: 1; }
-  .solar-tab .wiw .section-title { flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--sp-2xs) var(--sp-md); margin-bottom: var(--sp-lg); }
+  .solar-tab .wiw .section-title { flex-direction: row; align-items: flex-start; gap: var(--sp-md); }
+  .wiw .section-right { display: flex; }
   /* the figures drop under the pie when the card is too narrow for both side by side */
   .pie-wrap { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--sp-2xl); }
   .pie { width: 150px; height: 150px; flex: none; }
@@ -990,6 +990,8 @@
   /* the 30 days fill their card when Where it went beside it is taller (SOLAR-928) */
   .days-card { display: flex; flex-direction: column; }
   .days-card > .days-fill { flex: 1; }
+  .solar-tab .days-card .section-title { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2xs) var(--sp-md); }
+  .days-card .section-right { margin-left: auto; text-align: right; }
   .pie-figs > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-md); }
   .pie-figs span:not(.u) { font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; }
   .pie-figs b { font: 700 var(--fs-2xl) var(--display); line-height: 1; white-space: nowrap; letter-spacing: -0.02em; font-feature-settings: "tnum"; }
@@ -1606,17 +1608,22 @@
     .solar-stats, .field-row { grid-template-columns: 1fr 1fr; }
     .today-strip { gap: var(--sp-sm); }
     .mini-stat { padding: var(--sp-lg); }
+    /* Keep Independence and its help target inside the padding at 320px. */
+    .mini-label { letter-spacing: 0.04em; }
     .solar-stats { gap: var(--sp-md); }
     .solar-stats .stat-tile { padding: var(--sp-lg); }
     /* the (?) after THIS MONTH must fit a 320 px tile on one line (SOLAR-998) */
     .solar-stats .stat-label { letter-spacing: 0.06em; }
     .solar-tab .section-title { flex-direction: column; align-items: flex-start; gap: var(--sp-2xs); }
+    .solar-tab .days-card .section-title { letter-spacing: 0.03em; column-gap: var(--sp-sm); }
+    /* Keep the fallback line while the best day loads on narrow phones. */
+    @media (max-width: 359px) { .days-card .section-right { width: 100%; } }
     /* Grid's day title keeps its peak on the title's own row, so its held blank line adds no
        height and the date bar sits as close as on Solar and Home (SOLAR-408) */
     .solar-tab :is(#solar-day, #home-day, .grid-day) > .section-title { flex-direction: row; align-items: center; flex-wrap: wrap; }
     /* the peak at the small size keeps to the title's row from 360 px up, so the date bar
        stays put from day to day on all three tabs (SOLAR-918) */
-    .solar-tab :is(#solar-day, #home-day, .grid-day) > .section-title .section-right { font-size: var(--fs-xs); }
+    .solar-tab :is(#solar-day, #home-day, .grid-day, .days-card) > .section-title .section-right { font-size: var(--fs-xs); }
     /* one 12 px gap between every card on Solar, Home and Grid, as between the figure tiles */
     .solar-tab.stack, .solar-row { gap: var(--sp-md); }
     .solar-tab > .overview-head { margin-bottom: calc(var(--sp-lg) - var(--sp-md)); }

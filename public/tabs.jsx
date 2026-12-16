@@ -69,8 +69,7 @@ function PlotSkeleton({ heights, r = 12 }) {
 // collapses to a zero-height line box, and the tile lands 17px short of the real one.
 const NBSP = '\u00a0';
 // A card title's right-hand figure ("Best 51.0 kWh on 2 Oct"), held open until it arrives: its
-// bold figure is in the mono face, which sets the line 1.5px taller than the title alone, and
-// on a phone the figure takes a line of its own under the title.
+// bold figure sets the line slightly taller than the title alone.
 const RIGHT_HOLD = <b>{NBSP}</b>;
 
 // Where it went / came from, before the day lands: the share bar, then a figure and a label
@@ -498,8 +497,7 @@ function MiniStat({ label, value, color, sub, info, trend, trendUnit, trendInver
   return (
     <Card className="mini-stat">
       <div className="mini-label">
-        {/* the whole label opens the (?)'s bubble, so a phone, which has no room for the
-            dot, still opens it with a tap (SOLAR-348) */}
+        {/* The whole label remains a tap target for the help at its right edge (SOLAR-348). */}
         <Tip className="ml-text" text={info && (!note ? info : Array.isArray(note)
           ? <>{info}<span className="ib-cmp"><span className="ib-when">{note[0]}</span><span className="ib-val">{note[1]}</span></span></>
           : <>{info}<span className="ib-note">{note}</span></>)}>
@@ -541,7 +539,10 @@ const FIG_KEYS = ['pv', 'load', 'imp', 'exp', 'chg', 'dischg'];
 function useFigDays(pf) {
   const days = pf.days;
   return React.useMemo(() => (!days ? null : days.map(r => ({
-    date: r[0], ...Object.fromEntries(FIG_KEYS.map((k, i) => [k, r[1 + i]])),
+    date: r[0],
+    // The last flag distinguishes measured zero from an empty day. A counter
+    // can still supply a positive total without five-minute readings.
+    ...Object.fromEntries(FIG_KEYS.map((k, i) => [k, r[i + 1] === 0 && r[14] !== 1 ? null : r[i + 1]])),
   }))), [days]);
 }
 
@@ -866,11 +867,14 @@ function DaysBars({ rows, field, color, rgb, word, label, today, best, selected,
         <text x={m.l - 7} y={m.t - 10} textAnchor="end" className="ax" fillOpacity="0.55">kWh</text>
         {h && <rect x={m.l + slot * hover} y={m.t} width={slot} height={innerH} fill="rgba(var(--ink-rgb),0.04)" />}
         {rows.map((r, i) => {
-          const isToday = r.date === today, cx = m.l + slot * i + slot / 2, top = Math.max(m.t, y(isToday ? todayVal : r[field] || 0)); // never above the plot while the scale catches up
+          if (r[field] == null) return null;
+          const isToday = r.date === today, cx = m.l + slot * i + slot / 2;
+          const zero = r[field] === 0;
+          const top = zero ? y(0) - 2 : Math.max(m.t, y(isToday ? todayVal : r[field]));
           return (
             <rect key={r.date} x={cx - bw / 2} y={top} width={bw} height={Math.max(0, y(0) - top)} rx={Math.min(2, bw / 2)}
-              fill={r.date === best ? color : isToday ? fill(0.16) : hover === i ? fill('var(--bar-hover-a)') : fill('var(--bar-a)')}
-              stroke={r.date === selected ? 'var(--text)' : isToday ? color : 'none'} strokeWidth={r.date === selected ? 1.5 : 1}
+              fill={zero || r.date === best ? color : isToday ? fill(0.16) : hover === i ? fill('var(--bar-hover-a)') : fill('var(--bar-a)')}
+              stroke={r.date === selected ? 'var(--text)' : isToday ? color : 'none'} strokeWidth={r.date === selected && !zero ? 1.5 : 1}
               strokeDasharray={isToday && r.date !== selected ? '2 2' : undefined}
               style={{ transition: 'fill var(--dur-fast) var(--ease-out)' }} />
           );
@@ -882,7 +886,7 @@ function DaysBars({ rows, field, color, rgb, word, label, today, best, selected,
       {h && (
         <div className="chart-tip" style={{ left: tipLeftFor(m.l + slot * hover + slot / 2, width, 168), top: 8 }}>
           <div className="tip-time">{dayText(h.date)}</div>
-          <TipRow color={color} label={word}>{fmtKwh(h[field])}{h.date === today ? ' so far' : ''}</TipRow>
+          <TipRow color={color} label={word}>{fmtKwh(h[field])}{h.date === today && h[field] != null ? ' so far' : ''}</TipRow>
           {can(h) && h.date !== selected && <div className="tip-hint">{mobile ? 'Tap' : 'Click'} to see this day</div>}
         </div>
       )}
@@ -983,7 +987,6 @@ function periodTrend(pf, period, key, word, invert) {
 // Solar, Home and Grid while their first answer is on its way: six tiles, the day's chart, the
 // last 30 days' bars and where the day went. Solar's PANELS is left out: a plant may report no
 // strings at all, and the card sits below the fold anyway.
-const GRID_DAY_INFO = 'Above the line is power imported from the grid; below it is power exported.';
 function EnergySkeleton({ tab, shape = shapeOf(null) }) {
   const word = tab.toUpperCase(), grid = tab === 'grid';
   if (grid && !shape.grid) return <GridOff />;
@@ -999,19 +1002,19 @@ function EnergySkeleton({ tab, shape = shapeOf(null) }) {
       {/* the day card's id, so its title row is styled as the loaded one's; the peak's blank line
           on all three, as the loaded title always holds one (SOLAR-919) */}
       <Card id={tab + '-day'} className={grid ? 'grid-day' : undefined}>
-        <SectionTitle right={NBSP}>{titled(word, 'today')}{grid && <InfoDot text={GRID_DAY_INFO} />}</SectionTitle>
+        <SectionTitle right={NBSP}>{titled(word, 'today')}</SectionTitle>
         <DayChartSkeleton />
       </Card>
       <div className="solar-row">
         <Card className="wiw">
-          <SectionTitle>{titled(tab === 'home' ? 'WHERE IT CAME FROM' : 'WHERE IT WENT', 'today')}<InfoDot text={WIW_INFO[tab]} /></SectionTitle>
+          <SectionTitle right={<InfoDot text={WIW_INFO[tab]} />}>{titled(tab === 'home' ? 'WHERE IT CAME FROM' : 'WHERE IT WENT', 'today')}</SectionTitle>
           {/* Grid's "Sent out" line keeps its room, as the loaded card does (SOLAR-928) */}
           <div className="wiw-body">
             <WiwBodySkeleton slots={splitSlots(tab, feat)} />
             {grid && <p className="wiw-out" aria-hidden="true" style={{ visibility: 'hidden' }}>{NBSP}</p>}
           </div>
         </Card>
-        <Card>
+        <Card className="days-card">
           <SectionTitle right={RIGHT_HOLD}>{titled(word, 'last 30 days')}</SectionTitle>
           <PlotSkeleton heights={[170, 220]} r={10} />
         </Card>
@@ -1096,7 +1099,7 @@ function SolarTab({ snap, today, refreshKey }) {
       <div className="solar-row">
         {/* the card stays put while a day loads; only what is in it fades, as on the graph (SOLAR-917) */}
         <Card className="wiw" {...mark}>
-          <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.solar} /></SectionTitle>
+          <SectionTitle right={<InfoDot text={WIW_INFO.solar} />}>{titled('WHERE IT WENT', dayWord)}</SectionTitle>
           <div className="wiw-body" style={fade}>
             {!day ? <WiwBodySkeleton slots={splitSlots('solar', snap.features)} />
               : <SharePie parts={dests} slots={splitSlots('solar', snap.features)} word="Made" whole={[shownTotal, CC.pv]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'No solar yet today.' : 'No solar on this day.'))} />}
@@ -1176,7 +1179,7 @@ function HomeTab({ snap, today, refreshKey }) {
 
       <div className="solar-row">
         <Card className="wiw" {...mark}>
-          <SectionTitle>{titled('WHERE IT CAME FROM', dayWord)}<InfoDot text={WIW_INFO.home} /></SectionTitle>
+          <SectionTitle right={<InfoDot text={WIW_INFO.home} />}>{titled('WHERE IT CAME FROM', dayWord)}</SectionTitle>
           <div className="wiw-body" style={fade}>
             {!day ? <WiwBodySkeleton slots={splitSlots('home', snap.features)} />
               : <SharePie parts={srcs} slots={splitSlots('home', snap.features)} word="Used" whole={[shownTotal, CC.load]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'Nothing used yet today.' : 'No home readings for this day.'))} />}
@@ -1318,7 +1321,6 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
         {/* the right line is always there (blank when there's no peak) so the date bar under it never shifts on a phone */}
         <SectionTitle right={day && !noReadings && peak && shownTotal >= 0.05 && chart && !chartFaded ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
           {titled('GRID', chart ? chart.word : dayWord)}
-          <InfoDot text={GRID_DAY_INFO} />
         </SectionTitle>
         <DateBar pick={dayBarPick(pick, 'grid-day')} earliest={earliest}>
           <OutagePill mins={outageMin} what="Grid" />
@@ -1332,7 +1334,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 
       <div className="solar-row">
         <Card className="wiw" {...mark}>
-          <SectionTitle>{titled('WHERE IT WENT', dayWord)}<InfoDot text={WIW_INFO.grid} /></SectionTitle>
+          <SectionTitle right={<InfoDot text={WIW_INFO.grid} />}>{titled('WHERE IT WENT', dayWord)}</SectionTitle>
           <div className="wiw-body" style={fade}>
             {!day ? <WiwBodySkeleton slots={splitSlots('grid', snap.features)} />
               : <SharePie parts={dests} slots={splitSlots('grid', snap.features)} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'Nothing imported yet today.' : !points.some(p => p.grid != null) ? 'No grid readings for this day.' : 'Nothing imported on this day.'))} />}
