@@ -161,7 +161,6 @@ const NAV_ICONS = {
   chevron: '<path d="m6 9 6 6 6-6"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   back: '<path d="m15 6-6 6 6 6"/>',
-  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   plug: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4"/>',
   plugOff: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4M3 3l18 18"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
@@ -694,7 +693,7 @@ function HeadStrip({ snap, plantId, view, ask, ownCut, onDone, onReconnect, onPl
   );
 }
 
-// disabled: the loading header holds its place, dimmed like Refresh (SOLAR-248)
+// disabled: the loading header holds its place, dimmed (SOLAR-248)
 function NotifBell({ data, pinned = [], multi, onOpen, onSeen, onSettings, disabled }) {
   const [open, setOpen, ref] = usePopover();
   const [onlyUnread, setOnlyUnread] = useState(false);
@@ -808,22 +807,18 @@ function NotifRows({ items, multi, from = null }) {
 // The plant's state on one small line under its name (SOLAR-872): the word, coloured, then what it
 // adds after a dot: how old, which inverters, or what is being fetched. Only that second part
 // shortens with "…". No connection, couldn't refresh and reconnected are said here too; a stopped
-// sign-in, a removed plant and the grid off are the strip's (HeadStrip), so a dead login has no
-// Refresh: Reconnect is in the strip.
-function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
+// sign-in, a removed plant and the grid off are the strip's (HeadStrip).
+function HeaderStatus({ snap, idleWord, err }) {
   const now = useNow(15000);
   if (!snap) {
     // the server isn't answering: say so plainly, not the Postgres or JWT string behind it
     const tone = err ? 'offline' : 'idle';
     return (
-      <>
-        <Tip as="div" className={'status below status-' + tone} text={err ? 'Can’t reach the server. Retrying every minute.' : null} role="status">
-          {!err && <span className="sync-arc" aria-hidden="true" />}
-          <StatusBits word={err ? 'No connection' : idleWord + '…'} />
-          {err && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>Retrying</span>}
-        </Tip>
-        <button type="button" className={'refresh' + (err ? ' refresh-offline' : '') + (busy ? ' busy' : '')} aria-label="Refresh" disabled><Icon id="refresh" /></button>
-      </>
+      <Tip as="div" className={'status below status-' + tone} text={err ? 'Can’t reach the server. Retrying every minute.' : null} role="status">
+        {!err && <span className="sync-arc" aria-hidden="true" />}
+        <StatusBits word={err ? 'No connection' : idleWord + '…'} />
+        {err && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>Retrying</span>}
+      </Tip>
     );
   }
   const s = plantStatus(snap, now);
@@ -837,21 +832,13 @@ function HeaderStatus({ snap, onRefresh, busy, idleWord, err }) {
   const more = s.waiting ? s.detail : sync != null ? <><span className="sync-arc" aria-hidden="true" />Loading history <span className="mono">{pct}%</span></>
     : refill ? <><span className="sync-arc" aria-hidden="true" />Filling in gaps</>
     : s.detail;
+  // no hover box: the line already says how old the reading is (SOLAR-876)
   return (
-    <>
-      {/* no hover box: the line already says how old the reading is (SOLAR-876) */}
-      <div className={'status status-' + tone} role="status">
-        {(s.none || s.waiting) && <span className="sync-arc" aria-hidden="true" />}
-        <StatusBits word={word} />
-        {more && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>{more}</span>}
-      </div>
-      {/* a stopped sign-in or a removed plant: Refresh can't help, the strip's button can (SOLAR-385) */}
-      {!snap.loginCut && st.reason !== 'plant_gone' &&
-        <button type="button" className={'refresh refresh-' + tone + (busy ? ' busy' : '')} aria-busy={busy} onClick={onRefresh}
-                aria-label={s.status === 'offline' ? 'Retry' : 'Refresh'}>
-          <Icon id="refresh" />
-        </button>}
-    </>
+    <div className={'status status-' + tone} role="status">
+      {(s.none || s.waiting) && <span className="sync-arc" aria-hidden="true" />}
+      <StatusBits word={word} />
+      {more && <span className="status-age"><span className="status-sep" aria-hidden="true">·</span>{more}</span>}
+    </div>
   );
 }
 
@@ -1701,7 +1688,7 @@ function App({ links }) {
   // plan, preferences (the last plant viewed) and plants for the signed-in user (api_me)
   const [me, setMe] = useState(null);
   const ds = usePlantStore();
-  const { plant: plantId, snap: rawSnap, today, busy, turned, notifs, rk: refreshKey } = ds;
+  const { plant: plantId, snap: rawSnap, today, turned, notifs, rk: refreshKey } = ds;
   // api_me failed: no plant to ask for
   const [meErr, setMeErr] = useState(null);
   // nothing yet after 10 s reads as no connection, not an endless grey bar (SOLAR-874)
@@ -1979,8 +1966,6 @@ function App({ links }) {
   // every login refused (snap.loginCut, the server's reason): cut off at once (SOLAR-385)
   const plantCutOff = !!snap?.loginCut;
 
-  const refresh = () => { if (!busy) store.request('manual'); };
-
   const go = (id) => { setTab(id); toTop(); clearPageHash(); };
   // Alerts seen in a list (the bell's as it closes): read, then
   // the count again. null: every one.
@@ -2059,9 +2044,9 @@ function App({ links }) {
       strip={<HeadStrip snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
         ownCut={ownCut(plantId)}
         onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => { askReconnect(); openSettings('connection'); }} onPlants={() => openSettings('connection')} />}
-      head={snap ? <>{plantMenu}<HeaderStatus snap={snap} onRefresh={refresh} busy={busy > 0} err={err} />{bell}</>
+      head={snap ? <>{plantMenu}<HeaderStatus snap={snap} />{bell}</>
         : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err || slow ? lastPlantName() : <SkelLine w={140} h={16} />} />}
-          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} busy={busy > 0} err={err || slow} /><NotifBell disabled /></>}>
+          <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} err={err || slow} /><NotifBell disabled /></>}>
       <BillCards notices={cards} tab={tab} />
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
