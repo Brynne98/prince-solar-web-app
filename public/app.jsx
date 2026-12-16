@@ -702,7 +702,7 @@ function BillCards({ notices, tab }) {
     weekCardsSeen.add(n.kind); window.track('free_week_card_shown', { stage: WEEK_CARDS[n.kind] }); } }); });
   if (!shown.length) return null;
   return (
-    <div className={'notice-cards bill' + (tab === 'live' ? ' live-bill' : '')}>
+    <div className={'notice-cards bill' + (tab === 'live' ? ' live-notices' : '')}>
       {shown.map(n => <NoticeCard key={n.kind} {...(tab === 'live' ? n.live : n)} tone={n.tone}
         acts={[[n.button, () => n.act('banner')]]} onClose={n.closable ? () => close(n) : undefined} />)}
     </div>
@@ -718,7 +718,7 @@ function BillCards({ notices, tab }) {
 // Keep off keeps it off and the question does not come back.
 // SOLAR-796: the grid off for a day: I switched it off (Uses the grid off, off-grid at once) or
 // Power cut (it stays Grid off until the server asks again).
-function HeadStrip({ snap, plantId, view, ask, ownCut, onDone, onReconnect, onPlants }) {
+function HeadStrip({ tab, snap, plantId, view, ask, ownCut, onDone, onReconnect, onPlants }) {
   const [gone, setGone] = useState(null);   // the plant whose question was answered
   const st = snap?.state || {}, g = st.grid || {};
   // answered: hidden until the server asks again (a later outage, or 7 days on)
@@ -757,7 +757,7 @@ function HeadStrip({ snap, plantId, view, ask, ownCut, onDone, onReconnect, onPl
     : null;
   if (!s) return null;
   return (
-    <div className="notice-cards strip">
+    <div className={'notice-cards strip' + (tab === 'live' ? ' live-notices' : '')}>
       <NoticeCard tone={s.tone} icon={s.icon} title={s.title} body={s.body} acts={view ? [] : s.acts} />
     </div>
   );
@@ -2118,7 +2118,7 @@ function App({ links }) {
   const Page = snap && { live: pages.LiveTab, solar: pages.SolarTab, home: pages.HomeTab, grid: pages.GridTab, inverters: pages.InvertersTab }[tab];
   return (
     <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
-      strip={<HeadStrip snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
+      strip={<HeadStrip tab={tab} snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
         ownCut={ownCut(plantId)}
         onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => { askReconnect(); openSettings('connection'); }} onPlants={() => openSettings('connection')} />}
       head={snap ? <>{plantMenu}<HeaderStatus snap={snap} />{bell}</>
