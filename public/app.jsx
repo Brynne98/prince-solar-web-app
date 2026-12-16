@@ -167,6 +167,7 @@ const NAV_ICONS = {
   power: '<path d="M12 2v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   next: '<path d="m9 6 6 6-6 6"/>',
+  plants: '<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
   card: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6.5 15h4"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -618,9 +619,45 @@ function notifDay(day) {
 // booked cancel's last days. Each leads the bell's Today and is a card on Live. act: { pay,
 // plans, choose, billing } from App. The icon is the kind's.
 const NOTICE_ICON = { past_due: 'card', must_choose: 'power', trial: 'clock', trial_ends_soon: 'clock', cancel_soon: 'calendar', free_ends_soon: 'clock' };
+
+// Use the catalog unchanged for complete payments, including dispute details.
+// If a field is absent, keep the action and say only what the account confirms.
+function livePayment(n, acct) {
+  const bill = acct.due_bill;
+  if (n.kind === 'owed') return bill?.amount_minor != null ? n.body
+    : 'Your bank took back a payment in a dispute. Pay it before you choose a plan.';
+  const minor = bill?.amount_minor ?? acct.amount_due_minor;
+  if (minor != null && acct.plan_ends_at) return n.body;
+  const amount = AT.money(minor, bill?.currency ?? acct.currency, acct.locale);
+  const by = AT.day(acct, acct.plan_ends_at);
+  const dispute = bill?.kind === 'owed' ? `Your bank took back ${amount || 'a payment'} in a dispute. ` : '';
+  return dispute + ['Pay', amount, by && 'by ' + by, 'to keep your readings.'].filter(Boolean).join(' ');
+}
+
+// Only Live uses the shorter wording. Keep cancellation exceptions (continued
+// free coverage or retained history) and the account's actual monthly price.
+function liveBanner(n, acct) {
+  const icon = { must_choose: 'plants', free_ends_soon: 'calendar', owed: 'card' }[n.kind];
+  let body = n.body;
+  if (n.kind === 'past_due' || n.kind === 'owed') body = livePayment(n, acct);
+  if (n.kind === 'must_choose') body = 'Nothing is read until you choose.';
+  if (['trial', 'trial_ends_soon', 'free_ends_soon'].includes(n.kind)) {
+    const price = acct.prices.find(p => p.plan === acct.fit_all_plan && p.interval === 'month');
+    const fit = price?.name && price.currency && price.amount_minor != null ? AT.fitLine(acct) : null;
+    if (n.kind === 'trial') {
+      const count = Number.isInteger(acct.places) && acct.places > 0
+        ? AT.forms(acct.places, { one: '1 plant', many: '{n} plants' }) : null;
+      body = count && `Your free week covers ${count}.`;
+    } else body = n.kind === 'trial_ends_soon' ? 'Choose a plan to keep your readings.' : 'Readings, alerts and reports stop then.';
+    body = [body, fit && fit + '.'].filter(Boolean).join(' ');
+  }
+  return { icon: icon || NOTICE_ICON[n.kind] || 'calendar', title: n.short || n.title, body };
+}
+
 function acctNotices(acct, act) {
   if (!acct) return [];
   return AT.notices(acct).map(n => ({ ...n, id: n.kind, read: true, banner: true, icon: NOTICE_ICON[n.kind] || 'calendar',
+    live: liveBanner(n, acct),
     act: (where) => { window.track('notice_action_done', { kind: n.kind, where }); act[n.action](); } }));
 }
 
@@ -665,8 +702,8 @@ function BillCards({ notices, tab }) {
     weekCardsSeen.add(n.kind); window.track('free_week_card_shown', { stage: WEEK_CARDS[n.kind] }); } }); });
   if (!shown.length) return null;
   return (
-    <div className="notice-cards bill">
-      {shown.map(n => <NoticeCard key={n.kind} tone={n.tone} icon={n.icon} title={n.title} short={n.short} body={n.body} bodyShort={n.bodyShort}
+    <div className={'notice-cards bill' + (tab === 'live' ? ' live-bill' : '')}>
+      {shown.map(n => <NoticeCard key={n.kind} {...(tab === 'live' ? n.live : n)} tone={n.tone}
         acts={[[n.button, () => n.act('banner')]]} onClose={n.closable ? () => close(n) : undefined} />)}
     </div>
   );

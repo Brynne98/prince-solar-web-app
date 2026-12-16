@@ -38,6 +38,7 @@
        type in, the open picker and the chosen day. --money is plain text. Use these, never
        a hex or rgb() of them, outside :root (npm test checks). All text-safe: 4.5:1 or
        more on --panel-2. */
+    --info: #60a5fa; --info-rgb: 96,165,250;
     --ok: #84cc16; --warn: #f59e0b; --bad: #ef4444;
     --accent: #3ddc84; --on-accent: #07130c;
     --focus: #e7ecf2;
@@ -91,6 +92,7 @@
     /* big numbers, bars and charts: a middle step, 3.5:1 or more on every surface (SOLAR-427) */
     --pv: #158f42; --batt: #8247ef; --grid: #ad7204; --load: #c94a3c; --soc: #0b84a2;
     --pv-text: #137a3a; --batt-text: #7c3aed; --grid-text: #9a6404; --load-text: #b94a3c; --soc-text: #0e7490;
+    --info: #1d4ed8; --info-rgb: 29,78,216;
     --ok: #477310; --warn: #b4470e; --bad: #b91c1c;
     --accent: #137a3a; --on-accent: #ffffff;
     --focus: #111827;
@@ -480,6 +482,25 @@
     .nc-acts { width: 100%; }
     .nc-acts > button { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 var(--sp-sm); }
     .notice-x { position: absolute; top: var(--sp-2xs); right: var(--sp-2xs); margin: 0; }
+  }
+  /* Live account notices keep urgency on the badge. Keep the action by its
+     copy and reserve a separate target for dismissal. */
+  .live-bill .notice-card { display: grid; grid-template-columns: 36px minmax(0, 1fr) fit-content(35%);
+    gap: var(--sp-sm) var(--sp-md); padding: var(--sp-md); border-radius: var(--r-xl);
+    border-color: var(--card-edge); background: var(--panel); box-shadow: var(--card-shadow); overflow-wrap: anywhere; }
+  .live-bill .notice-card.info { --tone: var(--info); --tone-rgb: var(--info-rgb); }
+  .live-bill .notice-card .nc-badge { width: 36px; height: 36px; }
+  .live-bill .nc-acts { width: auto; min-width: 0; justify-self: end; }
+  .live-bill .nc-main { min-width: 0; min-height: 44px; height: auto; padding: var(--sp-sm) var(--sp-lg); white-space: normal; text-align: center; }
+  .live-bill .notice-x { position: absolute; inset-block: 0; right: var(--sp-2xs); margin: auto 0; }
+  .live-bill .notice-card.closable { padding-right: calc(44px + var(--sp-md)); }
+  @container (max-width: 560px) {
+    .live-bill .notice-card { grid-template-columns: 36px minmax(0, 1fr); align-items: start; }
+    .live-bill .notice-card.closable { padding-right: var(--sp-md); }
+    .live-bill .notice-card.closable .nc-text { padding-right: var(--sp-4xl); }
+    .live-bill .notice-x { top: var(--sp-2xs); bottom: auto; margin: 0; }
+    .live-bill .nc-acts { grid-column: 2; }
+    .live-bill .nc-main { flex: none; max-width: 100%; }
   }
   /* phone: one card at a time, the most urgent (SOLAR-878); the billing ones stay in the bell.
      Billing comes most urgent first. A red strip beats billing; red billing beats any other strip;
