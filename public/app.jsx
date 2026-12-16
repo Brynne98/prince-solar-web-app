@@ -716,7 +716,7 @@ export { NoticeCard };
 const NOTICE_CLOSED = 'synsynk.noticeClosed';
 const WEEK_CARDS = { trial: 'price', trial_ends_soon: 'ends_soon' };
 const weekCardsSeen = new Set();
-function BillCards({ notices, tab }) {
+function usePhoneLive(tab) {
   const [media] = useState(() => window.matchMedia('(max-width: 599px)'));
   const [phone, setPhone] = useState(media.matches);
   useEffect(() => {
@@ -725,13 +725,72 @@ function BillCards({ notices, tab }) {
     update();
     return () => media.removeEventListener('change', update);
   }, [media]);
+  return phone && tab === 'live';
+}
+
+// One record per kind. null means resolved, undefined means no reliable update.
+// Keep a session fallback when browser storage is unavailable or full.
+const localOverrides = new Map();
+function readDismissal(key) {
+  if (localOverrides.has(key)) return localOverrides.get(key);
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writeDismissal(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    if (localStorage.getItem(key) === value) localOverrides.delete(key);
+    else localOverrides.set(key, value);
+  } catch { localOverrides.set(key, value); }
+}
+function useDismissals(userId, plantId, events) {
+  const [, refresh] = useState(0);
+  const temporary = useRef(new Map());
+  const scoped = !!userId && plantId !== undefined;
+  const read = key => scoped ? readDismissal(key) : temporary.current.get(key);
+  const write = (key, value) => scoped ? writeDismissal(key, value) : temporary.current.set(key, value);
+  const key = kind => 'synsynk.live.' + JSON.stringify([userId, plantId, kind]);
+  const hidden = kind => !!events[kind] && read(key(kind)) === events[kind];
+  useEffect(() => {
+    for (const [kind, event] of Object.entries(events)) {
+      if (event === undefined) continue;
+      const saved = read(key(kind));
+      if (saved && saved !== event) write(key(kind), null);
+    }
+  });
+  return { hidden, dismiss: kind => {
+    write(key(kind), events[kind]);
+    refresh(n => n + 1);
+    window.track('notice_closed', { kind });
+  } };
+}
+
+function BillCards({ notices, tab, userId, acct }) {
+  const mobileLive = usePhoneLive(tab);
+  // A retry, countdown or price change is still the same bill. Keep a dismissal
+  // while payment is being checked even if the notice temporarily disappears.
+  const payment = String(acct?.due_bill?.id || acct?.due_bill?.taken_at || acct?.past_due_since || acct?.plan_ends_at || 'due');
+  const events = acct?.state ? {
+    trial: null, trial_ends_soon: null, free_ends_soon: null, cancel_soon: null, must_choose: null,
+    past_due: acct.state === 'past_due' ? undefined : null,
+    owed: acct.owed_minor > 0 ? undefined : null,
+  } : {};
+  const identity = {
+    trial: acct?.trial_ends_at, trial_ends_soon: acct?.trial_ends_at,
+    free_ends_soon: acct?.free_until, cancel_soon: acct?.cancel_at,
+    past_due: payment, owed: payment,
+    must_choose: acct?.plants?.map(p => p.plant).sort().join(','),
+  };
+  for (const { kind } of notices) events[kind] = String(identity[kind] || kind);
+  const { hidden, dismiss } = useDismissals(userId, null, events);
   const [closed, setClosed] = useState(() => { try { return localStorage.getItem(NOTICE_CLOSED); } catch (e) { return null; } });
   const close = (n) => {
     window.track('notice_closed', { kind: n.kind });
     try { localStorage.setItem(NOTICE_CLOSED, n.closable); } catch (e) { /* private mode: closed until reload */ }
     setClosed(n.closable);
   };
-  const shown = notices.filter(n => n.banner && (tab === 'live' || n.tone === 'bad') && (!n.closable || n.closable !== closed));
+  const shown = notices.filter(n => n.banner && (tab === 'live' || n.tone === 'bad') &&
+    (mobileLive ? !hidden(n.kind) : !n.closable || n.closable !== closed));
   // once a session for each free-week card
   useEffect(() => { shown.forEach(n => { if (WEEK_CARDS[n.kind] && !weekCardsSeen.has(n.kind)) {
     weekCardsSeen.add(n.kind); window.track('free_week_card_shown', { stage: WEEK_CARDS[n.kind] }); } }); });
@@ -739,10 +798,9 @@ function BillCards({ notices, tab }) {
   return (
     <div className={'notice-cards bill' + (tab === 'live' ? ' live-notices' : '')}>
       {shown.map(n => {
-        const mobileLive = phone && tab === 'live';
         const card = mobileLive ? n.phone() : tab === 'live' ? n.live : n;
         return <NoticeCard key={n.kind} {...card} tone={card.tone || n.tone}
-          acts={[[card.button, () => n.act('banner')]]} onClose={n.closable ? () => close(n) : undefined} />;
+          acts={[[card.button, () => n.act('banner')]]} onClose={mobileLive ? () => dismiss(n.kind) : n.closable ? () => close(n) : undefined} />;
       })}
     </div>
   );
@@ -757,18 +815,48 @@ function BillCards({ notices, tab }) {
 // Keep off keeps it off and the question does not come back.
 // SOLAR-796: the grid off for a day: I switched it off (Uses the grid off, off-grid at once) or
 // Power cut (it stays Grid off until the server asks again).
-function HeadStrip({ tab, snap, plantId, view, ask, ownCut, onDone, onReconnect, onPlants }) {
-  const [gone, setGone] = useState(null);   // the plant whose question was answered
+function HeadStrip({ userId, tab, snap, plantId, view, ask, ownCut, onDone, onReconnect, onPlants }) {
+  const mobileLive = usePhoneLive(tab);
   const st = snap?.state || {}, g = st.grid || {};
-  // answered: hidden until the server asks again (a later outage, or 7 days on)
-  useEffect(() => { if (!g.askBack && !g.askOff) setGone(null); }, [g.askBack, g.askOff]);
+  const outage = String(g.since || 'outage');
+  const question = g.askOff ? 'askOff' : g.askBack && g.askBackDays != null ? 'askBack' : null;
+  const fault = ['login_refused', 'plant_gone'].includes(st.reason) ? st.reason : null;
+  // Missing snapshots and unknown grid readings do not end an incident.
+  const gridKnown = g.now === 'on' || g.now === 'off' || g.kind === 'off_grid';
+  const recovered = !snap?.fetchFailed && !st.fetching && (st.status === 'live' || st.reason === 'reconnected');
+  // Never use snap.updated (the refresh time) to identify a disconnection.
+  const last = String(st.detail?.lastAt || st.lastTs || snap?.lastReading?.getTime() / 1000 || 'unknown');
+  const { hidden, dismiss } = useDismissals(userId, plantId ?? undefined, snap?.state ? {
+    login_refused: fault === 'login_refused' ? last : recovered ? null : undefined,
+    plant_gone: fault === 'plant_gone' ? last : recovered ? null : undefined,
+    askOff: g.askOff ? outage : gridKnown ? null : undefined,
+    askBack: g.askBack ? String(g.since || 'back') : gridKnown ? null : undefined,
+    gridOff: g.gridOff ? outage : gridKnown ? null : undefined,
+  } : {});
+  // A late save must not hide, reload or report errors for a different question.
+  const scope = JSON.stringify([userId, plantId, question, question && outage]);
+  const [gone, setGone] = useState(null);
+  const pending = useRef(null);
+  React.useLayoutEffect(() => {
+    setGone(null);
+    return () => { pending.current = null; };
+  }, [scope]);
   if (!snap) return null;
   const answer = (patch, props) => {
-    const pid = plantId;
-    setGone(pid);
-    savePlantConfig(pid, patch)
-      .then(() => { window.track('grid_ask_answered_done', props); onDone(); })
-      .catch(() => { setGone(x => x === pid ? null : x); toast('Couldn’t save. Try again.', { error: true }); });
+    const request = {};
+    pending.current = request;
+    setGone(scope);
+    savePlantConfig(plantId, patch)
+      .then(() => {
+        if (pending.current !== request) return;
+        window.track('grid_ask_answered_done', props);
+        onDone();
+      })
+      .catch(() => {
+        if (pending.current !== request) return;
+        setGone(null);
+        toast('Couldn’t save. Try again.', { error: true });
+      });
   };
   const later = (props) => answer({ grid_ask_at: new Date().toISOString() }, props);
   const go = (kind, fn) => () => { window.track('head_strip_action_done', { kind }); fn(); };
@@ -777,6 +865,9 @@ function HeadStrip({ tab, snap, plantId, view, ask, ownCut, onDone, onReconnect,
   // no zone ("—"): no time
   const cutLast = st.reason === 'login_refused' ? plantStatus(snap).last : null;
   const cutAt = cutLast && readAgo(cutLast.getTime()) !== '—' ? readAgo(cutLast.getTime()) : null;
+  const asking = ask && gone !== scope && question;
+  const kind = fault || asking || (g.gridOff && 'gridOff');
+  if (!kind || (mobileLive && hidden(kind))) return null;
   const s = st.reason === 'login_refused'
     ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d\d:\d\d$/.test(cutAt) ? ' at ' : cutAt.startsWith('yesterday') ? ' ' : ' on ') + cutAt : ''),
         // SOLAR-925: Reconnect only for an own login Settings can reconnect; a shared plant comes through
@@ -785,10 +876,10 @@ function HeadStrip({ tab, snap, plantId, view, ask, ownCut, onDone, onReconnect,
         acts: ownCut ? [['Reconnect', go('reconnect', onReconnect)]] : [] }
     : st.reason === 'plant_gone'
     ? { tone: 'bad', icon: 'alert', title: `This plant is no longer on your ${st.brand || 'inverter cloud'} account`, body: 'Readings stopped.', acts: [['Open Plants', go('plants', onPlants)]] }
-    : ask && gone !== plantId && g.askOff
+    : asking === 'askOff'
     ? { tone: 'warn', icon: 'plugOff', title: 'The grid has been off for a day', body: 'Did you switch it off, or is it a power cut?',
         acts: [['Power cut', () => later({ ask: 'off', on: true })], ['I switched it off', () => answer({ has_grid: false }, { ask: 'off', on: false })]] }
-    : ask && gone !== plantId && g.askBack && g.askBackDays != null
+    : asking === 'askBack'
     ? { tone: 'info', icon: 'plug', title: `The grid has been on for ${g.askBackDays} days`, body: 'Set Connected to the grid back to Yes? Grid emails start again.',
         acts: [['Keep off', () => later({ ask: 'back', on: false })], ['Turn on', () => answer({ has_grid: true }, { ask: 'back', on: true })]] }
     : g.gridOff
@@ -797,7 +888,8 @@ function HeadStrip({ tab, snap, plantId, view, ask, ownCut, onDone, onReconnect,
   if (!s) return null;
   return (
     <div className={'notice-cards strip' + (tab === 'live' ? ' live-notices' : '')}>
-      <NoticeCard tone={s.tone} icon={s.icon} title={s.title} body={s.body} acts={view ? [] : s.acts} />
+      <NoticeCard tone={s.tone} icon={s.icon} title={s.title} body={s.body} acts={view ? [] : s.acts}
+        onClose={mobileLive ? () => dismiss(kind) : undefined} />
     </div>
   );
 }
@@ -1799,7 +1891,7 @@ export function useUpdates(fn) {
   useEffect(() => store.onUpdate(w => f.current(w)), []);
 }
 
-function App({ links }) {
+function App({ links, userId }) {
   // plan, preferences (the last plant viewed) and plants for the signed-in user (api_me)
   const [me, setMe] = useState(null);
   const ds = usePlantStore();
@@ -2157,13 +2249,13 @@ function App({ links }) {
   const Page = snap && { live: pages.LiveTab, solar: pages.SolarTab, home: pages.HomeTab, grid: pages.GridTab, inverters: pages.InvertersTab }[tab];
   return (
     <Frame tabs={TABS} tab={tab} onTab={go} account={account} busy={!snap || undefined} steps={steps}
-      strip={<HeadStrip tab={tab} snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
+      strip={<HeadStrip userId={userId} tab={tab} snap={snap} plantId={plantId} ask={dataPage} view={!!(me?.plants || []).find(p => p.id === plantId)?.view}
         ownCut={ownCut(plantId)}
         onDone={() => { loadMe(); store.request('retry', { now: 1 }); }} onReconnect={() => { askReconnect(); openSettings('connection'); }} onPlants={() => openSettings('connection')} />}
       head={snap ? <>{plantMenu}<HeaderStatus snap={snap} />{bell}</>
         : <>{(me?.plants || []).length > 0 && !err ? plantMenu : <PlantMenu fallback={err || slow ? lastPlantName() : <SkelLine w={140} h={16} />} />}
           <HeaderStatus idleWord={notice ? 'Switching' : 'Connecting'} err={err || slow} /><NotifBell disabled /></>}>
-      <BillCards notices={cards} tab={tab} />
+      <BillCards userId={userId} acct={acct} notices={cards} tab={tab} />
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
         {dataPage && !snap && <pages.TabSkeleton tab={tab} plant={plantId} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
@@ -2182,7 +2274,7 @@ if (legalPage === 'terms' || legalPage === 'privacy') {
   // The worker (sw.js) shows the offline page when a page load fails (SOLAR-592).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   createRoot(document.getElementById('root')).render(
-    <AuthGate fallback={<BootShell />}><SignedIn /></AuthGate>
+    <AuthGate fallback={<BootShell />}>{userId => <SignedIn userId={userId} />}</AuthGate>
   );
 }
 
@@ -2198,7 +2290,7 @@ const takeMe = () => { const p = meEarly; meEarly = null; return p; };
 const loadPages = () => pagesLoad || (pagesLoad = import('./tabs.jsx').then(m => { pages = m; },
   (e) => { pagesLoad = null; throw e; }));
 
-export function SignedIn() {
+export function SignedIn({ userId = null } = {}) {
   const [pages, setPages] = useState('loading'); // loading | ready | failed
   useEffect(() => { loadPages().then(() => setPages('ready'), () => setPages('failed')); }, []);
   // The account's state, read before the first screen: undefined until it answers. Back from a
@@ -2233,7 +2325,7 @@ export function SignedIn() {
     <LinkGate fallback={<BootShell />}>
       {(links) => (pages !== 'ready' || acct === undefined ? <BootShell />
         : acct && acct.state === 'ended' ? <Setup links={links} acct={acct} />
-        : hasActivePlant(links.accounts) ? <App links={links} /> : <Setup links={links} acct={acct} />)}
+        : hasActivePlant(links.accounts) ? <App links={links} userId={userId} /> : <Setup links={links} acct={acct} />)}
     </LinkGate>
   );
 }

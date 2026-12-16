@@ -89,8 +89,8 @@ Web (`public/*.jsx`):
 | `pay_first_shown` | Cancel or downgrade asked for while a payment has failed: the pay-first pop-up (`plan`, `want`: cancel or downgrade). Not sent since SOLAR-641 |
 | `keep_pick_done` | Keep pick saved in Billing's Choose plant(s) pop-up while a cancel or smaller plan is booked (`plan`, `room`). Not sent since SOLAR-641 |
 | `card_change_done`, `website_plan_done`, `more_plants_email_done` | Billing |
-| `notice_closed`, `notice_action_done` | Account cards on Live and in the bell (`kind` since SOLAR-641: `past_due`, `must_choose`, `trial`, `trial_ends_soon`, `cancel_soon`; `notice_opened` until SOLAR-384: the phone banner's tap) |
-| `free_week_card_shown` | A free-week card shown, once a session each (`stage`: `price` on Live days 1 to 4, `ends_soon` on every page days 5 to 7; SOLAR-553). Its taps and closes are `notice_action_done` and `notice_closed` with `kind` `free_week_price` or `free_week_soon` |
+| `notice_closed`, `notice_action_done` | Account cards on Live and in the bell (`kind` can be `past_due`, `owed`, `must_choose`, `trial`, `trial_ends_soon`, `free_ends_soon` or `cancel_soon`). Closing a mobile web Live strip also sends `notice_closed` with `login_refused`, `plant_gone`, `askOff`, `askBack` or `gridOff`. Closing a question does not answer it. |
+| `free_week_card_shown` | A free-week card shown, once a session each (`stage`: `price` on Live days 1 to 4, `ends_soon` on every page days 5 to 7; SOLAR-553). Its taps and closes are `notice_action_done` and `notice_closed` with `kind` `trial` or `trial_ends_soon` |
 | `notification_opened` | A pop-up is tapped (`source`: `push`). It opens Live. The bell's rows open nothing since SOLAR-727 (`bell` until then, SOLAR-598). `alerts_page_opened`, `alerts_filter_done`, `alerts_read_all_done` went with the full Notifications page in SOLAR-598 |
 | `alerts_unread_filter_done` | The bell's Unread switch is turned (`on`: true or false, SOLAR-727) |
 | `email_pref_change_done`, `push_pref_change_done`, `push_enabled_done`, `push_disabled_done` | Notification settings |

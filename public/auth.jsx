@@ -754,7 +754,9 @@ export function AuthGate({ children, fallback = null }) {
     return <AuthScreen key="link" initialMode="signup" link={plan.link} />;
   }
   if (!session || pendingLink) return <AuthScreen key={plain || 'signin'} initialMode={pendingLink ? 'link' : plain || (takeResetAsk() ? 'forgot' : new URLSearchParams(location.search).has('signup') ? 'signup' : 'signin')} />;
-  return <PlanLinkGate key={session.user.id} user={session.user} fallback={fallback}>{children}</PlanLinkGate>;
+  return <PlanLinkGate key={session.user.id} user={session.user} fallback={fallback}>
+    {typeof children === 'function' ? children(session.user.id) : children}
+  </PlanLinkGate>;
 };
 
 // Signs out this device only: the wall tablet stays signed in when a phone signs out.
