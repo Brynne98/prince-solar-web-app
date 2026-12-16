@@ -317,23 +317,21 @@
   .status-loading .status-word { color: var(--muted); }
   .sync-arc { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(var(--ink-rgb),0.14); border-top-color: var(--muted); animation: spin 0.9s linear infinite; flex: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .bell-btn { height: 38px; min-width: 38px; padding: 0; flex: none; border-radius: var(--r-md);
+  .bell-btn, .acct-head .acct-btn { height: 38px; min-width: 38px; padding: 0; flex: none; border-radius: var(--r-md);
     background: var(--panel); border: 1px solid var(--line-2); color: var(--text); }
-  .bell-btn[aria-expanded="true"] { border-color: var(--muted); }
+  .bell-btn[aria-expanded="true"], .acct-head .acct-btn[aria-expanded="true"] { border-color: var(--muted); }
   /* header buttons (SOLAR-877): one soft shade under the mouse, darker while pressed. Touch
      screens get no hover look (it stayed after a tap) and a small shrink while pressed. */
   :is(.plant-btn, .bell-btn, .acct-btn, .avatar) { transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
   @media (hover: hover) {
     .plant-btn:not(.static):hover { background: rgba(var(--ink-rgb),0.08); }
-    .bell-btn:hover:not(:disabled) { background: rgba(var(--ink-rgb),0.10); }
+    .bell-btn:hover:not(:disabled), .acct-head .acct-btn:hover { background: rgba(var(--ink-rgb),0.10); }
     .acct-btn:hover { background: rgba(var(--ink-rgb),0.05); }
-    .acct-head .acct-btn:hover .avatar { box-shadow: inset 0 0 0 40px rgba(var(--ink-rgb),0.10); }
   }
   .plant-btn:not(.static):active { background: rgba(var(--ink-rgb),0.14); }
-  .bell-btn:active:not(:disabled) { background: rgba(var(--ink-rgb),0.16); }
+  .bell-btn:active:not(:disabled), .acct-head .acct-btn:active { background: rgba(var(--ink-rgb),0.16); }
   .acct-btn:active { background: rgba(var(--ink-rgb),0.10); }
-  .acct-head .acct-btn:active .avatar { box-shadow: inset 0 0 0 40px rgba(var(--ink-rgb),0.16); }
   @media (hover: none) and (prefers-reduced-motion: no-preference) {
     :is(.plant-btn:not(.static), .bell-btn:not(:disabled), .acct-head .acct-btn):active { transform: scale(.94); }
   }
@@ -342,7 +340,7 @@
   /* Notifications (SOLAR-244): a bell with the unread count; a panel
      under it, a full page on a phone (below) */
   .bell { position: relative; flex: none; }
-  .bell-btn { position: relative; display: grid; place-items: center; width: 38px; }
+  .bell-btn, .acct-head .acct-btn { position: relative; display: grid; place-items: center; width: 38px; }
   .bell-btn .ico { width: var(--icon-md); height: var(--icon-md); }
   .bell-count { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 var(--sp-2xs); border-radius: var(--r-md);
     background: var(--bad); color: #fff; font-size: var(--fs-2xs); font-weight: 600; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg); }
@@ -425,7 +423,7 @@
   .nl-empty .nl-glyph { margin: 0 auto var(--sp-lg); width: 44px; height: 44px; border-radius: var(--r-lg); }
   .nl-empty b { display: block; font-size: var(--fs-lg); font-weight: 600; margin-bottom: var(--sp-xs); }
   @media (max-width: 599px) {
-    .bell-btn { width: 40px; }
+    .bell-btn, .acct-head .acct-btn { width: 40px; }
     .notif-panel { position: fixed; inset: 0; z-index: 40; width: auto; max-height: none; border: none; border-radius: 0; box-shadow: none;
       background: var(--bg); padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); --nl-bg: var(--bg); }
     .nl-head { padding-left: var(--sp-sm); }
@@ -528,12 +526,11 @@
     .plant-btn { font-size: var(--fs-xl); padding: var(--sp-xs) var(--sp-xs) var(--sp-xs) var(--sp-sm); gap: var(--sp-2xs); }
     .plant-menu { min-width: 0; width: calc(100vw - 20px); max-width: 360px; }
     /* every header control one 40 px size, the avatar too (SOLAR-872) */
-    .bell-btn { height: 40px; min-width: 40px; }
+    .bell-btn, .acct-head .acct-btn { height: 40px; min-width: 40px; }
     .acct-head { display: block; flex: none; }
     /* nothing between them (no inverter yet, Connect open): the avatar still sits at the right edge */
     .plant + .acct-head { margin-left: auto; }
-    .acct-head .acct-btn { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; }
-    .acct-head .avatar { width: 40px; height: 40px; }
+    .acct-head .avatar { background: transparent; }
     .acct-head .acct-btn.needs::after { left: auto; right: 1px; top: 1px; box-shadow: 0 0 0 2px var(--bg); }
     .acct-head .acct-menu { left: auto; right: 0; bottom: auto; top: calc(100% + 6px); width: 260px; max-width: calc(100vw - 20px); }
     /* bottom: the 56px bar plus the same 10px gap as at the top (SOLAR-25) */
