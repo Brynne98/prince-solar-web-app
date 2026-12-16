@@ -508,6 +508,16 @@
     .live-notices.strip .nc-acts > button { padding-inline: var(--sp-md); }
     .live-notices .nc-acts > button { flex: none; max-width: 100%; }
   }
+  /* On phones give both answers to a Live grid question equal space and weight. */
+  @media (max-width: 599px) {
+    .live-notices.strip .nc-acts:has(> button + button) {
+      grid-column: 1 / -1; justify-self: stretch; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .live-notices.strip .nc-acts:has(> button + button) > button {
+      min-height: 48px; padding-inline: var(--sp-xs); font: 600 var(--fs-md)/1.4 var(--display);
+      background: var(--panel-2); border: 1px solid var(--line-2); color: var(--text);
+    }
+  }
   /* phone: one card at a time, the most urgent (SOLAR-878); the billing ones stay in the bell.
      Billing comes most urgent first. A red strip beats billing; red billing beats any other strip;
      a grid question beats other billing; any billing beats the one-line Grid off. */
