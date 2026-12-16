@@ -263,7 +263,11 @@
   .acct-menu { left: 0; right: 0; bottom: calc(100% + 6px); }
   /* who is signed in, above Account and Sign out (back in SOLAR-97) */
   .menu-email { padding: var(--sp-sm) var(--sp-sm) var(--sp-sm); margin-bottom: var(--sp-2xs); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .plant-menu { top: calc(100% + 6px); left: 0; width: 320px; max-width: calc(100vw - 260px); }
+  .plant-menu { top: calc(100% + 6px); left: 0; width: 320px; max-width: calc(100vw - 260px);
+    display: flex; flex-direction: column; max-height: calc(100dvh - var(--stick) - var(--sp-lg)); }
+  .plant-menu .pm-list { overflow-y: auto; overscroll-behavior: contain; }
+  .plant-menu [role="group"] + [role="group"] { border-top: 1px solid var(--line); margin-top: var(--sp-2xs); }
+  .plant-menu .pm-login { padding: var(--sp-sm) var(--sp-md) var(--sp-xs); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
   .plant-menu button { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; row-gap: var(--sp-sm); padding: var(--sp-sm) var(--sp-md); white-space: nowrap; }
   /* each plant's state on the right; a turning ring while it sets up (SOLAR-182) */
   .pm-state { display: inline-flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
@@ -274,11 +278,8 @@
   /* the picked row and a long name, in every menu that picks one (plants, Your data's plant) */
   .menu button[aria-checked="true"] { background: rgba(var(--ink-rgb),0.075); font-weight: 600; }
   .menu .nm { overflow: hidden; text-overflow: ellipsis; }
-  /* each plant's SunSynk login in grey under its name (SOLAR-874; was a heading per login, SOLAR-251) */
-  .plant-menu button { align-items: center; }
-  .plant-menu .pm-login { display: block; margin-top: 1px; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
   /* Manage plants: last, under a line, like SmartThings' Manage locations */
-  .plant-menu .pm-manage { border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); margin-top: var(--sp-2xs); }
+  .plant-menu .pm-manage { flex: none; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); margin-top: var(--sp-2xs); }
   .plant-menu .pm-manage .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--muted); }
   .plant-menu .pm-stopped .nm { color: var(--dim); }
 
@@ -524,7 +525,8 @@
     .status { font-size: var(--fs-xs); }
     .plant { margin-left: calc(-1 * var(--sp-sm)); }
     .plant-btn { font-size: var(--fs-xl); padding: var(--sp-xs) var(--sp-xs) var(--sp-xs) var(--sp-sm); gap: var(--sp-2xs); }
-    .plant-menu { min-width: 0; width: calc(100vw - 20px); max-width: 360px; }
+    .plant-menu { min-width: 0; width: calc(100vw - 20px); max-width: 360px;
+      max-height: calc(100dvh - var(--stick) - 66px - env(safe-area-inset-bottom, 0px)); }
     /* every header control one 40 px size, the avatar too (SOLAR-872) */
     .bell-btn, .acct-head .acct-btn { height: 40px; min-width: 40px; }
     .acct-head { display: block; flex: none; }

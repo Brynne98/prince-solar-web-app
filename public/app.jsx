@@ -339,14 +339,28 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
   useEffect(() => { if (open) store.request('states'); }, [open]);
   // Each plant once, under the first login that brings it.
   const seen = new Set();
-  const groups = (accounts || []).filter(a => a.status !== 'disabled').map(a => ({
-    // our own share login's username is never shown: shared plants go under one heading, as on Plants (SOLAR-619)
-    login: a.kind === 'share' ? 'Shared plants' : a.username,
-    plants: (a.plants || []).filter(p => !seen.has(p.plant_id) && seen.add(p.plant_id)),
-  })).filter(g => g.plants.length);
+  const groups = [];
+  let shared;
+  for (const a of accounts || []) {
+    if (a.status === 'disabled') continue;
+    const rows = (a.plants || []).filter(p => !seen.has(p.plant_id) && seen.add(p.plant_id));
+    if (!rows.length) continue;
+    // Never expose the service login. All shares belong under one heading.
+    if (a.kind === 'share') {
+      if (!shared) {
+        shared = { login: 'Shared plants', plants: [] };
+        groups.push(shared);
+      }
+      shared.plants.push(...rows);
+    } else groups.push({ login: a.username, plants: rows });
+  }
   // an admin's view of other people's plants (SOLAR-425): api_me's, under their own heading
   const viewed = plants.filter(p => p.view && !seen.has(p.id)).map(p => ({ plant_id: p.id }));
-  if (groups.length && viewed.length) groups.push({ login: AT.viewPlantsHeading, plants: viewed });
+  if (!groups.length) {
+    const own = plants.filter(p => !p.view).map(p => ({ plant_id: p.id }));
+    if (own.length) groups.push({ login: null, plants: own });
+  }
+  if (viewed.length) groups.push({ login: AT.viewPlantsHeading, plants: viewed });
   const total = groups.reduce((n, g) => n + g.plants.length, 0);
   if (Math.max(total, plants.length) < 2 || !onPlant) return <div className="plant"><span className="plant-btn static"><span className="plant-name">{name}</span></span></div>;
   return (
@@ -356,31 +370,31 @@ function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onMana
       </button>
       {open && (
         <MenuList className="plant-menu" label="Plants">
-          {/* the plants, one choice among them; Manage plants after, outside the group (SOLAR-874) */}
-          <div role="group" aria-label="Plants">
-          {(groups.length ? groups : [{ login: null, plants: plants.map(p => ({ plant_id: p.id })) }]).map(g => (
-            <React.Fragment key={g.login || ''}>
-              {g.plants.map(row => {
-                const p = plants.find(x => x.id === row.plant_id);
-                if (!p) {
+          <div className="pm-list" role="none">
+            {groups.map(g => (
+              <div key={g.plants[0].plant_id} role="group" aria-label={groups.length > 1 && g.login ? g.login : 'Plants'}>
+                {groups.length > 1 && g.login && <div className="pm-login" aria-hidden="true">{g.login}</div>}
+                {g.plants.map(row => {
+                  const p = plants.find(x => x.id === row.plant_id);
+                  if (!p) {
+                    return (
+                      <button key={row.plant_id} type="button" role="menuitem" className="pm-stopped"
+                              onClick={() => { setOpen(false); onStopped && onStopped(); }}>
+                        <span className="tick" aria-hidden="true" /><span className="nm">{plantLabel(row)}</span>
+                        <span className="pm-state">{deleting.includes(row.plant_id) ? AT.deletingWord : <><LockIcon />{AT.lockedWord}</>}</span>
+                      </button>
+                    );
+                  }
                   return (
-                    <button key={row.plant_id} type="button" role="menuitem" className="pm-stopped"
-                            onClick={() => { setOpen(false); onStopped && onStopped(); }}>
-                      <span className="tick" aria-hidden="true" /><span className="nm">{plantLabel(row)}{g.login && <small className="pm-login">{g.login}</small>}</span>
-                      <span className="pm-state">{deleting.includes(row.plant_id) ? AT.deletingWord : <><LockIcon />{AT.lockedWord}</>}</span>
+                    <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === plantId}
+                            onClick={() => { setOpen(false); if (p.id !== plantId) onPlant(p.id); }}>
+                      <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}{setupLine(me, p)}</span>
+                      <StatusPill id={p.id} />
                     </button>
                   );
-                }
-                return (
-                  <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === plantId}
-                          onClick={() => { setOpen(false); if (p.id !== plantId) onPlant(p.id); }}>
-                    <span className="tick" aria-hidden="true">{p.id === plantId ? '✓' : ''}</span><span className="nm">{plantLabel(p)}{g.login && <small className="pm-login">{g.login}</small>}{setupLine(me, p)}</span>
-                    <StatusPill id={p.id} />
-                  </button>
-                );
-              })}
-            </React.Fragment>
-          ))}
+                })}
+              </div>
+            ))}
           </div>
           {onManage && <button type="button" role="menuitem" className="pm-manage" onClick={() => { setOpen(false); onManage(); }}>
             <Icon id="settings" /><span className="nm">Manage plants</span></button>}
