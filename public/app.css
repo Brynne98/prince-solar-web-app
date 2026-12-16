@@ -548,6 +548,17 @@
     .acct-head .acct-menu { left: auto; right: 0; bottom: auto; top: calc(100% + 6px); width: 260px; max-width: calc(100vw - 20px); }
     /* bottom: the 56px bar plus the same 10px gap as at the top (SOLAR-25) */
     .content { padding: var(--sp-sm) var(--sp-md) calc(66px + env(safe-area-inset-bottom, 0px)); }
+    /* Live alone gets the wider inset. Notices above it keep the page gutter. */
+    @media (min-width: 370px) {
+      .live-grid { margin-inline: calc(var(--sp-lg) - var(--sp-md)); }
+    }
+    /* Keep the 44px help target above the positioned loading value. */
+    .live-grid .overview-section .info-dot::before { z-index: 1; }
+    @container (width < 340px) {
+      .live-grid .overview-section .mini-stat { padding-inline: var(--sp-md); }
+      /* Shift only the hit area inward so clipping does not trim the target. */
+      .live-grid .overview-section .info-dot::before { left: calc(50% - var(--sp-2xs)); }
+    }
     .cal-pop { scroll-margin-bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }   /* scrolled clear of the bar when it opens */
 
     .phonebar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; background: var(--bar); border-top: 1px solid var(--line);
