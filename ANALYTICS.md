@@ -78,7 +78,8 @@ Web (`public/*.jsx`):
 | `first_steps_hidden_done`, `first_steps_shown_done`, `first_steps_finished_done` | First steps card |
 | `setup_opened_done` | Setup pop-up opened; `how`: `auto` (a plant's first reading) or `card` (Finish setup card) (SOLAR-963) |
 | `past_day_viewed` | A past day picked on a chart (once per page load) |
-| `grid_view_done` | Grid tab tiles switched between Imported and Exported (`view`: `imported`, `exported`) (SOLAR-889) |
+| `live_day_retry_done` | Try again selected after a past day failed to load on Live. No date or readings sent. |
+| `grid_view_done` | Grid tab tiles and breakdown switched between Imported and Exported (`view`: `imported`, `exported`) (SOLAR-889) |
 | `wall_view_opened` | Full-screen power flow opened |
 | `theme_changed` | Theme picked |
 | `data_download_done` | CSV downloaded; `days`, `range` (7, 30, year, 365, custom; SOLAR-950) |

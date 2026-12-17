@@ -647,6 +647,8 @@
   @media (max-width: 620px) { .narr-hold { height: 41.5px; } .narr-hold .narr-2 { display: block; } }
   /* legend to plot gets the same gap as date bar to legend */
   .hv-root .legend-row { margin-bottom: var(--sp-md); }
+  /* Keep chip widths while the picker names a different day from the held plot. */
+  .hv-content[inert] .legend-val { visibility: hidden; }
   .grow { flex: 1; } .stack { display: flex; flex-direction: column; gap: var(--sp-xl); }
   .section-title { display: flex; align-items: center; justify-content: space-between;
     font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.16em; color: var(--muted); text-transform: uppercase; margin-bottom: var(--sp-lg); }
@@ -1025,6 +1027,10 @@
   .wiw-body { flex: 1; }
   .solar-tab .wiw .section-title { flex-direction: row; align-items: flex-start; gap: var(--sp-md); }
   .wiw .section-right { display: flex; }
+  /* The longer export heading can wrap on a narrow phone. Hold its space on import too. */
+  .grid-breakdown-title { display: grid; }
+  .grid-breakdown-title > span, .grid-breakdown-title::after { grid-area: 1 / 1; }
+  .grid-breakdown-title::after { content: attr(data-room); visibility: hidden; }
   /* the figures drop under the pie when the card is too narrow for both side by side */
   .pie-wrap { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--sp-2xl); }
   .pie { width: 150px; height: 150px; flex: none; }
@@ -1038,8 +1044,6 @@
   .pie-num { text-anchor: middle; font: 700 var(--fs-2xl) var(--display); fill: var(--text); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .pie-u { font-size: var(--fs-xs); opacity: 0.85; }
   .pie-word { text-anchor: middle; font: 500 var(--fs-2xs) var(--display); letter-spacing: 0.12em; text-transform: uppercase; fill: var(--muted); }
-  .wiw-out { margin: var(--sp-lg) 0 0; font-size: var(--fs-md); color: var(--muted); }
-  .wiw-out b { font-weight: 600; }
   /* a set basis, not the figures' width, decides whether they sit beside the pie or under it, so a
      long figure turning to 0.0 at midnight doesn't move them (SOLAR-844) */
   .pie-figs { flex: 1 1 160px; min-width: 0; display: grid; gap: var(--sp-lg); }

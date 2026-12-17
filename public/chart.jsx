@@ -226,7 +226,10 @@ function CalendarPop({ date, todayStr, earliest, latest = todayStr, days, allDay
 export function DateBar({ pick, earliest, locked, children }) {
   const { date, setDate, todayStr } = pick;
   const [open, setOpen, box] = usePopover();
-  const close = React.useCallback(() => setOpen(false), []);
+  const close = React.useCallback(() => {
+    setOpen(false);
+    box.current?.querySelector('.hv-datepick')?.focus({ preventScroll: true });
+  }, [box]);
   const [days, setDays] = React.useState(null);
   const plant = window.CURRENT_PLANT;
   // the newest reading's day: when it turns, the list is asked again for the new day (SOLAR-648)
@@ -378,14 +381,17 @@ export function Legend({ chips = [], hold = false }) {
 // One day chart's frame (SOLAR-707): the date bar, the legend and the plot area. A chart brings
 // its `plot` (null while it has nothing to draw: a shimmer at its height while `loading`, else
 // `empty` in words) and its hover cards as children.
-function ChartShell({ today, bar, chips, plotRef, height, plot, loading, empty, children }) {
+function ChartShell({ today, pending, bar, chips, plotRef, height, plot, loading, empty, children }) {
   return (
     <div className="hv-root" data-today={today || undefined}>
       {bar}
-      <Legend chips={chips} hold={loading} />
-      <div className="chart-area" ref={plotRef} style={{ position: 'relative', height }}>
-        {plot || (loading ? <Skeleton h={height} r={12} /> : <div className="chart-empty" style={{ height }}>{empty}</div>)}
-        {children}
+      <div className="hv-content" aria-busy={pending || undefined} inert={pending ? '' : undefined}
+        style={pending ? { opacity: 0.45, pointerEvents: 'none' } : undefined}>
+        <Legend chips={chips} hold={loading} />
+        <div className="chart-area" ref={plotRef} style={{ position: 'relative', height }}>
+          {plot || (loading ? <Skeleton h={height} r={12} /> : <div className="chart-empty" style={{ height }}>{empty}</div>)}
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -652,7 +658,7 @@ export { InverterHistoryChart };
 // A picked past day from the one loader (fetchDay), for the chart and the cards alike:
 // { date, data } once it came, the last day's while another loads, null before any. A Refresh
 // (refreshKey) or a rebuilt day row (rev, the answer's dayRev) asks again (SOLAR-717).
-export function usePickedDay(date, isToday, refreshKey, rev) {
+export function usePickedDay(date, isToday, refreshKey, rev, retry = 0) {
   const [loaded, setLoaded] = React.useState(null);
   React.useEffect(() => {
     if (isToday) return;
@@ -662,7 +668,7 @@ export function usePickedDay(date, isToday, refreshKey, rev) {
       // a failed ask again (a Refresh, a new rev) keeps the day already on screen
       .catch(() => { if (alive) setLoaded(l => (l && l.date === date && !l.data.failed ? l : { date, data: { points: [], failed: true } })); });
     return () => { alive = false; };
-  }, [date, isToday, refreshKey, rev]);
+  }, [date, isToday, refreshKey, rev, retry]);
   return loaded;
 }
 
@@ -680,7 +686,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   const dragRef = React.useRef(null);            // live drag state (avoids stale-closure in move handler)
   const [earliest, setEarliest] = React.useState(null);
   const pick = useDayPicker(earliest);
-  const { date, setDate, todayStr, isToday } = pick;
+  const { date, todayStr, isToday } = pick;
   const [ref, width, height] = useChartSize();
   const mobile = width < 560;
 
@@ -688,17 +694,26 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   React.useEffect(() => { fetchEarliest().then(setEarliest); }, []);
 
   // Today's series streams in live via the `today` prop; another day comes from the one loader.
-  // A Refresh keeps the day on screen while it loads again; a new date shows the loader.
-  const picked = usePickedDay(date, isToday, refreshKey, rev);
-  const pastDay = !isToday && picked && picked.date === date ? picked.data : null;
-  const loading = !isToday && !pastDay;
-  React.useEffect(() => setHover(null), [date]);
-  // the plant's midnight: no range dragged on yesterday's graph
-  React.useEffect(() => { setSel(null); setDrag(null); dragRef.current = null; }, [todayStr]);
+  // Keep the last committed day under the picker while another date loads.
+  // A plant/account change remounts the page. Midnight must never reuse yesterday.
+  const [retry, setRetry] = React.useState(0);
+  const picked = usePickedDay(date, isToday, refreshKey, rev, retry);
+  const answer = isToday ? dayFor(today, todayStr) : picked?.date === date ? picked.data : null;
+  const previous = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if (answer) previous.current = { date, data: answer, todayStr, hover };
+  }, [answer, date, todayStr, hover]);
+  const heldDay = !answer && previous.current?.todayStr === todayStr ? previous.current : null;
+  const dayData = answer || heldDay?.data;
+  const shownDate = heldDay?.date || date;
+  const shownToday = shownDate === todayStr;
+  const loading = !dayData;
+  React.useLayoutEffect(() => {
+    setHover(null); setSel(null); setDrag(null); dragRef.current = null;
+  }, [date, todayStr]);
 
   const toggle = k => setVis(v => ({ ...v, [k]: !v[k] }));
 
-  const dayData = isToday ? dayFor(today, todayStr) : pastDay;
   const raw = (dayData && dayData.points) || [];
   // The battery series is + = the house is using it, − = charging, as the brand sends it, with no
   // threshold (B1). Gaps stay null.
@@ -718,23 +733,25 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   }, [pts]);
   // today draws its whole 00:00 to 24:00 day from its first moment, empty until the first
   // points arrive: no skeleton, no "collecting" (SOLAR-705 D2)
-  const hasData = real.length > 1 || (isToday && !!dayData && !silent && !loading);
+  const hasData = real.length > 1 || (shownToday && !!dayData && !silent);
 
   // value shown inside each legend pill: the hovered point, else the latest reading. A
   // silent plant's today shows a dash, as Power flow does: its last watts aren't now (SOLAR-893).
-  const cur = (hover != null && pts[hover] && pts[hover].pv != null) ? pts[hover] : (real.length ? real[real.length - 1] : null);
+  // Hidden values keep the exact chip widths, even after a keyboard pick during hover.
+  const chipIndex = heldDay ? heldDay.hover : hover;
+  const cur = chipIndex != null && pts[chipIndex]?.pv != null ? pts[chipIndex] : real[real.length - 1] ?? null;
   const chipVal = (k) => {
-    if (silent && isToday && cur !== pts[hover]) return '—'; // the last reading isn't now; a hovered one is
+    if (silent && shownToday && cur !== pts[chipIndex]) return '—'; // the last reading isn't now; a hovered one is
     // still fetching: keep the value slot so the chips (and the row wrap) hold their size
     // at a typical reading's width, unseen: on a phone the chips wrap by their width (SOLAR-221)
-    if (!cur) return (loading || (isToday && !dayData)) ? <span style={{ visibility: 'hidden' }}>{k === 'soc' ? '00%' : '000 W'}</span> : null;
+    if (!cur) return loading ? <span style={{ visibility: 'hidden' }}>{k === 'soc' ? '00%' : '000 W'}</span> : null;
     if (k === 'soc') return cur.soc != null ? cur.soc + '%' : null;
     const v = cur[k];
     // grid with no sign and no word: too narrow on a phone; the line and Power flow say which way (SOLAR-791)
     return v != null ? fmtPower(k === 'grid' ? Math.abs(v) : v) : null;
   };
 
-  const [lo, hi] = useGlide([scale.lo, scale.hi], plantNow.plant + '|' + date + '|' + (real.length > 0));
+  const [lo, hi] = useGlide([scale.lo, scale.hi], plantNow.plant + '|' + shownDate + '|' + (real.length > 0));
   // the right margin holds the charge axis: "100%" is ~31 px wide, 10 px off the plot (SOLAR-915);
   // the left grows on a phone for a four-character label such as "-0.5" (SOLAR-700)
   const longL = scale.ticks.some(v => String(+(v / 1000).toFixed(1)).length > 3);
@@ -742,7 +759,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   const innerW = Math.max(40, width - m.l - m.r);
   const innerH = height - m.t - m.b;
 
-  const held = isToday ? heldGaps(todayStr) : [];
+  const held = shownToday ? heldGaps(todayStr) : [];
   const heldKey = held.map(h => h.join(':')).join(',');
 
   // SOLAR-1008: memoize static axes, gap shading, and all 5 SVG series paths so mouse/touch
@@ -949,25 +966,25 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   // While an import runs (newest day first, SOLAR-171), an empty day between its floor and the
   // newest day still to come may still come (history.progress, SOLAR-686).
   const sync = plantNow.sync;
-  const pastMsg = sync && sync.fetching && sync.minutesTo && date >= sync.floor && date <= sync.minutesTo
+  const pastMsg = sync && sync.fetching && sync.minutesTo && shownDate >= sync.floor && shownDate <= sync.minutesTo
     ? 'Not fetched yet.'
-    : sync && sync.fetching && date < sync.floor ? 'Older than 60 days, so not available.'
+    : sync && sync.fetching && shownDate < sync.floor ? 'Older than 60 days, so not available.'
     : 'No readings for this day.';
-  const emptyMsg = loading ? 'Loading…'
-    : isToday && silent ? 'No readings today.'
-    : isToday ? emptyText(plantNow.days, 'Loading today’s data…') : pastMsg;
+  const retryDay = () => {
+    setRetry(n => n + 1);
+    window.track('live_day_retry_done');
+  };
+  const emptyMsg = dayData?.failed ? <span>Couldn’t load this day. <button type="button" className="mini-link" onClick={retryDay}>Try again</button></span>
+    : loading ? 'Loading…'
+    : shownToday && silent ? 'No readings today.'
+    : shownToday ? emptyText(plantNow.days, 'Loading today’s data…') : pastMsg;
 
-  // Today: the start of the last 5-minute slot drawn, so the chart says how old its end is; none while
-  // hovering (the tip has its time) or on a past day (SOLAR-979)
-  // hidden, not removed, so the bar keeps its height and the plot doesn't move
-  const lastAt = isToday && hasData && real.length > 0
-    && <span className="hv-lag mono" style={hover != null ? { visibility: 'hidden' } : undefined}>5-min average, {HM(real[real.length - 1].t)}</span>;
   // No count of missing minutes: most are single minutes inside a five-minute bucket the graph
   // cannot show, and a hole long enough to matter already breaks the lines.
   return (
-    <ChartShell today={isToday} bar={<DateBar pick={pick} earliest={earliest} locked={locked}>{lastAt}</DateBar>} plotRef={ref} height={height}
+    <ChartShell today={shownToday} pending={!!heldDay} bar={<DateBar pick={pick} earliest={earliest} locked={locked} />} plotRef={ref} height={height}
       chips={legend.map(([k, l, c]) => ({ key: k, color: c, label: l, value: chipVal(k), active: vis[k], onClick: () => toggle(k) }))}
-      plot={hasData && renderDay()} loading={loading || (isToday && !dayData)} empty={emptyMsg}>
+      plot={hasData && renderDay()} loading={loading} empty={emptyMsg}>
       {tooltip()}
       {rangeSummary()}
     </ChartShell>

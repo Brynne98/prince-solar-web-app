@@ -359,7 +359,11 @@ function mapDay(api) {
 // is asked once per plant and kept for every chart and card that shows it, until its day rows
 // change (rev, the answer's dayRev: a refill or a rebuild) or a Refresh (rk).
 function fetchDay(date, rev, rk) {
-  const ask = () => getJSON('/api/day' + (date ? '?date=' + date : '')).then(mapDay);
+  const ask = () => getJSON('/api/day' + (date ? '?date=' + date : '')).then(api => {
+    // Reject before sharedAsk caches a different day's answer under this date.
+    if (date && api.date && api.date !== date) throw new Error('Wrong day');
+    return mapDay(api);
+  });
   if (!date) return ask();
   // days kept under another rev are not asked for again: a display left open doesn't pile them up
   for (const k in shared) if (k.startsWith('day:') && k.split(':')[2] !== (rev || '')) delete shared[k];

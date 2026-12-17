@@ -1899,6 +1899,9 @@ function App({ links, userId }) {
   const [me, setMe] = useState(null);
   const ds = usePlantStore();
   const { plant: plantId, snap: rawSnap, today, turned, notifs, rk: refreshKey } = ds;
+  // The store keeps today's power across tab switches. Keep its confirmed outage
+  // answer here too, for this signed-in user and plant only.
+  const gridHistory = React.useMemo(() => ({ current: null }), [userId, plantId]);
   // api_me failed: no plant to ask for
   const [meErr, setMeErr] = useState(null);
   // nothing yet after 10 s reads as no connection, not an endless grey bar (SOLAR-874)
@@ -2262,7 +2265,7 @@ function App({ links, userId }) {
       <div className={'page' + (old ? ' old' : '')}>
         {!dataPage && settingsPage}
         {dataPage && !snap && <pages.TabSkeleton tab={tab} plant={plantId} cfg={(me?.plants || []).find(p => p.id === plantId)?.config} />}
-        {Page && <Page snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
+        {Page && <Page key={JSON.stringify([userId, plantId])} gridHistory={gridHistory} snap={snap} today={today} refreshKey={refreshKey} onOpenSettings={openSettings} />}
       </div>
       {setupDialog}
     </Frame>

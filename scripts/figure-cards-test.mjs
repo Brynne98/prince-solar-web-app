@@ -128,8 +128,8 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
   // that add up to less than it). A past day: scripts/figures-across.mjs (its Where it went, the day
   // row, the emails and the export).
   {
-    const render = (fn, props) => {
-      globalThis.reactStub = { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
+    const render = (fn, props, gridView) => {
+      globalThis.reactStub = { useState: (v) => [gridView && v === 'imp' ? gridView : typeof v === 'function' ? v() : v, () => {}], useEffect() {}, useLayoutEffect() {},
         useRef: (v) => ({ current: v }), useMemo: (f) => f(), useCallback: (f) => f };
       const out = [];
       const walk = (el) => { if (Array.isArray(el)) el.forEach(walk); else if (el?.props) { out.push(el); walk(el.props.children); } };
@@ -157,19 +157,53 @@ for (const [v, want] of [[0, ['0.0', 'kWh']], [0.04, ['0.0', 'kWh']], [0.05, ['0
       };
       eq('Grid ' + phase + ': help only on the breakdown', [dots('grid-day'), dots('wiw')], [0, 1]);
     }
+    // The same switch drives the tiles and the breakdown, but not the import history.
+    {
+      const split = { grid: [['Home', 2], ['Battery', 1], ['Not measured', 1]],
+        out: [['Solar', 3], ['Battery', 1], ['Not measured', 1]], total: { grid: 4, out: 5 } };
+      const snap = snapOf({ today: { ...today, imp: 4, exp: 5, split } });
+      snap.features.hasBattery = false; // removed since the measured flows
+      const body = render(GridTab, { snap, today: { date: '2026-12-03', points: [{ grid: 0 }] }, refreshKey: 0 })[0];
+      for (const [card, label] of [['grid', 'Home'], ['out', 'Solar']]) {
+        const saved = split[card];
+        split[card] = [[label, split.total[card]]];
+        const views = ['imp', 'exp'].map(view => render(body.type, body.props, view).find(e => e.props.parts).props);
+        eq('Battery absent from ' + card + ' only keeps equal space without a zero row',
+          views.map(p => [p.slots, p.parts.some(([name]) => name === 'Battery')]), [[3, card !== 'grid'], [3, card !== 'out']]);
+        split[card] = saved;
+      }
+      for (const [view, word, card] of [['imp', 'Imported', 'grid'], ['exp', 'Exported', 'out']]) {
+        const drawGrid = () => render(body.type, body.props, view);
+        const pie = () => drawGrid().find(e => e.props.word === word && e.props.parts)?.props;
+        const { whole, parts, slots } = pie();
+        eq(word + ' includes past battery and all sources or destinations', [whole[0], parts.map(r => r.slice(0, 2)), slots],
+          [split.total[card], split[card], 3]);
+        eq(word + ' parts match total', parts.reduce((n, row) => n + row[1], 0), whole[0]);
+        eq(word + ' leaves import history alone', drawGrid().find(e => e.props.field === 'imp')?.props.word, 'Imported');
+        split[card] = [[split[card][0][0], 0], ['Battery', 0]];
+        split.total[card] = 0;
+        eq(word + ' known zero without battery', [pie().parts.length, pie().empty], [1, 'Nothing ' + word.toLowerCase() + ' yet today.']);
+        delete split.total[card];
+        const note = () => drawGrid().find(e => e.props.className === 'solar-note')?.props.children;
+        eq(word + ' missing total with measured zero watts', [!!pie(), note()], [false, 'Breakdown unavailable.']);
+        body.props.today.points[0].grid = null;
+        eq(word + ' missing total without measurements', note(), 'No grid readings for this day.');
+        body.props.today.points[0].grid = 0;
+      }
+    }
     // A missing day and the placeholder before today's first reading are not measured zeroes.
     const daily = (date, v, measured) => [date, v, v, v, ...Array(10).fill(0), measured];
-    s.state.figures.days = [daily('2026-11-28', 0, 1), daily('2026-11-29', null, 1),
-      daily('2026-11-30', 0, undefined), daily('2026-12-01', 0.01, 1), daily('2026-12-02', 5, 0), daily('2026-12-03', 0, 0)];
+    s.state.figures.days = [daily('2026-11-27', 0, 1), daily('2026-11-28', null, 1),
+      daily('2026-11-29', 0, undefined), daily('2026-11-30', 0.01, 1), daily('2026-12-01', 0.2, 1), daily('2026-12-02', 10, 0), daily('2026-12-03', 0, 0)];
     for (const T of [SolarTab, HomeTab, GridTab]) {
       const panel = tab(T).find(e => e.props.daily);
       const bars = panel.type(panel.props);
       const { rows, field, color } = bars.props;
-      eq(field + ': measured, missing, legacy, small, counter-only, waiting', rows.map(r => r[field]), [0, null, null, 0.01, 5, null]);
+      eq(field + ': measured, missing, legacy, small, counter-only, waiting', rows.map(r => r[field]), [0, null, null, 0.01, 0.2, 10, null]);
       const rects = render(bars.type, bars.props).filter(e => e.type === 'rect').map(e => e.props);
-      const [zero, small, counter] = rects;
-      eq(field + ': only measured zero gets a slim baseline mark', [rects.length, zero?.height, zero?.fill], [3, 2, color]);
-      eq(field + ': small positives keep their scale', small?.height > 0 && Math.abs(small.height * 500 - counter?.height) < 1e-8, true);
+      const [zero, tiny, small, counter] = rects;
+      eq(field + ': only measured zero gets a slim baseline mark', [rects.length, zero?.height, zero?.fill], [4, 1, color]);
+      eq(field + ': 0.2 kWh clears the zero mark and stays below 10 kWh', tiny.height > zero.height + 1 && small?.height >= tiny.height && small.height < counter?.height, true);
       const selected = render(bars.type, { ...bars.props, selected: rows[0].date }).find(e => e.type === 'rect');
       eq(field + ': picking the measured zero keeps its outline', selected?.props.stroke, 'var(--text)');
     }

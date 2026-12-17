@@ -571,7 +571,8 @@ const WIW_INFO = {
   // the inverters' own use is the gap to the Home, Solar and battery figures (SOLAR-675)
   solar: 'Solar goes to the house first, then the battery, then the grid. The inverters use some energy themselves, so this can differ from Home and the battery figures.',
   home: 'The house uses solar first, then the battery, then the grid. The inverters use some energy themselves, so this can differ from Solar and the battery figures.',
-  grid: 'Imported power goes to the house first, then the battery. Power sent out came from solar first, then the battery. Worked out from the readings, so it can come in a little under Today.',
+  grid: 'Imported power goes to the house first, then the battery. Worked out from the readings, so it can come in a little under Today.',
+  out: 'Exported power comes from solar first, then the battery. Not measured is the part the readings can’t account for.',
 };
 // A part of a page whose answer failed, with a way to ask again
 function LoadFailed({ onRetry }) {
@@ -705,10 +706,10 @@ function DayLineChart({ points, field, color, label, pct, reserve, empty, sums, 
     const t0 = 0, t1 = 1440;
     const x = i => m.l + ((points[i].t - t0) / Math.max(5, t1 - t0)) * innerW;
     const y = val => m.t + innerH - ((val - lo) / (hi - lo)) * innerH;
-    // a missing bucket breaks the line; so does a grid-off one: the red band says it, not a 0 W line (SOLAR-421)
+    // The outage band describes supply. Draw measured power through it, including zero.
     const off = i => (outages || []).some(([a, b]) => { const s = Math.round(points[i].t / 5); return s >= a && s <= b; });
     const gaps = gapRuns(i0, i1, i => v(i) == null && !off(i));
-    const yAt = i => v(i) == null || off(i) ? null : y(v(i));
+    const yAt = i => v(i) == null ? null : y(v(i));
     const line = seriesPath(i0, i1, x, yAt);
     const area = seriesArea(i0, i1, x, yAt, y(0));
     const step = mobile ? 360 : 180;
@@ -870,7 +871,8 @@ function DaysBars({ rows, field, color, rgb, word, label, today, best, selected,
           if (r[field] == null) return null;
           const isToday = r.date === today, cx = m.l + slot * i + slot / 2;
           const zero = r[field] === 0;
-          const top = zero ? y(0) - 2 : Math.max(m.t, y(isToday ? todayVal : r[field]));
+          // Even an outlined zero must be thinner than the smallest positive bar.
+          const top = zero ? y(0) - 1 : Math.max(m.t, Math.min(y(0) - 4, y(isToday ? todayVal : r[field])));
           return (
             <rect key={r.date} x={cx - bw / 2} y={top} width={bw} height={Math.max(0, y(0) - top)} rx={Math.min(2, bw / 2)}
               fill={zero || r.date === best ? color : isToday ? fill(0.16) : hover === i ? fill('var(--bar-hover-a)') : fill('var(--bar-a)')}
@@ -940,11 +942,11 @@ const SPLIT_COLOR = { Home: CC.load, Solar: CC.pv, Battery: CC.batt, Grid: CC.gr
 // The card's usual rows always show, 0.0 on a day with none of it, so the card keeps its height
 // across midnight and from day to day (SOLAR-844); the server's other rows (Not measured, an
 // export) follow. Battery and Grid only where the plant has them (feat: snap.features).
-const USUAL_ROWS = { solar: ['Home', 'Battery'], home: ['Solar', 'Battery', 'Grid'], grid: ['Home', 'Battery'] };
+const USUAL_ROWS = { solar: ['Home', 'Battery'], home: ['Solar', 'Battery', 'Grid'], grid: ['Home', 'Battery'], out: ['Solar', 'Battery'] };
 const hasRow = feat => n => !(n === 'Battery' && feat?.hasBattery === false) && !(n === 'Grid' && feat?.hasGrid === false);
 // Every row the server can send a card (day_shares: Solar's export to Grid, and Not measured on
 // each), so the card holds room for them on days without (SOLAR-928).
-const ALL_ROWS = { solar: ['Home', 'Battery', 'Grid'], home: ['Solar', 'Battery', 'Grid'], grid: ['Home', 'Battery'] };
+const ALL_ROWS = { solar: ['Home', 'Battery', 'Grid'], home: ['Solar', 'Battery', 'Grid'], grid: ['Home', 'Battery'], out: ['Solar', 'Battery'] };
 const splitSlots = (card, feat) => ALL_ROWS[card].filter(hasRow(feat)).length + 1;
 const splitRows = (split, card, feat) => {
   const got = split?.[card] || [];
@@ -952,7 +954,6 @@ const splitRows = (split, card, feat) => {
   return [...usual.map(n => got.find(r => r[0] === n) || [n, 0]), ...got.filter(r => !USUAL_ROWS[card].includes(r[0]))]
     .map(([name, kwh]) => [name, kwh, SPLIT_COLOR[name]]);
 };
-const NOT_MEASURED = 'Not measured';
 
 // Scroll a tab's day card into view after a bar picked its day.
 function scrollToDay(id) {
@@ -1008,10 +1009,8 @@ function EnergySkeleton({ tab, shape = shapeOf(null) }) {
       <div className="solar-row">
         <Card className="wiw">
           <SectionTitle right={<InfoDot text={WIW_INFO[tab]} />}>{titled(tab === 'home' ? 'WHERE IT CAME FROM' : 'WHERE IT WENT', 'today')}</SectionTitle>
-          {/* Grid's "Sent out" line keeps its room, as the loaded card does (SOLAR-928) */}
           <div className="wiw-body">
             <WiwBodySkeleton slots={splitSlots(tab, feat)} />
-            {grid && <p className="wiw-out" aria-hidden="true" style={{ visibility: 'hidden' }}>{NBSP}</p>}
           </div>
         </Card>
         <Card className="days-card">
@@ -1226,7 +1225,7 @@ function GridTab(props) {
   return (props.snap.features || {}).hasGrid === false ? <GridOff snap={props.snap} /> : <GridBody {...props} />;
 }
 
-function GridBody({ snap, today, refreshKey, onOpenSettings }) {
+function GridBody({ snap, today, refreshKey, gridHistory, onOpenSettings }) {
   const a = snap.aggregate;
   const pf = periodFigs(snap);
   const cfg = snap.config || {};
@@ -1263,15 +1262,20 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   const peak = importPeak(day);
   // grid-down runs for the day: the server's minutes (api_grid_today, SOLAR-705 G2), as
   // Equipment's Grid tile and supply chart shade them
-  const [gridGot, setGridDay] = React.useState(null);
+  // On tab return use only a confirmed answer for this plant day. Refresh as usual.
+  const [gridGot, setGridDay] = React.useState(() => gridHistory?.current?.day === plantToday ? gridHistory.current : null);
   const gridDay = gridGot && gridGot.day === pick.date ? gridGot : null;
   React.useEffect(() => {
     let alive = true;
     // the day's last answer stays drawn until the new one is in, and stays if the ask fails (SOLAR-770)
-    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => { if (alive) setGridDay(r); })
+    fetchGridToday(refreshKey, pick.isToday ? null : pick.date).then(r => {
+      if (!alive || r.day !== pick.date) return;
+      if (pick.isToday && gridHistory) gridHistory.current = r;
+      setGridDay(r);
+    })
       .catch(() => { if (alive) setGridDay(g => g && g.day === pick.date ? g : { buckets: [], offRuns: [], day: pick.date }); });
     return () => { alive = false; };
-  }, [pick.date, pick.isToday, refreshKey, plantNow.gridKey]);
+  }, [pick.date, pick.isToday, refreshKey, plantNow.gridKey, gridHistory]);
   // the band is the server's minutes only: unknown minutes are never drawn off (G2)
   const gb = gridDay && gridDay.buckets;
   // drawn once the answer is in, so a reload never shows part of the band first
@@ -1280,22 +1284,28 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   // the label counts minutes, as the notices do; the band keeps 5-minute steps (SOLAR-430)
   const outageMin = offPending ? 0 : gridOffMinutes(gridDay) || 0;
   // The chart on screen with its own band. While a newly picked day and its grid-off answers
-  // load, the last whole day stays, faded as Solar's does, so no 0 W line shows where its
-  // band was (SOLAR-432). A refresh of the same day doesn't fade.
+  // load, the last whole day stays faded with its band. A refresh of the same day doesn't fade.
   const shownChart = React.useRef(null);
   const newDay = !!day && pick.isToday && !points.length; // nothing read yet: no band to wait for (SOLAR-769)
   if (day && !dim['aria-busy'] && (!offPending || newDay)) shownChart.current = { date: pick.date, word: dayWord, points: noReadings ? [] : points, outages: newDay ? [] : outages, noReadings, blank: newDay && !noReadings };
   const chart = shownChart.current;
   const chartFaded = chart && chart.date !== pick.date;
-  // where the day's imports went: the same flows Solar and Home show (SOLAR-332)
+  // The switch changes the tiles and breakdown. The peak and daily bars remain imports.
   const daily = useFigDays(pf);
-  const shownTotal = split?.total.grid ?? 0;
-  const dests = splitRows(split, 'grid', snap.features);
-  // What was sent out, and from where (SOLAR-629): the same flows Solar's card shows, the
-  // battery's measured too, and Not measured for the rest. The total is Live's Exported.
-  const sentOut = split?.total.out ?? 0;
-  const outOf = (name) => ((split?.out || []).find(d => d[0] === name) || [])[1] || 0;
-  const battOut = outOf('Battery'), otherOut = outOf(NOT_MEASURED);
+  const exporting = shown === 'exp';
+  const card = exporting ? 'out' : 'grid';
+  const total = split?.total?.[card];
+  // A battery removed since this day can still have received imports or supplied exports.
+  const batteryFlow = key => split?.[key]?.some(([name, kwh]) => name === 'Battery' && kwh > 0);
+  const withBattery = { ...snap.features, hasBattery: true };
+  const breakdownFeatures = batteryFlow(card) ? withBattery : snap.features;
+  // Reserve the same space on both sides without adding a zero row on the other side.
+  const slots = splitSlots(card, batteryFlow('grid') || batteryFlow('out') ? withBattery : snap.features);
+  const verb = exporting ? 'exported' : 'imported';
+  const hasGridReadings = points.some(p => p.grid != null);
+  const unavailable = hasGridReadings ? 'Breakdown unavailable.' : noReadings || 'No grid readings for this day.';
+  const empty = noReadings || (view.isToday ? 'Nothing ' + verb + ' yet today.'
+    : !hasGridReadings ? 'No grid readings for this day.' : 'Nothing ' + verb + ' on this day.');
 
   // ---- last 30 days ----
   const bars = daily || []; // today's bar is the server's, sent with today's figures (SOLAR-799)
@@ -1305,7 +1315,7 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
   return (
     <div className="stack solar-tab">
       <TileSwitchRow>
-        <Segmented size="sm" label="Show on the tiles" options={GRID_VIEWS}
+        <Segmented size="sm" label="Show on the tiles and breakdown" options={GRID_VIEWS}
           value={shown} onChange={v => { if (v === shown) return; setTileView(v); window.track('grid_view_done', { view: v === 'exp' ? 'exported' : 'imported' }); }} />
       </TileSwitchRow>
       <div className="solar-stats">
@@ -1319,29 +1329,31 @@ function GridBody({ snap, today, refreshKey, onOpenSettings }) {
 
       <Card id="grid-day" className="grid-day">
         {/* the right line is always there (blank when there's no peak) so the date bar under it never shifts on a phone */}
-        <SectionTitle right={day && !noReadings && peak && shownTotal >= 0.05 && chart && !chartFaded ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
+        <SectionTitle right={day && !noReadings && peak && split?.total?.grid >= 0.05 && chart && !chartFaded ? <>Peak <b>{fmtPower(peak.grid)}</b> at <b>{HM(peak.t)}</b></> : NBSP}>
           {titled('GRID', chart ? chart.word : dayWord)}
         </SectionTitle>
         <DateBar pick={dayBarPick(pick, 'grid-day')} earliest={earliest}>
           <OutagePill mins={outageMin} what="Grid" />
         </DateBar>
-        {/* waits for the grid-off answers too, so no 0 W line shows where the band will be */}
+        {/* wait for the grid-off answer so the line and the band appear together */}
         {!chart ? <PlotSkeleton heights={[220, 300]} />
-          : <div aria-busy={chartFaded || undefined} data-today={dim['data-today']} style={{ ...dim.style, opacity: chartFaded ? 0.45 : 1 }}>
+          : <div inert={chartFaded ? '' : undefined} aria-busy={chartFaded || undefined} data-today={dim['data-today']} style={{ ...dim.style, opacity: chartFaded ? 0.45 : 1 }}>
               <DayLineChart key={chart.date} points={chart.points} field="grid" color={CC.grid} label="Grid" day={chart.date}
                 sums={['Imported', 'Exported']} importScale outages={chart.outages} blank={chart.blank} empty={chart.noReadings || 'No grid readings for this day.'} /></div>}
       </Card>
 
       <div className="solar-row">
         <Card className="wiw" {...mark}>
-          <SectionTitle right={<InfoDot text={WIW_INFO.grid} />}>{titled('WHERE IT WENT', dayWord)}</SectionTitle>
+          <SectionTitle right={<InfoDot text={WIW_INFO[card]} />}>
+            <span className="grid-breakdown-title" data-room={'WHERE IT CAME FROM · ' + dayWord}>
+              <span>{titled(exporting ? 'WHERE IT CAME FROM' : 'WHERE IT WENT', dayWord)}</span>
+            </span>
+          </SectionTitle>
           <div className="wiw-body" style={fade}>
-            {!day ? <WiwBodySkeleton slots={splitSlots('grid', snap.features)} />
-              : <SharePie parts={dests} slots={splitSlots('grid', snap.features)} word="Imported" whole={[shownTotal, CC.grid]} empty={(day.failed || shownTotal < 0.05) && (noReadings || (view.isToday ? 'Nothing imported yet today.' : !points.some(p => p.grid != null) ? 'No grid readings for this day.' : 'Nothing imported on this day.'))} />}
-            {/* a plant with a grid keeps this line's room on days with nothing sent out, so the card
-                doesn't change height from day to day (SOLAR-928) */}
-            {(day && !day.failed && sentOut >= 0.05) ? <p className="wiw-out">Sent out <b>{fmtKwh(sentOut)}</b>: <b style={{ color: CC.pv }}>{fmtKwh(outOf('Solar'))}</b> from solar{battOut >= 0.05 && <>, <b style={{ color: CC.batt }}>{fmtKwh(battOut)}</b> from the battery</>}{otherOut >= 0.05 && <>, <b>{fmtKwh(otherOut)}</b> not measured</>}.</p>
-              : snap.features?.hasGrid !== false && <p className="wiw-out" aria-hidden="true" style={{ visibility: 'hidden' }}>{NBSP}</p>}
+            {!day ? <WiwBodySkeleton slots={slots} />
+              : total == null ? <div className="solar-note">{unavailable}</div>
+              : <SharePie parts={splitRows(split, card, breakdownFeatures)} slots={slots}
+                  word={exporting ? 'Exported' : 'Imported'} whole={[total, CC.grid]} empty={total < 0.05 && empty} />}
           </div>
         </Card>
         <Card className="days-card">
