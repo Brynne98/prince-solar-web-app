@@ -647,8 +647,19 @@
   @media (max-width: 620px) { .narr-hold { height: 41.5px; } .narr-hold .narr-2 { display: block; } }
   /* legend to plot gets the same gap as date bar to legend */
   .hv-root .legend-row { margin-bottom: var(--sp-md); }
-  /* Keep chip widths while the picker names a different day from the held plot. */
-  .hv-content[inert] .legend-val { visibility: hidden; }
+  /* Only the dash is readable. The hidden sample holds the value's exact width. */
+  .live-grid .legend-chip { transition-property: color, background-color, border-color; }
+  .live-dash { display: inline-grid; justify-items: center; }
+  .live-dash[data-room]::before, .live-dash > span { grid-area: 1 / 1; }
+  .live-dash[data-room]::before { content: attr(data-room); visibility: hidden; }
+  @media (max-width: 600px) {
+    .live-grid .legend-chip:has(.live-dash:not([data-room])) { padding-block: var(--sp-2xs); }
+  }
+  @media (width > 600px) {
+    /* A chip with no prior value has no value slot. Fit the dash in its existing padding. */
+    .legend-chip:has(.live-dash:not([data-room])) { padding-inline: var(--sp-2xs); gap: var(--sp-2xs); }
+    .legend-val:has(.live-dash:not([data-room])) { width: var(--sp-md); margin: 0; padding: 0; border: 0; }
+  }
   .grow { flex: 1; } .stack { display: flex; flex-direction: column; gap: var(--sp-xl); }
   .section-title { display: flex; align-items: center; justify-content: space-between;
     font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.16em; color: var(--muted); text-transform: uppercase; margin-bottom: var(--sp-lg); }

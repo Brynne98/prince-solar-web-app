@@ -742,13 +742,19 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   const cur = chipIndex != null && pts[chipIndex]?.pv != null ? pts[chipIndex] : real[real.length - 1] ?? null;
   const chipVal = (k) => {
     if (silent && shownToday && cur !== pts[chipIndex]) return '—'; // the last reading isn't now; a hovered one is
-    // still fetching: keep the value slot so the chips (and the row wrap) hold their size
-    // at a typical reading's width, unseen: on a phone the chips wrap by their width (SOLAR-221)
-    if (!cur) return loading ? <span style={{ visibility: 'hidden' }}>{k === 'soc' ? '00%' : '000 W'}</span> : null;
+    if (!cur) return null;
     if (k === 'soc') return cur.soc != null ? cur.soc + '%' : null;
     const v = cur[k];
     // grid with no sign and no word: too narrow on a phone; the line and Power flow say which way (SOLAR-791)
     return v != null ? fmtPower(k === 'grid' ? Math.abs(v) : v) : null;
+  };
+
+  const legendValue = k => {
+    const value = chipVal(k);
+    if (answer || value === '—') return value;
+    // Size the dash from the held reading or the original first-load placeholder.
+    const room = heldDay ? value : k === 'soc' ? '00%' : '000 W';
+    return <span className="live-dash" data-room={room}><span>—</span></span>;
   };
 
   const [lo, hi] = useGlide([scale.lo, scale.hi], plantNow.plant + '|' + shownDate + '|' + (real.length > 0));
@@ -983,7 +989,7 @@ function HistoryView({ today, refreshKey, rev, locked, silent, hasBatt = true, h
   // cannot show, and a hole long enough to matter already breaks the lines.
   return (
     <ChartShell today={shownToday} pending={!!heldDay} bar={<DateBar pick={pick} earliest={earliest} locked={locked} />} plotRef={ref} height={height}
-      chips={legend.map(([k, l, c]) => ({ key: k, color: c, label: l, value: chipVal(k), active: vis[k], onClick: () => toggle(k) }))}
+      chips={legend.map(([k, l, c]) => ({ key: k, color: c, label: l, value: legendValue(k), active: vis[k], onClick: () => toggle(k) }))}
       plot={hasData && renderDay()} loading={loading} empty={emptyMsg}>
       {tooltip()}
       {rangeSummary()}
