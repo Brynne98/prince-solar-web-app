@@ -867,7 +867,10 @@ function HeadStrip({ userId, tab, snap, plantId, view, ask, ownCut, onDone, onRe
   const cutAt = cutLast && readAgo(cutLast.getTime()) !== '—' ? readAgo(cutLast.getTime()) : null;
   const asking = ask && gone !== scope && question;
   const kind = fault || asking || (g.gridOff && 'gridOff');
-  if (!kind || (mobileLive && hidden(kind))) return null;
+  // Only actionable questions bypass saved dismissals, including after a role change.
+  const decision = !view && (kind === 'askOff' || kind === 'askBack');
+  const closable = mobileLive && !decision;
+  if (!kind || (closable && hidden(kind))) return null;
   const s = st.reason === 'login_refused'
     ? { tone: 'bad', icon: 'alert', title: `${brand} disconnected` + (cutAt ? (/^\d\d:\d\d$/.test(cutAt) ? ' at ' : cutAt.startsWith('yesterday') ? ' ' : ' on ') + cutAt : ''),
         // SOLAR-925: Reconnect only for an own login Settings can reconnect; a shared plant comes through
@@ -889,7 +892,7 @@ function HeadStrip({ userId, tab, snap, plantId, view, ask, ownCut, onDone, onRe
   return (
     <div className={'notice-cards strip' + (tab === 'live' ? ' live-notices' : '')}>
       <NoticeCard tone={s.tone} icon={s.icon} title={s.title} body={s.body} acts={view ? [] : s.acts}
-        onClose={mobileLive ? () => dismiss(kind) : undefined} />
+        onClose={closable ? () => dismiss(kind) : undefined} />
     </div>
   );
 }
