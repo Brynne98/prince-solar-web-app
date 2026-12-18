@@ -59,10 +59,10 @@ import { type Change, changeWords, energyParts, moneyText, pctParts } from "./fi
 // class each coloured element carries (SOLAR-961).
 const C = {
   solar: "#137a3a",
-  home: "#b94a3c",
-  grid: "#9a6404",
-  cyan: "#0e7490",
-  batt: "#7c3aed",
+  home: "#b44334",
+  grid: "#985e00",
+  cyan: "#00798e",
+  batt: "#7654be",
   ok: "#477310",
   warn: "#b4470e",
   bad: "#b91c1c",
@@ -156,7 +156,7 @@ function drawBars(b: Bars): string {
     `<td width="${w}%"${b.titles ? ` title="${esc(b.titles[i])}"` : ""} style="padding:0 ${pad}px;${style}">${inner}</td>`;
   const bar = (n: number | null, i: number) => n == null
     ? `<div class="bz" style="height:2px;line-height:2px;font-size:1px;background:rgba(15,23,42,.09)">&nbsp;</div>`
-    : `<div class="${i === best ? "bs" : "br"}" style="height:${Math.max(3, Math.round((n / max) * H))}px;line-height:1px;font-size:1px;background:${i === best ? "#158f42" : "#848e9c"};border-radius:3px 3px 0 0">&nbsp;</div>`;
+    : `<div class="${i === best ? "bs" : "br"}" style="height:${Math.max(3, Math.round((n / max) * H))}px;line-height:1px;font-size:1px;background:${i === best ? "#1f823a" : "#848e9c"};border-radius:3px 3px 0 0">&nbsp;</div>`;
   // The best value, with its unit, is wider than a bar, so its cell spans R bars on each
   // side and centres over its own bar. R is enough bars to hold the ~70px label on a
   // ~290px phone chart. Near either end there aren't R bars to that side, so the label
