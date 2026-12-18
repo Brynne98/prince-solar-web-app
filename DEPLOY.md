@@ -19,6 +19,13 @@ takes one commit through five stages and stops at the first failure:
 5. **IndexNow** (SOLAR-860): the sitemap's URLs are POSTed to `api.indexnow.org` (`scripts/indexnow.mjs`;
    the key is public, in `public/<key>.txt`). One log line; a failure warns and never stops the release.
 
+For an approved standalone database change, first run
+`supabase db push --remote=<ref> --skip-vault --dry-run` and verify the single expected file.
+Then run `npm run release -- --database-only <migration.sql>` using its exact filename.
+The normal branch, GitHub, Vault presence and schema checks apply. This mode stops if
+the pending list differs or the billing handler must ship first. It skips Vault writes,
+Edge Functions, Pages and IndexNow, then verifies the functions and migration ledger.
+
 Backend before frontend: new UI must never call an RPC that isn't there yet. Migrations and
 functions stay backward-compatible with the frontend still live.
 

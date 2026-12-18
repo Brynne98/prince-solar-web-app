@@ -50,13 +50,15 @@ POST /rest/v1/rpc/<name>
   {"p_days": 14}
 ```
 
-EXECUTE is granted to `authenticated` only, so a signed-in session is required —
+Except for the public version probe, EXECUTE is granted to `authenticated` only, so a signed-in session is required —
 the publishable key alone gets `42501 permission denied`. The JSON shapes are
 unchanged from the original Express routes, which is why `public/data.jsx` only
 needed its transport swapped.
 
 | RPC | Params | Returns |
 |-----|--------|---------|
+| `api_meta` | — | Public version gate {api:1,min_app:"0.1.0",native_startup:1}. Compare numeric components. An unavailable probe is not proof of a mandatory update. |
+| `api_native_startup` | — | Authenticated POST only when `api_meta.native_startup === 1`. Returns unchanged `profile` (api_me), `account` (api_account_state), `states` (api_plant_states), `selected` (ID or null), `overview` (api_overview for the readable selection) and `today` (its local YYYY-MM-DD). Both latter fields are null without a readable selection. Prefer active owned lastPlant, first active owned, first owned, then first view confirmed by both lists. Ignore conflicting ownership. No graph. Errors confer no access. |
 | `api_overview` | — | The plant's answer (`plants.now`: state words, live watts and charge in `state.live`, today's figures), config, History's progress. No per-inverter rows since SOLAR-716 |
 | `api_equipment` | — | Equipment's list `{ inverters, battery }`: each inverter's newest row with its strings (SOLAR-716); battery modules, packs, Ah, the hottest pack, a sensor not reading (SOLAR-802) |
 | `api_inverters` | — | api_equipment's inverters, for an app opened before SOLAR-802 |

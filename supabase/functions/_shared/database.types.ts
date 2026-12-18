@@ -340,6 +340,12 @@ export type Database = {
 "api_me":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"api_meta":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"api_native_startup":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "api_notices_read":
 { Args: { "p_keys"?: (string)[] }; Returns: undefined
                            },

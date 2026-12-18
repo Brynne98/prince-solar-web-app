@@ -37,7 +37,13 @@ const run = (cmd, args, opts = {}) => {
 };
 function fail(why) { console.error(`\nRELEASE STOPPED: ${why}`); process.exit(1); }
 const stage = (n, what) => console.log(`\n=== ${n}. ${what} ===`);
-const FRONTEND_ONLY = process.argv.includes('--frontend-only');
+const args = process.argv.slice(2);
+const FRONTEND_ONLY = args[0] === '--frontend-only';
+const DATABASE_ONLY = args[0] === '--database-only';
+if (DATABASE_ONLY ? args.length !== 2 || !/^\d{4}_[\w-]+\.sql$/.test(args[1])
+    : args.length !== (FRONTEND_ONLY ? 1 : 0)) {
+  fail('expected no arguments, --frontend-only or --database-only <migration.sql>');
+}
 
 // ---- 1. checks ----
 stage(1, 'checks');
@@ -61,12 +67,18 @@ console.log(`commit ${sha.slice(0, 7)}, version ${version}, project ${ref}, ${ru
 // ---- 2. database ----
 stage(2, 'database');
 const query = (sql, ro = false) => out('supabase', ['db', 'query', `--remote=${ref}`, ...(ro ? ['--read-only'] : ['--yes']), '--output-format', 'json', sql]);
-query(`select vault.create_secret('https://${ref}.functions.supabase.co', 'functions_url')
+if (DATABASE_ONLY) {
+  const check = JSON.parse(query("select exists (select 1 from vault.secrets where name = 'functions_url') as present", true));
+  if (check.rows[0]?.present !== true) fail('missing functions_url secret');
+} else query(`select vault.create_secret('https://${ref}.functions.supabase.co', 'functions_url')
         where not exists (select 1 from vault.secrets where name = 'functions_url')`);
 console.log('functions_url secret: present');
 const applied = new Set(JSON.parse(query('select version from supabase_migrations.schema_migrations', true)).rows.map((r) => r.version));
 const pending = fs.readdirSync(path.join(REPO, 'supabase/migrations')).filter((f) => /^\d{4}_.*\.sql$/.test(f) && !applied.has(f.slice(0, 4)));
 console.log(`pending migrations: ${pending.join(', ') || 'none'}`);
+if (DATABASE_ONLY && (pending.length !== 1 || pending[0] !== args[1] || pending[0] === '0460_billing_follow_up.sql')) {
+  fail('database-only requires exactly the named pending migration and cannot install the billing handler');
+}
 // functions a pending migration writes may differ from their files until it lands
 const changing = new Set(pending.flatMap((f) => [...fs.readFileSync(path.join(REPO, 'supabase/migrations', f), 'utf8')
   .matchAll(/(?:function|procedure)\s+(?:if\s+exists\s+)?"?(\w+)"?\."?(\w+)"?\s*\(/gi)].map((m) => `${m[1].toLowerCase()}/${m[2].toLowerCase()}.sql`)));
@@ -77,6 +89,22 @@ if (pending.length && FRONTEND_ONLY) fail('--frontend-only with pending migratio
 // The normal full deployment and post-deployment checks still run below.
 if (pending.includes('0460_billing_follow_up.sql')) {
   run('supabase', ['functions', 'deploy', 'billing', `--remote=${ref}`, '--use-api', '--yes']);
+}
+if (DATABASE_ONLY) {
+  // No Vault updates, Edge Function deployments, website uploads or IndexNow.
+  const push = ['db', 'push', `--remote=${ref}`, '--skip-vault'];
+  // The CLI also sees timestamped files outside the four-digit ledger check.
+  const plan = JSON.parse(out('supabase', [...push, '--dry-run', '--output-format', 'json']));
+  if (plan.dryRun !== true || plan.target?.project_ref !== ref ||
+      !Array.isArray(plan.migrations) || plan.migrations.length !== 1 || plan.migrations[0] !== args[1] ||
+      plan.seeds?.length !== 0 || plan.roles?.length !== 0) fail('unexpected database-only CLI plan');
+  run('supabase', [...push, '--yes']);
+  run('node', ['scripts/db-files.mjs', '--live'], { env: { ...process.env, SUPABASE_PROJECT_REF: ref } });
+  const versionId = args[1].slice(0, 4);
+  if (!JSON.parse(query(`select version from supabase_migrations.schema_migrations where version = '${versionId}'`, true)).rows.length)
+    fail('migration missing from live ledger');
+  console.log(`RELEASED ${args[1]} (${sha.slice(0, 7)}), database only`);
+  process.exit(0);
 }
 if (pending.length) run('supabase', ['db', 'push', `--remote=${ref}`, '--yes']);
 
