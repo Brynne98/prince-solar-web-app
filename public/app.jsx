@@ -1141,7 +1141,6 @@ const STEP_SUMS = {
 };
 // typed as text, so a comma keyboard's 5,12 reads as 5.12
 const stepNum = (v) => { const x = (v ?? '') === '' ? NaN : Number(String(v).replace(',', '.')); return Number.isFinite(x) ? x : NaN; };
-const stepFix = (x) => String(+x.toFixed(2));
 const wholeNum = (x, lo, hi) => Number.isInteger(stepNum(x)) && stepNum(x) >= lo && stepNum(x) <= hi;
 // A plant's saved settings as the boxes show them, by step id.
 const cfgFields = (c) => {
@@ -1155,7 +1154,7 @@ const sumPatch = (kind, typed) => {
   const s = STEP_SUMS[kind], v = stepNum(typed);
   return { [s.total]: typed === '' ? null : kind === 'size' ? +v.toFixed(3) : v, [s.list]: null };
 };
-export { stepNum, stepFix, STEP_SUMS, wholeNum, cfgFields, sumPatch };
+export { stepNum, STEP_SUMS, wholeNum, cfgFields, sumPatch };
 
 // The large field the steps use: a unit before or after, a numeric keyboard, typed as text.
 function StepField({ id, value, onChange, label, pre, unit, inputMode, ph, invalid, describedBy }) {
@@ -1202,7 +1201,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
     <form className="fs-form" onSubmit={save} ref={box}>
       {(id === 'rate' || id === 'export') && <StepField value={v} onChange={setV} label={STEPS[id].title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS[id].ph} />}
       {tap && <Segmented block label={STEPS[id].title} value={v}
-        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : id === 'battery' ? { has_battery: g } : id === 'exports' ? { show_export: g }
+        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : id === 'battery' ? { has_battery: g, ...(!g && cfg.battery_alert_pct != null ? { battery_alert_pct: null } : {}) } : id === 'exports' ? { show_export: g }
           // panels: No saves none (0); Yes saves nothing until the size, or clears a saved none
           : g ? (cfg.system_kwp === 0 ? { system_kwp: null } : {}) : { system_kwp: 0, panel_groups: null }, g); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
