@@ -9,7 +9,8 @@ AS $function$
            case when c.has_battery is distinct from false and not coalesce(c.battery_kwh > 0, false) then 'size' end,
            case when c.has_battery is distinct from false and not coalesce(c.battery_reserve_confirmed, false)
                  and coalesce(c.battery_reserve_pct, 20) = 20 then 'reserve' end,
-           case when not coalesce(c.system_kwp > 0, false) then 'panels' end], null)
+           -- 0: the owner has no panels (SOLAR-1057)
+           case when c.system_kwp is null then 'panels' end], null)
     from (select 1) one
     left join plants.settings c on c.plant_id = p_plant
 $function$;
