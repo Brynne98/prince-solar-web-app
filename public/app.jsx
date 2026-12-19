@@ -1578,6 +1578,8 @@ function BootShell() {
       head={<><PlantMenu fallback={slow ? lastPlantName() : <SkelLine w={140} h={16} />} /><HeaderStatus idleWord="Connecting" err={slow} /><NotifBell disabled /></>}>
       {/* TabSkeleton is in tabs.js, which loads after sign-in (SOLAR-143) */}
       {!isSettings(tab) && tab !== 'system' && pages.TabSkeleton && <pages.TabSkeleton tab={tab} plant={Number(new URL(location.href).searchParams.get('plant')) || lastPlant().i} />}
+      {/* Plant settings: its cards with a shimmer in each box, the same as App draws until the plant list lands */}
+      {tab === 'system' && pages.PlantSettings && <div className="page"><pages.PlantSettings me={null} /></div>}
     </Frame>
   );
 }
