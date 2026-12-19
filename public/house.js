@@ -4,14 +4,14 @@
 // .house-pic rules in app.css.
 //
 // shown: the battery modules drawn last time. Returns the SVG, and mods for the next shown.
-import { curve, housePicture as draw } from './houseDrawing.ts';
+import { curve, housePicture as draw, viewBox } from './houseDrawing.ts';
 
 export function housePicture(id, v, shown = 1) {
   const pic = draw(id, v, shown);
   const dots = pic.flows.map(f => `<path d="${curve(f.points)}" fill="none" class="flow" stroke="var(--${f.key})" stroke-width="2.2" stroke-dasharray="2 13"/>`).join('');
   const fresh = pic.fresh && `<g class="hp-new">${pic.fresh}</g>`;
   return {
-    svg: `<svg class="house-pic" viewBox="0 0 330 213" aria-hidden="true"><g class="hp-art">${pic.under}${dots}${pic.over}${fresh}${pic.top}</g></svg>`,
+    svg: `<svg class="house-pic" viewBox="${viewBox}" aria-hidden="true"><g class="hp-art">${pic.under}${dots}${pic.over}${fresh}${pic.top}</g></svg>`,
     mods: pic.mods,
   };
 }

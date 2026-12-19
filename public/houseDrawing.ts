@@ -259,6 +259,11 @@ export function track(points: Pt[]): Track {
 }
 export const curve = (points: Pt[]) => `M${xy(points[0])}${points.length === 3 ? 'Q' : 'C'}${points.slice(1).map(xy).join(' ')}`;
 
+// The part of the 330 x 213 drawing shown: the empty band above the sun and below the ground is
+// cut off, so the picture takes less height (Brynne, 19 Dec)
+export const VIEW = { top: 8, high: 202 };
+export const viewBox = `0 ${VIEW.top} 330 ${VIEW.high}`;
+
 // The picture in layers, bottom to top: under (everything up to the wires), the moving dots on
 // each lit wire (flows: its points and colour key), over (what stands in front of the dots),
 // fresh (battery modules added since last time, to drop in) and top (the figures).
