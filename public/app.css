@@ -306,7 +306,7 @@
   .head > .status { grid-row: 2; grid-column: 1; }
   .head .plant-btn { padding-top: var(--sp-3xs); padding-bottom: var(--sp-3xs); }
   .plant { position: relative; min-width: 0; margin-left: calc(-1 * var(--sp-sm)); }
-  .plant-btn { display: flex; align-items: center; gap: var(--sp-sm); max-width: 100%; padding: var(--sp-sm) var(--sp-sm); border: 1px solid transparent; border-radius: var(--r-md);
+  .plant-btn { display: flex; align-items: center; gap: var(--sp-sm); max-width: 100%; padding: var(--sp-sm) var(--sp-md); border: 1px solid transparent; border-radius: var(--r-pill);
     background: none; color: var(--text); font-size: var(--fs-2xl); font-weight: 600; }
   .plant-btn[aria-expanded="true"] { background: var(--panel-2); border-color: var(--line-2); }
   .plant-btn .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--muted); }
@@ -584,7 +584,7 @@
     /* header meta stays small so the plant name keeps its room (SOLAR-344) */
     .status { font-size: var(--fs-xs); }
     .plant { margin-left: calc(-1 * var(--sp-sm)); }
-    .plant-btn { font-size: var(--fs-xl); padding: var(--sp-xs) var(--sp-xs) var(--sp-xs) var(--sp-sm); gap: var(--sp-2xs); }
+    .plant-btn { font-size: var(--fs-xl); padding: var(--sp-xs) var(--sp-sm) var(--sp-xs) var(--sp-md); gap: var(--sp-2xs); }
     .plant-menu { min-width: 0; width: calc(100vw - 20px); max-width: 360px;
       max-height: calc(100dvh - var(--stick) - 66px - env(safe-area-inset-bottom, 0px)); }
     /* every header control one 40 px size, the avatar too (SOLAR-872) */
