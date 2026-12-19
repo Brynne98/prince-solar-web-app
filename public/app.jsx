@@ -1243,15 +1243,18 @@ function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft, reuse 
       {/* another of the owner's plants has a rate: one tap takes it; only the rate, battery figures differ per plant (SOLAR-963) */}
       {id === 'rate' && reuse && stepNum(v) !== reuse.rate && <button type="button" className="fs-add" onClick={() => setV(String(reuse.rate))}>
         Use {sym}{reuse.rate.toFixed(2)} from {reuse.name}</button>}
-      {id === 'grid' && <Segmented block label={STEPS.grid.title} value={v} onChange={setV} options={YES_NO} />}
+      {/* grid: the question alone; Yes or No answers it and moves on (SOLAR-1056) */}
+      {id === 'grid' && <Segmented block label={STEPS.grid.title} value={v} disabled={busy} onChange={g => { setV(g); onSave({ has_grid: g }); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} describedBy="setup-hint" />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
-      <p className="setup-hint" id="setup-hint">{STEPS[id].hint || STEPS[id].how}</p>
-      <div className="fs-actions">
+      {id !== 'grid' && <p className="setup-hint" id="setup-hint">{STEPS[id].hint || STEPS[id].how}</p>}
+      {(id !== 'grid' || onBack) && <div className="fs-actions">
         {onBack && <button type="button" className="ghost-btn" onClick={onBack} disabled={busy}>Back</button>}
-        <button type="button" className="ghost-btn setup-skip" onClick={onSkip} disabled={busy}>Skip</button>
-        <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>{last ? 'Finish' : 'Next'}</BusyButton>
-      </div>
+        {id !== 'grid' && <>
+          <button type="button" className="ghost-btn setup-skip" onClick={onSkip} disabled={busy}>Skip</button>
+          <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>{last ? 'Finish' : 'Next'}</BusyButton>
+        </>}
+      </div>}
     </form>
   );
 }
@@ -1344,7 +1347,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
             <div className="setup-seg" aria-hidden="true">{ids.map((x, k) => <i key={x} className={k <= ids.indexOf(cur) ? 'on' : null} />)}</div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
-            <p className="setup-why">{STEPS[cur].why}</p>
+            {cur !== 'grid' && <p className="setup-why">{STEPS[cur].why}</p>}
             <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft}
                       onBack={ids.indexOf(cur) > 0 ? () => go(ids[ids.indexOf(cur) - 1]) : null} last={cur === ids[ids.length - 1]} reuse={reuse} />
           </div>
