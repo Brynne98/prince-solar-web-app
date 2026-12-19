@@ -1225,7 +1225,9 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   const [saved] = useState(() => cfgFields(cfg));
   // grid and battery: Yes or No answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
   const tap = id === 'grid' || id === 'battery';
-  const [v, setV] = useState(id === 'grid' ? usesGrid(cfg) : id === 'battery' ? cfg.has_battery !== false : saved[id]);
+  // grid and battery: nothing picked until the owner has answered (Brynne, 19 Dec); the picture keeps what was detected
+  const [v, setV] = useState(id === 'grid' ? (cfg.features_source === 'user' ? usesGrid(cfg) : null)
+    : id === 'battery' ? (cfg.battery_by_owner ? cfg.has_battery !== false : null) : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
   // panels with nothing saved open on By size: the label gives watts per panel, not the total kW
   const [mode, setMode] = useState(list || (id === 'panels' && !saved.panels) ? 'rows' : 'total');
@@ -1234,7 +1236,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   useEffect(() => { box.current?.querySelector('input')?.focus(); }, [mode]);
   const now = sum ? sumOf(id, mode, v, rows) : null;
   const ok = tap ? true : id === 'rate' ? stepNum(v) > 0 : id === 'reserve' ? wholeNum(v, 0, 100) : now.value > 0;
-  const draft = id === 'grid' ? { grid: v } : id === 'battery' ? { battery: v } : id === 'rate' ? { rate: ok ? stepNum(v) : null } : id === 'reserve' ? { reserve: ok ? stepNum(v) : null }
+  const draft = id === 'grid' || id === 'battery' ? (v == null ? {} : { [id]: v }) : id === 'rate' ? { rate: ok ? stepNum(v) : null } : id === 'reserve' ? { reserve: ok ? stepNum(v) : null }
     : id === 'size' ? { size: ok ? now.value : null }
     : { kw: ok ? now.value : null, count: ok && mode === 'rows' ? now.filled.reduce((t, r) => t + stepNum(r.c), 0) : null };
   const drawn = JSON.stringify(draft);
@@ -1284,9 +1286,9 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   // a saved No keeps size and reserve out, even if the reload after it fails
   const battOn = kept.battery ?? c.has_battery !== false;
   const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0 : x === 'size' || x === 'reserve' ? battOn && base.includes(x) : base.includes(x));
-  // forward goes to questions still unanswered; Back still walks every question
+  // the first open question starts the run; Next and Back then walk every question in order (Brynne, 19 Dec)
   const open = ids.filter(x => x === 'rate' ? !(c.tariff_import > 0) : left.includes(x));
-  const cur = after ? (open.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
+  const cur = after ? (ids.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
   const asking = !!STEPS[cur];
   const groups = listOf(c.panel_groups);
   const pic = housePicture(asking ? cur : '', {
