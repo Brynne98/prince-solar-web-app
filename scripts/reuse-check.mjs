@@ -2,7 +2,7 @@
 /**
  * Keeps the app on its own components (see COMPONENTS.md). Run by `npm test`; exit 1 on a finding.
  *
- *  1. Dead CSS: a class in index.html's <style> that no .jsx, .js or .html under public/ uses.
+ *  1. Dead CSS: a class in index.html's <style> that no .jsx, .js, .ts or .html under public/ uses.
  *     Classes the code builds at run time ('status-' + s.status) count as used by their prefix.
  *  2. Rebuilt components: markup or helpers that already exist in the shared set, made again.
  */
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const PUB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const read = (f) => fs.readFileSync(path.join(PUB, f), 'utf8');
-const src = fs.readdirSync(PUB).filter(f => /\.(jsx|js|html)$/.test(f) && f !== 'sw.js');
+const src = fs.readdirSync(PUB).filter(f => /\.(jsx|js|ts|html)$/.test(f) && f !== 'sw.js');
 const jsx = src.filter(f => f.endsWith('.jsx'));
 const problems = [];
 

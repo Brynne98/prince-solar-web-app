@@ -1216,7 +1216,7 @@ export { rowsFrom };
 // takes. A question opened again (Back) starts from what is saved.
 // Battery and panel rows are saved (battery_groups, panel_groups), as Settings saves them.
 // onDraft: what is typed so far, for the picture (house.js); null where nothing usable is.
-function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft, reuse }) {
+function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
   // grid and battery: Yes or No answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
@@ -1246,9 +1246,6 @@ function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft, reuse 
   return (
     <form className="fs-form" onSubmit={save} ref={box}>
       {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} describedBy="setup-hint" />}
-      {/* another of the owner's plants has a rate: one tap takes it; only the rate, battery figures differ per plant (SOLAR-963) */}
-      {id === 'rate' && reuse && stepNum(v) !== reuse.rate && <button type="button" className="fs-add" onClick={() => setV(String(reuse.rate))}>
-        Use {sym}{reuse.rate.toFixed(2)} from {reuse.name}</button>}
       {tap && <Segmented block label={STEPS[id].title} value={v} disabled={busy}
         onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} describedBy="setup-hint" />}
@@ -1304,8 +1301,6 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const name = plantLabel(plant);
   const own = (me.plants || []).filter(p => !p.view);
   const next = queue.slice(queue.indexOf(plantId) + 1).map(id => own.find(p => p.id === id)).find(p => p && firstSteps(me, p.id)?.left.length);
-  const ratePlant = own.find(p => p.id !== plantId && p.config?.tariff_import > 0);
-  const reuse = ratePlant ? { rate: ratePlant.config.tariff_import, name: plantLabel(ratePlant) } : null;
   const of = queue.length > 1 ? 'Plant ' + (queue.indexOf(plantId) + 1) + ' of ' + queue.length : null;
   const go = (id) => { setDraft({}); setAfter(null); setAt(id); };
   // a saved No keeps the rate question out even if the reload after it fails
@@ -1357,7 +1352,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
             {STEPS[cur].why && <p className="setup-why">{STEPS[cur].why}</p>}
             <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft}
-                      onBack={ids.indexOf(cur) > 0 ? () => go(ids[ids.indexOf(cur) - 1]) : null} last={cur === ids[ids.length - 1]} reuse={reuse} />
+                      onBack={ids.indexOf(cur) > 0 ? () => go(ids[ids.indexOf(cur) - 1]) : null} last={cur === ids[ids.length - 1]} />
           </div>
         )}
       </div>
