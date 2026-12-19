@@ -1353,7 +1353,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
               {/* a ring and the count on the right (Brynne, 19 Dec) */}
               <span className="setup-n" role="img" aria-label={'Question ' + (ids.indexOf(cur) + 1) + ' of ' + ids.length}>
                 <svg viewBox="0 0 20 20" strokeWidth="2.5" aria-hidden="true">{/* reuse-check: allow: a progress ring, not an icon */}<circle cx="10" cy="10" r="8" /><circle className="on" cx="10" cy="10" r="8" pathLength="1"
-                  strokeDasharray={(ids.indexOf(cur) + 1) / ids.length + ' 1'} /></svg>{ids.indexOf(cur) + 1}/{ids.length}</span></div>
+                  strokeDasharray={(ids.indexOf(cur) + 1) / ids.length + ' 1'} /></svg>{ids.indexOf(cur) + 1} of {ids.length}</span></div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
             <StepForm key={cur} id={cur} cfg={c} onSave={save} onSkip={() => on(cur)} onDraft={setDraft} last={cur === ids[ids.length - 1]} />
