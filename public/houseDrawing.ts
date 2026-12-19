@@ -5,12 +5,12 @@
 // the web's .house-pic defines them (house.js), the phone puts its palette in (src/house.ts).
 // class and style attributes are for the web's CSS only (glow, drop-in); the phone drops them.
 //
-// id: the question on screen ('grid', 'rate', 'battery', 'size', 'reserve', 'panels'; '' for none).
-// v: what is typed so far, null where nothing is: { grid, battery, rate, size, reserve, count, kw, sym }.
+// id: the question on screen ('grid', 'rate', 'export', 'battery', 'size', 'reserve', 'panels'; '' for none).
+// v: what is typed so far, null where nothing is: { grid, battery, rate, export, size, reserve, count, kw, sym }.
 // Until a figure is typed the picture shows a usual home: 12 panels, a 15 kWh battery, 20% reserve.
 // battery false: no stack and no battery wire.
 export type HouseValues = {
-  grid?: boolean | null; battery?: boolean | null; rate?: number | null; size?: number | null; reserve?: number | null;
+  grid?: boolean | null; battery?: boolean | null; rate?: number | null; export?: number | null; size?: number | null; reserve?: number | null;
   count?: number | null; kw?: number | null; sym?: string;
 };
 export type Pt = number[];
@@ -269,7 +269,7 @@ export function housePicture(id: string, v: HouseValues, shown = 6) {
   const hasGrid = v.grid !== false, hasBattery = v.battery !== false;
   const mods = hasBattery ? Math.max(1, Math.min(6, Math.ceil(num('size') / 5))) : 0;
   const pct = Math.min(100, Math.round(num('reserve')));
-  const grid = hasGrid && (id === 'rate' || id === 'grid'), solar = id === 'panels';
+  const grid = hasGrid && (id === 'rate' || id === 'export' || id === 'grid'), solar = id === 'panels';
   const count = Math.max(1, Math.floor(num('count'))), pv = panels(count, solar), bat = hasBattery ? battery(id, mods, shown, pct) : null, tower = pylon(hasGrid, grid);
   // the halo; the web adds a glow (.hp-sun)
   const sun = `<circle class="hp-sun" cx="31" cy="32" r="8.5" fill="var(--grid)" stroke="var(--grid)" stroke-opacity=".13" stroke-width="7"/>`;
@@ -295,6 +295,7 @@ export function housePicture(id: string, v: HouseValues, shown = 6) {
   if (!hasGrid) top += `<g transform="translate(${xy(onCable(.5))})" stroke="var(--bad)" stroke-width="2">
     <circle r="10" fill="var(--panel)"/>${line([-5, -5], [5, 5])}</g>`;
   if (id === 'rate' && typed('rate')) top += pill(262, 24, (v.sym || 'R') + num('rate').toFixed(2) + '/unit', 'grid', onCable(.25));
+  if (id === 'export' && typed('export')) top += pill(262, 24, (v.sym || 'R') + Math.max(0, v.export as number).toFixed(2) + '/unit', 'grid', onCable(.25));
   if (bat && id === 'size' && typed('size')) top += pill(233, 168, +num('size').toFixed(2) + ' kWh', 'batt', bat.base);
   if (solar && typed('kw')) top += pill(199, 24, +(v.kw as number).toFixed(3) + ' kW', 'pv', pv.anchor);
   const lit = grid ? { wires: gridWires, key: 'grid' } : solar && pvWire ? { wires: [pvWire], key: 'pv' }
