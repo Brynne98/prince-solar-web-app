@@ -5,7 +5,7 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, YES_NO, StepField, WallStatus, cfgFields, fmtAgo, plantStatus, readAgo, REASON_WORD, stepNum, sumPatch, toast, usesGrid, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, YES_NO, StepField, WallStatus, cfgFields, fmtAgo, plantStatus, readAgo, REASON_WORD, stepNum, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, ticksIn, tipLeftFor, useChartSize, useDayPicker, useGlide, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
@@ -2744,7 +2744,7 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 
 // Per-plant numbers live in plant_config and are the user's to edit. Timezone and currency arrive
 // from SunSynk at link time and are never sent from here (South Africa only, for now).
-// Plant settings (SOLAR-1057): four groups, each led by its Yes / No; a No hides what hangs off it.
+// Plant settings (SOLAR-1057): Grid has independent Import and Export answers; a No hides what hangs off it.
 // Totals only. One save bar for the page. The look is the Settings cards' own (Brynne, 19 Dec:
 // keep the look and feel); the boxes are the setup pop-up's (StepField, STEPS).
 const PS_NOTE = { exports: 'Adds Exported and Earned to Live.', low: 'When it drops below the level you set.' };
@@ -2755,7 +2755,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   // nothing picked until the owner has answered (the setup pop-up's rule)
   const fromCfg = (c = {}) => {
     const t = cfgFields(c);
-    return { grid: c.features_source === 'user' ? usesGrid(c) : null, rate: t.rate,
+    return { grid: c.show_import ?? null, rate: t.rate,
       exp: c.show_export ?? null, expRate: c.tariff_export > 0 ? String(c.tariff_export) : '',
       batt: c.battery_by_owner ? c.has_battery !== false : null, size: t.size, res: t.reserve,
       low: c.battery_alert_pct != null, lowPct: c.battery_alert_pct != null ? String(c.battery_alert_pct) : '',
@@ -2769,13 +2769,17 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const shownCfg = (plant?.id ?? '') + JSON.stringify(plant?.config || {});
   const [loaded, setLoaded] = useState(shownCfg);
   if (loaded !== shownCfg) { setLoaded(shownCfg); setF(fromCfg(plant?.config)); setTried(false); }
+  useEffect(() => {
+    const page = document.getElementById('settings-system')?.parentElement;
+    return () => { page?.style.removeProperty('--answer-offset'); };
+  }, [shownCfg]);
   const f0 = fromCfg(cfg);
   const set = (k) => (v) => setF(x => ({ ...x, [k]: v }));
   const n = stepNum;
   // typed 12.60 over a stored 12.6 is not a change
   const moved = (k) => f[k] !== f0[k] && !(n(f[k]) === n(f0[k]));
   // what shows: an answer, or until answered what the readings say
-  const gridOn = f.grid ?? usesGrid(cfg), battOn = f.batt ?? cfg.has_battery !== false, expOn = gridOn && f.exp === true, pvOn = f.pv !== false;
+  const gridOn = f.grid === true, battOn = f.batt ?? cfg.has_battery !== false, expOn = f.exp === true, pvOn = f.pv !== false;
   // only what shows is checked and saved; a hidden box keeps its draft for a Yes again
   const bad = {
     rate: gridOn && !(f.rate === '' || n(f.rate) >= 0),
@@ -2788,9 +2792,9 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   };
   /** @type {Record<string, any>} */
   const patch = {};
-  if (f.grid !== f0.grid && f.grid != null) patch.has_grid = f.grid;
+  if (f.grid !== f0.grid && f.grid != null) patch.show_import = f.grid;
   if (gridOn && moved('rate')) patch.tariff_import = f.rate === '' ? 0 : n(f.rate);
-  if (gridOn && f.exp !== f0.exp && f.exp != null) patch.show_export = f.exp;
+  if (f.exp !== f0.exp && f.exp != null) patch.show_export = f.exp;
   if (expOn && moved('expRate')) patch.tariff_export = f.expRate === '' ? 0 : n(f.expRate);
   if (f.batt !== f0.batt && f.batt != null) patch.has_battery = f.batt;
   if (battOn && moved('size')) Object.assign(patch, sumPatch('size', f.size));
@@ -2840,8 +2844,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     const skel = <Skeleton className="fs-in" w="" h={41} r={9} />;
     return (
       <>
-        <SettingsSection id="system" title="Import">{row('Connected', STEPS.grid.how, skel)}{row(STEPS.rate.title, STEPS.rate.how, skel)}</SettingsSection>
-        <SettingsSection id="system-export" title="Export">{row('Exports', PS_NOTE.exports, skel)}{row(STEPS.export.title, STEPS.export.how, skel)}</SettingsSection>
+        <SettingsSection id="system" title="Grid">{row('Import', STEPS.grid.how, skel)}{row('Export', PS_NOTE.exports, skel)}</SettingsSection>
         <SettingsSection id="system-battery" title="Battery">{row('Has a battery', null, skel)}</SettingsSection>
         <SettingsSection id="system-panels" title="Solar panels">{row('Has solar panels', null, skel)}</SettingsSection>
       </>
@@ -2850,21 +2853,31 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   if (!plant) return <SettingsSection id="system" title="Your system"><div className="field-note">No plant connected yet.</div></SettingsSection>;
   const sym = moneySymbol ? moneySymbol() : (cfg.currency || '');
   const err = (k, text) => tried && bad[k] ? <p className="sset-err" role="alert">{text}</p> : null;
-  const yn = (k, label) => <Segmented size="sm" label={label} value={f[k]} onChange={set(k)} options={YES_NO} />;
+  const answer = k => value => {
+    set(k)(value);
+    if (!matchMedia('(max-width: 599px)').matches) return;
+    const id = k === 'batt' ? 'system-battery' : k === 'pv' ? 'system-panels' : 'system';
+    const section = document.getElementById('settings-' + id);
+    requestAnimationFrame(() => {
+      if (!section?.isConnected) return;
+      const page = section.parentElement;
+      if (page) page.style.setProperty('--answer-offset', (section.getBoundingClientRect().top - page.getBoundingClientRect().top) + 'px');
+      section.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    });
+  };
+  const yn = (k, label) => <Segmented size="sm" label={label} value={f[k]} onChange={answer(k)} options={YES_NO} />;
   const box = (k, label, unit, pre, mode = 'decimal', ph = '0.00') => (
     <StepField value={f[k]} onChange={set(k)} label={label} pre={pre} unit={unit} inputMode={mode} ph={ph} invalid={tried && bad[k]} />
   );
   return (
     <>
       {/* the first keeps the id the deep links (system, tariff…) scroll to */}
-      <SettingsSection id="system" title="Import">
-        {row('Connected', STEPS.grid.how, yn('grid', STEPS.grid.title))}
+      <SettingsSection id="system" title="Grid">
+        {row('Import', STEPS.grid.how, yn('grid', STEPS.grid.title))}
         {gridOn && row(STEPS.rate.title, STEPS.rate.how, <>{box('rate', STEPS.rate.title, '/unit', sym)}{err('rate', 'Enter a price, like 3.40.')}</>)}
-      </SettingsSection>
-      {gridOn && <SettingsSection id="system-export" title="Export">
-        {row('Exports', PS_NOTE.exports, yn('exp', STEPS.exports.title))}
+        {row('Export', PS_NOTE.exports, yn('exp', STEPS.exports.title))}
         {expOn && row(STEPS.export.title, STEPS.export.how, <>{box('expRate', STEPS.export.title, '/unit', sym)}{err('expRate', 'Enter a price, like 3.40.')}</>)}
-      </SettingsSection>}
+      </SettingsSection>
       <SettingsSection id="system-battery" title="Battery">
         {row('Has a battery', null, yn('batt', STEPS.battery.title))}
         {battOn && <>
@@ -2882,7 +2895,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
       {dirty && (
         <div className="save-bar dirty" role="status">
           <span className="save-text">{blocked ? 'Save or discard before switching plant.' : 'Unsaved changes'}</span>
-          <button type="button" className="ghost-btn" onClick={() => { setF(fromCfg(cfg)); setTried(false); }} disabled={busy}>Discard</button>
+          <button type="button" className="ghost-btn" onClick={() => { setF(fromCfg(cfg)); setTried(false); document.getElementById('settings-system')?.parentElement?.style.removeProperty('--answer-offset'); }} disabled={busy}>Discard</button>
           <BusyButton className="save-btn" onClick={save} busy={busy} busyText="Saving…">Save</BusyButton>
         </div>
       )}

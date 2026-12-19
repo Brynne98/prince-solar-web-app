@@ -1063,7 +1063,7 @@ function StatusLine({ snap, idleWord, err, now, menu = false, fallbackZone = pla
 // why: the line under each question in the pop-up, what the value shows (SOLAR-962, words signed 13 Dec)
 // q: the setup pop-up's question (SOLAR-963); order: the pop-up's
 const STEPS = {
-  grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.' },
+  grid: { title: 'Import', q: 'Do you import from the grid?', how: 'You buy electricity from the grid.' },
   rate: { title: 'Import rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', ph: '0.00' },
   // the Exported tiles' switch (show_export, empty until answered); Yes asks the export rate next (Brynne, 19 Dec)
   exports: { title: 'Export', q: 'Do you export to the grid?', how: '' },
@@ -1098,18 +1098,18 @@ function firstSteps(me, plantId) {
   // only the battery and export questions, added later (SOLAR-1057), are still asked once
   if (mine.done) {
     const steps = [!c.battery_by_owner && { id: 'battery', done: false },
-      usesGrid(c) && c.show_export == null && { id: 'exports', done: false }].filter(Boolean);
+      c.show_export == null && { id: 'exports', done: false }].filter(Boolean);
     return { cfg: c, mine, steps, left: steps };
   }
   const batt = c.has_battery !== false;   // not yet detected or answered counts as a battery
   const steps = [
     // answered once by the owner (SOLAR-705 G3); until then the 24 h rule decides
-    { id: 'grid', done: c.features_source === 'user' },
+    { id: 'grid', done: c.show_import != null },
     // off-grid buys no power: no rate to ask (SOLAR-963)
-    usesGrid(c) && { id: 'rate', done: c.tariff_import > 0 },
+    c.show_import === true && { id: 'rate', done: c.tariff_import > 0 },
     // the owner's Yes or No; the rate is asked only after Yes
-    usesGrid(c) && { id: 'exports', done: c.show_export != null },
-    usesGrid(c) && c.show_export === true && { id: 'export', done: c.tariff_export > 0 },
+    { id: 'exports', done: c.show_export != null },
+    c.show_export === true && { id: 'export', done: c.tariff_export > 0 },
     // the owner's answer, kept from detection (battery_by_owner, SOLAR-1057)
     { id: 'battery', done: !!c.battery_by_owner },
     batt && { id: 'size', done: c.battery_kwh > 0 },
@@ -1178,7 +1178,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   // grid and battery: Yes or No answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
   const tap = id === 'grid' || id === 'battery' || id === 'exports' || id === 'solar';
   // grid and battery: nothing picked until the owner has answered (Brynne, 19 Dec); the picture keeps what was detected
-  const [v, setV] = useState(id === 'grid' ? (cfg.features_source === 'user' ? usesGrid(cfg) : null)
+  const [v, setV] = useState(id === 'grid' ? (cfg.show_import ?? null)
     : id === 'battery' ? (cfg.battery_by_owner ? cfg.has_battery !== false : null)
     : id === 'exports' ? (cfg.show_export ?? null)
     : id === 'solar' ? (cfg.system_kwp == null ? null : cfg.system_kwp > 0)
@@ -1193,7 +1193,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   const save = (e) => {
     e.preventDefault();
     if (!ok) return;
-    onSave(id === 'grid' ? { has_grid: v } : id === 'rate' ? { tariff_import: stepNum(v) } : id === 'export' ? { tariff_export: stepNum(v) } : id === 'reserve' ? { battery_reserve_pct: stepNum(v) }
+    onSave(id === 'grid' ? { show_import: v } : id === 'rate' ? { tariff_import: stepNum(v) } : id === 'export' ? { tariff_export: stepNum(v) } : id === 'reserve' ? { battery_reserve_pct: stepNum(v) }
       : sumPatch(id, v));
   };
   const sym = moneySymbol ? moneySymbol() : 'R';
@@ -1201,7 +1201,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
     <form className="fs-form" onSubmit={save} ref={box}>
       {(id === 'rate' || id === 'export') && <StepField value={v} onChange={setV} label={STEPS[id].title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS[id].ph} />}
       {tap && <Segmented block label={STEPS[id].title} value={v}
-        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : id === 'battery' ? { has_battery: g, ...(!g && cfg.battery_alert_pct != null ? { battery_alert_pct: null } : {}) } : id === 'exports' ? { show_export: g }
+        onChange={g => { setV(g); onSave(id === 'grid' ? { show_import: g } : id === 'battery' ? { has_battery: g, ...(!g && cfg.battery_alert_pct != null ? { battery_alert_pct: null } : {}) } : id === 'exports' ? { show_export: g }
           // panels: No saves none (0); Yes saves nothing until the size, or clears a saved none
           : g ? (cfg.system_kwp === 0 ? { system_kwp: null } : {}) : { system_kwp: 0, panel_groups: null }, g); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
@@ -1232,16 +1232,16 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   // the rate is asked only on the grid: the answer on screen counts before it is saved
   const c = fs?.cfg || {};
   const base = (fs?.steps || []).map(s => s.id), left = (fs?.left || []).map(s => s.id);
-  const gridOn = draft.grid ?? kept.grid ?? usesGrid(c);
+  const gridOn = draft.grid ?? kept.grid ?? c.show_import === true;
   // size and reserve follow the battery answer on screen, not the saved list, so Yes after No adds them at once; a finished plant
   // asked only the battery question (one step) isn't asked them again
   const battOn = kept.battery ?? c.has_battery !== false;
   // export: its rate only after Yes, the answer on screen counting before it is saved (Brynne, 19 Dec)
   const expOn = kept.exports ?? c.show_export === true;
   const panelsOn = kept.solar ?? c.system_kwp !== 0;   // the size only with panels
-  const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0
-    : x === 'exports' ? gridOn && (base.includes(x) || base.length > 1)
-    : x === 'export' ? gridOn && expOn && (base.includes(x) || base.includes('exports') || base.length > 1) : x === 'size' || x === 'reserve' ? battOn && (base.includes(x) || base.length > 1)
+  const ids = order.filter(x => x === 'rate' ? gridOn && (base.includes('grid') || base.includes('rate'))
+    : x === 'exports' ? base.includes(x)
+    : x === 'export' ? expOn && (base.includes(x) || base.includes('exports') || base.length > 1) : x === 'size' || x === 'reserve' ? battOn && (base.includes(x) || base.length > 1)
     : x === 'panels' ? panelsOn && base.includes('solar') : base.includes(x));
   // the first open question starts the run; Next and Back then walk every question in order (Brynne, 19 Dec)
   const open = ids.filter(x => x === 'rate' ? !(c.tariff_import > 0) : x === 'export' ? !(c.tariff_export > 0) : left.includes(x));
@@ -1273,7 +1273,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
     const q = cur;
     // the reserve's Next confirms it for everyone on the plant (SOLAR-247)
     const full = q === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch;
-    on(q, { ...draft, ...(q === 'grid' ? { grid: patch.has_grid } : q === 'battery' ? { battery: patch.has_battery } : q === 'exports' ? { exports: patch.show_export } : q === 'solar' ? { solar: answer } : {}) });
+    on(q, { ...draft, ...(q === 'grid' ? { grid: patch.show_import } : q === 'battery' ? { battery: patch.has_battery } : q === 'exports' ? { exports: patch.show_export } : q === 'solar' ? { solar: answer } : {}) });
     if (!Object.keys(full).length) return;
     chain.current = chain.current.then(() => savePlantConfig(plantId, full))
       .then(() => onSaved(), () => { toast('Couldn’t save. Try again.', { error: true }); go(q); }).catch(() => {});

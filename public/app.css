@@ -1333,6 +1333,8 @@
   [id^="settings-system"] .segmented { display: flex; width: 100%; height: 41px; box-sizing: border-box; }
   [id^="settings-system"] .seg-btn { flex: 1; min-height: 0; padding: 0 var(--sp-sm); }
   @media (max-width: 599px) {
+    /* Let even the last answered section reach the sticky header. */
+    .settings-page:has(> #settings-system) { min-height: calc(100dvh + var(--answer-offset, 0px) - var(--stick, 60px)); }
     [id^="settings-system"] .segmented { height: 46px; }
     [id^="settings-system"] .conn-row.sset-row { grid-template-columns: minmax(0, 1fr) 184px; gap: var(--sp-md); }
   }

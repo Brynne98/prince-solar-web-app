@@ -16,7 +16,7 @@ begin
    where k not in ('tariff_import', 'battery_reserve_pct', 'battery_reserve_confirmed', 'battery_kwh',
                    'battery_groups', 'system_kwp', 'panel_groups', 'has_grid', 'grid_ask_at',
                    -- SOLAR-884: the export rate and the Exported tiles' switch
-                   'tariff_export', 'show_export',
+                   'tariff_export', 'show_export', 'show_import',
                    -- SOLAR-862: the low battery alert's level (null: off)
                    'battery_alert_pct',
                    -- SOLAR-1057: the owner's battery answer (plant_config_battery_answer keeps it)
