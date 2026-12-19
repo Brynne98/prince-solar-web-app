@@ -1283,9 +1283,10 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const c = fs?.cfg || {};
   const base = (fs?.steps || []).map(s => s.id), left = (fs?.left || []).map(s => s.id);
   const gridOn = draft.grid ?? kept.grid ?? usesGrid(c);
-  // a saved No keeps size and reserve out, even if the reload after it fails
+  // size and reserve follow the battery answer on screen, not the saved list, so Yes after No adds them at once; a finished plant
+  // asked only the battery question (one step) isn't asked them again
   const battOn = kept.battery ?? c.has_battery !== false;
-  const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0 : x === 'size' || x === 'reserve' ? battOn && base.includes(x) : base.includes(x));
+  const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0 : x === 'size' || x === 'reserve' ? battOn && (base.includes(x) || base.length > 1) : base.includes(x));
   // the first open question starts the run; Next and Back then walk every question in order (Brynne, 19 Dec)
   const open = ids.filter(x => x === 'rate' ? !(c.tariff_import > 0) : left.includes(x));
   const cur = after ? (ids.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
