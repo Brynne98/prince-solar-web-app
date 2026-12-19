@@ -360,14 +360,14 @@
   .nl-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: var(--sp-2xs); }
   .nl-head { display: flex; align-items: center; gap: var(--sp-xs); padding: var(--sp-md) var(--sp-sm) var(--sp-xs) var(--sp-lg); }
   .nl-head h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
-  .nl-gear, .nl-back { width: 36px; height: 36px; display: grid; place-items: center; background: none; border: none; color: var(--muted); border-radius: var(--r-md); flex: none; }
+  .nl-gear, .nl-back, .setup-back { width: 36px; height: 36px; display: grid; place-items: center; background: none; border: none; color: var(--muted); border-radius: var(--r-md); flex: none; }
   .nl-head h2 + .nl-gear, .nl-head h2 + .nl-only { margin-left: auto; }
   /* the unread count beside the title, and the Unread switch (SOLAR-727) */
   .nl-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 var(--sp-2xs); margin-left: var(--sp-xs);
     border-radius: var(--r-pill); background: var(--text); color: var(--panel-2); font-size: var(--fs-xs); font-weight: 700; vertical-align: 3px; letter-spacing: 0; }
   .nl-only { display: flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-sm); font-weight: 500; color: var(--muted); flex: none; }
-  .nl-gear:hover, .nl-back:hover { color: var(--text); }
-  .nl-gear .ico, .nl-back .ico { width: var(--icon-md); height: var(--icon-md); }
+  .nl-gear:hover, .nl-back:hover, .setup-back:hover { color: var(--text); }
+  .nl-gear .ico, .nl-back .ico, .setup-back .ico { width: var(--icon-md); height: var(--icon-md); }
   .nl-back { display: none; }
   .nl-day { padding: var(--sp-lg) var(--sp-lg) var(--sp-sm); font-size: var(--fs-sm); color: var(--dim); font-weight: 500; }
   /* Each alert a card laid out as a phone pop-up (SOLAR-598): the kind's icon left, what
@@ -2095,6 +2095,7 @@
   .setup-of { min-height: 28px; display: flex; align-items: center; padding-right: var(--sp-3xl); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
   .setup-centre .setup-of { justify-content: center; padding-left: var(--sp-3xl); }
   .setup-of b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .setup-back { margin: calc(-1 * var(--sp-2xs)) var(--sp-3xs) calc(-1 * var(--sp-2xs)) calc(-1 * var(--sp-sm)); }
   .setup-n { margin-left: auto; padding-left: var(--sp-sm); white-space: nowrap; }
   .setup-seg { display: flex; gap: var(--sp-xs); margin-top: calc(-1 * var(--sp-xs)); }
   .setup-seg i { flex: 1; height: 4px; border-radius: var(--r-pill); background: var(--line-2); transition: background var(--dur-base) var(--ease-out); }

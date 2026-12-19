@@ -1109,6 +1109,7 @@ function firstSteps(me, plantId) {
 }
 export { firstSteps };
 const YES_NO = [{ value: true, label: 'Yes' }, { value: false, label: 'No' }];
+const YES_NO_UNSURE = [...YES_NO, { value: 'skip', label: 'Not sure' }];
 export { YES_NO };
 // prefs merge one key deep, so the whole firstSteps object goes back with this plant's change
 const saveFirstSteps = (me, plantId, patch) => {
@@ -1220,10 +1221,10 @@ export { rowsFrom };
 // takes. A question opened again (Back) starts from what is saved.
 // Battery and panel rows are saved (battery_groups, panel_groups), as Settings saves them.
 // onDraft: what is typed so far, for the picture (house.js); null where nothing usable is.
-function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft }) {
+function StepForm({ id, cfg, busy, onSave, onSkip, last, onDraft }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
-  // grid and battery: Yes or No answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
+  // grid and battery: Yes, No or Not sure answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
   const tap = id === 'grid' || id === 'battery';
   const [v, setV] = useState(id === 'grid' ? usesGrid(cfg) : id === 'battery' ? cfg.has_battery !== false : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
@@ -1251,16 +1252,13 @@ function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft }) {
     <form className="fs-form" onSubmit={save} ref={box}>
       {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} describedBy="setup-hint" />}
       {tap && <Segmented block label={STEPS[id].title} value={v} disabled={busy}
-        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={YES_NO} />}
+        onChange={g => { if (g === 'skip') return onSkip(); setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={YES_NO_UNSURE} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} describedBy="setup-hint" />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
       {!tap && <p className="setup-hint" id="setup-hint">{STEPS[id].hint || STEPS[id].how}</p>}
-      {(!tap || onBack) && <div className="fs-actions">
-        {onBack && <button type="button" className="ghost-btn" onClick={onBack} disabled={busy}>Back</button>}
-        {!tap && <>
-          <button type="button" className="ghost-btn setup-skip" onClick={onSkip} disabled={busy}>Skip</button>
-          <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>{last ? 'Finish' : 'Next'}</BusyButton>
-        </>}
+      {!tap && <div className="fs-actions">
+        <button type="button" className="ghost-btn setup-skip" onClick={onSkip} disabled={busy}>Skip</button>
+        <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>{last ? 'Finish' : 'Next'}</BusyButton>
       </div>}
     </form>
   );
@@ -1350,13 +1348,13 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
         ) : (
           <div className="setup-step" key={cur}>
             {/* the plant, the count, and a piece per question (Brynne, 13 Dec, pick 3); "plant 1 of 2" is the welcome's and the end's */}
-            <div className="setup-of"><b>{name}</b><span className="setup-n">Question {ids.indexOf(cur) + 1} of {ids.length}</span></div>
+            <div className="setup-of">{ids.indexOf(cur) > 0 && <button type="button" className="setup-back" aria-label="Back" disabled={busy}
+              onClick={() => go(ids[ids.indexOf(cur) - 1])}><Icon id="back" /></button>}<b>{name}</b><span className="setup-n">Question {ids.indexOf(cur) + 1} of {ids.length}</span></div>
             <div className="setup-seg" aria-hidden="true">{ids.map((x, k) => <i key={x} className={k <= ids.indexOf(cur) ? 'on' : null} />)}</div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
             {STEPS[cur].why && <p className="setup-why">{STEPS[cur].why}</p>}
-            <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft}
-                      onBack={ids.indexOf(cur) > 0 ? () => go(ids[ids.indexOf(cur) - 1]) : null} last={cur === ids[ids.length - 1]} />
+            <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft} last={cur === ids[ids.length - 1]} />
           </div>
         )}
       </div>
