@@ -2108,7 +2108,7 @@
   .setup-skip { margin-left: auto; border-color: transparent; }
   .house-pic { display: block; width: 100%; height: auto; stroke-linejoin: round; stroke-linecap: round; --edge: var(--muted); --fine: color-mix(in srgb, var(--dim) 86%, var(--panel-2)); --weight: 1.1;
     /* houseDrawing.ts's idle and cut wires (SOLAR-1057) */
-    --ink22: rgba(var(--ink-rgb),.22); --ink08: rgba(var(--ink-rgb),.08); }
+    --ink08: rgba(var(--ink-rgb),.08); }
   :root[data-theme="light"] .house-pic { --weight: 1.3; }
   .house-pic text { font: 650 var(--fs-md) var(--display); font-variant-numeric: tabular-nums; fill: var(--text); stroke: none; }
   .hp-art { fill: var(--panel-2); stroke: var(--edge); stroke-width: var(--weight); }

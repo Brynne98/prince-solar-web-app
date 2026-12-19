@@ -38,10 +38,8 @@ const fine = (body: string) => `<g stroke="var(--fine)" stroke-width="1.05">${bo
 
 // Live's flow line: idle, cut (dashed) or lit. Lit lines get their moving dots from each app
 // (housePicture's flows): the web draws them over this glow, the phone runs FlowDots.
-function flowLine(d: string, key: string, active: boolean, broken = false) {
-  if (!active) return path(d, broken
-    ? 'stroke="var(--ink22)" stroke-width="2" stroke-dasharray="3 7"'
-    : 'stroke="var(--ink08)" stroke-width="2.5"');
+function flowLine(d: string, key: string, active: boolean) {
+  if (!active) return path(d, 'stroke="var(--ink08)" stroke-width="2.5"');
   return path(d, `stroke="var(--${key})" stroke-opacity=".16" stroke-width="6"`);
 }
 
@@ -136,7 +134,7 @@ function panels(count: number, active: boolean) {
 // A lattice tower drawn in the house's projection: four legs tapering to a peak, braced on the
 // near faces with X braces and rungs on the back faces in the same tone, and two pairs of arms
 // parallel to the gable wall. Near arms feed the house; far arms run out of the picture.
-function pylon(grid: boolean, active: boolean) {
+function pylon(active: boolean) {
   const [cx, cy] = [44, -86];   // feet comfortably inside the plot and clear of the roof overhang
   const levels = [[0, 12], [24, 8], [45, 5.2], [69, 3.8], [87, 2.8], [105, 0]];
   const leg = (sx: number, sy: number, z: number, w: number) => P(cx + sx * w, cy + sy * w, z);
@@ -178,7 +176,7 @@ function pylon(grid: boolean, active: boolean) {
   const run = path(`M${xy(ends[ends.length - 1])}q8 8 18 8`, 'opacity=".6"');
   // back drawn first, in the same tone, so the near side crosses over it
   const body = back + near + run;
-  const drawing = `<g opacity="${grid ? 1 : .42}">${active ? part('grid', true, body) : `<g stroke="var(--dim)">${body}</g>`}</g>`;
+  const drawing = active ? part('grid', true, body) : `<g stroke="var(--dim)">${body}</g>`;
   return { drawing, froms: froms.slice(0, 1) };
 }
 
@@ -275,19 +273,20 @@ export function housePicture(id: string, v: HouseValues, shown = 6) {
   const mods = hasBattery ? Math.max(1, Math.min(6, Math.ceil(num('size') / 5))) : 0;
   const pct = Math.min(100, Math.round(num('reserve')));
   const grid = hasGrid && (id === 'rate' || id === 'exports' || id === 'export' || id === 'grid'), solar = id === 'panels';
-  const count = Math.max(1, Math.floor(num('count'))), pv = panels(count, solar), bat = hasBattery ? battery(id, mods, shown, pct) : null, tower = pylon(hasGrid, grid);
+  const count = Math.max(1, Math.floor(num('count'))), pv = panels(count, solar), bat = hasBattery ? battery(id, mods, shown, pct) : null, tower = pylon(grid);
   // the halo; the web adds a glow (.hp-sun)
   const sun = `<circle class="hp-sun" cx="31" cy="32" r="8.5" fill="var(--grid)" stroke="var(--grid)" stroke-opacity=".13" stroke-width="7"/>`;
-  let s = sun + grounds() + roofSoffit() + walls() + roof() + pv.drawing + garden() + tower.drawing;
+  // no grid: no pylon and no wire, as no battery draws no battery (Brynne, 19 Dec)
+  let s = sun + grounds() + roofSoffit() + walls() + roof() + pv.drawing + garden() + (hasGrid ? tower.drawing : '');
   // the grid cable droops from the near arm and comes in at the middle of the inverter's right side,
   // ending behind its box so its right edge is the joint
-  const gridWires = tower.froms.map((from, i) => {
+  const gridWires = (hasGrid ? tower.froms : []).map((from, i) => {
     const hook = P(3, -64, 46), bend = mix(from, hook, .5);
-    bend[1] += (hasGrid ? 34 : 44) - i * 8;   // deep sag, upper wire slightly tauter to stay clear of the lower arm
+    bend[1] += 34 - i * 8;   // deep sag, upper wire slightly tauter to stay clear of the lower arm
     return [from, bend, hook];
   });
   const onCable = (t: number) => { const [a, b, h] = gridWires[0]; return mix(mix(a, b, t), mix(b, h, t), t); };
-  for (const wire of gridWires) s += flowLine(curve(wire), 'grid', grid, !hasGrid);
+  for (const wire of gridWires) s += flowLine(curve(wire), 'grid', grid);
   // solar wire runs off the panel array, over the gable edge and into the top of the inverter
   const pvWire = pv.tap && [pv.tap, P(RR + 2, -26, roofZ(-26) + 2), P(4, -59, 76), P(3, -59, 55)];
   if (pvWire) s += flowLine(curve(pvWire), 'pv', solar);
@@ -296,11 +295,8 @@ export function housePicture(id: string, v: HouseValues, shown = 6) {
   // drawn over the moving dots, so they pass behind the inverter and battery
   const over = inverter() + (bat ? bat.drawing : '');
   let top = bat ? bat.gauge : '';
-  // off-grid: a cross on the cut grid line
-  if (!hasGrid) top += `<g transform="translate(${xy(onCable(.5))})" stroke="var(--bad)" stroke-width="2">
-    <circle r="10" fill="var(--panel)"/>${line([-5, -5], [5, 5])}</g>`;
-  if (id === 'rate' && typed('rate')) top += pill(262, 24, (v.sym || 'R') + num('rate').toFixed(2) + '/unit', 'grid', onCable(.25));
-  if (id === 'export' && typed('export')) top += pill(262, 24, (v.sym || 'R') + Math.max(0, v.export as number).toFixed(2) + '/unit', 'grid', onCable(.25));
+  if (grid && id === 'rate' && typed('rate')) top += pill(262, 24, (v.sym || 'R') + num('rate').toFixed(2) + '/unit', 'grid', onCable(.25));
+  if (grid && id === 'export' && typed('export')) top += pill(262, 24, (v.sym || 'R') + Math.max(0, v.export as number).toFixed(2) + '/unit', 'grid', onCable(.25));
   if (bat && id === 'size' && typed('size')) top += pill(233, 168, +num('size').toFixed(2) + ' kWh', 'batt', bat.base);
   if (solar && typed('kw')) top += pill(199, 24, +(v.kw as number).toFixed(3) + ' kW', 'pv', pv.anchor);
   const lit = grid ? { wires: gridWires, key: 'grid' } : solar && pvWire ? { wires: [pvWire], key: 'pv' }
