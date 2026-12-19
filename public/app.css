@@ -2104,18 +2104,17 @@
   .setup-hint { margin: calc(-1 * var(--sp-xs)) 0 0; font-size: var(--fs-sm); color: var(--dim); }
   .setup .fs-actions { margin-top: var(--sp-xs); }
   .setup-skip { margin-left: auto; border-color: transparent; }
-  .house-pic { display: block; width: 100%; height: auto; stroke-linejoin: round; stroke-linecap: round; --edge: var(--muted); --fine: color-mix(in srgb, var(--dim) 86%, var(--panel-2)); --weight: 1.1; }
+  .house-pic { display: block; width: 100%; height: auto; stroke-linejoin: round; stroke-linecap: round; --edge: var(--muted); --fine: color-mix(in srgb, var(--dim) 86%, var(--panel-2)); --weight: 1.1;
+    /* houseDrawing.ts's idle and cut wires (SOLAR-1057) */
+    --ink22: rgba(var(--ink-rgb),.22); --ink08: rgba(var(--ink-rgb),.08); }
   :root[data-theme="light"] .house-pic { --weight: 1.3; }
   .house-pic text { font: 650 var(--fs-md) var(--display); font-variant-numeric: tabular-nums; fill: var(--text); stroke: none; }
   .hp-art { fill: var(--panel-2); stroke: var(--edge); stroke-width: var(--weight); }
-  .hp-fine { stroke: var(--fine); stroke-width: 1.05; }
   .hp-part.on { stroke: var(--c); stroke-width: 1.45; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--c) 52%, transparent)); }
   .house-pic .flow { animation: flow calc(3.2s * var(--flow-slow, 1)) linear infinite; }   /* Live's dots, as flow.jsx runs them */
   .hp-sun { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--grid) 55%, transparent)); }
   .hp-new { animation: hp-drop var(--dur-slow) var(--ease-out) both; }
   @keyframes hp-drop { from { transform: translateY(-14px); opacity: 0; } }
-  .hp-kept { transform: scaleY(var(--reserve)); transition: transform var(--dur-base) var(--ease-out); }
-  .hp-mark { transform: translateY(calc(-1px * var(--height) * var(--reserve))); transition: transform var(--dur-base) var(--ease-out); }
   .setup-tick { display: block; width: 84px; height: 84px; margin: var(--sp-sm) auto 0; fill: none; stroke-linecap: round; stroke-linejoin: round; }
   .setup-tick circle { fill: rgba(var(--accent-rgb),0.16); stroke: none; transform-origin: center; transform-box: fill-box; animation: tick-pop var(--dur-slow) var(--ease-out); }
   .setup-tick path { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 60; stroke-dashoffset: 60; animation: tick-draw var(--dur-slow) var(--ease-out) var(--dur-fast) forwards; }

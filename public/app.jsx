@@ -1062,8 +1062,10 @@ function StatusLine({ snap, idleWord, err, now, menu = false, fallbackZone = pla
 // why: the line under each question in the pop-up, what the value shows (SOLAR-962, words signed 13 Dec)
 // q, hint: the setup pop-up's question and the line under its box (SOLAR-963); order: the pop-up's
 const STEPS = {
-  grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.', why: 'Tells a power cut apart from off-grid.' },
+  grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.', why: '' },
   rate: { title: 'Electricity rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', hint: 'On your electricity bill or prepaid slip.', why: 'Shows what solar saved you.', ph: '0.00' },
+  // asked of everyone until answered; No skips size and reserve (SOLAR-1057)
+  battery: { title: 'Battery', q: 'Do you have a battery?', how: '', why: '' },
   size: { title: 'Battery size', q: 'How big is your battery?', how: 'On the battery’s label.', why: 'Shows how long your battery lasts.' },
   reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', hint: 'The % your battery stops at. Often 20%.', why: 'Time left counts down to this.', ph: '0' },
   panels: { title: 'Solar panels', q: 'How many solar panels do you have?', how: 'On the panel’s label.', why: 'Optional. We’ll use this for future figures.' },
@@ -1086,12 +1088,14 @@ function firstSteps(me, plantId) {
   const mine = stepMarks(me, plant);
   // finished once, finished for good: clearing a setting later does not bring the card back
   if (mine.done) return { cfg: c, mine, steps: [], left: [] };
-  const batt = c.has_battery !== false;   // not yet detected counts as a battery
+  const batt = c.has_battery !== false;   // not yet detected or answered counts as a battery
   const steps = [
     // answered once by the owner (SOLAR-705 G3); until then the 24 h rule decides
     { id: 'grid', done: c.features_source === 'user' },
     // off-grid buys no power: no rate to ask (SOLAR-963)
     usesGrid(c) && { id: 'rate', done: c.tariff_import > 0 },
+    // the owner's answer, kept from detection (battery_by_owner, SOLAR-1057)
+    { id: 'battery', done: !!c.battery_by_owner },
     batt && { id: 'size', done: c.battery_kwh > 0 },
     batt && { id: 'reserve', done: !!c.battery_reserve_confirmed || (c.battery_reserve_pct ?? 20) !== 20 },
     // the panel size, kept for figures to come (SOLAR-963; left out in SOLAR-962)
@@ -1215,7 +1219,9 @@ export { rowsFrom };
 function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft, reuse }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
-  const [v, setV] = useState(id === 'grid' ? usesGrid(cfg) : saved[id]);
+  // grid and battery: Yes or No answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
+  const tap = id === 'grid' || id === 'battery';
+  const [v, setV] = useState(id === 'grid' ? usesGrid(cfg) : id === 'battery' ? cfg.has_battery !== false : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
   // panels with nothing saved open on By size: the label gives watts per panel, not the total kW
   const [mode, setMode] = useState(list || (id === 'panels' && !saved.panels) ? 'rows' : 'total');
@@ -1223,8 +1229,8 @@ function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft, reuse 
   const box = useRef(null);
   useEffect(() => { box.current?.querySelector('input')?.focus(); }, [mode]);
   const now = sum ? sumOf(id, mode, v, rows) : null;
-  const ok = id === 'grid' ? true : id === 'rate' ? stepNum(v) > 0 : id === 'reserve' ? wholeNum(v, 0, 100) : now.value > 0;
-  const draft = id === 'grid' ? { grid: v } : id === 'rate' ? { rate: ok ? stepNum(v) : null } : id === 'reserve' ? { reserve: ok ? stepNum(v) : null }
+  const ok = tap ? true : id === 'rate' ? stepNum(v) > 0 : id === 'reserve' ? wholeNum(v, 0, 100) : now.value > 0;
+  const draft = id === 'grid' ? { grid: v } : id === 'battery' ? { battery: v } : id === 'rate' ? { rate: ok ? stepNum(v) : null } : id === 'reserve' ? { reserve: ok ? stepNum(v) : null }
     : id === 'size' ? { size: ok ? now.value : null }
     : { kw: ok ? now.value : null, count: ok && mode === 'rows' ? now.filled.reduce((t, r) => t + stepNum(r.c), 0) : null };
   const drawn = JSON.stringify(draft);
@@ -1243,14 +1249,14 @@ function StepForm({ id, cfg, busy, onSave, onSkip, onBack, last, onDraft, reuse 
       {/* another of the owner's plants has a rate: one tap takes it; only the rate, battery figures differ per plant (SOLAR-963) */}
       {id === 'rate' && reuse && stepNum(v) !== reuse.rate && <button type="button" className="fs-add" onClick={() => setV(String(reuse.rate))}>
         Use {sym}{reuse.rate.toFixed(2)} from {reuse.name}</button>}
-      {/* grid: the question alone; Yes or No answers it and moves on (SOLAR-1056) */}
-      {id === 'grid' && <Segmented block label={STEPS.grid.title} value={v} disabled={busy} onChange={g => { setV(g); onSave({ has_grid: g }); }} options={YES_NO} />}
+      {tap && <Segmented block label={STEPS[id].title} value={v} disabled={busy}
+        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} describedBy="setup-hint" />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
-      {id !== 'grid' && <p className="setup-hint" id="setup-hint">{STEPS[id].hint || STEPS[id].how}</p>}
-      {(id !== 'grid' || onBack) && <div className="fs-actions">
+      {!tap && <p className="setup-hint" id="setup-hint">{STEPS[id].hint || STEPS[id].how}</p>}
+      {(!tap || onBack) && <div className="fs-actions">
         {onBack && <button type="button" className="ghost-btn" onClick={onBack} disabled={busy}>Back</button>}
-        {id !== 'grid' && <>
+        {!tap && <>
           <button type="button" className="ghost-btn setup-skip" onClick={onSkip} disabled={busy}>Skip</button>
           <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>{last ? 'Finish' : 'Next'}</BusyButton>
         </>}
@@ -1278,14 +1284,16 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const c = fs?.cfg || {};
   const base = (fs?.steps || []).map(s => s.id), left = (fs?.left || []).map(s => s.id);
   const gridOn = draft.grid ?? kept.grid ?? usesGrid(c);
-  const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0 : base.includes(x));
+  // a saved No keeps size and reserve out, even if the reload after it fails
+  const battOn = kept.battery ?? c.has_battery !== false;
+  const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0 : x === 'size' || x === 'reserve' ? battOn && base.includes(x) : base.includes(x));
   // forward goes to questions still unanswered; Back still walks every question
   const open = ids.filter(x => x === 'rate' ? !(c.tariff_import > 0) : left.includes(x));
   const cur = after ? (open.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
   const asking = !!STEPS[cur];
   const groups = listOf(c.panel_groups);
   const pic = housePicture(asking ? cur : '', {
-    grid: usesGrid(c), rate: c.tariff_import > 0 ? c.tariff_import : null, size: c.battery_kwh > 0 ? c.battery_kwh : null,
+    grid: usesGrid(c), battery: c.has_battery !== false, rate: c.tariff_import > 0 ? c.tariff_import : null, size: c.battery_kwh > 0 ? c.battery_kwh : null,
     reserve: cfgFields(c).reserve === '' ? null : c.battery_reserve_pct, kw: c.system_kwp > 0 ? c.system_kwp : null,
     count: groups ? groups.reduce((t, g) => t + g.count, 0) : null, sym: moneySymbol(), ...kept, ...draft }, shown.current);
   useEffect(() => { shown.current = pic.mods; });
@@ -1308,7 +1316,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
       // the reserve's Next confirms it for everyone on the plant (SOLAR-247)
       await savePlantConfig(plantId, cur === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch);
       await onSaved();
-      on(cur, cur === 'grid' ? { grid: patch.has_grid } : {});
+      on(cur, cur === 'grid' ? { grid: patch.has_grid } : cur === 'battery' ? { battery: patch.has_battery } : {});
     } catch (e) { toast('Couldn’t save. Try again.', { error: true }); }
     finally { setBusy(false); }
   };
@@ -1347,7 +1355,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
             <div className="setup-seg" aria-hidden="true">{ids.map((x, k) => <i key={x} className={k <= ids.indexOf(cur) ? 'on' : null} />)}</div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
-            {cur !== 'grid' && <p className="setup-why">{STEPS[cur].why}</p>}
+            {STEPS[cur].why && <p className="setup-why">{STEPS[cur].why}</p>}
             <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft}
                       onBack={ids.indexOf(cur) > 0 ? () => go(ids[ids.indexOf(cur) - 1]) : null} last={cur === ids[ids.length - 1]} reuse={reuse} />
           </div>
