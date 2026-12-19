@@ -5,12 +5,12 @@
 // the web's .house-pic defines them (house.js), the phone puts its palette in (src/house.ts).
 // class and style attributes are for the web's CSS only (glow, drop-in); the phone drops them.
 //
-// id: the question on screen ('grid', 'rate', 'export', 'battery', 'size', 'reserve', 'panels'; '' for none).
+// id: the question on screen ('grid', 'rate', 'exports', 'export', 'battery', 'size', 'reserve', 'panels'; '' for none).
 // v: what is typed so far, null where nothing is: { grid, battery, rate, export, size, reserve, count, kw, sym }.
 // Until a figure is typed the picture shows a usual home: 12 panels, a 15 kWh battery, 20% reserve.
 // battery false: no stack and no battery wire.
 export type HouseValues = {
-  grid?: boolean | null; battery?: boolean | null; rate?: number | null; export?: number | null; size?: number | null; reserve?: number | null;
+  grid?: boolean | null; battery?: boolean | null; exports?: boolean | null; rate?: number | null; export?: number | null; size?: number | null; reserve?: number | null;
   count?: number | null; kw?: number | null; sym?: string;
 };
 export type Pt = number[];
@@ -274,7 +274,7 @@ export function housePicture(id: string, v: HouseValues, shown = 6) {
   const hasGrid = v.grid !== false, hasBattery = v.battery !== false;
   const mods = hasBattery ? Math.max(1, Math.min(6, Math.ceil(num('size') / 5))) : 0;
   const pct = Math.min(100, Math.round(num('reserve')));
-  const grid = hasGrid && (id === 'rate' || id === 'export' || id === 'grid'), solar = id === 'panels';
+  const grid = hasGrid && (id === 'rate' || id === 'exports' || id === 'export' || id === 'grid'), solar = id === 'panels';
   const count = Math.max(1, Math.floor(num('count'))), pv = panels(count, solar), bat = hasBattery ? battery(id, mods, shown, pct) : null, tower = pylon(hasGrid, grid);
   // the halo; the web adds a glow (.hp-sun)
   const sun = `<circle class="hp-sun" cx="31" cy="32" r="8.5" fill="var(--grid)" stroke="var(--grid)" stroke-opacity=".13" stroke-width="7"/>`;

@@ -2797,7 +2797,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const patch = {
     tariff_import: f.rate === '' ? 0 : n(f.rate),
     tariff_export: f.expRate === '' ? 0 : n(f.expRate),
-    show_export: f.showExp,
+    // only a change: the switch stays empty (not answered) until the owner sets it (SOLAR-1057)
+    ...(f.showExp !== !!cfg.show_export ? { show_export: f.showExp } : {}),
     battery_reserve_pct: f.res === '' ? (cfg.battery_reserve_pct ?? 20) : n(f.res),
     ...sumPatch('size', batt, f.bMode),
     ...sumPatch('panels', pan, f.pMode),
@@ -2813,7 +2814,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const battMoved = patch.battery_kwh !== (cfg.battery_kwh ?? null) || groupsOf(patch.battery_groups) !== groupsOf(cfg.battery_groups);
   const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch || 'has_battery' in patch
     || patch.tariff_import !== (cfg.tariff_import ?? 0) || battMoved
-    || patch.tariff_export !== (cfg.tariff_export ?? 0) || patch.show_export !== !!cfg.show_export
+    || patch.tariff_export !== (cfg.tariff_export ?? 0) || 'show_export' in patch
     || patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) || patch.system_kwp !== (cfg.system_kwp ?? null)
     || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups);
   // App holds the plant still while there are unsaved changes; a switch asked for meanwhile
@@ -2840,7 +2841,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     const said = [];
     if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate ' + moneySymbol() + patch.tariff_import.toFixed(2) + ' a unit');
     if (patch.tariff_export !== (cfg.tariff_export ?? 0)) said.push('export rate ' + moneySymbol() + patch.tariff_export.toFixed(2) + ' a unit');
-    if (patch.show_export !== !!cfg.show_export) said.push(patch.show_export ? 'export shown' : 'export hidden');
+    if ('show_export' in patch) said.push(patch.show_export ? 'export shown' : 'export hidden');
     if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
     if ('has_battery' in patch) said.push(patch.has_battery ? 'has a battery' : 'no battery');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
