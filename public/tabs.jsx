@@ -2840,7 +2840,8 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     const skel = <Skeleton className="fs-in" w="" h={41} r={9} />;
     return (
       <>
-        <SettingsSection id="system" title="Grid">{row('Connected', STEPS.grid.how, skel)}{row(STEPS.rate.title, STEPS.rate.how, skel)}</SettingsSection>
+        <SettingsSection id="system" title="Import">{row('Connected', STEPS.grid.how, skel)}{row(STEPS.rate.title, STEPS.rate.how, skel)}</SettingsSection>
+        <SettingsSection id="system-export" title="Export">{row('Exports', PS_NOTE.exports, skel)}{row(STEPS.export.title, STEPS.export.how, skel)}</SettingsSection>
         <SettingsSection id="system-battery" title="Battery">{row('Has a battery', null, skel)}</SettingsSection>
         <SettingsSection id="system-panels" title="Solar panels">{row('Has solar panels', null, skel)}</SettingsSection>
       </>
@@ -2856,7 +2857,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   return (
     <>
       {/* the first keeps the id the deep links (system, tariff…) scroll to */}
-      <SettingsSection id="system" title="Grid">
+      <SettingsSection id="system" title="Import">
         {row('Connected', STEPS.grid.how, yn('grid', STEPS.grid.title))}
         {gridOn && row(STEPS.rate.title, STEPS.rate.how, <>{box('rate', STEPS.rate.title, '/unit', sym)}{err('rate', 'Enter a price, like 3.40.')}</>)}
       </SettingsSection>
