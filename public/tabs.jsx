@@ -2806,8 +2806,9 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   if (battOn && moved('size')) Object.assign(patch, sumPatch('size', f.size));
   // a reserve set here is confirmed for the setup questions too (SOLAR-247)
   if (battOn && moved('res') && f.res !== '') Object.assign(patch, { battery_reserve_pct: n(f.res), battery_reserve_confirmed: true });
-  const lowNow = battOn && f.low ? n(f.lowPct) : null;
-  if (lowNow !== (cfg.battery_alert_pct ?? null) && !bad.lowPct) patch.battery_alert_pct = lowNow;
+  // compared with the same rule over what is saved, so a stored warning under a saved No isn't a change
+  const lowOf = (x) => (x.batt ?? cfg.has_battery !== false) && x.low ? n(x.lowPct) : null;
+  if (lowOf(f) !== lowOf(f0) && !bad.lowPct) patch.battery_alert_pct = lowOf(f);
   // panels: No saves none (0); Yes with no size clears a saved none
   if (f.pv === false && f.pv !== f0.pv) Object.assign(patch, { system_kwp: 0, panel_groups: null });
   else if (pvOn && moved('pTot')) Object.assign(patch, sumPatch('panels', f.pTot));
