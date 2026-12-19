@@ -2083,14 +2083,13 @@
   /* The setup pop-up (SOLAR-963): a plant's questions over a house drawn in lines (house.js). The
      part asked about lights in its power colour; the rest stays grey. */
   /* one height for every screen, the tallest question's, so the box doesn't jump between them; the buttons keep their place at the foot */
-  .setup { display: flex; flex-direction: column; min-height: min(612px, calc(100dvh - 120px)); }
+  .setup { display: flex; flex-direction: column; }
   /* a new question fades in its words and answer in place; the box, count, picture and buttons stay still (Brynne, 13 Dec) */
   .setup-step { flex: 1; display: flex; flex-direction: column; gap: var(--sp-sm); }
   .setup-step :is(.setup-q, .setup-why, .fs-form) { animation: fade-in var(--dur-slow) var(--ease-out); }
   .setup-step > .fs-form { flex: 1; }
   .setup .setup-step:not(.setup-centre) .fs-actions { margin-top: auto; }
   .setup-centre { text-align: center; }
-  .setup-step.end { justify-content: center; }
   .setup-centre .fs-actions { justify-content: center; }
   .setup-of { min-height: 28px; display: flex; align-items: center; padding-right: var(--sp-3xl); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
   .setup-centre .setup-of { justify-content: center; padding-left: var(--sp-3xl); }
@@ -2118,12 +2117,7 @@
   .hp-sun { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--grid) 55%, transparent)); }
   .hp-new { animation: hp-drop var(--dur-slow) var(--ease-out) both; }
   @keyframes hp-drop { from { transform: translateY(-14px); opacity: 0; } }
-  .setup-tick { display: block; width: 84px; height: 84px; margin: var(--sp-sm) auto 0; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  .setup-tick circle { fill: rgba(var(--accent-rgb),0.16); stroke: none; transform-origin: center; transform-box: fill-box; animation: tick-pop var(--dur-slow) var(--ease-out); }
-  .setup-tick path { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 60; stroke-dashoffset: 60; animation: tick-draw var(--dur-slow) var(--ease-out) var(--dur-fast) forwards; }
-  @keyframes tick-pop { from { transform: scale(.4); opacity: 0; } }
-  @keyframes tick-draw { to { stroke-dashoffset: 0; } }
-  @media (prefers-reduced-motion: reduce) { .setup-step :is(.setup-q, .setup-why, .fs-form), .hp-new, .setup-tick circle { animation: none; } .setup-tick path { animation: none; stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { .setup-step :is(.setup-q, .setup-why, .fs-form), .hp-new { animation: none; } }
 
   /* ---- a locked plant's lock, and the card a crashed page shows ---- */
   .lock-ico { flex: none; }

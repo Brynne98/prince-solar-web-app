@@ -1269,7 +1269,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
 }
 
 // The setup pop-up (SOLAR-963): a plant's questions one at a time over a picture of the home,
-// from a welcome to a tick. Opens by itself once per plant on its first reading (App), and from
+// from a welcome to the last question. Opens by itself once per plant on its first reading (App), and from
 // the Finish setup card at a question. queue: the plants this run sets up, for "plant 1 of 2".
 // at: 'welcome', 'first' (the first question) or a question's id. Each answer is saved on Next,
 // like Settings; Skip leaves it for the card.
@@ -1304,12 +1304,16 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   // a new screen takes focus to its question, unless its box already has it (StepForm)
   const root = useRef(null);
   useEffect(() => { if (!root.current?.contains(document.activeElement)) root.current?.querySelector('.setup-q')?.focus(); }, [cur]);
+  // past the last question: the next plant in the run, or the pop-up closes; no end screen (Brynne, 19 Dec)
+  const finish = useRef(null);
+  useEffect(() => { if (cur === 'end') finish.current?.(); }, [cur]);
   if (!fs || !plant) return null;
   const name = plantLabel(plant);
   const own = (me.plants || []).filter(p => !p.view);
   const next = queue.slice(queue.indexOf(plantId) + 1).map(id => own.find(p => p.id === id)).find(p => p && firstSteps(me, p.id)?.left.length);
   const of = queue.length > 1 ? 'Plant ' + (queue.indexOf(plantId) + 1) + ' of ' + queue.length : null;
   const go = (id) => { setDraft({}); setAfter(null); setAt(id); };
+  finish.current = () => next ? onNext(next.id) : onClose();
   // a saved No keeps the rate question out even if the reload after it fails
   const on = (id, keep = {}) => { setKept(k => ({ ...k, ...keep })); setDraft({}); setAfter(id); };
   // moves on at once and saves behind; a failed save brings its question back (Brynne, 19 Dec)
@@ -1334,19 +1338,6 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
             <p className="setup-why">A few quick questions so your numbers are right. Skip any you don’t know.</p>
             <div className="fs-actions"><button type="button" className="ghost-btn" onClick={onClose}>Later</button>
               <button type="button" className="save-btn" onClick={() => go('first')}>Start</button></div>
-          </div>
-        ) : cur === 'end' ? (
-          <div className="setup-step setup-centre end" key="end">
-            {of && <span className="setup-of">{of}</span>}
-            <svg className="setup-tick" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="38" /><path d="M26 43 L37 54 L59 31" /></svg>
-            {/* skipped questions stay on the Finish setup card: the end says how many, not "set up" */}
-            <h2 className="setup-q" tabIndex={-1}>{fs.left.length ? fs.left.length + (fs.left.length === 1 ? ' question left' : ' questions left') : name + ' is set up'}</h2>
-            <p className="setup-why">{fs.left.length ? 'Answer any time from Finish setup.' + (next ? ' Next: ' + plantLabel(next) + '.' : '')
-              : next ? 'Next: ' + plantLabel(next) + '.' : 'You can change these in Plant settings.'}</p>
-            <div className="fs-actions">{next ? <>
-              <button type="button" className="ghost-btn" onClick={onClose}>Later</button>
-              <button type="button" className="save-btn" onClick={() => onNext(next.id)}>Set up {plantLabel(next)}</button></>
-              : <button type="button" className="save-btn" onClick={onClose}>Done</button>}</div>
           </div>
         ) : (
           <div className="setup-step" key={cur}>
