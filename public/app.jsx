@@ -1062,13 +1062,13 @@ function StatusLine({ snap, idleWord, err, now, menu = false, fallbackZone = pla
 // why: the line under each question in the pop-up, what the value shows (SOLAR-962, words signed 13 Dec)
 // q, hint: the setup pop-up's question and the line under its box (SOLAR-963); order: the pop-up's
 const STEPS = {
-  grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.', why: '' },
-  rate: { title: 'Electricity rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', hint: 'On your electricity bill or prepaid slip.', why: 'Shows what solar saved you.', ph: '0.00' },
+  grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.' },
+  rate: { title: 'Electricity rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', ph: '0.00' },
   // asked of everyone until answered; No skips size and reserve (SOLAR-1057)
-  battery: { title: 'Battery', q: 'Do you have a battery?', how: '', why: '' },
-  size: { title: 'Battery size', q: 'How big is your battery?', how: 'On the battery’s label.', why: 'Shows how long your battery lasts.' },
-  reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', hint: 'The % your battery stops at. Often 20%.', why: 'Time left counts down to this.', ph: '0' },
-  panels: { title: 'Solar panels', q: 'How many solar panels do you have?', how: 'On the panel’s label.', why: 'Optional. We’ll use this for future figures.' },
+  battery: { title: 'Battery', q: 'Do you have a battery?', how: '' },
+  size: { title: 'Battery size', q: 'How big is your battery?', how: 'On the battery’s label.' },
+  reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', hint: 'The % your battery stops at. Often 20%.', ph: '0' },
+  panels: { title: 'Solar panels', q: 'How many solar panels do you have?', how: 'On the panel’s label.' },
 };
 // Settings shows the same titles and lines; empty boxes show the number's shape, not a sample (SOLAR-400)
 export { STEPS };
@@ -1221,7 +1221,7 @@ export { rowsFrom };
 // takes. A question opened again (Back) starts from what is saved.
 // Battery and panel rows are saved (battery_groups, panel_groups), as Settings saves them.
 // onDraft: what is typed so far, for the picture (house.js); null where nothing usable is.
-function StepForm({ id, cfg, busy, onSave, onSkip, last, onDraft }) {
+function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
   // grid and battery: Yes, No or Not sure answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
@@ -1250,15 +1250,15 @@ function StepForm({ id, cfg, busy, onSave, onSkip, last, onDraft }) {
   const sym = moneySymbol ? moneySymbol() : 'R';
   return (
     <form className="fs-form" onSubmit={save} ref={box}>
-      {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} describedBy="setup-hint" />}
-      {tap && <Segmented block label={STEPS[id].title} value={v} disabled={busy}
-        onChange={g => { if (g === 'skip') return onSkip(); setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={YES_NO_UNSURE} />}
+      {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} />}
+      {tap && <Segmented block label={STEPS[id].title} value={v}
+        onChange={g => { if (g === 'skip') return onSkip(); setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={id === 'grid' ? YES_NO : YES_NO_UNSURE} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} describedBy="setup-hint" />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
-      {!tap && <p className="setup-hint" id="setup-hint">{STEPS[id].hint || STEPS[id].how}</p>}
+      {STEPS[id].hint && <p className="setup-hint" id="setup-hint">{STEPS[id].hint}</p>}
       {!tap && <div className="fs-actions">
-        <button type="button" className="ghost-btn setup-skip" onClick={onSkip} disabled={busy}>Skip</button>
-        <BusyButton type="submit" className="save-btn" busy={busy} busyText="Saving…" disabled={!ok}>{last ? 'Finish' : 'Next'}</BusyButton>
+        <button type="button" className="ghost-btn setup-skip" onClick={onSkip}>Skip</button>
+        <button type="submit" className="save-btn" disabled={!ok}>{last ? 'Finish' : 'Next'}</button>
       </div>}
     </form>
   );
@@ -1271,8 +1271,8 @@ function StepForm({ id, cfg, busy, onSave, onSkip, last, onDraft }) {
 // like Settings; Skip leaves it for the card.
 function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }) {
   const [at, setAt] = useState(start);
-  const [after, setAfter] = useState(null);   // moved on from this question: the next is read once the save is in
-  const [busy, setBusy] = useState(false);
+  const [after, setAfter] = useState(null);   // moved on from this question
+  const chain = useRef(Promise.resolve());     // answers save one after another behind the pop-up
   const [draft, setDraft] = useState({});
   const [kept, setKept] = useState({});       // answers saved in this run, until the reload after them is in
   const shown = useRef(1);                    // battery modules drawn last time: added ones drop in
@@ -1307,25 +1307,23 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const go = (id) => { setDraft({}); setAfter(null); setAt(id); };
   // a saved No keeps the rate question out even if the reload after it fails
   const on = (id, keep = {}) => { setKept(k => ({ ...k, ...keep })); setDraft({}); setAfter(id); };
-  const save = async (patch) => {
-    setBusy(true);
-    try {
-      // the reserve's Next confirms it for everyone on the plant (SOLAR-247)
-      await savePlantConfig(plantId, cur === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch);
-      await onSaved();
-      on(cur, cur === 'grid' ? { grid: patch.has_grid } : cur === 'battery' ? { battery: patch.has_battery } : {});
-    } catch (e) { toast('Couldn’t save. Try again.', { error: true }); }
-    finally { setBusy(false); }
+  // moves on at once and saves behind; a failed save brings its question back (Brynne, 19 Dec)
+  const save = (patch) => {
+    const q = cur;
+    // the reserve's Next confirms it for everyone on the plant (SOLAR-247)
+    const full = q === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch;
+    on(q, { ...draft, ...(q === 'grid' ? { grid: patch.has_grid } : q === 'battery' ? { battery: patch.has_battery } : {}) });
+    chain.current = chain.current.then(() => savePlantConfig(plantId, full))
+      .then(() => onSaved(), () => { toast('Couldn’t save. Try again.', { error: true }); go(q); }).catch(() => {});
   };
   const picture = <div dangerouslySetInnerHTML={{ __html: pic.svg }} />;
   return (
-    <Dialog keep busy={busy} label={'Set up ' + name} onClose={onClose}>
+    <Dialog keep label={'Set up ' + name} onClose={onClose}>
       <div className="setup" ref={root}>
         {cur === 'welcome' ? (
           <div className="setup-step setup-centre" key="welcome">
             {/* the same rows above the picture as a question has, unseen, so the house stays put (Brynne, 13 Dec) */}
             <span className="setup-of">{of}</span>
-            <div className="setup-seg setup-ghost" aria-hidden="true"><i /></div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>Set up {name}</h2>
             <p className="setup-why">A few quick questions so your numbers are right. Skip any you don’t know.</p>
@@ -1348,13 +1346,17 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
         ) : (
           <div className="setup-step" key={cur}>
             {/* the plant, the count, and a piece per question (Brynne, 13 Dec, pick 3); "plant 1 of 2" is the welcome's and the end's */}
-            <div className="setup-of">{ids.indexOf(cur) > 0 && <button type="button" className="setup-back" aria-label="Back" disabled={busy}
-              onClick={() => go(ids[ids.indexOf(cur) - 1])}><Icon id="back" /></button>}<b>{name}</b><span className="setup-n">Question {ids.indexOf(cur) + 1} of {ids.length}</span></div>
-            <div className="setup-seg" aria-hidden="true">{ids.map((x, k) => <i key={x} className={k <= ids.indexOf(cur) ? 'on' : null} />)}</div>
+            {/* Back and the plant name are one control (Brynne, 19 Dec); the bar below gives the count */}
+            <div className="setup-of">{ids.indexOf(cur) > 0
+              ? <button type="button" className="setup-back" aria-label={'Back, ' + name} onClick={() => go(ids[ids.indexOf(cur) - 1])}><Icon id="back" /><b>{name}</b></button>
+              : <b>{name}</b>}
+              {/* a ring and the count on the right (Brynne, 19 Dec) */}
+              <span className="setup-n" role="img" aria-label={'Question ' + (ids.indexOf(cur) + 1) + ' of ' + ids.length}>
+                <svg viewBox="0 0 20 20" strokeWidth="2.5" aria-hidden="true">{/* reuse-check: allow: a progress ring, not an icon */}<circle cx="10" cy="10" r="8" /><circle className="on" cx="10" cy="10" r="8" pathLength="1"
+                  strokeDasharray={(ids.indexOf(cur) + 1) / ids.length + ' 1'} /></svg>{ids.indexOf(cur) + 1}/{ids.length}</span></div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
-            {STEPS[cur].why && <p className="setup-why">{STEPS[cur].why}</p>}
-            <StepForm key={cur} id={cur} cfg={c} busy={busy} onSave={save} onSkip={() => on(cur)} onDraft={setDraft} last={cur === ids[ids.length - 1]} />
+            <StepForm key={cur} id={cur} cfg={c} onSave={save} onSkip={() => on(cur)} onDraft={setDraft} last={cur === ids[ids.length - 1]} />
           </div>
         )}
       </div>
