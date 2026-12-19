@@ -5,7 +5,7 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEP_SUMS, YES_NO, StepField, WallStatus, cfgFields, fmtAgo, plantStatus, readAgo, REASON_WORD, stepNum, sumPatch, toast, usesGrid, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, YES_NO, StepField, WallStatus, cfgFields, fmtAgo, plantStatus, readAgo, REASON_WORD, stepNum, sumPatch, toast, usesGrid, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, ticksIn, tipLeftFor, useChartSize, useDayPicker, useGlide, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
@@ -2744,20 +2744,10 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
 
 // Per-plant numbers live in plant_config and are the user's to edit. Timezone and currency arrive
 // from SunSynk at link time and are never sent from here (South Africa only, for now).
-// Plant settings (SOLAR-1057, Brynne 19 Dec): four titled groups, each led by its Yes/No; a No hides
-// what hangs off it. Each value is one box, totals only. One save bar for the page. Boxes are the
-// setup pop-up's own (StepField, STEPS), so a value is entered the same way in both.
-const PS_INFO = {
-  rate: 'What you pay per unit (kWh), from your electricity bill. Used to work out what you save.',
-  export: 'What you’re paid per unit you send to the grid. Used for Earned.',
-  size: 'Your battery’s size in kWh. It’s on the battery’s label or your installer’s quote.',
-  reserve: 'The level your battery stops at. Time left counts down to this.',
-  panels: 'Your panels’ size in kW. It’s on your installer’s quote.',
-};
-// a row: its name (and info) at the left, its control at the right, all controls one width
-const PsRow = ({ label, info, children }) => (
-  <div className="ps-row"><span className="ps-l">{label}{info && <InfoDot text={info} />}</span><span className="ps-c">{children}</span></div>
-);
+// Plant settings (SOLAR-1057): four groups, each led by its Yes / No; a No hides what hangs off it.
+// Totals only. One save bar for the page. The look is the Settings cards' own (Brynne, 19 Dec:
+// keep the look and feel); the boxes are the setup pop-up's (StepField, STEPS).
+const PS_NOTE = { exports: 'Adds Exported and Earned to Live.', low: 'When it drops below the level you set.' };
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
@@ -2828,7 +2818,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     // a box still wrong: its line shows and focus goes to the first
     if (wrong) {
       setTried(true);
-      setTimeout(() => /** @type {HTMLInputElement | null} */ (document.querySelector('.settings-page .ps-card .fs-in.bad input'))?.focus());
+      setTimeout(() => /** @type {HTMLInputElement | null} */ (document.querySelector('.settings-page [id^="settings-system"] .fs-in.bad input'))?.focus());
       return;
     }
     setBusy(true);
@@ -2843,44 +2833,49 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     setBusy(false);
   };
 
-  if (!me) return <SettingsSection id="system" title="Grid" bare><div className="ps-card"><Skeleton w="" h={128} r={16} /></div></SettingsSection>;
+  // The plant list is still on its way: the cards with their words, and a shimmer in each box's
+  // place at its size, so nothing moves when the values land (SOLAR-221).
+  const row = (label, note, action) => <SettingRow className="sset-row" label={label} note={note} actionClass="conn-actions sset-one" action={action} />;
+  if (!me) {
+    const skel = <Skeleton className="fs-in" w="" h={41} r={9} />;
+    return (
+      <>
+        <SettingsSection id="system" title="Grid">{row('Connected', STEPS.grid.how, skel)}{row(STEPS.rate.title, STEPS.rate.how, skel)}</SettingsSection>
+        <SettingsSection id="system-battery" title="Battery">{row('Has a battery', null, skel)}</SettingsSection>
+        <SettingsSection id="system-panels" title="Solar panels">{row('Has solar panels', null, skel)}</SettingsSection>
+      </>
+    );
+  }
   if (!plant) return <SettingsSection id="system" title="Your system"><div className="field-note">No plant connected yet.</div></SettingsSection>;
   const sym = moneySymbol ? moneySymbol() : (cfg.currency || '');
-  const yn = (k, label) => <Segmented className="ps-yn" label={label} value={f[k]} onChange={set(k)} options={YES_NO} />;
-  const box = (k, label, unit, pre, mode = 'decimal') => (
-    <StepField value={f[k]} onChange={set(k)} label={label} pre={pre} unit={unit} inputMode={mode} ph={unit === '%' ? '0' : '0.00'} invalid={tried && bad[k]} />
+  const err = (k, text) => tried && bad[k] ? <p className="sset-err" role="alert">{text}</p> : null;
+  const yn = (k, label) => <Segmented size="sm" label={label} value={f[k]} onChange={set(k)} options={YES_NO} />;
+  const box = (k, label, unit, pre, mode = 'decimal', ph = '0.00') => (
+    <StepField value={f[k]} onChange={set(k)} label={label} pre={pre} unit={unit} inputMode={mode} ph={ph} invalid={tried && bad[k]} />
   );
   return (
     <>
       {/* the first keeps the id the deep links (system, tariff…) scroll to */}
-      <SettingsSection id="system" title="Grid" bare>
-        <div className="ps-card">
-          <PsRow label="Connected to the grid?">{yn('grid', 'Connected to the grid?')}</PsRow>
-          {gridOn && <PsRow label="Import rate" info={PS_INFO.rate}>{box('rate', 'Import rate', '/kWh', sym)}</PsRow>}
-        </div>
+      <SettingsSection id="system" title="Grid">
+        {row('Connected', STEPS.grid.how, yn('grid', STEPS.grid.title))}
+        {gridOn && row(STEPS.rate.title, STEPS.rate.how, <>{box('rate', STEPS.rate.title, '/unit', sym)}{err('rate', 'Enter a price, like 3.40.')}</>)}
       </SettingsSection>
-      {gridOn && <SettingsSection id="system-export" title="Export" bare>
-        <div className="ps-card">
-          <PsRow label="Export to the grid?">{yn('exp', 'Export to the grid?')}</PsRow>
-          {expOn && <PsRow label="Export rate" info={PS_INFO.export}>{box('expRate', 'Export rate', '/kWh', sym)}</PsRow>}
-        </div>
+      {gridOn && <SettingsSection id="system-export" title="Export">
+        {row('Exports', PS_NOTE.exports, yn('exp', STEPS.exports.title))}
+        {expOn && row(STEPS.export.title, STEPS.export.how, <>{box('expRate', STEPS.export.title, '/unit', sym)}{err('expRate', 'Enter a price, like 3.40.')}</>)}
       </SettingsSection>}
-      <SettingsSection id="system-battery" title="Battery" bare>
-        <div className="ps-card">
-          <PsRow label="Have a battery?">{yn('batt', 'Have a battery?')}</PsRow>
-          {battOn && <PsRow label="Size" info={PS_INFO.size}>{box('size', 'Battery size', 'kWh')}</PsRow>}
-        </div>
-        {battOn && <div className="ps-card"><PsRow label="Reserve" info={PS_INFO.reserve}>{box('res', 'Reserve', '%', null, 'numeric')}</PsRow></div>}
-        {battOn && <div className="ps-card">
-          <PsRow label="Low battery warning"><Switch on={f.low} onChange={set('low')} label="Low battery warning" /></PsRow>
-          {f.low && <PsRow label="Warn me at">{box('lowPct', 'Warn me at', '%', null, 'numeric')}</PsRow>}
-        </div>}
+      <SettingsSection id="system-battery" title="Battery">
+        {row('Has a battery', null, yn('batt', STEPS.battery.title))}
+        {battOn && <>
+          {row('Size', STEPS.size.how, <>{box('size', STEPS.size.title, 'kWh', null, 'decimal', '0.0')}{err('size', 'Enter more than 0 kWh.')}</>)}
+          {row('Reserve', STEPS.reserve.how, <>{box('res', 'Reserve', '%', null, 'numeric', '0')}{err('res', 'Enter 0 to 100.')}</>)}
+          {row('Low battery warning', PS_NOTE.low, <Switch on={f.low} onChange={set('low')} label="Low battery warning" />)}
+          {f.low && row('Warn me at', null, <>{box('lowPct', 'Warn me at', '%', null, 'numeric', '0')}{err('lowPct', 'Enter 1 to 99.')}</>)}
+        </>}
       </SettingsSection>
-      <SettingsSection id="system-panels" title="Solar panels" bare>
-        <div className="ps-card">
-          <PsRow label="Have solar panels?">{yn('pv', 'Have solar panels?')}</PsRow>
-          {pvOn && <PsRow label="Size" info={PS_INFO.panels}>{box('pTot', 'Panel size', 'kW')}</PsRow>}
-        </div>
+      <SettingsSection id="system-panels" title="Solar panels">
+        {row('Has solar panels', null, yn('pv', STEPS.solar.title))}
+        {pvOn && row('Size', STEPS.panels.how, <>{box('pTot', STEPS.panels.title, 'kW', null, 'decimal', '0.0')}{err('pTot', 'Enter more than 0 kW.')}</>)}
       </SettingsSection>
 
       {dirty && (

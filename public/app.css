@@ -732,7 +732,7 @@
   .sset-flash { animation: sset-flash 1.1s ease-out 0.15s 1; }
   /* a section of separate cards (Billing's logins) flashes each card, so the glow keeps their corners (SOLAR-275) */
   .sset-cards.sset-flash { animation: none; }
-  .sset-cards.sset-flash > .sset, .sset-cards.sset-flash > .ps-card > .ps-row { animation: sset-flash 1.1s ease-out 0.15s 1; }
+  .sset-cards.sset-flash > .sset { animation: sset-flash 1.1s ease-out 0.15s 1; }
   @keyframes sset-flash {
     0%, 100% { border-color: var(--line); box-shadow: 0 0 0 0 rgba(var(--accent-rgb),0); }
     35% { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb),0.18); }
@@ -1214,14 +1214,26 @@
   .sset .sset-body > .field + .field { margin-top: var(--sp-xl); }
   .sset .toggle-hint { font-size: var(--fs-sm); }   /* hints are 13px or more (SOLAR-14) */
   /* Low battery (SOLAR-957): its own row; with more plants a row each under it, same left edge, tight */
+  /* Tariff, Plant and Battery: the login rows' layout (name and hint left, control right).
+     The name is a <label> or a <div> of spans, so stack the spans like the login rows' divs. */
+  .sset-row .conn-text > span { display: block; }
+  /* no rules between these rows (the tiles already box each answer); 20px apart, like Display's fields */
+  .conn-row.sset-row { border-top: none; padding: var(--sp-sm) 0; }
+  .sset-body > .sset-row:last-child { padding-bottom: 0; }
   /* no margin at a card's top or bottom edge, so the space above and below its content is the padding alone (SOLAR-284) */
   .sset-body > :first-child:not(dialog), .dl-field > :first-child { margin-top: 0; }
   .sset-body > :last-child:not(dialog), .sset-body > :last-child:not(dialog) > :last-child:not(dialog) { margin-bottom: 0; }   /* a pop-up keeps margin: auto, which centres it (SOLAR-291), and its X keeps its own (SOLAR-521) */
+  /* the fields are First steps' own (SOLAR-170): one field on the right */
+  .sset-one { flex-direction: column; align-items: flex-end; gap: var(--sp-xs); }
+  .sset-one .fs-in { width: 300px; }   /* one width for every field in Settings */
   .sset-err { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--bad); }
   .input[aria-invalid="true"], .input[aria-invalid="true"]:focus { border-color: var(--bad); }
   /* reserve's slider runs the row's full width under its name and box, filled to the value */
   /* pick one of a few (Plant, Battery, Display): described tiles across the row, native radios underneath */
   @media (max-width: 600px) {
+    .sset-row > .conn-text { flex-basis: 100%; }   /* on a phone each control drops under its name */
+    .sset-one { align-items: stretch; width: 100%; }
+    .sset-one .fs-in { width: 100%; }
   }
 
 
@@ -1306,22 +1318,24 @@
      "Signing out…" with its spinner and "Go to Billing"; .skel-btn holds a button's place at its height */
   #settings-download .conn-form-actions > button, #settings-actions .conn-actions > button, #settings-delete .conn-actions > button { min-width: 152px; }
   .skel-btn { height: 34px; }
-  /* Plant settings (SOLAR-1057): Material 3 segmented lists. Each card's rows are segments 2px
-     apart, round only at the card's ends; a name (and its info) left, its control right, every
-     control one width: Yes | No as wide as the boxes, no tick */
-  .ps-card { display: flex; flex-direction: column; gap: var(--sp-3xs); }
-  .sset-cards > .ps-card + .ps-card { margin-top: var(--sp-md); }
-  .ps-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-lg); min-height: 64px; box-sizing: border-box;
-    padding: var(--sp-sm) var(--sp-lg); background: var(--panel); border: 1px solid var(--card-edge); border-radius: var(--r-sm); }
-  .ps-row:first-child { border-top-left-radius: var(--r-xl); border-top-right-radius: var(--r-xl); }
-  .ps-row:last-child { border-bottom-left-radius: var(--r-xl); border-bottom-right-radius: var(--r-xl); }
-  .ps-l { display: inline-flex; align-items: center; gap: var(--sp-xs); min-width: 0; font-size: var(--fs-md); }
-  .ps-c { flex: none; width: 200px; }
-  .ps-c:has(> .switch) { width: auto; }
-  .ps-c .fs-in { width: 100%; box-sizing: border-box; }
-  .ps-yn { display: flex; width: 100%; height: 41px; box-sizing: border-box; }
-  .ps-yn .seg-btn { flex: 1; min-height: 0; padding: 0 var(--sp-sm); }
-  @media (max-width: 599px) { .ps-c { width: 150px; } .ps-yn { height: 46px; } .ps-row { padding: var(--sp-sm) var(--sp-md); } }
+  /* Plant settings, four groups (SOLAR-943): each name on the left, every field in one
+     right-hand column, narrower on a phone */
+  [id^="settings-system"] .conn-row.sset-row { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-xl); align-items: start;
+    padding: var(--sp-lg) 0; border-top: 1px solid var(--line); }
+  [id^="settings-system"] .conn-row.sset-row:first-child { border-top: none; padding-top: 0; }
+  [id^="settings-system"] .sset-row > * { align-self: start; }   /* .conn-actions centres itself elsewhere */
+  [id^="settings-system"] .sset-row > .conn-text { flex-basis: auto; }
+  [id^="settings-system"] .sset-one { width: 100%; align-items: stretch; }
+  [id^="settings-system"] .sset-one .fs-in { width: 100%; }
+  /* a switch keeps its own width, at the column's right */
+  [id^="settings-system"] .sset-one:has(> .switch) { align-items: flex-end; }
+  /* Yes | No: the text boxes' height, the column's full width, equal halves */
+  [id^="settings-system"] .segmented { display: flex; width: 100%; height: 41px; box-sizing: border-box; }
+  [id^="settings-system"] .seg-btn { flex: 1; min-height: 0; padding: 0 var(--sp-sm); }
+  @media (max-width: 599px) {
+    [id^="settings-system"] .segmented { height: 46px; }
+    [id^="settings-system"] .conn-row.sset-row { grid-template-columns: minmax(0, 1fr) 184px; gap: var(--sp-md); }
+  }
   /* Your data: Plant on its own row, From and To side by side under it, Download bottom right;
      one column on a phone */
   .dl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-lg); }
@@ -1360,6 +1374,9 @@
 
   /* No rules inside Settings cards: space alone sets rows apart (SOLAR-250) */
   .settings-page .conn-row { border-top: none; }
+  .settings-page [id^="settings-system"] .conn-row.sset-row { border-top: none; padding: 0; }
+  .settings-page [id^="settings-system"] .conn-row.sset-row + .conn-row.sset-row { margin-top: var(--sp-4xl); }
+  .settings-page [id^="settings-system"] .conn-row.sset-row:first-child { padding-top: 0; }
   .settings-page .conn-row { padding: var(--sp-sm) 0; }
   .settings-page .conn-row:first-child { padding-top: 0; }
   /* Billing's Plants: one card per login, its email first and plain to read */
