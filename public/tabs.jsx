@@ -5,7 +5,7 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, firstSteps, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, saveFirstSteps, stepFix, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, stepFix, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, ticksIn, tipLeftFor, useChartSize, useDayPicker, useGlide, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
@@ -3224,25 +3224,6 @@ function DeleteAccountRow({ email, acct, onBilling }) {
 }
 
 // Settings: the plant on screen.
-// The First steps card once hidden (SOLAR-170): here only while it has steps left.
-function FirstStepsSection({ me, plantId, onSaved }) {
-  const [busy, setBusy] = React.useState(false);
-  const fs = firstSteps(me, plantId);
-  if (!fs || !fs.mine.hidden || !fs.left.length) return null;
-  // Done, the card is back on screen; failed, the red toast says so
-  const show = () => {
-    setBusy(true);
-    saveFirstSteps(me, plantId, { hidden: false }).then(() => { window.track('first_steps_shown_done'); return onSaved(); })
-      .catch(() => toast('Couldn’t show First steps. Try again.', { error: true })).finally(() => setBusy(false));
-  };
-  return (
-    <SettingsSection id="steps" title="First steps">
-      <SettingRow className="sset-row" label="Finish setup" note={fs.left.length === 1 ? '1 step left.' : fs.left.length + ' steps left.'}
-        action={<button type="button" className="ghost-btn" onClick={show} disabled={busy}>Show</button>} />
-    </SettingsSection>
-  );
-}
-
 // Notifications (SOLAR-402, rebuilt in SOLAR-952): one switch per alert or report. It goes to
 // every way that carries it: email always, a pop-up where pop-ups are on (pop-ups carry alerts
 // only). A new way (a phone app, WhatsApp) is one more entry in NOTIF_CHANNELS: the kinds it
@@ -3548,7 +3529,6 @@ function PlantSettings({ me, plantId, onSaved, onDirty, switchBlocked, flash, on
         {/* the header names the plant: no heading of its own (SOLAR-943) */}
         <div className="page-head"><p>Changes apply to everyone on this plant.</p></div>
         <PlantSections me={me} plantId={plantId} onSaved={onSaved} onDirty={onDirty} switchBlocked={switchBlocked} />
-        <FirstStepsSection me={me} plantId={plantId} onSaved={onSaved} />
       </div>
     </SettingsFlash.Provider>
   );

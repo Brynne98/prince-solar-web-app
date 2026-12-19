@@ -324,7 +324,7 @@ function useSlow(waiting, since) {
 // A plant's setup still to do, under its name in the plant menu (SOLAR-963): "Setup 1 of 4"
 const setupLine = (me, p) => {
   const fs = p.view ? null : firstSteps(me, p.id);
-  if (!fs || !fs.left.length || stepMarks(me, p).hidden) return null;
+  if (!fs || !fs.left.length) return null;
   return <small className="pm-setup">Setup {fs.steps.length - fs.left.length} of {fs.steps.length}</small>;
 };
 function PlantMenu({ me, plantId, onPlant, fallback, accounts, onStopped, onManage, deleting = [], snap, idleWord, err }) {
@@ -1115,6 +1115,8 @@ function firstSteps(me, plantId) {
     batt && { id: 'reserve', done: !!c.battery_reserve_confirmed || (c.battery_reserve_pct ?? 20) !== 20 },
     // the panel size, kept for figures to come (SOLAR-963; left out in SOLAR-962)
     { id: 'solar', done: c.system_kwp != null },
+    // its size after Yes: counted like the pop-up counts it, so the card and the pop-up agree
+    c.system_kwp !== 0 && { id: 'panels', done: c.system_kwp > 0 },
   ].filter(Boolean);
   return { cfg: c, mine, steps, left: steps.filter(s => !s.done) };
 }
@@ -1394,10 +1396,9 @@ function Ring({ value }) {
 
 // The Finish setup card (SOLAR-170, SOLAR-1057): one short row, a ring with "2/5", the next
 // question and an arrow, in the sidebar (top of the page on a phone). A tap opens the setup
-// pop-up at that question (onOpen); X hides the card.
+// pop-up at that question (onOpen). No close: it goes once every question is answered, here or in
+// Plant settings (Brynne, 19 Dec).
 function FirstSteps({ me, plantId, onSaved, onOpen, variant }) {
-  const [gone, setGone] = useState(false);   // Hide pressed, until prefs come back
-  useEffect(() => { setGone(false); }, [plantId]);
   const fs = firstSteps(me, plantId);
   // Every step done, here or in Settings: marked done, so it stays away. Both copies of the
   // card (sidebar and phone) see it; the ref keeps each to one write.
@@ -1408,16 +1409,10 @@ function FirstSteps({ me, plantId, onSaved, onOpen, variant }) {
     marked.current = plantId;
     saveFirstSteps(me, plantId, { done: true }).then(() => { window.track('first_steps_finished_done'); return onSaved(); }).catch(() => { marked.current = null; });
   }, [finished, plantId]);
-  if (!fs || !fs.left.length || fs.mine.hidden || gone) return null;
+  if (!fs || !fs.left.length) return null;
   const n = fs.steps.length, done = n - fs.left.length;
   const count = done + ' of ' + n;
   const nextId = fs.left[0].id;
-  const hide = () => {
-    setGone(true);
-    // A failed hide brings the card back, and the red toast says so (SOLAR-166)
-    saveFirstSteps(me, plantId, { hidden: true }).then(() => { window.track('first_steps_hidden_done'); return onSaved(); })
-      .catch(() => { setGone(false); toast('Couldn’t hide First steps. Try again.', { error: true }); });
-  };
   return (
     <div className={'fs-wrap fs-' + variant}>
       <section className="fs-card" aria-label="Finish setup">
@@ -1426,7 +1421,6 @@ function FirstSteps({ me, plantId, onSaved, onOpen, variant }) {
           <span className="fs-txt"><b>Finish setup</b><span>Next: {STEPS[nextId].title}</span></span>
           <Icon id="next" />
         </button>
-        <button type="button" className="fs-x" aria-label="Hide" onClick={hide}><Icon id="close" /></button>
       </section>
       {/* the tablet's narrow sidebar: a ring and the count, opening the next question */}
       {variant === 'rail' && (
@@ -2239,7 +2233,7 @@ function App({ links, userId }) {
   // questions left, on the plant's first reading; asked marks it so, on every device.
   const [setup, setSetup] = useState(null);
   const openSetup = (at, how) => {
-    const left = (me?.plants || []).filter(p => !p.view && p.id !== plantId && firstSteps(me, p.id)?.left.length && !stepMarks(me, p).hidden);
+    const left = (me?.plants || []).filter(p => !p.view && p.id !== plantId && firstSteps(me, p.id)?.left.length);
     window.track('setup_opened_done', { how });
     // opened at all counts as asked, so the welcome doesn't follow later by itself
     asked.current.add(plantId);
@@ -2253,7 +2247,7 @@ function App({ links, userId }) {
     const plant = (me?.plants || []).find(p => p.id === plantId);
     if (!firstRead || setup || !plant || plant.view || asked.current.has(plantId)) return;
     const mine = stepMarks(me, plant);
-    if (mine.asked || mine.hidden || !firstSteps(me, plantId)?.left.length) return;
+    if (mine.asked || !firstSteps(me, plantId)?.left.length) return;
     // the welcome is seen once per account; a later plant starts at its first question (Brynne, 13 Dec)
     const seen = asked.current.size > 0 || Object.values(me.prefs?.firstSteps || {}).some(x => x && x.asked);
     openSetup(seen ? 'first' : 'welcome', 'auto');

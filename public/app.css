@@ -1970,7 +1970,7 @@
   .fs-wrap { position: relative; }
   .nav .fs-wrap { margin-top: auto; margin-bottom: var(--sp-sm); }   /* with the nav's 2 px gap, the same 12 px as Settings to the account line */
   /* one short row (SOLAR-1057): the whole row opens the next question, so it reads as a button: arrow, hover shade */
-  .fs-card { display: flex; align-items: center; gap: var(--sp-2xs); padding: var(--sp-2xs); border-radius: var(--r-lg);
+  .fs-card { display: flex; align-items: center; padding: var(--sp-2xs); border-radius: var(--r-lg);
     background: rgba(var(--accent-rgb),0.05); border: 1px solid rgba(var(--accent-rgb),0.22); }
   .fs-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-sm); min-height: 44px; padding: var(--sp-2xs) var(--sp-xs);
     border: none; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
@@ -1985,9 +1985,6 @@
   .fs-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .fs-txt b { font-size: var(--fs-md); font-weight: 600; }
   .fs-txt span { font-size: var(--fs-xs); color: var(--muted); }
-  .fs-x { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; border: none; background: none; border-radius: var(--r-md); color: var(--dim); cursor: pointer; }
-  .fs-x:hover { color: var(--text); background: rgba(var(--ink-rgb),0.05); }
-  .fs-x .ico { width: var(--icon-sm); height: var(--icon-sm); }
   .fs-mini { display: none; }
   .fs-form { display: flex; flex-direction: column; gap: var(--sp-md); }
   .fs-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }   /* Skip, then Save, at the right like every form */
@@ -2048,7 +2045,6 @@
     .fs-row.solo { grid-template-columns: 64px 12px minmax(0, 1fr); }
     .fs-rm { width: 44px; height: 44px; }
     /* finger-sized close and back */
-    .fs-x { width: 44px; height: 44px; }
     .fs-back { height: 44px; margin: calc(-1 * var(--sp-md)) var(--sp-2xs) calc(-1 * var(--sp-md)) calc(-1 * var(--sp-sm)); }
   }
 
