@@ -2058,7 +2058,7 @@
   .fs-times { text-align: center; color: var(--dim); font-family: var(--display); font-size: var(--fs-lg); letter-spacing: -0.02em; font-feature-settings: "tnum"; }
   .fs-rm { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: none; border-radius: var(--r-md); background: none; color: var(--dim); cursor: pointer; }
   .fs-rm:hover { color: var(--text); }
-  .fs-add { align-self: flex-start; padding: var(--sp-2xs) 0; border: none; background: none; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+  .fs-add { display: inline-flex; align-items: center; gap: var(--sp-2xs); align-self: flex-start; padding: var(--sp-2xs) 0; border: none; background: none; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
   .fs-phone { display: none; }
   /* tablet: the 84 px sidebar keeps a ring and the count */
   @media (min-width: 600px) and (max-width: 1023px) {

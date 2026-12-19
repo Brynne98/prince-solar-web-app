@@ -5,12 +5,12 @@
 // the web's .house-pic defines them (house.js), the phone puts its palette in (src/house.ts).
 // class and style attributes are for the web's CSS only (glow, drop-in); the phone drops them.
 //
-// id: the question on screen ('grid', 'rate', 'exports', 'export', 'battery', 'size', 'reserve', 'panels'; '' for none).
+// id: the question on screen ('grid', 'rate', 'exports', 'export', 'battery', 'size', 'reserve', 'solar', 'panels'; '' for none).
 // v: what is typed so far, null where nothing is: { grid, battery, rate, export, size, reserve, count, kw, sym }.
 // Until a figure is typed the picture shows a usual home: 12 panels, a 15 kWh battery, 20% reserve.
 // battery false: no stack and no battery wire.
 export type HouseValues = {
-  grid?: boolean | null; battery?: boolean | null; exports?: boolean | null; rate?: number | null; export?: number | null; size?: number | null; reserve?: number | null;
+  grid?: boolean | null; battery?: boolean | null; exports?: boolean | null; solar?: boolean | null; rate?: number | null; export?: number | null; size?: number | null; reserve?: number | null;
   count?: number | null; kw?: number | null; sym?: string;
 };
 export type Pt = number[];
@@ -269,15 +269,16 @@ export const viewBox = `0 ${VIEW.top} 330 ${VIEW.high}`;
 export function housePicture(id: string, v: HouseValues, shown = 6) {
   const typed = (k: keyof HouseValues) => v[k] != null;
   const num = (k: 'size' | 'reserve' | 'count' | 'rate') => typed(k) ? Math.max(0, v[k] as number) : DEF[k];
-  const hasGrid = v.grid !== false, hasBattery = v.battery !== false;
+  const hasGrid = v.grid !== false, hasBattery = v.battery !== false, hasPanels = v.solar !== false;
   const mods = hasBattery ? Math.max(1, Math.min(6, Math.ceil(num('size') / 5))) : 0;
   const pct = Math.min(100, Math.round(num('reserve')));
-  const grid = hasGrid && (id === 'rate' || id === 'exports' || id === 'export' || id === 'grid'), solar = id === 'panels';
+  const grid = hasGrid && (id === 'rate' || id === 'exports' || id === 'export' || id === 'grid'), solar = hasPanels && (id === 'solar' || id === 'panels');
   const count = Math.max(1, Math.floor(num('count'))), pv = panels(count, solar), bat = hasBattery ? battery(id, mods, shown, pct) : null, tower = pylon(grid);
   // the halo; the web adds a glow (.hp-sun)
   const sun = `<circle class="hp-sun" cx="31" cy="32" r="8.5" fill="var(--grid)" stroke="var(--grid)" stroke-opacity=".13" stroke-width="7"/>`;
   // no grid: no pylon and no wire, as no battery draws no battery (Brynne, 19 Dec)
-  let s = sun + grounds() + roofSoffit() + walls() + roof() + pv.drawing + garden() + (hasGrid ? tower.drawing : '');
+  // no panels: a bare roof (Brynne, 19 Dec)
+  let s = sun + grounds() + roofSoffit() + walls() + roof() + (hasPanels ? pv.drawing : '') + garden() + (hasGrid ? tower.drawing : '');
   // the grid cable droops from the near arm and comes in at the middle of the inverter's right side,
   // ending behind its box so its right edge is the joint
   const gridWires = (hasGrid ? tower.froms : []).map((from, i) => {
@@ -288,7 +289,7 @@ export function housePicture(id: string, v: HouseValues, shown = 6) {
   const onCable = (t: number) => { const [a, b, h] = gridWires[0]; return mix(mix(a, b, t), mix(b, h, t), t); };
   for (const wire of gridWires) s += flowLine(curve(wire), 'grid', grid);
   // solar wire runs off the panel array, over the gable edge and into the top of the inverter
-  const pvWire = pv.tap && [pv.tap, P(RR + 2, -26, roofZ(-26) + 2), P(4, -59, 76), P(3, -59, 55)];
+  const pvWire = hasPanels && pv.tap && [pv.tap, P(RR + 2, -26, roofZ(-26) + 2), P(4, -59, 76), P(3, -59, 55)];
   if (pvWire) s += flowLine(curve(pvWire), 'pv', solar);
   const charging = !!bat && (id === 'battery' || id === 'size' || id === 'reserve');
   if (bat) s += flowLine(curve(bat.cable), 'batt', charging);

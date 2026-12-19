@@ -144,6 +144,7 @@ export { WallStatus };
 // narrows the sidebar to an icon rail in CSS; nothing here knows the width.
 
 const NAV_ICONS = {
+  add: '<path d="M12 5v14M5 12h14"/>',
   tick: '<polyline points="20 6 9 17 4 12"/>',
   live: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   solar: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -1072,7 +1073,9 @@ const STEPS = {
   battery: { title: 'Battery', q: 'Do you have a battery?', how: '' },
   size: { title: 'Battery size', q: 'How big is your battery?', how: 'On the battery’s label.' },
   reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', ph: '0' },
-  panels: { title: 'Solar panels', q: 'How many solar panels do you have?', how: 'On the panel’s label.' },
+  // the panel size (system_kwp) is the answer: empty not asked, 0 none; Yes asks the size next (Brynne, 19 Dec)
+  solar: { title: 'Solar panels', q: 'Do you have solar panels?', how: '' },
+  panels: { title: 'Panel size', q: 'How many solar panels do you have?', how: 'On the panel’s label.' },
 };
 // Settings shows the same titles and lines; empty boxes show the number's shape, not a sample (SOLAR-400)
 export { STEPS };
@@ -1111,7 +1114,7 @@ function firstSteps(me, plantId) {
     batt && { id: 'size', done: c.battery_kwh > 0 },
     batt && { id: 'reserve', done: !!c.battery_reserve_confirmed || (c.battery_reserve_pct ?? 20) !== 20 },
     // the panel size, kept for figures to come (SOLAR-963; left out in SOLAR-962)
-    { id: 'panels', done: c.system_kwp > 0 },
+    { id: 'solar', done: c.system_kwp != null },
   ].filter(Boolean);
   return { cfg: c, mine, steps, left: steps.filter(s => !s.done) };
 }
@@ -1213,7 +1216,7 @@ function SumBox({ kind, mode, onMode, tot, onTot, rows, onRows, label }) {
                       onClick={() => onRows(rows.filter((_, j) => j !== i))}><TrashIcon /></button>}
             </div>
           ))}
-          <button type="button" className="fs-add" onClick={() => onRows([...rows, { c: '1', e: '' }])}>{sum.add}</button>
+          <button type="button" className="fs-add" aria-label={sum.add} onClick={() => onRows([...rows, { c: '1', e: '' }])}><Icon id="add" />Add another</button>
         </div>
       )}
     </div>
@@ -1232,11 +1235,12 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
   // grid and battery: Yes or No answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
-  const tap = id === 'grid' || id === 'battery' || id === 'exports';
+  const tap = id === 'grid' || id === 'battery' || id === 'exports' || id === 'solar';
   // grid and battery: nothing picked until the owner has answered (Brynne, 19 Dec); the picture keeps what was detected
   const [v, setV] = useState(id === 'grid' ? (cfg.features_source === 'user' ? usesGrid(cfg) : null)
     : id === 'battery' ? (cfg.battery_by_owner ? cfg.has_battery !== false : null)
     : id === 'exports' ? (cfg.show_export ?? null)
+    : id === 'solar' ? (cfg.system_kwp == null ? null : cfg.system_kwp > 0)
     : id === 'export' ? (cfg.tariff_export > 0 ? String(cfg.tariff_export) : '') : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
   // panels with nothing saved open on By size: the label gives watts per panel, not the total kW
@@ -1263,7 +1267,9 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
     <form className="fs-form" onSubmit={save} ref={box}>
       {(id === 'rate' || id === 'export') && <StepField value={v} onChange={setV} label={STEPS[id].title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS[id].ph} />}
       {tap && <Segmented block label={STEPS[id].title} value={v}
-        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : id === 'battery' ? { has_battery: g } : { show_export: g }); }} options={YES_NO} />}
+        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : id === 'battery' ? { has_battery: g } : id === 'exports' ? { show_export: g }
+          // panels: No saves none (0); Yes saves nothing until the size, or clears a saved none
+          : g ? (cfg.system_kwp === 0 ? { system_kwp: null } : {}) : { system_kwp: 0, panel_groups: null }, g); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
       {!tap && <div className="fs-actions">
@@ -1298,9 +1304,11 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const battOn = kept.battery ?? c.has_battery !== false;
   // export: its rate only after Yes, the answer on screen counting before it is saved (Brynne, 19 Dec)
   const expOn = kept.exports ?? c.show_export === true;
+  const panelsOn = kept.solar ?? c.system_kwp !== 0;   // the size only with panels
   const ids = order.filter(x => x === 'rate' ? gridOn && base.length > 0
     : x === 'exports' ? gridOn && (base.includes(x) || base.length > 1)
-    : x === 'export' ? gridOn && expOn && (base.includes(x) || base.includes('exports') || base.length > 1) : x === 'size' || x === 'reserve' ? battOn && (base.includes(x) || base.length > 1) : base.includes(x));
+    : x === 'export' ? gridOn && expOn && (base.includes(x) || base.includes('exports') || base.length > 1) : x === 'size' || x === 'reserve' ? battOn && (base.includes(x) || base.length > 1)
+    : x === 'panels' ? panelsOn && base.includes('solar') : base.includes(x));
   // the first open question starts the run; Next and Back then walk every question in order (Brynne, 19 Dec)
   const open = ids.filter(x => x === 'rate' ? !(c.tariff_import > 0) : x === 'export' ? !(c.tariff_export > 0) : left.includes(x));
   const cur = after ? (ids.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
@@ -1309,7 +1317,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const pic = housePicture(asking ? cur : '', {
     grid: usesGrid(c), battery: c.has_battery !== false, rate: c.tariff_import > 0 ? c.tariff_import : null, export: c.tariff_export > 0 ? c.tariff_export : null, size: c.battery_kwh > 0 ? c.battery_kwh : null,
     reserve: cfgFields(c).reserve === '' ? null : c.battery_reserve_pct, kw: c.system_kwp > 0 ? c.system_kwp : null,
-    count: groups ? groups.reduce((t, g) => t + g.count, 0) : null, sym: moneySymbol(), ...kept, ...draft }, shown.current);
+    count: groups ? groups.reduce((t, g) => t + g.count, 0) : null, solar: c.system_kwp === 0 ? false : null, sym: moneySymbol(), ...kept, ...draft }, shown.current);
   useEffect(() => { shown.current = pic.mods; });
   // a new screen takes focus to its question, unless its box already has it (StepForm)
   const root = useRef(null);
@@ -1327,11 +1335,13 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   // a saved No keeps the rate question out even if the reload after it fails
   const on = (id, keep = {}) => { setKept(k => ({ ...k, ...keep })); setDraft({}); setAfter(id); };
   // moves on at once and saves behind; a failed save brings its question back (Brynne, 19 Dec)
-  const save = (patch) => {
+  // answer: a Yes / No tap's choice, for a question whose Yes saves nothing (solar)
+  const save = (patch, answer) => {
     const q = cur;
     // the reserve's Next confirms it for everyone on the plant (SOLAR-247)
     const full = q === 'reserve' ? { ...patch, battery_reserve_confirmed: true } : patch;
-    on(q, { ...draft, ...(q === 'grid' ? { grid: patch.has_grid } : q === 'battery' ? { battery: patch.has_battery } : q === 'exports' ? { exports: patch.show_export } : {}) });
+    on(q, { ...draft, ...(q === 'grid' ? { grid: patch.has_grid } : q === 'battery' ? { battery: patch.has_battery } : q === 'exports' ? { exports: patch.show_export } : q === 'solar' ? { solar: answer } : {}) });
+    if (!Object.keys(full).length) return;
     chain.current = chain.current.then(() => savePlantConfig(plantId, full))
       .then(() => onSaved(), () => { toast('Couldn’t save. Try again.', { error: true }); go(q); }).catch(() => {});
   };
