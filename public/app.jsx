@@ -1368,8 +1368,7 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
               : <b>{name}</b>}
               {/* a ring and the count on the right (Brynne, 19 Dec) */}
               <span className="setup-n" role="img" aria-label={'Question ' + (ids.indexOf(cur) + 1) + ' of ' + ids.length}>
-                <svg viewBox="0 0 20 20" strokeWidth="2.5" aria-hidden="true">{/* reuse-check: allow: a progress ring, not an icon */}<circle cx="10" cy="10" r="8" /><circle className="on" cx="10" cy="10" r="8" pathLength="1"
-                  strokeDasharray={(ids.indexOf(cur) + 1) / ids.length + ' 1'} /></svg>{ids.indexOf(cur) + 1} of {ids.length}</span></div>
+                <Ring value={(ids.indexOf(cur) + 1) / ids.length} />{ids.indexOf(cur) + 1} of {ids.length}</span></div>
             {picture}
             <h2 className="setup-q" tabIndex={-1}>{STEPS[cur].q}</h2>
             <StepForm key={cur} id={cur} cfg={c} onSave={save} onSkip={() => on(cur)} onDraft={setDraft} last={cur === ids[ids.length - 1]} />
@@ -1380,12 +1379,24 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   );
 }
 
-// The Finish setup card (SOLAR-170, SOLAR-962): a bar, "1 of 4" and the next question with
-// what it shows, in the sidebar (docked above the bottom bar on a phone). A tap on the header
-// unfolds every question, done ones too; a tap on one opens the setup pop-up there (onOpen).
+// The Material 3 progress circle: the filled part, a small gap at each end, then the track.
+// The setup pop-up's "2 of 7" and the Finish setup card (SOLAR-1057).
+function Ring({ value }) {
+  const v = Math.min(1, Math.max(0, value)), cap = 0.05, gap = 0.06;   // in turns; cap: the round end's overhang
+  const on = v >= 1 ? 1 : Math.max(0, v - cap), off = v <= 0 ? 1 : 1 - v - 2 * gap - cap;
+  return (
+    <svg className="ring" viewBox="0 0 20 20" strokeWidth="2.5" aria-hidden="true">{/* reuse-check: allow: a progress ring, not an icon */}
+      {off > 0 && <circle cx="10" cy="10" r="8" pathLength="1" strokeDasharray={off + ' 1'} transform={'rotate(' + (v <= 0 ? 0 : 360 * (v + gap)) + ' 10 10)'} />}
+      {v > 0 && <circle className="on" cx="10" cy="10" r="8" pathLength="1" strokeDasharray={on + ' 1'} />}
+    </svg>
+  );
+}
+
+// The Finish setup card (SOLAR-170, SOLAR-1057): one short row, a ring with "2/5", the next
+// question and an arrow, in the sidebar (top of the page on a phone). A tap opens the setup
+// pop-up at that question (onOpen); X hides the card.
 function FirstSteps({ me, plantId, onSaved, onOpen, variant }) {
   const [gone, setGone] = useState(false);   // Hide pressed, until prefs come back
-  const [fold, setFold] = useState(true);   // folded to the next question: a small card
   useEffect(() => { setGone(false); }, [plantId]);
   const fs = firstSteps(me, plantId);
   // Every step done, here or in Settings: marked done, so it stays away. Both copies of the
@@ -1410,32 +1421,17 @@ function FirstSteps({ me, plantId, onSaved, onOpen, variant }) {
   return (
     <div className={'fs-wrap fs-' + variant}>
       <section className="fs-card" aria-label="Finish setup">
-        <div className="fs-top">
-          <button type="button" className="fs-fold" aria-expanded={!fold} onClick={() => setFold(f => !f)}>
-            <span className="fs-lbl">Finish setup</span><Icon id="chevron" /></button>
-          <button type="button" className="fs-x" aria-label="Hide" onClick={hide}><Icon id="close" /></button></div>
-        <div className="fs-prog"><Meter pct={100 * done / n} color="var(--accent)" /><span className="fs-n mono">{count}</span></div>
-        <ul className="fs-list">
-          {fs.steps.map(s => {
-            const here = s.id === nextId;
-            if (fold && !here) return null;
-            return (
-              <li key={s.id}>
-                <button type="button" className={'fs-item' + (s.done ? ' done' : '') + (here ? ' cur' : '')} onClick={() => onOpen(s.id)}>
-                  <span className="fs-tick">{s.done && <Icon id="tick" />}</span>
-                  {/* the why line is the pop-up's, under its question: said once (Brynne: the card didn't fit, 13 Dec) */}
-                  <span className="fs-name"><span>{STEPS[s.id].title}</span></span>
-                  <Icon id="next" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <button type="button" className="fs-go" aria-label={'Finish setup, ' + count + ' done. Next: ' + STEPS[nextId].title} onClick={() => onOpen(nextId)}>
+          <span className="fs-ring"><Ring value={done / n} /><span className="mono">{done}/{n}</span></span>
+          <span className="fs-txt"><b>Finish setup</b><span>Next: {STEPS[nextId].title}</span></span>
+          <Icon id="next" />
+        </button>
+        <button type="button" className="fs-x" aria-label="Hide" onClick={hide}><Icon id="close" /></button>
       </section>
       {/* the tablet's narrow sidebar: a ring and the count, opening the next question */}
       {variant === 'rail' && (
         <button type="button" className="fs-mini" aria-label={'Finish setup, ' + count + ' done'} onClick={() => onOpen(nextId)}>
-          <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" className="track" /><circle cx="9" cy="9" r="7" className="fill" strokeDasharray={(44 * done / n) + ' 44'} transform="rotate(-90 9 9)" /></svg>
+          <Ring value={done / n} />
           <span className="mono">{count}</span>
         </button>
       )}

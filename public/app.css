@@ -1969,51 +1969,25 @@
      and docked over the bottom bar on a phone; its step opens beside it or from the bottom */
   .fs-wrap { position: relative; }
   .nav .fs-wrap { margin-top: auto; margin-bottom: var(--sp-sm); }   /* with the nav's 2 px gap, the same 12 px as Settings to the account line */
-  .fs-card { display: flex; flex-direction: column; gap: var(--sp-sm); padding: var(--sp-md) var(--sp-md) var(--sp-md) var(--sp-lg); border-radius: var(--r-lg);
+  /* one short row (SOLAR-1057): the whole row opens the next question, so it reads as a button: arrow, hover shade */
+  .fs-card { display: flex; align-items: center; gap: var(--sp-2xs); padding: var(--sp-2xs); border-radius: var(--r-lg);
     background: rgba(var(--accent-rgb),0.05); border: 1px solid rgba(var(--accent-rgb),0.22); }
-  .fs-top { display: flex; align-items: center; gap: var(--sp-sm); min-height: 24px; }
-  .fs-lbl { font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
-  .fs-n { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
-  .fs-x { width: 28px; height: 28px; margin: calc(-1 * var(--sp-2xs)) calc(-1 * var(--sp-xs)) calc(-1 * var(--sp-2xs)) 0; display: grid; place-items: center; padding: 0; border: none; background: none; border-radius: var(--r-md); color: var(--dim); cursor: pointer; }
+  .fs-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-sm); min-height: 44px; padding: var(--sp-2xs) var(--sp-xs);
+    border: none; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  .fs-go:hover { background: rgba(var(--accent-rgb),0.08); }
+  .fs-go > .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--accent); flex: none; }
+  .fs-ring { position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; }
+  .fs-ring .ring { position: absolute; inset: 0; width: 36px; height: 36px; }
+  .fs-ring .mono { font-size: var(--fs-2xs); font-weight: 600; }
+  /* the Material 3 progress circle (Ring): accent part, gaps, the track; both ends round */
+  .ring { transform: rotate(-90deg); fill: none; stroke: var(--line-2); stroke-linecap: round; }
+  .ring .on { stroke: var(--accent); transition: stroke-dasharray var(--dur-base) var(--ease-out); }
+  .fs-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .fs-txt b { font-size: var(--fs-md); font-weight: 600; }
+  .fs-txt span { font-size: var(--fs-xs); color: var(--muted); }
+  .fs-x { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; border: none; background: none; border-radius: var(--r-md); color: var(--dim); cursor: pointer; }
   .fs-x:hover { color: var(--text); background: rgba(var(--ink-rgb),0.05); }
   .fs-x .ico { width: var(--icon-sm); height: var(--icon-sm); }
-  .fs-list { list-style: none; margin: 0 calc(-1 * var(--sp-xs)); padding: 0; display: grid; gap: var(--sp-3xs); }
-  .fs-item { width: 100%; display: flex; align-items: center; gap: var(--sp-sm); min-height: 34px; padding: 0 var(--sp-xs) 0 var(--sp-sm); border: none; border-radius: var(--r-md);
-    background: none; color: var(--text); font: inherit; font-size: var(--fs-md); font-weight: 500; text-align: left; cursor: pointer; }
-  .fs-item:hover { background: rgba(var(--ink-rgb),0.05); }
-  .fs-item.cur { background: rgba(var(--accent-rgb),0.1); }
-  .fs-item.done { color: var(--dim); }
-  /* a done step's line draws across when it is ticked; rows already done load with it drawn (SOLAR-260) */
-  /* the strike on an inline span, cloned per line, so a name on two lines is struck on both (SOLAR-943) */
-  .fs-name > span { background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-size var(--dur-slow) var(--ease-out); }
-  .fs-item.done .fs-name > span { background-size: 100% 1px; }
-  @media (prefers-reduced-motion: reduce) { .fs-name > span { transition: none; } }
-  .fs-fold { flex: 1; display: flex; align-items: center; gap: var(--sp-sm); min-height: 32px; margin: calc(-1 * var(--sp-2xs)) 0; padding: 0; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
-  .fs-fold .fs-n { margin-left: auto; }
-  .fs-fold .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--muted); transform: rotate(180deg); transition: transform var(--dur-base) var(--ease-out); }
-  .fs-fold[aria-expanded="true"] .ico { transform: none; }
-  /* sidebar: pinned to the nav's foot, it grows up, so folded points up. Phone: top of the page, it grows down */
-  .fs-phone .fs-fold .ico { transform: none; }
-  .fs-phone .fs-fold[aria-expanded="true"] .ico { transform: rotate(180deg); }
-  @media (prefers-reduced-motion: reduce) { .fs-fold .ico { transition: none; } }
-  div.fs-item { cursor: default; } div.fs-item:hover { background: none; }
-  .fs-tick { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line-2); box-sizing: border-box; }
-  .fs-item.cur .fs-tick { border-color: var(--accent); }
-  .fs-item.done .fs-tick { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .fs-tick .ico { width: var(--icon-sm); height: var(--icon-sm); }
-  .fs-name { flex: 1; min-width: 0; }
-  .fs-item > .ico { width: var(--icon-sm); height: var(--icon-sm); color: var(--dim); }
-  /* the name only as wide as its text, so the line stops at the last letter; the arrow keeps right */
-  .fs-item .fs-name { flex: 0 1 auto; } .fs-item > .ico { margin-left: auto; }
-  /* what each step shows, under its name (SOLAR-962); not struck when done */
-  .fs-item { padding-block: var(--sp-2xs); }
-  .fs-prog { display: flex; align-items: center; gap: var(--sp-sm); } .fs-prog > :first-child { flex: 1; } .fs-prog .fs-n { margin-left: 0; white-space: nowrap; } .fs-prog .meter { margin-top: 0; }
-  .fs-fold .ico { margin-left: auto; }
-  .fs-done { margin: 0; font-size: var(--fs-md); font-weight: 500; }
-  .fs-card .fs-add { padding: 0; }
-  @media (max-width: 599px) { .fs-card .fs-add { min-height: 44px; } }
-  .fs-item.cur > .ico { color: var(--accent); }
-  @media (max-width: 599px) { .fs-item { min-height: 44px; } .fs-fold { min-height: 44px; margin: calc(-1 * var(--sp-sm)) 0; } }
   .fs-mini { display: none; }
   .fs-form { display: flex; flex-direction: column; gap: var(--sp-md); }
   .fs-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }   /* Skip, then Save, at the right like every form */
@@ -2066,8 +2040,6 @@
     .fs-mini { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2xs); width: 100%; padding: var(--sp-sm) var(--sp-3xs) var(--sp-sm); border: none; border-radius: var(--r-md);
       background: rgba(var(--accent-rgb),0.08); color: var(--text); font-size: var(--fs-xs); cursor: pointer; }
     .fs-mini svg { width: 20px; height: 20px; }
-    .fs-mini .track { fill: none; stroke: rgba(var(--ink-rgb),0.14); stroke-width: 2.2; }
-    .fs-mini .fill { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; }
   }
   /* phone: the top of the page, in the flow, so it never covers a chart (SOLAR-345); the open step is the plain pop-up (SOLAR-883) */
   @media (max-width: 599px) {
@@ -2076,7 +2048,7 @@
     .fs-row.solo { grid-template-columns: 64px 12px minmax(0, 1fr); }
     .fs-rm { width: 44px; height: 44px; }
     /* finger-sized close and back */
-    .fs-x { width: 44px; height: 44px; margin: calc(-1 * var(--sp-sm)) calc(-1 * var(--sp-md)) calc(-1 * var(--sp-sm)) 0; }
+    .fs-x { width: 44px; height: 44px; }
     .fs-back { height: 44px; margin: calc(-1 * var(--sp-md)) var(--sp-2xs) calc(-1 * var(--sp-md)) calc(-1 * var(--sp-sm)); }
   }
 
@@ -2100,8 +2072,7 @@
   .setup-back:hover { background: var(--panel-2); }
   .setup-back .ico { width: var(--icon-md); height: var(--icon-md); flex: none; }
   .setup-n { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-sm); padding-left: var(--sp-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .setup-n svg { width: var(--icon-md); height: var(--icon-md); transform: rotate(-90deg); fill: none; stroke: var(--line-2); }
-  .setup-n svg .on { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray var(--dur-base) var(--ease-out); }
+  .setup-n .ring { width: var(--icon-md); height: var(--icon-md); }
   .setup-q { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
   .setup-why { margin: calc(-1 * var(--sp-sm)) 0 0; font-size: var(--fs-md); line-height: 1.5; color: var(--muted); }
   .setup .fs-actions { margin-top: var(--sp-xs); }

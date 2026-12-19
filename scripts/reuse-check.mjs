@@ -210,7 +210,7 @@ for (const f of [path.join(PUB, '..', 'supabase', 'functions', '_shared', 'email
 // Icons are svg.ico: line var(--icon-stroke) in screen px (.ico * is non-scaling), size
 // var(--icon-sm|md|lg). Charts, pies, the setup progress ring and the power-flow lines are
 // drawings, not icons, and keep their own lines.
-const NOT_ICON = /chart-svg|\.pie\b|fs-mini|pflow-lane|mflow-inv/;
+const NOT_ICON = /chart-svg|\.pie\b|fs-mini|\.ring\b|pflow-lane|mflow-inv/;
 for (const m of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
   const sel = m[1].trim();
   if (!/\.ico\b|(^|[\s>+~,(])svg\b/.test(sel) || NOT_ICON.test(sel)) continue;
