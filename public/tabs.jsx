@@ -5,7 +5,7 @@
 // `onNeedEnergy(period)` asks App to lazily fetch a period it hasn't loaded yet.
 // ============================================================================
 import React from 'react';
-import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEPS, STEP_SUMS, SUM_MODES, YES_NO, StepField, SumBox, WallStatus, cfgFields, fmtAgo, plantStatus, readAgo, REASON_WORD, rowsFrom, stepFix, stepNum, sumOf, sumPatch, toast, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
+import { Icon, MenuList, TrashIcon, StatusPill, requestStates, useUpdates, PickMenu, STEP_SUMS, YES_NO, StepField, WallStatus, cfgFields, fmtAgo, plantStatus, readAgo, REASON_WORD, stepNum, sumPatch, toast, usesGrid, useNow, usePlantStore, usePopover, wholeNum } from './app.jsx';
 import { BotCheck, FieldLabel, PasswordInput, SignOutButton, explainAuthError, invalidProps, resetAsked, signOutHere, takeResetAsk, useFieldErrors } from './auth.jsx';
 import { CalIcon, CalendarPop, DAY_LAST, RangeTip, rangeKwh, DateBar, GapHatch, HEAT_WARM, heldGaps, HM, HistoryView, InverterHistoryChart, Legend, OutagePill, OutageTipRow, gapRuns, gridOffMinutes, niceScale, outageAt, seriesArea, seriesPath, ticksIn, tipLeftFor, useChartSize, useDayPicker, useGlide, usePickedDay } from './chart.jsx';
 import { BusyButton, COLORS as CC, pieRows, Card, InfoDot, SectionTitle, Segmented, SharePie, SkelLine, Skeleton, StatTile, Switch, Tip, TipRow, Toggle, dayText, fmtDuration, fmtEnergyParts, fmtEnergySmart, fmtGridPower, fmtGridPowerParts, fmtKwh, fmtPlantTime, fmtPower, fmtPowerParts, gridWord, battWord, fmtMoneySmart, moneySymbol, plantDateStr, plantHour, plantLabel, shiftDate } from './components.jsx';
@@ -2742,38 +2742,34 @@ function SunSynkConnectionSection({ onChanged, links, acct, head }) {
   );
 }
 
-// Per-plant numbers live in plant_config and are the user's to edit. Timezone and
-// currency arrive from SunSynk at link time; the rest are theirs. The roof is not asked
-// for: the planned best-day line (BEST_DAY_CURVE.md) would learn from the plant's readings.
-// One form, three sections, one floating save bar. The fields are First steps' own
-// (StepField, SumBox in app.jsx, SOLAR-170), so a value is entered the same way in both.
-// SOLAR-884: Settings' export rows (wording drafts, to control)
-const EXPORT_RATE = { title: 'Export rate', how: 'What you’re paid per unit.' };
-const SHOW_EXPORT = { title: 'Show export', how: 'Adds Exported and Earned to Live.' };
-// Plant settings in four groups, titled as the data pages' cards (SOLAR-943); the first keeps the
-// id the deep links (system, steps, tariff…) scroll to. Battery and panels name their total.
-const PLANT_SECS = [['system', 'Money'], ['system-grid', 'Grid'], ['system-battery', 'Battery'], ['system-panels', 'Solar panels']];
-const sumTitle = (title, kind, now) => <>{title}<span aria-live="polite">{now?.value > 0
-  && <> · <span className={'sec-sum ' + kind}>{stepFix(now.value)} {STEP_SUMS[kind].unit}</span></>}</span></>;
-function PlantGroups({ sums, children }) {
-  return PLANT_SECS.map(([id, title], i) => (
-    <SettingsSection key={id} id={id} title={i === 2 ? sumTitle(title, 'size', sums?.[0]) : i === 3 ? sumTitle(title, 'panels', sums?.[1]) : title}>
-      {children[i]}
-    </SettingsSection>
-  ));
-}
+// Per-plant numbers live in plant_config and are the user's to edit. Timezone and currency arrive
+// from SunSynk at link time and are never sent from here (South Africa only, for now).
+// Plant settings (SOLAR-1057, Brynne 19 Dec): four titled groups, each led by its Yes/No; a No hides
+// what hangs off it. Each value is one box, totals only. One save bar for the page. Boxes are the
+// setup pop-up's own (StepField, STEPS), so a value is entered the same way in both.
+const PS_INFO = {
+  rate: 'What you pay per unit (kWh), from your electricity bill. Used to work out what you save.',
+  export: 'What you’re paid per unit you send to the grid. Used for Earned.',
+  size: 'Your battery’s size in kWh. It’s on the battery’s label or your installer’s quote.',
+  reserve: 'The level your battery stops at. Time left counts down to this.',
+  panels: 'Your panels’ size in kW. It’s on your installer’s quote.',
+};
+// a row: its name (and info) at the left, its control at the right, all controls one width
+const PsRow = ({ label, info, children }) => (
+  <div className="ps-row"><span className="ps-l">{label}{info && <InfoDot text={info} />}</span><span className="ps-c">{children}</span></div>
+);
 function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const { useState, useEffect } = React;
   const plant = (me?.plants || []).find(p => p.id === plantId) || (me?.plants || [])[0];
   const cfg = plant?.config || {};
-  // Battery and panels open on By size when rows are saved (battery_groups, panel_groups),
-  // else on Total.
-  const fromCfg = (c) => {
+  // nothing picked until the owner has answered (the setup pop-up's rule)
+  const fromCfg = (c = {}) => {
     const t = cfgFields(c);
-    // SOLAR-884: the export rate opens empty at R0; the overview's Exported switch as saved
-    return { rate: t.rate, expRate: c?.tariff_export > 0 ? String(c.tariff_export) : '', showExp: !!c?.show_export,
-      grid: (c || {}).usesGrid !== false, hasBatt: (c || {}).has_battery !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
-      pMode: t.groups || !t.panels ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
+    return { grid: c.features_source === 'user' ? usesGrid(c) : null, rate: t.rate,
+      exp: c.show_export ?? null, expRate: c.tariff_export > 0 ? String(c.tariff_export) : '',
+      batt: c.battery_by_owner ? c.has_battery !== false : null, size: t.size, res: t.reserve,
+      low: c.battery_alert_pct != null, lowPct: c.battery_alert_pct != null ? String(c.battery_alert_pct) : '',
+      pv: c.system_kwp == null ? null : c.system_kwp > 0, pTot: t.panels };
   };
   const [f, setF] = useState(() => fromCfg(cfg));
   const [busy, setBusy] = useState(false);
@@ -2783,40 +2779,41 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   const shownCfg = (plant?.id ?? '') + JSON.stringify(plant?.config || {});
   const [loaded, setLoaded] = useState(shownCfg);
   if (loaded !== shownCfg) { setLoaded(shownCfg); setF(fromCfg(plant?.config)); setTried(false); }
+  const f0 = fromCfg(cfg);
   const set = (k) => (v) => setF(x => ({ ...x, [k]: v }));
   const n = stepNum;
-  const batt = sumOf('size', f.bMode, f.bTot, f.bRows);
-  const pan = sumOf('panels', f.pMode, f.pTot, f.pRows);
-  // An empty rate is 0 (savings show as zero). A stored reserve outside 0..50, left alone, is kept.
-  const rateOk = f.rate === '' || n(f.rate) >= 0;
-  const expRateOk = f.expRate === '' || n(f.expRate) >= 0;
-  // An empty reserve keeps what is stored (the 20 stand-in, until the owner sets one).
-  const resOk = f.res === '' || wholeNum(f.res, 0, 100) || n(f.res) === (cfg.battery_reserve_pct ?? 20);
-  // What Save sends: the way on screen for battery and panels, empty meaning none
-  /** @type {Record<string, any>} */
-  const patch = {
-    tariff_import: f.rate === '' ? 0 : n(f.rate),
-    tariff_export: f.expRate === '' ? 0 : n(f.expRate),
-    // only a change: the switch stays empty (not answered) until the owner sets it (SOLAR-1057)
-    ...(f.showExp !== !!cfg.show_export ? { show_export: f.showExp } : {}),
-    battery_reserve_pct: f.res === '' ? (cfg.battery_reserve_pct ?? 20) : n(f.res),
-    ...sumPatch('size', batt, f.bMode),
-    ...sumPatch('panels', pan, f.pMode),
-    // only a change is the owner's answer; untouched, the 24 h rule keeps deciding (G3)
-    ...(f.grid !== (cfg.usesGrid !== false) ? { has_grid: f.grid } : {}),
-    // SOLAR-1057: the owner's battery answer, only when changed (detection keeps it from then on)
-    ...(f.hasBatt !== (cfg.has_battery !== false) ? { has_battery: f.hasBatt } : {}),
+  // typed 12.60 over a stored 12.6 is not a change
+  const moved = (k) => f[k] !== f0[k] && !(n(f[k]) === n(f0[k]));
+  // what shows: an answer, or until answered what the readings say
+  const gridOn = f.grid ?? usesGrid(cfg), battOn = f.batt ?? cfg.has_battery !== false, expOn = gridOn && f.exp === true, pvOn = f.pv !== false;
+  // only what shows is checked and saved; a hidden box keeps its draft for a Yes again
+  const bad = {
+    rate: gridOn && !(f.rate === '' || n(f.rate) >= 0),
+    expRate: expOn && !(f.expRate === '' || n(f.expRate) >= 0),
+    size: battOn && !(f.size === '' || STEP_SUMS.size.ok(n(f.size))),
+    // an empty reserve keeps what is stored (the 20 stand-in, until the owner sets one)
+    res: battOn && !(f.res === '' || wholeNum(f.res, 0, 100)),
+    lowPct: battOn && f.low && !wholeNum(f.lowPct, 1, 99),
+    pTot: pvOn && !(f.pTot === '' || STEP_SUMS.panels.ok(n(f.pTot))),
   };
-  const bad = { rate: !rateOk, expRate: !expRateOk, res: !resOk, batt: !batt.ok, pan: !pan.ok };
-  // Numbers are compared as numbers, not as typed: 12.60 over a stored 12.6 is not a change.
-  // Switching Total and By size alone is not a change unless what would be saved differs.
-  const groupsOf = (g) => JSON.stringify(Array.isArray(g) && g.length ? g.map(x => ({ count: Number(x.count), each: Number(x.watts ?? x.kwh) })) : null);
-  const battMoved = patch.battery_kwh !== (cfg.battery_kwh ?? null) || groupsOf(patch.battery_groups) !== groupsOf(cfg.battery_groups);
-  const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch || 'has_battery' in patch
-    || patch.tariff_import !== (cfg.tariff_import ?? 0) || battMoved
-    || patch.tariff_export !== (cfg.tariff_export ?? 0) || 'show_export' in patch
-    || patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) || patch.system_kwp !== (cfg.system_kwp ?? null)
-    || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups);
+  /** @type {Record<string, any>} */
+  const patch = {};
+  if (f.grid !== f0.grid && f.grid != null) patch.has_grid = f.grid;
+  if (gridOn && moved('rate')) patch.tariff_import = f.rate === '' ? 0 : n(f.rate);
+  if (gridOn && f.exp !== f0.exp && f.exp != null) patch.show_export = f.exp;
+  if (expOn && moved('expRate')) patch.tariff_export = f.expRate === '' ? 0 : n(f.expRate);
+  if (f.batt !== f0.batt && f.batt != null) patch.has_battery = f.batt;
+  if (battOn && moved('size')) Object.assign(patch, sumPatch('size', f.size));
+  // a reserve set here is confirmed for the setup questions too (SOLAR-247)
+  if (battOn && moved('res') && f.res !== '') Object.assign(patch, { battery_reserve_pct: n(f.res), battery_reserve_confirmed: true });
+  const lowNow = battOn && f.low ? n(f.lowPct) : null;
+  if (lowNow !== (cfg.battery_alert_pct ?? null) && !bad.lowPct) patch.battery_alert_pct = lowNow;
+  // panels: No saves none (0); Yes with no size clears a saved none
+  if (f.pv === false && f.pv !== f0.pv) Object.assign(patch, { system_kwp: 0, panel_groups: null });
+  else if (pvOn && moved('pTot')) Object.assign(patch, sumPatch('panels', f.pTot));
+  else if (f.pv === true && cfg.system_kwp === 0) patch.system_kwp = null;
+  const wrong = Object.values(bad).some(Boolean);
+  const dirty = wrong || Object.keys(patch).length > 0;
   // App holds the plant still while there are unsaved changes; a switch asked for meanwhile
   // says so in the save bar until the changes are saved or discarded.
   useEffect(() => { onDirty && onDirty(dirty); }, [dirty]);
@@ -2825,106 +2822,65 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
   useEffect(() => { if (switchBlocked && dirty) setBlocked(true); }, [switchBlocked]);
   useEffect(() => { if (!dirty) setBlocked(false); }, [dirty]);
 
-  // South Africa only, for now: no currency or timezone to set. Those columns keep what
-  // SunSynk reported at link time and are never sent from here.
   const save = async () => {
     if (!plant) return;
-    // A box still wrong: Save stays pressable (the bar is shared) and instead shows each
-    // wrong box's line and puts focus on the first
-    if (Object.values(bad).some(Boolean)) {
+    // a box still wrong: its line shows and focus goes to the first
+    if (wrong) {
       setTried(true);
-      setTimeout(() => document.querySelector('.settings-page .fs-in.bad input, .settings-page .sset-err')?.closest('.sset-row')?.querySelector('input')?.focus());
+      setTimeout(() => /** @type {HTMLInputElement | null} */ (document.querySelector('.settings-page .ps-card .fs-in.bad input'))?.focus());
       return;
     }
-    // The toast names what changed, read before the reload replaces cfg
-    const num = (x) => String(+x.toFixed(2));
-    const said = [];
-    if (patch.tariff_import !== (cfg.tariff_import ?? 0)) said.push('rate ' + moneySymbol() + patch.tariff_import.toFixed(2) + ' a unit');
-    if (patch.tariff_export !== (cfg.tariff_export ?? 0)) said.push('export rate ' + moneySymbol() + patch.tariff_export.toFixed(2) + ' a unit');
-    if ('show_export' in patch) said.push(patch.show_export ? 'export shown' : 'export hidden');
-    if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
-    if ('has_battery' in patch) said.push(patch.has_battery ? 'has a battery' : 'no battery');
-    if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
-    if (battMoved) said.push(patch.battery_kwh == null ? 'no battery size' : 'battery ' + num(patch.battery_kwh) + ' kWh');
-    if (patch.system_kwp !== (cfg.system_kwp ?? null) || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups))
-      said.push(patch.system_kwp == null ? 'no panel size' : 'panels ' + num(patch.system_kwp) + ' kW');
     setBusy(true);
-    // Failed: the bar keeps the edits, the red toast says so
-    // A reserve set here is confirmed for First steps too (SOLAR-247)
-    const send = patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) ? { ...patch, battery_reserve_confirmed: true } : patch;
-    try { await savePlantConfig(plant.id, send); }
+    // failed: the bar keeps the edits, the red toast says so
+    try { await savePlantConfig(plant.id, patch); }
     catch (e) { toast('Couldn’t save. Try again.', { error: true }); setBusy(false); return; }
+    if ('battery_alert_pct' in patch) window.track('battery_alert_level_done', { on: patch.battery_alert_pct != null, level: patch.battery_alert_pct });
     setTried(false);
     // Saving… holds until the reload closes the bar, so the toast takes its place
     await Promise.resolve(onSaved && onSaved()).catch(() => {});
-    toast(said.length ? 'Saved: ' + said.join(', ') + '.' : 'Saved.');
+    toast('Saved.');
     setBusy(false);
   };
 
-  // The plant list is still on its way: the section with its words, and a shimmer in
-  // each box's place at its size, so nothing moves when the values land (SOLAR-221).
-  if (!me) {
-    const row = (label, meta, sum) => (
-      <SettingRow className="sset-row" label={label} note={meta} actionClass={sum ? 'sset-sum' : 'conn-actions sset-one'}
-        action={sum
-          ? <div className="fs-sum">
-              {/* the Total / By size switch is words only, so it draws for real, locked */}
-              <div className="fs-sumhead"><Segmented size="sm" label="How to enter it" value="total" onChange={() => {}} options={SUM_MODES} disabled /><b className="fs-val mono">{NBSP}</b></div>
-              <Skeleton className="fs-in" w="" h={41} r={9} />
-            </div>
-          : <Skeleton className="fs-in" w="" h={41} r={9} />} />
-    );
-    return (
-      <PlantGroups>
-        {[<>{row(STEPS.rate.title, STEPS.rate.how)}{row(EXPORT_RATE.title, EXPORT_RATE.how)}
-          <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one" action={<Switch loading />} /></>,
-        row('Connected', STEPS.grid.how),
-        <>{row('Has a battery', null)}{row('Size', STEPS.size.how, true)}{row('Reserve', STEPS.reserve.how)}</>,
-        row('Size', STEPS.panels.how, true)]}
-      </PlantGroups>
-    );
-  }
+  if (!me) return <SettingsSection id="system" title="Grid" bare><div className="ps-card"><Skeleton w="" h={128} r={16} /></div></SettingsSection>;
   if (!plant) return <SettingsSection id="system" title="Your system"><div className="field-note">No plant connected yet.</div></SettingsSection>;
   const sym = moneySymbol ? moneySymbol() : (cfg.currency || '');
-  const err = (on, text) => on && tried ? <p className="sset-err" role="alert">{text}</p> : null;
+  const yn = (k, label) => <Segmented className="ps-yn" label={label} value={f[k]} onChange={set(k)} options={YES_NO} />;
+  const box = (k, label, unit, pre, mode = 'decimal') => (
+    <StepField value={f[k]} onChange={set(k)} label={label} pre={pre} unit={unit} inputMode={mode} ph={unit === '%' ? '0' : '0.00'} invalid={tried && bad[k]} />
+  );
   return (
     <>
-      {/* First steps' order (SOLAR-250), in four groups (SOLAR-943) */}
-      <PlantGroups sums={[batt, pan]}>{[<>
-        {/* A unit is a kWh: it is what a South African bill calls one, so the rate is per unit */}
-        <SettingRow className="sset-row" label={STEPS.rate.title} note={STEPS.rate.how} actionClass="conn-actions sset-one"
-          action={<>
-            <StepField value={f.rate} onChange={set('rate')} label="Electricity rate" pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} invalid={tried && bad.rate} />
-            {err(bad.rate, 'Enter a price, like 3.40.')}
-          </>} />
-        {/* SOLAR-884: export as a feature; not in Finish setup */}
-        <SettingRow className="sset-row" label={EXPORT_RATE.title} note={EXPORT_RATE.how} actionClass="conn-actions sset-one"
-          action={<>
-            <StepField value={f.expRate} onChange={set('expRate')} label={EXPORT_RATE.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} invalid={tried && bad.expRate} />
-            {err(bad.expRate, 'Enter a price, like 3.40.')}
-          </>} />
-        <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one"
-          action={<Switch on={f.showExp} onChange={set('showExp')} label={SHOW_EXPORT.title} />} /></>,
-        <SettingRow className="sset-row" label="Connected" note={STEPS.grid.how} actionClass="conn-actions sset-one"
-          action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />,
-        <><SettingRow className="sset-row" label="Has a battery" actionClass="conn-actions sset-one"
-          action={<Segmented size="sm" label={STEPS.battery.title} value={f.hasBatt} onChange={set('hasBatt')} options={YES_NO} />} />
-        <SettingRow className="sset-row" label="Size" note={STEPS.size.how} actionClass="sset-sum"
-          action={<>
-            <SumBox kind="size" mode={f.bMode} onMode={set('bMode')} tot={f.bTot} onTot={set('bTot')} rows={f.bRows} onRows={set('bRows')} label="Battery size" />
-            {err(bad.batt, f.bMode === 'total' ? 'Enter more than 0 kWh.' : 'Enter whole batteries and the kWh of one.')}
-          </>} />
-        <SettingRow className="sset-row" label="Reserve" note={STEPS.reserve.how} actionClass="conn-actions sset-one"
-          action={<>
-            <StepField value={f.res} onChange={set('res')} label="Reserve" unit="%" inputMode="numeric" ph={STEPS.reserve.ph} invalid={tried && bad.res} />
-            {err(bad.res, 'Enter 0 to 100.')}
-          </>} /></>,
-        <SettingRow className="sset-row" label="Size" note={STEPS.panels.how} actionClass="sset-sum"
-          action={<>
-            <SumBox kind="panels" mode={f.pMode} onMode={set('pMode')} tot={f.pTot} onTot={set('pTot')} rows={f.pRows} onRows={set('pRows')} label="Solar panels" />
-            {err(bad.pan, f.pMode === 'total' ? 'Enter more than 0 kW.' : 'Enter whole panels and 50 to 1000 W each.')}
-          </>} />]}
-      </PlantGroups>
+      {/* the first keeps the id the deep links (system, tariff…) scroll to */}
+      <SettingsSection id="system" title="Grid" bare>
+        <div className="ps-card">
+          <PsRow label="Connected to the grid?">{yn('grid', 'Connected to the grid?')}</PsRow>
+          {gridOn && <PsRow label="Import rate" info={PS_INFO.rate}>{box('rate', 'Import rate', '/kWh', sym)}</PsRow>}
+        </div>
+      </SettingsSection>
+      {gridOn && <SettingsSection id="system-export" title="Export" bare>
+        <div className="ps-card">
+          <PsRow label="Export to the grid?">{yn('exp', 'Export to the grid?')}</PsRow>
+          {expOn && <PsRow label="Export rate" info={PS_INFO.export}>{box('expRate', 'Export rate', '/kWh', sym)}</PsRow>}
+        </div>
+      </SettingsSection>}
+      <SettingsSection id="system-battery" title="Battery" bare>
+        <div className="ps-card">
+          <PsRow label="Have a battery?">{yn('batt', 'Have a battery?')}</PsRow>
+          {battOn && <PsRow label="Size" info={PS_INFO.size}>{box('size', 'Battery size', 'kWh')}</PsRow>}
+        </div>
+        {battOn && <div className="ps-card"><PsRow label="Reserve" info={PS_INFO.reserve}>{box('res', 'Reserve', '%', null, 'numeric')}</PsRow></div>}
+        {battOn && <div className="ps-card">
+          <PsRow label="Low battery warning"><Switch on={f.low} onChange={set('low')} label="Low battery warning" /></PsRow>
+          {f.low && <PsRow label="Warn me at">{box('lowPct', 'Warn me at', '%', null, 'numeric')}</PsRow>}
+        </div>}
+      </SettingsSection>
+      <SettingsSection id="system-panels" title="Solar panels" bare>
+        <div className="ps-card">
+          <PsRow label="Have solar panels?">{yn('pv', 'Have solar panels?')}</PsRow>
+          {pvOn && <PsRow label="Size" info={PS_INFO.panels}>{box('pTot', 'Panel size', 'kW')}</PsRow>}
+        </div>
+      </SettingsSection>
 
       {dirty && (
         <div className="save-bar dirty" role="status">
@@ -3248,8 +3204,7 @@ const NOTIF_REPORTS = [['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 
 const NOTIF_US = [['reminders', 'Offers and reminders']];
 // Low battery (SOLAR-862): a level per plant, in plant_config (battery_alert_pct, null: off). Its own
 // row; the level is its on/off, the Battery switch doesn't silence it (SOLAR-957, 0452). Steps of 5.
-const LOW_OPTS = [{ value: 'off', label: 'Off' }, ...Array.from({ length: 17 }, (_, i) => 10 + i * 5).map(v => ({ value: v, label: 'Below ' + v + '%' }))];
-function NotificationsSection({ userId, me, onPlantSaved }) {
+function NotificationsSection({ userId }) {
   const { useState, useEffect } = React;
   // "<brand> is down": each brand of the user's plants once, from their answers; none read yet: "Inverter cloud"
   const ds = usePlantStore();
@@ -3309,45 +3264,11 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
     try { setPush(await (was === 'on' ? pushTurnOff() : pushTurnOn())); }
     catch { setPush(was); toast('Couldn’t turn pop-ups ' + (was === 'on' ? 'off' : 'on') + '. Try again.', { error: true }); }
   };
-  // Low battery: plants with a battery, not an admin's view of others'; the level as picked here
-  // until me reloads with it
-  const battPlants = (me?.plants || []).filter(p => !p.view && p.config?.has_battery !== false);
-  const [low, setLow] = useState({});
-  const lowOf = (p) => (p.id in low ? low[p.id] : p.config?.battery_alert_pct) ?? 'off';
-  // the last pick per plant: an older save that fails late doesn't undo a newer pick
-  // and a failure goes back to the last level saved, not to a pick that failed too
-  const lowTry = React.useRef({});
-  const lowSaved = React.useRef({});
-  const pickLow = async (p, v) => {
-    const n = (lowTry.current[p.id] || 0) + 1;
-    lowTry.current[p.id] = n;
-    setLow(s => ({ ...s, [p.id]: v }));
-    try {
-      await inTurn('low:' + p.id, () => savePlantConfig(p.id, { battery_alert_pct: v === 'off' ? null : v }));
-      lowSaved.current[p.id] = v;
-      window.track('battery_alert_level_done', { on: v !== 'off', level: v === 'off' ? null : v });
-      onPlantSaved && onPlantSaved();
-    } catch {
-      if (lowTry.current[p.id] !== n) return;
-      const back = p.id in lowSaved.current ? lowSaved.current[p.id] : (p.config?.battery_alert_pct ?? 'off');
-      setLow(s => ({ ...s, [p.id]: back }));
-      toast('Couldn’t save low battery for ' + plantLabel(p) + '. Try again.', { error: true });
-    }
-  };
   // r: [kind, label, hint?]
   const row = (r) => { const [kind, label, hint] = r; return (
     <SettingRow key={kind} label={label} note={hint}
       action={<Switch loading={!ready(kind)} on={isOn(kind)} label={label} onChange={(on) => flip(kind, on, label.toLowerCase())} />} />
   ); };
-  // Low battery's own row (SOLAR-957): one plant, its level on that row; more, a row per plant
-  // under it at the same left edge
-  const pick = (p) => <PickMenu id={'low-' + p.id} label={'Low battery for ' + plantLabel(p)} value={lowOf(p)} options={LOW_OPTS}
-                                       onPick={(v) => pickLow(p, v)} />;
-  const oneBatt = battPlants.length === 1;
-  const lowRows = battPlants.length > 0 && <React.Fragment key="low">
-    <SettingRow className="notif-low" label="Low battery" note="When it drops below the level you pick" action={oneBatt && pick(battPlants[0])} />
-    {!oneBatt && battPlants.map(p => <SettingRow key={p.id} className="notif-low notif-low-plant" label={plantLabel(p)} action={pick(p)} />)}
-  </React.Fragment>;
   // Pop-ups on this browser (SOLAR-957): the first row of Alerts, a switch like the rest. Blocked or
   // an iPhone not yet on the Home Screen: one line saying what to do (the iPhone: no switch). A
   // browser that can't show them: no row.
@@ -3370,13 +3291,11 @@ function NotificationsSection({ userId, me, onPlantSaved }) {
         <SettingsSection id="notifications" title="Alerts">
           {popRow}
           <SettingRow label="Couldn’t load your notification settings" action={<button type="button" className="ghost-btn" onClick={load}>Try again</button>} />
-          {/* low battery's levels are the plants' own settings, not these switches: still there */}
-          {lowRows}
         </SettingsSection>
       ) : (<>
         <SettingsSection id="notifications" title="Alerts" note="By email, and by pop-up when it’s on.">
           {popRow}
-          {alerts.map(a => a[0] === 'battery' ? <React.Fragment key="battery">{row(a)}{lowRows}</React.Fragment> : row(a))}
+          {alerts.map(row)}
         </SettingsSection>
         <SettingsSection id="reports" title="Reports" note="By email only.">
           {NOTIF_REPORTS.map(row)}
@@ -3439,7 +3358,7 @@ function SettingsArea({ page, onPage, me, plantId, onPlantConfigSaved, links, fl
         <div className="set-main">
           <button type="button" className="back-link set-back" onClick={() => onPage('prefs')}><Icon id="back" />Settings</button>
           {shown === 'account' && <AccountPage user={user} acct={acct} plants={onPlants} plantId={plantId} ready={!!me} onBilling={(section) => onPage('billing', section)} />}
-          {shown === 'notifications' && <div className="settings-page"><NotificationsSection userId={user?.id} me={me} onPlantSaved={onPlantConfigSaved} /></div>}
+          {shown === 'notifications' && <div className="settings-page"><NotificationsSection userId={user?.id} /></div>}
           {shown === 'plants' && links && (
             <div className="settings-page">
               <SunSynkConnectionSection head onChanged={onPlantConfigSaved} links={links} acct={acct} />

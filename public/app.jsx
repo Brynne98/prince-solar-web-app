@@ -1064,7 +1064,7 @@ function StatusLine({ snap, idleWord, err, now, menu = false, fallbackZone = pla
 // q: the setup pop-up's question (SOLAR-963); order: the pop-up's
 const STEPS = {
   grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.' },
-  rate: { title: 'Electricity rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', ph: '0.00' },
+  rate: { title: 'Import rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', ph: '0.00' },
   // the Exported tiles' switch (show_export, empty until answered); Yes asks the export rate next (Brynne, 19 Dec)
   exports: { title: 'Export', q: 'Do you export to the grid?', how: '' },
   // what the grid pays for power sent to it (Brynne, 19 Dec)
@@ -1075,7 +1075,7 @@ const STEPS = {
   reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', ph: '0' },
   // the panel size (system_kwp) is the answer: empty not asked, 0 none; Yes asks the size next (Brynne, 19 Dec)
   solar: { title: 'Solar panels', q: 'Do you have solar panels?', how: '' },
-  panels: { title: 'Panel size', q: 'How many solar panels do you have?', how: 'On the panel’s label.' },
+  panels: { title: 'Panel size', q: 'How big are your solar panels?', how: 'On the installer’s quote.' },
 };
 // Settings shows the same titles and lines; empty boxes show the number's shape, not a sample (SOLAR-400)
 export { STEPS };
@@ -1087,6 +1087,7 @@ const stepMarks = (me, plant) => {
 };
 // on the grid: the owner's answer once given, else what the readings say (api_me's usesGrid)
 const usesGrid = (c) => c.features_source === 'user' ? c.has_grid !== false : c.usesGrid !== false;
+export { usesGrid };
 function firstSteps(me, plantId) {
   const plant = (me?.plants || []).find(p => p.id === plantId);
   // an admin's view of another person's plant (SOLAR-425): its setup is its owner's
@@ -1132,52 +1133,30 @@ const saveFirstSteps = (me, plantId, patch) => {
 };
 export { saveFirstSteps };
 
-// Battery size and panels share one box (SumBox): a total, or count × size rows that add up.
+// Battery size and panels: one total each, no rows (Brynne, 19 Dec: counts add complexity). Saving a
+// total clears any rows saved before (battery_groups, panel_groups).
 const STEP_SUMS = {
-  size: { total: 'battery_kwh', list: 'battery_groups', key: 'kwh', unit: 'kWh', each: 'kWh', per: 1, ph: '0.00', totPh: '0.0', add: 'Add battery size', sizeLabel: 'kWh each', ok: (e) => e > 0 && e <= 1000 && +e.toFixed(2) === e },
-  panels: { total: 'system_kwp', list: 'panel_groups', key: 'watts', unit: 'kW', each: 'W', per: 1000, ph: '0', totPh: '0.0', add: 'Add panel size', sizeLabel: 'Watts each', ok: (e) => Number.isInteger(e) && e >= 50 && e <= 1000 },
+  size: { total: 'battery_kwh', list: 'battery_groups', unit: 'kWh', ph: '0.0', ok: (v) => v > 0 && v <= 1000 },
+  panels: { total: 'system_kwp', list: 'panel_groups', unit: 'kW', ph: '0.0', ok: (v) => v > 0 && v <= 1000 },
 };
 // typed as text, so a comma keyboard's 5,12 reads as 5.12
 const stepNum = (v) => { const x = (v ?? '') === '' ? NaN : Number(String(v).replace(',', '.')); return Number.isFinite(x) ? x : NaN; };
 const stepFix = (x) => String(+x.toFixed(2));
 const wholeNum = (x, lo, hi) => Number.isInteger(stepNum(x)) && stepNum(x) >= lo && stepNum(x) <= hi;
-// A plant's saved settings as the boxes show them, by step id; groups / bGroups: its panel
-// and battery rows, if saved. The total box keeps the figure either way, so a switch to
-// Total at the same figure needs no retyping.
-const listOf = (g) => Array.isArray(g) && g.length ? g : null;
+// A plant's saved settings as the boxes show them, by step id.
 const cfgFields = (c) => {
-  const groups = listOf(c?.panel_groups), bGroups = listOf(c?.battery_groups);
   // the reserve's stored 20 is only a stand-in until the owner says, so it opens empty
   const standIn = !c?.battery_reserve_confirmed && (c?.battery_reserve_pct ?? 20) === 20;
-  return { groups, bGroups, rate: c?.tariff_import > 0 ? String(c.tariff_import) : '', reserve: standIn ? '' : String(c.battery_reserve_pct),
+  return { rate: c?.tariff_import > 0 ? String(c.tariff_import) : '', reserve: standIn ? '' : String(c.battery_reserve_pct),
     size: c?.battery_kwh > 0 ? String(c.battery_kwh) : '', panels: c?.system_kwp > 0 ? String(c.system_kwp) : '' };
 };
-// What saving the battery or panels sends: the way on screen (sumOf's answer), empty meaning
-// none. Total clears the rows, so a switch at the same figure is still a change (SOLAR-401).
-const sumPatch = (kind, now, mode) => {
-  const s = STEP_SUMS[kind];
-  if (now.empty) return { [s.total]: null, [s.list]: null };
-  return { [s.total]: kind === 'size' ? +now.value.toFixed(3) : now.value,
-    [s.list]: mode === 'total' ? null : now.filled.map(r => ({ count: stepNum(r.c), [s.key]: stepNum(r.e) })) };
+// What saving a size sends: the total, empty meaning none, and no rows.
+const sumPatch = (kind, typed) => {
+  const s = STEP_SUMS[kind], v = stepNum(typed);
+  return { [s.total]: typed === '' ? null : kind === 'size' ? +v.toFixed(3) : v, [s.list]: null };
 };
 export { stepNum, stepFix, STEP_SUMS, wholeNum, cfgFields, sumPatch };
 
-// What a sum box holds now: its value, whether it can be saved, and (By size) the rows
-// typed. A row counts once its size is typed; a fresh "1 ×" row on its own changes nothing.
-function sumOf(kind, mode, tot, rows) {
-  const sum = STEP_SUMS[kind];
-  if (mode === 'total') {
-    const v = stepNum(tot);
-    return { empty: (tot ?? '') === '', ok: (tot ?? '') === '' || v > 0, value: v > 0 ? v : NaN, filled: [] };
-  }
-  const filled = rows.filter(r => r.e !== '');
-  const ok = filled.every(r => wholeNum(r.c, 1, 2000) && sum.ok(stepNum(r.e)));
-  // whole products added first, then divided once: 20 × 450 + 6 × 550 is 12.3 kW exactly,
-  // which the database checks panel_groups against (0053)
-  const value = filled.length && ok ? filled.reduce((t, r) => t + stepNum(r.c) * stepNum(r.e), 0) / sum.per : NaN;
-  return { empty: !filled.length, ok, value, filled };
-}
-export { sumOf };
 // The large field the steps use: a unit before or after, a numeric keyboard, typed as text.
 function StepField({ id, value, onChange, label, pre, unit, inputMode, ph, invalid, describedBy }) {
   return (
@@ -1190,48 +1169,9 @@ function StepField({ id, value, onChange, label, pre, unit, inputMode, ph, inval
   );
 }
 export { StepField };
-// Battery size and panels: Total or By size, the value on the switch's line in its own place,
-// so nothing moves as it changes. Controlled: the caller holds mode, total and rows.
-const SUM_MODES = [{ value: 'total', label: 'Total' }, { value: 'rows', label: 'By size' }];
-export { SUM_MODES };
-function SumBox({ kind, mode, onMode, tot, onTot, rows, onRows, label }) {
-  const sum = STEP_SUMS[kind];
-  const now = sumOf(kind, mode, tot, rows);
-  const setRow = (i, k, x) => onRows(rows.map((r, j) => j === i ? { ...r, [k]: x } : r));
-  return (
-    <div className="fs-sum">
-      <div className="fs-sumhead">
-        <Segmented size="sm" label="How to enter it" value={mode} onChange={onMode} options={SUM_MODES} />
-        <b className={'fs-val mono' + (now.value > 0 ? ' ' + kind : '')} aria-live="polite">{now.value > 0 ? stepFix(now.value) : '—'}<small>{sum.unit}</small></b>
-      </div>
-      {mode === 'total' ? <StepField value={tot} onChange={onTot} label={label + ' in total'} unit={sum.unit} inputMode="decimal" ph={sum.totPh} invalid={!now.ok} /> : (
-        <div className="fs-rows">
-          {rows.map((r, i) => (
-            <div key={i} className={'fs-row' + (rows.length === 1 ? ' solo' : '')}>
-              <input className="fs-cnt mono" type="text" inputMode="numeric" autoComplete="off" aria-label={'How many, size ' + (i + 1)}
-                     value={r.c} onChange={e => setRow(i, 'c', e.target.value)} />
-              <span className="fs-times" aria-hidden="true">×</span>
-              <StepField value={r.e} onChange={x => setRow(i, 'e', x)} label={sum.sizeLabel + ', size ' + (i + 1)} unit={sum.each}
-                         inputMode={kind === 'panels' ? 'numeric' : 'decimal'} ph={sum.ph} />
-              {/* one size has nothing to remove: no button, and its box takes the room */}
-              {rows.length > 1 && <button type="button" className="fs-rm" aria-label={'Remove size ' + (i + 1)}
-                      onClick={() => onRows(rows.filter((_, j) => j !== i))}><TrashIcon /></button>}
-            </div>
-          ))}
-          <button type="button" className="fs-add" aria-label={sum.add} onClick={() => onRows([...rows, { c: '1', e: '' }])}><Icon id="add" />Add another</button>
-        </div>
-      )}
-    </div>
-  );
-}
-export { SumBox };
-// the rows a saved plant opens on: its panel groups, or one empty row
-const rowsFrom = (groups, key = 'watts') => Array.isArray(groups) && groups.length ? groups.map(g => ({ c: String(g.count), e: String(g[key]) })) : [{ c: '1', e: '' }];
-export { rowsFrom };
 
 // One question's boxes in the setup pop-up. Next stays off until the value is one the database
 // takes. A question opened again (Back) starts from what is saved.
-// Battery and panel rows are saved (battery_groups, panel_groups), as Settings saves them.
 // onDraft: what is typed so far, for the picture (house.js); null where nothing usable is.
 function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   const sum = STEP_SUMS[id];
@@ -1244,25 +1184,18 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
     : id === 'exports' ? (cfg.show_export ?? null)
     : id === 'solar' ? (cfg.system_kwp == null ? null : cfg.system_kwp > 0)
     : id === 'export' ? (cfg.tariff_export > 0 ? String(cfg.tariff_export) : '') : saved[id]);
-  const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
-  // panels with nothing saved open on By size: the label gives watts per panel, not the total kW
-  const [mode, setMode] = useState(list || (id === 'panels' && !saved.panels) ? 'rows' : 'total');
-  const [rows, setRows] = useState(() => rowsFrom(list, sum?.key));
   const box = useRef(null);
-  useEffect(() => { box.current?.querySelector('input')?.focus(); }, [mode]);
-  const now = sum ? sumOf(id, mode, v, rows) : null;
-  const ok = tap ? true : id === 'rate' || id === 'export' ? stepNum(v) > 0 : id === 'reserve' ? wholeNum(v, 0, 100) : now.value > 0;
+  useEffect(() => { box.current?.querySelector('input')?.focus(); }, []);
+  const ok = tap ? true : id === 'rate' || id === 'export' ? stepNum(v) > 0 : id === 'reserve' ? wholeNum(v, 0, 100) : sum.ok(stepNum(v));
   const draft = tap ? (v == null ? {} : { [id]: v }) : id === 'rate' || id === 'export' ? { [id]: ok ? stepNum(v) : null } : id === 'reserve' ? { reserve: ok ? stepNum(v) : null }
-    : id === 'size' ? { size: ok ? now.value : null }
-    : { kw: ok ? now.value : null, count: ok && mode === 'rows' ? now.filled.reduce((t, r) => t + stepNum(r.c), 0) : null };
+    : id === 'size' ? { size: ok ? stepNum(v) : null } : { kw: ok ? stepNum(v) : null };
   const drawn = JSON.stringify(draft);
   useEffect(() => { onDraft(draft); }, [drawn]);
   const save = (e) => {
     e.preventDefault();
     if (!ok) return;
-    // the way on screen is the one saved; the other is only kept to switch back to
     onSave(id === 'grid' ? { has_grid: v } : id === 'rate' ? { tariff_import: stepNum(v) } : id === 'export' ? { tariff_export: stepNum(v) } : id === 'reserve' ? { battery_reserve_pct: stepNum(v) }
-      : sumPatch(id, now, mode));
+      : sumPatch(id, v));
   };
   const sym = moneySymbol ? moneySymbol() : 'R';
   return (
@@ -1273,7 +1206,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
           // panels: No saves none (0); Yes saves nothing until the size, or clears a saved none
           : g ? (cfg.system_kwp === 0 ? { system_kwp: null } : {}) : { system_kwp: 0, panel_groups: null }, g); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
-      {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
+      {sum && <StepField value={v} onChange={setV} label={STEPS[id].title} unit={sum.unit} inputMode="decimal" ph={sum.ph} />}
       {!tap && <div className="fs-actions">
         <button type="button" className="ghost-btn setup-skip" onClick={onSkip}>Skip</button>
         <button type="submit" className="save-btn" disabled={!ok}>{last ? 'Finish' : 'Next'}</button>
@@ -1315,11 +1248,10 @@ function SetupDialog({ me, plantId, at: start, queue, onClose, onSaved, onNext }
   const open = ids.filter(x => x === 'rate' ? !(c.tariff_import > 0) : x === 'export' ? !(c.tariff_export > 0) : left.includes(x));
   const cur = after ? (ids.find(x => order.indexOf(x) > order.indexOf(after)) || 'end') : at === 'first' ? (open[0] || 'end') : at;
   const asking = !!STEPS[cur];
-  const groups = listOf(c.panel_groups);
   const pic = housePicture(asking ? cur : '', {
     grid: usesGrid(c), battery: c.has_battery !== false, rate: c.tariff_import > 0 ? c.tariff_import : null, export: c.tariff_export > 0 ? c.tariff_export : null, size: c.battery_kwh > 0 ? c.battery_kwh : null,
     reserve: cfgFields(c).reserve === '' ? null : c.battery_reserve_pct, kw: c.system_kwp > 0 ? c.system_kwp : null,
-    count: groups ? groups.reduce((t, g) => t + g.count, 0) : null, solar: c.system_kwp === 0 ? false : null, sym: moneySymbol(), ...kept, ...draft }, shown.current);
+    solar: c.system_kwp === 0 ? false : null, sym: moneySymbol(), ...kept, ...draft }, shown.current);
   useEffect(() => { shown.current = pic.mods; });
   // a new screen takes focus to its question, unless its box already has it (StepForm)
   const root = useRef(null);
