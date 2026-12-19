@@ -1060,14 +1060,14 @@ function StatusLine({ snap, idleWord, err, now, menu = false, fallbackZone = pla
 // (battery_reserve_confirmed, SOLAR-247). Hidden is the user's, kept in prefs per plant,
 // so it follows the user to every device; no step means no card.
 // why: the line under each question in the pop-up, what the value shows (SOLAR-962, words signed 13 Dec)
-// q, hint: the setup pop-up's question and the line under its box (SOLAR-963); order: the pop-up's
+// q: the setup pop-up's question (SOLAR-963); order: the pop-up's
 const STEPS = {
   grid: { title: 'Grid connection', q: 'Are you connected to the grid?', how: 'Choose No only if you have no grid supply.' },
   rate: { title: 'Electricity rate', q: 'What do you pay per unit?', how: 'What you pay per unit.', ph: '0.00' },
   // asked of everyone until answered; No skips size and reserve (SOLAR-1057)
   battery: { title: 'Battery', q: 'Do you have a battery?', how: '' },
   size: { title: 'Battery size', q: 'How big is your battery?', how: 'On the battery’s label.' },
-  reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', hint: 'The % your battery stops at. Often 20%.', ph: '0' },
+  reserve: { title: 'Battery reserve', q: 'Where does your battery stop?', how: 'The % your battery stops at.', ph: '0' },
   panels: { title: 'Solar panels', q: 'How many solar panels do you have?', how: 'On the panel’s label.' },
 };
 // Settings shows the same titles and lines; empty boxes show the number's shape, not a sample (SOLAR-400)
@@ -1253,9 +1253,8 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
       {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} />}
       {tap && <Segmented block label={STEPS[id].title} value={v}
         onChange={g => { if (g === 'skip') return onSkip(); setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={id === 'grid' ? YES_NO : YES_NO_UNSURE} />}
-      {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} describedBy="setup-hint" />}
+      {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
-      {STEPS[id].hint && <p className="setup-hint" id="setup-hint">{STEPS[id].hint}</p>}
       {!tap && <div className="fs-actions">
         <button type="button" className="ghost-btn setup-skip" onClick={onSkip}>Skip</button>
         <button type="submit" className="save-btn" disabled={!ok}>{last ? 'Finish' : 'Next'}</button>
