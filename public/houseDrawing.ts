@@ -223,7 +223,7 @@ function battery(id: string, count: number, shown: number, pct: number) {
       ${line(P(x, y - d * .83, m * h + h / 2), P(x, y - d * .63, m * h + h / 2), 'stroke-width="2"')}</g>`;
     if (m < shown) s += module; else fresh += module;
   }
-  const lit = id === 'size' || id === 'reserve';
+  const lit = id === 'battery' || id === 'size' || id === 'reserve';
   const gauge = id === 'reserve' ? reserveGauge(P(x, y), w, d, height, pct) : '';
   // out of the bottom module along the wall, turning up into the
   // middle of the inverter's underside; it starts behind the stack, so the stack's edge is the joint
@@ -286,7 +286,7 @@ export function housePicture(id: string, v: HouseValues, shown = 6) {
   // solar wire runs off the panel array, over the gable edge and into the top of the inverter
   const pvWire = pv.tap && [pv.tap, P(RR + 2, -26, roofZ(-26) + 2), P(4, -59, 76), P(3, -59, 55)];
   if (pvWire) s += flowLine(curve(pvWire), 'pv', solar);
-  const charging = !!bat && (id === 'size' || id === 'reserve');
+  const charging = !!bat && (id === 'battery' || id === 'size' || id === 'reserve');
   if (bat) s += flowLine(curve(bat.cable), 'batt', charging);
   // drawn over the moving dots, so they pass behind the inverter and battery
   const over = inverter() + (bat ? bat.drawing : '');
