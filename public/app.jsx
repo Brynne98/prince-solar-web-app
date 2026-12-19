@@ -1109,7 +1109,6 @@ function firstSteps(me, plantId) {
 }
 export { firstSteps };
 const YES_NO = [{ value: true, label: 'Yes' }, { value: false, label: 'No' }];
-const YES_NO_UNSURE = [...YES_NO, { value: 'skip', label: 'Not sure' }];
 export { YES_NO };
 // prefs merge one key deep, so the whole firstSteps object goes back with this plant's change
 const saveFirstSteps = (me, plantId, patch) => {
@@ -1224,7 +1223,7 @@ export { rowsFrom };
 function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
   const sum = STEP_SUMS[id];
   const [saved] = useState(() => cfgFields(cfg));
-  // grid and battery: Yes, No or Not sure answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
+  // grid and battery: Yes or No answers it and moves on, no Next or Skip (SOLAR-1056, SOLAR-1057)
   const tap = id === 'grid' || id === 'battery';
   const [v, setV] = useState(id === 'grid' ? usesGrid(cfg) : id === 'battery' ? cfg.has_battery !== false : saved[id]);
   const list = id === 'size' ? saved.bGroups : id === 'panels' ? saved.groups : null;
@@ -1252,7 +1251,7 @@ function StepForm({ id, cfg, onSave, onSkip, last, onDraft }) {
     <form className="fs-form" onSubmit={save} ref={box}>
       {id === 'rate' && <StepField value={v} onChange={setV} label={STEPS.rate.title} pre={sym} unit="/unit" inputMode="decimal" ph={STEPS.rate.ph} />}
       {tap && <Segmented block label={STEPS[id].title} value={v}
-        onChange={g => { if (g === 'skip') return onSkip(); setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={id === 'grid' ? YES_NO : YES_NO_UNSURE} />}
+        onChange={g => { setV(g); onSave(id === 'grid' ? { has_grid: g } : { has_battery: g }); }} options={YES_NO} />}
       {id === 'reserve' && <StepField value={v} onChange={setV} label={STEPS.reserve.title} unit="%" inputMode="numeric" ph={STEPS.reserve.ph} />}
       {sum && <SumBox kind={id} mode={mode} onMode={setMode} tot={v} onTot={setV} rows={rows} onRows={setRows} label={STEPS[id].title} />}
       {!tap && <div className="fs-actions">

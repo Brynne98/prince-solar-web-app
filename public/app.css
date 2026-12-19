@@ -2085,7 +2085,7 @@
   /* one height for every screen, the tallest question's, so the box doesn't jump between them; the buttons keep their place at the foot */
   .setup { display: flex; flex-direction: column; min-height: min(612px, calc(100dvh - 120px)); }
   /* a new question fades in its words and answer in place; the box, count, picture and buttons stay still (Brynne, 13 Dec) */
-  .setup-step { flex: 1; display: flex; flex-direction: column; gap: var(--sp-md); }
+  .setup-step { flex: 1; display: flex; flex-direction: column; gap: var(--sp-sm); }
   .setup-step :is(.setup-q, .setup-why, .fs-form) { animation: fade-in var(--dur-slow) var(--ease-out); }
   .setup-step > .fs-form { flex: 1; }
   .setup .setup-step:not(.setup-centre) .fs-actions { margin-top: auto; }
