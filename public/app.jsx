@@ -1086,8 +1086,12 @@ function firstSteps(me, plantId) {
   if (!plant || plant.view) return null;
   const c = plant.config || {};
   const mine = stepMarks(me, plant);
-  // finished once, finished for good: clearing a setting later does not bring the card back
-  if (mine.done) return { cfg: c, mine, steps: [], left: [] };
+  // finished once, finished for good: clearing a setting later does not bring the card back;
+  // only the battery question, added later (SOLAR-1057), is still asked once
+  if (mine.done) {
+    const steps = c.battery_by_owner ? [] : [{ id: 'battery', done: false }];
+    return { cfg: c, mine, steps, left: steps };
+  }
   const batt = c.has_battery !== false;   // not yet detected or answered counts as a battery
   const steps = [
     // answered once by the owner (SOLAR-705 G3); until then the 24 h rule decides
