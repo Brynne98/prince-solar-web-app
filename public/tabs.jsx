@@ -2772,7 +2772,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     const t = cfgFields(c);
     // SOLAR-884: the export rate opens empty at R0; the overview's Exported switch as saved
     return { rate: t.rate, expRate: c?.tariff_export > 0 ? String(c.tariff_export) : '', showExp: !!c?.show_export,
-      grid: (c || {}).usesGrid !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
+      grid: (c || {}).usesGrid !== false, hasBatt: (c || {}).has_battery !== false, res: t.reserve, bMode: t.bGroups ? 'rows' : 'total', bTot: t.size, bRows: rowsFrom(t.bGroups, 'kwh'),
       pMode: t.groups || !t.panels ? 'rows' : 'total', pTot: t.panels, pRows: rowsFrom(t.groups) };
   };
   const [f, setF] = useState(() => fromCfg(cfg));
@@ -2803,13 +2803,15 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     ...sumPatch('panels', pan, f.pMode),
     // only a change is the owner's answer; untouched, the 24 h rule keeps deciding (G3)
     ...(f.grid !== (cfg.usesGrid !== false) ? { has_grid: f.grid } : {}),
+    // SOLAR-1057: the owner's battery answer, only when changed (detection keeps it from then on)
+    ...(f.hasBatt !== (cfg.has_battery !== false) ? { has_battery: f.hasBatt } : {}),
   };
   const bad = { rate: !rateOk, expRate: !expRateOk, res: !resOk, batt: !batt.ok, pan: !pan.ok };
   // Numbers are compared as numbers, not as typed: 12.60 over a stored 12.6 is not a change.
   // Switching Total and By size alone is not a change unless what would be saved differs.
   const groupsOf = (g) => JSON.stringify(Array.isArray(g) && g.length ? g.map(x => ({ count: Number(x.count), each: Number(x.watts ?? x.kwh) })) : null);
   const battMoved = patch.battery_kwh !== (cfg.battery_kwh ?? null) || groupsOf(patch.battery_groups) !== groupsOf(cfg.battery_groups);
-  const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch
+  const dirty = Object.values(bad).some(Boolean) || 'has_grid' in patch || 'has_battery' in patch
     || patch.tariff_import !== (cfg.tariff_import ?? 0) || battMoved
     || patch.tariff_export !== (cfg.tariff_export ?? 0) || patch.show_export !== !!cfg.show_export
     || patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20) || patch.system_kwp !== (cfg.system_kwp ?? null)
@@ -2840,6 +2842,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
     if (patch.tariff_export !== (cfg.tariff_export ?? 0)) said.push('export rate ' + moneySymbol() + patch.tariff_export.toFixed(2) + ' a unit');
     if (patch.show_export !== !!cfg.show_export) said.push(patch.show_export ? 'export shown' : 'export hidden');
     if ('has_grid' in patch) said.push(patch.has_grid ? 'uses the grid' : 'no grid');
+    if ('has_battery' in patch) said.push(patch.has_battery ? 'has a battery' : 'no battery');
     if (patch.battery_reserve_pct !== (cfg.battery_reserve_pct ?? 20)) said.push('reserve ' + patch.battery_reserve_pct + '%');
     if (battMoved) said.push(patch.battery_kwh == null ? 'no battery size' : 'battery ' + num(patch.battery_kwh) + ' kWh');
     if (patch.system_kwp !== (cfg.system_kwp ?? null) || groupsOf(patch.panel_groups) !== groupsOf(cfg.panel_groups))
@@ -2875,7 +2878,7 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
         {[<>{row(STEPS.rate.title, STEPS.rate.how)}{row(EXPORT_RATE.title, EXPORT_RATE.how)}
           <SettingRow className="sset-row" label={SHOW_EXPORT.title} note={SHOW_EXPORT.how} actionClass="conn-actions sset-one" action={<Switch loading />} /></>,
         row('Connected', STEPS.grid.how),
-        <>{row('Size', STEPS.size.how, true)}{row('Reserve', STEPS.reserve.how)}</>,
+        <>{row('Has a battery', null)}{row('Size', STEPS.size.how, true)}{row('Reserve', STEPS.reserve.how)}</>,
         row('Size', STEPS.panels.how, true)]}
       </PlantGroups>
     );
@@ -2903,7 +2906,9 @@ function PlantSections({ me, plantId, onSaved, onDirty, switchBlocked }) {
           action={<Switch on={f.showExp} onChange={set('showExp')} label={SHOW_EXPORT.title} />} /></>,
         <SettingRow className="sset-row" label="Connected" note={STEPS.grid.how} actionClass="conn-actions sset-one"
           action={<Segmented size="sm" label={STEPS.grid.title} value={f.grid} onChange={set('grid')} options={YES_NO} />} />,
-        <><SettingRow className="sset-row" label="Size" note={STEPS.size.how} actionClass="sset-sum"
+        <><SettingRow className="sset-row" label="Has a battery" actionClass="conn-actions sset-one"
+          action={<Segmented size="sm" label={STEPS.battery.title} value={f.hasBatt} onChange={set('hasBatt')} options={YES_NO} />} />
+        <SettingRow className="sset-row" label="Size" note={STEPS.size.how} actionClass="sset-sum"
           action={<>
             <SumBox kind="size" mode={f.bMode} onMode={set('bMode')} tot={f.bTot} onTot={set('bTot')} rows={f.bRows} onRows={set('bRows')} label="Battery size" />
             {err(bad.batt, f.bMode === 'total' ? 'Enter more than 0 kWh.' : 'Enter whole batteries and the kWh of one.')}
